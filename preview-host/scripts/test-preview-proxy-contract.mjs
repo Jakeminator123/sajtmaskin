@@ -1070,8 +1070,11 @@ async function runPreviewOriginContracts() {
     });
     assert.equal(isDeclaredPublicFile(publicRequest, "/logo.svg", { filesJson: canonicalFiles }), true);
     const nativePath = require("node:path");
-    const normalizeGuard = mock.method(nativePath, "normalize", () => {
+    const normalizeGuard = mock.method(nativePath.posix, "normalize", () => {
       throw new Error("a canonical manifest miss must not normalize unrelated keys");
+    });
+    const resolveGuard = mock.method(nativePath, "resolve", () => {
+      throw new Error("a canonical manifest miss must not resolve unrelated keys");
     });
     try {
       const canonicalManifest = Object.fromEntries(
@@ -1079,10 +1082,15 @@ async function runPreviewOriginContracts() {
       );
       assert.equal(isDeclaredPublicFile(publicRequest, "/missing.svg", { filesJson: canonicalManifest }), false);
       assert.equal(normalizeGuard.mock.callCount(), 0);
+      assert.equal(resolveGuard.mock.callCount(), 0);
     } finally {
       normalizeGuard.mock.restore();
+      resolveGuard.mock.restore();
     }
-    const aliases = ["public/logo.svg", "./public/logo.svg", "public//logo.svg", "public/nested/../logo.svg"];
+    const aliases = [
+      "public/logo.svg", "./public/logo.svg", "public//logo.svg", "public/nested/../logo.svg",
+      "public/logo.svg/", "./public/logo.svg/",
+    ];
     if (sep === "\\") aliases.push("public\\logo.svg");
     const aliasCases = [
       ...aliases.map((key) => [[key, `SVG:${key}`]]),

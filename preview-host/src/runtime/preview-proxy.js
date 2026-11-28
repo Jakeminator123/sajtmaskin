@@ -697,10 +697,12 @@ function isDeclaredPublicFile(req, pathname, session) {
   // applying the same path jail. Collisions deliberately share one declared
   // URL: the runtime's manifest-order writes, not this membership check, own
   // their content. Native separators matter: backslashes are filenames on Linux.
-  return Object.keys(files).some(
-    (key) => /\\|\/\/|(?:^|\/)\.{1,2}(?:\/|$)/.test(key) &&
-      isSafeRelativePath(key) && path.normalize(key).split(path.sep).join("/") === publicPath,
-  );
+  let publicDiskPath;
+  return Object.keys(files).some((key) => {
+    if (!/\\|\/\/|\/$|(?:^|\/)\.{1,2}(?:\/|$)/.test(key) || !isSafeRelativePath(key)) return false;
+    publicDiskPath ??= path.resolve(publicPath);
+    return path.resolve(key) === publicDiskPath;
+  });
 }
 
 /**
