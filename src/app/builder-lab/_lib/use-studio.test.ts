@@ -17,6 +17,59 @@ function submit(state: StudioState, prompt: string, at = 0): StudioState {
 }
 
 describe("builder-lab studioReducer", () => {
+  it("besvarar en Auto-fråga utan att skapa en ny version", () => {
+    let state = finishBuild(submit(INITIAL_STUDIO_STATE, "Ett kafé"));
+    const version = state.activeVersionId;
+    state = submit(state, "Vilken färg har min sajt?");
+    expect(state.pending).toBeNull();
+    expect(state.queue).toHaveLength(0);
+    expect(state.versions).toHaveLength(1);
+    expect(state.activeVersionId).toBe(version);
+    expect(state.messages.at(-1)).toMatchObject({ role: "assistant", versionId: null, changed: [] });
+  });
+
+  it.each(["ask", "auto"] as const)("besvarar %s under första bygget utan att köa ändringar", (mode) => {
+    let state = submit(INITIAL_STUDIO_STATE, "Ett kafé");
+    const pending = state.pending;
+    state = studioReducer(state, { type: "set", patch: { composerMode: mode } });
+    state = submit(state, "Vilken färg har min sajt?");
+    expect(state.pending).toBe(pending);
+    expect(state.queue).toHaveLength(0);
+    expect(state.messages.at(-1)).toMatchObject({ role: "assistant", versionId: null });
+    state = studioReducer(state, { type: "set", patch: { composerMode: "build" } });
+    state = finishBuild(state);
+    expect(state.versions).toHaveLength(1);
+    expect(state.pending).toBeNull();
+  });
+
+  it("respekterar Fråga även innan första bygget", () => {
+    const state = submit({ ...INITIAL_STUDIO_STATE, composerMode: "ask" }, "Lägg till bokning");
+    expect(state.pending).toBeNull();
+    expect(state.versions).toHaveLength(0);
+    expect(state.messages.at(-1)).toMatchObject({ role: "assistant", versionId: null });
+  });
+
+  it("startar fortfarande första bygget i Auto när ingen sajt finns", () => {
+    const state = submit(INITIAL_STUDIO_STATE, "Kan du skapa en kafésajt?");
+    expect(state.pending?.first).toBe(true);
+    expect(state.messages.at(-1)).toMatchObject({ role: "build", first: true });
+  });
+
+  it("bevarar uttryckligt Bygg och dess köade avsikt efter byte till Fråga", () => {
+    let state = finishBuild(submit(INITIAL_STUDIO_STATE, "Ett kafé"));
+    state = studioReducer(state, { type: "set", patch: { composerMode: "build" } });
+    state = submit(state, "Vilken färg har min sajt?");
+    expect(state.pending).not.toBeNull();
+    state = submit(state, "Lägg till bokning");
+    state = studioReducer(state, { type: "set", patch: { composerMode: "ask" } });
+    state = submit(state, "Gör rubriken större");
+    expect(state.queue).toHaveLength(1);
+    state = finishBuild(state);
+    expect(state.versions).toHaveLength(3);
+    expect(state.versions[2].content.booking).toBe(true);
+    expect(state.pending).toBeNull();
+  });
+
   it("lägger ändringar som skickas under ett bygge i kö och kör dem efteråt", () => {
     let state = submit(INITIAL_STUDIO_STATE, "Ett kafé som heter Kaffekoppen");
     state = submit(state, "Lägg till bokning");
