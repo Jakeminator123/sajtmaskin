@@ -173,6 +173,18 @@ class WarmWorkerTests(unittest.TestCase):
             release.set()
             worker.close()
 
+    def test_cancelled_queue_does_not_start_a_pod_during_shutdown(self):
+        factory = Mock(side_effect=AssertionError("unexpected GPU"))
+        with patch.object(cloud.threading, "Thread"):
+            worker = WarmWorker(None, Mock(), factory=factory)
+        cancelled = Future()
+        cancelled.cancel()
+        worker.queue.append(("too-late", cancelled, None))
+        worker.closing = True
+        worker._manage()
+        factory.assert_not_called()
+        self.assertEqual(len(worker.queue), 0)
+
     def test_expired_job_checks_permission_before_waking_a_new_gpu(self):
         reserve = Mock(side_effect=ValueError("disabled"))
         with patch.object(cloud.threading, "Thread"), \

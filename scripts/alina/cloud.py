@@ -327,8 +327,12 @@ class WarmWorker:
                 self.condition.wait_for(
                     lambda: self.closing or self.queue or self.until > time.monotonic()
                 )
+                while self.queue and self.queue[0][1].cancelled():
+                    self.queue.popleft()
                 if self.closing and not self.queue:
                     return
+                if not self.queue and self.until <= time.monotonic():
+                    continue
                 self.state = "warming"
                 self.gpu = None
             remote = self.factory(self.directory)
