@@ -308,6 +308,9 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     ["Auto", "Granska designen på sajten. Skriv om dina observationer kring sidans rubriker."],
     ["Auto", "Granska designen på sajten. Skriv inte om sidans rubriker."],
     ["Auto", "Granska designen på sajten. Gör en lista över de tre största problemen."],
+    ["Auto", "Granska designen på sajten. Sätt ingen ny rubrik."],
+    ["Auto", "Granska designen på sajten. Sätt inga nya rubriker."],
+    ["Auto", "Granska designen på sajten. Sätt ingen bild till höger."],
     ["Auto", "Granska designen på sajten. Ta inte bort bilden som inte laddas."],
   ])("skickar bildfrågan till läsvägen i %s: %s", async (mode, text) => {
     const context = { page: "builder", chatId: "chat_1", activeVersionId: "v1" };
@@ -345,6 +348,9 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     "Granska designen på sajten. Skriv om texterna på startsidan.",
     "Granska designen på sajten. Skriv om sidans rubrik till Välkommen.",
     "Granska designen på sajten. Sätt rubriken till Välkommen.",
+    "Granska designen på sajten. Gör den mörkare.",
+    "Granska designen på sajten. Gör den lite större.",
+    "Granska designen på sajten. Sätt rubriken till Ingen stress.",
     "Granska designen på sajten. Ta bort bilden som inte laddas.",
     "Granska designen på sajten. Beskriv rubriken och korta ner den till tre ord.",
     "Granska sajten. Ändra inte färgerna men skriv om rubriken till Välkommen.",

@@ -430,7 +430,7 @@ const SITE_REVIEW_CHANGE = uWordRegex(
     "add|insert|remove|delete|change|update|replace|move|make|create|build|fix|adjust|style|design|resize|rewrite|shorten|hide|redesign|rename",
   "iu",
 );
-const REVIEW_ACTION_NEGATION = uWordRegex("inte|ej|aldrig|not|never", "iu");
+const REVIEW_ACTION_NEGATION = uWordRegex("inte|ej|aldrig|ingen|inget|inga|not|never|no", "iu");
 // Relativsatser och den beställda måltexten beskriver objektet, inte ett
 // nekande av handlingen: «bilden som inte laddas», «rubriken till Inte idag».
 const REVIEW_OBJECT_DETAIL = uWordRegex("som|vilken|vilket|vilka|that|which|till|to|with", "iu");
@@ -452,8 +452,12 @@ const REVIEW_REWRITE_TARGET = uWordRegex(
 // «Gör/skapa» kan även beställa en rapport. Okända rapportobjekt förblir
 // läsande; dessa generella verb behöver ett uttryckligt sajtobjekt.
 const REVIEW_GENERIC_CHANGE = uWordRegex("(?:gör(?:a)?|gor(?:a)?|skapa|make|create)$", "iu");
+const REVIEW_COMPARATIVE_REFERENCE = uWordRegex(
+  String.raw`(?:den|det|dem|denna|detta|dessa|it|this|that|them)\s+(?:(?:lite|mycket|något|betydligt|ännu|slightly|much|even)\s+)*(?:[\p{L}-]+are|större|mindre|bättre|sämre|längre|högre|lägre|äldre|yngre|färre|[a-z]+er)(?=\s*(?:[.!?]|$)|\s+(?:på|i|än|för|så|on|in|than|for|so)\s+)`,
+  "iu",
+);
 const REVIEW_SITE_TARGET = uWordRegex(
-  REVIEW_REWRITE_TARGET.source + "|" +
+  REVIEW_REWRITE_TARGET.source + "|" + REVIEW_COMPARATIVE_REFERENCE.source + "|" +
     String.raw`(?:(?:en|ett|a|an|den|det|de|min|mitt|mina|din|ditt|dina|vår|vårt|våra|ny|nytt|nya|the|my|our|your|[\p{L}-]+s)\s+){0,3}` +
     "(?:(?:knapp|sektion)(?:en|ar(?:na)?)?|bild(?:en|er(?:na)?)?|logg(?:a|an|or(?:na)?)|" +
     "bakgrund(?:en|er(?:na)?)?|färg(?:en|er(?:na)?)?|storlek(?:en)?|layout(?:en)?|design(?:en)?|" +
