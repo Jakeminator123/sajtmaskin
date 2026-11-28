@@ -184,7 +184,15 @@ class WarmWorker:
     def _extend(self, age=0, reserve=None):
         now = time.monotonic()
         end = now + self.idle_seconds - age
-        cold = self.state in ("sleeping", "failed", "cooling") and self.until <= now
+        # A live queued job owns the next pod's funded start while the old pod
+        # closes, even if visitor idle time expires before cleanup finishes.
+        pending_start = self.state == "cooling" and self.paid_until > now and any(
+            not future.done() for _, future, _ in self.queue
+        )
+        cold = (
+            self.state in ("sleeping", "failed", "cooling")
+            and self.until <= now and not pending_start
+        )
         paid_end = max(end, now + COLD_SECONDS) if cold else end
         # Activation reserves its whole requirement in one transaction. A
         # refused longer idle period must not consume a partial cold allowance.

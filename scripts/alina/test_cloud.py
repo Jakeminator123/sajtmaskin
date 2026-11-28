@@ -141,6 +141,55 @@ class WarmWorkerTests(unittest.TestCase):
                     release.set()
                     worker.close()
 
+    def test_two_jobs_share_one_funded_start_while_old_pod_closes_past_idle(self):
+        cleanup, release = threading.Event(), threading.Event()
+        reservations = []
+
+        class SlowClose(FakePod):
+            def close(self):
+                cleanup.set()
+                release.wait(5)
+                super().close()
+
+        def reserve(seconds):
+            if sum(reservations) + seconds > 0.74 * 3600:
+                raise ValueError("budget")
+            reservations.append(seconds)
+
+        old, new = SlowClose(None), FakePod(None)
+        pods = [old, new]
+        with patch.object(cloud, "COLD_SECONDS", 1116), \
+                patch.object(cloud.time, "monotonic", return_value=1000) as clock:
+            worker = WarmWorker(None, reserve, idle_seconds=60, factory=lambda _: pods.pop(0))
+            try:
+                worker.activity()
+                self.assertTrue(old.started.wait(3))
+                with worker.condition:
+                    clock.return_value = 1061
+                    worker.condition.notify_all()
+                self.assertTrue(cleanup.wait(3))
+                with ThreadPoolExecutor(2) as pool:
+                    first = pool.submit(worker.render, "next-a", reserve)
+                    with worker.condition:
+                        self.assertTrue(worker.condition.wait_for(lambda: len(worker.queue) == 1, timeout=3))
+                        paid = worker.paid_until
+                        clock.return_value = 1122
+                    second = pool.submit(worker.render, "next-b", reserve)
+                    with worker.condition:
+                        self.assertTrue(worker.condition.wait_for(
+                            lambda: len(worker.queue) == 2 or second.done(), timeout=3))
+                        self.assertEqual(len(worker.queue), 2)
+                        self.assertEqual(worker.paid_until, paid)
+                    self.assertEqual([s for s in reservations if s], [1320, 1320])
+                    release.set()
+                    self.assertEqual(first.result(3), 0.02)
+                    self.assertEqual(second.result(3), 0.02)
+                self.assertEqual(new.jobs, ["next-a", "next-b"])
+                self.assertEqual([s for s in reservations if s], [1320, 1320])
+            finally:
+                release.set()
+                worker.close()
+
     def test_timed_out_queued_job_is_cancelled_before_reservation_or_provider(self):
         active, release = threading.Event(), threading.Event()
 
