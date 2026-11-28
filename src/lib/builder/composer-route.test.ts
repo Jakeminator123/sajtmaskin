@@ -24,6 +24,7 @@ describe("agentens längdgräns i kompositören", () => {
   it.each([
     ["agent", longOrder],
     ["auto", longOrder + " Ändra ingenting."],
+    ["auto", longOrder + " Stopp!"],
     ["auto", "Vad tycker du om sajten? " + longOrder],
     ["build", longOrder + " Ändra ingenting."],
   ] as const)("blockerar lång lästext i %s utan att göra den till bygge", (mode, text) => {
