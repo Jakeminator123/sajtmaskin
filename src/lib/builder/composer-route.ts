@@ -24,6 +24,7 @@
 import { uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import { isExplicitOpenClawWebSearch, requestedSourcePageUrl } from "@/lib/openclaw/source-page";
 import { parseArmingDirective, parseStopDirective } from "@/lib/openclaw/debug/armed-mandate";
+import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "@/lib/openclaw/message-validation";
 
 export type ComposerMode = "auto" | "agent" | "build";
 export type ComposerRoute = "agent" | "build" | "blocked";
@@ -422,7 +423,7 @@ const SITE_REVIEW_OPENER = new RegExp(
 // Bilagebyggens öppningar är avsiktligt smala. En blandad granskning måste
 // även känna igen skrivinstruktioner som «skriv om» och «korta ner».
 const SITE_REVIEW_CHANGE = uWordRegex(
-  "byt(?:a)?(?: ut)?|ändra|uppdatera|justera|flytta|ersätt(?:a)?|ersatt(?:a)?|" +
+  BUILD_OPENERS.source + "|byt(?:a)?(?: ut)?|sätt(?:a)?|satt(?:a)?|ändra|uppdatera|justera|flytta|ersätt(?:a)?|ersatt(?:a)?|" +
     "lägg(?:a)? (?:till|in)|lagg(?:a)? (?:till|in)|ta bort|bygg(?:a)?|skapa|gör(?:a)?(?: om)?|gor(?:a)?(?: om)?|" +
     "fixa|rätta|ratta|infoga|implementera|centrera|förstora|forstora|förminska|forminska|" +
     "skriv(?:a)? om|korta(?: ner)?|förkorta|forkorta|minska|öka|oka|radera|dölj(?:a)?|dolj(?:a)?|göm(?:ma)?|gom(?:ma)?|" +
@@ -430,6 +431,9 @@ const SITE_REVIEW_CHANGE = uWordRegex(
   "iu",
 );
 const REVIEW_ACTION_NEGATION = uWordRegex("inte|ej|aldrig|not|never", "iu");
+// Relativsatser och den beställda måltexten beskriver objektet, inte ett
+// nekande av handlingen: «bilden som inte laddas», «rubriken till Inte idag».
+const REVIEW_OBJECT_DETAIL = uWordRegex("som|vilken|vilket|vilka|that|which|till|to|with", "iu");
 const REVIEW_REPORT_OBJECT = uWordRegex(
   String.raw`(?:(?:en|ett|din|ditt|dina|min|mitt|mina|the|a|an|your|my)\s+(?:[\p{L}-]+\s+){0,3})?(?:${POLITE_REVIEW_OBJECT.source}|sammanfattning|beskrivning|redogörelse|rapport|svar|observation|summary|description|report|answer)`,
   "iu",
@@ -443,6 +447,17 @@ const REVIEW_REWRITE_TARGET = uWordRegex(
     "(?:(?:under)?rubrik(?:en|er(?:na)?)?|(?:knapp|länk|bröd|bild)?text(?:en|er(?:na)?)?|" +
     "ingress(?:en|er(?:na)?)?|styck(?:e|et|en(?:a)?)|(?:sid)?titel(?:n)?|(?:sid)?titlar(?:na)?|titles?|headlines?|copy|paragraphs?)|" +
     String.raw`(?:den|det|detta|dem|dessa|it|this|that|them)(?=\s*(?:[.!?]|$)|\s+(?:till|to|in)\s+)`,
+  "iu",
+);
+// «Gör/skapa» kan även beställa en rapport. Okända rapportobjekt förblir
+// läsande; dessa generella verb behöver ett uttryckligt sajtobjekt.
+const REVIEW_GENERIC_CHANGE = uWordRegex("(?:gör(?:a)?|gor(?:a)?|skapa|make|create)$", "iu");
+const REVIEW_SITE_TARGET = uWordRegex(
+  REVIEW_REWRITE_TARGET.source + "|" +
+    String.raw`(?:(?:en|ett|a|an|den|det|de|min|mitt|mina|din|ditt|dina|vår|vårt|våra|ny|nytt|nya|the|my|our|your|[\p{L}-]+s)\s+){0,3}` +
+    "(?:(?:knapp|sektion)(?:en|ar(?:na)?)?|bild(?:en|er(?:na)?)?|logg(?:a|an|or(?:na)?)|" +
+    "bakgrund(?:en|er(?:na)?)?|färg(?:en|er(?:na)?)?|storlek(?:en)?|layout(?:en)?|design(?:en)?|" +
+    "sida(?:n|or(?:na)?)?|sajt(?:en|er(?:na)?)?|(?:kontakt)?formulär(?:et|en(?:a)?)?|meny(?:n|er(?:na)?)?|hero|header|footer)",
   "iu",
 );
 const REVIEW_REPORT_REFERENCE = uWordRegex("(?:det|den|what) (?:du|ni|you) (?:ser|läser|see|read)", "iu");
@@ -466,11 +481,12 @@ function reviewClauseChange(clause: string): "positive" | "read" | undefined {
   // «Skriv om dina observationer» kan be om en rapport. En omskrivning
   // behöver ett uttryckligt textobjekt eller en referens till det granskade.
   if (REVIEW_REWRITE_VERB.test(opener[0]) && !matchesAtStart(REVIEW_REWRITE_TARGET, object)) return "read";
+  if (REVIEW_GENERIC_CHANGE.test(opener[0]) && !matchesAtStart(REVIEW_SITE_TARGET, object)) return "read";
   // «Gör en bedömning» skriver ett svar; «gör rubriken större efter din
   // bedömning» beställer däremot en sajtändring.
-  // Nekandet behöver inte följa direkt på verbet («korta absolut inte»).
-  // En oklar negerad sats i en granskning får inte ge ändringsmedgivande.
-  return !object || REVIEW_ACTION_NEGATION.test(object) ||
+  // Nekandet behöver inte följa direkt på verbet («korta absolut inte»),
+  // men dess scope slutar före objektets relativsats eller ersättningstext.
+  return !object || REVIEW_ACTION_NEGATION.test(object.split(REVIEW_OBJECT_DETAIL)[0]) ||
     matchesAtStart(REVIEW_REPORT_OBJECT, object) || opensWithQuestionWord(object) ||
     matchesAtStart(REVIEW_REPORT_REFERENCE, object)
     ? "read" : "positive";
@@ -554,7 +570,8 @@ export type ComposerBlockReason =
   | "no-chat"
   | "agent-not-configured"
   | "agent-unavailable"
-  | "attachments";
+  | "attachments"
+  | "agent-message-too-long";
 
 export interface ComposerDecision {
   route: ComposerRoute;
@@ -575,10 +592,15 @@ function agentBlockReason(input: ResolveComposerRouteInput): ComposerBlockReason
  * och blockeringstexten läser samma beslut som själva utskicket.
  */
 export function resolveComposerDecision(input: ResolveComposerRouteInput): ComposerDecision {
+  const agentMessageTooLong = input.text.trim().length > OPENCLAW_CHAT_MAX_CONTENT_CHARS;
   const agentReachable = input.agentAvailable && input.hasChat &&
     (!input.hasAttachments || input.hasAgentReadableAttachments === true);
-  const toAgent = (): ComposerDecision =>
-    agentReachable ? { route: "agent" } : { route: "blocked", blockReason: agentBlockReason(input) };
+  const toAgent = (): ComposerDecision => {
+    if (!agentReachable) return { route: "blocked", blockReason: agentBlockReason(input) };
+    return agentMessageTooLong
+      ? { route: "blocked", blockReason: "agent-message-too-long" }
+      : { route: "agent" };
+  };
   if (
     input.mode === "agent" ||
     (input.mode === "auto" && Boolean(parseArmingDirective(input.text) || parseStopDirective(input.text, "leading"))) ||
@@ -597,7 +619,7 @@ export function resolveComposerDecision(input: ResolveComposerRouteInput): Compo
     // Auto lets the armed orchestrator choose a quick edit or a full build.
     // Attachments stay on the builder path until every edit input can be
     // carried through the agent's action handoff.
-    return agentReachable && input.agentCanBuild === true && !input.hasAttachments
+    return agentReachable && input.agentCanBuild === true && !input.hasAttachments && !agentMessageTooLong
       ? { route: "agent" }
       : { route: "build" };
   }
@@ -606,7 +628,7 @@ export function resolveComposerDecision(input: ResolveComposerRouteInput): Compo
     return toAgent();
   }
   if (!agentReachable || input.hasAttachments) return { route: "build" };
-  return input.agentCanBuild === false ? { route: "build" } : { route: "agent" };
+  return input.agentCanBuild === false ? { route: "build" } : toAgent();
 }
 
 /** Slutgiltigt val för ett utskick från komposern. */
@@ -625,6 +647,10 @@ export interface ComposerRouteDescription {
 }
 
 const BLOCKED_DESCRIPTIONS: Record<ComposerBlockReason, { label: string; hint: string }> = {
+  "agent-message-too-long": {
+    label: "Sajtagenten tar emot högst 8 000 tecken",
+    hint: "Sajtagenten tar emot högst 8 000 tecken. Korta texten eller välj Bygg om du vill ändra sajten.",
+  },
   "no-chat": {
     label: "Fråga – går först när sajten finns",
     hint: "Sajtagenten kan svara efter första bygget. Beskriv först vad du vill bygga.",
@@ -692,7 +718,7 @@ export function describeComposerDecision(
       reason === "attachments"
         ? describeAttachmentBlock(context.attachmentKinds)
         : BLOCKED_DESCRIPTIONS[reason];
-    if (context.mode === "build") {
+    if (context.mode === "build" && reason !== "agent-message-too-long") {
       return {
         tone: "blocked",
         label: blocked.label,

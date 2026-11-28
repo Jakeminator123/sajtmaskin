@@ -262,6 +262,8 @@ it.each([
   "Granska designen på sajten. Gör en kort analys av designen.",
   "Granska designen på sajten. Gör din bedömning av designen.",
   "Granska designen på sajten. Skriv om dina observationer.",
+  "Granska designen på sajten. Gör en lista över de tre största problemen.",
+  "Granska designen på sajten. Ta inte bort bilden som inte laddas.",
   "Granska designen på sajten. Skriv om dina synpunkter på startsidan.",
   "Granska designen på sajten. Skriv om den utförliga redogörelsen.",
   "Granska designen på sajten. Skriv om mina observationer kring sidans rubriker.",
@@ -277,6 +279,8 @@ it.each([
 
 it.each([
   "Granska designen på sajten och byt rubriken.",
+  "Granska designen på sajten. Sätt rubriken till Välkommen.",
+  "Granska designen på sajten. Ta bort bilden som inte laddas.",
   "Granska designen på sajten. Skriv om texterna på startsidan.",
   "Granska designen på sajten. Skriv om sidans rubrik till Välkommen.",
   "Granska designen på sajten. Kan du skriva om startsidans rubriker?",

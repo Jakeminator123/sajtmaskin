@@ -307,6 +307,8 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     ["Auto", "Granska designen på sajten. Använd skärmbilderna som underlag för din bedömning."],
     ["Auto", "Granska designen på sajten. Skriv om dina observationer kring sidans rubriker."],
     ["Auto", "Granska designen på sajten. Skriv inte om sidans rubriker."],
+    ["Auto", "Granska designen på sajten. Gör en lista över de tre största problemen."],
+    ["Auto", "Granska designen på sajten. Ta inte bort bilden som inte laddas."],
   ])("skickar bildfrågan till läsvägen i %s: %s", async (mode, text) => {
     const context = { page: "builder", chatId: "chat_1", activeVersionId: "v1" };
     window.__SITEMASKIN_CONTEXT = context as typeof window.__SITEMASKIN_CONTEXT;
@@ -342,6 +344,8 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     "Granska designen på sajten. Beskriv rubriken och skriv om den till Välkommen.",
     "Granska designen på sajten. Skriv om texterna på startsidan.",
     "Granska designen på sajten. Skriv om sidans rubrik till Välkommen.",
+    "Granska designen på sajten. Sätt rubriken till Välkommen.",
+    "Granska designen på sajten. Ta bort bilden som inte laddas.",
     "Granska designen på sajten. Beskriv rubriken och korta ner den till tre ord.",
     "Granska sajten. Ändra inte färgerna men skriv om rubriken till Välkommen.",
   ])("behåller ändringsmedgivandet när en granskning även beställer en ändring: %s", async text => {
@@ -361,6 +365,43 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
     expect(body.readTask).toBeUndefined();
     expect(body.buildConsent).toBe(true);
+    expect(build).not.toHaveBeenCalled();
+  });
+
+  it("bevarar hela ändringsordern på 8060 tecken via den vanliga Auto-inmatningen", async () => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    useOpenClawStore.setState({ editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"] });
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    const ending = " Sista krav: behåll kontaktformuläret.";
+    const prefix = "Ändra startsidans layout. ";
+    const text = prefix + "a".repeat(8060 - prefix.length - ending.length) + ending;
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
+
+    await typeAndSend(text);
+
+    expect(text).toHaveLength(8060);
+    expect(build).toHaveBeenCalledExactlyOnceWith(text, expect.anything());
+    expect(agent.send).not.toHaveBeenCalled();
+  });
+
+  it.each(["Fråga", "Auto"])("behåller långt utkast och visar längdgränsen i %s", async mode => {
+    const { toast } = await import("sonner");
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    useOpenClawStore.setState({ editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"] });
+    const build = vi.fn();
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
+    if (mode === "Fråga") fireEvent.click(screen.getByRole("menuitemradio", { name: "Fråga" }));
+    const text = (mode === "Fråga" ? "Ändra layouten. " : "Vad tycker du om sajten? ") + "a".repeat(8060);
+    const textarea = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" });
+    await act(async () => { fireEvent.change(textarea, { target: { value: text } }); });
+    expect(screen.getByTestId("composer-route-hint").textContent).toContain("8 000");
+    await act(async () => { fireEvent.keyDown(textarea, { key: "Enter" }); });
+
+    expect(textarea.value).toBe(text);
+    expect(vi.mocked(toast)).toHaveBeenCalledWith(expect.stringContaining("Utkastet finns kvar"));
+    expect(agent.send).not.toHaveBeenCalled();
     expect(build).not.toHaveBeenCalled();
   });
 
