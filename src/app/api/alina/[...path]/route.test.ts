@@ -70,6 +70,11 @@ it("passes only the elapsed time for activity and rejects future activity", asyn
   expect(forwardAlina).toHaveBeenCalledTimes(1);
 });
 
+it("does not accept a browser-selected gateway or environment for diagnostics", async () => {
+  await post({check: "accounts", gatewayUrl: "http://127.0.0.1/private", environment: "production"}, "diagnostics");
+  expect(forwardAlina).toHaveBeenCalledWith(expect.anything(), "/api/alina/diagnostics", {check: "accounts"});
+});
+
 it("keeps the editor recording fixed across methods and rejects invalid tempo", async () => {
   alinaUser.mockResolvedValue({ owner: undefined, name: "" });
   const body = {kind: "reply", text: "Hej.", method: "visemes", voice: "sanna", tempo: 1.25};

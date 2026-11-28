@@ -161,6 +161,11 @@ export function BuilderShellContent(vm: BuilderViewModel) {
     surface: previewSurface,
     setMobileTab,
   });
+  const setPreviewViewMode = previewSurface.setViewMode;
+  const showSitemapPreview = useCallback(() => {
+    setPreviewViewMode("preview");
+    if (!isDesktopShell) setMobileTab("preview");
+  }, [setPreviewViewMode, isDesktopShell, setMobileTab]);
 
   // Builder-brygga (plan 2026-10-22 «En chatt», E4): Sajtagentens byggkommandon
   // går genom samma INLINDADE `sendMessage` som Skicka-knappen — den binder
@@ -472,7 +477,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
               composerTurnsKept={composerTurnsKept}
               embedded={!isDesktopShell}
               visible={isDesktopShell || mobileTab === "chat"}
-              onShowPreview={isDesktopShell ? undefined : () => setMobileTab("preview")}
+              onShowPreview={showSitemapPreview}
               onExit={closeCube}
             />
           ) : null}

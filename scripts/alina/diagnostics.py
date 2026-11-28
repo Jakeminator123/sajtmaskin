@@ -103,20 +103,9 @@ def safe_result(check):
         return "Inget säkert saldobesked från tjänsten."
 
 
-def site_gateway():
-    req = urllib.request.Request("https://sajtmaskin.se/api/openclaw/health",
-                                 headers={"User-Agent": "Alina-Studio/1.0"})
-    try:
-        status = read_json("OpenClaw", req, timeout=6)
-    except ProviderIssue:
-        return "Sajtens OpenClaw kunde inte bekräftas. Kontrollera gatewayen i Render. Fakturastatus okänd."
-    if status.get("status") == "ok":
-        return "Sajtens befintliga OpenClaw svarar. Render-fakturor visas i driftkontot."
-    return "Sajtens gateway rapporterar ett driftfel. Fakturastatus okänd."
-
-
 def accounts(hosted):
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        gpu, voice, gateway = pool.map(safe_result, (balance, subscription, site_gateway))
-    return {"RunPod": gpu, "ElevenLabs": voice, "OpenClaw / Render": gateway,
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        gpu, voice = pool.map(safe_result, (balance, subscription))
+    return {"RunPod": gpu, "ElevenLabs": voice,
+            "OpenClaw / Render": "Ej kontrollerad här. Källa: talservern saknar chattens gatewaykonfiguration. Öppna driftpanelen via chattsajten.",
             "Talserver": "Studions fjärrserver svarar." if hosted else "Studion körs på din dator."}
