@@ -5,6 +5,15 @@ import diagnostics
 
 
 class ProviderDiagnosticsTest(unittest.TestCase):
+    def test_standalone_speech_server_never_substitutes_production_gateway_health(self):
+        with patch.object(diagnostics, "balance", return_value="GPU"), \
+                patch.object(diagnostics, "subscription", return_value="Röst"), \
+                patch.object(diagnostics, "read_json") as network:
+            result = diagnostics.accounts(hosted=True)
+        network.assert_not_called()
+        self.assertIn("Ej kontrollerad", result["OpenClaw / Render"])
+        self.assertIn("talservern", result["OpenClaw / Render"])
+
     def test_billing_permission_does_not_report_an_invalid_voice_key(self):
         issue = diagnostics.classify("ElevenLabs", 401, {"detail": {"status": "missing_permissions",
                                                                     "message": "requires user_read"}})

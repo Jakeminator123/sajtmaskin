@@ -31,7 +31,7 @@ interface ReadTaskConversation {
   spoken?: boolean;
 }
 
-async function readBuilderContext(request: Request, conversation: ReadTaskConversation, reviewCurrentSite: boolean) {
+async function readBuilderContext(request: Request, question: string, conversation: ReadTaskConversation, reviewCurrentSite: boolean) {
   const context = conversation.context;
   const chatId = typeof context?.chatId === "string" ? context.chatId.trim() : "";
   const versionId = typeof context?.activeVersionId === "string" ? context.activeVersionId.trim() : "";
@@ -44,7 +44,7 @@ async function readBuilderContext(request: Request, conversation: ReadTaskConver
 
   const verifiedContext = { ...context, chatId, activeVersionId: owned.version.id };
   const message = await buildOpenClawContextSystemMessage({
-    messages: [],
+    messages: [{ role: "user", content: question }],
     context: verifiedContext,
     navigate: true,
     fullCodeContextMaxChars: 12_000,
@@ -129,7 +129,7 @@ export async function answerOpenClawReadTask(request: Request, raw: unknown, que
     }
 
     try {
-      const builder = await readBuilderContext(request, conversation, reviewCurrentSite);
+      const builder = await readBuilderContext(request, text, conversation, reviewCurrentSite);
       if (reviewCurrentSite && !builder.text) {
         return NextResponse.json({ error: "Öppna en version av din sajt för att granska dess utseende." }, { status: 422 });
       }

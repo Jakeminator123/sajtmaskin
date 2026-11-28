@@ -136,6 +136,7 @@ export function useBuilderEffects({
         body: JSON.stringify({
           templateId,
           quality,
+          modelTier: selectedModelTier,
           ...(appProjectId ? { projectId: appProjectId } : {}),
         }),
         signal: controller.signal,

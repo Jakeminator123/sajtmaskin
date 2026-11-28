@@ -67,6 +67,30 @@ afterEach(() => {
 });
 
 describe("useBuilderGenerationPreferences — generationsval per chatt", () => {
+  it.each(["anthropic", "codex"] as const)("behåller %s före och efter serveråterställning", (modelTier) => {
+    writeChatGenerationSettings("chat_legacy", { modelTier, imageGenerations: false });
+    const local = renderHook(
+      ({ serverModelTier }) => useHarness("chat_legacy", serverModelTier),
+      { initialProps: { serverModelTier: undefined as ModelTier | undefined } },
+    );
+    expect(local.result.current.selectedModelTier).toBe(modelTier);
+    expect(local.result.current.isModelTierReady()).toBe(true);
+    local.rerender({ serverModelTier: modelTier });
+    expect(local.result.current.selectedModelTier).toBe(modelTier);
+    local.unmount();
+
+    localStorage.clear();
+    const fresh = renderHook(
+      ({ serverModelTier }) => useHarness("chat_legacy", serverModelTier),
+      { initialProps: { serverModelTier: undefined as ModelTier | undefined } },
+    );
+    expect(fresh.result.current.isModelTierReady()).toBe(false);
+    fresh.rerender({ serverModelTier: modelTier });
+    expect(fresh.result.current.selectedModelTier).toBe(modelTier);
+    expect(fresh.result.current.isModelTierReady()).toBe(true);
+    expect(readChatGenerationSettings("chat_legacy")?.modelTier).toBe(modelTier);
+  });
+
   it("byter från A till B utan att skriva A:s nivå medan B laddas", () => {
     writeChatGenerationSettings("chat_a", { modelTier: "ultra", imageGenerations: false });
     const { result, rerender } = renderHook(

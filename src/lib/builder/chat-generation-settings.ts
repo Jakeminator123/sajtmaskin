@@ -1,7 +1,4 @@
-import {
-  DEFAULT_IMAGE_GENERATIONS,
-  MODEL_TIER_OPTIONS,
-} from "@/lib/builder/defaults";
+import { DEFAULT_IMAGE_GENERATIONS } from "@/lib/builder/defaults";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
 import { canonicalizeModelId, DEFAULT_MODEL_ID } from "@/lib/models/catalog";
 
@@ -13,14 +10,13 @@ export type ChatGenerationSettings = {
 export type CreatedChatGenerationSettings = ChatGenerationSettings & { chatId: string };
 
 const CHAT_GENERATION_SETTINGS_PREFIX = "sajtmaskin:chatGenerationSettings:";
-const MODEL_TIER_SET = new Set<ModelTier>(MODEL_TIER_OPTIONS.map((option) => option.value));
 
 function buildChatGenerationSettingsKey(chatId: string): string {
   return `${CHAT_GENERATION_SETTINGS_PREFIX}${chatId}`;
 }
 
 export function resolveBuilderModelTier(tier: ModelTier | null | undefined): ModelTier {
-  return tier && MODEL_TIER_SET.has(tier) ? tier : DEFAULT_MODEL_ID;
+  return canonicalizeModelId(tier) ?? DEFAULT_MODEL_ID;
 }
 
 export function readChatGenerationSettings(chatId: string): ChatGenerationSettings | null {
@@ -32,10 +28,8 @@ export function readChatGenerationSettings(chatId: string): ChatGenerationSettin
     if (!parsed || typeof parsed !== "object") return null;
     const canonicalModelTier = canonicalizeModelId(parsed.modelTier);
     if (!canonicalModelTier) return null;
-    // A chat saved on a tier that is no longer in the slider (codex, anthropic)
-    // must open on the default tier. Returning null would keep whatever the
-    // slider showed for the previous chat, and the save effect would then
-    // persist that onto this chat.
+    // Persisted compatibility profiles retain their routing even when the
+    // slider no longer offers them for new selections.
     return {
       modelTier: resolveBuilderModelTier(canonicalModelTier),
       imageGenerations:

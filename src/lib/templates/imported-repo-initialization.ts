@@ -5,6 +5,7 @@ import {
 } from "@/lib/db/services/generation-telemetry";
 import { sanitizeOrchestrationSnapshotForStorage } from "@/lib/gen/orchestration-snapshot";
 import type { CodeFile } from "@/lib/gen/parser";
+import type { CanonicalModelId } from "@/lib/models/catalog";
 import { findPackageTreeConflictsInFiles } from "@/lib/gen/validation/package-tree-compat";
 import type { ImportedRepoBaselineSnapshot, ImportedRepoOrigin } from "./imported-repo-contract";
 
@@ -13,6 +14,7 @@ export interface PersistImportedRepoInitializationInput {
   versionId: string;
   filesRevision?: string | null;
   model: string;
+  modelTier?: CanonicalModelId;
   buildIntent?: string | null;
   files: readonly CodeFile[];
   origin: ImportedRepoOrigin;
@@ -96,6 +98,7 @@ export async function persistImportedRepoInitialization(
       lastChatId: input.chatId,
       filesRevision,
       buildIntent: input.buildIntent ?? null,
+      ...(input.modelTier ? { modelTier: input.modelTier } : {}),
       capturedAt: new Date().toISOString(),
       importedRepoBaseline: { ...input.baseline },
     });
