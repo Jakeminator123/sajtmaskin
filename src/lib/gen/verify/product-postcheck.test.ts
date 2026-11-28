@@ -1050,6 +1050,70 @@ describe("runProductPostcheck browser-startpunkt", () => {
     expect(result.skippedReason).toBeNull();
   });
 
+  it.each([
+    { scenario: "sen hydrering", startup: "hydrate", clicks: 2, blocked: false },
+    { scenario: "networkidle före färdig dokumentladdning", startup: "earlyIdle", clicks: 2, blocked: false },
+    { scenario: "fortsatt trasig meny", startup: "broken", clicks: 2, blocked: true },
+    { scenario: "meny öppnad under väntan", startup: "opened", clicks: 1, blocked: false },
+    { scenario: "trasig meny efter lyckad uppstart", startup: "settled", clicks: 2, blocked: true },
+    { scenario: "meny redo vid första klicket", startup: "healthy", clicks: 1, blocked: false },
+  ])("kontrollerar mobilmeny vid $scenario", async ({ startup, clicks, blocked }) => {
+    const trigger = document.createElement("button");
+    trigger.textContent = "Meny";
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.checkVisibility = () => true;
+    const openMenu = () => trigger.setAttribute("aria-expanded", "true");
+    if (startup === "healthy") trigger.addEventListener("click", openMenu);
+    const click = vi.spyOn(trigger, "click");
+    document.body.appendChild(trigger);
+
+    const desktop = fakePage([
+      liveBootProbe,
+      { anchors: [], images: [], ctas: [], forms: [] },
+      false,
+    ]);
+    const mobile = fakePage([]);
+    mobile.evaluate.mockImplementation(async (pageFunction?: unknown, arg?: string) => {
+      if (typeof pageFunction === "function" && pageFunction.name === "probeMobileMenuInBrowser") {
+        return pageFunction(arg);
+      }
+      return false;
+    });
+    if (startup === "hydrate" || startup === "broken") {
+      mobile.waitForLoadState.mockRejectedValueOnce(new Error("networkidle timeout"));
+    }
+    mobile.waitForTimeout.mockImplementationOnce(async () => {
+      if (startup === "hydrate" || startup === "earlyIdle") {
+        trigger.addEventListener("click", openMenu);
+      } else if (startup === "opened") {
+        openMenu();
+      }
+    });
+    launchCaptureBrowserMock.mockResolvedValue({
+      newPage: vi.fn().mockResolvedValueOnce(desktop).mockResolvedValueOnce(mobile),
+      close: vi.fn(async () => {}),
+    });
+
+    try {
+      const result = await runProductPostcheck({
+        previewUrl: "https://vm-fly-jakem.fly.dev/chat_1",
+        chatId: "chat_1",
+        versionId: "v1",
+      });
+      expect(result.skipped).toBe(false);
+      expect(result.productBlocked).toBe(blocked);
+      expect(codes(result)).toEqual(blocked ? ["mobile_menu_failed"] : []);
+      expect(click).toHaveBeenCalledTimes(clicks);
+      expect(mobile.waitForLoadState).toHaveBeenCalledTimes(startup === "healthy" ? 1 : 2);
+      expect(mobile.waitForTimeout).toHaveBeenCalledTimes(startup === "healthy" ? 0 : 1);
+      if (startup !== "healthy") {
+        expect(mobile.waitForLoadState).toHaveBeenLastCalledWith("load", { timeout: 8_000 });
+      }
+    } finally {
+      trigger.remove();
+    }
+  });
+
   it("ytar en Chromium-core-dump under körningen som warning, inte bakom passed", async () => {
     // Preview 2026-09-08 (chat 4a2aa301): v1 loggade passed + live review pass
     // medan core.chromium.29 skrevs i samma lambda. Utan warning försvinner

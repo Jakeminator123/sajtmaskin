@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useReducer } from "react";
+import { classifyComposerIntent } from "@/lib/builder/composer-route";
 import {
   FIRST_BUILD_STEPS,
   FOLLOW_UP_STEPS,
@@ -144,7 +145,12 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
       const active = state.versions.find((v) => v.id === state.activeVersionId) ?? null;
       const messageId = nextId("m");
 
-      if (active && state.composerMode === "ask") {
+      const asksForReply = state.composerMode === "ask" ||
+        (state.composerMode === "auto" && Boolean(active || state.pending) &&
+          classifyComposerIntent(action.prompt) === "agent");
+      // Avgör avsikten när meddelandet skickas. Bara bygguppdrag går i kön,
+      // så ett senare lägesbyte kan inte göra en fråga till en ändring.
+      if (asksForReply) {
         return {
           ...state,
           selectedSection: null,

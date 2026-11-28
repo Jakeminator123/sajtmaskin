@@ -7,6 +7,7 @@ import {
 } from "@/lib/builder/builder-cube-preference";
 import { CUBE_LAYOUT_STORAGE_KEY, defaultCubeLayout } from "@/components/builder/cube/cube-layout-storage";
 import type { BuilderViewModel } from "../useBuilderPageController";
+import type { PreviewSurfaceState } from "@/components/builder/preview-panel/usePreviewSurfaceMode";
 
 const lifecycle = vi.hoisted(() => ({ mount: vi.fn(), unmount: vi.fn() }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
@@ -33,7 +34,13 @@ vi.mock("@/components/builder/chat/MessageList", () => ({
   ),
 }));
 vi.mock("@/components/builder/preview-panel/PreviewPanel", () => ({
-  PreviewPanel: () => <div data-testid="shell-preview">Sajtens förhandsvisning</div>,
+  PreviewPanel: ({ surface }: { surface: PreviewSurfaceState }) => (
+    <div data-testid="shell-preview" data-view-mode={surface.viewMode}>
+      Sajtens förhandsvisning
+      <button onClick={surface.toggleCodeView}>Kod</button>
+      <button onClick={surface.toggleElementRegistry}>Elementregister</button>
+    </div>
+  ),
 }));
 vi.mock("@/components/builder/shell/BuilderHeader", () => ({ BuilderHeader: () => <header>Byggaren</header> }));
 vi.mock("@/components/builder/shell/BuilderPreviewTools", () => ({ BuilderPreviewTools: () => null }));
@@ -84,14 +91,19 @@ vi.mock("./use-f3-tips-chrome", async () => {
     },
   };
 });
-vi.mock("./use-preview-layout", async (original) => ({
-  ...await original<typeof import("./use-preview-layout")>(),
-  useShellPreviewLayout: () => ({
-    previewSurface: { inspectMode: false, setInspectMode: vi.fn() },
-    chatOutputCollapse: { expand: vi.fn(), toggle: vi.fn() },
-    isChatOutputCollapsed: false,
-  }),
-}));
+vi.mock("./use-preview-layout", async (original) => {
+  const { usePreviewSurfaceMode } = await import("@/components/builder/preview-panel/usePreviewSurfaceMode");
+  return {
+    ...await original<typeof import("./use-preview-layout")>(),
+    useShellPreviewLayout: () => ({
+      previewSurface: usePreviewSurfaceMode({
+        previewUrl: "https://example.test", canShowCode: true, inspectorEnabled: true,
+      }),
+      chatOutputCollapse: { expand: vi.fn(), toggle: vi.fn() },
+      isChatOutputCollapsed: false,
+    }),
+  };
+});
 
 import { BuilderShellContent } from "./shell-content";
 
@@ -125,6 +137,23 @@ afterEach(() => {
 });
 
 describe("BuilderShellContent mobile cube entry", () => {
+  it.each([
+    [360, "Kod", "code"], [360, "Elementregister", "registry"],
+    [900, "Kod", "code"], [900, "Elementregister", "registry"],
+  ] as const)("shows the selected sitemap page after %s px %s view", (width, label, mode) => {
+    mobileViewport(width);
+    setBuilderCubeEnabled(true);
+    render(<BuilderShellContent {...viewModel()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Förhandsvisning" }));
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    expect(screen.getByTestId("shell-preview").dataset.viewMode).toBe(mode);
+    fireEvent.click(screen.getByRole("tab", { name: "Byggvyer" }));
+    fireEvent.click(within(screen.getByRole("tablist", { name: "Sidor" })).getByRole("tab", { name: "Sajtkarta" }));
+    fireEvent.click(screen.getByRole("button", { name: "Öppna Om sajten" }));
+    expect(screen.getByRole("tab", { name: "Förhandsvisning" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByTestId("shell-preview").dataset.viewMode).toBe("preview");
+  });
+
   it.each([360, 900])("opens all six views at %i px and preserves one composer through preview and opt-out", (width) => {
     mobileViewport(width);
     setBuilderCubeEnabled(true);
