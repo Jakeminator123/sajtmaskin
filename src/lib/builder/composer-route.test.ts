@@ -11,6 +11,33 @@ import {
   type ComposerMode,
 } from "./composer-route";
 import { createArmedMandate, parseArmingDirective } from "@/lib/openclaw/debug/armed-mandate";
+import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "@/lib/openclaw/message-validation";
+
+describe("agentens längdgräns i kompositören", () => {
+  const availability = { hasChat: true, hasAttachments: false, agentAvailable: true, agentCanBuild: true };
+  const longOrder = "Ändra startsidans layout. " + "a".repeat(8_000) + " Behåll formuläret.";
+
+  it("skickar hela långa ändringsordern till byggmotorn i Auto", () => {
+    expect(resolveComposerDecision({ ...availability, mode: "auto", text: longOrder })).toEqual({ route: "build" });
+  });
+
+  it.each([
+    ["agent", longOrder],
+    ["auto", longOrder + " Ändra ingenting."],
+    ["auto", longOrder + " Stopp!"],
+    ["auto", "Vad tycker du om sajten? " + longOrder],
+    ["build", longOrder + " Ändra ingenting."],
+  ] as const)("blockerar lång lästext i %s utan att göra den till bygge", (mode, text) => {
+    const decision = resolveComposerDecision({ ...availability, mode, text });
+    expect(decision).toEqual({ route: "blocked", blockReason: "agent-message-too-long" });
+    expect(describeComposerDecision(decision, { mode, hasChat: true }).hint).toContain("8 000");
+  });
+
+  it("behåller agentens Auto-väg vid den accepterade gränsen", () => {
+    const text = "Ändra " + "a".repeat(OPENCLAW_CHAT_MAX_CONTENT_CHARS - 6);
+    expect(resolveComposerDecision({ ...availability, mode: "auto", text })).toEqual({ route: "agent" });
+  });
+});
 
 describe("autonomy mandate routing", () => {
   const text = "gör 5 follow-ups och buggranska";
@@ -256,6 +283,32 @@ describe("composerAllowsAgentBuild", () => {
     ["Gör en kort analys av designen.", false],
     ["Gör din bedömning av designen.", false],
     ["Skriv om dina observationer.", false],
+    ["Gör en lista över de tre största problemen.", false],
+    ["Gör en punktuppställning över det du ser.", false],
+    ["Gör den mörkare.", true],
+    ["Gör den lite större.", true],
+    ["Gör den blå.", true],
+    ["Gör den grön.", true],
+    ["Gör den mer modern.", true],
+    ["Gör den större så att texten inte klipps.", true],
+    ["Gör den sammanfattningen.", false],
+    ["Gör den genomlysningen.", false],
+    ["Gör den listan över problemen.", false],
+    ["Gör en lite större lista över problemen.", false],
+    ["Gör den större sammanfattningen av problemen.", false],
+    ["Sätt ingen ny rubrik.", false],
+    ["Sätt inga nya rubriker.", false],
+    ["Sätt ingen bild till höger.", false],
+    ["Set no new headline.", false],
+    ["Sätt rubriken till Ingen stress.", true],
+    ["Sätt rubriken till Välkommen.", true],
+    ["Kan du sätta rubriken till Välkommen?", true],
+    ["Ta bort bilden som inte laddas.", true],
+    ["Byt bilden vilken aldrig laddas.", true],
+    ["Sätt rubriken till Inte idag.", true],
+    ["Ta inte bort bilden som inte laddas.", false],
+    ["Ta absolut inte bort bilden.", false],
+    ["Gör absolut inte rubriken större.", false],
     ["Skriv om dina synpunkter på startsidan.", false],
     ["Skriv om den utförliga redogörelsen.", false],
     ["Skriv om mina observationer kring sidans rubriker.", false],
