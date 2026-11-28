@@ -1,6 +1,6 @@
 """Exercise the session lifecycle without provisioning cloud resources."""
 
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 import threading
 import time
 import unittest
@@ -184,6 +184,66 @@ class WarmWorkerTests(unittest.TestCase):
         worker._manage()
         factory.assert_not_called()
         self.assertEqual(len(worker.queue), 0)
+
+    def test_cancel_racing_with_failure_retirement_still_closes_pod_and_keeps_manager_alive(self):
+        active, fail, boundary, cancel_finished = [threading.Event() for _ in range(4)]
+
+        class FailingPod(FakePod):
+            def render(self, folder):
+                active.set()
+                fail.wait(3)
+                raise RuntimeError("provider failed")
+
+        class RacingFuture(Future):
+            def cancelled(self):
+                # Reproduce cancellation immediately after the old non-atomic
+                # state check, before the manager could set the exception.
+                was_cancelled = super().cancelled()
+                boundary.set()
+                cancel_finished.wait(3)
+                return was_cancelled
+
+            def set_running_or_notify_cancel(self):
+                boundary.set()
+                cancel_finished.wait(3)
+                return super().set_running_or_notify_cancel()
+
+        old, new = FailingPod(None), FakePod(None)
+        pods = [old, new]
+        queued = RacingFuture()
+        worker = WarmWorker(None, Mock(), idle_seconds=600, factory=lambda _: pods.pop(0))
+        try:
+            worker.activity()
+            with ThreadPoolExecutor(2) as pool:
+                first = pool.submit(worker.render, "failure")
+                self.assertTrue(active.wait(3))
+                with patch.object(cloud, "Future", return_value=queued):
+                    second = pool.submit(worker.render, "queued")
+                    deadline = time.monotonic() + 3
+                    while True:
+                        with worker.condition:
+                            if worker.queue:
+                                break
+                        if time.monotonic() > deadline:
+                            self.fail("Second render did not queue")
+                        time.sleep(0.01)
+                fail.set()
+                self.assertTrue(boundary.wait(3))
+                self.assertTrue(queued.cancel())
+                cancel_finished.set()
+                with self.assertRaisesRegex(RuntimeError, "provider failed"):
+                    first.result(3)
+                with self.assertRaises(CancelledError):
+                    second.result(3)
+            self.assertTrue(old.stopped.wait(3))
+            self.assertTrue(worker.thread.is_alive())
+            worker.activity()
+            self.assertEqual(worker.render("after-failure"), 0.02)
+            self.assertEqual(new.jobs, ["after-failure"])
+        finally:
+            fail.set()
+            cancel_finished.set()
+            worker.close()
 
     def test_expired_job_checks_permission_before_waking_a_new_gpu(self):
         reserve = Mock(side_effect=ValueError("disabled"))

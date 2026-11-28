@@ -274,7 +274,7 @@ class WarmWorker:
         if error is not None:
             while self.queue:
                 future = self.queue.popleft()[1]
-                if not future.cancelled():
+                if future.set_running_or_notify_cancel():
                     future.set_exception(error)
 
     def _serve(self, remote):
