@@ -138,6 +138,20 @@ Peka den inte mot `OPENCLAW_GATEWAY_URL` eller `/hooks/wake`: inbound hooks
 är av i `generate-config.mjs`, och Renders payload matchar inte OpenClaws
 `{text}`-kontrakt.
 
+## Minnestryck på Render
+
+Standardinstansen har 2 GiB för hela tjänsten. Den 28 november 2026 loggade
+gatewayen 1 931 137 024 byte RSS och 16 arbetstrådar, 18 sekunder före en OOM.
+OpenClaw 2026.10.34 samplar var 30:e sekund. Render-imagen ber redan vid
+80 % RSS av processens minnesgräns befintliga resursägare frigöra lediga
+arbetstrådar. Upstreams kritiska gräns är 90 %. Modellkatalogens och
+kompetensregistrets långlivade trådar deltar inte i denna frigöring.
+
+Efter godkänd utrullning, jämför Render-tjänstens minne och gatewayens
+`rssBytes` och `workerHeapUsedBytes` före och efter ett normalt chattanrop.
+Kontrollera svaret, autentiserad readiness och Renders OOM-händelser. En
+topp mellan två mätningar kan fortfarande passera instansgränsen.
+
 ## Version och uppgradering
 
 [`../../infra/openclaw/Dockerfile`](../../infra/openclaw/Dockerfile) pinnar den
