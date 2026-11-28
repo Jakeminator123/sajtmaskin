@@ -1063,6 +1063,25 @@ async function runPreviewOriginContracts() {
     // file. Routing must recognize each alias, including collisions in either
     // order, without choosing different content from the runtime's last write.
     const { validateFilesJson } = require("../src/files-contract.js");
+    const { isDeclaredPublicFile } = require("../src/runtime/preview-proxy.js");
+    const publicRequest = { method: "GET", headers: {} };
+    const canonicalFiles = new Proxy({ "public/logo.svg": "canonical" }, {
+      ownKeys() { throw new Error("canonical public hit must not enumerate the manifest"); },
+    });
+    assert.equal(isDeclaredPublicFile(publicRequest, "/logo.svg", { filesJson: canonicalFiles }), true);
+    const nativePath = require("node:path");
+    const normalizeGuard = mock.method(nativePath, "normalize", () => {
+      throw new Error("a canonical manifest miss must not normalize unrelated keys");
+    });
+    try {
+      const canonicalManifest = Object.fromEntries(
+        Array.from({ length: 500 }, (_, index) => [`public/image-${index}.svg`, "canonical"]),
+      );
+      assert.equal(isDeclaredPublicFile(publicRequest, "/missing.svg", { filesJson: canonicalManifest }), false);
+      assert.equal(normalizeGuard.mock.callCount(), 0);
+    } finally {
+      normalizeGuard.mock.restore();
+    }
     const aliases = ["public/logo.svg", "./public/logo.svg", "public//logo.svg", "public/nested/../logo.svg"];
     if (sep === "\\") aliases.push("public\\logo.svg");
     const aliasCases = [

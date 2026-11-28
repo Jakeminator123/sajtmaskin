@@ -690,12 +690,16 @@ function isDeclaredPublicFile(req, pathname, session) {
     return false;
   }
   if (CONTROL_PLANE_PATH_RE.test(filePath) || /^\/__sm(?:\/|$)/.test(filePath)) return false;
+  const publicPath = `public${filePath}`;
+  const files = session.filesJson ?? {};
+  if (Object.hasOwn(files, publicPath) && isSafeRelativePath(publicPath)) return true;
   // Resolve aliases like the native workspace writer (path.resolve), after
   // applying the same path jail. Collisions deliberately share one declared
   // URL: the runtime's manifest-order writes, not this membership check, own
   // their content. Native separators matter: backslashes are filenames on Linux.
-  return Object.keys(session.filesJson ?? {}).some(
-    (key) => isSafeRelativePath(key) && path.normalize(key).split(path.sep).join("/") === `public${filePath}`,
+  return Object.keys(files).some(
+    (key) => /\\|\/\/|(?:^|\/)\.{1,2}(?:\/|$)/.test(key) &&
+      isSafeRelativePath(key) && path.normalize(key).split(path.sep).join("/") === publicPath,
   );
 }
 
@@ -1693,6 +1697,7 @@ module.exports = {
   proxyPreviewRequest,
   proxyPreviewUpgrade,
   resolvePreviewTarget,
+  isDeclaredPublicFile,
   chatIdFromReferer,
   previewViewerIdFromRequest,
   previewViewerIdFromSearch,
