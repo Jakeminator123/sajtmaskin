@@ -2,7 +2,12 @@
 
 import { Slider } from "@/components/ui/slider";
 import { MODEL_TIER_OPTIONS } from "@/lib/builder/defaults";
-import { SELECTABLE_MODEL_IDS, isSelectableModelId } from "@/lib/models/catalog";
+import {
+  MODEL_LABELS,
+  MODEL_TIER_DESCRIPTIONS,
+  SELECTABLE_MODEL_IDS,
+  isSelectableModelId,
+} from "@/lib/models/catalog";
 import { cn } from "@/lib/utils";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
 import { useLayoutEffect, useRef } from "react";
@@ -38,7 +43,8 @@ export function ModelTierSlider({
   const rootRef = useRef<HTMLDivElement>(null);
   const displayIndex = selectableIndex(value);
   const option = MODEL_TIER_OPTIONS[displayIndex] ?? MODEL_TIER_OPTIONS[1];
-  const label = option.label;
+  const label = value === "anthropic" ? MODEL_LABELS[value] : option.label;
+  const description = value === "anthropic" ? MODEL_TIER_DESCRIPTIONS[value] : option.description;
 
   useLayoutEffect(() => {
     const thumb = rootRef.current?.querySelector<HTMLElement>('[role="slider"]');
@@ -53,7 +59,7 @@ export function ModelTierSlider({
         "border-border/70 bg-background/80 flex h-8 min-w-48 flex-1 items-center gap-2.5 rounded-lg border px-2.5",
         className,
       )}
-      title={option.description}
+      title={description}
       data-testid="model-tier-slider"
     >
       <span className="text-muted-foreground shrink-0 text-[11px] font-medium" aria-hidden="true">
