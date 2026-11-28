@@ -5,9 +5,11 @@
 // runtime.js — ingen beteendeändring.
 
 const { createHash, randomUUID } = require("node:crypto");
+const path = require("node:path");
 const httpProxy = require("http-proxy");
 
 const { readStoreSync } = require("./../store.js");
+const { isSafeRelativePath } = require("../files-contract.js");
 const {
   acknowledgePreviewClientReload,
   clearPreviewSocketCandidate,
@@ -688,7 +690,13 @@ function isDeclaredPublicFile(req, pathname, session) {
     return false;
   }
   if (CONTROL_PLANE_PATH_RE.test(filePath) || /^\/__sm(?:\/|$)/.test(filePath)) return false;
-  return Object.hasOwn(session.filesJson ?? {}, `public${filePath}`);
+  // Resolve aliases like the native workspace writer (path.resolve), after
+  // applying the same path jail. Collisions deliberately share one declared
+  // URL: the runtime's manifest-order writes, not this membership check, own
+  // their content. Native separators matter: backslashes are filenames on Linux.
+  return Object.keys(session.filesJson ?? {}).some(
+    (key) => isSafeRelativePath(key) && path.normalize(key).split(path.sep).join("/") === `public${filePath}`,
+  );
 }
 
 /**
