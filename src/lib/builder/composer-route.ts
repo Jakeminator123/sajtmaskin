@@ -251,10 +251,8 @@ const POLITE_BUILD_REQUEST = new RegExp(
 );
 
 /** «Kan du göra en bedömning av bilden?» är en fråga, inte en beställning. */
-const POLITE_REVIEW_OBJECT = uWordRegex(
-  "bedömning|bedomning|analys|granskning|genomgång|genomgang|utvärdering|utvardering|jämförelse|jamforelse|review|assessment|analysis",
-  "iu",
-);
+const REVIEW_ASSESSMENT_NOUN = "bedömning|bedomning|analys|granskning|genomgång|genomgang|utvärdering|utvardering|jämförelse|jamforelse|review|assessment|analysis";
+const POLITE_REVIEW_OBJECT = uWordRegex(REVIEW_ASSESSMENT_NOUN, "iu");
 
 /**
  * Bilagan följer bara byggmotorn. En frågeformad text med bilaga är därför en
@@ -435,7 +433,8 @@ const REVIEW_ACTION_NEGATION = uWordRegex("inte|ej|aldrig|ingen|inget|inga|not|n
 // nekande av handlingen: «bilden som inte laddas», «rubriken till Inte idag».
 const REVIEW_OBJECT_DETAIL = uWordRegex("som|vilken|vilket|vilka|that|which|till|to|with", "iu");
 const REVIEW_REPORT_OBJECT = uWordRegex(
-  String.raw`(?:(?:en|ett|din|ditt|dina|min|mitt|mina|the|a|an|your|my)\s+(?:[\p{L}-]+\s+){0,3})?(?:${POLITE_REVIEW_OBJECT.source}|sammanfattning|beskrivning|redogörelse|rapport|svar|observation|summary|description|report|answer)`,
+  String.raw`(?:(?:en|ett|den|det|de|din|ditt|dina|min|mitt|mina|the|a|an|your|my)\s+(?:[\p{L}-]+\s+){0,3})?` +
+    String.raw`(?:(?:${REVIEW_ASSESSMENT_NOUN}|sammanfattning|beskrivning|redogörelse|rapport|svar|observation|översikt|[\p{L}-]+(?:ning|tion))(?:en|et|ar(?:na)?|er(?:na)?)?|[\p{L}-]*list(?:a|an|or(?:na)?)|summary|description|report|answer)`,
   "iu",
 );
 const REVIEW_REWRITE_VERB = uWordRegex("(?:skriv(?:a)? om|rewrite)$", "iu");
@@ -452,12 +451,15 @@ const REVIEW_REWRITE_TARGET = uWordRegex(
 // «Gör/skapa» kan även beställa en rapport. Okända rapportobjekt förblir
 // läsande; dessa generella verb behöver ett uttryckligt sajtobjekt.
 const REVIEW_GENERIC_CHANGE = uWordRegex("(?:gör(?:a)?|gor(?:a)?|skapa|make|create)$", "iu");
-const REVIEW_COMPARATIVE_REFERENCE = uWordRegex(
-  String.raw`(?:den|det|dem|denna|detta|dessa|it|this|that|them)\s+(?:(?:lite|mycket|något|betydligt|ännu|slightly|much|even)\s+)*(?:[\p{L}-]+are|större|mindre|bättre|sämre|längre|högre|lägre|äldre|yngre|färre|[a-z]+er)(?=\s*(?:[.!?]|$)|\s+(?:på|i|än|för|så|on|in|than|for|so)\s+)`,
+// Ett explicit pronomen + ett avslutat predikativ beställer ett nytt utseende.
+// Ett efterföljande substantiv («den större sammanfattningen») hör i stället
+// till en nominalfras. Rapportobjekt spärras separat nedan, även i bestämd form.
+const REVIEW_REFERENCE_APPEARANCE = uWordRegex(
+  String.raw`(?:den|det|dem|denna|detta|dessa|it|this|that|them)\s+(?:(?:lite|mycket|något|betydligt|ännu|slightly|much|even)\s+)*(?:(?:mer|mindre|more|less)\s+)?[\p{L}-]+(?=\s*(?:[.!?]|$)|\s+(?:på|i|än|för|så|on|in|than|for|so)\s+)`,
   "iu",
 );
 const REVIEW_SITE_TARGET = uWordRegex(
-  REVIEW_REWRITE_TARGET.source + "|" + REVIEW_COMPARATIVE_REFERENCE.source + "|" +
+  REVIEW_REWRITE_TARGET.source + "|" + REVIEW_REFERENCE_APPEARANCE.source + "|" +
     String.raw`(?:(?:en|ett|a|an|den|det|de|min|mitt|mina|din|ditt|dina|vår|vårt|våra|ny|nytt|nya|the|my|our|your|[\p{L}-]+s)\s+){0,3}` +
     "(?:(?:knapp|sektion)(?:en|ar(?:na)?)?|bild(?:en|er(?:na)?)?|logg(?:a|an|or(?:na)?)|" +
     "bakgrund(?:en|er(?:na)?)?|färg(?:en|er(?:na)?)?|storlek(?:en)?|layout(?:en)?|design(?:en)?|" +
