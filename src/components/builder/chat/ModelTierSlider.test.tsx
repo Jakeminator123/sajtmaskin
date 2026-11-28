@@ -23,6 +23,20 @@ describe("ModelTierSlider", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("shows a persisted Anthropic profile while keeping the four selectable levels", () => {
+    const onChange = vi.fn();
+    render(<ModelTierSlider value="anthropic" onChange={onChange} />);
+    const slider = screen.getByRole("slider", { name: "Modellväg" });
+    expect(slider.getAttribute("aria-valuetext")).toBe("Anthropic");
+    expect(slider.getAttribute("aria-valuemax")).toBe("3");
+    expect(screen.getByTestId("model-tier-value").textContent).toBe("Anthropic");
+    expect(screen.getByTestId("model-tier-slider").title).toBe("Claude Opus 4.8 i alla faser.");
+    expect(onChange).not.toHaveBeenCalled();
+    slider.focus();
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(onChange).toHaveBeenCalledWith("premium");
+  });
+
   // Värdet stod förut ovanpå reglaget och täcktes av tummen (16 px mot ett
   // 6 px högt spår). Nu står etikett, reglage och värde på en rad, och
   // reglaget har tummens höjd.

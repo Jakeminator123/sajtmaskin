@@ -3,6 +3,8 @@ import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { requireAdminAccess } from "@/lib/auth/admin";
+import { OPENCLAW } from "@/lib/config";
+import { checkOpenClawGatewayHealth } from "@/lib/openclaw/status";
 import { hostedAlina } from "./alina-hosted";
 
 export function isLocalAlinaRequest(request: NextRequest) {
@@ -62,6 +64,21 @@ export async function forwardAlina(
     if (remote && response.status >= 500 && !response.headers.get("content-type")?.includes("application/json")) {
       await response.body?.cancel();
       return NextResponse.json({ error: "Talservern kunde inte leverera studions svar. Kontrollera poddens drift hos RunPod." }, { status: 503 });
+    }
+    if (request.method === "POST" && route === "/api/alina/diagnostics" &&
+        (body as { check?: string } | undefined)?.check === "accounts" && response.ok) {
+      // The chat and health check use the same server-owned configuration. Never probe a
+      // browser-supplied URL/Host or let the separate speech server choose this gateway.
+      const health = await checkOpenClawGatewayHealth();
+      let gateway = "ej konfigurerad";
+      try { gateway = new URL(OPENCLAW.gatewayUrl).origin; } catch { /* No valid gateway URL. */ }
+      const result = health.status === "ok" && health.surfaceEnabled
+        ? "Chattens OpenClaw svarar."
+        : `Chattens OpenClaw kunde inte bekräftas (${health.status}, ${health.surfaceStatus}).`;
+      return NextResponse.json({
+        ...await response.json(),
+        "OpenClaw / Render": `${result} Källa: denna chattservers OPENCLAW_GATEWAY_URL → ${gateway}. Render-fakturor visas i driftkontot.`,
+      }, { headers: { "Cache-Control": "private, no-store" } });
     }
     const out = new Headers({ "Cache-Control": "private, no-store" });
     for (const key of [
