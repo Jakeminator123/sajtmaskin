@@ -277,7 +277,42 @@ export type ServerCtaBaseline = { labels: string[] };
 type MobileMenuCheck =
   | { status: "not_applicable" }
   | { status: "passed" }
-  | { status: "failed"; reason: string };
+  | { status: "failed"; reason: string; retryLabel?: string };
+
+const MOBILE_MENU_STARTUP_RETRY_MS = 8_000;
+const MOBILE_MENU_HYDRATION_GRACE_MS = 1_000;
+
+async function probeMobileMenuInBrowser(retryLabel?: string): Promise<MobileMenuCheck> {
+  const candidates = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).filter((button) => {
+    const label = [
+      button.getAttribute("aria-label"),
+      button.textContent,
+      button.className?.toString?.(),
+    ].join(" ");
+    return /menu|meny|hamburger|navigation|nav/i.test(label);
+  });
+  const button = candidates[0];
+  const failure = { status: "failed", reason: "hamburger_button_did_not_change_dom_or_aria" } as const;
+  if (!button) return retryLabel === undefined ? { status: "not_applicable" } : failure;
+  const label = (button.getAttribute("aria-label") || button.textContent || "").trim();
+  const beforeExpanded = button.getAttribute("aria-expanded");
+  if (retryLabel !== undefined) {
+    if (label !== retryLabel || !button.checkVisibility({ visibilityProperty: true })) return failure;
+    // A delayed first click may have opened the menu while the page settled.
+    if (beforeExpanded === "true") return { status: "passed" };
+    if (beforeExpanded !== "false") return failure;
+  }
+  const beforeText = document.body.innerText;
+  button.click();
+  await new Promise((resolve) => window.setTimeout(resolve, 150));
+  if (beforeExpanded !== button.getAttribute("aria-expanded") || beforeText !== document.body.innerText) {
+    return { status: "passed" };
+  }
+  if (beforeExpanded === "false" && label && button.checkVisibility({ visibilityProperty: true })) {
+    return { ...failure, retryLabel: label };
+  }
+  return failure;
+}
 
 export type ProductDomEvaluation = {
   warnings: ProductPostcheckWarning[];
@@ -1956,28 +1991,19 @@ export async function runProductPostcheck(params: {
       logCaptureLifecycle("after_screenshot", { captured: Boolean(mobileJpeg) });
       capturePhase = "mobile_check";
     }
-    const mobileMenu = await mobilePage.evaluate<MobileMenuCheck>(async () => {
-      const candidates = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).filter((button) => {
-        const label = [
-          button.getAttribute("aria-label"),
-          button.textContent,
-          button.className?.toString?.(),
-        ].join(" ");
-        return /menu|meny|hamburger|navigation|nav/i.test(label);
-      });
-      const button = candidates[0];
-      if (!button) return { status: "not_applicable" };
-      const beforeExpanded = button.getAttribute("aria-expanded");
-      const beforeText = document.body.innerText;
-      button.click();
-      await new Promise((resolve) => window.setTimeout(resolve, 150));
-      const afterExpanded = button.getAttribute("aria-expanded");
-      const afterText = document.body.innerText;
-      if (beforeExpanded !== afterExpanded || beforeText !== afterText) {
-        return { status: "passed" };
+    let mobileMenu = await mobilePage.evaluate(probeMobileMenuInBrowser, undefined);
+    if (mobileMenu.status === "failed" && mobileMenu.retryLabel) {
+      // Network idle can precede both document load and client handlers.
+      // Give the handlers a short grace period inside the same retry budget.
+      const retryTimeoutMs = Math.max(1, Math.min(MOBILE_MENU_STARTUP_RETRY_MS, timeoutMs));
+      const retryDeadline = Date.now() + retryTimeoutMs;
+      await mobilePage.waitForLoadState("load", { timeout: retryTimeoutMs }).catch(() => {});
+      const remainingMs = retryDeadline - Date.now();
+      if (remainingMs > 0) {
+        await mobilePage.waitForTimeout(Math.min(MOBILE_MENU_HYDRATION_GRACE_MS, remainingMs));
       }
-      return { status: "failed", reason: "hamburger_button_did_not_change_dom_or_aria" };
-    });
+      mobileMenu = await mobilePage.evaluate(probeMobileMenuInBrowser, mobileMenu.retryLabel);
+    }
 
     // Mobile Next.js error-overlay probe (after the menu interaction) — a render
     // crash can surface only at 375px or after the toggle.
