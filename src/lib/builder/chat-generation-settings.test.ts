@@ -17,14 +17,14 @@ describe("readChatGenerationSettings", () => {
     });
   });
 
-  it("opens a chat saved on a hidden tier on the default tier, not the previous slider value", () => {
+  it("keeps persisted compatibility profiles", () => {
     localStorage.setItem(KEY, JSON.stringify({ modelTier: "anthropic", imageGenerations: true }));
     expect(readChatGenerationSettings("chat-1")).toEqual({
-      modelTier: "max",
+      modelTier: "anthropic",
       imageGenerations: true,
     });
     localStorage.setItem(KEY, JSON.stringify({ modelTier: "codex" }));
-    expect(readChatGenerationSettings("chat-1")?.modelTier).toBe("max");
+    expect(readChatGenerationSettings("chat-1")?.modelTier).toBe("codex");
   });
 
   it("returns null for missing or unknown tiers", () => {
