@@ -1,6 +1,6 @@
 """Exercise the session lifecycle without provisioning cloud resources."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 import threading
 import time
 import unittest
@@ -37,6 +37,9 @@ class WarmWorkerTests(unittest.TestCase):
         render_window = patch.object(cloud, "RENDER_SECONDS", 0.04)
         render_window.start()
         self.addCleanup(render_window.stop)
+        cold_window = patch.object(cloud, "COLD_SECONDS", 0.04)
+        cold_window.start()
+        self.addCleanup(cold_window.stop)
 
     def test_warm_render_uses_paid_time_and_reserves_only_a_missing_tail(self):
         reserve, cold = Mock(), Mock()
@@ -63,6 +66,7 @@ class WarmWorkerTests(unittest.TestCase):
     def test_cold_reservation_precedes_lease_and_a_refusal_cannot_start_gpu(self):
         order = []
         with patch.object(cloud.threading, "Thread"), \
+                patch.object(cloud, "COLD_SECONDS", 1116), \
                 patch.object(cloud.time, "monotonic", return_value=1000) as clock:
             worker = WarmWorker(None, lambda seconds: order.append(("lease", seconds)))
             self.assertFalse(worker.ensure_active(600, lambda seconds: order.append(("cold", seconds))))
@@ -78,6 +82,96 @@ class WarmWorkerTests(unittest.TestCase):
                 worker.ensure_active(600, Mock(side_effect=ValueError("budget")))
             self.assertEqual(worker.until, 0)
             self.assertEqual(worker.state, "sleeping")
+
+    def test_activity_buys_the_full_cold_start_once_or_never_activates(self):
+        reserve = Mock()
+        with patch.object(cloud.threading, "Thread"), \
+                patch.object(cloud, "COLD_SECONDS", 1116), \
+                patch.object(cloud.time, "monotonic", return_value=1000) as clock:
+            worker = WarmWorker(None, reserve, idle_seconds=60)
+            worker.activity()
+            reserve.assert_called_once_with(1320)
+            paid = worker.paid_until
+            clock.return_value = 1060
+            joined = Mock()
+            self.assertFalse(worker.ensure_active(60, joined))
+            joined.assert_called_once_with(0)
+            self.assertEqual(worker.paid_until, paid)
+            denied = WarmWorker(None, Mock(side_effect=ValueError("budget")), idle_seconds=60)
+            with self.assertRaisesRegex(ValueError, "budget"):
+                denied.activity()
+            self.assertEqual((denied.until, denied.paid_until, denied.state), (0, 0, "sleeping"))
+
+    def test_new_activation_during_idle_or_failed_cleanup_keeps_its_paid_time(self):
+        for failed in (False, True):
+            with self.subTest(failed=failed):
+                cleanup, release = threading.Event(), threading.Event()
+
+                class Retiring(FakePod):
+                    def render(self, folder):
+                        raise RuntimeError("provider failed")
+
+                    def close(self):
+                        cleanup.set()
+                        release.wait(4)
+                        super().close()
+
+                old, new = Retiring(None), FakePod(None)
+                pods = [old, new]
+                reserved = []
+                worker = WarmWorker(None, reserved.append, idle_seconds=600 if failed else 0.02,
+                                    factory=lambda _: pods.pop(0))
+                try:
+                    worker.activity()
+                    if failed:
+                        with self.assertRaisesRegex(RuntimeError, "provider failed"):
+                            worker.render("failed")
+                    self.assertTrue(cleanup.wait(3))
+                    self.assertEqual(worker.status()["status"], "cooling")
+                    worker.activity(600)
+                    paid = worker.paid_until
+                    self.assertEqual(len(reserved), 2)
+                    release.set()
+                    self.assertTrue(new.started.wait(3))
+                    self.assertEqual(worker.render("next-pod"), 0.02)
+                    self.assertEqual(worker.paid_until, paid)
+                    self.assertEqual(len(reserved), 2)
+                    self.assertEqual(new.jobs, ["next-pod"])
+                finally:
+                    release.set()
+                    worker.close()
+
+    def test_timed_out_queued_job_is_cancelled_before_reservation_or_provider(self):
+        active, release = threading.Event(), threading.Event()
+
+        class Busy(FakePod):
+            def render(self, folder):
+                active.set()
+                release.wait(3)
+                return super().render(folder)
+
+        pod = Busy(None)
+        worker = WarmWorker(None, Mock(), idle_seconds=600, factory=lambda _: pod)
+        late, reserve_late = Future(), Mock()
+        original_result = late.result
+        try:
+            worker.activity()
+            with ThreadPoolExecutor(1) as pool:
+                first = pool.submit(worker.render, "first")
+                self.assertTrue(active.wait(3))
+                with patch.object(cloud, "Future", return_value=late), \
+                        patch.object(late, "result", side_effect=lambda **_: original_result(timeout=0.01)):
+                    with self.assertRaises(TimeoutError):
+                        worker.render("too-late", reserve_late)
+                self.assertTrue(late.cancelled())
+                release.set()
+                self.assertEqual(first.result(3), 0.02)
+            self.assertEqual(worker.render("after-timeout"), 0.02)
+            reserve_late.assert_called_once_with(0)
+            self.assertEqual(pod.jobs, ["first", "after-timeout"])
+        finally:
+            release.set()
+            worker.close()
 
     def test_expired_job_checks_permission_before_waking_a_new_gpu(self):
         reserve = Mock(side_effect=ValueError("disabled"))

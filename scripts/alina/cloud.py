@@ -181,9 +181,10 @@ class WarmWorker:
         )
         self.thread.start()
 
-    def _extend(self, age=0, reserve=None, *, cold=False):
+    def _extend(self, age=0, reserve=None):
         now = time.monotonic()
         end = now + self.idle_seconds - age
+        cold = self.state in ("sleeping", "failed", "cooling") and self.until <= now
         paid_end = max(end, now + COLD_SECONDS) if cold else end
         # Activation reserves its whole requirement in one transaction. A
         # refused longer idle period must not consume a partial cold allowance.
@@ -221,8 +222,7 @@ class WarmWorker:
             )
             if self.until <= time.monotonic():
                 self.idle_seconds = idle_seconds
-                cold = self.state not in ("warming", "ready", "rendering")
-                self._extend(reserve=reserve_cold, cold=cold and reserve_cold is not None)
+                self._extend(reserve=reserve_cold)
             elif not warm and reserve_cold is not None:
                 # A second caller joins the same pending start. Its arrival
                 # does not move the already-funded cold-start horizon.
@@ -252,13 +252,30 @@ class WarmWorker:
             if expired:
                 # Synthesis may outlive the lease. Fund the whole new activation
                 # before waking the manager, not only the render at dispatch.
-                cold = self.state not in ("warming", "ready", "rendering")
-                self._extend(reserve=reserve, cold=cold and reserve is not None)
+                self._extend(reserve=reserve)
             elif reserve is not None:
                 reserve(0)
             self.queue.append((folder, future, reserve))
             self.condition.notify()
-        return future.result(timeout=16 * 60)
+        try:
+            return future.result(timeout=16 * 60)
+        except TimeoutError:
+            # Cancellation succeeds only before dispatch. A timed-out queued
+            # job must never buy time or reach the provider afterwards.
+            future.cancel()
+            raise
+
+    def _retire(self, error=None):
+        # Called under the condition lock before releasing the old lease.
+        # Requests arriving during remote.close fund the next lease, which
+        # cleanup must leave intact.
+        self.state = "cooling"
+        self.until = self.paid_until = 0
+        if error is not None:
+            while self.queue:
+                future = self.queue.popleft()[1]
+                if not future.cancelled():
+                    future.set_exception(error)
 
     def _serve(self, remote):
         warmup = remote.start()
@@ -269,10 +286,13 @@ class WarmWorker:
                 self.state = "ready"
                 if self.queue:
                     folder, future, reserve = self.queue.popleft()
+                    if not future.set_running_or_notify_cancel():
+                        continue
                     self.state = "rendering"
                 else:
                     remaining = self.until - time.monotonic()
                     if remaining <= 0 or self.closing:
+                        self._retire()
                         return
                     if time.monotonic() < heartbeat:
                         self.condition.wait(
@@ -324,12 +344,7 @@ class WarmWorker:
                 )
                 with self.condition:
                     failed = True
-                    self.until = 0
-                    while self.queue:
-                        self.queue.popleft()[1].set_exception(error)
-            with self.condition:
-                self.state = "cooling"
-                self.paid_until = 0
+                    self._retire(error)
             while True:
                 try:
                     remote.close()
@@ -338,7 +353,10 @@ class WarmWorker:
                     print("Alina pod cleanup:", type(error).__name__, flush=True)
                     time.sleep(10)
             with self.condition:
-                self.state = "failed" if failed else "sleeping"
+                if self.queue or self.until > time.monotonic():
+                    self.state = "warming"
+                else:
+                    self.state = "failed" if failed else "sleeping"
 
     def close(self):
         with self.condition:
