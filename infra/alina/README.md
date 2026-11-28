@@ -18,6 +18,12 @@ Avstängningen **Aktivera Alina i chatten** stoppar automatiska taljobb och GPU-
 
 ## Drift och krediter
 
-Nödbromsen är **200 USD per kalendermånad i UTC**. Den stoppar nya reservationer för ElevenLabs och RunPod-jobb i denna instans, inklusive den lokala gatewayens RunPod-modellanrop. Färdiga klipp kan fortsätta spela. `ALINA_MONTHLY_STOP_USD=0` pausar ny förbrukning. Budgetboken redovisar uppskattningar. Bokför CPU-poddens löpande kostnad och sajtgatewayens modell separat vid driftkalkylen. Vid flytt, för över månadens reservationer eller fördela återstående utrymme mellan instanser innan de får ta betalda jobb samtidigt.
+Nödbromsen är **200 USD per kalendermånad i UTC**. Ett nätprov kan ha ett lägre tak. Gränsen omfattar nya reservationer för ElevenLabs och RunPod-jobb, inklusive den lokala gatewayens RunPod-modellanrop. Vid en nekad reservation visar studion leverantören, begärt belopp och kvarvarande utrymme. `ALINA_MONTHLY_STOP_USD=0` pausar ny förbrukning.
+
+För en ny inspelning med Multilingual v2 reserverar studion 1 USD per 1 000 tecken, minst 0,02 USD. Det ger marginal över leverantörens listpris. Båda metoderna kan använda samma inspelning. En besökare kan spela upp sitt färdiga klipp i både chatten och studion utan en ny reservation. [ElevenLabs API-priser](https://elevenlabs.io/pricing/api)
+
+MuseTalk delar en GPU mellan besökarna. När ett jobb når GPU:n räknar studion av redan reserverad körtid och reserverar den tid som saknas för arbetet. En kallstart har extra marginal för uppstart och avveckling.
+
+Budgetboken redovisar uppskattningar. Bokför CPU-poddens löpande kostnad och sajtgatewayens modell separat vid driftkalkylen. Vid flytt, för över månadens reservationer eller fördela återstående utrymme mellan instanser innan de får ta betalda jobb samtidigt.
 
 Öppna **Drift och krediter** i regissörsvyn. RunPod visar sitt kontosaldo och ElevenLabs visar paketets inkluderade krediter när nyckeln har `user_read`. Röstsyntes har en egen behörighet. Via chattsajten kontrollerar OpenClaw-raden samma serverkonfigurerade gateway som chatten och visar dess origin som källa. Den fristående talservern kan inte bekräfta chattens gateway och visar uttryckligen att den inte kontrollerats. Fakturor för gatewayens drift finns hos Render. Det separata OpenAI-provet skickar en fast kort text med studions nyckel och visar om just det modellanropet lyckades. Exakt OpenAI-saldo hanteras i leverantörens konto.

@@ -178,8 +178,8 @@ def completion_stream(result):
 
 
 class MonthlyBudgetReached(ValueError):
-    def __init__(self):
-        super().__init__("Alinas nödbroms för månaden har stoppat nya kostnader.")
+    def __init__(self, detail=""):
+        super().__init__("Alinas nödbroms stoppade en ny reservation." + (f" {detail}" if detail else ""))
 
 
 def reserve_cost(cx, provider, amount):
@@ -188,9 +188,15 @@ def reserve_cost(cx, provider, amount):
         month = time.strftime("%Y-%m", time.gmtime())
         micros = round(amount * 1_000_000)
         row = cx.execute("SELECT micros FROM monthly_budget WHERE month=?", (month,)).fetchone()
-        total = (row[0] if row else 0) + micros
+        used = row[0] if row else 0
+        total = used + micros
         if MONTHLY_LIMIT is not None and total / 1_000_000 > MONTHLY_LIMIT:
-            raise MonthlyBudgetReached()
+            source = "ElevenLabs" if provider == "voice" else "RunPod"
+            remaining = max(0, MONTHLY_LIMIT - used / 1_000_000)
+            raise MonthlyBudgetReached(
+                f"{source} kräver en reservation på {amount:.4f} USD. "
+                f"Återstår {remaining:.4f} USD av studions gräns på {MONTHLY_LIMIT:.4f} USD för {month} (UTC)."
+            )
         cx.execute("INSERT OR REPLACE INTO monthly_budget VALUES(?,?)", (month, total))
         if MONTHLY_POLICY is not None:
             return
@@ -224,6 +230,16 @@ def reserve_voice(job, amount):
         cx.execute("UPDATE jobs SET voice=voice+? WHERE id=?", (amount, job))
 
 
+def reserve_gpu_time(job, seconds):
+    with closing(db()) as cx, cx:
+        cx.execute("BEGIN IMMEDIATE")
+        require_job_enabled(cx, job)
+        if seconds:
+            amount = seconds / 3600
+            reserve_cost(cx, "gpu", amount)
+            cx.execute("UPDATE jobs SET gpu=gpu+? WHERE id=?", (amount, job))
+
+
 def prepare_render(job, text, cfg, audio_key):
     folder = CACHE / job
     try:
@@ -231,16 +247,16 @@ def prepare_render(job, text, cfg, audio_key):
         with closing(db()) as cx, cx:
             cx.execute("BEGIN IMMEDIATE")
             require_job_enabled(cx, job)
-            if cfg["method"] == "musetalk":
-                reserve_cost(cx, "gpu", 0.36)
-                cx.execute("UPDATE jobs SET gpu=gpu+? WHERE id=?", (0.36, job))
         started = time.monotonic()
         method = cfg["method"]
-        warm = worker.ensure_active(cfg["idleMinutes"] * 60) if method == "musetalk" else None
+        warm = worker.ensure_active(
+            cfg["idleMinutes"] * 60, lambda seconds: reserve_gpu_time(job, seconds)
+        ) if method == "musetalk" else None
         wav, info, audio_cached = recording(
             CACHE, audio_key, text, VOICES[cfg["voice"]], cfg["tempo"],
             lambda: checked_key("ElevenLabs", "ELEVENLABS_API_KEY"),
-            lambda: reserve_voice(job, max(0.02, len(text) * 0.01)),
+            # Allow $1 per 1,000 characters for our Multilingual v2 voices; a cache hit needs no reservation.
+            lambda: reserve_voice(job, max(0.02, len(text) / 1000)),
         )
         try:
             os.link(wav, folder / "voice.wav")
@@ -255,7 +271,7 @@ def prepare_render(job, text, cfg, audio_key):
             timings["cues"] = info["cues"]
         else:
             model_face().save(folder / "face.png")
-            inference = worker.render(folder)
+            inference = worker.render(folder, lambda seconds: reserve_gpu_time(job, seconds))
             after_gpu = time.monotonic()
             composite = compose_job(folder)
             (folder / "render.log").write_text(json.dumps(composite))
@@ -270,10 +286,8 @@ def prepare_render(job, text, cfg, audio_key):
         status = "ready"
     except ChatSpeechDisabled:
         status = "chat_disabled"
-    except MonthlyBudgetReached:
-        status = "budget_stopped"
-    except ProviderIssue as error:
-        status = "failed"
+    except (MonthlyBudgetReached, ProviderIssue) as error:
+        status = "budget_stopped" if isinstance(error, MonthlyBudgetReached) else "failed"
         try:
             (folder / "provider-error.txt").write_text(str(error), encoding="utf-8")
         except OSError:
@@ -304,15 +318,15 @@ def submit(owner, text, cfg, public_greeting=False, *, audition=False):
         cx.execute("BEGIN IMMEDIATE")
         if not audition and not read_settings(cx)["enabled"]:
             raise ChatSpeechDisabled()
-        row = cx.execute(
+        matches = cx.execute(
             "SELECT jobs.id,jobs.status FROM jobs LEFT JOIN job_intents AS intents ON intents.job=jobs.id "
-            "WHERE digest=? AND COALESCE(intents.audition,0)=? AND status IN ('pending','ready') ORDER BY created DESC LIMIT 1",
+            "WHERE digest=? AND (status='ready' OR (status='pending' AND COALESCE(intents.audition,0)=?)) "
+            "ORDER BY (status='ready') DESC, created DESC",
             (digest, int(audition)),
-        ).fetchone()
-        if row and (
-            row["status"] == "pending" or (CACHE / row["id"] / filename).is_file()
-        ):
-            return {**dict(row), "videoCached": row["status"] == "ready"}
+        )
+        for row in matches:
+            if row["status"] == "pending" or (CACHE / row["id"] / filename).is_file():
+                return {**dict(row), "videoCached": row["status"] == "ready"}
         if (
             cx.execute("SELECT count(*) FROM jobs WHERE status='pending'").fetchone()[0]
             >= 5
@@ -402,15 +416,18 @@ def migrate_monthly_budget(cx):
     """, (round((extra_reservations(cx) + (0 if HOSTED else PRIOR_GPU)) * 1_000_000),))
 
 
-def budget_summary():
+def budget_snapshot():
     if MONTHLY_POLICY is None:
-        return "Separata provbudgetar för RunPod och ElevenLabs är aktiva."
+        return {"budget": "Separata provbudgetar för RunPod och ElevenLabs är aktiva."}
     month = time.strftime("%Y-%m", time.gmtime())
     with closing(db()) as cx:
         row = cx.execute("SELECT micros FROM monthly_budget WHERE month=?", (month,)).fetchone()
-    amount = (row[0] if row else 0) / 1_000_000
+    micros = row[0] if row else 0
     limit = f"Nödbroms {MONTHLY_LIMIT:g} USD." if MONTHLY_LIMIT is not None else "Nödbroms av."
-    return f"{amount:.2f} USD reserverat i denna studio under {month} (UTC). {limit}"
+    return {
+        "budget": f"{micros / 1_000_000:.2f} USD reserverat i denna studio under {month} (UTC). {limit}",
+        "budgetLedger": {"month": month, "reservedMicros": micros},
+    }
 
 
 def reserve_warm_time(seconds):
@@ -494,7 +511,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if body == {"check": "openai"}:
                     return self.send_json(200, {"OpenAI": safe_result(openai_probe)})
                 if body == {"check": "accounts"}:
-                    return self.send_json(200, {**accounts(HOSTED), "Budget": budget_summary()})
+                    return self.send_json(200, {**accounts(HOSTED), "Budget": budget_snapshot()["budget"]})
                 return self.send_json(400, {"error": "Okänd driftkontroll."})
             if self.path == "/api/alina/activity":
                 cfg = settings()
@@ -670,7 +687,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(403, {})
         route = urlsplit(self.path).path
         if route == "/api/alina/runtime":
-            return self.send_json(200, {**worker.status(), "budget": budget_summary()})
+            return self.send_json(200, {**worker.status(), **budget_snapshot()})
         if route == "/api/alina/config":
             self.owner()
             return self.send_json(200, settings())
@@ -692,11 +709,11 @@ class Handler(SimpleHTTPRequestHandler):
             if m[1] == "jobs":
                 if row["status"] == "chat_disabled":
                     return self.send_json(200, {"status": "failed", "error": str(ChatSpeechDisabled())})
+                failure = CACHE / m[2] / "provider-error.txt"
+                if row["status"] in ("failed", "budget_stopped") and failure.is_file():
+                    return self.send_json(200, {"status": "failed", "error": failure.read_text(encoding="utf-8")})
                 if row["status"] == "budget_stopped":
                     return self.send_json(200, {"status": "failed", "error": str(MonthlyBudgetReached())})
-                failure = CACHE / m[2] / "provider-error.txt"
-                if row["status"] == "failed" and failure.is_file():
-                    return self.send_json(200, {"status": "failed", "error": failure.read_text(encoding="utf-8")})
                 metrics = CACHE / m[2] / "timings.json"
                 timings = (
                     json.loads(metrics.read_text())

@@ -86,7 +86,36 @@ class SpeechQueueTest(unittest.TestCase):
             self.assertEqual(recording.call_count, 1)
         self.assertEqual(self.read(auto)["status"], "chat_disabled")
         self.assertEqual(self.read(audition)["status"], "ready")
-        self.assertEqual(self.reserved(), 230000)
+        self.assertEqual(self.reserved(), 23_000)
+
+    def test_ready_clip_is_reused_across_intents_for_the_same_visitor(self):
+        job, (_, *args) = self.enqueue("Is", audition=True)
+        with patch.object(server, "recording", side_effect=self.recording):
+            server.prepare_render(*args)
+        self.pool.reset_mock()
+        with patch.object(server, "MONTHLY_LIMIT", 0):
+            cached = server.submit("account-test", "Is", self.cfg)
+        self.assertEqual(cached, {"id": job, "status": "ready", "videoCached": True})
+        self.pool.assert_not_called()
+        self.assertNotEqual(server.submit("account-other", "Is", self.cfg)["id"], job)
+        self.enabled(False)
+        with self.assertRaises(server.ChatSpeechDisabled):
+            server.submit("account-test", "Is", self.cfg)
+
+    def test_voice_budget_reports_the_requested_and_remaining_reservations(self):
+        with patch.object(server, "MONTHLY_LIMIT", 0.10), patch.object(server, "recording", side_effect=self.recording):
+            job, (_, *args) = self.enqueue("x" * 90)
+            server.prepare_render(*args)
+            self.assertEqual(self.read(job)["status"], "ready")
+            job, (_, *args) = self.enqueue("Is")
+            server.prepare_render(*args)
+        self.assertEqual(self.read(job)["status"], "budget_stopped")
+        self.assertEqual(self.reserved(), 90_000)
+        self.assertEqual(server.budget_snapshot()["budgetLedger"]["reservedMicros"], 90_000)
+        detail = (self.cache / job / "provider-error.txt").read_text(encoding="utf-8")
+        self.assertIn("ElevenLabs", detail)
+        self.assertIn("0.0200 USD", detail)
+        self.assertIn("0.0100 USD", detail)
 
     def test_voice_reservation_rechecks_disabled_after_render_start(self):
         job, (_, *args) = self.enqueue()
