@@ -431,7 +431,7 @@ const SITE_REVIEW_CHANGE = uWordRegex(
 const REVIEW_ACTION_NEGATION = uWordRegex("inte|ej|aldrig|ingen|inget|inga|not|never|no", "iu");
 // Relativsatser och den beställda måltexten beskriver objektet, inte ett
 // nekande av handlingen: «bilden som inte laddas», «rubriken till Inte idag».
-const REVIEW_OBJECT_DETAIL = uWordRegex("som|vilken|vilket|vilka|that|which|till|to|with", "iu");
+const REVIEW_OBJECT_DETAIL = uWordRegex("som|vilken|vilket|vilka|så att|so that|that|which|till|to|with", "iu");
 const REVIEW_REPORT_OBJECT = uWordRegex(
   String.raw`(?:(?:en|ett|den|det|de|din|ditt|dina|min|mitt|mina|the|a|an|your|my)\s+(?:[\p{L}-]+\s+){0,3})?` +
     String.raw`(?:(?:${REVIEW_ASSESSMENT_NOUN}|sammanfattning|beskrivning|redogörelse|rapport|svar|observation|översikt|[\p{L}-]+(?:ning|tion))(?:en|et|ar(?:na)?|er(?:na)?)?|[\p{L}-]*list(?:a|an|or(?:na)?)|summary|description|report|answer)`,

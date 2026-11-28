@@ -353,6 +353,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     "Granska designen på sajten. Gör den blå.",
     "Granska designen på sajten. Gör den grön.",
     "Granska designen på sajten. Gör den mer modern.",
+    "Granska designen på sajten. Gör den större så att texten inte klipps.",
     "Granska designen på sajten. Gör den lite större.",
     "Granska designen på sajten. Sätt rubriken till Ingen stress.",
     "Granska designen på sajten. Ta bort bilden som inte laddas.",

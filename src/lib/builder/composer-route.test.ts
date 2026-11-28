@@ -290,6 +290,7 @@ describe("composerAllowsAgentBuild", () => {
     ["Gör den blå.", true],
     ["Gör den grön.", true],
     ["Gör den mer modern.", true],
+    ["Gör den större så att texten inte klipps.", true],
     ["Gör den sammanfattningen.", false],
     ["Gör den genomlysningen.", false],
     ["Gör den listan över problemen.", false],
