@@ -204,17 +204,36 @@ def reserve_cost(cx, provider, amount):
             raise ValueError("RunPod-budgeten är full.")
 
 
+def require_job_enabled(cx, job):
+    row = cx.execute(
+        "SELECT intents.audition FROM jobs LEFT JOIN job_intents AS intents ON intents.job=jobs.id WHERE jobs.id=?",
+        (job,),
+    ).fetchone()
+    if row is None:
+        raise ValueError("Taljobbet saknas.")
+    # Only a persisted, explicit audition may bypass a disabled chat. Legacy jobs are automatic.
+    if row["audition"] != 1 and not read_settings(cx)["enabled"]:
+        raise ChatSpeechDisabled()
+
+
 def reserve_voice(job, amount):
     with closing(db()) as cx, cx:
         cx.execute("BEGIN IMMEDIATE")
+        require_job_enabled(cx, job)
         reserve_cost(cx, "voice", amount)
         cx.execute("UPDATE jobs SET voice=voice+? WHERE id=?", (amount, job))
 
 
 def prepare_render(job, text, cfg, audio_key):
     folder = CACHE / job
-    folder.mkdir(exist_ok=True)
     try:
+        folder.mkdir(exist_ok=True)
+        with closing(db()) as cx, cx:
+            cx.execute("BEGIN IMMEDIATE")
+            require_job_enabled(cx, job)
+            if cfg["method"] == "musetalk":
+                reserve_cost(cx, "gpu", 0.36)
+                cx.execute("UPDATE jobs SET gpu=gpu+? WHERE id=?", (0.36, job))
         started = time.monotonic()
         method = cfg["method"]
         warm = worker.ensure_active(cfg["idleMinutes"] * 60) if method == "musetalk" else None
@@ -249,11 +268,16 @@ def prepare_render(job, text, cfg, audio_key):
         timings["totalSeconds"] = round(time.monotonic() - started, 3)
         (folder / "timings.json").write_text(json.dumps(timings))
         status = "ready"
+    except ChatSpeechDisabled:
+        status = "chat_disabled"
     except MonthlyBudgetReached:
         status = "budget_stopped"
     except ProviderIssue as error:
-        (folder / "provider-error.txt").write_text(str(error), encoding="utf-8")
         status = "failed"
+        try:
+            (folder / "provider-error.txt").write_text(str(error), encoding="utf-8")
+        except OSError:
+            pass  # A failed diagnostic write must still release the queue slot.
     except Exception as error:
         print("Alina job", job, "failed", type(error).__name__, flush=True)
         status = "failed"
@@ -276,14 +300,14 @@ def submit(owner, text, cfg, public_greeting=False, *, audition=False):
     method = cfg["method"]
     digest = hashlib.sha256(f"timeline-v1/{audio_key}/{method}".encode()).hexdigest()
     filename = "voice.wav" if method == "visemes" else "talk.mp4"
-    gpu_reserve = 0.36 if method == "musetalk" else 0
     with closing(db()) as cx, cx:
         cx.execute("BEGIN IMMEDIATE")
         if not audition and not read_settings(cx)["enabled"]:
             raise ChatSpeechDisabled()
         row = cx.execute(
-            "SELECT id,status FROM jobs WHERE digest=? AND status IN ('pending','ready') ORDER BY created DESC LIMIT 1",
-            (digest,),
+            "SELECT jobs.id,jobs.status FROM jobs LEFT JOIN job_intents AS intents ON intents.job=jobs.id "
+            "WHERE digest=? AND COALESCE(intents.audition,0)=? AND status IN ('pending','ready') ORDER BY created DESC LIMIT 1",
+            (digest, int(audition)),
         ).fetchone()
         if row and (
             row["status"] == "pending" or (CACHE / row["id"] / filename).is_file()
@@ -294,22 +318,21 @@ def submit(owner, text, cfg, public_greeting=False, *, audition=False):
             >= 5
         ):
             raise ValueError("Kön är full. Försök igen om en stund.")
-        if gpu_reserve:
-            reserve_cost(cx, "gpu", gpu_reserve)
         job = uuid.uuid4().hex
         cx.execute(
-            "INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?)",
+            "INSERT INTO jobs(id,digest,owner,status,gpu,voice,created,spoken) VALUES(?,?,?,?,?,?,?,?)",
             (
                 job,
                 digest,
                 owner,
                 "pending",
-                gpu_reserve,
+                0,
                 0,
                 time.time(),
                 None,
             ),
         )
+        cx.execute("INSERT INTO job_intents(job,audition) VALUES(?,?)", (job, int(audition)))
     POOL.submit(prepare_render, job, text, cfg, audio_key)
     return {"id": job, "status": "pending"}
 
@@ -340,6 +363,9 @@ def initialize():
         cx.execute(
             "CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,digest TEXT,owner TEXT,status TEXT,gpu REAL,voice REAL,created REAL,spoken TEXT)"
         )
+        # A side table keeps old eight-column writers compatible with rollback.
+        # Missing legacy intent is always automatic, never an implied audition.
+        cx.execute("CREATE TABLE IF NOT EXISTS job_intents(job TEXT PRIMARY KEY,audition INTEGER NOT NULL)")
         cx.execute("UPDATE jobs SET status='failed' WHERE status='pending'")
         if HOSTED or MONTHLY_POLICY is not None:
             migrate_monthly_budget(cx)
@@ -664,6 +690,8 @@ class Handler(SimpleHTTPRequestHandler):
                         job_changed.wait_for(lambda: read_job()["status"] != "pending", timeout=8)
                     row = read_job()
             if m[1] == "jobs":
+                if row["status"] == "chat_disabled":
+                    return self.send_json(200, {"status": "failed", "error": str(ChatSpeechDisabled())})
                 if row["status"] == "budget_stopped":
                     return self.send_json(200, {"status": "failed", "error": str(MonthlyBudgetReached())})
                 failure = CACHE / m[2] / "provider-error.txt"

@@ -129,10 +129,19 @@ class HostedStudioTest(unittest.TestCase):
                         stopped = json.loads(call("GET", "/api/alina/jobs/" + job, bridge)[1])
                         self.assertEqual(stopped["status"], "failed")
                         self.assertIn("nödbroms", stopped["error"])
+                        with closing(server.db()) as db, db:
+                            db.execute("UPDATE jobs SET status='chat_disabled' WHERE id=?", (job,))
+                        stopped = json.loads(call("GET", "/api/alina/jobs/" + job, bridge)[1])
+                        self.assertEqual(stopped["status"], "failed")
+                        self.assertIn("avstängd", stopped["error"])
                         cfg = {**server.DEFAULT, "chance": 36}
                         self.assertEqual(call("POST", "/api/admin/alina", bridge, json.dumps(cfg))[0], 200)
-                        with self.assertRaises(ValueError):
-                            server.submit("account-test", "Prov", {**cfg, "method": "musetalk"})
+                        with patch.object(server.POOL, "submit") as queued:
+                            submitted = server.submit("account-test", "Prov", {**cfg, "method": "musetalk"})
+                            callback, *args = queued.call_args.args
+                            callback(*args)
+                        with closing(server.db()) as db:
+                            self.assertEqual(db.execute("SELECT status FROM jobs WHERE id=?", (submitted["id"],)).fetchone()[0], "budget_stopped")
                         with self.assertRaises(ValueError):
                             server.reserve_voice("denied", 1)
                     finally:
