@@ -1,0 +1,143 @@
+"""Real SQLite/queue regressions; synthesis, GPU and all network traffic are mocked."""
+
+from contextlib import closing
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+import server
+
+
+class SpeechQueueTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.cache = Path(self.temp.name)
+        env = patch.multiple(server, HOSTED=True, HOSTED_TOKEN="x" * 48,
+                             CACHE=self.cache, DB=self.cache / "studio.sqlite3",
+                             MONTHLY_POLICY="200", MONTHLY_LIMIT=200)
+        env.start()
+        self.addCleanup(env.stop)
+        server.initialize()
+        server.worker.close()
+        worker = patch.object(server, "worker", Mock())
+        self.worker = worker.start()
+        self.addCleanup(worker.stop)
+        pool = patch.object(server.POOL, "submit")
+        self.pool = pool.start()
+        self.addCleanup(pool.stop)
+        self.cfg = server.settings()
+
+    def enabled(self, enabled):
+        with closing(server.db()) as cx, cx:
+            cx.execute("INSERT OR REPLACE INTO settings VALUES(1,?)",
+                       (json.dumps({**self.cfg, "enabled": enabled}),))
+
+    def enqueue(self, text="Ett automatiskt svar", *, audition=False, method="visemes"):
+        job = server.submit("account-test", text, {**self.cfg, "method": method}, audition=audition)
+        return job["id"], self.pool.call_args.args
+
+    def read(self, job):
+        with closing(server.db()) as cx:
+            return dict(cx.execute(
+                "SELECT jobs.*,COALESCE(intents.audition,0) AS audition FROM jobs "
+                "LEFT JOIN job_intents AS intents ON intents.job=jobs.id WHERE jobs.id=?", (job,),
+            ).fetchone())
+
+    def reserved(self):
+        with closing(server.db()) as cx:
+            return cx.execute("SELECT COALESCE(SUM(micros),0) FROM monthly_budget").fetchone()[0]
+
+    def recording(self, cache, key, text, voice, tempo, api_key, reserve):
+        reserve()
+        wav = self.cache / "mock-voice.wav"
+        wav.write_bytes(b"RIFFmock")
+        return wav, {"onset": 0, "cues": []}, False
+
+    def test_disabled_after_enqueue_cancels_both_methods_before_any_cost_or_provider(self):
+        for method in ("visemes", "musetalk"):
+            with self.subTest(method=method):
+                self.enabled(True)
+                job, (_, *args) = self.enqueue(method=method)
+                self.assertEqual(self.reserved(), 0)
+                self.enabled(False)
+                with patch.object(server, "recording") as recording:
+                    server.prepare_render(*args)
+                    recording.assert_not_called()
+                self.assertEqual(self.read(job)["status"], "chat_disabled")
+                self.assertEqual(self.read(job)["gpu"], 0)
+                self.assertEqual(self.reserved(), 0)
+                self.worker.ensure_active.assert_not_called()
+
+    def test_explicit_audition_is_persisted_and_cannot_share_automatic_pending_job(self):
+        text = "x" * 23
+        auto, (_, *automatic) = self.enqueue(text)
+        audition, (_, *explicit) = self.enqueue(text, audition=True)
+        self.assertNotEqual(auto, audition)
+        self.assertEqual(server.submit("account-test", text, self.cfg)["id"], auto)
+        self.assertEqual(self.read(auto)["audition"], 0)
+        self.assertEqual(self.read(audition)["audition"], 1)
+        self.enabled(False)
+        with patch.object(server, "recording", side_effect=self.recording) as recording:
+            server.prepare_render(*automatic)
+            server.prepare_render(*explicit)
+            self.assertEqual(recording.call_count, 1)
+        self.assertEqual(self.read(auto)["status"], "chat_disabled")
+        self.assertEqual(self.read(audition)["status"], "ready")
+        self.assertEqual(self.reserved(), 230000)
+
+    def test_voice_reservation_rechecks_disabled_after_render_start(self):
+        job, (_, *args) = self.enqueue()
+
+        def stopped_recording(*recording_args):
+            self.enabled(False)
+            return self.recording(*recording_args)
+
+        with patch.object(server, "recording", side_effect=stopped_recording):
+            server.prepare_render(*args)
+        self.assertEqual(self.read(job)["status"], "chat_disabled")
+        self.assertEqual(self.reserved(), 0)
+
+    def test_five_failed_directory_creations_release_all_slots_and_next_job_runs(self):
+        queued = [self.enqueue(text=f"Svar {n}") for n in range(5)]
+        with self.assertRaisesRegex(ValueError, "Kön är full"):
+            self.enqueue("Över kögränsen")
+        with patch.object(Path, "mkdir", side_effect=OSError("disk unavailable")), \
+                patch.object(server, "recording") as recording:
+            for job, (_, *args) in queued:
+                server.prepare_render(*args)
+                self.assertEqual(self.read(job)["status"], "failed")
+            recording.assert_not_called()
+        self.assertEqual(self.reserved(), 0)
+        next_job, (_, *args) = self.enqueue("Lagringen fungerar igen")
+        with patch.object(server, "recording", side_effect=self.recording):
+            server.prepare_render(*args)
+        self.assertEqual(self.read(next_job)["status"], "ready")
+
+    def test_failed_provider_diagnostic_write_still_finishes_job(self):
+        job, (_, *args) = self.enqueue()
+        with patch.object(server, "recording", side_effect=server.ProviderIssue("ElevenLabs", "Testfel")), \
+                patch.object(Path, "write_text", side_effect=OSError("disk full")):
+            server.prepare_render(*args)
+        self.assertEqual(self.read(job)["status"], "failed")
+
+    def test_legacy_jobs_migrate_as_automatic_without_granting_audition(self):
+        with closing(server.db()) as cx, cx:
+            cx.execute("DROP TABLE jobs")
+            cx.execute("CREATE TABLE jobs(id TEXT PRIMARY KEY,digest TEXT,owner TEXT,status TEXT,gpu REAL,voice REAL,created REAL,spoken TEXT)")
+            cx.execute("INSERT INTO jobs VALUES('legacy','old','account-test','ready',0,0,0,NULL)")
+        server.initialize()
+        server.worker.close()
+        # Even after the new initializer, the previous server's positional INSERT still works.
+        with closing(server.db()) as cx, cx:
+            cx.execute("INSERT INTO jobs VALUES('rollback','old','account-test','ready',0,0,0,NULL)")
+        self.assertEqual(self.read("legacy")["audition"], 0)
+        self.assertEqual(self.read("rollback")["audition"], 0)
+        self.enabled(False)
+        with patch.object(server, "recording") as recording:
+            server.prepare_render("legacy", "Äldre jobb", self.cfg, "old")
+            recording.assert_not_called()
+        self.assertEqual(self.read("legacy")["status"], "chat_disabled")
+        self.assertEqual(self.reserved(), 0)

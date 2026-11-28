@@ -6,7 +6,7 @@ Sajtens befintliga OpenClaw tar emot frågan och lämnar svarstexten. Alinas tal
 
 Starta `npm run alina:studio` och öppna [regissörsvyn](http://127.0.0.1:5814/admin). Om du öppnar scenens HTML-fil från disken får du en länk till webbservern. `npm run alina:chat` startar OpenClaws isolerade testgateway och [Alinas lokala chatt](http://127.0.0.1:3000/alina/chatt). Testgatewayen använder den lokala RunPod-modellanslutningen. Sajten använder sin redan konfigurerade gateway.
 
-Avstängningen **Aktivera Alina i chatten** stoppar automatiska taljobb och GPU-aktivitet från chatten. Regissörsvyns uttryckliga talprov kan fortfarande köras och omfattas av budgetgränserna. Via sajten kräver sådana prov administratörsåtkomst.
+Avstängningen **Aktivera Alina i chatten** stoppar automatiska taljobb och GPU-aktivitet från chatten. Köade automatiska jobb kontrolleras igen vid körstart och före en ny röstreservation. Regissörsvyns uttryckliga talprov sparas som provspelningar och kan fortfarande köras inom budgetgränserna. Äldre databasrader räknas som automatiska jobb. Via sajten kräver sådana prov administratörsåtkomst.
 
 ## Nätprov på RunPod
 
@@ -20,4 +20,4 @@ Avstängningen **Aktivera Alina i chatten** stoppar automatiska taljobb och GPU-
 
 Nödbromsen är **200 USD per kalendermånad i UTC**. Den stoppar nya reservationer för ElevenLabs och RunPod-jobb i denna instans, inklusive den lokala gatewayens RunPod-modellanrop. Färdiga klipp kan fortsätta spela. `ALINA_MONTHLY_STOP_USD=0` pausar ny förbrukning. Budgetboken redovisar uppskattningar. Bokför CPU-poddens löpande kostnad och sajtgatewayens modell separat vid driftkalkylen. Vid flytt, för över månadens reservationer eller fördela återstående utrymme mellan instanser innan de får ta betalda jobb samtidigt.
 
-Öppna **Drift och krediter** i regissörsvyn. RunPod visar sitt kontosaldo och ElevenLabs visar paketets inkluderade krediter när nyckeln har `user_read`. Röstsyntes har en egen behörighet. OpenClaw-raden kontrollerar sajtens gateway. Fakturor för gatewayens drift finns hos Render. Det separata OpenAI-provet skickar en fast kort text med studions nyckel och visar om just det modellanropet lyckades. Exakt OpenAI-saldo hanteras i leverantörens konto.
+Öppna **Drift och krediter** i regissörsvyn. RunPod visar sitt kontosaldo och ElevenLabs visar paketets inkluderade krediter när nyckeln har `user_read`. Röstsyntes har en egen behörighet. Via chattsajten kontrollerar OpenClaw-raden samma serverkonfigurerade gateway som chatten och visar dess origin som källa. Den fristående talservern kan inte bekräfta chattens gateway och visar uttryckligen att den inte kontrollerats. Fakturor för gatewayens drift finns hos Render. Det separata OpenAI-provet skickar en fast kort text med studions nyckel och visar om just det modellanropet lyckades. Exakt OpenAI-saldo hanteras i leverantörens konto.
