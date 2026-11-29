@@ -2,7 +2,6 @@
 
 import type { ChatMessage } from "@/lib/builder/types";
 import { explicitBuilderUi } from "@/lib/builder/studio-ui";
-import { bindStudioWelcomeHistory } from "@/lib/openclaw/agent-history";
 import { useChat } from "@/lib/hooks/useChat";
 import { useCssValidation } from "@/lib/hooks/useCssValidation";
 import { usePersistedChatMessages } from "@/lib/hooks/usePersistedChatMessages";
@@ -531,10 +530,7 @@ export function useBuilderPageController() {
       // older version). Forwarded as `meta.engineLatestKnownVersionId`.
       latestKnownVersionId: derived.latestVersionId,
       setChatId: state.setChatId,
-      onChatCreated(id, settings) {
-        rememberCreatedChatSettings(id, settings);
-        if (requestedUi === "studio" && !chatId && !state.chatIdParam) bindStudioWelcomeHistory(id);
-      },
+      onChatCreated: rememberCreatedChatSettings,
       chatIdParam: state.chatIdParam,
       router,
       appProjectId: state.appProjectId,

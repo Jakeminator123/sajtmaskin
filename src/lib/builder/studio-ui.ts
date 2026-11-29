@@ -1,7 +1,8 @@
-export type BuilderUi = "classic" | "studio";
+export type BuilderUi = "classic";
+export type BuilderSearchParams = Record<string, string | string[] | undefined>;
 
 export function explicitBuilderUi(value: string | null): BuilderUi | undefined {
-  return value === "classic" || value === "studio" ? value : undefined;
+  return value === "classic" ? value : undefined;
 }
 
 export function projectsHref(ui?: BuilderUi): string {
@@ -12,16 +13,14 @@ export function isBuilderWelcomeScope(scope: string): boolean {
   return scope === "/builder" || scope === "/builder::builder";
 }
 
-// Release switch for the ordinary /builder entry. Preview also supports explicit opt-in.
-export const DEFAULT_BUILDER_UI: BuilderUi = "classic";
-
-export function resolveBuilderUi(
-  requested: string | null,
-  preview: boolean,
-  defaultUi = DEFAULT_BUILDER_UI,
-): BuilderUi {
-  if (requested === "classic") return "classic";
-  return requested === "studio" && preview ? "studio" : defaultUi;
+/** Keep project context and drop the retired preview switches from a bookmarked URL. */
+export function classicBuilderHref(params: BuilderSearchParams): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (key === "ui" || key === "demo" || value === undefined) continue;
+    for (const item of [value].flat()) query.append(key, item);
+  }
+  return query.size ? `/builder?${query}` : "/builder";
 }
 
 /** Drop the old project/entry parameters while keeping an explicit UI choice. */

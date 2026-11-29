@@ -90,15 +90,15 @@ describe("ProjectsPage", () => {
     cleanup();
   });
 
-  it("preserves the studio on the way through the project and its edit link", async () => {
+  it("opens the regular project and builder from a legacy studio link", async () => {
     location.search = "ui=studio";
     getProjects.mockResolvedValue([project()]);
     getProjectSite.mockResolvedValue(site());
     render(<ProjectsPage />);
     const manage = await screen.findByRole("link", { name: "Hantera sajt" });
-    expect(manage.getAttribute("href")).toBe("/projects/proj_live?ui=studio");
+    expect(manage.getAttribute("href")).toBe("/projects/proj_live");
     expect(screen.getByRole("link", { name: "Redigera" }).getAttribute("href"))
-      .toBe("/builder?project=proj_live&ui=studio");
+      .toBe("/builder?project=proj_live");
   });
 
   it("shows no zero counters while loading and searches by name", async () => {

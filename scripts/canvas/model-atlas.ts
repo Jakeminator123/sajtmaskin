@@ -511,9 +511,9 @@ function extraTasks(root: string, workloads: Workload[]): Task[] {
     [
       "alina-call",
       "chat",
-      "Prata med Alina i byggaren",
-      "Samtalsrutan delar Sajtagentens historik och skickar frågor till samma agent. När rösttjänsten är tillgänglig kan Alina framföra svaret. En uttrycklig byggbeställning går till byggaren.",
-      "src/app/builder-lab/_components/studio-alina-call.tsx",
+      "Chatta med Alina",
+      "På /alina/chatt visar Alina Sajtagentens svar. Bild och röst beror på Alinas rösttjänst. Samtalet på /demo är simulerat.",
+      "src/app/alina/chatt/page.tsx",
     ],
     [
       "video-proposal",

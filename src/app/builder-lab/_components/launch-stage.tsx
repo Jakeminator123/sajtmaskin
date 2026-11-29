@@ -125,7 +125,7 @@ export function LaunchStage({
         <div className="flex items-center gap-2.5">
           <LabLogo wordmarkFrom="always" className="text-[15px]" />
           <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium tracking-wider text-[var(--lab-muted)] uppercase">
-            Studio · labb
+            Demo
           </span>
         </div>
         <button
@@ -151,7 +151,7 @@ export function LaunchStage({
               <span className="absolute inline-flex size-full animate-ping rounded-full bg-[var(--lab-teal)] opacity-75" />
               <span className="relative inline-flex size-1.5 rounded-full bg-[var(--lab-teal)]" />
             </span>
-            <ScrambleText text="AI-studio för företag" />
+            <ScrambleText text="Byggdemo för företag" />
           </span>
           <LaunchHeading />
           <p className="mx-auto mt-4 max-w-xl text-[15px] leading-relaxed text-[var(--lab-muted)] sm:text-base">
@@ -171,7 +171,7 @@ export function LaunchStage({
             <label htmlFor="lab-launch-prompt" className="flex items-center gap-2">
               <Sparkles className="size-3.5 text-[#5eead4]" /> Beskriv din sida
             </label>
-            <span className="hidden tracking-normal normal-case sm:inline">Sajtmaskin Studio</span>
+            <span className="hidden tracking-normal normal-case sm:inline">Simulerat bygge</span>
           </div>
           <textarea
             id="lab-launch-prompt"

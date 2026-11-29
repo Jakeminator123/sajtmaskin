@@ -230,14 +230,14 @@ describe("creation cancellation during explicit URL navigation", () => {
 });
 
 describe("useCreateChat broken-stream handling", () => {
-  it.each(["meta", "chatId"])("keeps the explicit studio on the first streamed %s", async (event) => {
+  it.each(["meta", "chatId"])("keeps the explicit classic UI on the first streamed %s", async (event) => {
     const actual = await vi.importActual<typeof import("./stream-handlers")>("./stream-handlers");
     handleSseStream.mockImplementationOnce(actual.handleSseStream);
     fetchMock.mockResolvedValue(new Response(
       "event: " + event + '\ndata: {"chatId":"first-site"}\n\nevent: done\ndata: {"versionId":"v1"}\n\n',
       { headers: { "content-type": "text/event-stream" } },
     ));
-    const { params } = createHarness({ builderUi: "studio", appProjectId: "project-1" });
+    const { params } = createHarness({ builderUi: "classic", appProjectId: "project-1" });
     const { result } = renderHook(() => useChatMessaging(params));
     await create(result);
     expect(params.setChatId).toHaveBeenCalledWith("first-site");
@@ -245,7 +245,7 @@ describe("useCreateChat broken-stream handling", () => {
     expect(replaces.length).toBeGreaterThan(0);
     for (const url of replaces) {
       expect(url.pathname).toBe("/builder");
-      expect(Object.fromEntries(url.searchParams)).toMatchObject({ ui: "studio", chatId: "first-site", project: "project-1" });
+      expect(Object.fromEntries(url.searchParams)).toMatchObject({ ui: "classic", chatId: "first-site", project: "project-1" });
     }
   });
   it.each(["light", "dark", "auto"] as const)("shows the chosen palette in the reloaded Deep Brief blueprint with %s mode and no server visibility metadata", async (colorMode) => {
