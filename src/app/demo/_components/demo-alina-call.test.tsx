@@ -57,7 +57,12 @@ describe("Alina i demobygget", () => {
       expect(clarified.pending).toBeNull();
       expect(studioReducer(clarified, submit).pending).toBeNull();
     }
-    for (const text of ["Byt rubriken först på fredag", "Bygg en knapp om layouten hinner bli klar", "Bygg den i morgon", "Gör det när vi är överens", "Bygg förslaget när vi är överens", "Bygg den om jag bekräftar", "Bygg det när jag säger till", "Ändra färgen till röd när jag säger till", "Lägg till en sektion eller borde jag vänta?"]) {
+    for (const text of [
+      "Bygg sidan om företaget godkänner ändringen", "Byt ut sektionen om priserna stiger",
+      "Byt rubriken först på fredag", "Bygg en knapp om layouten hinner bli klar", "Bygg den i morgon",
+      "Gör det när vi är överens", "Bygg förslaget när vi är överens", "Bygg den om jag bekräftar",
+      "Bygg det när jag säger till", "Ändra färgen till röd när jag säger till", "Lägg till en sektion eller borde jag vänta?",
+    ]) {
       expect(demoCallOrder(state, text)).toBeNull();
       const submit = { type: "submit", prompt: text, at: 1, target: null } as const;
       const discussed = studioReducer(state, submit);

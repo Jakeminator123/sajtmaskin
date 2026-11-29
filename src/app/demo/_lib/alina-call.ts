@@ -44,7 +44,7 @@ export function demoProposalIntent(text: string) {
   // ”Gör om” är ett verb och ”en sektion om när vi öppnar” anger innehåll.
   // Övriga tids- och villkorsbisatser får diskuteras innan något byggs.
   const timing = instruction.replace(/\b(?:gör|bygg|skriv)\s+om\s+/iu, "ändra ")
-    .replace(/\b(sektion(?:en)?|sida(?:n)?|stycke(?:t)?|text(?:en)?)\s+om\s+(?:när|hur|vad|varför|vilka|oss|våra?|företaget|priserna)(?=\s|[,.!?？]|$)/giu, "$1 avseende");
+    .replace(/\b(en sektion|en sida|ett stycke|en text)\s+om\s+(?:när|hur|vad|varför|vilka)\s+/giu, "$1 avseende ");
   if (isReadOnlyComposerRequest(instruction) || deferredOrder.test(timing)) {
     return "discuss";
   }
