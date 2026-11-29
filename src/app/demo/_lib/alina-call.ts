@@ -32,7 +32,9 @@ export function describeDemo(studio: Studio) {
 
 // Identifiera vad verbet avser före tolkningen av tillägget. Då kan en okänd
 // tidsangivelse eller precisering aldrig bli ett fristående bygge av råfrasen.
-const proposalObject = /^(?:(?:ja|okej|ok|snälla|please)[\s,]+)*(?:bygg|skapa|genomför|implementera|build|create|implement)\s+(?:(?:gärna|nu|please)\s+)*(?:(?:ditt|det|the|your)\s+)?(?:förslag(?:et)?|förändringen|ändringen|proposal|den|det|it|that)(?=[\s,.!?？]|$)/iu;
+const courtesy = /^(?:(?:ja|okej|ok|hej|snälla|please)[\s!,.]+)*(?:(?:(?:kan|vill) (?:du|ni)|skulle (?:du|ni) kunna|(?:can|could|would|will) you)\s+)?(?:(?:också|gärna|snälla|please|även|kunna)\s+)*/iu;
+const proposalObject = /^(bygg(?:a)?|gör(?:a)?|skapa|genomför(?:a)?|implementera|build|create|do|implement)\s+(?:(?:gärna|nu|please)\s+)*(?:(?:ditt|det|the|your)\s+)?(förslag(?:et)?|förändringen|ändringen|proposal|den|det|it|that)(?=[\s,.!?？]|$)/iu;
+const namedSitePart = /^(?:[\p{L}-]+\s+){0,3}[\p{L}-]*(?:menyn|formuläret|sektionen|knappen|rubriken|sidan|bilden|layouten|sidfoten|sidhuvudet|kalendern|kartan|tabellen|panelen|kortet|fältet)\b/iu;
 const immediateSuffix = /^(?:(?:nu|tack|gärna|precis|now|please)[\s,.!]*)*(?:(?:med|utan|with|without)\s+\S[\s\S]*)?$/iu;
 const laterTime = /(?:^|\s)(?:i\s*morgon|i\s*övermorgon|nästa (?:vecka|månad)|tomorrow|next (?:week|month))(?=[\s,.!?？]|$)/iu;
 const deferredOrder = /(?:^|[\s,])(?:(?:om|innan|förrän|if|until|before)\s+(?:jag|vi|du|ni|i|we|you)\b|(?:när|when|once)\s+(?:jag|vi|du|ni|i|we|you)\s+(?:bekräftar|godkänner|säger|ger klartecken|är redo|ber om|confirm|approve|say|give|are ready)\b|(?:vänta|avvakta|senare|kanske|later|maybe)\b|(?:eller|or)\s+(?:ska(?:ll)?|borde|bör|skulle|should|could)\b)/iu;
@@ -40,19 +42,27 @@ const deferredOrder = /(?:^|[\s,])(?:(?:om|innan|förrän|if|until|before)\s+(?:
 export function demoProposalIntent(text: string) {
   // Citerad text kan vara den nya rubriken, inklusive frågetecken och ord som ”senare”.
   const instruction = text.replace(/"[^"]*"|[“”][^”]*”|[‘’][^’]*’|'[^']*'/gu, "rubrik");
-  if (isReadOnlyComposerRequest(instruction) || deferredOrder.test(instruction) || laterTime.test(instruction) ||
-      (/[?？]/u.test(instruction) && !isPoliteSiteChange(instruction))) {
+  if (isReadOnlyComposerRequest(instruction) || deferredOrder.test(instruction) || laterTime.test(instruction)) {
     return "discuss";
   }
-  const object = proposalObject.exec(instruction.trim());
+  const command = instruction.trim().replace(courtesy, "");
+  const object = proposalObject.exec(command);
   if (object) {
-    const suffix = instruction.trim().slice(object[0].length).replace(/^[\s,.!]+|[\s,.!]+$/gu, "");
+    if (/[?？]/u.test(command) && command === instruction.trim()) return "discuss";
+    const suffix = command.slice(object[0].length).trim().replace(/^[\s,.!]+|[\s,.!?？]+$/gu, "");
     const hasCondition = /(?:^|[\s,])(?:om|när|efter|före|innan|förrän|if|when|after|before|until)(?=\s|$)/iu.test(suffix);
-    return immediateSuffix.test(suffix) && !hasCondition ? "accept" : "discuss";
+    if (hasCondition) return "discuss";
+    if (immediateSuffix.test(suffix)) return "accept";
+    if (/^(?:den|det)$/iu.test(object[2]) && namedSitePart.test(suffix)) return null;
+    if (/^gör/iu.test(object[1]) && /^\p{L}+(?:are|re)$/iu.test(suffix)) return null;
+    return "discuss";
   }
+  if (/[?？]/u.test(instruction) && !isPoliteSiteChange(instruction)) return "discuss";
   if (isFirstBuildReference(text) || isImplicitProposalAcceptance(text)) {
     return "accept";
   }
+  // En indirekt hänvisning som inte gick att tolka kräver ett förtydligande.
+  if (/(?:^|\s)(?:förslaget|the proposal)(?=[\s,.!?？]|$)/iu.test(instruction)) return "discuss";
   return null;
 }
 

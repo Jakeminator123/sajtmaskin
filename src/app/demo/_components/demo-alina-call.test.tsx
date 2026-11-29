@@ -48,7 +48,7 @@ describe("Alina i demobygget", () => {
       type: "callReply", question: "Vad föreslår du?", answer: "En bokningssektion.", proposal,
     });
     const switched = studioReducer(state, { type: "selectVersion", id: first.id });
-    for (const text of ["Bygg förslaget", "Bygg gärna förslaget", "Bygg förslaget med en grön knapp", "Gör det", "Bygg den"]) {
+    for (const text of ["Bygg förslaget", "Bygg gärna förslaget", "Bygg förslaget med en grön knapp", "Kan du bygga förslaget med en grön knapp", "Gör det", "Bygg den"]) {
       const submit = { type: "submit", prompt: text, at: 1, target: null } as const;
       expect(demoCallOrder(state, text)?.instruction).toBe(proposal.instruction + "\n" + text);
       expect(studioReducer(state, submit).pending?.version.prompt).toBe(proposal.instruction + "\n" + text);
@@ -57,15 +57,16 @@ describe("Alina i demobygget", () => {
       expect(clarified.pending).toBeNull();
       expect(studioReducer(clarified, submit).pending).toBeNull();
     }
-    for (const text of ["Bygg den i morgon", "Bygg förslaget när vi är överens", "Bygg den om jag bekräftar", "Bygg det när jag säger till", "Ändra färgen till röd när jag säger till", "Lägg till en sektion eller borde jag vänta?"]) {
+    for (const text of ["Bygg den i morgon", "Gör det när vi är överens", "Bygg förslaget när vi är överens", "Bygg den om jag bekräftar", "Bygg det när jag säger till", "Ändra färgen till röd när jag säger till", "Lägg till en sektion eller borde jag vänta?"]) {
       expect(demoCallOrder(state, text)).toBeNull();
       const submit = { type: "submit", prompt: text, at: 1, target: null } as const;
       const discussed = studioReducer(state, submit);
       expect(discussed.pending).toBeNull();
       expect(studioReducer(discussed, submit).pending).toBeNull();
     }
-    for (const text of ["Byt rubriken till ”Vi ses senare”", "Lägg till en sektion om när vi öppnar"]) {
+    for (const text of ["Bygg den nya menyn", "Skapa det nya kontaktformuläret", "Byt rubriken till ”Vi ses senare”", "Lägg till en sektion om när vi öppnar"]) {
       expect(demoCallOrder(state, text)?.instruction).toBe(text);
+      expect(studioReducer(state, { type: "submit", prompt: text, at: 1, target: null }).pending?.version.prompt).toBe(text);
     }
   });
   it.each(["samtalet", "panelen"])("kräver en mänsklig byggorder i %s och bygger det diskuterade förslaget", async (surface) => {
