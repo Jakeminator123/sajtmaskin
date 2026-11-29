@@ -15,7 +15,9 @@ export function AlinaStage({ reply, draft, userTurn, interrupted, waitingForMode
   const [ready, setReady] = useState(false);
   const [ratio, setRatio] = useState(16 / 9);
   const lastSent = useRef(reply?.id ?? "");
+  const initialTurn = useRef(userTurn);
   const lastTurn = useRef(reply ? userTurn : undefined);
+  const lastDraft = useRef(draft);
   useEffect(() => {
     function receive(event: MessageEvent) {
       if (event.origin !== location.origin || event.source !== frame.current?.contentWindow) return;
@@ -30,16 +32,21 @@ export function AlinaStage({ reply, draft, userTurn, interrupted, waitingForMode
     return () => window.removeEventListener("message", receive);
   }, []);
   useEffect(() => {
-    if (ready && draft)
+    if (!ready) return;
+    if (draft && draft !== lastDraft.current)
       frame.current?.contentWindow?.postMessage({ type: "alina:activity" }, location.origin);
+    lastDraft.current = draft;
   }, [draft, ready]);
   useEffect(() => {
     if (!ready || lastTurn.current === userTurn) return;
+    // Opening a previous question is passive. If an in-flight answer arrives
+    // after mount, establish its turn just before forwarding the new reply.
+    if (userTurn && !lastTurn.current && userTurn === initialTurn.current && !reply) return;
     const target = frame.current?.contentWindow;
     if (lastTurn.current) target?.postMessage({ type: "alina:cancel", turn: lastTurn.current }, location.origin);
     lastTurn.current = userTurn;
     if (userTurn) target?.postMessage({ type: "alina:question", turn: userTurn }, location.origin);
-  }, [ready, userTurn]);
+  }, [ready, userTurn, reply]);
   useEffect(() => {
     if (ready && userTurn && (interrupted || waitingForModel))
       frame.current?.contentWindow?.postMessage({

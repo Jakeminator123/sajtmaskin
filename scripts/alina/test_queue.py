@@ -178,6 +178,52 @@ class SpeechQueueTest(unittest.TestCase):
         finally:
             worker.close()
 
+    def post_speech(self, body, *, audition=False):
+        data = json.dumps(body).encode()
+        h = Mock(path="/api/alina/audition" if audition else "/api/alina/speech",
+                 headers={"Content-Length": str(len(data))}, rfile=BytesIO(data))
+        h.write_allowed.return_value = h.bridge.return_value = True
+        h.owner.return_value = "account-test"
+        server.Handler.do_POST(h)
+        status, result = h.send_json.call_args.args
+        self.assertEqual(status, 200, result)
+        return result
+
+    def test_automatic_personal_welcome_uses_visemes_and_explicit_audition_can_render(self):
+        with patch.object(server, "settings", return_value={**self.cfg, "method": "musetalk"}):
+            for audition, expected in [(False, "visemes"), (True, "musetalk")]:
+                self.post_speech({"kind": "welcome", "name": "Robin"}, audition=audition)
+                _, _, _, cfg, _, keep_for_reply = self.pool.call_args.args
+                self.assertEqual(cfg["method"], expected)
+                if audition:
+                    self.assertFalse(keep_for_reply)
+        self.worker.retain_for_reply.assert_not_called()
+
+    def test_cached_reply_retains_only_an_existing_gpu_within_budget(self):
+        with closing(server.db()) as cx, cx:
+            cx.execute("INSERT INTO settings VALUES(1,?)", (json.dumps({"method": "musetalk"}),))
+        phrase = {"kind": "reply", "text": "Samma svar"}
+        job = self.post_speech(phrase)["id"]
+        folder = self.cache / job
+        folder.mkdir()
+        (folder / "talk.mp4").touch()
+        with closing(server.db()) as cx, cx:
+            cx.execute("UPDATE jobs SET status='ready' WHERE id=?", (job,))
+        self.pool.reset_mock()
+        with patch.object(cloud.threading, "Thread"), patch.object(cloud.time, "monotonic", return_value=1000):
+            worker = cloud.WarmWorker(None, server.reserve_warm_time)
+            with patch.object(server, "worker", worker):
+                self.assertTrue(self.post_speech(phrase)["videoCached"])
+                self.assertEqual((worker.until, self.reserved()), (0, 0))
+                worker.state, worker.until, worker.paid_until = "ready", 1050, 1060
+                with patch.object(server, "MONTHLY_LIMIT", 0):
+                    self.assertTrue(self.post_speech(phrase)["videoCached"])
+                self.assertEqual((worker.until, self.reserved()), (1050, 0))
+                self.assertTrue(self.post_speech(phrase)["videoCached"])
+                self.assertEqual(worker.until, 1900)
+                self.assertGreater(self.reserved(), 0)
+        self.pool.assert_not_called()
+
     def test_long_voice_preparation_hands_one_funded_pod_to_the_render_queue(self):
         job, (_, *args) = self.enqueue(method="musetalk")
         args[2]["idleMinutes"] = 1

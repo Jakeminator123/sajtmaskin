@@ -1,6 +1,6 @@
 # Alinas talserver
 
-Sajtens befintliga OpenClaw tar emot frågan och lämnar svarstexten. Alinas talserver tar emot repliken, håller kön, beställer Sannas ljud från ElevenLabs och lagrar inspelningen. Munbildsläget spelar tidskoderna i webbläsaren. I MuseTalk-läget skickar talservern ljud och ansiktsbild till den delade RunPod-GPU:n och sätter sedan ihop videon. Tio minuters vila är standard.
+Sajtens befintliga OpenClaw tar emot frågan och lämnar svarstexten. Alinas talserver tar emot repliken, håller kön, beställer Sannas ljud från ElevenLabs och lagrar inspelningen. Munbildsläget spelar tidskoderna i webbläsaren. I MuseTalk-läget skickar talservern ljud och ansiktsbild till den delade RunPod-GPU:n och sätter sedan ihop videon. MuseTalk vaknar på skrivning eller en ny fråga. Ett färdigt svar håller en startad GPU varm i ytterligare 15 minuter som standard, inom studions budget. Ett sidbesök eller en automatisk välkomsthälsning startar ingen GPU.
 
 ## Lokalt
 

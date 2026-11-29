@@ -294,7 +294,7 @@ class WarmWorkerTests(unittest.TestCase):
             worker = WarmWorker(None, Mock(), factory=factory)
         cancelled = Future()
         cancelled.cancel()
-        worker.queue.append(("too-late", cancelled, None))
+        worker.queue.append(("too-late", cancelled, None, None))
         worker.closing = True
         worker._manage()
         factory.assert_not_called()
@@ -526,6 +526,35 @@ class WarmWorkerTests(unittest.TestCase):
             self.assertEqual(worker.status()["status"], "sleeping")
         finally:
             worker.close()
+
+    def test_conversation_reply_buys_idle_time_after_long_inference_or_returns_clip_on_refusal(self):
+        for denied in (False, True):
+            with self.subTest(denied=denied), patch.object(cloud, "time", wraps=time) as clock:
+                clock.monotonic.return_value = 1000
+                pod = FakePod(None)
+                billed = []
+                def inference(folder):
+                    clock.monotonic.return_value = 1100
+                    return 1.2
+                def reserve(seconds):
+                    if denied:
+                        raise ValueError("paused or budget full")
+                    billed.append(seconds)
+                pod.render = inference
+                worker = WarmWorker(None, reserve, idle_seconds=60, factory=lambda _: pod)
+                try:
+                    # A job-specific reservation pays for inference. Retention
+                    # uses the current studio permission/budget separately.
+                    self.assertEqual(worker.render("reply", Mock(), reply_idle_seconds=900), 1.2)
+                    if denied:
+                        self.assertTrue(pod.stopped.wait(3))
+                        self.assertEqual(billed, [])
+                    else:
+                        self.assertEqual(worker.until, 2000)
+                        self.assertTrue(billed)
+                        self.assertFalse(pod.stopped.is_set())
+                finally:
+                    worker.close()
 
     def test_expiry_during_a_render_waits_for_the_finished_clip(self):
         active, release = threading.Event(), threading.Event()

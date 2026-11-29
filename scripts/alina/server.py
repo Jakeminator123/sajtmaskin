@@ -22,7 +22,7 @@ import time
 import urllib.request
 import uuid
 
-from cloud import WarmWorker
+from cloud import IDLE_SECONDS, WarmWorker
 from compose import compose_job, model_face
 from diagnostics import ProviderIssue, accounts, checked_key, classify, openai_probe, safe_result
 from provider_config import provider_key
@@ -61,7 +61,7 @@ DEFAULT = {
     "method": "visemes",
     "tempo": 1.25,
     "chance": 50,
-    "idleMinutes": 10,
+    "idleMinutes": IDLE_SECONDS // 60,
     "weights": {"blink": 30, "glance": 28, "nod": 18, "hair": 16, "coffee": 8},
 }
 # Two speech segments can overlap TTS, GPU inference and local compositing.
@@ -240,7 +240,7 @@ def reserve_gpu_time(job, seconds):
             cx.execute("UPDATE jobs SET gpu=gpu+? WHERE id=?", (amount, job))
 
 
-def prepare_render(job, text, cfg, audio_key):
+def prepare_render(job, text, cfg, audio_key, keep_for_reply=True):
     folder = CACHE / job
     try:
         folder.mkdir(exist_ok=True)
@@ -272,7 +272,9 @@ def prepare_render(job, text, cfg, audio_key):
             timings["cues"] = info["cues"]
         else:
             model_face().save(folder / "face.png")
-            inference = worker.render(folder, lambda seconds: reserve_gpu_time(job, seconds))
+            idle_seconds = cfg["idleMinutes"] * 60
+            inference = worker.render(folder, lambda seconds: reserve_gpu_time(job, seconds),
+                                      reply_idle_seconds=idle_seconds if keep_for_reply else None)
             after_gpu = time.monotonic()
             composite = compose_job(folder)
             (folder / "render.log").write_text(json.dumps(composite))
@@ -285,6 +287,10 @@ def prepare_render(job, text, cfg, audio_key):
         timings["totalSeconds"] = round(time.monotonic() - started, 3)
         (folder / "timings.json").write_text(json.dumps(timings))
         status = "ready"
+        if method == "musetalk" and keep_for_reply:
+            # Composition happens locally after inference. Start the final idle
+            # window when the answer can actually be delivered.
+            worker.retain_for_reply(idle_seconds)
     except ChatSpeechDisabled:
         status = "chat_disabled"
     except (MonthlyBudgetReached, ProviderIssue) as error:
@@ -351,7 +357,7 @@ def submit(owner, text, cfg, public_greeting=False, *, audition=False):
             ),
         )
         cx.execute("INSERT INTO job_intents(job,audition) VALUES(?,?)", (job, int(audition)))
-    POOL.submit(prepare_render, job, text, cfg, audio_key)
+    POOL.submit(prepare_render, job, text, cfg, audio_key, not audition and not public_greeting)
     return {"id": job, "status": "pending"}
 
 
@@ -439,8 +445,11 @@ def reserve_warm_time(seconds):
     amount = seconds / 3600
     with closing(db()) as cx, cx:
         cx.execute("BEGIN IMMEDIATE")
-        if not read_settings(cx)["enabled"]:
+        cfg = read_settings(cx)
+        if not cfg["enabled"]:
             raise ChatSpeechDisabled()
+        if cfg["method"] != "musetalk":
+            raise ValueError("MuseTalk är inte aktiv.")
         if not seconds:
             return
         reserve_cost(cx, "gpu", amount)
@@ -551,7 +560,8 @@ class Handler(SimpleHTTPRequestHandler):
             if "method" in body:
                 if body["method"] not in ("visemes", "musetalk"):
                     raise ValueError("Okänd läppsynk.")
-                cfg["method"] = body["method"]
+                if self.path == "/api/alina/audition" or body["method"] == "visemes":
+                    cfg["method"] = body["method"]
             kind = body.get("kind")
             if kind == "welcome":
                 name = body.get("name") if self.bridge() else body.get("testName")
@@ -582,7 +592,14 @@ class Handler(SimpleHTTPRequestHandler):
                         "url": "../TAL/" + demo + ".mp4",
                     },
                 )
-            job = submit(owner, speech, cfg, generic, audition=self.path == "/api/alina/audition")
+            audition = self.path == "/api/alina/audition"
+            if kind == "welcome" and not audition:
+                # A page visit gets the recorded welcome above, or a personalized
+                # voice/timed-viseme greeting. Neither needs a MuseTalk pod.
+                cfg = {**cfg, "method": "visemes"}
+            job = submit(owner, speech, cfg, generic, audition=audition)
+            if kind == "reply" and not audition and cfg["method"] == "musetalk" and job.get("videoCached"):
+                worker.retain_for_reply(cfg["idleMinutes"] * 60)
             self.send_json(200, {**job, "text": speech})
         except ChatSpeechDisabled as error:
             self.send_json(409, {"error": str(error)})
