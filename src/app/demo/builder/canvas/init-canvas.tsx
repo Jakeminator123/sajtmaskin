@@ -29,26 +29,62 @@ type RequestInput = {
   variantId?: string;
 };
 
+type BuildChoice = Pick<RequestInput, "scaffoldId" | "variantId">;
+
+type CanvasResult = {
+  input: RequestInput;
+  briefText: string;
+  plan: InitPlan;
+  sketch: PageSketch;
+};
+
 function unpackBrief(text: string): unknown {
   if (!text.trim()) return null;
   const value = JSON.parse(text);
   return value?.meta?.brief ?? value?.metadata?.brief ?? value?.brief ?? value;
 }
 
-export function InitCanvas() {
+function retainSketch(previous: CanvasResult | null, plan: InitPlan): PageSketch {
+  if (
+    !previous ||
+    previous.plan.prompt !== plan.prompt ||
+    JSON.stringify(previous.plan.brief) !== JSON.stringify(plan.brief)
+  ) {
+    return {};
+  }
+
+  const sectionKeys = new Set(
+    plan.routes.routes.flatMap(({ path }) => {
+      const sections = plan.brief?.pages?.find((page) => page.path === path)?.sections;
+      return Array.from(
+        { length: Math.max(1, sections?.length ?? 0) },
+        (_, index) => path + "#" + index,
+      );
+    }),
+  );
+  return Object.fromEntries(
+    Object.entries(previous.sketch).filter(([key]) => sectionKeys.has(key)),
+  );
+}
+
+export function InitCanvas({ localAtlas = false }: { localAtlas?: boolean } = {}) {
   const { canvasPrompt, setCanvasPrompt } = useDemoWorkspace();
   const prompt = canvasPrompt ?? EXAMPLE_PROMPT;
   const [briefText, setBriefText] = useState("");
-  const [plan, setPlan] = useState<InitPlan | null>(null);
+  const [result, setResult] = useState<CanvasResult | null>(null);
   const [active, setActive] = useState<StageId>("prompt");
   const [playing, setPlaying] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showJson, setShowJson] = useState(false);
-  const [sketch, setSketch] = useState<PageSketch>({});
-  const [applied, setApplied] = useState<RequestInput | null>(null);
   const request = useRef<AbortController | null>(null);
+  const navigation = useRef(0);
   const detail = useRef<HTMLElement>(null);
+  const current =
+    result?.input.prompt === prompt.trim() && result.briefText === briefText ? result : null;
+  const plan = current?.plan ?? null;
+  const sketch = current?.sketch ?? {};
+  const applied = current?.input;
   const index = tour.indexOf(active);
   const stage = stages[active];
   const Icon = stageIcons[active];
@@ -69,6 +105,7 @@ export function InitCanvas() {
   }, [playing, index]);
 
   function select(id: StageId, fromMap = false) {
+    navigation.current += 1;
     setPlaying(false);
     setShowJson(false);
     setActive(id);
@@ -78,9 +115,18 @@ export function InitCanvas() {
     }
   }
 
-  async function calculate(input: RequestInput, destination?: StageId) {
+  function editDraft() {
+    request.current?.abort();
+    request.current = null;
+    setBusy(false);
+    setError("");
+    setPlaying(false);
+  }
+
+  async function calculate(input: RequestInput, destination: StageId) {
     request.current?.abort();
     const controller = new AbortController();
+    const navigationAtStart = navigation.current;
     request.current = controller;
     setBusy(true);
     setError("");
@@ -103,34 +149,30 @@ export function InitCanvas() {
       }
       const next: InitPlan = await response.json();
       if (controller.signal.aborted) return;
-      if (destination) {
-        setSketch({});
-      } else if (input.scaffoldId !== applied?.scaffoldId) {
-        const keys = new Set(
-          next.routes.routes.flatMap((route) => {
-            const sections = next.brief?.pages?.find((page) => page.path === route.path)?.sections;
-            return Array.from(
-              { length: Math.max(1, sections?.length ?? 0) },
-              (_, i) => route.path + "#" + i,
-            );
-          }),
-        );
-        setSketch((previous) =>
-          Object.fromEntries(Object.entries(previous).filter(([key]) => keys.has(key))),
-        );
-      }
-      setApplied(input);
-      setPlan(next);
-      if (destination) select(destination);
+      setResult((previous) => ({
+        input,
+        briefText,
+        plan: next,
+        sketch: retainSketch(previous, next),
+      }));
+      if (navigation.current === navigationAtStart) select(destination);
     } catch (cause) {
       if (!controller.signal.aborted)
         setError(cause instanceof Error ? cause.message : "Planen kunde inte läsas.");
     } finally {
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) {
+        request.current = null;
+        setBusy(false);
+      }
     }
   }
 
-  function start(destination: StageId) {
+  function start(destination: StageId, choice?: BuildChoice) {
+    const trimmedPrompt = prompt.trim();
+    if (trimmedPrompt.length < 4 || trimmedPrompt.length > 8000) {
+      setError("Ange en prompt på 4–8 000 tecken.");
+      return;
+    }
     let brief;
     try {
       brief = unpackBrief(briefText);
@@ -138,33 +180,31 @@ export function InitCanvas() {
       setError("JSON-texten går inte att läsa. Kontrollera klamrar och citattecken.");
       return;
     }
-    const retainScaffold =
-      destination === "brief" && prompt.trim() === applied?.prompt
-        ? applied?.scaffoldId
-        : undefined;
+    const previous = result?.input.prompt === trimmedPrompt ? result.input : undefined;
+    const scaffoldId = previous?.scaffoldId;
+    const sameBrief = JSON.stringify(previous?.brief) === JSON.stringify(brief);
+    const variantId = scaffoldId || sameBrief ? previous?.variantId : undefined;
     void calculate(
       {
-        prompt: prompt.trim(),
+        prompt: trimmedPrompt,
         brief,
-        example: !brief && prompt.trim() === EXAMPLE_PROMPT,
-        scaffoldId: retainScaffold,
-        variantId: retainScaffold ? applied?.variantId : undefined,
+        example: brief === null && trimmedPrompt === EXAMPLE_PROMPT,
+        scaffoldId,
+        variantId,
+        ...choice,
       },
       destination,
     );
   }
 
   function move(direction: number) {
-    if (active === "agent") {
-      select(direction < 0 ? "prompt" : "hint");
-      return;
+    const next = active === "agent" ? (direction < 0 ? "prompt" : "hint") : tour[index + direction];
+    if (!next) return;
+    if (!plan && direction > 0 && (active === "prompt" || result)) {
+      start(next);
+    } else {
+      select(next);
     }
-    if (!plan && active === "prompt" && direction > 0) {
-      start("hint");
-      return;
-    }
-    const next = tour[index + direction];
-    if (next) select(next);
   }
 
   function briefImport() {
@@ -177,7 +217,10 @@ export function InitCanvas() {
             value={briefText}
             maxLength={96000}
             rows={4}
-            onChange={(e) => setBriefText(e.target.value)}
+            onChange={(e) => {
+              editDraft();
+              setBriefText(e.target.value);
+            }}
             placeholder={'{ "pages": […], "visualDirection": {…} }'}
             spellCheck={false}
           />
@@ -200,9 +243,16 @@ export function InitCanvas() {
           </span>
           Sajtmaskin <i>/</i> <span>Byggdemo</span>
         </Link>
-        <Link href="/demo/builder" className="init-return">
-          <ArrowLeft size={15} /> <span>Till byggaren</span>
-        </Link>
+        <nav className="init-return-links" aria-label="Demovyer">
+          {localAtlas && (
+            <a className="init-return" href="/demo/atlas-lokalt.html#init-generering">
+              Atlasbladet
+            </a>
+          )}
+          <Link href="/demo/builder" className="init-return">
+            <ArrowLeft size={15} /> <span>Till byggaren</span>
+          </Link>
+        </nav>
       </header>
       <div className="init-body">
         <div className="init-heading">
@@ -299,6 +349,11 @@ export function InitCanvas() {
                   {error}
                 </p>
               )}
+              {result && !plan && !busy && (
+                <p className="init-note" role="status">
+                  Beställningen har ändrats. Räkna om för att se den aktuella planen.
+                </p>
+              )}
               {showJson && plan ? (
                 <>
                   <h2>Beräknade val</h2>
@@ -340,7 +395,10 @@ export function InitCanvas() {
                           minLength={4}
                           maxLength={8000}
                           required
-                          onChange={(e) => setCanvasPrompt(e.target.value)}
+                          onChange={(e) => {
+                            editDraft();
+                            setCanvasPrompt(e.target.value);
+                          }}
                         />
                       </label>
                       {briefImport()}
@@ -365,14 +423,25 @@ export function InitCanvas() {
                         scaffoldId={applied?.scaffoldId ?? ""}
                         variantId={applied?.variantId ?? ""}
                         onChoice={(scaffoldId, variantId) => {
-                          if (applied) void calculate({ ...applied, scaffoldId, variantId });
+                          const destination =
+                            variantId ||
+                            (active === "variant" && scaffoldId === (applied?.scaffoldId ?? ""))
+                              ? "variant"
+                              : "scaffold";
+                          start(destination, { scaffoldId, variantId });
                         }}
                         sketch={sketch}
                         onSketch={(key, change) =>
-                          setSketch((current) => ({
-                            ...current,
-                            [key]: { ...current[key], ...change },
-                          }))
+                          setResult(
+                            (previous) =>
+                              previous && {
+                                ...previous,
+                                sketch: {
+                                  ...previous.sketch,
+                                  [key]: { ...previous.sketch[key], ...change },
+                                },
+                              },
+                          )
                         }
                       />
                       {active === "brief" && (

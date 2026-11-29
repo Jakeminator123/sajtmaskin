@@ -89,6 +89,40 @@ describe("init-canvasens lokala provplan", () => {
     expect(plan.brief?.pages?.[0].sections).toEqual([]);
   });
 
+  it("returnerar importerat underlag som JSON utan cache via planens HTTP-ingång", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    const brief = { projectTitle: "Ateljé" };
+    const request = new Request("http://localhost/demo/builder/canvas/plan", {
+      method: "POST",
+      body: JSON.stringify({ prompt: "Skapa en ateljésajt", brief }),
+    });
+
+    const response = await POST(request);
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    await expect(response.json()).resolves.toMatchObject({
+      prompt: "Skapa en ateljésajt",
+      briefSource: "imported",
+      brief,
+    });
+  });
+
+  it("returnerar ett användarfel för en ogiltig prompt via planens HTTP-ingång", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    const request = new Request("http://localhost/demo/builder/canvas/plan", {
+      method: "POST",
+      body: JSON.stringify({ prompt: "abc" }),
+    });
+
+    const response = await POST(request);
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({
+      error: expect.stringContaining("prompt"),
+    });
+  });
+
   it("stänger även planens egen HTTP-ingång i produktion", async () => {
     vi.stubEnv("VERCEL_ENV", "production");
     const response = await POST(

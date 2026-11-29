@@ -1,0 +1,31 @@
+// @vitest-environment node
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { stages, type StageId } from "../../src/app/demo/builder/canvas/stages";
+import { stageEvidence } from "../../src/components/atlas/init-evidence";
+import { buildInitSheet } from "../../src/lib/atlas/init-sheet";
+import { renderInitAtlas } from "./render-init-atlas";
+
+describe("init-bladets export", () => {
+  it("connects every node to its runtime owner and an existing test", () => {
+    for (const [id, stage] of Object.entries(stages)) {
+      for (const path of [stage.owner, stageEvidence[id as StageId].test]) {
+        expect(existsSync(join(process.cwd(), path)), path).toBe(true);
+      }
+    }
+  });
+
+  it("embeds the registered starter images and keeps the live gallery paths intact", () => {
+    const html = renderInitAtlas(process.cwd());
+    const { scaffolds } = buildInitSheet();
+    expect(html.match(/data:image\/webp;base64,/g)).toHaveLength(scaffolds.length);
+    for (const scaffold of scaffolds) {
+      expect(html).toContain('data-scaffold="' + scaffold.id + '"');
+      expect(scaffold.preview?.imagePath).toBe("/demo/scaffold-previews/" + scaffold.id + ".webp");
+      for (const variant of scaffold.variants) {
+        expect(html).toContain('data-variant="' + variant.id + '"');
+      }
+    }
+  });
+});

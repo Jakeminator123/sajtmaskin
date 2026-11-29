@@ -1,0 +1,78 @@
+import type { StageId } from "../../app/demo/builder/canvas/stages";
+
+export const stageEvidence: Record<StageId, { test: string; inspect: string; question?: string }> =
+  {
+    prompt: {
+      test: "src/lib/builder/composer-route.test.ts",
+      inspect:
+        "Byggval skickar strukturerade fält för bland annat sajttyp, sidantal, stil och ton. De kan läsas tillsammans med prompten i init-anropets metadata.",
+    },
+    agent: {
+      test: "src/lib/openclaw/text-field-actions.start-build.test.ts",
+      inspect:
+        "Ett samtal kan sluta i ett svar eller en godkänd byggorder. Vid en order fortsätter flödet i byggmotorn.",
+    },
+    hint: {
+      test: "src/lib/gen/scaffolds/matcher.test.ts",
+      inspect:
+        "Det tidiga förslaget baseras på råprompten. Jämför förslagets id med den scaffold som blir vald efter briefen.",
+    },
+    brief: {
+      test: "src/lib/builder/site-brief-generation.test.ts",
+      inspect:
+        "Öppna svaret från /api/ai/brief eller briefen i init-anropets metadata. En servergenererad brief kan uppstå inuti strömmen. Fälten pages, sections och visualDirection bär vidare innehåll och form.",
+    },
+    scaffold: {
+      test: "src/lib/gen/scaffolds/matcher.test.ts",
+      inspect:
+        "I katalogen visas registrerade startfiler, den första routen och dess varianter. En manuell scaffold är ett strukturerat byggval.",
+      question: "Vilken startstruktur vill du prova?",
+    },
+    pages: {
+      test: "src/lib/gen/route-plan.test.ts",
+      inspect:
+        "Ruttplanen äger sökvägen. I den rosa demon visar ett filuppslag om sidfilen redan finns i startmallen. Rubrik och medieplacering kan provas i sektionsskissen.",
+      question: "Vilken sida ska visa mediet, och ska det ligga före eller efter rubriken?",
+    },
+    dossiers: {
+      test: "src/lib/gen/orchestrate/native-video-dossier.test.ts",
+      inspect:
+        "Provet visar vilka paket som valdes, vilka alternativ som fanns och vilka integrationsförmågor som sköts upp till F3.",
+    },
+    variant: {
+      test: "src/lib/gen/scaffold-variants/explicit-variant.test.ts",
+      inspect:
+        "En variant hör till en scaffold. Dess sourceTemplateIds bildar kandidatlistan. En tom lista är ett giltigt utfall.",
+      question: "Vilken variant ska ge sajten dess uttryck?",
+    },
+    reference: {
+      test: "src/lib/gen/scaffold-variants/template-inspiration.test.ts",
+      inspect:
+        "Urvalet kan ge en primär kandidat, en reserv eller ingen referens. En fungerande stillbild visar att bildfilen går att hämta. Källkvittot visar om bilden kom med i modellunderlaget.",
+    },
+    addendum: {
+      test: "src/lib/gen/scaffold-variants/variant-template-addendum.test.ts",
+      inspect:
+        "Mallens id slår upp granskade utdrag. Arkivets SHA och kurateringen avgör om de är giltiga. Expandera en källmall för att se filnamnen.",
+    },
+    package: {
+      test: "src/lib/gen/orchestrate/source-receipt.test.ts",
+      inspect:
+        "Källkvittot för en riktig körning redovisar bild, referenstext och utdrag efter budgetering. Fyra användarbilder kan fylla bildplatserna.",
+    },
+    code: {
+      test: "src/lib/providers/own-engine/generation-stream.golden.test.ts",
+      inspect:
+        "Den verkliga modellströmmen innehåller händelser och filutdata. Här visar kartan var det överlämnade byggunderlaget börjar användas.",
+    },
+    verify: {
+      test: "src/lib/gen/stream/finalize-version/fast-path.test.ts",
+      inspect:
+        "Verifiera den aktuella körningens preflight och eventuella reparation mot de filer som modellen faktiskt lämnade.",
+    },
+    preview: {
+      test: "src/lib/gen/preview/preview-session.test.ts",
+      inspect:
+        "En sparad version och en fungerande preview-session är de sista kontrollerna för en verkligt byggd sajt.",
+    },
+  };

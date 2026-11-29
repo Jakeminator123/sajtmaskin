@@ -13,6 +13,7 @@ import { matchScaffold } from "@/lib/gen/scaffolds/matcher";
 import { getAllScaffolds, getScaffoldById } from "@/lib/gen/scaffolds/registry";
 import { SCAFFOLD_OFF_BASELINE_ID } from "@/lib/gen/scaffolds/types";
 import { EXAMPLE_BRIEF, EXAMPLE_PROMPT } from "./example";
+import { projectRouteFiles } from "./route-files";
 
 const briefFields = siteBriefSchema.partial();
 const requestSchema = z.object({
@@ -152,6 +153,7 @@ export async function inspectInit(input: unknown) {
         }
       : null,
     routes: base.routePlan,
+    routeFiles: projectRouteFiles(base.routePlan.routes, scaffold?.files ?? []),
     dossiers: {
       available: selection !== null,
       poolSize: selection?.poolSize ?? 0,

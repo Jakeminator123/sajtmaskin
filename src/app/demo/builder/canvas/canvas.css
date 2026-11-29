@@ -12,6 +12,11 @@
   background: radial-gradient(ellipse at 16% 0%, #34232d 0%, transparent 49%), var(--init-bg);
   font-family: var(--font-geist-sans, Inter), system-ui, sans-serif;
 }
+.init-return-links {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
 .init-shell *,
 .init-shell *::before,
 .init-shell *::after {
@@ -520,17 +525,6 @@ ol.init-list {
 .init-wireframe strong {
   color: #f5e9f0;
   font-size: 17px;
-}
-.init-wireframe-media {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 7px;
-  min-height: 50px;
-  color: var(--init-rose);
-  border: 1px dashed #855d77;
-  border-radius: 5px;
-  font-size: 12px;
 }
 .init-back-map {
   display: none;

@@ -1,9 +1,12 @@
-import { Image as ImageIcon, Video } from "lucide-react";
+import { ScaffoldGallery } from "@/components/atlas/scaffold-gallery";
+import { stageEvidence } from "@/components/atlas/init-evidence";
+import { useCanvasCatalog } from "./catalog-context";
+import { PagePlan, type PageSketch } from "./page-plan";
 import type { ReactNode } from "react";
 import type { InitPlan } from "./inspect-init";
 import type { StageId } from "./stages";
 
-export type PageSketch = Record<string, { heading?: string; media?: string }>;
+export type { PageSketch } from "./page-plan";
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -23,104 +26,6 @@ function Tokens({ values, empty = "Inga" }: { values: string[]; empty?: string }
     </ul>
   ) : (
     <p>{empty}</p>
-  );
-}
-
-function PagePlan({
-  plan,
-  sketch,
-  onSketch,
-}: {
-  plan: InitPlan;
-  sketch: PageSketch;
-  onSketch: (key: string, change: PageSketch[string]) => void;
-}) {
-  return (
-    <>
-      <p className="init-note">
-        Ruttplan från {plan.routes.provenance.sources.join(" + ")}. Placeringen är din lokala skiss.
-      </p>
-      {plan.routes.routes.map((route) => {
-        const page = plan.brief?.pages?.find((p) => p.path === route.path);
-        const sections = page?.sections ?? [];
-        return (
-          <details className="init-route" key={route.path} open={route.path === "/" || undefined}>
-            <summary>
-              {page?.name ?? route.name} <code>{route.path}</code>
-            </summary>
-            <p>{page?.purpose || route.intent}</p>
-            {(sections.length ? sections : [{ type: "custom", heading: "", bullets: [] }]).map(
-              (section, index) => {
-                const key = route.path + "#" + index;
-                const row = sketch[key];
-                const heading = row?.heading ?? section.heading;
-                const mediaIcon = row?.media?.startsWith("Video") ? (
-                  <Video size={20} />
-                ) : (
-                  <ImageIcon size={20} />
-                );
-                const mediaSlot = row?.media && row.media !== "Ingen media" && (
-                  <span className="init-wireframe-media">
-                    {mediaIcon}
-                    {row.media.split(" ")[0]}
-                  </span>
-                );
-                return (
-                  <div className="init-section" key={key}>
-                    <span className="init-kicker">
-                      {sections.length ? section.type : "Egen sektion"}
-                    </span>
-                    <label>
-                      Rubrik
-                      <input
-                        value={heading}
-                        placeholder="Skriv en provrubrik"
-                        onChange={(e) => onSketch(key, { heading: e.target.value })}
-                      />
-                    </label>
-                    {section.bullets.length > 0 && <p>{section.bullets.join(" · ")}</p>}
-                    <label>
-                      Medieplacering
-                      <select
-                        value={row?.media ?? ""}
-                        onChange={(e) => onSketch(key, { media: e.target.value })}
-                      >
-                        <option value="">Öppen i skissen</option>
-                        {[
-                          "Bild före rubrik",
-                          "Bild efter rubrik",
-                          "Video före rubrik",
-                          "Video efter rubrik",
-                          "Ingen media",
-                        ].map((v) => (
-                          <option key={v}>{v}</option>
-                        ))}
-                      </select>
-                    </label>
-                    {row?.media && (
-                      <figure
-                        className="init-wireframe"
-                        aria-label={"Sektionsskiss för " + (heading || "rubrik")}
-                      >
-                        <figcaption>Din sektionsskiss</figcaption>
-                        {row.media.endsWith("före rubrik") && mediaSlot}
-                        <strong>{heading || "Din rubrik"}</strong>
-                        {row.media.endsWith("efter rubrik") && mediaSlot}
-                      </figure>
-                    )}
-                  </div>
-                );
-              },
-            )}
-          </details>
-        );
-      })}
-      {plan.brief?.imagery && (
-        <Group title="Briefens bildmotiv">
-          <Tokens values={plan.brief.imagery.suggestedSubjects} />
-        </Group>
-      )}
-    </>
   );
 }
 
@@ -161,6 +66,24 @@ export function PlanDetail({
   sketch: PageSketch;
   onSketch: (key: string, change: PageSketch[string]) => void;
 }) {
+  const catalog = useCanvasCatalog();
+  const browsing =
+    catalog && (id === "scaffold" || id === "variant") ? (
+      <Group title={stageEvidence[id].question!}>
+        <ScaffoldGallery
+          scaffolds={
+            id === "variant" && plan?.scaffold
+              ? catalog.scaffolds.filter((entry) => entry.id === plan.scaffold?.id)
+              : catalog.scaffolds
+          }
+          chosenScaffold={plan?.scaffold?.id}
+          chosenVariant={plan?.variant?.id}
+          chosenTemplate={plan?.reference?.id}
+          busy={busy}
+          onChoice={onChoice}
+        />
+      </Group>
+    ) : null;
   if (id === "agent")
     return (
       <Group title="Möjliga utfall">
@@ -190,6 +113,7 @@ export function PlanDetail({
       </Group>
     );
   }
+  if (!plan && browsing) return browsing;
   if (!plan)
     return (
       <p className="init-note">Starta en genomgång från Beställning för att se utfallet här.</p>
@@ -220,8 +144,11 @@ export function PlanDetail({
             }
           >
             <p>
-              {plan.brief?.oneSentencePitch ??
-                "Ingen Deep Brief är inläst. Canvasen använder råtexten för planeringen."}
+              {plan.brief
+                ? plan.brief.oneSentencePitch ||
+                  plan.brief.projectTitle ||
+                  "Den inlästa briefen innehåller följande fält."
+                : "Ingen Deep Brief är inläst. Canvasen använder råtexten för planeringen."}
             </p>
             {plan.brief && <Tokens values={Object.keys(plan.brief)} />}
           </Group>
@@ -234,6 +161,7 @@ export function PlanDetail({
     case "scaffold":
       return (
         <>
+          {browsing}
           <label>
             Prova scaffold
             <select
@@ -249,7 +177,7 @@ export function PlanDetail({
               ))}
             </select>
           </label>
-          <Group title="Matchning med nyckelord">
+          <Group title="Automatiskt scaffoldförslag">
             <ul className="init-ranking">
               {plan.scaffoldMatch?.topCandidates.map((c) => (
                 <li key={c.id}>
@@ -291,7 +219,11 @@ export function PlanDetail({
         </>
       );
     case "pages":
-      return <PagePlan plan={plan} sketch={sketch} onSketch={onSketch} />;
+      return (
+        <Group title={stageEvidence.pages.question!}>
+          <PagePlan plan={plan} sketch={sketch} onSketch={onSketch} />
+        </Group>
+      );
     case "dossiers":
       return (
         <>
@@ -334,6 +266,7 @@ export function PlanDetail({
     case "variant":
       return (
         <>
+          {browsing}
           <label>
             Prova variant
             <select
@@ -379,7 +312,7 @@ export function PlanDetail({
     case "reference":
       return (
         <>
-          <Group title="Vald inspiration">
+          <Group title="Vald inspiration i den lokala provplanen">
             {plan.reference ? (
               <>
                 <strong>{plan.reference.title}</strong>
@@ -394,7 +327,7 @@ export function PlanDetail({
               <p>Ingen behörig mall för denna variant.</p>
             )}
           </Group>
-          <Group title="Variantens källmallar">
+          <Group title="Variantens registrerade kandidater">
             <Tokens values={plan.variant?.templates ?? []} />
           </Group>
         </>

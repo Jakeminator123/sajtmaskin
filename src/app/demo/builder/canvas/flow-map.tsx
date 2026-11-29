@@ -41,7 +41,7 @@ export function FlowMap({
 }: {
   active: StageId;
   plan: InitPlan | null;
-  onSelect: (id: StageId) => void;
+  onSelect?: (id: StageId) => void;
 }) {
   const outcomes: Partial<Record<StageId, string>> = plan
     ? {
@@ -78,6 +78,8 @@ export function FlowMap({
           <path
             key={from + to}
             d={path}
+            data-from={from}
+            data-to={to}
             className={from === active || to === active ? "connected" : undefined}
             strokeDasharray={optional ? "4 5" : undefined}
           />
@@ -91,13 +93,14 @@ export function FlowMap({
             type="button"
             key={id}
             className="init-node"
+            data-stage-node={id}
             aria-current={active === id ? "step" : undefined}
             data-branch={id === "agent" || undefined}
             style={{
               left: ((node.column + 0.5) * 100) / 3 + "%",
               top: (node.row + 0.5) * 20 + "%",
             }}
-            onClick={() => onSelect(id)}
+            onClick={onSelect ? () => onSelect(id) : undefined}
           >
             <span className="init-node-meta">
               <Icon size={15} aria-hidden="true" />

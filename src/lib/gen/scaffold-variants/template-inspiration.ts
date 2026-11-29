@@ -147,6 +147,16 @@ const TEMPLATE_BY_ID = new Map(
   readManifestTemplates().map((template) => [template.id, template] as const),
 );
 
+/** Manifest metadata for a configured id, including disallowed categories. */
+export function getVariantTemplateManifestMetadata(
+  templateId: string,
+): Pick<ManifestTemplate, "title" | "category" | "stillImageUrl" | "previewFits"> | null {
+  const template = TEMPLATE_BY_ID.get(templateId);
+  if (!template) return null;
+  const { title, category, stillImageUrl, previewFits } = template;
+  return { title, category, stillImageUrl, previewFits };
+}
+
 function isReviewedFullProjectTemplate(template: ManifestTemplate): boolean {
   const reviewed = REVIEWED_FULL_PROJECT_BY_ID[template.id];
   if (!reviewed || reviewed.category !== template.category) return false;
