@@ -22,15 +22,13 @@ const idlePaths = {
   nod: "04-nick.mp4",
   hair: "05-harkli.mp4?v=4",
   coffee: "VARIANTER/kaffepaus.mp4",
-  turn: "VARIANTER/liten-sidovandning.mp4",
-  focus: "VARIANTER/samlade-bryn.mp4",
-  hand: "VARIANTER/liten-handgest.mp4",
+  listening: "VARIANTER/sidoblick-armgest.mp4",
 };
 const gestureGroups = {
-  blink: { label: "Ögon och bryn", clips: { blink: "Blinkning", focus: "Samlade bryn" } },
-  glance: { label: "Blick åt sidan", clips: { glance: "Sidoblick", turn: "Liten sidovändning" } },
+  blink: { label: "Blinkning", clips: { blink: "Blinkning" } },
+  glance: { label: "Blick åt sidan", clips: { glance: "Sidoblick", listening: "Sidoblick och armgest" } },
   nod: { label: "Nick", clips: { nod: "Nick" } },
-  hair: { label: "Handrörelser", clips: { hair: "Hårkli", hand: "Liten handgest" } },
+  hair: { label: "Hårkli", clips: { hair: "Hårkli" } },
   coffee: { label: "Kaffepaus", clips: { coffee: "Kaffepaus" } },
 };
 let config = {
