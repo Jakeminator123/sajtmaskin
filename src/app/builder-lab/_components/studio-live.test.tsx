@@ -135,6 +135,10 @@ it("keeps the first phone conversation in chat and submits its brief once on an 
     { id: "q", role: "user", content: "En keramikateljé i Varberg", timestamp: 1 },
     { id: "a", role: "assistant", content: "Ett galleri och en bokningssida.", delivery: "complete", timestamp: 2 },
   ] }));
+  await say("Skapa en projektplan för hemsidan enligt vår diskussion.");
+  await say("Kan du skapa ett utkast enligt vårt förslag?");
+  expect(create).not.toHaveBeenCalled();
+  expect(send).toHaveBeenLastCalledWith("Kan du skapa ett utkast enligt vårt förslag?", expect.objectContaining({ restrictBuild: true }));
   view.rerender(call("agent"));
   await say("bygg den");
   expect(create).not.toHaveBeenCalled();

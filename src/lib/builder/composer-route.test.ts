@@ -52,6 +52,8 @@ describe("automatisk Studio-konversation", () => {
     "Gör en lista över problemen i briefen.",
     "Kan du skapa en kort plan för webbutiken?",
     "Skapa en projektplan för hemsidan.",
+    "Skapa en projektplan för hemsidan enligt vår diskussion.",
+    "Kan du skapa ett utkast enligt vårt förslag?",
     "Skapa ett exempel på en rubrik till briefen.",
     "Gör det kortare",
     "Skapa en knapp för menyn.",

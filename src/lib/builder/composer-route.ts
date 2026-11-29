@@ -238,7 +238,11 @@ function firstSiteRequest(text: string): { target: string; canReferToBuild: bool
 function refersToDiscussedSite(target: string): boolean {
   const pronoun = /^(?:den|det|så|it|that)(?:[\s,.!?？]*$|[\s,]+(?:tack|nu|sedan|precis|gärna|med|utan|enligt|utifrån|som|för|please|now|with|without|according|as|for)(?=[\s,.!?？]|$))/iu;
   const discussion = /(?:enligt|utifrån) (?:ditt |vårt |vår |ert |den |det )?(?:förslag(?:et)?|diskussion(?:en)?|samtal(?:et)?)|som (?:vi diskuterade|vi pratade om|du föreslog)|as (?:discussed|you suggested)/iu;
-  return pronoun.test(target) || discussion.test(target);
+  if (pronoun.test(target)) return true;
+  const reference = discussion.exec(target);
+  if (!reference) return false;
+  const namedObject = target.slice(0, reference.index).trim();
+  return !namedObject || hasFirstSiteObject(namedObject);
 }
 
 /** Keep the brief even when the user adds instructions to "build it". */
@@ -257,18 +261,19 @@ const FIRST_SITE_NOUN = new RegExp(
   "iu",
 );
 
-/** Before there is a site, requests for drafts and changes to the idea stay in chat. */
-function isFirstSiteOrder(text: string): boolean {
-  const request = firstSiteRequest(text);
-  if (!request) return false;
-  const { target, canReferToBuild } = request;
-  if (canReferToBuild && refersToDiscussedSite(target)) return true;
+function hasFirstSiteObject(target: string): boolean {
   // The requested object is the phrase before its first qualifier. This
   // distinguishes a booking portal for a salon from a project plan for a site.
   const object = target.split(/[,.:;!?？\n]|\s+(?:för|åt|till|på|i|av|om|med|utan|som|enligt|från|över|nu|och|for|to|with|without|that|which|about|of|in|and|now)(?=\s|[,.!?？]|$)/iu, 1)[0].trim();
   return FIRST_SITE_NOUN.test(object);
 }
 
+/** Before there is a site, requests for drafts and changes to the idea stay in chat. */
+function isFirstSiteOrder(text: string): boolean {
+  const request = firstSiteRequest(text);
+  if (!request) return false;
+  return hasFirstSiteObject(request.target) || (request.canReferToBuild && refersToDiscussedSite(request.target));
+}
 /** Distinguish a polite order with a site object from a question about capability. */
 export function isPoliteSiteChange(text: string): boolean {
   const opener = POLITE_BUILD_REQUEST.exec(text);
