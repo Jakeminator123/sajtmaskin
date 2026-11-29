@@ -1,0 +1,104 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useDragControls } from "framer-motion";
+import { useRef, useState } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DemoAlinaCall } from "./demo-alina-call";
+import { useStudio } from "../_lib/use-studio";
+
+let transcribe: ((value: string) => void) | undefined;
+vi.mock("@/components/forms/voice-recorder", () => ({ VoiceRecorder: ({ onTranscript }: { onTranscript: (text: string) => void }) =>
+  <button onClick={() => { transcribe = onTranscript; }}>Spela in</button> }));
+vi.mock("@/components/avatar/alina-stage", () => ({ AlinaStage: ({ reply }: { reply: { text: string } | null }) =>
+  <div data-testid="video">{reply?.text}</div> }));
+
+function Scenario() {
+  const studio = useStudio();
+  const { state } = studio;
+  const controls = useDragControls();
+  const box = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(true);
+  return <div ref={box}>
+    <button onClick={() => studio.set({ composerMode: "ask" })}>Fråga</button>
+    <button onClick={() => studio.set({ activeVersionId: null })}>Byt version</button>
+    <button onClick={() => studio.submit("Bygg den")}>Bekräfta i panelen</button>
+    <output data-testid="build">{state.pending?.version.prompt}</output>
+    <output data-testid="queue">{state.queue.length}</output>
+    <output data-testid="log">{state.messages.filter((m) => m.role === "assistant").map((m) => m.text).join(" ")}</output>
+    {open && <DemoAlinaCall studio={studio} constraintsRef={box} dragControls={controls} onClose={() => setOpen(false)} />}
+  </div>;
+}
+function send(text: string) {
+  fireEvent.change(screen.getByLabelText("Skriv till Alina"), { target: { value: text } });
+  fireEvent.click(screen.getByRole("button", { name: "Skicka till Alina" }));
+}
+function answer(text: string, proposal: string | null = null) {
+  return Response.json({ answer: text, proposal });
+}
+afterEach(() => { transcribe = undefined; vi.restoreAllMocks(); });
+
+describe("Alina i demobygget", () => {
+  it.each(["samtalet", "panelen"])("kräver en mänsklig byggorder i %s och bygger det diskuterade förslaget", async (surface) => {
+    const fetcher = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(answer("Jo tack!"))
+      .mockResolvedValueOnce(answer("Vi kan lägga till bokning.", "Lägg till en bokningssektion."));
+    render(<Scenario />);
+    send("Hur är läget?");
+    await waitFor(() => expect(screen.getByTestId("video").textContent).toBe("Jo tack!"));
+    expect(screen.getByTestId("build").textContent).toBe("");
+    send("Hur skulle en bokningssektion kunna se ut?");
+    await screen.findByRole("button", { name: "Bygg förslaget" });
+    expect(screen.getByTestId("build").textContent).toBe("");
+    expect(screen.getByTestId("log").textContent).toContain("Vi kan lägga till bokning.");
+    const second = JSON.parse(String(fetcher.mock.calls[1][1]?.body));
+    expect(second.workspace.project).toBe("Kaffekoppen");
+    expect(second.messages).toContainEqual({ role: "assistant", content: "Jo tack!" });
+    if (surface === "samtalet") send("Bygg den");
+    else fireEvent.click(screen.getByRole("button", { name: "Bekräfta i panelen" }));
+    expect(screen.getByTestId("build").textContent).toContain("Lägg till en bokningssektion.");
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(["/api/demo/alina/chat", "/api/demo/alina/chat"]);
+  });
+  it("bygger och köar uttryckliga ändringar i simulatorn", () => {
+    const fetcher = vi.spyOn(globalThis, "fetch");
+    render(<Scenario />);
+    send("Lägg till en bokningssektion");
+    expect(screen.getByTestId("build").textContent).toContain("bokningssektion");
+    send("Byt rubriken till Välkommen");
+    expect(screen.getByTestId("queue").textContent).toBe("1");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it("respekterar Fråga när transkriptet anländer efter ett lägesbyte", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(answer("Det kan vi diskutera."));
+    render(<Scenario />);
+    fireEvent.click(screen.getByRole("button", { name: "Spela in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Fråga" }));
+    await act(async () => transcribe?.("Byt rubriken till Välkommen"));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("build").textContent).toBe("");
+  });
+  it("ber om förtydligande när förslaget hör till en annan version", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(answer("Vi kan ändra färgen.", "Byt färg till grönt."));
+    render(<Scenario />);
+    send("Vad tycker du om färgen?");
+    await screen.findByRole("button", { name: "Bygg förslaget" });
+    fireEvent.click(screen.getByRole("button", { name: "Byt version" }));
+    expect(screen.queryByRole("button", { name: "Bygg förslaget" })).toBeNull();
+    send("Bygg den");
+    expect(screen.getByTestId("video").textContent).toMatch(/Vilken ändring/);
+    expect(screen.getByTestId("build").textContent).toBe("");
+  });
+  it("tystar ett sent svar efter stängning och bevarar ett nytt utkast vid fel", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("Tillfälligt"));
+    render(<Scenario />);
+    send("Hur är läget?");
+    await screen.findByText(/Samtalet kunde inte slutföras/);
+    expect((screen.getByLabelText("Skriv till Alina") as HTMLInputElement).value).toBe("Hur är läget?");
+    let finish!: (response: Response) => void;
+    fetcher.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    send("Hur är läget?");
+    const signal = fetcher.mock.calls[1][1]?.signal;
+    fireEvent.click(screen.getByRole("button", { name: "Avsluta samtalet" }));
+    expect(signal?.aborted).toBe(true);
+    await act(async () => finish(answer("Ett sent svar.", "Byt rubrik.")));
+    expect(screen.getByTestId("log").textContent).not.toContain("Ett sent svar.");
+  });
+});

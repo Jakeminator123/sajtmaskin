@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { LG_UP_MEDIA_QUERY, useMediaQuery } from "@/lib/hooks/use-media-query";
 import type { SectionId } from "../_lib/mock-data";
 import { AgentCall } from "./agent-call";
+import dynamic from "next/dynamic";
 import { BuildCube } from "./build-cube";
 import { Canvas, siteSlug } from "./canvas";
 import { ChatDock, Composer } from "./chat-dock";
@@ -20,7 +21,10 @@ function isTypingTarget(target: EventTarget | null) {
   return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName);
 }
 
-export function DemoWorkspace() {
+const LiveAlinaCall = dynamic(() => import("./demo-alina-call").then((module) => module.DemoAlinaCall));
+
+export function DemoWorkspace({ liveAlina = false }: { liveAlina?: boolean }) {
+  const Call = liveAlina ? LiveAlinaCall : AgentCall;
   const router = useRouter();
   const studio = useDemoWorkspace();
   const { state, set, activeVersion } = studio;
@@ -164,8 +168,8 @@ export function DemoWorkspace() {
                   </motion.div>
                 ) : null}
                 {callOpen ? (
-                  <AgentCall
-                    key="call"
+                  <Call
+                    key={liveAlina ? (state.versions[0]?.createdAt ?? state.pending?.version.createdAt ?? "empty") : "call"}
                     studio={studio}
                     onClose={() => setCallOpen(false)}
                     constraintsRef={workspaceRef}
