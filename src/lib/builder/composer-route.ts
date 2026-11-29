@@ -224,6 +224,24 @@ export function isSocialMessage(text: string): boolean {
   return /^(?:(?:hej(?: hej)?|hejsan|hallå|god morgon|god kväll|hi|hello)(?:[\s,!]+(?:hur (?:är läget|mår du)|how are you))?|hur (?:är läget|mår du)|tack(?: så mycket)?|thanks|thank you|how are you)[\s.!?？]*$/iu.test(text.trim());
 }
 
+/** A complete request that refers to the site just discussed. */
+export function isFirstBuildReference(text: string): boolean {
+  const request = normalize(text);
+  return /^(?:(?:ja|okej|yes|ok|okay|snälla|please)[\s,.!]+)*(?:(?:bygg|skapa|build|create)|(?:kan du|skulle du kunna) (?:bygga|skapa)|(?:can|could) you (?:build|create))\s+(?:den|det|så|enligt (?:ditt |vårt )?förslag|it|that)(?:[\s,]+(?:nu|now|tack|please))*[.!?？]*$/iu.test(request);
+}
+
+/** Before there is a site, requests to revise an idea belong to the conversation. */
+function isFirstSiteOrder(text: string): boolean {
+  if (isFirstBuildReference(text)) return true;
+  const request = normalize(text).replace(/^(?:snälla|vänligen|please)[\s,]+/iu, "");
+  const polite = POLITE_BUILD_REQUEST.exec(request);
+  const opener = polite ?? /^(?:bygg|skapa|gör|designa|build|create|make|design)\s+/iu.exec(request);
+  if (!opener || !/(?:bygg(?:a)?|skapa|gör(?:a)?|designa?|build|create|make)$/iu.test(opener[0].trim())) return false;
+  const target = request.slice(opener[0].length).trim();
+  const site = /^(?:(?:en|ett|a|an|min|mitt|my|our)\s+)?(?:(?:ny|nytt|new|enkel|simple|modern|liten)\s+)*(?:[\p{L}\d-]*(?:sajt|webbplats|hemsida|webbsida|app)|sida|site|website|web app|page|portfolio)(?=\s|[?.!]|$)/iu;
+  return site.test(target) || (!polite && classifyComposerIntent(request) === "build" && isActionableSiteProposal(request));
+}
+
 /** Distinguish a polite order with a site object from a question about capability. */
 export function isPoliteSiteChange(text: string): boolean {
   const opener = POLITE_BUILD_REQUEST.exec(text);
@@ -652,11 +670,11 @@ export function resolveComposerDecision(input: ResolveComposerRouteInput): Compo
   if (!input.hasChat) {
     if (input.welcomeConversation && !input.hasAttachments) {
       const intent = classifyComposerIntent(input.text);
-      const opener = POLITE_BUILD_REQUEST.exec(input.text);
-      const object = opener && input.text.slice(opener[0].length).trim();
-      const newSite = object && /^(?:en|ett|a|an|min|mitt|my|our)\s+(?:(?:ny|nytt|new)\s+)?(?:webb(?:sajt|sida|plats|app)|hemsida|sajt|sida|app|site|website|web app|page)(?=\s|[?.!]|$)/iu.test(object);
-      if (!newSite && !isPoliteSiteChange(input.text) &&
-        (intent === "agent" || (intent === "unsure" && input.welcomeHasTurns))) return toAgent();
+      if (parseStopDirective(input.text) ||
+        (REVIEW_ACTION_NEGATION.test(input.text) && reviewClauseChange(input.text) === "read")) return toAgent();
+      if (isFirstSiteOrder(input.text)) return { route: "build" };
+      if (input.welcomeHasTurns || intent === "agent" ||
+        (intent === "build" && !matchesAtStart(BUILD_OPENERS, normalize(input.text)))) return toAgent();
     }
     return { route: "build" };
   }

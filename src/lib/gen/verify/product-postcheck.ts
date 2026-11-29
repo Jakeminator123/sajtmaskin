@@ -313,6 +313,13 @@ async function probeMobileMenuInBrowser({ timeoutMs, graceMs }: {
   };
   if (button.tagName === "SUMMARY" && button.parentElement instanceof HTMLDetailsElement) {
     const disclosure = button.parentElement;
+    // A programmatic click also toggles a summary hidden behind an overlay.
+    // Verify that a touch on its visible centre can reach the actual control.
+    const rect = button.getBoundingClientRect();
+    const x = (Math.max(0, rect.left) + Math.min(window.innerWidth, rect.right)) / 2;
+    const y = (Math.max(0, rect.top) + Math.min(window.innerHeight, rect.bottom)) / 2;
+    const hit = document.elementFromPoint(x, y);
+    if (!hit || !button.contains(hit)) return { status: "failed", reason: "native_menu_trigger_obscured" };
     const showsLinks = () => Array.from(disclosure.querySelectorAll("a[href]"))
       .some((link) => !button.contains(link) && visible(link));
     const wasOpen = disclosure.open;

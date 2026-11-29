@@ -63,6 +63,8 @@ describe("studions första konversation", () => {
     start();
     expect(studioFirstBuildBrief("Bygg den")).toContain("Hur skulle en sajt för mitt kafé se ut?");
     expect(studioFirstBuildBrief("Bygg den")).toContain("Jag föreslår en meny med dagens kaffe.");
+    expect(studioFirstBuildBrief("Bygg den, tack!")).toContain("Jag föreslår en meny med dagens kaffe.");
+    expect(studioFirstBuildBrief("Kan du bygga den nu?")).toContain("Hur skulle en sajt för mitt kafé se ut?");
     expect(studioFirstBuildBrief("Bygg den")).not.toContain("Byggstatus");
     expect(studioFirstBuildBrief("Skapa en ny restaurangsajt")).toBe("Skapa en ny restaurangsajt");
     useOpenClawStore.getState().setScope("/builder::builder::another-chat");

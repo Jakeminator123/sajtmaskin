@@ -1150,13 +1150,16 @@ describe("runProductPostcheck browser-startpunkt", () => {
     { name: "saknar länkar", wasOpen: false, hasLinks: false, delayed: false, blocked: true },
     { name: "öppen utan länkar", wasOpen: true, hasLinks: false, delayed: false, blocked: true },
     { name: "animerar in länkar", wasOpen: false, hasLinks: true, delayed: true, blocked: false },
-  ])("verifierar första klicket på en inbyggd meny som $name", async ({ wasOpen, hasLinks, delayed, blocked }) => {
+    { name: "täcks av ett annat element", wasOpen: false, hasLinks: true, delayed: false, blocked: true, covered: true },
+  ])("verifierar första klicket på en inbyggd meny som $name", async ({ wasOpen, hasLinks, delayed, blocked, covered }) => {
     const header = document.createElement("header");
     header.innerHTML = `<details><summary>Meny</summary><nav>${hasLinks ? '<a href="#kontakt">Kontakt</a>' : ""}</nav></details>`;
     document.body.appendChild(header);
     const trigger = header.querySelector("summary")!;
     const details = header.querySelector("details")!;
     details.open = wasOpen;
+    const originalHitTest = document.elementFromPoint;
+    document.elementFromPoint = () => covered ? header : trigger;
     let animationComplete = !delayed;
     if (delayed) trigger.addEventListener("click", () => window.setTimeout(() => { animationComplete = true; }, 100));
     const click = vi.spyOn(trigger, "click");
@@ -1174,10 +1177,11 @@ describe("runProductPostcheck browser-startpunkt", () => {
     });
     try {
       const result = await runProductPostcheck({ previewUrl: "https://vm-fly-jakem.fly.dev/chat_1", chatId: "chat_1", versionId: "v1" });
-      expect(click).toHaveBeenCalledTimes(1);
-      expect(details.open).toBe(!wasOpen);
+      expect(click).toHaveBeenCalledTimes(covered ? 0 : 1);
+      expect(details.open).toBe(covered ? wasOpen : !wasOpen);
       expect(result.productBlocked).toBe(blocked);
     } finally {
+      document.elementFromPoint = originalHitTest;
       header.remove();
     }
   });

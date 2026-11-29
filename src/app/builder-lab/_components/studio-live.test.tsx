@@ -122,7 +122,12 @@ it("keeps the first phone conversation in chat and submits its brief once on an 
   };
   await say("hur är läget?");
   await say("En keramikateljé i Varberg");
-  expect(send.mock.calls.map(([message]) => message)).toEqual(["hur är läget?", "En keramikateljé i Varberg"]);
+  await say("Vi bör inte ta bort menyn.");
+  await say("Jag funderar på om vi ska ta bort bokningen i förslaget.");
+  expect(send.mock.calls.map(([message]) => message)).toEqual([
+    "hur är läget?", "En keramikateljé i Varberg", "Vi bör inte ta bort menyn.",
+    "Jag funderar på om vi ska ta bort bokningen i förslaget.",
+  ]);
   expect(create).not.toHaveBeenCalled();
   act(() => useOpenClawStore.setState({ messages: [
     { id: "q", role: "user", content: "En keramikateljé i Varberg", timestamp: 1 },
@@ -133,13 +138,13 @@ it("keeps the first phone conversation in chat and submits its brief once on an 
   expect(create).not.toHaveBeenCalled();
   expect(send).toHaveBeenLastCalledWith("bygg den", expect.objectContaining({ allowBuild: false, restrictBuild: true }));
   view.rerender(call("auto"));
-  await say("bygg den");
-  await say("bygg den");
+  await say("bygg den, tack!");
+  await say("bygg den, tack!");
   expect(create).toHaveBeenCalledTimes(1);
   expect(create.mock.calls[0]).toEqual([expect.stringContaining("En keramikateljé i Varberg")]);
   expect(create.mock.calls[0]).toEqual([expect.stringContaining("Ett galleri och en bokningssida.")]);
   await act(async () => { pending.resolve(false); });
-  expect(input).toHaveProperty("value", "bygg den");
+  expect(input).toHaveProperty("value", "bygg den, tack!");
   expect(screen.getByRole("alert").textContent).toContain("kunde inte starta");
 });
 
