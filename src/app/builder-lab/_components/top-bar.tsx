@@ -78,7 +78,7 @@ export function TopBar({
         <button
           type="button"
           onClick={onExit}
-          title="Till start (labbet nollställs)"
+          title="Till demostarten"
           className="shrink-0 rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--lab-blue)]"
         >
           <LabLogo
@@ -87,6 +87,7 @@ export function TopBar({
             wordmarkFrom="2xl"
           />
         </button>
+        <span className="shrink-0 text-xs text-white/65">Demo</span>
         {isDesktop ? (
           <Segmented
             id="layout"

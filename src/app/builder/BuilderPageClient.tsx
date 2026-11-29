@@ -1,22 +1,16 @@
 "use client";
 
-import { resolveBuilderUi } from "@/lib/builder/studio-ui";
 import { Loader2 } from "lucide-react";
 import { Suspense } from "react";
 import { BuilderShellContent } from "./BuilderShellContent";
 import { useBuilderPageController } from "./useBuilderPageController";
 
-function BuilderContent({ studioAvailable }: { studioAvailable: boolean }) {
+function BuilderContent() {
   const vm = useBuilderPageController();
-  return (
-    <BuilderShellContent
-      {...vm}
-      studio={resolveBuilderUi(vm.searchParams.get("ui"), studioAvailable) === "studio"}
-    />
-  );
+  return <BuilderShellContent {...vm} />;
 }
 
-export function BuilderPageClient({ studioAvailable }: { studioAvailable: boolean }) {
+export function BuilderPageClient() {
   return (
     <Suspense
       fallback={
@@ -28,7 +22,7 @@ export function BuilderPageClient({ studioAvailable }: { studioAvailable: boolea
         </div>
       }
     >
-      <BuilderContent studioAvailable={studioAvailable} />
+      <BuilderContent />
     </Suspense>
   );
 }

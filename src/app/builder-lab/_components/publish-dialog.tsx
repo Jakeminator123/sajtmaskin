@@ -99,11 +99,10 @@ export function PublishDialog({
                 <Rocket className="size-5" />
               </span>
               <DialogTitle className="mt-4 text-xl font-semibold tracking-tight">
-                Redo att gå live
+                Prova att publicera
               </DialogTitle>
               <DialogDescription className="mt-1 text-[13px] text-[var(--lab-muted)]">
-                Version {version?.number ?? 1} publiceras. Du kan alltid uppdatera eller backa
-                senare.
+                Demon simulerar publiceringen av version {version?.number ?? 1}.
               </DialogDescription>
               <ul className="mt-5 space-y-2">
                 {CHECKS.map((check) => (
@@ -120,7 +119,7 @@ export function PublishDialog({
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-mono text-[13px]">{url}</p>
                   <p className="text-[11px] text-[var(--lab-muted)]">
-                    Gratis adress · egen domän kan kopplas efteråt
+                    Exempeladress för den här demoversionen
                   </p>
                 </div>
               </div>
@@ -203,10 +202,10 @@ export function PublishDialog({
                 <Check className="size-7" strokeWidth={3} />
               </motion.span>
               <DialogTitle className="mt-4 text-2xl font-semibold tracking-tight">
-                Din sajt är live!
+                Demopubliceringen är klar!
               </DialogTitle>
               <DialogDescription className="mt-1 text-[13px] text-[var(--lab-muted)]">
-                Dela länken och börja ta emot besökare.
+                Så här ser kvittot ut efter en publicering.
               </DialogDescription>
               <div className="mt-5 flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] p-1 pl-4">
                 <span className="min-w-0 flex-1 truncate text-left font-mono text-[13px]">
@@ -223,14 +222,14 @@ export function PublishDialog({
               <div className="mt-4 grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => toast("Labbet: sajten publiceras inte på riktigt.")}
+                  onClick={() => toast("I den här demon visas sajten i arbetsytan.")}
                   className="flex h-10 items-center justify-center gap-1.5 rounded-full bg-white text-[13px] font-semibold text-[#0b0f18]"
                 >
                   <ExternalLink className="size-3.5" /> Öppna sajten
                 </button>
                 <button
                   type="button"
-                  onClick={() => toast("Labbet: domänkoppling är inte kopplad.")}
+                  onClick={() => toast("I den riktiga byggaren väljer du domän här.")}
                   className="flex h-10 items-center justify-center gap-1.5 rounded-full border border-white/15 text-[13px] font-medium"
                 >
                   <Globe className="size-3.5" /> Egen domän
