@@ -22,13 +22,16 @@ const idlePaths = {
   nod: "04-nick.mp4",
   hair: "05-harkli.mp4?v=4",
   coffee: "VARIANTER/kaffepaus.mp4",
+  turn: "VARIANTER/liten-sidovandning.mp4",
+  focus: "VARIANTER/samlade-bryn.mp4",
+  hand: "VARIANTER/liten-handgest.mp4",
 };
-const titles = {
-  blink: "Blinkning",
-  glance: "Sidoblick",
-  nod: "Nick",
-  hair: "Hårkli",
-  coffee: "Kaffepaus",
+const gestureGroups = {
+  blink: { label: "Ögon och bryn", clips: { blink: "Blinkning", focus: "Samlade bryn" } },
+  glance: { label: "Blick åt sidan", clips: { glance: "Sidoblick", turn: "Liten sidovändning" } },
+  nod: { label: "Nick", clips: { nod: "Nick" } },
+  hair: { label: "Handrörelser", clips: { hair: "Hårkli", hand: "Liten handgest" } },
+  coffee: { label: "Kaffepaus", clips: { coffee: "Kaffepaus" } },
 };
 let config = {
   enabled: true,
@@ -342,7 +345,11 @@ function nextIdle() {
   let ticket = Math.random() * total;
   for (const [key, v] of Object.entries(config.weights)) {
     ticket -= v;
-    if (ticket < 0) return key;
+    if (ticket < 0) {
+      // Each saved weight still controls the whole family, including a zero weight.
+      const clips = Object.keys(gestureGroups[key].clips);
+      return clips[Math.floor(Math.random() * clips.length)];
+    }
   }
   return "breath";
 }
@@ -663,7 +670,7 @@ el("sleep-preview").onclick = () => {
   cancelSpeech();
   startSleep();
 };
-for (const [id, title] of Object.entries(titles)) {
+for (const [id, group] of Object.entries(gestureGroups)) {
   const label = document.createElement("label");
   const output = document.createElement("output");
   const input = document.createElement("input");
@@ -672,20 +679,24 @@ for (const [id, title] of Object.entries(titles)) {
   input.max = "100";
   input.step = "1";
   input.id = "w-" + id;
-  label.append(title + " ", output, input);
-  const preview = document.createElement("button");
-  preview.type = "button";
-  preview.textContent = "Spela";
-  preview.setAttribute("aria-label", "Provspela " + title.toLowerCase());
-  preview.onclick = () => {
-    markActivity(false);
-    cancelSpeech();
-    el("line").textContent = "";
-    playIdle(id);
-  };
+  label.append(group.label + " ", output, input);
+  const previews = document.createElement("div");
+  for (const [clip, title] of Object.entries(group.clips)) {
+    const preview = document.createElement("button");
+    preview.type = "button";
+    preview.textContent = title;
+    preview.setAttribute("aria-label", "Provspela " + title.toLowerCase());
+    preview.onclick = () => {
+      markActivity(false);
+      cancelSpeech();
+      el("line").textContent = "";
+      playIdle(clip);
+    };
+    previews.append(preview);
+  }
   const row = document.createElement("div");
   row.className = "weight-row";
-  row.append(label, preview);
+  row.append(label, previews);
   el("weights").append(row);
   input.oninput = () => {
     config.weights[id] = Number(input.value);
