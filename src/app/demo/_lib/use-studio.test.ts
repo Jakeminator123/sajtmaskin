@@ -1,12 +1,30 @@
-import { describe, expect, it } from "vitest";
-import { createExampleWorkspace, INITIAL_STUDIO_STATE, studioReducer, type StudioState } from "./use-studio";
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { FIRST_BUILD_STEPS } from "./mock-data";
+import {
+  createExampleWorkspace,
+  getBuildElapsedMs,
+  INITIAL_STUDIO_STATE,
+  studioReducer,
+  useStudio,
+  type StudioState,
+} from "./use-studio";
 
-/** Kör ett pågående bygge till slut (alla steg). */
-function finishBuild(state: StudioState, at = 1_000): StudioState {
+function advanceBuild(state: StudioState): StudioState {
+  const pending = state.pending;
+  if (!pending) return state;
+  const { runId, stepIndex, stepStartedAt, pausedAt } = pending;
+  const type = pausedAt === null ? "advance" : "continueInit";
+  const at = pausedAt ?? stepStartedAt + pending.steps[stepIndex].ms;
+  return studioReducer(state, { type, runId, stepIndex, at });
+}
+
+/** Kör bygget till slut. Välj att fortsätta vid varje paus. */
+function finishBuild(state: StudioState): StudioState {
   let next = state;
   let guard = 0;
   while (next.pending && guard < 20) {
-    next = studioReducer(next, { type: "advance", at });
+    next = advanceBuild(next);
     guard += 1;
   }
   return next;
@@ -93,9 +111,7 @@ describe("demons byggsimulator", () => {
     expect(queued && queued.role === "user" ? queued.status : null).toBe("queued");
 
     // Första bygget blir klart: v1 sparas och köade ändringen startar direkt.
-    state = studioReducer(state, { type: "advance", at: 1 });
-    while (state.pending?.version.id === "v1")
-      state = studioReducer(state, { type: "advance", at: 2 });
+    for (const _step of FIRST_BUILD_STEPS) state = advanceBuild(state);
     expect(state.versions.map((v) => v.id)).toEqual(["v1"]);
     expect(state.pending?.version.id).toBe("v2");
     expect(state.queue).toHaveLength(0);
@@ -165,5 +181,92 @@ describe("demons byggsimulator", () => {
     expect(state.selectedSection).toBeNull();
     expect(state.inspect).toBe(false);
     expect(state.pending).toBeNull();
+  });
+});
+
+describe("demons init-pauser", () => {
+  afterEach(() => vi.useRealTimers());
+
+  function tick(ms: number) {
+    act(() => vi.advanceTimersByTime(ms));
+  }
+
+  it("väntar i plan och design, fryser klocka/progress och bygger sedan klart", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1000);
+    const { result } = renderHook(useStudio);
+    const [understand, , , ...remaining] = FIRST_BUILD_STEPS;
+
+    act(() => result.current.startProject("En salong som heter Studio Lugn", {
+      preferredTheme: "auto",
+      siteType: "site",
+    }));
+    expect(result.current.state.pending?.pausedAt).toBeNull();
+    tick(understand.ms);
+
+    const plan = result.current.state.pending!;
+    const planProgress = result.current.progress;
+    expect(plan.steps[plan.stepIndex].id).toBe("plan");
+    expect(plan.pausedAt).toBe(Date.now());
+    act(() => result.current.setInitTheme("night"));
+    tick(60_000);
+    expect(result.current.state.pending).toBe(plan);
+    expect(result.current.progress).toBe(planProgress);
+    expect(result.current.state.revealed).toBe(0);
+    expect(getBuildElapsedMs(plan, Date.now())).toBe(understand.ms);
+
+    const continuePlan = result.current.continueInit;
+    act(() => {
+      continuePlan();
+      continuePlan();
+    });
+    const design = result.current.state.pending!;
+    const designProgress = result.current.progress;
+    expect(design.steps[design.stepIndex].id).toBe("design");
+    expect(design.pausedAt).toBe(Date.now());
+    act(() => result.current.setInitTheme("night"));
+    expect(result.current.state.pending?.version).toEqual({ ...design.version, theme: "night" });
+    tick(60_000);
+    expect(result.current.progress).toBe(designProgress);
+    expect(getBuildElapsedMs(result.current.state.pending!, Date.now())).toBe(understand.ms);
+
+    act(() => result.current.continueInit());
+    for (const step of remaining) {
+      expect(result.current.state.pending?.pausedAt).toBeNull();
+      tick(step.ms);
+    }
+    expect(result.current.state.pending).toBeNull();
+    expect(result.current.activeVersion?.theme).toBe("night");
+    expect(result.current.state.lastBuildMs.v1).toBe(
+      understand.ms + remaining.reduce((sum, step) => sum + step.ms, 0),
+    );
+  });
+
+  it("avbryter en paus, markerar kön och ignorerar ett Fortsätt från ett gammalt bygge", () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(useStudio);
+    const understandMs = FIRST_BUILD_STEPS[0].ms;
+
+    act(() => result.current.reset());
+    act(() => result.current.submit("Bygg en sida för Gamla butiken"));
+    tick(understandMs);
+    const oldContinue = result.current.continueInit;
+    act(() => result.current.submit("Lägg till bokning"));
+    expect(result.current.state.queue).toHaveLength(1);
+    act(() => result.current.cancel());
+    expect(result.current.state.pending).toBeNull();
+    expect(result.current.state.queue).toHaveLength(0);
+    expect(result.current.state.messages).toContainEqual(
+      expect.objectContaining({ role: "user", status: "dropped" }),
+    );
+
+    act(() => result.current.submit("Bygg en sida för Nya butiken"));
+    tick(understandMs);
+    const nextPlan = result.current.state.pending!;
+    expect(nextPlan.steps[nextPlan.stepIndex].id).toBe("plan");
+    act(() => oldContinue());
+    tick(60_000);
+    expect(result.current.state.pending).toBe(nextPlan);
+    expect(nextPlan.version.prompt).toBe("Bygg en sida för Nya butiken");
   });
 });

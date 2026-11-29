@@ -318,6 +318,23 @@
   position: absolute;
   inset: 0;
 }
+.ia-entry-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.ia-head .ia-entry-links a {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  font-size: 0.85rem;
+  padding: 0.4rem 0.65rem;
+  color: #762b50;
+}
+.ia-demo-word {
+  padding: 0.5rem 0.7rem;
+  border-left: 2px solid #b28397;
+}
 .ia-flow .init-wires path {
   vector-effect: non-scaling-stroke;
 }

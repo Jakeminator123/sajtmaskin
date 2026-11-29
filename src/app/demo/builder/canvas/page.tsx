@@ -9,13 +9,23 @@ import "@/components/atlas/init-atlas.css";
 
 export const metadata: Metadata = { title: "Genereringscanvas · Byggdemo" };
 
-export default function CanvasPage() {
+export default async function CanvasPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ steg?: string | string[] }>;
+}) {
+  const { steg } = await searchParams;
+  const initialStage = steg === "scaffold" || steg === "variant" ? steg : undefined;
   const localAtlas =
     process.env.NODE_ENV === "development" &&
     existsSync(join(process.cwd(), "public/demo/atlas-lokalt.html"));
   return (
     <CatalogProvider sheet={buildInitSheet()}>
-      <InitCanvas localAtlas={localAtlas} />
+      <InitCanvas
+        key={initialStage ?? "prompt"}
+        localAtlas={localAtlas}
+        initialStage={initialStage}
+      />
     </CatalogProvider>
   );
 }

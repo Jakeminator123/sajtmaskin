@@ -104,7 +104,7 @@ export function DemoWorkspace() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="lab-root relative h-dvh w-full overflow-hidden">
+      <div className="lab-root relative h-dvh w-full overflow-hidden border-2 border-[#a35679]">
         <LayoutGroup>
           <div className="absolute inset-0 flex flex-col overflow-hidden">
             <div className="lab-aurora pointer-events-none absolute inset-0" aria-hidden />

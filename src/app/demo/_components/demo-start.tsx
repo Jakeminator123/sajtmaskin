@@ -10,6 +10,7 @@ export function DemoStart() {
   const router = useRouter();
   const workspace = useDemoWorkspace();
   function startProject(prompt: string, preferences: DemoPreferences) {
+    workspace.setCanvasPrompt(prompt.trim());
     workspace.startProject(prompt, preferences);
     router.push("/demo/builder");
   }

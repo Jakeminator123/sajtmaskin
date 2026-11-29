@@ -2,6 +2,7 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  ArrowRight,
   ArrowUp,
   Ban,
   Bot,
@@ -15,20 +16,31 @@ import {
   ListPlus,
   Loader2,
   Paperclip,
+  Pause,
   Sparkles,
   Video,
   Wand2,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
   FOLLOW_UP_SUGGESTIONS,
   SECTION_LABELS,
   SITE_THEMES,
+  visibleSections,
   type SectionId,
+  type SiteVersion,
+  type ThemeKey,
 } from "../_lib/mock-data";
-import type { ChatMessage, ComposerMode, Studio } from "../_lib/use-studio";
+import {
+  getBuildElapsedMs,
+  type ChatMessage,
+  type ComposerMode,
+  type PendingBuild,
+  type Studio,
+} from "../_lib/use-studio";
 import { IconButton, Kbd, Segmented } from "./ui-bits";
 
 const MODE_HINT: Record<ComposerMode, string> = {
@@ -36,6 +48,14 @@ const MODE_HINT: Record<ComposerMode, string> = {
   ask: "Fråga: Sajtagenten svarar, sajten ändras inte",
   build: "Bygg: varje meddelande blir en ny version",
 };
+
+type InitPause = "plan" | "design";
+
+function pausedInitStep(pending: PendingBuild | null): InitPause | null {
+  if (!pending?.first || pending.pausedAt === null) return null;
+  const step = pending.steps[pending.stepIndex]?.id;
+  return step === "plan" || step === "design" ? step : null;
+}
 
 export function ChatDock({
   studio,
@@ -49,14 +69,27 @@ export function ChatDock({
   onStartCall: () => void;
 }) {
   const { state } = studio;
-  const [sheetOpen, setSheetOpen] = useState(false);
+  const pauseStep = pausedInitStep(state.pending);
+  const pauseKey = pauseStep && state.pending ? state.pending.runId + "/" + pauseStep : null;
+  const [sheetPreference, setSheetPreference] = useState<{
+    pauseKey: string | null;
+    open: boolean;
+  } | null>(null);
+  const sheetOpen = sheetPreference?.pauseKey === pauseKey
+    ? sheetPreference.open
+    : Boolean(pauseStep);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [state.messages.length, state.pending?.stepIndex]);
+    const controls = el.querySelector("[data-init-controls]");
+    if (controls) {
+      controls.scrollIntoView?.({ block: "nearest" });
+      return;
+    }
+    el.scrollTo?.({ top: el.scrollHeight, behavior: "smooth" });
+  }, [sheetOpen, state.messages.length, state.pending?.stepIndex, pauseStep]);
 
   const messages = (
     <div
@@ -89,14 +122,18 @@ export function ChatDock({
       >
         <button
           type="button"
-          onClick={() => setSheetOpen((open) => !open)}
+          onClick={() => setSheetPreference({ pauseKey, open: !sheetOpen })}
           aria-expanded={sheetOpen}
           className="flex w-full flex-col items-center gap-1.5 px-4 pt-2 pb-1"
         >
           <span className="h-1 w-10 rounded-full bg-white/20" />
           <span className="flex w-full items-center justify-between gap-3 text-left text-[12px] text-[var(--lab-muted)]">
             <span className="truncate">
-              {state.pending ? (
+              {pauseStep ? (
+                <span className="font-medium text-[#ffc2ad]">
+                  Paus i init · {pauseStep === "plan" ? "Struktur" : "Design"}
+                </span>
+              ) : state.pending ? (
                 <span className="lab-shimmer-text font-medium">
                   {state.pending.steps[state.pending.stepIndex]?.label}…
                 </span>
@@ -272,6 +309,56 @@ export function followUpSuggestions(studio: Studio) {
   });
 }
 
+function InitPalette({
+  version,
+  onSelect,
+}: {
+  version: SiteVersion;
+  onSelect: (theme: ThemeKey) => void;
+}) {
+  const group = useId();
+  const theme = SITE_THEMES[version.theme];
+
+  return (
+    <fieldset>
+      <legend className="mb-1.5 text-[11.5px] font-medium text-white">Färgtema för exempelsajten</legend>
+      <div
+        className="mb-2 flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2"
+        style={{ background: theme.bg, borderColor: theme.line, color: theme.text }}
+      >
+        <span className="min-w-0 break-words font-serif text-[12px]">{version.content.brand}</span>
+        <span
+          className="shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold"
+          style={{ background: theme.accent, color: theme.accentText }}
+        >
+          {version.content.booking ? "Boka" : "Kontakt"}
+        </span>
+      </div>
+      <div className="grid grid-cols-1 gap-1.5 min-[300px]:grid-cols-2">
+        {(Object.keys(SITE_THEMES) as ThemeKey[]).map((key) => (
+          <label key={key} className="relative flex min-w-0 cursor-pointer">
+            <input
+              type="radio"
+              name={group}
+              checked={version.theme === key}
+              onChange={() => onSelect(key)}
+              className="peer sr-only"
+            />
+            <span className="flex min-h-10 w-full items-center gap-1.5 rounded-lg border border-white/10 px-1.5 py-1 text-[11px] leading-tight text-white/75 peer-checked:border-[#9db8ff] peer-checked:bg-[#9db8ff]/15 peer-checked:text-white peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[#9db8ff]">
+              <span className="flex shrink-0 gap-0.5" aria-hidden="true">
+                {SITE_THEMES[key].swatch.map((color) => (
+                  <span key={color} className="size-1.5 rounded-full ring-1 ring-white/20" style={{ background: color }} />
+                ))}
+              </span>
+              <span>{SITE_THEMES[key].label}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 export function BuildCard({
   studio,
   versionId,
@@ -288,12 +375,14 @@ export function BuildCard({
     : (pending?.version ?? state.versions.find((v) => v.id === versionId) ?? null);
   const [expanded, setExpanded] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const pauseStep = pausedInitStep(pending);
+  const ticking = Boolean(pending && pending.pausedAt === null);
 
   useEffect(() => {
-    if (!pending) return;
+    if (!ticking) return;
     const timer = window.setInterval(() => setNow(Date.now()), 100);
     return () => window.clearInterval(timer);
-  }, [pending]);
+  }, [ticking]);
 
   if (!version) {
     return (
@@ -305,10 +394,8 @@ export function BuildCard({
       </div>
     );
   }
-  const steps = pending?.steps ?? [];
-  const doneMs = state.lastBuildMs[versionId];
-
   if (!pending) {
+    const doneMs = state.lastBuildMs[versionId];
     return (
       <div className="rounded-2xl border border-white/[0.06] bg-white/[0.02]">
         <button
@@ -349,9 +436,13 @@ export function BuildCard({
     );
   }
 
-  const elapsed = Math.max(0, now - pending.startedAt);
+  const { steps, stepIndex } = pending;
+  const elapsed = getBuildElapsedMs(pending, now);
   const total = steps.reduce((sum, step) => sum + step.ms, 0);
-  const progress = Math.min(99, Math.round((elapsed / total) * 100));
+  const completedMs = steps.slice(0, stepIndex).reduce((sum, step) => sum + step.ms, 0);
+  const stepElapsed = Math.min(steps[stepIndex].ms, elapsed - pending.elapsedBeforeStep);
+  const progress = Math.min(99, Math.round(((completedMs + stepElapsed) / total) * 100));
+  const sections = visibleSections(version.content);
 
   return (
     <motion.div
@@ -359,35 +450,82 @@ export function BuildCard({
       animate={{ opacity: 1, y: 0, scale: 1 }}
       className="relative overflow-hidden rounded-2xl border border-[var(--lab-blue)]/25 bg-gradient-to-b from-[var(--lab-blue)]/[0.10] to-transparent p-3.5"
     >
-      <div className="absolute inset-x-0 top-0 h-px overflow-hidden">
-        <motion.div
-          className="h-px w-1/3 bg-gradient-to-r from-transparent via-[#9db8ff] to-transparent"
-          animate={{ x: ["-100%", "300%"] }}
-          transition={{ duration: 1.6, repeat: Infinity, ease: "linear" }}
-        />
-      </div>
-      <div className="flex items-center justify-between">
-        <p className="text-[13px] font-semibold">
-          {pending.first ? "Bygger din sajt" : `Bygger v${version.number}`}
+      {ticking ? (
+        <div className="absolute inset-x-0 top-0 h-px overflow-hidden" aria-hidden="true">
+          <motion.div
+            className="h-px w-1/3 bg-gradient-to-r from-transparent via-[#9db8ff] to-transparent"
+            animate={{ x: ["-100%", "300%"] }}
+            transition={{ duration: 1.6, repeat: Infinity, ease: "linear" }}
+          />
+        </div>
+      ) : null}
+      <div className="flex items-center justify-between gap-2" data-init-controls={pauseStep || undefined}>
+        <p className="flex items-center gap-1.5 text-[13px] font-semibold" role="status">
+          {pauseStep ? <Pause className="size-3.5 text-[#ffc2ad]" aria-hidden="true" /> : null}
+          {pauseStep ? "Paus i init" : pending.first ? "Bygger exempelsajten" : "Bygger v" + version.number}
+          {pauseStep ? <span className="sr-only">, {pauseStep === "plan" ? "struktur" : "design"}</span> : null}
         </p>
-        <span className="font-mono text-[11px] text-[var(--lab-muted)] tabular-nums">
+        <span aria-label="Aktiv byggtid" className="shrink-0 font-mono text-[11px] text-[var(--lab-muted)] tabular-nums">
           {(elapsed / 1000).toFixed(1).replace(".", ",")} s
         </span>
       </div>
-      <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-white/[0.06]">
+      <div
+        role="progressbar"
+        aria-label="Byggframsteg"
+        aria-valuenow={progress}
+        className="mt-2.5 h-1 overflow-hidden rounded-full bg-white/[0.06]"
+      >
         <motion.div
           className="h-full rounded-full bg-gradient-to-r from-[var(--lab-blue)] via-[var(--lab-teal)] to-[var(--lab-warm)]"
           initial={false}
           animate={{ width: `${progress}%` }}
-          transition={{ ease: "linear", duration: 0.1 }}
+          transition={{ ease: "linear", duration: pauseStep ? 0 : 0.1 }}
         />
       </div>
+      {pauseStep ? (
+        <div className="mt-3 space-y-2.5 rounded-xl border border-[#9db8ff]/25 bg-[#0b0f18]/75 p-2.5">
+          {pauseStep === "plan" ? (
+            <div className="space-y-1.5 text-[12px] leading-snug text-[var(--lab-muted)]">
+              <p>
+                <strong className="font-semibold text-white">{version.content.brand}</strong> · {version.content.hero.eyebrow} i {version.content.city}
+              </p>
+              <p>En sida med {sections.length} sektioner i exempelsajten.</p>
+              <ul aria-label="Planerade sektioner" className="flex flex-wrap gap-1">
+                {sections.map((id) => (
+                  <li key={id} className="rounded-md bg-white/[0.06] px-1.5 py-0.5 text-white/85">
+                    {id === "offer" ? version.content.offerTitle : SECTION_LABELS[id]}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <InitPalette version={version} onSelect={studio.setInitTheme} />
+          )}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <button
+              type="button"
+              onClick={studio.continueInit}
+              className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg bg-[#b0c5ff] px-2.5 py-1.5 text-[12px] font-semibold text-[#0b1631] hover:bg-[#cad8ff] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9db8ff]"
+            >
+              {pauseStep === "plan" ? "Fortsätt till design" : "Bygg exempelsajten"}
+              <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+            </button>
+            <Link
+              prefetch={false}
+              href={pauseStep === "plan" ? "/demo/builder/canvas?steg=scaffold" : "/demo/builder/canvas?steg=variant"}
+              className="inline-flex min-h-10 items-center rounded px-0.5 text-[11.5px] font-medium text-[#c7d6ff] underline decoration-[#c7d6ff]/50 underline-offset-2 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9db8ff]"
+            >
+              {pauseStep === "plan" ? "Granska struktur i init-canvasen" : "Granska design i init-canvasen"}
+            </Link>
+          </div>
+        </div>
+      ) : null}
       <ol className="mt-3 space-y-2.5">
         {steps.map((step, index) => {
           const status =
             index < pending.stepIndex ? "done" : index === pending.stepIndex ? "active" : "todo";
           return (
-            <li key={step.id} className="flex gap-2.5">
+            <li key={step.id} className="flex gap-2.5" aria-current={status === "active" ? "step" : undefined}>
               <span
                 className={cn(
                   "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full transition-colors",
@@ -397,26 +535,32 @@ export function BuildCard({
                 )}
               >
                 {status === "done" ? <Check className="size-2.5" strokeWidth={3} /> : null}
-                {status === "active" ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                {status === "active" ? (
+                  pauseStep
+                    ? <Pause className="size-3.5 text-[#ffc2ad]" aria-hidden="true" />
+                    : <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                ) : null}
               </span>
               <div className="min-w-0">
                 <p
                   className={cn(
                     "text-[12.5px] font-medium",
-                    status === "active" && "lab-shimmer-text",
+                    status === "active" && (pauseStep ? "text-[#ffc2ad]" : "lab-shimmer-text"),
                     status === "todo" && "text-white/35",
                   )}
                 >
                   {step.label}
                 </p>
                 <AnimatePresence initial={false}>
-                  {status !== "todo" ? (
+                  {status !== "todo" && !(status === "active" && pauseStep === "plan") ? (
                     <motion.p
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: "auto" }}
                       className="overflow-hidden text-[11.5px] leading-snug text-[var(--lab-muted)]"
                     >
-                      {step.detail(version)}
+                      {pending.first && step.id === "build" && status === "active"
+                        ? Math.min(state.revealed, sections.length) + " av " + sections.length + " sektioner visas"
+                        : step.detail(version)}
                       {step.id === "design" ? (
                         <span className="ml-1.5 inline-flex translate-y-0.5 gap-0.5">
                           {SITE_THEMES[version.theme].swatch.map((color) => (
@@ -523,9 +667,11 @@ export function Composer({
             }
           }}
           placeholder={
-            locked
-              ? "Skriv nästa ändring medan vi bygger…"
-              : "Beskriv en ändring, eller fråga något…"
+            pausedInitStep(state.pending)
+              ? "Skriv en ändring att köra efter bygget…"
+              : locked
+                ? "Skriv nästa ändring medan vi bygger…"
+                : "Beskriv en ändring, eller fråga något…"
           }
           className="lab-scrollbar block w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[14px] leading-relaxed text-white outline-none placeholder:text-white/35"
         />

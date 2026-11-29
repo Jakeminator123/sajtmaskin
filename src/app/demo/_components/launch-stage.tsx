@@ -154,8 +154,8 @@ export function LaunchStage({ onBuild }: {
           </span>
           <LaunchHeading />
           <p className="mx-auto mt-4 max-w-xl text-[15px] leading-relaxed text-[var(--lab-muted)] sm:text-base">
-            Beskriv din idé med egna ord. Du ser sajten ritas, byggas och granskas live, och kan
-            peka på vad som helst för att ändra det.
+            Beskriv kundens sajt. Demon väljer en exempelsajt och pausar vid sidplan och design.
+            Du bestämmer när bygget ska spelas vidare.
           </p>
         </motion.div>
 

@@ -21,7 +21,8 @@
   if (demoUrl) {
     const link = sheet.querySelector("[data-demo-link]");
     link.href = demoUrl;
-    link.hidden = false;
+    sheet.querySelector("[data-start-link]").href = new URL("/demo", demoUrl).href;
+    link.closest("nav").hidden = false;
   }
   let current = "scaffold", playing = false, timer;
   function setPlay(value) {
@@ -85,10 +86,8 @@
   });
   for (const tab of tabs) tab.addEventListener("click", event => {
     // A fragment link in Streamlit's srcdoc iframe can resolve against the parent URL.
-    if (location.protocol === "about:") {
-      event.preventDefault();
-      activate(tab.hash);
-    }
+    if (location.protocol === "about:") event.preventDefault();
+    activate(tab.hash);
   });
   for (const link of sheet.querySelectorAll("[data-open-catalog]")) {
     link.addEventListener("click", () => {

@@ -279,7 +279,7 @@ function Blueprint({ id }: { id: SectionId }) {
         )}
       >
         <span className="absolute top-3 left-3 rounded-md bg-[var(--s-accent)]/10 px-2 py-0.5 font-mono text-[10px] tracking-wider text-[var(--s-accent)] uppercase">
-          {SECTION_LABELS[id]} · ritas
+          {SECTION_LABELS[id]} · skiss
         </span>
         <div className="mt-8 space-y-3">
           <div className="h-3 w-2/5 rounded-full bg-[var(--s-text)]/10" />

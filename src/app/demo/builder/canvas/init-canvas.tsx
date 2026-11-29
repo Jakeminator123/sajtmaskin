@@ -13,30 +13,16 @@ import {
   Workflow,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useDemoWorkspace } from "../../_components/demo-session";
 import { EXAMPLE_PROMPT } from "./example";
 import { FlowMap, stageIcons } from "./flow-map";
 import type { InitPlan } from "./inspect-init";
+import type { CanvasRequest, CanvasResult } from "./session-types";
 import { PlanDetail, type PageSketch } from "./plan-detail";
 import { choiceStops, stages, tour, type StageId } from "./stages";
 
-type RequestInput = {
-  prompt: string;
-  brief?: unknown;
-  example?: boolean;
-  scaffoldId?: string;
-  variantId?: string;
-};
-
-type BuildChoice = Pick<RequestInput, "scaffoldId" | "variantId">;
-
-type CanvasResult = {
-  input: RequestInput;
-  briefText: string;
-  plan: InitPlan;
-  sketch: PageSketch;
-};
+type BuildChoice = Pick<CanvasRequest, "scaffoldId" | "variantId">;
 
 function unpackBrief(text: string): unknown {
   if (!text.trim()) return null;
@@ -67,12 +53,36 @@ function retainSketch(previous: CanvasResult | null, plan: InitPlan): PageSketch
   );
 }
 
-export function InitCanvas({ localAtlas = false }: { localAtlas?: boolean } = {}) {
-  const { canvasPrompt, setCanvasPrompt } = useDemoWorkspace();
-  const prompt = canvasPrompt ?? EXAMPLE_PROMPT;
-  const [briefText, setBriefText] = useState("");
-  const [result, setResult] = useState<CanvasResult | null>(null);
-  const [active, setActive] = useState<StageId>("prompt");
+type EntryStage = "scaffold" | "variant";
+
+export function InitCanvas({
+  localAtlas = false,
+  initialStage,
+}: {
+  localAtlas?: boolean;
+  initialStage?: EntryStage;
+} = {}) {
+  const { canvasPrompt, setCanvasPrompt, state, inspection, setInspection } = useDemoWorkspace();
+  const pausedBuild = state.pending?.first && state.pending.pausedAt != null ? state.pending : null;
+  const [entry] = useState(() =>
+    initialStage
+      ? {
+          stage: initialStage,
+          startedAt: pausedBuild?.startedAt,
+          saved:
+            pausedBuild &&
+            inspection?.startedAt === pausedBuild.startedAt &&
+            inspection.result.input.prompt === pausedBuild.version.prompt
+              ? inspection.result
+              : null,
+          prompt: pausedBuild?.version.prompt ?? canvasPrompt ?? EXAMPLE_PROMPT,
+        }
+      : null,
+  );
+  const prompt = canvasPrompt ?? entry?.prompt ?? EXAMPLE_PROMPT;
+  const [briefText, setBriefText] = useState(entry?.saved?.briefText ?? "");
+  const [result, setResult] = useState<CanvasResult | null>(entry?.saved ?? null);
+  const [active, setActive] = useState<StageId>(initialStage ?? "prompt");
   const [playing, setPlaying] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -104,7 +114,7 @@ export function InitCanvas({ localAtlas = false }: { localAtlas?: boolean } = {}
     return () => window.clearTimeout(timer);
   }, [playing, index]);
 
-  function select(id: StageId, fromMap = false) {
+  const select = useCallback((id: StageId, fromMap = false) => {
     navigation.current += 1;
     setPlaying(false);
     setShowJson(false);
@@ -113,7 +123,7 @@ export function InitCanvas({ localAtlas = false }: { localAtlas?: boolean } = {}
       detail.current?.focus({ preventScroll: true });
       detail.current?.scrollIntoView({ block: "start" });
     }
-  }
+  }, []);
 
   function editDraft() {
     request.current?.abort();
@@ -123,49 +133,72 @@ export function InitCanvas({ localAtlas = false }: { localAtlas?: boolean } = {}
     setPlaying(false);
   }
 
-  async function calculate(input: RequestInput, destination: StageId) {
-    request.current?.abort();
-    const controller = new AbortController();
-    const navigationAtStart = navigation.current;
-    request.current = controller;
-    setBusy(true);
-    setError("");
-    setPlaying(false);
-    try {
-      const response = await fetch("/demo/builder/canvas/plan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-        signal: controller.signal,
-      });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(
-          body?.error ||
-            (response.status === 413
-              ? "Briefen är för stor. Klistra in enbart briefobjektet."
-              : "Planen kunde inte läsas. Försök igen."),
-        );
+  const calculate = useCallback(
+    async (input: CanvasRequest, destination: StageId, sourceBriefText: string) => {
+      request.current?.abort();
+      const controller = new AbortController();
+      const navigationAtStart = navigation.current;
+      request.current = controller;
+      setBusy(true);
+      setError("");
+      setPlaying(false);
+      try {
+        const response = await fetch("/demo/builder/canvas/plan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input),
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          const body = await response.json().catch(() => null);
+          throw new Error(
+            body?.error ||
+              (response.status === 413
+                ? "Briefen är för stor. Klistra in enbart briefobjektet."
+                : "Planen kunde inte läsas. Försök igen."),
+          );
+        }
+        const next: InitPlan = await response.json();
+        if (controller.signal.aborted) return;
+        setResult((previous) => ({
+          input,
+          briefText: sourceBriefText,
+          plan: next,
+          sketch: retainSketch(previous, next),
+        }));
+        if (navigation.current === navigationAtStart) select(destination);
+      } catch (cause) {
+        if (!controller.signal.aborted)
+          setError(cause instanceof Error ? cause.message : "Planen kunde inte läsas.");
+      } finally {
+        if (!controller.signal.aborted) {
+          request.current = null;
+          setBusy(false);
+        }
       }
-      const next: InitPlan = await response.json();
-      if (controller.signal.aborted) return;
-      setResult((previous) => ({
-        input,
-        briefText,
-        plan: next,
-        sketch: retainSketch(previous, next),
-      }));
-      if (navigation.current === navigationAtStart) select(destination);
-    } catch (cause) {
-      if (!controller.signal.aborted)
-        setError(cause instanceof Error ? cause.message : "Planen kunde inte läsas.");
-    } finally {
-      if (!controller.signal.aborted) {
-        request.current = null;
-        setBusy(false);
-      }
-    }
-  }
+    },
+    [select],
+  );
+
+  useEffect(() => {
+    if (!entry) return;
+    setCanvasPrompt(entry.prompt);
+    if (entry.saved) return;
+    void calculate(
+      {
+        prompt: entry.prompt,
+        brief: null,
+        example: entry.prompt === EXAMPLE_PROMPT,
+      },
+      entry.stage,
+      "",
+    );
+  }, [entry, calculate, setCanvasPrompt]);
+
+  useEffect(() => {
+    if (entry?.startedAt === undefined || !result || result.input.prompt !== entry.prompt) return;
+    setInspection({ startedAt: entry.startedAt, result });
+  }, [entry, result, setInspection]);
 
   function start(destination: StageId, choice?: BuildChoice) {
     const trimmedPrompt = prompt.trim();
@@ -194,6 +227,7 @@ export function InitCanvas({ localAtlas = false }: { localAtlas?: boolean } = {}
         ...choice,
       },
       destination,
+      briefText,
     );
   }
 
@@ -250,7 +284,8 @@ export function InitCanvas({ localAtlas = false }: { localAtlas?: boolean } = {}
             </a>
           )}
           <Link href="/demo/builder" className="init-return">
-            <ArrowLeft size={15} /> <span>Till byggaren</span>
+            <ArrowLeft size={15} />{" "}
+            <span>{pausedBuild ? "Tillbaka till init-pausen" : "Till byggaren"}</span>
           </Link>
         </nav>
       </header>
@@ -266,6 +301,15 @@ export function InitCanvas({ localAtlas = false }: { localAtlas?: boolean } = {}
             Följ det första bygget. Stanna vid ett val och se vad som följer med till nästa steg.
           </p>
         </div>
+        {pausedBuild && (
+          <aside className="init-bridge" aria-label="Pågående kunddemo">
+            <strong>{pausedBuild.version.content.brand} · paus i byggdemon</strong>
+            <span>
+              Här provar du byggmotorns lokala urval för samma beställning. Kundens exempelsajt
+              väntar i byggaren, där du väljer tema och spelar vidare.
+            </span>
+          </aside>
+        )}
         <div className="init-workbench">
           <section className="init-graphpane" aria-label="Flödeskarta" id="init-map">
             <div className="init-panehead">

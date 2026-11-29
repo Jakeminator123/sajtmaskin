@@ -1,8 +1,43 @@
+import { FIRST_BUILD_STEPS } from "../../app/demo/_lib/mock-data";
 import { FlowMap } from "../../app/demo/builder/canvas/flow-map";
 import { choiceStops, stages, tour, type StageId } from "../../app/demo/builder/canvas/stages";
 import type { InitSheet } from "../../lib/atlas/init-sheet";
 import { ScaffoldGallery, SourceLink } from "./scaffold-gallery";
 import { stageEvidence } from "./init-evidence";
+
+const demoPhases: Partial<Record<StageId, { id: string; action: string }>> = {
+  prompt: {
+    id: "understand",
+    action: "Simulatorn väljer en kundsajt ur sitt exempelregister för beställningen.",
+  },
+  hint: {
+    id: "understand",
+    action: "Nyckelord avgör vilket kundexempel som visas. Övrig fritext kan ge standardexemplet.",
+  },
+  scaffold: {
+    id: "plan",
+    action:
+      "Byggdemon stannar vid exempelsajtens sidplan. Öppna nodträdet där för att prova motorval för samma prompt.",
+  },
+  pages: {
+    id: "plan",
+    action: "Pauskortet listar de sektioner som faktiskt kommer att visas i kundens exempel.",
+  },
+  variant: {
+    id: "design",
+    action:
+      "I designpausen väljer du tema för exempelsajten. Nodträdet låter dig också utforska motorns registrerade varianter.",
+  },
+  code: {
+    id: "build",
+    action: "Uppspelningen visar den förberedda kundsajtens sektioner en i taget.",
+  },
+  verify: {
+    id: "verify",
+    action:
+      "Demon summerar sitt förberedda exempel. En riktig byggkörning har egna verifieringsresultat.",
+  },
+};
 
 export function InitAtlasSheet({ sheet }: { sheet: InitSheet }) {
   const variants = sheet.scaffolds.flatMap((scaffold) => scaffold.variants);
@@ -17,9 +52,10 @@ export function InitAtlasSheet({ sheet }: { sheet: InitSheet }) {
             vilket beslut som tas och var det går att kontrollera.
           </p>
         </div>
-        <a data-demo-link="" hidden>
-          Öppna den rosa demon ↗
-        </a>
+        <nav className="ia-entry-links" aria-label="Prova genereringen" hidden>
+          <a data-start-link="">Spela byggdemon ↗</a>
+          <a data-demo-link="">Öppna den rosa canvasen ↗</a>
+        </nav>
       </header>
       <div className="ia-spread">
         <div className="ia-flow">
@@ -40,6 +76,8 @@ export function InitAtlasSheet({ sheet }: { sheet: InitSheet }) {
           {(Object.keys(stages) as StageId[]).map((id) => {
             const stage = stages[id],
               item = stageEvidence[id];
+            const demo = demoPhases[id];
+            const demoLabel = demo && FIRST_BUILD_STEPS.find((step) => step.id === demo.id)?.label;
             return (
               <section
                 data-stage-detail={id}
@@ -56,6 +94,13 @@ export function InitAtlasSheet({ sheet }: { sheet: InitSheet }) {
                 <h2>{stage.title}</h2>
                 <p>{stage.detail}</p>
                 <p>{item.inspect}</p>
+                {demo && demoLabel && (
+                  <p className="ia-demo-word">
+                    <strong>I byggdemon · {demoLabel}</strong>
+                    <br />
+                    {demo.action}
+                  </p>
+                )}
                 {item.question && (
                   <blockquote>
                     <small>Fråga i demon</small>

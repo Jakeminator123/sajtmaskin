@@ -12,6 +12,21 @@
   background: radial-gradient(ellipse at 16% 0%, #34232d 0%, transparent 49%), var(--init-bg);
   font-family: var(--font-geist-sans, Inter), system-ui, sans-serif;
 }
+.init-bridge {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem 1rem;
+  margin: 0 0 1rem;
+  border-left: 3px solid var(--init-rose);
+  background: var(--init-panel);
+  font-size: 0.86rem;
+}
+.init-bridge strong {
+  color: var(--init-rose);
+}
+.init-bridge span {
+  color: var(--init-muted);
+}
 .init-return-links {
   display: flex;
   align-items: center;

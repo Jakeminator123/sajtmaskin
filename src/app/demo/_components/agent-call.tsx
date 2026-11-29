@@ -5,7 +5,7 @@ import { AnimatePresence, motion, useReducedMotion, type DragControls } from "fr
 import { Captions, GripHorizontal, Mic, MicOff, Minimize2, PhoneOff } from "lucide-react";
 import { useEffect, useState, type RefObject } from "react";
 import { cn } from "@/lib/utils";
-import { EXAMPLE_PROMPTS, SITE_THEMES } from "../_lib/mock-data";
+import { EXAMPLE_PROMPTS } from "../_lib/mock-data";
 import type { Studio } from "../_lib/use-studio";
 import { followUpSuggestions } from "./chat-dock";
 
@@ -17,19 +17,13 @@ export function agentLine(studio: Studio): Line {
   const pending = state.pending;
   if (pending) {
     const step = pending.steps[pending.stepIndex];
-    const theme = SITE_THEMES[pending.version.theme].label.toLowerCase();
-    const lines: Record<string, string> = {
-      understand: pending.first
-        ? "Jag läser din beskrivning och tänker på vem som ska besöka sajten."
-        : "Jag läser vad du vill ändra.",
-      plan: "Nu planerar jag sektionerna, en sida räcker gott.",
-      design: `Jag går på ${theme}, det passar känslan du beskrev.`,
-      build: pending.first
-        ? "Nu bygger jag. Titta, sektionerna växer fram!"
-        : "Jag gör ändringen nu.",
-      verify: "Sista koll: mobil, kontrast och sökmotorer.",
-    };
-    return { key: `p-${pending.version.id}-${step.id}`, text: lines[step.id] ?? step.label };
+    const description = step.detail(pending.version);
+    const text = pending.pausedAt != null
+      ? step.id === "plan"
+        ? `Sidplanen för ${pending.version.content.brand} är öppen. ${description}. Du väljer när vi fortsätter till designen.`
+        : `Designen är pausad vid ${description}. Du kan prova ett annat färgtema innan exempelsajten byggs.`
+      : `${step.label}. ${description}.`;
+    return { key: `p-${pending.version.id}-${step.id}-${pending.version.theme}`, text };
   }
   if (activeVersion) {
     const last = [...state.messages].reverse().find((m) => m.role === "assistant");
