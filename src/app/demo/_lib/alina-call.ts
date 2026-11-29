@@ -30,18 +30,29 @@ export function describeDemo(studio: Studio) {
   };
 }
 
-const namedProposal = /^(?:(?:ja|okej|ok|snälla|please)[\s,]+)*(?:bygg|genomför|implementera|build|implement)\s+(?:(?:ditt|det|the|your)\s+)?(?:förslag(?:et)?|proposal)(?:\s+(?:nu|tack|now|please))?[\s.!]*$/iu;
-const deferredOrder = /(?:^|[\s,])(?:(?:när|om|innan|förrän|when|if|once|until|before)\s+(?:jag|vi|du|ni|i|we|you)\b|(?:vänta|avvakta|senare|kanske|later|maybe)\b|(?:eller|or)\s+(?:ska(?:ll)?|borde|bör|skulle|should|could)\b)/iu;
+const namedProposal = /^(?:(?:ja|okej|ok|snälla|please)[\s,]+)*(?:bygg|gör|genomför|implementera|build|do|implement)\s+(?:(?:gärna|nu|please)\s+)*(?:(?:ditt|det|the|your)\s+)?(?:förslag(?:et)?|proposal|den|det|it)(?:\s+(?:nu|tack|gärna|now|please))*[\s.!]*$/iu;
+const deferredOrder = /(?:^|[\s,])(?:(?:om|innan|förrän|if|until|before)\s+(?:jag|vi|du|ni|i|we|you)\b|(?:när|when|once)\s+(?:jag|vi|du|ni|i|we|you)\s+(?:bekräftar|godkänner|säger|ger klartecken|är redo|ber om|confirm|approve|say|give|are ready)\b|(?:vänta|avvakta|senare|kanske|later|maybe)\b|(?:eller|or)\s+(?:ska(?:ll)?|borde|bör|skulle|should|could)\b)/iu;
 
-export function demoCallOrder(state: StudioState, text: string) {
-  const polite = isPoliteSiteChange(text);
-  if (state.composerMode === "ask" || isReadOnlyComposerRequest(text) || deferredOrder.test(text) ||
-      (/[?？]/u.test(text) && !polite)) return null;
+export function demoProposalIntent(text: string) {
+  // Citerad text kan vara den nya rubriken, inklusive frågetecken och ord som ”senare”.
+  const instruction = text.replace(/"[^"]*"|[“”][^”]*”|[‘’][^’]*’|'[^']*'/gu, "rubrik");
+  if (isReadOnlyComposerRequest(instruction) || deferredOrder.test(instruction) ||
+      (/[?？]/u.test(instruction) && !isPoliteSiteChange(instruction))) {
+    return "discuss";
+  }
   if (isFirstBuildReference(text) || isImplicitProposalAcceptance(text) || namedProposal.test(text)) {
+    return "accept";
+  }
+  return null;
+}
+
+export function demoCallOrder(state: StudioState, text: string, intent = demoProposalIntent(text)) {
+  if (state.composerMode === "ask" || intent === "discuss") return null;
+  if (intent === "accept") {
     const proposal = currentDemoProposal(state);
     if (!proposal) return { clarify: true } as const;
     return { instruction: proposal.instruction + "\n" + text } as const;
   }
-  if (isActionableSiteProposal(text) || polite) return { instruction: text } as const;
+  if (isActionableSiteProposal(text) || isPoliteSiteChange(text)) return { instruction: text } as const;
   return null;
 }

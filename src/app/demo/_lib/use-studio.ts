@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useReducer } from "react";
 import { classifyComposerIntent } from "@/lib/builder/composer-route";
-import { demoCallOrder, type DemoProposal } from "./alina-call";
+import { demoCallOrder, demoProposalIntent, type DemoProposal } from "./alina-call";
 import {
   EXAMPLE_PROMPTS,
   FIRST_BUILD_STEPS,
@@ -180,9 +180,9 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
         type: "submit", prompt: action.prompt, target: null, at: action.at,
       });
     case "submit": {
-      const last = state.messages.at(-1);
-      const followsCall = !action.confirmed && last?.role === "assistant" && last.fromAlina;
-      const order = followsCall ? demoCallOrder(state, action.prompt) : null;
+      const intent = action.confirmed ? null : demoProposalIntent(action.prompt);
+      const followsCall = intent && state.messages.some((message) => message.role === "assistant" && message.fromAlina);
+      const order = followsCall ? demoCallOrder(state, action.prompt, intent) : null;
       const buildPrompt = order?.instruction ?? action.prompt;
       const active = state.versions.find((v) => v.id === state.activeVersionId) ?? null;
       const messageId = nextId("m");
