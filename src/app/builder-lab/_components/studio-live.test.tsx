@@ -2,6 +2,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { OpenClawSendOptions } from "@/components/openclaw/useOpenClawChat";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
+import {
+  clearMissionAwaitingResult,
+  hasMissionAwaitingResult,
+  markMissionAwaitingResult,
+} from "@/lib/openclaw/agent-action-consent";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 import type { DeploymentHistoryRow } from "@/app/builder/useDeploymentHistory";
 import { StudioAlinaCall } from "./studio-alina-call";
@@ -23,8 +28,18 @@ vi.mock("@/components/avatar/alina-stage", () => ({
   ),
 }));
 vi.mock("@/components/forms/voice-recorder", () => ({
-  VoiceRecorder: ({ onTranscript }: { onTranscript: (s: string) => void }) => (
-    <button type="button" onClick={() => onTranscript("Hur ser min startsida ut?")}>
+  VoiceRecorder: ({
+    onTranscript,
+    disabled,
+  }: {
+    onTranscript: (s: string) => void;
+    disabled: boolean;
+  }) => (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={() => onTranscript("Hur ser min startsida ut?")}
+    >
       Tala
     </button>
   ),
@@ -37,7 +52,10 @@ beforeEach(() => {
     isStreaming: false,
   });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  clearMissionAwaitingResult();
+});
 
 it("uses the real transcript and only voices the accepted turn in the selected chat", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ enabled: true })));
@@ -64,6 +82,25 @@ it("uses the real transcript and only voices the accepted turn in the selected c
     "Hur ser min startsida ut?",
     expect.objectContaining({ alinaVoice: true, restrictBuild: true, allowBuild: false }),
   );
+});
+
+it("waits for voice configuration before accepting the first turn", async () => {
+  const config = Promise.withResolvers<Response>();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => config.promise),
+  );
+  render(<StudioAlinaCall chatId="abc" mode="auto" onClose={() => {}} />);
+  const input = screen.getByRole("textbox", { name: "Meddelande till Alina" });
+  const submit = screen.getByRole("button", { name: "Skicka till Alina" });
+  fireEvent.change(input, { target: { value: "Hej Alina" } });
+  expect(submit.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(screen.getByText("Tala"));
+  expect(send).not.toHaveBeenCalled();
+  config.resolve(Response.json({ enabled: true }));
+  await screen.findByTestId("alina");
+  fireEvent.click(submit);
+  expect(send).toHaveBeenCalledWith("Hej Alina", expect.objectContaining({ alinaVoice: true }));
 });
 
 it("keeps hosted voice private and blocks dispatch against a stale project scope", async () => {
@@ -100,6 +137,25 @@ it("sends queued edits once and waits for a new confirmed version between them",
   expect(deliver).toHaveBeenCalledTimes(1);
   view.rerender(queue(false, "v3"));
   await waitFor(() => expect(deliver.mock.calls).toEqual([["Byt rubrik"], ["Lägg till kontakt"]]));
+});
+
+it("releases a pending agent repair only when the queued user build starts", async () => {
+  const scope = useOpenClawStore.getState().scopeKey;
+  const waitingAtDispatch: boolean[] = [];
+  const deliver = vi.fn(async () => {
+    waitingAtDispatch.push(hasMissionAwaitingResult(scope));
+    return { status: "started", via: "stream" } satisfies SendMessageOutcome;
+  });
+  const queue = render(<StudioBuildQueue busy readyVersion={null} sendMessage={deliver} />);
+  markMissionAwaitingResult("repair", scope);
+  fireEvent.click(screen.getByRole("button", { name: "Byggkö" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Nästa byggändring" }), {
+    target: { value: "Byt rubrik" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Lägg i kö" }));
+  expect(hasMissionAwaitingResult(scope)).toBe(true);
+  queue.rerender(<StudioBuildQueue busy={false} readyVersion="v2" sendMessage={deliver} />);
+  await waitFor(() => expect(waitingAtDispatch).toEqual([false]));
 });
 
 it("uses only the deployment address for the requested chat and version in visual comparisons", () => {

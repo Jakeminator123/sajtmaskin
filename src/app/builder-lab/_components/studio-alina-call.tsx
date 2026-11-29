@@ -38,11 +38,15 @@ export function StudioAlinaCall({
   const inScope = chatId
     ? scope.endsWith(`::${chatId}`)
     : scope === "/builder" || scope === "/builder::builder";
-  const ready = Boolean(agent?.available && inScope && !agent.isStreaming);
+  const ready = Boolean(voice !== "checking" && agent?.available && inScope && !agent.isStreaming);
 
   useEffect(() => {
     mounted.current = true;
     const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      controller.abort();
+      setVoice("offline");
+    }, 10_000);
     async function checkVoice() {
       try {
         const res = await fetch("/api/alina/config", {
@@ -55,11 +59,14 @@ export function StudioAlinaCall({
         }
       } catch {
         if (!controller.signal.aborted) setVoice("offline");
+      } finally {
+        window.clearTimeout(timer);
       }
     }
     void checkVoice();
     return () => {
       mounted.current = false;
+      window.clearTimeout(timer);
       controller.abort();
     };
   }, []);

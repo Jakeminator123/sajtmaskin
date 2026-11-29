@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ListPlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { clearMissionAwaitingResult } from "@/lib/openclaw/agent-action-consent";
 import type { BuilderViewModel } from "@/app/builder/useBuilderPageController";
 
 type Item = { id: number; text: string };
@@ -51,6 +52,8 @@ export function StudioBuildQueue({
     setDispatching(next.id);
     async function deliver() {
       try {
+        // A queued edit belongs to the user, including when an agent repair never started.
+        clearMissionAwaitingResult();
         const outcome = await sendMessage(next.text);
         if (!mounted.current) return;
         if (outcome.status === "rejected") {
