@@ -390,7 +390,8 @@ export async function runFinalizeFastPath(params: {
   let preflightOutcome = await runPreflightPhase({ ...preflightParams, contentForVersion });
   let generationContentForVersion = preflightOutcome.contentForVersion;
   const verifierSkippedBySafeFixesOnly =
-    verifierPolicy.run && hasSafeOnlyFixes && !has3DSignal && !hasLlmFixesInValidate && !preflightOutcome.candidateChangedByPreflight;
+    verifierPolicy.run && finalizePath.reason !== "high_quality_profile" &&
+    hasSafeOnlyFixes && !has3DSignal && !hasLlmFixesInValidate && !preflightOutcome.candidateChangedByPreflight;
   const verifierReason = verifierSkippedBySafeFixesOnly
     ? "safe_fixes_only"
     : verifierPolicy.run && hasRiskyFixes

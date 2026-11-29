@@ -228,6 +228,7 @@ export interface FinalizePathPolicy {
     | "default"
     | "fast_path_disabled_by_flag"
     | "repair_pass"
+    | "high_quality_profile"
     | "light_followup_fast_policy";
 }
 

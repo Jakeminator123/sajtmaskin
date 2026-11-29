@@ -53,6 +53,7 @@ import {
   DEFAULT_MODEL_ID,
   MODEL_LABELS,
   getBuildProfileId,
+  type CanonicalModelId,
 } from "@/lib/models/catalog";
 import { resolvePhaseModel, resolvePhaseThinking } from "@/lib/models/phase-routing";
 import {
@@ -131,6 +132,7 @@ import {
 async function createChatAfterAcquiringInitLock(input: {
   projectId: string;
   model: string;
+  modelTier: CanonicalModelId;
   systemPrompt?: string;
   scaffoldId?: string;
   /** Ägaren vars projekttak prövas och vars `/projects`-cache nollas (SM-133). */
@@ -157,6 +159,7 @@ async function createChatAfterAcquiringInitLock(input: {
         chatRepo.createChat(input.projectId, input.model, input.systemPrompt, input.scaffoldId, {
           id,
           database,
+          modelTier: input.modelTier,
         }),
     });
     if (created.status === "project_limit") {
@@ -767,6 +770,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
               isPaidUser: isPaidProjectTier(creditCheck.user),
             },
             model: planModel,
+            modelTier: resolvedModelTier,
             systemPrompt: planSystemPrompt,
             scaffoldId: planOrchestration.resolvedScaffold?.id,
           });
@@ -1024,6 +1028,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
               isPaidUser: isPaidProjectTier(creditCheck.user),
             },
             model: engineModel,
+            modelTier: resolvedModelTier,
             systemPrompt: engineSystemPrompt,
             scaffoldId: resolvedScaffold?.id,
           });

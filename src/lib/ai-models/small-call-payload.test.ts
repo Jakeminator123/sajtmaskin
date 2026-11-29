@@ -181,7 +181,7 @@ describe("small-call payloads", () => {
     expect(captured).toHaveLength(1);
     expect(captured[0]?.url).toMatch(/\/v1\/chat\/completions$/);
     expect(captured[0]?.body.model).toBe("gpt-6.2-sol");
-    expect(captured[0]?.body.reasoning_effort).toBe("low");
+    expect(captured[0]?.body.reasoning_effort).toBe("medium");
     expect(captured[0]?.body.max_completion_tokens).toBe(8192);
     expect(captured[0]?.body).not.toHaveProperty("max_tokens");
     expect(captured[0]?.body).not.toHaveProperty("temperature");
@@ -222,14 +222,14 @@ describe("small-call payloads", () => {
     expect(captured.some((request) => String(request.body.model).includes("luna"))).toBe(false);
   });
 
-  it.each(["", "gpt-4o-mini", "gpt-4.1"])("classifier override '%s' sends Responses Sol low with 8192", async (override) => {
+  it.each(["", "gpt-4o-mini", "gpt-4.1"])("classifier override '%s' sends Responses Sol medium with 8192", async (override) => {
     const captured = installFetch({ text: "{\"intent\":\"neutral\"}" });
     await expect(llmClassifyFollowUpIntent("hej", override ? { model: override } : {})).resolves.toBe("neutral");
 
     expect(captured.length).toBeGreaterThan(0);
     expect(captured[0]?.url).toMatch(/\/v1\/responses$/);
     expect(captured[0]?.body.model).toBe("gpt-6.2-sol");
-    expect(captured[0]?.body.reasoning).toEqual({ effort: "low" });
+    expect(captured[0]?.body.reasoning).toEqual({ effort: "medium" });
     expect(captured[0]?.body.max_output_tokens).toBe(8192);
     expect(captured[0]?.body).not.toHaveProperty("temperature");
     // Synthetic headroom contract, not a live consumption measurement: the
@@ -267,7 +267,7 @@ describe("small-call payloads", () => {
     expect(captured.some((request) => String(request.body.model).includes("luna"))).toBe(false);
   });
 
-  it.each(["", "gpt-4o-mini", "gpt-4.1"])("shadcn query/ranking resolve override '%s' to Sol low and 8192", async (override) => {
+  it.each(["", "gpt-4o-mini", "gpt-4.1"])("shadcn query/ranking resolve override '%s' to Sol with workload effort and 8192", async (override) => {
     vi.stubEnv(getBriefingEnvKeysFromManifest().serverAutoOpenAI, override);
     const queryCaptured = installFetch({ text: "{\"queries\":[\"pricing table\"]}" });
     await expect(generateQueriesWithLlm("pricing table")).resolves.toEqual(["pricing table"]);
@@ -295,7 +295,7 @@ describe("small-call payloads", () => {
     expect(ranked.ranking).toBe("llm");
     expect(ranked.candidates[0]?.reason).toBe("matches pricing");
     expect(rankCaptured[0]?.body.model).toBe("gpt-6.2-sol");
-    expect(rankCaptured[0]?.body.reasoning).toEqual({ effort: "low" });
+    expect(rankCaptured[0]?.body.reasoning).toEqual({ effort: "medium" });
     expect(rankCaptured[0]?.body.max_output_tokens).toBe(8192);
   });
 });

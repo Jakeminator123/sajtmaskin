@@ -588,7 +588,7 @@ describe("POST repair — stale-base no-op must not fail the user's newer edit (
       versionId: "ver-1", repairContext: { qualityGate: [{ check: "typecheck", exitCode: 1, output: "boom" }] },
     }), { params: Promise.resolve({ chatId: "chat-1" }) });
     expect(runRepairLoop).toHaveBeenCalledWith(expect.objectContaining({
-      fixerModel: "gpt-6.2-sol", fixerReasoningEffort: "high",
+      fixerModel: "gpt-6.2-astra", fixerReasoningEffort: "high", fixerThinking: true,
     }));
   });
 

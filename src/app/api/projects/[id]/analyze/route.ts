@@ -1,3 +1,4 @@
+import { resolveOwnEngineModelId } from "@/lib/models/catalog";
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { getProjectByIdForOwner, getProjectData } from "@/lib/db/services/projects";
@@ -45,7 +46,7 @@ function getOpenAIClientConfig(model: string): OpenAIClientConfig {
   }
   return {
     client: new OpenAI({ apiKey: directApiKey }),
-    modelId: model.replace(/^openai\//, ""),
+    modelId: resolveOwnEngineModelId(model),
   };
 }
 

@@ -551,7 +551,7 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
         projectId: null,
         system: "",
         modelId: "test-model-id",
-        thinking: true,
+        thinking: typeof body.thinking === "boolean" ? body.thinking : true,
         imageGenerations: true,
         chatPrivacy: "private",
         designSystemId: null,
@@ -763,7 +763,7 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     const request = new Request("https://example.com/api/engine/chats/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: "Build a simple site" }),
+      body: JSON.stringify({ message: "Build a simple site", thinking: false }),
     });
     const response = await POST(request);
 
@@ -829,6 +829,9 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     expect(createGenerationPipeline).toHaveBeenCalledWith(
       expect.objectContaining({
         abortSignal: request.signal,
+        thinking: true,
+        showReasoningSummary: false,
+        reasoningEffort: "xhigh",
       }),
     );
     // Preview prewarm is fired fire-and-forget with the freshly created chat id

@@ -59,6 +59,14 @@ describe("createChat", () => {
     mint.mockRestore();
   });
 
+  it.each(["premium", "ultra"] as const)("records the selected Astra profile %s on the first insert", async (modelTier) => {
+    limit.mockResolvedValue([drizzleChatRow("chat_profile")]);
+    await createChat("proj_1", "gpt-6.2-astra", undefined, undefined, { modelTier });
+    expect(values).toHaveBeenCalledWith(expect.objectContaining({
+      model: "gpt-6.2-astra", orchestrationSnapshot: { modelTier },
+    }));
+  });
+
   it("mints an id when callers omit options (template/init/non-stream)", async () => {
     const minted = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
     const mint = vi.spyOn(crypto, "randomUUID").mockReturnValue(minted as ReturnType<

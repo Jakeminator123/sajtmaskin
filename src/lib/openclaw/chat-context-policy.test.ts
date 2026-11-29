@@ -6,6 +6,21 @@ import {
 } from "./chat-context-policy";
 
 describe("chat-context-policy", () => {
+  it.each(["Hur är läget?", "Hej, hur mår du?", "Hey!"])("keeps a standalone greeting fast: %s", (content) => {
+    const messages = [{ role: "user", content: "granska buggen" }, { role: "user", content }];
+    expect(decideOpenClawRoutingIntent({ messages })).toBe("greeting");
+    expect(decideOpenClawCodeContextMode({ messages, page: "builder", chatId: "c", debug: true, navigate: true })).toBe("none");
+  });
+
+  it.each([
+    ["Vad betyder domän?", "explanation"], ["Hur fungerar ett formulär? Bygg ett.", "general"],
+    ["Bygg en avancerad app för lagerhantering", "complex_build"], ["Vad är realtid?", "explanation"],
+    ["Hej! Granska projektet", "review"], ["Vad är rotorsaken?", "review"],
+    ["Hur är läget med bygget?", "general"], ["Hej, bygg en bokningsapp", "general"],
+  ])("preserves requests after a greeting: %s", (content, expected) => {
+    expect(decideOpenClawRoutingIntent({ messages: [{ role: "user", content }] })).toBe(expected);
+  });
+
   it("finds the latest user message", () => {
     expect(
       getLatestOpenClawUserText([

@@ -9,6 +9,7 @@
  * generateObject (structured output adds ~10s overhead on some models).
  */
 
+import { resolveOwnEngineModelId } from "@/lib/models/catalog";
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
 import { generateText } from "ai";
@@ -187,7 +188,7 @@ const INDUSTRY_CONTEXT: Record<string, string> = {
 const WIZARD_WORKLOAD_ID = "wizard_enrich_competitors";
 // Manifest default is GPT-6.2 Sol at medium. This literal is only used when that default is missing.
 const ENRICH_MODEL = getWorkloadDefaultModelFromManifest(WIZARD_WORKLOAD_ID) ?? "openai/gpt-6.2-sol";
-const RESPONSES_MODEL = ENRICH_MODEL.replace(/^openai\//, "");
+const RESPONSES_MODEL = resolveOwnEngineModelId(ENRICH_MODEL);
 
 type EnrichResponse = z.infer<typeof enrichResponseSchema>;
 

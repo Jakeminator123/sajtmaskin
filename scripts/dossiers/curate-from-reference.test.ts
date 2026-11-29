@@ -57,6 +57,10 @@ describe("curation model resolution", () => {
     );
   });
 
+  it.each(["gpt-6.1-sol", "openai/gpt-6.1-sol"])("upgrades saved Sol selection %s", (id) => {
+    expect(resolveCurationModel(id)).toBe("gpt-6.2-sol");
+  });
+
   it("accepts every id the manifest entry lists", () => {
     for (const id of allowedCurationModels()) {
       expect(resolveCurationModel(id)).toBe(id);

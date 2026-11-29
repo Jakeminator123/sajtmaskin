@@ -1,3 +1,4 @@
+import { resolveOwnEngineModelId } from "@/lib/models/catalog";
 import { AUDIT_ADVANCED_ONLY_FIELDS } from "@/lib/audit/audit-advanced-fields";
 import {
   AUDIT_PUBLIC_STRUCTURED_DEFAULT_MODEL,
@@ -20,7 +21,7 @@ const PUBLIC_AUDIT_MODEL_CANDIDATES = [
 ];
 
 function toResponsesModelId(model: string): string {
-  return model.replace(/^openai\//, "");
+  return resolveOwnEngineModelId(model);
 }
 
 // Structured output schema for the AI portion of the audit.

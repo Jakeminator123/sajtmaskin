@@ -10,9 +10,9 @@ import {
 it.each(["openai/gpt-6-astra", "openai/gpt-6.1-astra", "openai/gpt-6.2-astra"])(
   "retains the Ultra context and generation tier for saved %s", (model) => {
     const window = getModelContextWindowTokens(model);
-    expect(window).toBe(1_050_000);
+    expect(window).toBe(922_000);
     expect(tokenBudgetsForContextPolicy("normal", window)).toEqual(
-      tokenBudgetsForContextPolicy("normal", getModelContextWindowTokens("gpt-6.2-astra")),
+      tokenBudgetsForContextPolicy("normal", 1_050_000),
     );
     expect(ownModelIdToCanonicalModelId(model)).toBe("ultra");
     expect(resolveChatModelTier({ model })).toBe("ultra");
@@ -27,7 +27,8 @@ it("preserves the original Astra tier when Pro is now configured for current Ast
     expect(resolveChatModelTier({ model, orchestration_snapshot: { modelTier: "premium" } })).toBe("premium");
   }
   for (const model of ["gpt-6.2-astra", "openai/gpt-6.2-astra"]) {
-    expect(resolveChatModelTier({ model }), model).toBe("pro");
+    expect(resolveChatModelTier({ model }), model).toBe("ultra");
+    expect(resolveChatModelTier({ model, orchestration_snapshot: { modelTier: "pro" } })).toBe("pro");
   }
 });
 
@@ -68,7 +69,7 @@ describe("retired cheap model → shared Sol / Mellan", () => {
       // instead of the first tier that happens to share the model.
       expect(ownModelIdToCanonicalModelId("gpt-5.6-sol")).toBe("max");
       expect(ownModelIdToCanonicalModelId("gpt-6.1-sol")).toBe("max");
-      // Astra is built only by Extra hög, so it maps back to that tier.
+      // Historical Astra rows without a recorded selection belonged to Extra hög.
       expect(ownModelIdToCanonicalModelId("gpt-6.2-astra")).toBe("ultra");
       expect(ownModelIdToCanonicalModelId("gpt-6-astra")).toBe("ultra");
       // Terra has no build tier. Retired Luna selections now resolve to shared Sol.
@@ -116,7 +117,6 @@ describe("aliasRetiredModelId — retired Sonnet 4.6 → Opus 4.8", () => {
       "anthropic-direct/claude-opus-4-8",
       "openai/gpt-5.5",
       "gpt-5.6-sol",
-      "gpt-6.1-sol",
       "openai/gpt-6.2-sol",
     ]) {
       expect(aliasRetiredModelId(id)).toBe(id);
@@ -133,6 +133,8 @@ describe("aliasRetiredModelId — OpenAI-deprecated models", () => {
   it.each([
     ["gpt-6-luna", "gpt-6.2-sol"],
     ["openai/gpt-5.6-luna", "openai/gpt-6.2-sol"],
+    ["gpt-6.1-sol", "gpt-6.2-sol"],
+    ["openai/gpt-6.1-sol", "openai/gpt-6.2-sol"],
     ["gpt-5.3-codex", "gpt-6.2-sol"],
     ["openai/gpt-5.3-codex", "openai/gpt-6.2-sol"],
     ["gpt-5.3-codex-max", "gpt-6.2-sol"],

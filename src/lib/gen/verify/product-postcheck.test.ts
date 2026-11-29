@@ -1054,39 +1054,72 @@ describe("runProductPostcheck browser-startpunkt", () => {
     { scenario: "sen hydrering", startup: "hydrate", clicks: 2, blocked: false },
     { scenario: "networkidle före färdig dokumentladdning", startup: "earlyIdle", clicks: 2, blocked: false },
     { scenario: "fortsatt trasig meny", startup: "broken", clicks: 2, blocked: true },
-    { scenario: "meny öppnad under väntan", startup: "opened", clicks: 1, blocked: false },
-    { scenario: "trasig meny efter lyckad uppstart", startup: "settled", clicks: 2, blocked: true },
+    { scenario: "etikettbyte och öppning efter 280 ms", startup: "delayed", clicks: 1, blocked: false },
+    { scenario: "modal meny öppnas i portal och döljer headern", startup: "modal", clicks: 1, blocked: false },
     { scenario: "meny redo vid första klicket", startup: "healthy", clicks: 1, blocked: false },
+    { scenario: "orelaterad klocktext", startup: "noise", clicks: 2, blocked: true },
+    { scenario: "expanderad knapp med fortsatt dold panel", startup: "hidden", clicks: 1, blocked: true },
+    { scenario: "annan panel öppnas", startup: "wrongPanel", clicks: 1, blocked: true },
+    { scenario: "ersättningsknapp tar över under väntan", startup: "replacement", clicks: 1, blocked: true },
+    { scenario: "navigation i samma header utan aria-controls", startup: "unlinked", clicks: 1, blocked: false },
   ])("kontrollerar mobilmeny vid $scenario", async ({ startup, clicks, blocked }) => {
-    const trigger = document.createElement("button");
-    trigger.textContent = "Meny";
-    trigger.setAttribute("aria-expanded", "false");
-    trigger.checkVisibility = () => true;
-    const openMenu = () => trigger.setAttribute("aria-expanded", "true");
-    if (startup === "healthy") trigger.addEventListener("click", openMenu);
-    const click = vi.spyOn(trigger, "click");
-    document.body.appendChild(trigger);
-
-    const desktop = fakePage([
-      liveBootProbe,
-      { anchors: [], images: [], ctas: [], forms: [] },
-      false,
-    ]);
-    const mobile = fakePage([]);
-    mobile.evaluate.mockImplementation(async (pageFunction?: unknown, arg?: string) => {
-      if (typeof pageFunction === "function" && pageFunction.name === "probeMobileMenuInBrowser") {
-        return pageFunction(arg);
-      }
-      return false;
-    });
-    if (startup === "hydrate" || startup === "broken") {
-      mobile.waitForLoadState.mockRejectedValueOnce(new Error("networkidle timeout"));
+    const header = document.createElement("header");
+    header.innerHTML = '<button hidden>Meny</button><button aria-expanded="false" aria-label="Öppna meny" aria-controls="mobile-nav"></button>' +
+      '<nav id="mobile-nav" hidden><a href="/om">Om oss</a></nav><nav id="other-nav" hidden></nav><span></span>';
+    document.body.appendChild(header);
+    const [hiddenTrigger, trigger] = header.querySelectorAll("button");
+    const panel = header.querySelector<HTMLElement>("#mobile-nav")!;
+    const other = header.querySelector<HTMLElement>("#other-nav")!;
+    const clock = header.querySelector("span")!;
+    for (const element of header.querySelectorAll("*")) {
+      element.checkVisibility = () => !element.closest("[hidden]");
+      element.getBoundingClientRect = () => DOMRect.fromRect({ width: 80, height: 30 });
     }
-    mobile.waitForTimeout.mockImplementationOnce(async () => {
-      if (startup === "hydrate" || startup === "earlyIdle") {
-        trigger.addEventListener("click", openMenu);
-      } else if (startup === "opened") {
-        openMenu();
+    if (startup === "unlinked") trigger.removeAttribute("aria-controls");
+    const openMenu = () => {
+      trigger.setAttribute("aria-expanded", "true");
+      trigger.setAttribute("aria-label", "Stäng");
+      panel.hidden = false;
+    };
+    const click = vi.spyOn(trigger, "click");
+    const hiddenClick = vi.spyOn(hiddenTrigger, "click");
+    const desktop = fakePage([liveBootProbe, { anchors: [], images: [], ctas: [], forms: [] }, false]);
+    const mobile = fakePage([]);
+    mobile.evaluate.mockImplementation(async (pageFunction?: unknown, arg?: unknown) => {
+      if (typeof pageFunction !== "function" || pageFunction.name !== "probeMobileMenuInBrowser") return false;
+      vi.useFakeTimers();
+      let ready: DocumentReadyState = startup === "earlyIdle" ? "loading" : "complete";
+      const readyState = vi.spyOn(document, "readyState", "get").mockImplementation(() => ready);
+      try {
+        if (startup === "hydrate" || startup === "earlyIdle") {
+          window.setTimeout(() => { ready = "complete"; }, startup === "earlyIdle" ? 1_200 : 0);
+          window.setTimeout(() => trigger.addEventListener("click", openMenu), startup === "earlyIdle" ? 1_500 : 280);
+        } else {
+          trigger.addEventListener("click", () => {
+            if (startup === "healthy" || startup === "unlinked") openMenu();
+            if (startup === "modal") {
+              document.body.appendChild(panel);
+              header.setAttribute("aria-hidden", "true");
+              openMenu();
+            }
+            if (startup === "delayed") window.setTimeout(openMenu, 280);
+            if (startup === "noise") clock.textContent += "1";
+            if (startup === "hidden" || startup === "wrongPanel") {
+              trigger.setAttribute("aria-expanded", "true");
+              if (startup === "wrongPanel") other.hidden = false;
+            }
+            if (startup === "replacement") {
+              openMenu();
+              trigger.replaceWith(trigger.cloneNode(true));
+            }
+          });
+        }
+        const result = pageFunction(arg);
+        await vi.advanceTimersByTimeAsync(10_000);
+        return await result;
+      } finally {
+        readyState.mockRestore();
+        vi.useRealTimers();
       }
     });
     launchCaptureBrowserMock.mockResolvedValue({
@@ -1104,13 +1137,10 @@ describe("runProductPostcheck browser-startpunkt", () => {
       expect(result.productBlocked).toBe(blocked);
       expect(codes(result)).toEqual(blocked ? ["mobile_menu_failed"] : []);
       expect(click).toHaveBeenCalledTimes(clicks);
-      expect(mobile.waitForLoadState).toHaveBeenCalledTimes(startup === "healthy" ? 1 : 2);
-      expect(mobile.waitForTimeout).toHaveBeenCalledTimes(startup === "healthy" ? 0 : 1);
-      if (startup !== "healthy") {
-        expect(mobile.waitForLoadState).toHaveBeenLastCalledWith("load", { timeout: 8_000 });
-      }
+      expect(hiddenClick).not.toHaveBeenCalled();
     } finally {
-      trigger.remove();
+      panel.remove();
+      header.remove();
     }
   });
 

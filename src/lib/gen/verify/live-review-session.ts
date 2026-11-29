@@ -209,13 +209,14 @@ export async function finishLiveReviewSession(
     return capped;
   }
 
-  const attempts = await (deps.beginPaidAttempt ?? beginPaidLiveReviewAttempt)({
-    id: session.claim.row.id,
-    claimedAt: session.claim.row.claimedAt,
+  const reserveAttempt = () => (deps.beginPaidAttempt ?? beginPaidLiveReviewAttempt)({
+    id: acquiredClaim.row.id,
+    claimedAt: acquiredClaim.row.claimedAt,
     held: session.held,
     deadlineAt: session.deadlineAt,
   });
-  if (attempts == null) {
+  const firstAttempt = await reserveAttempt();
+  if (firstAttempt == null) {
     await (deps.deleteScreenshotUrls ?? deleteLiveReviewScreenshotUrls)(input.screenshots);
     if (session.filesRevision) {
       return (deps.waitForRun ?? waitForLiveReviewRun)({
@@ -227,6 +228,7 @@ export async function finishLiveReviewSession(
     return skippedLiveReviewResult("claim_busy");
   }
 
+  let attempts = firstAttempt;
   const attach = deps.attachReview ?? maybeAttachLiveReview;
   const result = await attach({
     enabled: true,
@@ -244,6 +246,13 @@ export async function finishLiveReviewSession(
     filesRevision: session.filesRevision,
     deadlineAt: session.deadlineAt,
     isTargetCurrent: targetIsCurrent,
+    reserveFallback: async () => {
+      if (attempts >= LIVE_REVIEW_MAX_MODEL_ATTEMPTS) return "cost_capped";
+      const nextAttempt = await reserveAttempt();
+      if (nextAttempt == null) return "preview_superseded";
+      attempts = nextAttempt;
+      return null;
+    },
   });
 
   // The critic may be slow enough for N+1 to commit while N is in flight.

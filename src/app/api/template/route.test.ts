@@ -453,7 +453,7 @@ describe("POST /api/template", () => {
       expect(response.status).toBe(200);
       expect(chatRepoCreateChat).toHaveBeenCalledWith(
         "proj_new", resolveEngineModelId(modelTier), undefined, undefined,
-        { database: "project-cap-tx" },
+        { database: "project-cap-tx", modelTier },
       );
       expect(persistImportedRepoInitialization).toHaveBeenCalledWith(expect.objectContaining({
         modelTier,

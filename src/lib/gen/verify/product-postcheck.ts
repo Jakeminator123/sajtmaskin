@@ -277,41 +277,80 @@ export type ServerCtaBaseline = { labels: string[] };
 type MobileMenuCheck =
   | { status: "not_applicable" }
   | { status: "passed" }
-  | { status: "failed"; reason: string; retryLabel?: string };
+  | { status: "failed"; reason: string };
 
-const MOBILE_MENU_STARTUP_RETRY_MS = 8_000;
-const MOBILE_MENU_HYDRATION_GRACE_MS = 1_000;
+// Runs entirely in the mobile page so both attempts keep the same button and
+// its original panel relationship, even when the accessible label changes.
+async function probeMobileMenuInBrowser({ timeoutMs, graceMs }: {
+  timeoutMs: number;
+  graceMs: number;
+}): Promise<MobileMenuCheck> {
+  const visible = (element: Element) => {
+    if (!element.isConnected || element.closest('[hidden], [inert], [aria-hidden="true"]') ||
+        !element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 &&
+      rect.left < window.innerWidth && rect.top < window.innerHeight;
+  };
+  const button = Array.from(document.querySelectorAll("button")).find((candidate) =>
+    /menu|meny|hamburger|navigation|nav/i.test([
+      candidate.getAttribute("aria-label"), candidate.textContent, candidate.className,
+    ].join(" ")) && visible(candidate),
+  );
+  if (!button) return { status: "not_applicable" };
 
-async function probeMobileMenuInBrowser(retryLabel?: string): Promise<MobileMenuCheck> {
-  const candidates = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).filter((button) => {
-    const label = [
-      button.getAttribute("aria-label"),
-      button.textContent,
-      button.className?.toString?.(),
-    ].join(" ");
-    return /menu|meny|hamburger|navigation|nav/i.test(label);
-  });
-  const button = candidates[0];
-  const failure = { status: "failed", reason: "hamburger_button_did_not_change_dom_or_aria" } as const;
-  if (!button) return retryLabel === undefined ? { status: "not_applicable" } : failure;
-  const label = (button.getAttribute("aria-label") || button.textContent || "").trim();
-  const beforeExpanded = button.getAttribute("aria-expanded");
-  if (retryLabel !== undefined) {
-    if (label !== retryLabel || !button.checkVisibility({ visibilityProperty: true })) return failure;
-    // A delayed first click may have opened the menu while the page settled.
-    if (beforeExpanded === "true") return { status: "passed" };
-    if (beforeExpanded !== "false") return failure;
-  }
-  const beforeText = document.body.innerText;
+  const controls = button.getAttribute("aria-controls")?.trim() ?? "";
+  const ids = controls ? controls.split(/\s+/) : [];
+  const region = button.closest("header, nav, [role=navigation]") ?? button.parentElement;
+  const visibleTargets = () => {
+    if (ids.length) {
+      return ids.filter((id) => {
+        const panel = document.getElementById(id);
+        return panel && visible(panel);
+      }).length;
+    }
+    // Without aria-controls, look for navigation that actually appeared in the
+    // same header/container. A mutation elsewhere in the document is irrelevant.
+    if (!region || region === document.body) return 0;
+    return Array.from(region.querySelectorAll('nav, [role=navigation], [role=menu], [role=menuitem], a[href]'))
+      .filter((item) => !item.contains(button) && !button.contains(item) && visible(item)).length;
+  };
+  const expanded = button.getAttribute("aria-expanded");
+  const before = visibleTargets();
+  // An open modal can make its original trigger inert while its portal remains visible.
+  const sameControl = () => button.isConnected && (button.getAttribute("aria-controls")?.trim() ?? "") === controls;
+  const changed = () => {
+    if (!sameControl()) return false;
+    const after = visibleTargets();
+    if (after === before) return false;
+    const opened = after > before;
+    if (ids.length && after !== (opened ? ids.length : 0)) return false;
+    if (expanded === null) return true;
+    return expanded === String(!opened) && button.getAttribute("aria-expanded") === String(opened);
+  };
+  const observe = async (waitForLoad: boolean) => {
+    const start = Date.now();
+    let loadedAt = waitForLoad ? undefined : start;
+    while (!changed()) {
+      const now = Date.now();
+      if (document.readyState === "complete") loadedAt ??= now;
+      const remaining = Math.min(start + timeoutMs, (loadedAt ?? Infinity) + graceMs) - now;
+      if (remaining <= 0) return false;
+      await new Promise((resolve) => window.setTimeout(resolve, Math.min(75, remaining)));
+    }
+    return true;
+  };
+
   button.click();
-  await new Promise((resolve) => window.setTimeout(resolve, 150));
-  if (beforeExpanded !== button.getAttribute("aria-expanded") || beforeText !== document.body.innerText) {
-    return { status: "passed" };
+  if (await observe(true)) return { status: "passed" };
+  // A second click is safe only if the original control still looks closed
+  // and neither it nor its panel reacted during load/hydration.
+  const stillClosed = expanded === "false" || (expanded === null && before === 0);
+  if (stillClosed && sameControl() && visible(button) && button.getAttribute("aria-expanded") === expanded && visibleTargets() === before) {
+    button.click();
+    if (await observe(false)) return { status: "passed" };
   }
-  if (beforeExpanded === "false" && label && button.checkVisibility({ visibilityProperty: true })) {
-    return { ...failure, retryLabel: label };
-  }
-  return failure;
+  return { status: "failed", reason: "hamburger_button_did_not_change_dom_or_aria" };
 }
 
 export type ProductDomEvaluation = {
@@ -1991,19 +2030,10 @@ export async function runProductPostcheck(params: {
       logCaptureLifecycle("after_screenshot", { captured: Boolean(mobileJpeg) });
       capturePhase = "mobile_check";
     }
-    let mobileMenu = await mobilePage.evaluate(probeMobileMenuInBrowser, undefined);
-    if (mobileMenu.status === "failed" && mobileMenu.retryLabel) {
-      // Network idle can precede both document load and client handlers.
-      // Give the handlers a short grace period inside the same retry budget.
-      const retryTimeoutMs = Math.max(1, Math.min(MOBILE_MENU_STARTUP_RETRY_MS, timeoutMs));
-      const retryDeadline = Date.now() + retryTimeoutMs;
-      await mobilePage.waitForLoadState("load", { timeout: retryTimeoutMs }).catch(() => {});
-      const remainingMs = retryDeadline - Date.now();
-      if (remainingMs > 0) {
-        await mobilePage.waitForTimeout(Math.min(MOBILE_MENU_HYDRATION_GRACE_MS, remainingMs));
-      }
-      mobileMenu = await mobilePage.evaluate(probeMobileMenuInBrowser, mobileMenu.retryLabel);
-    }
+    const mobileMenu = await mobilePage.evaluate(probeMobileMenuInBrowser, {
+      timeoutMs: Math.max(1, Math.min(8_000, timeoutMs)),
+      graceMs: 1_000,
+    });
 
     // Mobile Next.js error-overlay probe (after the menu interaction) — a render
     // crash can surface only at 375px or after the toggle.

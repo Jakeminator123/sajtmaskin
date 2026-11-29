@@ -1,12 +1,15 @@
 """Real SQLite/queue regressions; synthesis, GPU and all network traffic are mocked."""
 
 from contextlib import closing
+from io import BytesIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
+import cloud
 import server
 
 
@@ -151,6 +154,83 @@ class SpeechQueueTest(unittest.TestCase):
                 patch.object(Path, "write_text", side_effect=OSError("disk full")):
             server.prepare_render(*args)
         self.assertEqual(self.read(job)["status"], "failed")
+
+    def test_activity_that_read_enabled_before_admin_stop_is_rejected_at_reservation(self):
+        worker = cloud.WarmWorker(None, server.reserve_warm_time, factory=Mock())
+        try:
+            # Commit the admin change after the handler's read. Exercise the
+            # real SQLite transaction even though this activity saw the old value.
+            def read_then_disable():
+                old = {**self.cfg, "method": "musetalk"}
+                self.enabled(False)
+                return old
+
+            handler = Mock(path="/api/alina/activity", headers={"Content-Length": "2"},
+                           rfile=BytesIO(b"{}"))
+            handler.write_allowed.return_value = True
+            with patch.object(server, "worker", worker), \
+                    patch.object(server, "settings", side_effect=read_then_disable):
+                server.Handler.do_POST(handler)
+            self.assertEqual(handler.send_json.call_args.args[0], 409)
+            self.assertEqual(self.reserved(), 0)
+            self.assertEqual(worker.status()["status"], "sleeping")
+            worker.factory.assert_not_called()
+        finally:
+            worker.close()
+
+    def test_long_voice_preparation_hands_one_funded_pod_to_the_render_queue(self):
+        job, (_, *args) = self.enqueue(method="musetalk")
+        args[2]["idleMinutes"] = 1
+        parked, heartbeat = threading.Event(), threading.Event()
+        pod = Mock()
+        pod.start.return_value = 0.01
+        pod.request.side_effect = lambda *_args, **_kwargs: heartbeat.set()
+
+        def render(folder):
+            (folder / "ready.json").write_text('{"gpu":"test"}')
+            return 0.02
+
+        pod.render.side_effect = render
+        factory = Mock(return_value=pod)
+        with patch.object(cloud, "time", wraps=cloud.time) as clock:
+            clock.monotonic.return_value = 1000
+            worker = cloud.WarmWorker(None, server.reserve_warm_time, factory=factory)
+            wait = worker.condition.wait
+
+            def wait_until_woken(timeout=None):
+                if worker.state == "ready":
+                    parked.set()
+                return wait(timeout)
+
+            def recording(*voice_args):
+                self.assertTrue(parked.wait(3))
+                with worker.condition:
+                    clock.monotonic.return_value = 1061
+                    worker.condition.notify_all()
+                self.assertTrue(heartbeat.wait(3))
+                return self.recording(*voice_args)
+            try:
+                with patch.object(worker.condition, "wait", side_effect=wait_until_woken), \
+                        patch.object(server, "worker", worker), \
+                        patch.object(server, "recording", side_effect=recording), \
+                        patch.object(server, "model_face"), \
+                        patch.object(server, "compose_job", return_value={"patchSeconds": 0}):
+                    server.prepare_render(*args)
+                self.assertEqual(self.read(job)["status"], "ready")
+                self.assertAlmostEqual(self.read(job)["gpu"], 1320 / 3600)
+                factory.assert_called_once()
+                pod.render.assert_called_once_with(self.cache / job)
+                self.assertEqual(worker.preparations, {})
+            finally:
+                worker.close()
+
+    def test_failed_voice_preparation_releases_its_gpu_hold(self):
+        job, (_, *args) = self.enqueue(method="musetalk")
+        with patch.object(server, "recording", side_effect=server.ProviderIssue("ElevenLabs", "Testfel")):
+            server.prepare_render(*args)
+        self.assertEqual(self.read(job)["status"], "failed")
+        self.worker.finish_preparation.assert_called_once_with(self.cache / job)
+        self.worker.render.assert_not_called()
 
     def test_legacy_jobs_migrate_as_automatic_without_granting_audition(self):
         with closing(server.db()) as cx, cx:

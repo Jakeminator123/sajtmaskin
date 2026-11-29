@@ -6,6 +6,7 @@
  * returning structured data including approximate coordinates for map display.
  */
 
+import { resolveOwnEngineModelId } from "@/lib/models/catalog";
 import { NextResponse } from "next/server";
 import { generateText } from "ai";
 import { createDirectModel } from "@/lib/builder/direct-model";
@@ -33,7 +34,7 @@ export const maxDuration = 35;
 const WIZARD_WORKLOAD_ID = "wizard_enrich_competitors";
 const COMPETITORS_MODEL =
   getWorkloadDefaultModelFromManifest(WIZARD_WORKLOAD_ID) ?? "openai/gpt-6.2-sol";
-const RESPONSES_MODEL = COMPETITORS_MODEL.replace(/^openai\//, "");
+const RESPONSES_MODEL = resolveOwnEngineModelId(COMPETITORS_MODEL);
 const MAX_COMPETITORS_BODY_BYTES = 8_192;
 
 const requestSchema = z.object({

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   latestVersion: vi.fn(),
   buildContext: vi.fn(),
   validateMessages: vi.fn(),
+  routingIntent: vi.fn(() => "general"),
   admin: vi.fn(),
   studio: vi.fn(),
   powers: { any: false, armedAutonomy: false } as {
@@ -71,7 +72,7 @@ vi.mock("@/lib/openclaw/message-validation", async (importOriginal) => ({
   validateOpenClawChatMessages: (...args: unknown[]) => mocks.validateMessages(...args),
 }));
 vi.mock("@/lib/openclaw/chat-context-policy", () => ({
-  decideOpenClawRoutingIntent: () => "general",
+  decideOpenClawRoutingIntent: mocks.routingIntent,
   getLatestOpenClawUserText: () => "hej",
   OPENCLAW_ROUTING_STRATEGY: "test",
 }));
@@ -150,6 +151,19 @@ beforeEach(() => {
     ok: true,
     messages: [{ role: "user", content: "hej" }],
   });
+});
+
+it("skips builder lookups for a greeting with the editor open", async () => {
+  mocks.routingIntent.mockReturnValueOnce("greeting");
+  const res = await POST(request(JSON.stringify({
+    messages: [{ role: "user", content: "Hur är läget?" }],
+    context: { chatId: "my-chat", page: "builder" },
+    powers: ["armed_autonomy"],
+  })));
+  expect(res.status).toBe(200);
+  expect(mocks.gateway).toHaveBeenCalledOnce();
+  expect(mocks.latestVersion).not.toHaveBeenCalled();
+  expect(mocks.buildContext).not.toHaveBeenCalled();
 });
 
 describe("OpenAI Fast", () => {

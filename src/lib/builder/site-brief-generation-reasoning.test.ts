@@ -43,7 +43,7 @@ const MINIMAL_BRIEF = {
 };
 
 describe("generateSiteBriefObject reasoning", () => {
-  it("requests canonical Sol medium plus detailed summary and returns reasoning", async () => {
+  it("requests canonical Sol high plus detailed summary and returns reasoning", async () => {
     const { generateSiteBriefObject } = await loadModule();
     generateObjectMock.mockResolvedValue({
       object: MINIMAL_BRIEF,
@@ -60,11 +60,37 @@ describe("generateSiteBriefObject reasoning", () => {
 
     expect(generateObjectMock).toHaveBeenCalledTimes(1);
     expect(generateObjectMock.mock.calls[0][0].providerOptions).toEqual({
-      openai: { reasoningSummary: "detailed", reasoningEffort: "medium" },
+      openai: { reasoningSummary: "detailed", reasoningEffort: "high" },
     });
     expect(result.reasoningSummary).toBe("Jag lägger hero och meny.");
     expect(result.brief.reasoningSummary).toBe("Jag lägger hero och meny.");
     expect(result.provider).toBe("openai");
+  });
+
+  it.each(["openai/gpt-6.1-sol", "anthropic/claude-opus-4.8"])("retries a truncated full brief with bounded headroom on %s", async (normalizedModel) => {
+    const { generateSiteBriefObject, siteBriefSchema } = await loadModule();
+    generateObjectMock.mockRejectedValueOnce({ finishReason: "length", usage: { outputTokens: 24_000 } })
+      .mockResolvedValueOnce({ object: MINIMAL_BRIEF, usage: {} });
+    const result = await generateSiteBriefObject({ prompt: "Ett kafé", normalizedModel, imageGenerations: false, maxTokens: 40_000 });
+    expect(result.usedSimplified).toBe(false);
+    expect(generateObjectMock.mock.calls.map(([call]) => [call.schema, call.maxOutputTokens]))
+      .toEqual([[siteBriefSchema, 24_000], [siteBriefSchema, 40_000]]);
+    expect(recordLlmUsageMock).toHaveBeenCalledWith(expect.objectContaining({
+      ok: false, meta: { schema: "full", outcome: "retried_full_with_more_tokens" },
+    }));
+  });
+
+  it("honors an explicit low limit and accounts for a failed second attempt", async () => {
+    const { generateSiteBriefObject, simplifiedBriefSchema } = await loadModule();
+    generateObjectMock.mockRejectedValueOnce({ finishReason: "length" }).mockRejectedValueOnce(new Error("retry failed"));
+    await expect(generateSiteBriefObject({ prompt: "Ett kafé", normalizedModel: "openai/gpt-6.2-sol",
+      imageGenerations: false, maxTokens: 2_000 })).rejects.toThrow("retry failed");
+    expect(generateObjectMock).toHaveBeenCalledTimes(2);
+    expect(generateObjectMock.mock.calls[1][0]).toMatchObject({ schema: simplifiedBriefSchema, maxOutputTokens: 2_000 });
+    expect(recordLlmUsageMock).toHaveBeenCalledTimes(2);
+    expect(recordLlmUsageMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      ok: false, meta: { schema: "simplified", outcome: "gave_up" },
+    }));
   });
 
   it("does not send OpenAI reasoning options to Anthropic", async () => {
@@ -134,7 +160,7 @@ describe("generateSiteBriefObject system option", () => {
     expectSystemOptionWithoutSystemMessage(generateObjectMock.mock.calls[0][0]);
   });
 
-  it("keeps simplified fallback on the system option with explicit medium and non-strict schema", async () => {
+  it("keeps simplified fallback on the system option with explicit high and non-strict schema", async () => {
     const { generateSiteBriefObject } = await loadModule();
     generateObjectMock
       .mockRejectedValueOnce(new Error("schema parse failed"))
@@ -155,10 +181,10 @@ describe("generateSiteBriefObject system option", () => {
     expectSystemOptionWithoutSystemMessage(generateObjectMock.mock.calls[0][0]);
     expectSystemOptionWithoutSystemMessage(generateObjectMock.mock.calls[1][0]);
     expect(generateObjectMock.mock.calls[0][0].providerOptions).toEqual({
-      openai: { reasoningSummary: "detailed", reasoningEffort: "medium" },
+      openai: { reasoningSummary: "detailed", reasoningEffort: "high" },
     });
     expect(generateObjectMock.mock.calls[1][0].providerOptions).toEqual({
-      openai: { reasoningSummary: "detailed", reasoningEffort: "medium", strictJsonSchema: false },
+      openai: { reasoningSummary: "detailed", reasoningEffort: "high", strictJsonSchema: false },
     });
     expect(String(generateObjectMock.mock.calls[1][0].system)).toContain(
       "Keep your response concise",

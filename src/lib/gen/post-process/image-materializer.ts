@@ -5,8 +5,10 @@ import {
 } from "@/lib/images/unsplash-query-fallback";
 import { debugLog, warnLog } from "@/lib/utils/debug";
 
-const PLACEHOLDER_FULL_RE =
-  /\/placeholder\.svg\?([^"'\s]+)/g;
+// Match complete quoted URL literals or the argument of an unquoted CSS url().
+// Each branch leaves the surrounding code intact, including CSS parentheses.
+const PLACEHOLDER_URL_RE =
+  /(["'`])(\/placeholder\.svg\?[^"'\s`\\<>{}]+)\1|\b[uU][rR][lL]\(\s*(\/placeholder\.svg\?[^"'\s`()\\<>{}]+)\s*\)/g;
 
 function parseParams(qs: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -241,20 +243,22 @@ export async function materializeImages(
   }
 
   const matches: Array<{
-    fullMatch: string;
+    start: number;
+    end: number;
     text: string;
     width: number;
     height: number;
   }> = [];
 
-  let m: RegExpExecArray | null;
-  const re = new RegExp(PLACEHOLDER_FULL_RE.source, "g");
-  while ((m = re.exec(content)) !== null) {
-    const params = parseParams(m[1]);
+  for (const match of content.matchAll(PLACEHOLDER_URL_RE)) {
+    const url = match[2] ?? match[3];
+    const start = match.index + match[0].indexOf(url);
+    const params = parseParams(url.slice("/placeholder.svg?".length));
     const rawText = sanitizeQuery(params.text ?? "");
     if (!rawText || !isViableImageQuery(rawText)) continue;
     matches.push({
-      fullMatch: m[0],
+      start,
+      end: start + url.length,
       text: rawText,
       width: parseDimension(params.width, 800),
       height: parseDimension(params.height, 600),
@@ -358,7 +362,8 @@ export async function materializeImages(
   let replaced = 0;
   let searchHitCount = 0;
   const queries: string[] = [];
-  let result = content;
+  let cursor = 0;
+  const chunks: string[] = [];
   const appliedKeys = new Set<string>();
 
   for (const match of selectedMatches) {
@@ -366,7 +371,8 @@ export async function materializeImages(
     const resolution = seen.get(cacheKey);
     if (!resolution) continue;
 
-    result = result.replace(match.fullMatch, resolution.url);
+    chunks.push(content.slice(cursor, match.start), resolution.url);
+    cursor = match.end;
     replaced++;
     if (resolution.source === "search") searchHitCount++;
     queries.push(appliedKeys.has(cacheKey) ? match.text : resolution.queryUsed);
@@ -379,7 +385,7 @@ export async function materializeImages(
       (skippedCount > 0 ? ` (skipped ${skippedCount})` : ""),
   );
   return {
-    content: result,
+    content: chunks.join("") + content.slice(cursor),
     replacedCount: replaced,
     searchHitCount,
     fallbackCount: replaced - searchHitCount,

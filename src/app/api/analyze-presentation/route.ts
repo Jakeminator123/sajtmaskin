@@ -11,6 +11,7 @@
  * Text-only path also prefers direct provider calls.
  */
 
+import { resolveOwnEngineModelId } from "@/lib/models/catalog";
 import { NextResponse } from "next/server";
 import { generateText } from "ai";
 import { getCurrentUser } from "@/lib/auth/auth";
@@ -33,7 +34,7 @@ export const runtime = "nodejs";
 export const maxDuration = 45;
 
 function toOpenAiDirectModelId(model: string): string {
-  return model.replace(/^openai\//, "");
+  return resolveOwnEngineModelId(model);
 }
 
 const TEXT_WORKLOAD_ID = "analyze_presentation";

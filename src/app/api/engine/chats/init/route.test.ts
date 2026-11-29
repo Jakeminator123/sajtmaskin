@@ -250,7 +250,7 @@ describe("POST /api/engine/chats/init", () => {
     expect(json.previewUrl).toContain("chatId=chat_import");
     expect(Array.isArray(json.lockedFiles)).toBe(true);
     expect(createChat).toHaveBeenCalledWith("proj_import", "gpt-5.4", undefined, undefined, {
-      database: "project-cap-tx",
+      database: "project-cap-tx", modelTier: "max",
     });
     expect(createDraftVersion).toHaveBeenCalledWith(
       "chat_import",

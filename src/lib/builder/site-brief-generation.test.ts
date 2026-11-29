@@ -281,7 +281,7 @@ describe("resolveServerAutoBriefPreferredModel", () => {
   });
 
   it.each([
-    ["openai/gpt-6.1-sol", "openai/gpt-6.1-sol"],
+    ["openai/gpt-6.1-sol", "openai/gpt-6.2-sol"],
     ["openai/gpt-5.6-luna", "openai/gpt-6.2-sol"],
   ])("resolves the selected provider override %s before auto-brief", (requested, resolved) => {
     const previous = process.env.SAJTMASKIN_AUTO_BRIEF_MODEL_OPENAI;

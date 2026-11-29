@@ -1,3 +1,4 @@
+import { resolveOwnEngineModelId } from "@/lib/models/catalog";
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { readRequestJsonWithLimit } from "@/lib/api/read-limited-body";
@@ -41,8 +42,9 @@ interface TextSuggestion {
 }
 
 const TEXT_ANALYZE_WORKLOAD_ID = "text_analyze";
-const ANALYSIS_MODEL =
-  getWorkloadDefaultModelFromManifest(TEXT_ANALYZE_WORKLOAD_ID) ?? "gpt-6.2-sol";
+const ANALYSIS_MODEL = resolveOwnEngineModelId(
+  getWorkloadDefaultModelFromManifest(TEXT_ANALYZE_WORKLOAD_ID) ?? "gpt-6.2-sol",
+);
 
 const TEXT_ANALYZE_SCHEMA = {
   type: "object" as const,

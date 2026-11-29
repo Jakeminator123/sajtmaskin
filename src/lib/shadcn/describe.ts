@@ -425,10 +425,8 @@ export async function generateQueriesWithLlm(description: string): Promise<strin
         result = await generateObject({
           model: createDirectModel(model),
           schema: queriesSchema,
-          messages: [
-            { role: "system", content: QUERY_SYSTEM_PROMPT },
-            { role: "user", content: description },
-          ],
+          system: QUERY_SYSTEM_PROMPT,
+          prompt: description,
           maxRetries: 1,
           maxOutputTokens: describeMaxOutputTokens(model, QUERY_CLASSIC_MAX_OUTPUT_TOKENS),
           abortSignal,
@@ -519,19 +517,11 @@ export async function rankCandidatesWithLlm(
         result = await generateObject({
           model: createDirectModel(model),
           schema: rankSchema,
-          messages: [
-            {
-              role: "system",
-              content:
-                "You rank shadcn registry candidates by how well they match the user's " +
-                "description. Return ONLY indexes from the provided list, best first, at " +
-                `most ${limit} picks. Never invent components. Give a short reason per pick.`,
-            },
-            {
-              role: "user",
-              content: `Description:\n${description}\n\nCandidates:\n${catalog}`,
-            },
-          ],
+          system:
+            "You rank shadcn registry candidates by how well they match the user's " +
+            "description. Return ONLY indexes from the provided list, best first, at " +
+            `most ${limit} picks. Never invent components. Give a short reason per pick.`,
+          prompt: `Description:\n${description}\n\nCandidates:\n${catalog}`,
           maxRetries: 1,
           maxOutputTokens: describeMaxOutputTokens(model, RANK_CLASSIC_MAX_OUTPUT_TOKENS),
           abortSignal,

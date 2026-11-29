@@ -9,7 +9,9 @@ import {
 } from "@/lib/ai-models/load-manifest";
 
 function readIntEnv(name: string, fallback: number, min: number, max: number): number {
-  const raw = Number(process.env[name]);
+  const configured = process.env[name]?.trim();
+  if (!configured) return fallback;
+  const raw = Number(configured);
   if (!Number.isFinite(raw)) return fallback;
   const rounded = Math.floor(raw);
   if (rounded < min) return min;
@@ -91,6 +93,14 @@ export const ASSIST_MAX_OUTPUT_TOKENS = readIntEnv(
   tb.assistMaxOutputTokens.envKey,
   tb.assistMaxOutputTokens.default,
   tb.assistMaxOutputTokens.min,
+  tb.assistMaxOutputTokens.max,
+);
+
+// Optional per-request ceiling. Keep the default aligned with the assist budget.
+export const BRIEF_MAX_OUTPUT_TOKENS = readIntEnv(
+  "AI_BRIEF_MAX_TOKENS",
+  tb.assistMaxOutputTokens.default,
+  1,
   tb.assistMaxOutputTokens.max,
 );
 
@@ -219,7 +229,7 @@ export const PROJECT_ANALYZE_DEFAULT_MODEL =
   getWorkloadDefaultModelFromManifest("project_analyze") ?? "gpt-6.2-sol";
 
 export const AUDIT_STRUCTURED_DEFAULT_MODEL =
-  getWorkloadDefaultModelFromManifest("audit_structured") ?? "openai/gpt-6.2-sol";
+  getWorkloadDefaultModelFromManifest("audit_structured") ?? "openai/gpt-6.2-astra";
 
 export const AUDIT_STRUCTURED_FALLBACK_MODELS =
   getWorkloadFallbackModelsFromManifest("audit_structured");

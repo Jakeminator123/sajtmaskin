@@ -263,7 +263,7 @@ describe("LLM call options", () => {
     recordLlmUsage.mockClear();
   });
 
-  it("sends Sol low and an 8192 ceiling for both describe steps", async () => {
+  it("uses Sol low for queries and medium for ranking, both with an 8192 ceiling", async () => {
     clearAutoBriefEnv();
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     vi.stubEnv("ANTHROPIC_API_KEY", "");
@@ -303,7 +303,7 @@ describe("LLM call options", () => {
       expect.objectContaining({
         maxRetries: 1,
         maxOutputTokens: 8192,
-        providerOptions: { openai: { reasoningEffort: "low" } },
+        providerOptions: { openai: { reasoningEffort: "medium" } },
       }),
     );
     expect(ranked.ranking).toBe("llm");
@@ -357,10 +357,10 @@ describe("LLM call options", () => {
       .mockResolvedValueOnce({ object: { picks: [{ index: 0, reason: "pricing" }] }, usage: {} });
     await expect(generateQueriesWithLlm("pricing table")).resolves.toEqual(["pricing"]);
     expect((await rankCandidatesWithLlm("pricing table", sampleCandidates(), 1)).ranking).toBe("llm");
-    for (const [options] of generateObject.mock.calls) {
+    for (const [index, [options]] of generateObject.mock.calls.entries()) {
       expect(options).toMatchObject({
         model: { modelId: resolved }, maxOutputTokens: 8192,
-        providerOptions: { openai: { reasoningEffort: "low" } },
+        providerOptions: { openai: { reasoningEffort: index === 0 ? "low" : "medium" } },
       });
     }
     expect(recordLlmUsage).toHaveBeenCalledTimes(2);

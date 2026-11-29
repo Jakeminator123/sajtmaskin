@@ -63,24 +63,25 @@ describe("resolveModelSelection", () => {
 });
 
 describe("resolveEngineModelId", () => {
-  it("maps every OpenAI build profile to GPT-6.2 Sol; Anthropic stays Opus 4.8", () => {
-    expect(resolveEngineModelId("premium")).toBe("gpt-6.2-sol");
+  it("resolves current and saved selection aliases to the build model", () => {
+    expect(resolveEngineModelId("premium")).toBe("gpt-6.2-astra");
     expect(
       resolveEngineModelId(resolveModelSelection({ requestedModelId: "fast" }).modelTier),
-    ).toBe("gpt-6.2-sol");
+    ).toBe("gpt-6.2-astra");
+    expect(resolveEngineModelId("ultra")).toBe("gpt-6.2-astra");
     expect(resolveEngineModelId("pro")).toBe("gpt-6.2-sol");
     expect(resolveEngineModelId("codex")).toBe("gpt-6.2-sol");
     expect(resolveEngineModelId("max")).toBe("gpt-6.2-sol");
     expect(resolveEngineModelId("anthropic")).toBe("claude-opus-4.8");
   });
 
-  it("honors retired SAJTMASKIN_MODEL_FAST when Premium env is unset", () => {
+  it("ignores retired SAJTMASKIN_MODEL_FAST when Premium env is unset", () => {
     const previousPremium = process.env.SAJTMASKIN_MODEL_PREMIUM;
     const previousFast = process.env.SAJTMASKIN_MODEL_FAST;
     delete process.env.SAJTMASKIN_MODEL_PREMIUM;
     process.env.SAJTMASKIN_MODEL_FAST = "gpt-5.5";
     try {
-      expect(resolveEngineModelId("premium")).toBe("gpt-5.5");
+      expect(resolveEngineModelId("premium")).toBe("gpt-6.2-astra");
     } finally {
       if (previousPremium === undefined) {
         delete process.env.SAJTMASKIN_MODEL_PREMIUM;

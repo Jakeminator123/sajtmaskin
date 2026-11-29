@@ -61,7 +61,7 @@ function jsonBody(body: BodyInit | null | undefined): Record<string, unknown> {
 }
 
 function expectSolPayload(body: Record<string, unknown>): void {
-  expect(body.model).toBe("gpt-6.1-sol");
+  expect(body.model).toBe("gpt-6.2-sol");
   expect(body.reasoning).toEqual({ effort: "medium" });
   expect(body.max_output_tokens).toBe(8192);
   expect(body).not.toHaveProperty("temperature");
@@ -96,7 +96,7 @@ function sseResponse(text: string): Response {
           object: "response",
           created_at: 0,
           status: "completed",
-          model: "gpt-6.1-sol",
+          model: "gpt-6.2-sol",
           output: [
             {
               type: "message",

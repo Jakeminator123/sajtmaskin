@@ -55,8 +55,10 @@ export function resolveOpenClawModelRoute(input: {
   hasActivePowers?: boolean;
 }): OpenClawModelRoute {
   if (!input.enabled) return route("strong", "routing_disabled");
+  if (input.routingIntent === "greeting") return route("fast", "greeting");
+  if (input.routingIntent === "complex_build") return route("strong", "complex_build");
   if (input.debug) return route("strong", "debug");
-  if (input.hasActivePowers) return route("strong", "active_powers");
+  if (input.hasActivePowers && input.routingIntent !== "explanation") return route("strong", "active_powers");
   if (input.routingIntent === "review") return route("strong", "review");
   if (input.codeContextMode === "full") return route("strong", "full_context");
   if (input.surface === "tips") return route("fast", "tips");

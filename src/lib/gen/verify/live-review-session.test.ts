@@ -298,6 +298,21 @@ describe("finishLiveReviewSession", () => {
     },
   );
 
+  it.each([1, 2])("requires a separate durable slot for fallback with first reservation %i", async (first) => {
+    const beginPaidAttempt = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(2);
+    const completeRun = vi.fn(async () => true);
+    await finishLiveReviewSession(heldSession(), heldInput, {
+      beginPaidAttempt, completeRun, deletePreviousBlobs: async () => 0,
+      attachReview: async ({ reserveFallback }) => {
+        const reason = await reserveFallback!();
+        expect(reason).toBe(first === 1 ? null : "cost_capped");
+        return reason ? skippedLiveReviewResult(reason) : completed;
+      },
+    });
+    expect(beginPaidAttempt).toHaveBeenCalledTimes(first === 1 ? 2 : 1);
+    expect(completeRun).toHaveBeenCalledWith(expect.objectContaining({ modelAttempts: 2 }));
+  });
+
   it("rejects a mismatched LR claim even when session and held target agree", async () => {
     const beginPaidAttempt = vi.fn(async () => 1);
     const attachReview = vi.fn();
