@@ -260,8 +260,10 @@ describe("syncNavItemsFromRoutePlan — header form ({ label, href })", () => {
     expect(extractNavHrefs(header)).toEqual(["/"]);
     expect(header).not.toContain('href: "/blog"');
     expect(header).not.toContain("Blogg\", href");
-    // Rest of the component is untouched — only the navItems array changed.
-    expect(header).toContain('aria-label="Öppna meny"');
+    // The route plan owns the items. Imports, markup and menu behaviour
+    // must survive exactly as supplied by the scaffold.
+    const navItems = /^const navItems = \[[\s\S]*?^\];/m;
+    expect(header.split(navItems)).toEqual(BLOG_SITE_HEADER.split(navItems));
   });
 
   it("keeps the blog header link when the plan includes /blog", () => {
