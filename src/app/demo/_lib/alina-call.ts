@@ -7,6 +7,7 @@ import {
 } from "@/lib/builder/composer-route";
 import { SECTION_LABELS, SITE_THEMES, visibleSections } from "./mock-data";
 import type { Studio, StudioState } from "./use-studio";
+import { isExplicitOpenClawWebSearch, requestedSourcePageUrl } from "@/lib/openclaw/source-page";
 
 export type DemoProposal = { instruction: string; versionId: string | null; pendingSince: number | null };
 
@@ -25,6 +26,18 @@ export function describeDemo(studio: Studio) {
     heading: activeVersion?.content.hero.title.slice(0, 500) ?? "",
     theme: activeVersion ? SITE_THEMES[activeVersion.theme].label : "",
     sections: activeVersion ? visibleSections(activeVersion.content).map((id) => SECTION_LABELS[id]) : [],
+    ...(activeVersion && {
+      content: {
+        business: activeVersion.content.brand.slice(0, 240),
+        city: activeVersion.content.city.slice(0, 240),
+        lead: activeVersion.content.hero.lead.slice(0, 500),
+        offers: activeVersion.content.offers.slice(0, 12).map(({ name, price }) => ({ name: name.slice(0, 160), price: price.slice(0, 80) })),
+        hours: activeVersion.content.hours.slice(0, 7).map(({ day, time }) => ({ day: day.slice(0, 80), time: time.slice(0, 100) })),
+        booking: activeVersion.content.booking,
+        latestChange: activeVersion.summary.slice(0, 500),
+        selectedSection: state.selectedSection ? SECTION_LABELS[state.selectedSection] : null,
+      },
+    }),
     step: state.pending?.steps[state.pending.stepIndex]?.label ?? null,
     queued: state.queue.length,
   };
@@ -39,6 +52,7 @@ const immediateSuffix = /^(?:(?:nu|tack|gärna|precis|now|please)[\s,.!]*)*(?:(?
 const deferredOrder = /(?:^|[\s,])(?:om|när|efter|före|innan|förrän|först|vänta|avvakta|senare|kanske|i\s*morgon|i\s*övermorgon|nästa (?:vecka|månad)|(?:på |till )?(?:mån|tis|ons|tors|fre|lör|sön)dag|if|when|once|after|before|until|later|maybe|tomorrow|next (?:week|month)|(?:eller|or)\s+(?:ska(?:ll)?|borde|bör|skulle|should|could))(?=[\s,.!?？]|$)/iu;
 
 export function demoProposalIntent(text: string) {
+  if (isExplicitOpenClawWebSearch(text) || requestedSourcePageUrl(text)) return "discuss";
   // Citerad text kan vara den nya rubriken, inklusive frågetecken och ord som ”senare”.
   const instruction = text.replace(/"[^"]*"|[“”][^”]*”|[‘’][^’]*’|'[^']*'/gu, "rubrik");
   // ”Gör om” är ett verb och ”en sektion om när vi öppnar” anger innehåll.
@@ -49,6 +63,7 @@ export function demoProposalIntent(text: string) {
     return "discuss";
   }
   const command = instruction.trim().replace(courtesy, "");
+  if (/^kör (?:på|igång)(?: med (?:ditt |det )?förslag(?:et)?)?(?: nu)?[\s.!]*$/iu.test(command)) return "accept";
   const object = proposalObject.exec(command);
   if (object) {
     if (/[?？]/u.test(command) && command === instruction.trim()) return "discuss";
