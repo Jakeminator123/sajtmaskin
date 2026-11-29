@@ -5,8 +5,8 @@ import { motion, useReducedMotion } from "framer-motion";
 import {
   AppWindow,
   ArrowUp,
+  ArrowRight,
   Coffee,
-  Command as CommandIcon,
   Globe,
   Hammer,
   LayoutTemplate,
@@ -14,12 +14,13 @@ import {
   Scissors,
   Sparkles,
 } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { EXAMPLE_PROMPTS, SITE_THEMES, type ThemeKey } from "../_lib/mock-data";
-import type { Studio } from "../_lib/use-studio";
+import type { DemoPreferences, SiteType } from "../_lib/use-studio";
 import { LabLogo } from "./lab-logo";
 import { IconButton, Kbd, ScrambleText, Segmented, ThemeDots, Ticker } from "./ui-bits";
 
@@ -79,16 +80,11 @@ function useTypewriter(lines: string[], enabled: boolean) {
   return enabled ? text : "";
 }
 
-export function LaunchStage({
-  studio,
-  onOpenPalette,
-  onBuild,
-}: {
-  studio: Studio;
-  onOpenPalette: () => void;
-  onBuild: (prompt: string) => void;
+export function LaunchStage({ onBuild }: {
+  onBuild: (prompt: string, preferences: DemoPreferences) => void;
 }) {
-  const { state, set } = studio;
+  const [preferredTheme, setPreferredTheme] = useState<DemoPreferences["preferredTheme"]>("auto");
+  const [siteType, setSiteType] = useState<SiteType>("auto");
   const reduceMotion = useReducedMotion();
   const [prompt, setPrompt] = useState("");
   const [focused, setFocused] = useState(false);
@@ -110,7 +106,7 @@ export function LaunchStage({
       textareaRef.current?.focus();
       return;
     }
-    onBuild(prompt);
+    onBuild(prompt, { preferredTheme, siteType });
   };
 
   return (
@@ -130,15 +126,12 @@ export function LaunchStage({
             Demo
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onOpenPalette}
-          className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] py-1.5 pr-1.5 pl-3 text-xs text-[var(--lab-muted)] backdrop-blur transition-colors hover:text-white"
+        <Link
+          href="/demo/builder"
+          className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs text-[var(--lab-muted)] backdrop-blur transition-colors hover:text-white"
         >
-          <CommandIcon className="size-3.5" />
-          <span className="hidden sm:inline">Kommandon</span>
-          <Kbd>⌘K</Kbd>
-        </button>
+          Öppna byggaren <ArrowRight className="size-3.5" aria-hidden />
+        </Link>
       </header>
 
       <main className="relative z-10 mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center px-4 pb-16 sm:px-6">
@@ -204,15 +197,15 @@ export function LaunchStage({
             />
             <span className="mx-1 hidden h-5 w-px bg-white/10 sm:block" />
             <PalettePicker
-              value={state.preferredTheme}
-              onChange={(theme) => set({ preferredTheme: theme })}
+              value={preferredTheme}
+              onChange={setPreferredTheme}
             />
             <Segmented
               id="launch-type"
               ariaLabel="Hemsida eller app"
               size="sm"
-              value={state.siteType}
-              onChange={(siteType) => set({ siteType })}
+              value={siteType}
+              onChange={setSiteType}
               options={[
                 { value: "auto", label: "Auto", icon: Sparkles },
                 { value: "site", label: "Hemsida", icon: LayoutTemplate },

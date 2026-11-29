@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyFollowUp, createInitialVersion } from "../_lib/mock-data";
-import { DemoStart, DemoWorkspace } from "./demo-screen";
+import { DemoStart } from "./demo-start";
+import { DemoWorkspace } from "./demo-workspace";
 import { DemoSession, useDemoWorkspace } from "./demo-session";
 
 const router = vi.hoisted(() => ({ push: vi.fn() }));
@@ -58,6 +59,9 @@ describe("demons start och arbetsyta", () => {
 
   it("tar med förstaprompten till den egna arbetsytan och börjar på version 1", async () => {
     const view = render(<DemoSession><DemoStart /></DemoSession>);
+    expect(screen.getByRole("link", { name: "Öppna byggaren" }).getAttribute("href")).toBe("/demo/builder");
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(screen.queryByRole("dialog", { name: "Kommandon" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Frisör/ }));
     const input = view.container.querySelector<HTMLTextAreaElement>("#lab-launch-prompt")!;
     expect(input.value).toContain("Studio Lugn");

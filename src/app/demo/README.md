@@ -1,6 +1,6 @@
 # Byggdemon
 
-På preview och i lokal utveckling har demon två sidor. Välj exempelvis **Frisör** på startsidan och tryck Enter. Byggaren öppnas och visar hur exempelsalongen växer fram.
+På preview och i lokal utveckling har demon två sidor. Välj exempelvis **Frisör** på startsidan och tryck Enter. Byggaren öppnas och visar hur exempelsalongen växer fram. Länken **Öppna byggaren** tar dig direkt till arbetsytan.
 
 | Adress | Vad öppnas |
 | --- | --- |

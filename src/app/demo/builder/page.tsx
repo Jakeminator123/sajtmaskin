@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { DemoWorkspace } from "../_components/demo-screen";
+import { DemoWorkspace } from "../_components/demo-workspace";
 
 export const metadata: Metadata = { title: "Byggaren · Demo" };
 

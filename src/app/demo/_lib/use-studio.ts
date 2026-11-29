@@ -69,8 +69,10 @@ export type StudioState = {
   queue: { messageId: string; prompt: string; target: SectionId | null }[];
 };
 
+export type DemoPreferences = Pick<StudioState, "siteType" | "preferredTheme">;
+
 type Action =
-  | { type: "start"; prompt: string; preferences: Pick<StudioState, "siteType" | "preferredTheme">; at: number }
+  | { type: "start"; prompt: string; preferences: DemoPreferences; at: number }
   | { type: "submit"; prompt: string; target: SectionId | null; at: number }
   | { type: "advance"; at: number }
   | { type: "reveal" }
@@ -325,8 +327,8 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
   }
 }
 
-export function useStudio(initialState: () => StudioState = () => INITIAL_STUDIO_STATE) {
-  const [state, dispatch] = useReducer(studioReducer, undefined, initialState);
+export function useStudio() {
+  const [state, dispatch] = useReducer(studioReducer, undefined, createExampleWorkspace);
   const { pending } = state;
 
   // Stegen i ett pågående bygge går framåt på timer — en simulering av
@@ -379,7 +381,7 @@ export function useStudio(initialState: () => StudioState = () => INITIAL_STUDIO
   const selectVersion = useCallback((id: string) => dispatch({ type: "selectVersion", id }), []);
   const reset = useCallback(() => dispatch({ type: "reset" }), []);
   const cancel = useCallback(() => dispatch({ type: "cancel" }), []);
-  const startProject = useCallback((prompt: string, preferences: Pick<StudioState, "siteType" | "preferredTheme">) => {
+  const startProject = useCallback((prompt: string, preferences: DemoPreferences) => {
     dispatch({ type: "start", prompt: prompt.trim(), preferences, at: Date.now() });
   }, []);
 

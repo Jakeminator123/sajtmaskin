@@ -4,7 +4,8 @@ import { builderResetHref } from "@/lib/builder/studio-ui";
 import BuilderPage from "../builder/page";
 import { BuilderPageClient } from "../builder/BuilderPageClient";
 import { GET as oldLabRedirect } from "../builder-lab/route";
-import { DemoStart, DemoWorkspace } from "./_components/demo-screen";
+import { DemoStart } from "./_components/demo-start";
+import { DemoWorkspace } from "./_components/demo-workspace";
 import { DemoSession } from "./_components/demo-session";
 import DemoBuilderPage from "./builder/page";
 import DemoLayout from "./layout";
@@ -15,7 +16,8 @@ vi.mock("next/navigation", () => ({
   redirect(url: string) { throw new Error(url); },
 }));
 vi.mock("../builder/BuilderPageClient", () => ({ BuilderPageClient: () => null }));
-vi.mock("./_components/demo-screen", () => ({ DemoStart: () => null, DemoWorkspace: () => null }));
+vi.mock("./_components/demo-start", () => ({ DemoStart: () => null }));
+vi.mock("./_components/demo-workspace", () => ({ DemoWorkspace: () => null }));
 afterEach(() => vi.unstubAllEnvs());
 
 describe("ingångar till byggaren och demon", () => {
