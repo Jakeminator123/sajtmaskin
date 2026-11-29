@@ -655,7 +655,7 @@ function MapFace({
       <div className="relative grid grid-cols-2 gap-2 border-t border-white/[0.06] p-3">
         <button
           type="button"
-          onClick={() => toast("Labbet: fler sidor är inte kopplade.")}
+          onClick={() => toast("Demon visar en exempelsida i byggkuben.")}
           className="flex h-9 items-center justify-center gap-1.5 rounded-full bg-white/[0.07] text-[12px] font-medium hover:bg-white/[0.12]"
         >
           <FilePlus2 className="size-3.5" /> Ny sida

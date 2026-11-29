@@ -2,8 +2,12 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyFollowUp, createInitialVersion } from "../_lib/mock-data";
-import type { Studio } from "../_lib/use-studio";
-import { BuilderLab } from "./builder-lab";
+import { DemoStart } from "./demo-start";
+import { DemoWorkspace } from "./demo-workspace";
+import { DemoSession, useDemoWorkspace } from "./demo-session";
+
+const router = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
 // JSDOM verifierar vyernas montering och beteende, utan överlappande exit-animationer.
 vi.mock("framer-motion", async (importOriginal) => ({
@@ -16,8 +20,9 @@ vi.mock("@/lib/hooks/use-media-query", () => ({
   useMediaQuery: () => true,
 }));
 
-vi.mock("./launch-stage", () => ({
-  LaunchStage: ({ studio }: { studio: Studio }) => (
+function SeedVersions() {
+  const studio = useDemoWorkspace();
+  return (
     <button
       onClick={() => {
         const first = createInitialVersion("Ett kafé som heter Kaffekoppen", "auto");
@@ -31,18 +36,42 @@ vi.mock("./launch-stage", () => ({
     >
       Starta testprojekt
     </button>
-  ),
-}));
+  );
+}
 
 afterEach(() => vi.restoreAllMocks());
 
 function start() {
-  const view = render(<BuilderLab />);
+  const view = render(<DemoSession><SeedVersions /><DemoWorkspace /></DemoSession>);
   fireEvent.click(screen.getByRole("button", { name: "Starta testprojekt" }));
   return view;
 }
 
-describe("builder-lab interaktionsregressioner", () => {
+describe("demons start och arbetsyta", () => {
+  it("visar ett färdigt exempel när arbetsytan öppnas direkt", () => {
+    render(<DemoSession><DemoWorkspace /></DemoSession>);
+    expect(screen.getByRole("region", { name: "Förhandsvisning" })).toBeTruthy();
+    expect(screen.getByText(/Här är exempelsajten Kaffekoppen/)).toBeTruthy();
+    expect(screen.queryByText("Vad ska vi bygga idag?")).toBeNull();
+    fireEvent.click(screen.getByTitle("Till demostarten"));
+    expect(router.push).toHaveBeenCalledWith("/demo");
+  });
+
+  it("tar med förstaprompten till den egna arbetsytan och börjar på version 1", async () => {
+    const view = render(<DemoSession><DemoStart /></DemoSession>);
+    expect(screen.getByRole("link", { name: "Öppna byggaren" }).getAttribute("href")).toBe("/demo/builder");
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(screen.queryByRole("dialog", { name: "Kommandon" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Frisör/ }));
+    const input = view.container.querySelector<HTMLTextAreaElement>("#lab-launch-prompt")!;
+    expect(input.value).toContain("Studio Lugn");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(router.push).toHaveBeenCalledWith("/demo/builder");
+    view.rerender(<DemoSession><DemoWorkspace /></DemoSession>);
+    expect(screen.getByTitle("Byt namn").textContent).toBe("Studio Lugn");
+    expect(screen.queryByText(/Här är exempelsajten Kaffekoppen/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Avbryt bygget" })).toBeTruthy();
+  });
   it("behåller samma chattutkast mellan panel, kub och fokus och tömmer det efter skickat", async () => {
     start();
     fireEvent.change(screen.getByRole("textbox", { name: "Beskriv en ändring" }), {

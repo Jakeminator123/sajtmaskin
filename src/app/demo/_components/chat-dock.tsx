@@ -533,13 +533,13 @@ export function Composer({
           <IconButton
             icon={Paperclip}
             label="Bifoga"
-            onClick={() => toast("Labbet: uppladdning är inte kopplad.")}
+            onClick={() => toast("Filuppladdning finns i den ordinarie byggaren.")}
           />
           {compact ? null : (
             <IconButton
               icon={Globe}
               label="Läs en webbsida"
-              onClick={() => toast("Labbet: läs en webbsida är inte kopplad.")}
+              onClick={() => toast("Webbläsning finns i den ordinarie byggaren.")}
             />
           )}
           <Segmented

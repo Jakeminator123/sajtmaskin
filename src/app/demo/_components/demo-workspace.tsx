@@ -1,16 +1,16 @@
 "use client";
 
 import { AnimatePresence, LayoutGroup, MotionConfig, motion, useDragControls } from "framer-motion";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LG_UP_MEDIA_QUERY, useMediaQuery } from "@/lib/hooks/use-media-query";
 import type { SectionId } from "../_lib/mock-data";
-import { useStudio } from "../_lib/use-studio";
 import { AgentCall } from "./agent-call";
 import { BuildCube } from "./build-cube";
 import { Canvas, siteSlug } from "./canvas";
 import { ChatDock, Composer } from "./chat-dock";
 import { CommandPalette } from "./command-palette";
-import { LaunchStage } from "./launch-stage";
+import { useDemoWorkspace } from "./demo-session";
 import { PublishDialog } from "./publish-dialog";
 import { TopBar, type LayoutMode } from "./top-bar";
 
@@ -20,13 +20,10 @@ function isTypingTarget(target: EventTarget | null) {
   return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName);
 }
 
-/**
- * Builder-labbet: ett fristående koncept för builderns UI/UX. Allt körs i
- * webbläsaren med påhittad data; den riktiga buildern (/builder) påverkas inte.
- */
-export function BuilderLab() {
-  const studio = useStudio();
-  const { state, set, activeVersion, started } = studio;
+export function DemoWorkspace() {
+  const router = useRouter();
+  const studio = useDemoWorkspace();
+  const { state, set, activeVersion } = studio;
   const isDesktop = useMediaQuery(LG_UP_MEDIA_QUERY, true);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
@@ -47,8 +44,8 @@ export function BuilderLab() {
   const exit = useCallback(() => {
     setPublishOpen(false);
     setCallOpen(false);
-    studio.reset();
-  }, [studio]);
+    router.push("/demo");
+  }, [router]);
   const focusSection = useCallback(
     (id: SectionId) => {
       set({ view: "preview", compare: false });
@@ -70,7 +67,7 @@ export function BuilderLab() {
         return;
       }
       if (isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (!started || paletteOpen || publishOpen) return;
+      if (paletteOpen || publishOpen) return;
       const key = event.key.toLowerCase();
       if (key === "e" && activeVersion && !state.pending) {
         set({ inspect: !state.inspect, view: "preview", compare: false, selectedSection: null });
@@ -94,7 +91,6 @@ export function BuilderLab() {
     state.selectedSection,
     state.pending,
     state.view,
-    started,
     paletteOpen,
     publishOpen,
     activeVersion,
@@ -110,98 +106,83 @@ export function BuilderLab() {
     <MotionConfig reducedMotion="user">
       <div className="lab-root relative h-dvh w-full overflow-hidden">
         <LayoutGroup>
-          <AnimatePresence initial={false}>
-            {!started ? (
-              <div key="launch" className="lab-scrollbar absolute inset-0 overflow-y-auto">
-                <LaunchStage studio={studio} onOpenPalette={() => setPaletteOpen(true)} />
-              </div>
-            ) : (
-              <motion.div
-                key="workspace"
-                className="absolute inset-0 flex flex-col overflow-hidden"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.5 }}
-              >
-                <div className="lab-aurora pointer-events-none absolute inset-0" aria-hidden />
-                <div className="lab-noise pointer-events-none absolute inset-0" aria-hidden />
-                <TopBar
-                  studio={studio}
-                  isDesktop={isDesktop}
-                  layoutMode={mode}
-                  onLayoutModeChange={setLayoutMode}
-                  callOpen={callOpen}
-                  onToggleCall={toggleCall}
-                  onOpenPalette={() => setPaletteOpen(true)}
-                  onPublish={openPublish}
-                  onExit={exit}
-                />
-                <div
-                  ref={workspaceRef}
-                  className="relative flex min-h-0 flex-1 px-2 pb-2 max-lg:pb-[7.5rem] sm:px-3 sm:pb-3"
-                >
-                  <AnimatePresence initial={false}>
-                    {isDesktop && mode === "panel" ? (
-                      <ChatDock
-                        key="dock"
-                        studio={studio}
-                        variant="side"
-                        onFocusSection={focusSection}
-                        onStartCall={() => setCallOpen(true)}
-                      />
-                    ) : null}
-                  </AnimatePresence>
-                  <Canvas studio={studio} isDesktop={isDesktop} focusRequest={focusRequest} />
-
-                  <AnimatePresence>
-                    {mode === "cube" ? (
-                      <BuildCube
-                        key="cube"
-                        studio={studio}
-                        onExit={() => setLayoutMode("panel")}
-                        onFocusSection={focusSection}
-                        onStartCall={() => setCallOpen(true)}
-                        callOpen={callOpen}
-                        constraintsRef={workspaceRef}
-                        dragControls={cubeDrag}
-                      />
-                    ) : null}
-                    {mode === "focus" ? (
-                      // Fokusläge: bara sajten och en flytande inmatning (samma
-                      // komposer som glider ut ur panelen).
-                      <motion.div
-                        key="floating-composer"
-                        initial={{ opacity: 0, y: 20 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: 20 }}
-                        className="absolute bottom-3 left-5 z-30 w-[380px] drop-shadow-[0_30px_60px_rgba(0,0,0,0.7)]"
-                      >
-                        <Composer studio={studio} compact />
-                      </motion.div>
-                    ) : null}
-                    {callOpen ? (
-                      <AgentCall
-                        key="call"
-                        studio={studio}
-                        onClose={() => setCallOpen(false)}
-                        constraintsRef={workspaceRef}
-                        dragControls={callDrag}
-                      />
-                    ) : null}
-                  </AnimatePresence>
-                </div>
-                {!isDesktop ? (
+          <div className="absolute inset-0 flex flex-col overflow-hidden">
+            <div className="lab-aurora pointer-events-none absolute inset-0" aria-hidden />
+            <div className="lab-noise pointer-events-none absolute inset-0" aria-hidden />
+            <TopBar
+              studio={studio}
+              isDesktop={isDesktop}
+              layoutMode={mode}
+              onLayoutModeChange={setLayoutMode}
+              callOpen={callOpen}
+              onToggleCall={toggleCall}
+              onOpenPalette={() => setPaletteOpen(true)}
+              onPublish={openPublish}
+              onExit={exit}
+            />
+            <div
+              ref={workspaceRef}
+              className="relative flex min-h-0 flex-1 px-2 pb-2 max-lg:pb-[7.5rem] sm:px-3 sm:pb-3"
+            >
+              <AnimatePresence initial={false}>
+                {isDesktop && mode === "panel" ? (
                   <ChatDock
+                    key="dock"
                     studio={studio}
-                    variant="sheet"
+                    variant="side"
                     onFocusSection={focusSection}
                     onStartCall={() => setCallOpen(true)}
                   />
                 ) : null}
-              </motion.div>
-            )}
-          </AnimatePresence>
+              </AnimatePresence>
+              <Canvas studio={studio} isDesktop={isDesktop} focusRequest={focusRequest} />
+
+              <AnimatePresence>
+                {mode === "cube" ? (
+                  <BuildCube
+                    key="cube"
+                    studio={studio}
+                    onExit={() => setLayoutMode("panel")}
+                    onFocusSection={focusSection}
+                    onStartCall={() => setCallOpen(true)}
+                    callOpen={callOpen}
+                    constraintsRef={workspaceRef}
+                    dragControls={cubeDrag}
+                  />
+                ) : null}
+                {mode === "focus" ? (
+                  // Fokusläge: bara sajten och en flytande inmatning (samma
+                  // komposer som glider ut ur panelen).
+                  <motion.div
+                    key="floating-composer"
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 20 }}
+                    className="absolute bottom-3 left-5 z-30 w-[380px] drop-shadow-[0_30px_60px_rgba(0,0,0,0.7)]"
+                  >
+                    <Composer studio={studio} compact />
+                  </motion.div>
+                ) : null}
+                {callOpen ? (
+                  <AgentCall
+                    key="call"
+                    studio={studio}
+                    onClose={() => setCallOpen(false)}
+                    constraintsRef={workspaceRef}
+                    dragControls={callDrag}
+                  />
+                ) : null}
+              </AnimatePresence>
+            </div>
+            {!isDesktop ? (
+              <ChatDock
+                studio={studio}
+                variant="sheet"
+                onFocusSection={focusSection}
+                onStartCall={() => setCallOpen(true)}
+              />
+            ) : null}
+          </div>
         </LayoutGroup>
 
         <CommandPalette

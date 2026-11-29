@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { INITIAL_STUDIO_STATE, studioReducer, type StudioState } from "./use-studio";
+import { createExampleWorkspace, INITIAL_STUDIO_STATE, studioReducer, type StudioState } from "./use-studio";
 
 /** Kör ett pågående bygge till slut (alla steg). */
 function finishBuild(state: StudioState, at = 1_000): StudioState {
@@ -16,7 +16,21 @@ function submit(state: StudioState, prompt: string, at = 0): StudioState {
   return studioReducer(state, { type: "submit", prompt, target: null, at });
 }
 
-describe("builder-lab studioReducer", () => {
+describe("demons byggsimulator", () => {
+  it("en ny beställning ersätter föregående projekt och dess kö, med de färger som valts på startsidan", () => {
+    const busy = submit(submit(createExampleWorkspace(), "Byt rubrik"), "Lägg till bokning");
+    expect(busy.queue).toHaveLength(1);
+    const next = studioReducer(busy, {
+      type: "start",
+      prompt: "En salong som heter Studio Lugn",
+      preferences: { preferredTheme: "night", siteType: "site" },
+      at: 100,
+    });
+    expect(next.versions).toEqual([]);
+    expect(next.queue).toEqual([]);
+    expect(next.pending?.version).toMatchObject({ id: "v1", parentId: null, theme: "night", createdAt: 100 });
+    expect(next.siteType).toBe("site");
+  });
   it("besvarar en Auto-fråga utan att skapa en ny version", () => {
     let state = finishBuild(submit(INITIAL_STUDIO_STATE, "Ett kafé"));
     const version = state.activeVersionId;

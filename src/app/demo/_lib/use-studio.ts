@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useReducer } from "react";
 import { classifyComposerIntent } from "@/lib/builder/composer-route";
 import {
+  EXAMPLE_PROMPTS,
   FIRST_BUILD_STEPS,
   FOLLOW_UP_STEPS,
   applyFollowUp,
@@ -68,7 +69,10 @@ export type StudioState = {
   queue: { messageId: string; prompt: string; target: SectionId | null }[];
 };
 
+export type DemoPreferences = Pick<StudioState, "siteType" | "preferredTheme">;
+
 type Action =
+  | { type: "start"; prompt: string; preferences: DemoPreferences; at: number }
   | { type: "submit"; prompt: string; target: SectionId | null; at: number }
   | { type: "advance"; at: number }
   | { type: "reveal" }
@@ -102,7 +106,26 @@ let idCounter = 0;
 const nextId = (prefix: string) => `${prefix}-${++idCounter}`;
 
 const ASK_REPLY =
-  "Bra fråga. I labbet svarar jag kort: börja med startbilden, den avgör om besökaren stannar. Vill du att jag gör ett förslag? Växla till Bygg eller skriv vad du vill ändra.";
+  "Börja med startbilden. Vad vill du att en besökare ska kunna göra där? Du kan prova en ändring genom att beskriva den i chatten.";
+
+/** A direct visit opens the same café example offered on the start page. */
+export function createExampleWorkspace(): StudioState {
+  const version = createInitialVersion(EXAMPLE_PROMPTS[0].prompt, "auto", 0);
+  return {
+    ...INITIAL_STUDIO_STATE,
+    projectName: version.content.brand,
+    versions: [version],
+    activeVersionId: version.id,
+    revealed: visibleSections(version.content).length,
+    messages: [{
+      id: "demo-example",
+      role: "assistant",
+      text: `Här är exempelsajten ${version.content.brand}. Beskriv en ändring för att prova byggaren.`,
+      versionId: version.id,
+      changed: [],
+    }],
+  };
+}
 
 /** Startar ett bygge från `base` (eller ett första bygge) och lägger byggkortet i chatten. */
 function startBuild(
@@ -116,7 +139,7 @@ function startBuild(
   const nextNumber = state.versions.reduce((max, v) => Math.max(max, v.number), 0) + 1;
   const version = base
     ? applyFollowUp(base, prompt, target, nextNumber)
-    : createInitialVersion(prompt, state.preferredTheme);
+    : createInitialVersion(prompt, state.preferredTheme, at);
   return {
     ...state,
     projectName: first ? version.content.brand : state.projectName,
@@ -141,6 +164,10 @@ function startBuild(
 
 export function studioReducer(state: StudioState, action: Action): StudioState {
   switch (action.type) {
+    case "start":
+      return studioReducer({ ...INITIAL_STUDIO_STATE, ...action.preferences }, {
+        type: "submit", prompt: action.prompt, target: null, at: action.at,
+      });
     case "submit": {
       const active = state.versions.find((v) => v.id === state.activeVersionId) ?? null;
       const messageId = nextId("m");
@@ -301,7 +328,7 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
 }
 
 export function useStudio() {
-  const [state, dispatch] = useReducer(studioReducer, INITIAL_STUDIO_STATE);
+  const [state, dispatch] = useReducer(studioReducer, undefined, createExampleWorkspace);
   const { pending } = state;
 
   // Stegen i ett pågående bygge går framåt på timer — en simulering av
@@ -354,8 +381,11 @@ export function useStudio() {
   const selectVersion = useCallback((id: string) => dispatch({ type: "selectVersion", id }), []);
   const reset = useCallback(() => dispatch({ type: "reset" }), []);
   const cancel = useCallback(() => dispatch({ type: "cancel" }), []);
+  const startProject = useCallback((prompt: string, preferences: DemoPreferences) => {
+    dispatch({ type: "start", prompt: prompt.trim(), preferences, at: Date.now() });
+  }, []);
 
-  // Motorsidan av labbet i kontraktets form (se `engine.ts`). En adapter mot
+  // Demomotorn följer kontraktet i `engine.ts`. En adapter mot
   // den riktiga buildern ska ge exakt samma form.
   const engine = useMemo(
     () =>
@@ -401,7 +431,6 @@ export function useStudio() {
     ],
   );
 
-  const started = state.messages.length > 0;
   const progress = pending
     ? Math.round(
         (pending.steps.slice(0, pending.stepIndex).reduce((sum, s) => sum + s.ms, 0) /
@@ -412,11 +441,11 @@ export function useStudio() {
 
   return {
     engine,
+    startProject,
     state,
     activeVersion,
     previousVersion,
     latestVersion,
-    started,
     progress,
     submit,
     set,

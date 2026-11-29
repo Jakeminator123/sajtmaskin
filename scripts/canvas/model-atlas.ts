@@ -512,7 +512,7 @@ function extraTasks(root: string, workloads: Workload[]): Task[] {
       "alina-call",
       "chat",
       "Chatta med Alina",
-      "På /alina/chatt visar Alina Sajtagentens svar. Bild och röst beror på Alinas rösttjänst. Samtalet på /demo är simulerat.",
+      "På /alina/chatt visar Alina Sajtagentens svar. Bild och röst beror på Alinas rösttjänst. Samtalsknappen på /demo/builder öppnar ett simulerat samtal.",
       "src/app/alina/chatt/page.tsx",
     ],
     [

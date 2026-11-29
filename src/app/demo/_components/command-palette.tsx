@@ -70,7 +70,7 @@ export function CommandPalette({
     onOpenChange(false);
     action();
   };
-  const notWired = (label: string) => () => toast(`${label}: inte kopplat i labbet.`);
+  const notWired = (label: string) => () => toast(`${label} visas som exempel i demon.`);
 
   return (
     <CommandDialog
@@ -193,7 +193,7 @@ export function CommandPalette({
           <CommandItem
             className={ITEM}
             disabled={!activeVersion}
-            onSelect={() => run(() => toast.success("Förhandsvisningslänk kopierad (labb)"))}
+            onSelect={() => run(() => toast("Demons förhandsvisning finns i arbetsytan."))}
           >
             <Link2 /> Dela förhandsvisningslänk
           </CommandItem>
