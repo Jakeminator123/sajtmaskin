@@ -1,35 +1,42 @@
+import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { builderResetHref, type BuilderSearchParams } from "@/lib/builder/studio-ui";
+import { builderResetHref } from "@/lib/builder/studio-ui";
 import BuilderPage from "../builder/page";
 import { BuilderPageClient } from "../builder/BuilderPageClient";
-import DemoPage from "../demo/page";
-import { BuilderLab } from "./_components/builder-lab";
-import BuilderLabPage from "./page";
+import { GET as oldLabRedirect } from "../builder-lab/route";
+import { DemoStart, DemoWorkspace } from "./_components/demo-screen";
+import { DemoSession } from "./_components/demo-session";
+import DemoBuilderPage from "./builder/page";
+import DemoLayout from "./layout";
+import DemoPage from "./page";
 
 vi.mock("next/navigation", () => ({
   notFound() { throw new Error("404"); },
   redirect(url: string) { throw new Error(url); },
 }));
 vi.mock("../builder/BuilderPageClient", () => ({ BuilderPageClient: () => null }));
-vi.mock("./_components/builder-lab", () => ({ BuilderLab: () => null }));
+vi.mock("./_components/demo-screen", () => ({ DemoStart: () => null, DemoWorkspace: () => null }));
 afterEach(() => vi.unstubAllEnvs());
 
 describe("ingångar till byggaren och demon", () => {
-  it("visar originalets simulerade vyer på /demo och klassiska byggaren på /builder", async () => {
+  it("öppnar start och arbetsyta på var sin demoadress samt riktiga projekt i /builder", async () => {
     vi.stubEnv("VERCEL_ENV", "preview");
-    expect(DemoPage().type).toBe(BuilderLab);
+    expect(DemoPage().type).toBe(DemoStart);
+    expect(DemoBuilderPage().type).toBe(DemoWorkspace);
+    expect(DemoLayout({ children: DemoBuilderPage() }).type).toBe(DemoSession);
     const page = await BuilderPage({ searchParams: Promise.resolve({ project: "min-sajt" }) });
     expect(page.type).toBe(BuilderPageClient);
   });
 
-  it.each<[BuilderSearchParams, string]>([
-    [{}, "/demo"],
-    [{ demo: "1", project: "min-sajt" }, "/demo"],
-    [{ project: "min sajt", ui: "studio", tag: ["a", "b"] }, "/builder?project=min+sajt&tag=a&tag=b"],
-    [{ chatId: "min/chatt" }, "/builder?chatId=min%2Fchatt"],
-  ])("leder gamla labblänkar till rätt yta", async (params, destination) => {
+  it.each([
+    ["", "/demo"],
+    ["?demo=1&project=min-sajt", "/demo"],
+    ["?project=min+sajt&ui=studio&tag=a&tag=b", "/builder?project=min+sajt&tag=a&tag=b"],
+    ["?chatId=min%2Fchatt", "/builder?chatId=min%2Fchatt"],
+  ])("leder gamla bokmärken till rätt yta", (query, destination) => {
     vi.stubEnv("VERCEL_ENV", "preview");
-    await expect(BuilderLabPage({ searchParams: Promise.resolve(params) })).rejects.toThrow(new Error(destination));
+    const request = new NextRequest(`https://preview.example/builder-lab${query}`);
+    expect(() => oldLabRedirect(request)).toThrow(new Error(destination));
   });
 
   it.each(["preview", "production"])("behåller projekt och chatt i ett Studio-bokmärke på %s", async (env) => {
@@ -42,8 +49,9 @@ describe("ingångar till byggaren och demon", () => {
 
   it("håller demon och den gamla labbadressen stängda i produktion", async () => {
     vi.stubEnv("VERCEL_ENV", "production");
-    expect(DemoPage).toThrow("404");
-    await expect(BuilderLabPage({ searchParams: Promise.resolve({ demo: "1" }) })).rejects.toThrow("404");
+    expect(() => DemoLayout({ children: DemoPage() })).toThrow("404");
+    expect(() => DemoLayout({ children: DemoBuilderPage() })).toThrow("404");
+    expect(oldLabRedirect(new NextRequest("https://example.com/builder-lab?demo=1")).status).toBe(404);
     expect((await BuilderPage({ searchParams: Promise.resolve({ ui: "classic" }) })).type).toBe(BuilderPageClient);
   });
 

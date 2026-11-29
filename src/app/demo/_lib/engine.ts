@@ -1,7 +1,7 @@
 /**
  * Sömmen mellan det nya builder-UI:t och motorn bakom det.
  *
- * Labbet kör på en påhittad motor (`useStudio`). Den riktiga buildern ska
+ * Demon använder simulatorn i `useStudio`. Den riktiga buildern ska
  * kunna kopplas in genom att en adapter läser `BuilderViewModel`
  * (`src/app/builder/useBuilderPageController.ts`) och ger samma form. Varje
  * fält nedan anger var värdet finns i dag. Mockens retur kontrolleras mot
@@ -13,7 +13,7 @@
 import type { SectionId } from "./mock-data";
 import type { ChatMessage } from "./use-studio";
 
-/** En byggd version, utan labbets påhittade sajtinnehåll. */
+/** Versionsuppgifter som både demon och byggaren kan visa. */
 export type EngineVersion = {
   id: string;
   /** `versionNumber` i `vm.effectiveVersionsList`. */
@@ -31,7 +31,7 @@ export type EngineVersion = {
 export type EngineBuild = {
   versionNumber: number;
   first: boolean;
-  /** Labbet: fasta steg. Riktigt: `getActiveAgentLogLabel` i `chat/tooling/agent-log.tsx`. */
+  /** Demon har fasta steg. Byggaren använder `getActiveAgentLogLabel` i `chat/tooling/agent-log.tsx`. */
   stepLabels: string[];
   stepIndex: number;
   startedAt: number;
@@ -40,7 +40,7 @@ export type EngineBuild = {
 export interface StudioEngine {
   /** `vm.appProjectName`. */
   projectName: string;
-  /** `vm.messages` (AI SDK-meddelanden) mappade till labbets enklare rader. */
+  /** `vm.messages` (AI SDK-meddelanden) mappade till demons chattrader. */
   messages: readonly ChatMessage[];
   /** `vm.effectiveVersionsList`. */
   versions: readonly EngineVersion[];

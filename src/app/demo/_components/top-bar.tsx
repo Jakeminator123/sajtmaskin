@@ -232,7 +232,7 @@ export function TopBar({
 }
 
 function AccountMenu() {
-  const labOnly = (label: string) => () => toast(`${label}: inte kopplat i labbet.`);
+  const demoOnly = (label: string) => () => toast(`${label} visas som exempel i demon.`);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -263,26 +263,26 @@ function AccountMenu() {
         <DropdownMenuSeparator className="bg-white/[0.08]" />
         <DropdownMenuItem
           className="rounded-xl focus:bg-white/[0.08] focus:text-white"
-          onSelect={labOnly("Mina projekt")}
+          onSelect={demoOnly("Mina projekt")}
         >
           <FolderOpen /> Mina projekt
         </DropdownMenuItem>
         <DropdownMenuItem
           className="rounded-xl focus:bg-white/[0.08] focus:text-white"
-          onSelect={labOnly("Köp krediter")}
+          onSelect={demoOnly("Köp krediter")}
         >
           <Coins /> Köp krediter
         </DropdownMenuItem>
         <DropdownMenuItem
           className="rounded-xl focus:bg-white/[0.08] focus:text-white"
-          onSelect={labOnly("Inställningar")}
+          onSelect={demoOnly("Inställningar")}
         >
           <Settings /> Inställningar
         </DropdownMenuItem>
         <DropdownMenuSeparator className="bg-white/[0.08]" />
         <DropdownMenuItem
           className="rounded-xl focus:bg-white/[0.08] focus:text-white"
-          onSelect={labOnly("Logga ut")}
+          onSelect={demoOnly("Logga ut")}
         >
           <LogOut /> Logga ut
         </DropdownMenuItem>

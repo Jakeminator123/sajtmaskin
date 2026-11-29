@@ -14,9 +14,10 @@ export function isBuilderWelcomeScope(scope: string): boolean {
 }
 
 /** Keep project context and drop the retired preview switches from a bookmarked URL. */
-export function classicBuilderHref(params: BuilderSearchParams): string {
+export function classicBuilderHref(params: BuilderSearchParams | URLSearchParams): string {
   const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
+  const entries = params instanceof URLSearchParams ? params.entries() : Object.entries(params);
+  for (const [key, value] of entries) {
     if (key === "ui" || key === "demo" || value === undefined) continue;
     for (const item of [value].flat()) query.append(key, item);
   }

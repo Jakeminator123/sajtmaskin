@@ -213,7 +213,7 @@ export function PublishDialog({
                 </span>
                 <button
                   type="button"
-                  onClick={() => toast.success("Länk kopierad (labb)")}
+                  onClick={() => toast("Adressen visas som exempel i demon.")}
                   className="flex h-8 items-center gap-1.5 rounded-full bg-white/10 px-3 text-[12px] font-medium hover:bg-white/15"
                 >
                   <Copy className="size-3.5" /> Kopiera

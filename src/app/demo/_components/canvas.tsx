@@ -145,7 +145,7 @@ export function Canvas({
             type="button"
             aria-label="Öppna i ny flik"
             title="Öppna i ny flik"
-            onClick={() => toast("Labbet: förhandsvisningen finns bara här.")}
+            onClick={() => toast("Demons förhandsvisning finns i arbetsytan.")}
             className="flex size-7 items-center justify-center rounded-full hover:bg-white/[0.07] hover:text-white"
           >
             <ExternalLink className="size-3.5" />

@@ -1,6 +1,5 @@
 /**
- * Builder-labbet: påhittat innehåll för konceptet. Inget här når API, databas
- * eller den riktiga byggmotorn; allt simuleras i webbläsaren.
+ * Exempelsajter för demon. Simulatorn körs i webbläsaren.
  */
 
 export type SiteKind = "cafe" | "salon" | "craft";
@@ -245,6 +244,7 @@ function detectTheme(prompt: string, fallback: ThemeKey): ThemeKey {
 export function createInitialVersion(
   prompt: string,
   preferredTheme: ThemeKey | "auto",
+  createdAt = Date.now(),
 ): SiteVersion {
   const kind = detectKind(prompt);
   const city =
@@ -266,7 +266,7 @@ export function createInitialVersion(
       city,
       contact: { ...base.contact, address: `${base.contact.address}, ${city}` },
     },
-    createdAt: Date.now(),
+    createdAt,
   };
 }
 

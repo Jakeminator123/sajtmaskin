@@ -1,15 +1,17 @@
 "use client";
 
 import { AnimatePresence, LayoutGroup, MotionConfig, motion, useDragControls } from "framer-motion";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LG_UP_MEDIA_QUERY, useMediaQuery } from "@/lib/hooks/use-media-query";
 import type { SectionId } from "../_lib/mock-data";
-import { useStudio } from "../_lib/use-studio";
+import { useStudio, type Studio } from "../_lib/use-studio";
 import { AgentCall } from "./agent-call";
 import { BuildCube } from "./build-cube";
 import { Canvas, siteSlug } from "./canvas";
 import { ChatDock, Composer } from "./chat-dock";
 import { CommandPalette } from "./command-palette";
+import { useDemoWorkspace } from "./demo-session";
 import { LaunchStage } from "./launch-stage";
 import { PublishDialog } from "./publish-dialog";
 import { TopBar, type LayoutMode } from "./top-bar";
@@ -20,13 +22,30 @@ function isTypingTarget(target: EventTarget | null) {
   return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName);
 }
 
-/**
- * Builder-labbet: ett fristående koncept för builderns UI/UX. Allt körs i
- * webbläsaren med påhittad data; den riktiga buildern (/builder) påverkas inte.
- */
-export function BuilderLab() {
-  const studio = useStudio();
-  const { state, set, activeVersion, started } = studio;
+export function DemoStart() {
+  const router = useRouter();
+  const draft = useStudio();
+  const workspace = useDemoWorkspace();
+  function openProject(prompt: string) {
+    const { preferredTheme, siteType } = draft.state;
+    workspace.startProject(prompt, { preferredTheme, siteType });
+    router.push("/demo/builder");
+  }
+  return <DemoScreen studio={draft} onBuild={openProject} onExit={draft.reset} />;
+}
+
+export function DemoWorkspace() {
+  const router = useRouter();
+  const workspace = useDemoWorkspace();
+  return <DemoScreen studio={workspace} onExit={() => router.push("/demo")} />;
+}
+
+function DemoScreen({ studio, onBuild, onExit }: {
+  studio: Studio;
+  onBuild?: (prompt: string) => void;
+  onExit: () => void;
+}) {
+  const { state, set, activeVersion } = studio;
   const isDesktop = useMediaQuery(LG_UP_MEDIA_QUERY, true);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
@@ -47,8 +66,8 @@ export function BuilderLab() {
   const exit = useCallback(() => {
     setPublishOpen(false);
     setCallOpen(false);
-    studio.reset();
-  }, [studio]);
+    onExit();
+  }, [onExit]);
   const focusSection = useCallback(
     (id: SectionId) => {
       set({ view: "preview", compare: false });
@@ -70,7 +89,7 @@ export function BuilderLab() {
         return;
       }
       if (isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (!started || paletteOpen || publishOpen) return;
+      if (onBuild || paletteOpen || publishOpen) return;
       const key = event.key.toLowerCase();
       if (key === "e" && activeVersion && !state.pending) {
         set({ inspect: !state.inspect, view: "preview", compare: false, selectedSection: null });
@@ -94,7 +113,7 @@ export function BuilderLab() {
     state.selectedSection,
     state.pending,
     state.view,
-    started,
+    onBuild,
     paletteOpen,
     publishOpen,
     activeVersion,
@@ -111,9 +130,9 @@ export function BuilderLab() {
       <div className="lab-root relative h-dvh w-full overflow-hidden">
         <LayoutGroup>
           <AnimatePresence initial={false}>
-            {!started ? (
+            {onBuild ? (
               <div key="launch" className="lab-scrollbar absolute inset-0 overflow-y-auto">
-                <LaunchStage studio={studio} onOpenPalette={() => setPaletteOpen(true)} />
+                <LaunchStage studio={studio} onBuild={onBuild} onOpenPalette={() => setPaletteOpen(true)} />
               </div>
             ) : (
               <motion.div

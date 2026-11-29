@@ -82,11 +82,13 @@ function useTypewriter(lines: string[], enabled: boolean) {
 export function LaunchStage({
   studio,
   onOpenPalette,
+  onBuild,
 }: {
   studio: Studio;
   onOpenPalette: () => void;
+  onBuild: (prompt: string) => void;
 }) {
-  const { state, set, submit } = studio;
+  const { state, set } = studio;
   const reduceMotion = useReducedMotion();
   const [prompt, setPrompt] = useState("");
   const [focused, setFocused] = useState(false);
@@ -108,7 +110,7 @@ export function LaunchStage({
       textareaRef.current?.focus();
       return;
     }
-    submit(prompt);
+    onBuild(prompt);
   };
 
   return (
@@ -193,12 +195,12 @@ export function LaunchStage({
             <IconButton
               icon={Paperclip}
               label="Bifoga bild eller fil"
-              onClick={() => toast("Labbet: uppladdning är inte kopplad.")}
+              onClick={() => toast("Filuppladdning finns i den ordinarie byggaren.")}
             />
             <IconButton
               icon={Globe}
               label="Utgå från en befintlig webbsida"
-              onClick={() => toast("Labbet: läs en webbsida är inte kopplad.")}
+              onClick={() => toast("Webbläsning finns i den ordinarie byggaren.")}
             />
             <span className="mx-1 hidden h-5 w-px bg-white/10 sm:block" />
             <PalettePicker
