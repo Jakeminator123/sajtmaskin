@@ -50,6 +50,7 @@ import {
 } from "@/lib/openclaw/use-did-avatar";
 import { useOpenClawChat } from "./useOpenClawChat";
 import { AlinaStage } from "@/components/avatar/alina-stage";
+import { requestedAlinaExpression } from "@/lib/avatar/alina-expression";
 import { alinaSpeechVersion } from "@/lib/openclaw/alina-speech";
 import { useOpenClawArmedContinuation } from "./useOpenClawArmedContinuation";
 import { OpenClawMessage } from "./OpenClawMessage";
@@ -746,6 +747,7 @@ export function OpenClawChatPanel({
   const avatarAvailable = localAlina || DID_AVATAR_AVAILABLE;
   const showAvatar = avatarMode && avatarAvailable;
   const latest = messages[messages.length - 1];
+  const alinaUser = localAlina && showAvatar ? messages.findLast((message) => message.role === "user") : undefined;
   const spokenReply =
     localAlina && !isStreaming && latest?.role === "assistant" && latest.delivery === "complete"
       ? parseOpenClawMessage(latest.content).visibleContent.trim()
@@ -921,7 +923,8 @@ export function OpenClawChatPanel({
               draft={input}
               interrupted={latest?.role === "assistant" && latest.delivery === "interrupted"}
               waitingForModel={isStreaming && latest?.alinaWait}
-              userTurn={messages.findLast((message) => message.role === "user")?.id}
+              userTurn={alinaUser?.id}
+              expression={requestedAlinaExpression(alinaUser?.content)}
             />
           ) : null
         ) : showAvatar ? (

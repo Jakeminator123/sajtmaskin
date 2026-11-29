@@ -22,14 +22,20 @@ const idlePaths = {
   nod: "04-nick.mp4",
   hair: "05-harkli.mp4?v=4",
   coffee: "VARIANTER/kaffepaus.mp4",
+  listening: "VARIANTER/sidoblick-armgest.mp4",
+  turn: "VARIANTER/liten-sidovandning.mp4",
+  focus: "VARIANTER/samlade-bryn.mp4",
+  hand: "VARIANTER/liten-handgest.mp4",
+  collar: "VARIANTER/hand-vid-nyckelbenet.mp4",
 };
-const titles = {
-  blink: "Blinkning",
-  glance: "Sidoblick",
-  nod: "Nick",
-  hair: "Hårkli",
-  coffee: "Kaffepaus",
+const gestureGroups = {
+  blink: { label: "Ögon och bryn", clips: { blink: "Blinkning", focus: "Samlade bryn" } },
+  glance: { label: "Blick åt sidan", clips: { glance: "Sidoblick", turn: "Liten sidovändning", listening: "Sidoblick och armgest" } },
+  nod: { label: "Nick", clips: { nod: "Nick" } },
+  hair: { label: "Handrörelser", clips: { hair: "Hårkli", hand: "Liten handgest", collar: "Hand vid nyckelbenet" } },
+  coffee: { label: "Kaffepaus", clips: { coffee: "Kaffepaus" } },
 };
+const expressions = { arg: "Arg", glad: "Glad", imponerad: "Imponerad", forvirrad: "Förvirrad" };
 let config = {
   enabled: true,
   scene: "kvall",
@@ -66,6 +72,7 @@ const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const voicePlayer = new Audio();
 const mouth = el("mouth");
 let trackPlaying = null, answerPending = false, currentTurn = null, waitTimer, waitScheduled = false;
+let pendingExpression = null;
 let mouthFrame = 0, dissolve = null;
 const anchor = new Image();
 anchor.onload = () => {
@@ -225,7 +232,13 @@ async function play(url, state, withSound = false, startAt = 0) {
 function playIdle(clip = "breath") {
   stopTrack();
   idle = clip;
-  void play("../IDLE/" + idlePaths[clip], "A-IDLE");
+  const src = Object.hasOwn(expressions, clip) ? "../UTTRYCK/" + clip + ".mp4" : "../IDLE/" + idlePaths[clip];
+  void play(src, "A-IDLE");
+}
+function resumeIdle() {
+  const clip = pendingExpression;
+  pendingExpression = null;
+  playIdle(clip && !reduced.matches ? clip : "breath");
 }
 function idleRemaining() {
   return lastActivity + (config.idleMinutes ?? 15) * 60000 - Date.now();
@@ -342,7 +355,11 @@ function nextIdle() {
   let ticket = Math.random() * total;
   for (const [key, v] of Object.entries(config.weights)) {
     ticket -= v;
-    if (ticket < 0) return key;
+    if (ticket < 0) {
+      // Each saved weight still controls the whole family, including a zero weight.
+      const clips = Object.keys(gestureGroups[key].clips);
+      return clips[Math.floor(Math.random() * clips.length)];
+    }
   }
   return "breath";
 }
@@ -358,12 +375,13 @@ function stopTrack() {
 }
 function cancelSpeech() {
   epoch++;
+  pendingExpression = null;
   clearTimeout(waitTimer);
   waitScheduled = false;
   answerPending = false;
   speechInFlight = null;
   for (const track of readySpeech.splice(0)) track.finished?.(false);
-  if (phase === "A-TALK" || phase === "ENTRÉ") playIdle();
+  if (phase === "A-TALK" || phase === "ENTRÉ" || (phase === "A-IDLE" && Object.hasOwn(expressions, idle))) playIdle();
   el("line").textContent = "";
 }
 function captureGesture() {
@@ -438,6 +456,9 @@ function showTranscript(text) {
 function speakReady() {
   const track = readySpeech.shift();
   if (!track) return false;
+  // Ready audio always starts. Replay the requested gesture afterwards if it was barely visible.
+  if (phase === "A-IDLE" && Object.hasOwn(expressions, idle) && !reduced.matches && !film.error &&
+      (film.readyState < 2 || film.currentTime < 0.3)) pendingExpression = idle;
   showTranscript(track.text);
   void startTrack(track);
   return true;
@@ -456,14 +477,14 @@ function finishSpeech(success = true) {
   voicePlayer.pause();
   track?.finished?.(success);
   el("line").textContent = "";
-  if (!speakReady()) playIdle();
+  if (!speakReady()) resumeIdle();
 }
 voicePlayer.onended = () => { if (trackPlaying?.local) finishSpeech(); };
 voicePlayer.onerror = () => { if (trackPlaying?.local) finishSpeech(false); };
 film.onended = () => {
   if (phase === "SOMNAR") return settleSleep();
   if (phase === "ENTRÉ" || phase === "A-DATOR" || phase === "VAKNAR") {
-    if (!speakReady()) playIdle();
+    if (!speakReady()) resumeIdle();
   } else if (phase === "A-TALK") {
     if (!trackPlaying?.local) finishSpeech();
   } else if (phase === "A-IDLE") {
@@ -475,11 +496,15 @@ film.onerror = () => {
   if (phase === "A-TALK" && trackPlaying) return finishSpeech(false);
   if (phase === "SOMNAR") return settleSleep();
   if (phase === "A-IDLE") {
+    if (Object.hasOwn(expressions, idle)) {
+      if (!speakReady()) resumeIdle();
+      return;
+    }
     if (anchor.complete) draw(anchor);
     return;
   }
   el("line").textContent = "Klippet kunde inte laddas.";
-  if (!speakReady()) playIdle();
+  if (!speakReady()) resumeIdle();
 };
 film.ontimeupdate = () => {
   if (phase === "A-DATOR")
@@ -641,12 +666,14 @@ async function probe(compare) {
 }
 tryReply.onclick = () => probe(false);
 el("compare").onclick = () => probe(true);
-el("sample").onclick = () => {
+function auditionSpeech(src) {
   markActivity(false);
   cancelSpeech();
   el("line").textContent = "Hej, jag heter Alina. Jag öppnar mappen och visar dig bilden.";
-  void play("../TAL/alina-sanna-musetalk-1_25x.mp4", "A-TALK", true);
-};
+  void play("../TAL/" + src, "A-TALK", true);
+}
+el("sample").onclick = () => auditionSpeech("alina-sanna-musetalk-1_25x.mp4");
+el("motion-sample")?.addEventListener("click", () => auditionSpeech("tal-med-rorelse.mp4"));
 el("computer").onclick = () => {
   markActivity(false);
   cancelSpeech();
@@ -659,7 +686,19 @@ el("sleep-preview").onclick = () => {
   cancelSpeech();
   startSleep();
 };
-for (const [id, title] of Object.entries(titles)) {
+function auditionGesture(clip) {
+  markActivity(false);
+  cancelSpeech();
+  playIdle(clip);
+}
+for (const [id, label] of Object.entries(expressions)) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.onclick = () => auditionGesture(id);
+  el("expressions")?.append(button);
+}
+for (const [id, group] of Object.entries(gestureGroups)) {
   const label = document.createElement("label");
   const output = document.createElement("output");
   const input = document.createElement("input");
@@ -668,20 +707,19 @@ for (const [id, title] of Object.entries(titles)) {
   input.max = "100";
   input.step = "1";
   input.id = "w-" + id;
-  label.append(title + " ", output, input);
-  const preview = document.createElement("button");
-  preview.type = "button";
-  preview.textContent = "Spela";
-  preview.setAttribute("aria-label", "Provspela " + title.toLowerCase());
-  preview.onclick = () => {
-    markActivity(false);
-    cancelSpeech();
-    el("line").textContent = "";
-    playIdle(id);
-  };
+  label.append(group.label + " ", output, input);
+  const previews = document.createElement("div");
+  for (const [clip, title] of Object.entries(group.clips)) {
+    const preview = document.createElement("button");
+    preview.type = "button";
+    preview.textContent = title;
+    preview.setAttribute("aria-label", "Provspela " + title.toLowerCase());
+    preview.onclick = () => auditionGesture(clip);
+    previews.append(preview);
+  }
   const row = document.createElement("div");
   row.className = "weight-row";
-  row.append(label, preview);
+  row.append(label, previews);
   el("weights").append(row);
   input.oninput = () => {
     config.weights[id] = Number(input.value);
@@ -738,6 +776,11 @@ window.addEventListener("message", (event) => {
     currentTurn = event.data.turn;
     answerPending = true;
     markActivity(true);
+    const expression = event.data.expression;
+    if (!reduced.matches && typeof expression === "string" && Object.hasOwn(expressions, expression)) {
+      pendingExpression = expression;
+      if (phase === "A-IDLE") resumeIdle();
+    }
   }
   if (event.data?.type === "alina:cancel" && event.data.turn === currentTurn) cancelSpeech();
   if (event.data?.type === "alina:wait" && event.data.turn === currentTurn && answerPending && !waitScheduled) {
