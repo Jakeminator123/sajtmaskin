@@ -295,6 +295,71 @@ const SCREENSHOT_QUESTION = "Granska designen på sajten. Utgå från skärmbild
   "Nämn ett konkret problem om du ser något, och säg om något underlag saknas.";
 
 describe("ChatInterface — Sajtagenten i samma input", () => {
+  it("svarar före en första sajt utan att skapa ett bygge", async () => {
+    useOpenClawStore.setState({ scopeKey: "/builder::builder" });
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const create = vi.fn();
+    render(<ComposerUnderTest chatId={null} welcomeConversation onCreateChat={create} />);
+    const input = screen.getByRole("textbox", { name: "Beskriv vad du vill bygga" });
+    fireEvent.change(input, { target: { value: "Hur är läget?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Skicka" }));
+    await waitFor(() => expect(agent.send).toHaveBeenCalledWith("Hur är läget?", expect.objectContaining({
+      allowBuild: false, allowArming: false, restrictBuild: true,
+    })));
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("tar frågor och köar den uttryckliga ordern från samma fält medan bygget pågår", async () => {
+    sajtagent.value = makeAgent();
+    const queue = vi.fn(() => true);
+    const build = vi.fn();
+    render(<ComposerUnderTest chatId="chat_1" welcomeConversation isBusy queueUserBuild={queue} onSendMessage={build} />);
+    await typeAndSend("Hur är läget?");
+    expect(sajtagent.value.send).toHaveBeenCalledWith("Hur är läget?", expect.objectContaining({ allowBuild: false }));
+    await typeAndSend("Kan du lägga till en sektion för kundomdömen?");
+    expect(queue).toHaveBeenCalledExactlyOnceWith("chat_1", "Kan du lägga till en sektion för kundomdömen?", expect.any(Object));
+    expect(build).not.toHaveBeenCalled();
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" }).value).toBe("");
+  });
+
+  it("låser upp chatten vid första chatt-ID och bevarar nästa utkast när det ursprungliga bygget avslutas", async () => {
+    const pending = Promise.withResolvers<boolean>();
+    const create = vi.fn(() => pending.promise);
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const view = render(<ComposerUnderTest chatId={null} welcomeConversation onCreateChat={create} />);
+    const welcome = screen.getByRole("textbox", { name: "Beskriv vad du vill bygga" });
+    fireEvent.change(welcome, { target: { value: "Bygg en kaffesajt" } });
+    fireEvent.click(screen.getByRole("button", { name: "Skicka" }));
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    view.rerender(<ComposerUnderTest chatId="chat_1" welcomeConversation isBusy onCreateChat={create} />);
+    await typeAndSend("Hur går det?");
+    expect(agent.send).toHaveBeenCalledWith("Hur går det?", expect.objectContaining({ allowBuild: false }));
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" });
+    fireEvent.change(field, { target: { value: "Mitt nya utkast" } });
+    await act(async () => pending.resolve(true));
+    expect(field.value).toBe("Mitt nya utkast");
+  });
+
+  it("visar vilken godkänd ändring som byggs och ber om en punkt när det finns flera", async () => {
+    const target = { chatId: "chat_1", versionId: "v1" };
+    window.__SITEMASKIN_CONTEXT = { page: "builder", chatId: target.chatId, activeVersionId: target.versionId } as typeof window.__SITEMASKIN_CONTEXT;
+    const advice = { id: "advice", role: "assistant", timestamp: 1, delivery: "complete", builderTarget: target } as const;
+    useOpenClawStore.setState({ messages: [{ ...advice, content: "1. Byt rubriken.\n2. Flytta menyn." }] });
+    sajtagent.value = makeAgent();
+    const build = vi.fn().mockResolvedValue({ status: "settled" });
+    render(<ComposerUnderTest chatId="chat_1" welcomeConversation onSendMessage={build} />);
+    await typeAndSend("Gör det");
+    expect(await screen.findByText(/Vilken ändring menar du/)).toBeTruthy();
+    expect(build).not.toHaveBeenCalled();
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" });
+    fireEvent.change(field, { target: { value: "Gör punkt 2" } });
+    expect(screen.getByText("Ändring – skapar en ny version")).toBeTruthy();
+    await typeAndSend("Gör punkt 2");
+    expect(build).toHaveBeenCalledExactlyOnceWith("Flytta menyn.", expect.any(Object));
+    expect(sajtagent.value.send).not.toHaveBeenCalled();
+  });
   it.each([
     ["Auto", SCREENSHOT_QUESTION],
     ["Fråga", SCREENSHOT_QUESTION],

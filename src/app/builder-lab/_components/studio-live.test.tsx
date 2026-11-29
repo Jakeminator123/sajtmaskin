@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createRef } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { OpenClawSendOptions } from "@/components/openclaw/useOpenClawChat";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
@@ -10,7 +11,7 @@ import {
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 import type { DeploymentHistoryRow } from "@/app/builder/useDeploymentHistory";
 import { StudioAlinaCall } from "./studio-alina-call";
-import { StudioBuildQueue } from "./studio-build-queue";
+import { StudioBuildQueue, type StudioQueueHandle } from "./studio-build-queue";
 import { versionDeploymentUrl } from "./studio-version-comparison";
 
 const { send } = vi.hoisted(() => ({ send: vi.fn() }));
@@ -113,30 +114,27 @@ it("keeps hosted voice private and blocks dispatch against a stale project scope
 });
 
 it("sends queued edits once and waits for a new confirmed version between them", async () => {
+  const ref = createRef<StudioQueueHandle>();
   const deliver = vi
     .fn()
     .mockResolvedValue({ status: "started", via: "stream" } satisfies SendMessageOutcome);
   const queue = (busy: boolean, readyVersion: string | null) => (
-    <StudioBuildQueue busy={busy} readyVersion={readyVersion} sendMessage={deliver} />
+    <StudioBuildQueue queueRef={ref} chatId="abc" busy={busy} readyVersion={readyVersion} sendMessage={deliver} />
   );
   const view = render(queue(true, null));
-  fireEvent.click(screen.getByRole("button", { name: "Byggkö" }));
   const add = (text: string) => {
-    fireEvent.change(screen.getByRole("textbox", { name: "Nästa byggändring" }), {
-      target: { value: text },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Lägg i kö" }));
+    act(() => { expect(ref.current?.add(text)).toBe(true); });
   };
   add("Byt rubrik");
   add("Lägg till kontakt");
   expect(deliver).not.toHaveBeenCalled();
   view.rerender(queue(false, "v2"));
-  await waitFor(() => expect(deliver.mock.calls).toEqual([["Byt rubrik"]]));
+  await waitFor(() => expect(deliver.mock.calls).toEqual([["Byt rubrik", undefined]]));
   view.rerender(queue(true, "v2"));
   view.rerender(queue(false, "v2"));
   expect(deliver).toHaveBeenCalledTimes(1);
   view.rerender(queue(false, "v3"));
-  await waitFor(() => expect(deliver.mock.calls).toEqual([["Byt rubrik"], ["Lägg till kontakt"]]));
+  await waitFor(() => expect(deliver.mock.calls).toEqual([["Byt rubrik", undefined], ["Lägg till kontakt", undefined]]));
 });
 
 it("releases a pending agent repair only when the queued user build starts", async () => {
@@ -146,16 +144,51 @@ it("releases a pending agent repair only when the queued user build starts", asy
     waitingAtDispatch.push(hasMissionAwaitingResult(scope));
     return { status: "started", via: "stream" } satisfies SendMessageOutcome;
   });
-  const queue = render(<StudioBuildQueue busy readyVersion={null} sendMessage={deliver} />);
+  const ref = createRef<StudioQueueHandle>();
+  const queue = render(<StudioBuildQueue queueRef={ref} chatId="abc" busy readyVersion={null} sendMessage={deliver} />);
   markMissionAwaitingResult("repair", scope);
-  fireEvent.click(screen.getByRole("button", { name: "Byggkö" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "Nästa byggändring" }), {
-    target: { value: "Byt rubrik" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Lägg i kö" }));
+  act(() => { expect(ref.current?.add("Byt rubrik")).toBe(true); });
   expect(hasMissionAwaitingResult(scope)).toBe(true);
-  queue.rerender(<StudioBuildQueue busy={false} readyVersion="v2" sendMessage={deliver} />);
+  queue.rerender(<StudioBuildQueue queueRef={ref} chatId="abc" busy={false} readyVersion="v2" sendMessage={deliver} />);
   await waitFor(() => expect(waitingAtDispatch).toEqual([false]));
+});
+
+it.each([
+  { status: "started", via: "stream" },
+  { status: "settled", as: "f3_deterministic_release" },
+] as const)("lets the user continue on the same version after $status without duplicating the sent turn", async (outcome) => {
+  const ref = createRef<StudioQueueHandle>();
+  const sendBuild = vi.fn().mockResolvedValue(outcome);
+  const queue = (busy: boolean, version: string | null) => (
+    <StudioBuildQueue queueRef={ref} chatId="abc" busy={busy} readyVersion={version} sendMessage={sendBuild} />
+  );
+  const view = render(queue(true, null));
+  act(() => {
+    ref.current?.add("Byt rubrik");
+    ref.current?.add("Flytta sidfoten", { planMode: true });
+  });
+  view.rerender(queue(false, "v1"));
+  const resume = await screen.findByRole("button", { name: "Fortsätt på vald version" });
+  expect(sendBuild).toHaveBeenCalledTimes(1);
+  fireEvent.click(resume);
+  await waitFor(() => expect(sendBuild.mock.calls).toEqual([["Byt rubrik", undefined], ["Flytta sidfoten", { planMode: true }]]));
+});
+
+it("treats a spoken request according to the currently selected mode", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ enabled: true })));
+  const build = vi.fn(() => true);
+  const call = (mode: "auto" | "agent") => <StudioAlinaCall chatId="abc" mode={mode} onClose={() => {}} submitUserBuild={build} />;
+  const view = render(call("auto"));
+  await screen.findByTestId("alina");
+  const input = screen.getByRole("textbox", { name: "Meddelande till Alina" });
+  fireEvent.change(input, { target: { value: "Byt rubriken till Välkommen" } });
+  view.rerender(call("agent"));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Skicka till Alina" })); });
+  expect(build).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledWith("Byt rubriken till Välkommen", expect.objectContaining({ restrictBuild: true, allowBuild: false }));
+  view.rerender(call("auto"));
+  fireEvent.click(screen.getByRole("button", { name: "Skicka till Alina" }));
+  expect(build).toHaveBeenCalledWith("abc", "Byt rubriken till Välkommen");
 });
 
 it("uses only the deployment address for the requested chat and version in visual comparisons", () => {

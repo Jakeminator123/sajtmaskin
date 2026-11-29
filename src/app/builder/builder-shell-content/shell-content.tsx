@@ -18,6 +18,7 @@ import { SajtagentProvider } from "@/components/builder/chat/sajtagent/Sajtagent
 import { RequireAuthModal } from "@/components/auth/require-auth-modal";
 import { registerBuilderBridge } from "@/lib/openclaw/builder-bridge";
 import { revokeOpenClawBuildConsent, useOpenClawStore } from "@/lib/openclaw/openclaw-store";
+import { isBuilderWelcomeScope } from "@/lib/builder/studio-ui";
 import { CampaignAccountBanner } from "@/components/kostnadsfri/campaign-account-banner";
 import { currentBuilderReturnTo } from "@/lib/builder/pending-builder-draft";
 import { useAuthStore } from "@/lib/auth/auth-store";
@@ -37,6 +38,7 @@ import { cn } from "@/lib/utils";
 import { ChevronLeft, Eye, MessageSquare } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { StudioQueueHandle } from "../../builder-lab/_components/studio-build-queue";
 import { BuilderLayout } from "../BuilderLayout";
 import type { BuilderViewModel } from "../useBuilderPageController";
 import {
@@ -87,9 +89,17 @@ export function BuilderShellContent(vm: BuilderViewModel & { studio?: boolean })
   const [studioLayout, setStudioLayout] = useState<"panel" | "cube" | "focus">("panel");
   const [studioDevice, setStudioDevice] = useState<PreviewDevice>("desktop");
   const [queueEpoch, setQueueEpoch] = useState(0);
+  const studioQueue = useRef<StudioQueueHandle>(null);
+  const queueUserBuild = useCallback((chatId: string, text: string, options?: Parameters<BuilderViewModel["sendMessage"]>[1]) => {
+    const queue = studioQueue.current;
+    return queue?.chatId === chatId && queue.add(text, options);
+  }, []);
+  const clearStudioQueue = useCallback(() => setQueueEpoch((value) => value + 1), []);
   const [studioCall, setStudioCall] = useState(false);
   const openStudioCall = useCallback(() => setStudioCall(true), []);
-  const studioWelcome = studio && !vm.chatId && !vm.messages.length && !vm.isCreatingChat &&
+  const hasWelcomeTurns = useOpenClawStore((state) => isBuilderWelcomeScope(state.scopeKey) &&
+    state.messages.some((message) => message.role === "user" && message.kind !== "internal"));
+  const studioWelcome = studio && !hasWelcomeTurns && !vm.chatId && !vm.messages.length && !vm.isCreatingChat &&
     !vm.isPreparingPrompt && !vm.isTemplateLoading && !vm.templateInitError && !vm.previewBuildError && !vm.currentPreviewUrl;
   const [hasMountedImportModal, setHasMountedImportModal] = useState(vm.isImportModalOpen);
   // Under `lg` (mobilflikarna) bor previewverktygen i förhandsvisningsfliken
@@ -342,7 +352,8 @@ export function BuilderShellContent(vm: BuilderViewModel & { studio?: boolean })
       >
       <BuilderHeader
         studioTools={studio ? (
-        <StudioTools vm={vm} mode={composerMode} layout={studioLayout} changeLayout={(layout) => {
+        <StudioTools vm={vm} mode={composerMode} submitUserBuild={queueUserBuild} stopQueuedBuilds={clearStudioQueue}
+          layout={studioLayout} changeLayout={(layout) => {
           setStudioLayout(layout);
           if (!isDesktopShell) setMobileTab(layout === "focus" ? "preview" : "chat");
         }} canFocus={vm.messages.length > 0 && isDesktopShell} canPublish={canDeploy} locked={isInteractionLocked}
@@ -422,6 +433,7 @@ export function BuilderShellContent(vm: BuilderViewModel & { studio?: boolean })
         onOpenVersionHistory={isDesktopShell ? undefined : () => setIsVersionSheetOpen(true)}
       />
       {studio && vm.chatId && <StudioBuildQueue key={`${vm.chatId}:${queueEpoch}`}
+        chatId={vm.chatId} queueRef={studioQueue} readOnly={composerMode === "agent"}
         busy={isInteractionLocked} sendMessage={sendMessage}
         readyVersion={vm.activeVersionId === vm.latestVersionId && !vm.isAwaitingInput && !vm.isAwaitingPlanApproval &&
           (activeVersionStatus === "ready" || activeVersionStatus === "promoted") ? vm.activeVersionId : null}
@@ -511,6 +523,7 @@ export function BuilderShellContent(vm: BuilderViewModel & { studio?: boolean })
               composerTurns={composerTurns}
               composerTurnsKept={composerTurnsKept}
               embedded={!isDesktopShell}
+              conversationTogether={studio}
               visible={isDesktopShell || mobileTab === "chat"}
               onShowPreview={showSitemapPreview}
               onOpenAlina={studio ? openStudioCall : undefined}
@@ -601,6 +614,9 @@ export function BuilderShellContent(vm: BuilderViewModel & { studio?: boolean })
             <ChatInterface
               chatId={vm.chatId}
               composerMode={composerMode}
+              welcomeConversation={studio}
+              queueUserBuild={studio ? queueUserBuild : undefined}
+              onStopQueuedBuilds={studio ? clearStudioQueue : undefined}
               projectId={vm.mediaProjectId}
               initialPrompt={vm.initialPrompt}
               auditHandoff={vm.auditHandoff}

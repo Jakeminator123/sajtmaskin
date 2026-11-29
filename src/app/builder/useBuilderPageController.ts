@@ -1,6 +1,8 @@
 "use client";
 
 import type { ChatMessage } from "@/lib/builder/types";
+import { explicitBuilderUi } from "@/lib/builder/studio-ui";
+import { bindStudioWelcomeHistory } from "@/lib/openclaw/agent-history";
 import { useChat } from "@/lib/hooks/useChat";
 import { useCssValidation } from "@/lib/hooks/useCssValidation";
 import { usePersistedChatMessages } from "@/lib/hooks/usePersistedChatMessages";
@@ -503,6 +505,7 @@ export function useBuilderPageController() {
   const rememberCreatedChatSettings = useCallback((id: string, settings: ChatGenerationSettings) => {
     createdChatSettingsRef.current = { chatId: id, ...settings };
   }, []);
+  const requestedUi = explicitBuilderUi(searchParams.get("ui"));
   const isModelTierReady = useBuilderGenerationPreferences({
     chatId,
     serverModelTier,
@@ -521,13 +524,17 @@ export function useBuilderPageController() {
   const { isCreatingChat, createNewChat, sendMessage: rawSendMessage, cancelActiveGeneration } =
     useChatMessaging({
       chatId: state.chatId,
+      builderUi: requestedUi,
       activeVersionId: derived.activeVersionId,
       // 5-2 stale-base gate: the client's current notion of the newest version,
       // distinct from `activeVersionId` (which can be a deliberately-selected
       // older version). Forwarded as `meta.engineLatestKnownVersionId`.
       latestKnownVersionId: derived.latestVersionId,
       setChatId: state.setChatId,
-      onChatCreated: rememberCreatedChatSettings,
+      onChatCreated(id, settings) {
+        rememberCreatedChatSettings(id, settings);
+        if (requestedUi === "studio" && !chatId && !state.chatIdParam) bindStudioWelcomeHistory(id);
+      },
       chatIdParam: state.chatIdParam,
       router,
       appProjectId: state.appProjectId,

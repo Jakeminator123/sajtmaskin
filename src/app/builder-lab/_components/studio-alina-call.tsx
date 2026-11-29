@@ -8,23 +8,32 @@ import { VoiceRecorder } from "@/components/forms/voice-recorder";
 import { Button } from "@/components/ui/button";
 import {
   composerAllowsAgentBuild,
+  resolveComposerDecision,
   isAgentProposalReference,
   isReadOnlyComposerRequest,
   type ComposerMode,
 } from "@/lib/builder/composer-route";
 import { resolveAgentProposalReference } from "@/lib/builder/composer-route-reference";
 import { readActiveBuilderTarget } from "@/lib/openclaw/builder-target";
+import { getBuilderBridge } from "@/lib/openclaw/builder-bridge";
+import { clearMissionAwaitingResult } from "@/lib/openclaw/agent-action-consent";
+import { isBuilderWelcomeScope } from "@/lib/builder/studio-ui";
+import { parseStopDirective } from "@/lib/openclaw/debug/armed-mandate";
 import { alinaSpeechVersion } from "@/lib/openclaw/alina-speech";
-import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
+import { readOpenClawPowers, useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import { parseOpenClawMessage } from "@/lib/openclaw/text-field-actions";
 
 export function StudioAlinaCall({
   chatId,
   mode,
+  submitUserBuild,
+  stopQueuedBuilds,
   onClose,
 }: {
   chatId: string | null;
   mode: ComposerMode;
+  submitUserBuild?: (chatId: string, text: string) => boolean;
+  stopQueuedBuilds?: () => void;
   onClose: () => void;
 }) {
   const agent = useSajtagent();
@@ -37,7 +46,7 @@ export function StudioAlinaCall({
   const mounted = useRef(false);
   const inScope = chatId
     ? scope.endsWith(`::${chatId}`)
-    : scope === "/builder" || scope === "/builder::builder";
+    : isBuilderWelcomeScope(scope);
   const ready = Boolean(voice !== "checking" && agent?.available && inScope && !agent.isStreaming);
 
   useEffect(() => {
@@ -74,6 +83,7 @@ export function StudioAlinaCall({
   const send = async (text: string) => {
     const message = text.trim();
     if (!ready || !message || !agent || sending.current) return;
+    if (parseStopDirective(message)) stopQueuedBuilds?.();
     const target = readActiveBuilderTarget();
     const proposal = isAgentProposalReference(message)
       ? resolveAgentProposalReference({
@@ -86,13 +96,55 @@ export function StudioAlinaCall({
       setNotice(proposal.message);
       return;
     }
+    const allowBuild = Boolean(chatId) && composerAllowsAgentBuild({ mode, text: message });
+    const armed = readOpenClawPowers().armedAutonomy;
+    const decision = resolveComposerDecision({
+      mode, text: message, hasChat: Boolean(chatId), welcomeConversation: !chatId,
+      hasAttachments: false, agentAvailable: agent.available, agentCanBuild: armed,
+    });
+    if (proposal?.kind === "resolved" && mode === "auto" && allowBuild && !armed) {
+      const bridge = getBuilderBridge();
+      const { builderTarget, instruction } = proposal.reference;
+      if (!bridge?.canSend() || bridge.getChatId() !== builderTarget.chatId ||
+        bridge.getActiveVersionId() !== builderTarget.versionId) {
+        setNotice("Förslaget behöver en ledig byggare på samma version. Ditt utkast finns kvar.");
+        return;
+      }
+      sending.current = true;
+      try {
+        clearMissionAwaitingResult();
+        const outcome = await bridge.sendMessage(instruction);
+        if (!mounted.current || useOpenClawStore.getState().scopeKey !== scope) return;
+        if (outcome.status === "failed" || outcome.status === "aborted" ||
+          (outcome.status === "rejected" && !outcome.turnRecorded)) {
+          setNotice("Ändringen kunde inte slutföras. Ditt utkast finns kvar.");
+          return;
+        }
+        setDraft((current) => current.trim() === message ? "" : current);
+        setNotice("Du kan följa ändringen i projektets chatt.");
+      } catch {
+        if (mounted.current) setNotice("Ändringen kunde inte skickas. Ditt utkast finns kvar.");
+      } finally {
+        sending.current = false;
+      }
+      return;
+    }
+    if (chatId && submitUserBuild && allowBuild && decision.route === "build" && !proposal) {
+      if (submitUserBuild(chatId, message)) {
+        setDraft("");
+        setNotice("Din ändring har tagits emot i projektets byggkö.");
+      } else {
+        setNotice("Projektet kan inte ta emot byggändringen ännu. Ditt utkast finns kvar.");
+      }
+      return;
+    }
     sending.current = true;
     setNotice("");
     let accepted = false;
     try {
       await agent.send(message, {
         alinaVoice: voice === "ready",
-        allowBuild: Boolean(chatId) && composerAllowsAgentBuild({ mode, text: message }),
+        allowBuild,
         restrictBuild: !chatId || mode === "agent" || isReadOnlyComposerRequest(message),
         allowArming: Boolean(chatId),
         proposalReference: proposal?.kind === "resolved" ? proposal.reference : undefined,

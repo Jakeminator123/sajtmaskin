@@ -3,6 +3,7 @@ import { useOpenClawStore, type OpenClawMessage } from "./openclaw-store";
 import {
   AGENT_MESSAGES_MAX_PER_POST,
   AGENT_MESSAGE_MAX_CONTENT_CHARS,
+  bindStudioWelcomeHistory,
   hydrateAgentHistory,
   persistAgentMessages,
   resetAgentHistoryForTests,
@@ -23,6 +24,40 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("studions första konversation", () => {
+  function start() {
+    useOpenClawStore.setState({ scopeKey: "/builder::builder", messages: [
+      { ...message("q", "Hur skulle en sajt för mitt kafé se ut?"), role: "user", allowBuild: false },
+      { ...message("a", "Jag föreslår en meny med dagens kaffe."), delivery: "complete", consentAtSend: true },
+      { ...message("draft", "Pågående svar"), delivery: "streaming" },
+      { ...message("technical", "Byggstatus"), kind: "internal" },
+    ] });
+    fetchMock.mockImplementation(async (_url, init) => Response.json(init ? { persisted: true } : { messages: [] }));
+    bindStudioWelcomeHistory("created-chat");
+  }
+
+  it("visar välkomstsamtalet före första byggmeddelandet i just den nya chatten", async () => {
+    start();
+    const posted = JSON.parse(fetchMock.mock.calls[0][1].body).messages;
+    expect(posted.map((item: { id: string }) => item.id)).toEqual(["q", "a"]);
+    useOpenClawStore.getState().setScope("/builder::builder::created-chat");
+    await hydrateAgentHistory("created-chat", () => true);
+    const messages = useOpenClawStore.getState().messages;
+    expect(messages.map((item) => item.id)).toEqual(["q", "a"]);
+    expect(messages.every((item) => item.hydrated && item.anchorBuilderMessageIndex === 0 && !item.consentAtSend && !item.allowBuild)).toBe(true);
+  });
+
+  it("överför inte välkomstsamtalet när en annan sajt öppnas", async () => {
+    start();
+    useOpenClawStore.getState().setScope("/builder::builder::another-chat");
+    await hydrateAgentHistory("another-chat", () => true);
+    expect(useOpenClawStore.getState().messages).toEqual([]);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url)).toEqual([
+      expect.stringContaining("/created-chat/agent-messages"),
+    ]);
+  });
 });
 
 describe("persistAgentMessages", () => {

@@ -1,33 +1,59 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ListPlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { clearMissionAwaitingResult } from "@/lib/openclaw/agent-action-consent";
 import type { BuilderViewModel } from "@/app/builder/useBuilderPageController";
 
-type Item = { id: number; text: string };
+type BuildOptions = Parameters<BuilderViewModel["sendMessage"]>[1];
+type Item = { id: number; text: string; options?: BuildOptions };
+
+export interface StudioQueueHandle {
+  chatId: string;
+  add(text: string, options?: BuildOptions): boolean;
+}
 
 export function StudioBuildQueue({
+  chatId,
+  queueRef,
+  readOnly = false,
   busy,
   readyVersion,
   sendMessage,
 }: {
+  chatId: string;
+  queueRef: Ref<StudioQueueHandle>;
+  readOnly?: boolean;
   busy: boolean;
   /** Only the selected, usable latest version while the builder accepts a follow-up. */
   readyVersion: string | null;
   sendMessage: BuilderViewModel["sendMessage"];
 }) {
   const [items, setItems] = useState<Item[]>([]);
-  const [draft, setDraft] = useState("");
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const [failed, setFailed] = useState(false);
   const [dispatching, setDispatching] = useState<number | null>(null);
-  const sentFrom = useRef<string | null>(null);
+  const [sentFrom, setSentFrom] = useState<string | null>(null);
   const inFlight = useRef(false);
   const lastUsableVersion = useRef<string | null>(null);
   const serial = useRef(0);
   const mounted = useRef(false);
+
+  useImperativeHandle(queueRef, () => ({
+    chatId,
+    add(text, options) {
+      if (readOnly || (!busy && !readyVersion) || !text.trim()) return false;
+      if (!items.length) {
+        setFailed(false);
+        setSentFrom(busy ? lastUsableVersion.current : null);
+      }
+      const item = { id: ++serial.current, text, options };
+      setItems((current) => [...current, item]);
+      setExpanded(true);
+      return true;
+    },
+  }), [busy, chatId, items.length, readOnly, readyVersion]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -40,21 +66,22 @@ export function StudioBuildQueue({
     const next = items[0];
     if (
       !next ||
+      readOnly ||
       busy ||
       failed ||
       !readyVersion ||
-      readyVersion === sentFrom.current ||
+      readyVersion === sentFrom ||
       inFlight.current
     )
       return;
     inFlight.current = true;
-    sentFrom.current = readyVersion;
+    setSentFrom(readyVersion);
     setDispatching(next.id);
     async function deliver() {
       try {
         // A queued edit belongs to the user, including when an agent repair never started.
         clearMissionAwaitingResult();
-        const outcome = await sendMessage(next.text);
+        const outcome = await sendMessage(next.text, next.options);
         if (!mounted.current) return;
         if (outcome.status === "rejected") {
           if (outcome.turnRecorded) setItems((list) => list.filter((item) => item.id !== next.id));
@@ -72,9 +99,10 @@ export function StudioBuildQueue({
       }
     }
     void deliver();
-  }, [items, busy, readyVersion, failed, sendMessage]);
+  }, [items, busy, readOnly, readyVersion, sentFrom, failed, sendMessage]);
 
-  if (!busy && !items.length && !expanded) return null;
+  if (!items.length) return null;
+  const waitingOnSameVersion = !busy && dispatching === null && readyVersion !== null && sentFrom === readyVersion;
   return (
     <div className="bg-background relative z-10 shrink-0 border-b px-3 py-1 text-sm">
       <Button
@@ -87,29 +115,6 @@ export function StudioBuildQueue({
       </Button>
       {expanded && (
         <div className="max-h-48 max-w-3xl space-y-1 overflow-y-auto py-1">
-          <form
-            className="flex gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const text = draft.trim();
-              if (!text) return;
-              if (!items.length && busy) sentFrom.current = lastUsableVersion.current;
-              const item = { id: ++serial.current, text };
-              setItems((list) => [...list, item]);
-              setDraft("");
-            }}
-          >
-            <input
-              aria-label="Nästa byggändring"
-              placeholder="Ändring att bygga efteråt…"
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              className="min-w-0 flex-1 rounded-md border px-2"
-            />
-            <Button size="sm" disabled={!draft.trim()}>
-              Lägg i kö
-            </Button>
-          </form>
           {items.map((item) => (
             <div key={item.id} className="flex items-center justify-between gap-2">
               <span className="truncate">{item.text}</span>
@@ -127,19 +132,20 @@ export function StudioBuildQueue({
               )}
             </div>
           ))}
-          {failed && (
+          {readOnly && <p role="status">Kön är pausad i frågeläget.</p>}
+          {!readOnly && (failed || waitingOnSameVersion) && (
             <div role="alert">
-              Byggkön pausades. Kontrollera senaste versionen.{" "}
+              {failed ? "Byggkön pausades." : "Nästa ändring väntar på en ny färdig version."}{" "}
               <Button
                 variant="outline"
                 size="sm"
-                disabled={!readyVersion}
+                disabled={busy || !readyVersion || dispatching !== null}
                 onClick={() => {
-                  sentFrom.current = null;
+                  setSentFrom(null);
                   setFailed(false);
                 }}
               >
-                Fortsätt kön
+                Fortsätt på vald version
               </Button>
             </div>
           )}

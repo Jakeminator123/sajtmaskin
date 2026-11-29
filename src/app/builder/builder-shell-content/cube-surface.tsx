@@ -81,6 +81,7 @@ export interface BuilderCubeSurfaceProps {
   composerTurnsKept: number;
   /** Använd hela chattytan med flikar, utan flyttbara kort. */
   embedded?: boolean;
+  conversationTogether?: boolean;
   /** Det omgivande skalets chattflik är synlig. */
   visible?: boolean;
   onOpenAlina?: () => void;
@@ -128,6 +129,7 @@ export function BuilderCubeSurface({
   composerTurns,
   composerTurnsKept,
   embedded = false,
+  conversationTogether = false,
   visible = true,
   onShowPreview,
   onOpenAlina,
@@ -164,7 +166,7 @@ export function BuilderCubeSurface({
   const [trackedTurns, setTrackedTurns] = useState(composerTurns);
   if (trackedTurns !== composerTurns) {
     setTrackedTurns(composerTurns);
-    if (composerTurns > trackedTurns && !cardsMode && activeFace === "chat") {
+    if (!conversationTogether && composerTurns > trackedTurns && !cardsMode && activeFace === "chat") {
       setActiveFace("answers");
     }
   }
@@ -173,7 +175,7 @@ export function BuilderCubeSurface({
   const [trackedKept, setTrackedKept] = useState(composerTurnsKept);
   if (trackedKept !== composerTurnsKept) {
     setTrackedKept(composerTurnsKept);
-    if (composerTurnsKept > trackedKept && !cardsMode && activeFace === "answers") {
+    if (!conversationTogether && composerTurnsKept > trackedKept && !cardsMode && activeFace === "answers") {
       setActiveFace("chat");
     }
   }
@@ -185,8 +187,11 @@ export function BuilderCubeSurface({
     // oläst.
     if (trackedCount === 0) setSeenCount(messageCount);
   }
+  const inlineConversation = conversationTogether && !cardsMode;
+  const timelineInChat = inlineConversation && activeFace !== "answers";
+  const composerInHistory = inlineConversation && activeFace === "answers";
   const answersVisible = visible &&
-    (cardsMode ? !layout.folded.includes("answers") : activeFace === "answers");
+    (cardsMode ? !layout.folded.includes("answers") : activeFace === "answers" || (inlineConversation && activeFace === "chat"));
   if (answersVisible && seenCount !== messageCount) setSeenCount(messageCount);
   const unread = answersVisible ? 0 : Math.max(0, messageCount - seenCount);
 
@@ -244,7 +249,9 @@ export function BuilderCubeSurface({
           // komposern slutjusteras: innehåll som svämmar över uppåt i en
           // slutjusterad flexbox går inte att rulla till.
           <div className="flex h-full min-h-0 flex-col overflow-y-auto">
-            {!cardsMode ? (
+            {timelineInChat ? (
+              <RelocationOutlet slot={slots.timeline} className="relative min-h-0 flex-1 overflow-hidden" />
+            ) : !cardsMode && !inlineConversation ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-4 text-center">
                 <span className="bg-primary/10 text-primary flex size-10 items-center justify-center rounded-full">
                   <MessageSquare className="size-5" aria-hidden="true" />
@@ -280,22 +287,24 @@ export function BuilderCubeSurface({
                   </button>
                 </div>
               ) : null}
-              <RelocationOutlet slot={slots.composer} />
+              {!composerInHistory && <RelocationOutlet slot={slots.composer} />}
             </div>
           </div>
         ),
       },
       answers: {
-        label: "Svar",
+        label: inlineConversation ? "Historik" : "Svar",
         icon: <Bot />,
         badge: unread > 0 ? unread : undefined,
         content: (
           <div className="flex h-full min-h-0 flex-col">
-            <RelocationOutlet
+            {!timelineInChat && <RelocationOutlet
               slot={slots.timeline}
               className="relative min-h-0 flex-1 overflow-hidden"
-            />
-            {!cardsMode ? (
+            />}
+            {composerInHistory ? (
+              <RelocationOutlet slot={slots.composer} />
+            ) : !cardsMode && !inlineConversation ? (
               <div className="border-border/60 shrink-0 border-t p-2">
                 <button type="button" onClick={showChat} className={`${FACE_BUTTON_CLASS} w-full`}>
                   <PenLine className="size-3" aria-hidden="true" />
@@ -369,6 +378,9 @@ export function BuilderCubeSurface({
       agent?.available,
       agent?.configured,
       composerStatus,
+      inlineConversation,
+      timelineInChat,
+      composerInHistory,
       isStreaming,
       cardsMode,
       locked,

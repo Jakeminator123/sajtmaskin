@@ -12,7 +12,9 @@
 
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import { useOpenClawStore, type OpenClawMessage } from "@/lib/openclaw/openclaw-store";
-import type { AgentMessageKind } from "@/lib/openclaw/agent-message-kind";
+import { classifyAgentMessage, type AgentMessageKind } from "@/lib/openclaw/agent-message-kind";
+import { isBuilderWelcomeScope } from "@/lib/builder/studio-ui";
+import { parseOpenClawMessage } from "./text-field-actions";
 
 export interface PersistedAgentMessage {
   id: string;
@@ -33,6 +35,27 @@ export function agentMessagesUrl(chatId: string): string {
 
 /** Rader som redan kvitterats (eller kommit från servern) — skickas aldrig om. */
 const persistedIds = new Set<string>();
+
+// Only the first creation response can bind the current tab's welcome transcript.
+// A normal project navigation never calls this function.
+let welcomeHistory: { chatId: string; messages: OpenClawMessage[] } | null = null;
+
+export function bindStudioWelcomeHistory(chatId: string): void {
+  const state = useOpenClawStore.getState();
+  if (!isBuilderWelcomeScope(state.scopeKey) || !chatId || welcomeHistory?.chatId === chatId) return;
+  const messages: OpenClawMessage[] = [];
+  for (const message of state.messages) {
+    if (message.hydrated || message.builderTarget || classifyAgentMessage(message) !== "chat" ||
+      (message.role === "assistant" && message.delivery !== "complete")) continue;
+    const content = message.role === "assistant" ? parseOpenClawMessage(message.content).visibleContent : message.content;
+    if (content.trim()) messages.push({
+      id: message.id, role: message.role, content, timestamp: message.timestamp, kind: "chat", anchorBuilderMessageIndex: 0,
+    });
+  }
+  if (!messages.some((message) => message.role === "user")) return;
+  welcomeHistory = { chatId, messages };
+  void persistAgentMessages(chatId, messages);
+}
 
 /** Speglar routens gränser (`agent-messages/route.ts`): rader per POST och tecken per rad. */
 export const AGENT_MESSAGES_MAX_PER_POST = 20;
@@ -99,6 +122,12 @@ export async function hydrateAgentHistory(
   chatId: string,
   isStillCurrent: () => boolean,
 ): Promise<number> {
+  if (isStillCurrent() && welcomeHistory) {
+    if (welcomeHistory.chatId === chatId) {
+      useOpenClawStore.getState().hydrateMessages(welcomeHistory.messages.map((message) => ({ ...message, hydrated: true })));
+    }
+    welcomeHistory = null;
+  }
   try {
     const res = await fetch(agentMessagesUrl(chatId));
     if (!res.ok) return 0;
@@ -162,5 +191,6 @@ async function postBatch(chatId: string, batch: readonly OpenClawMessage[]): Pro
 }
 
 export function resetAgentHistoryForTests(): void {
+  welcomeHistory = null;
   persistedIds.clear();
 }

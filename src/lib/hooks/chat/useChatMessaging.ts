@@ -84,9 +84,10 @@ export function useChatMessaging(params: ChatMessagingParams): ChatMessagingRetu
       // React state has caught up.
       if (params.buildIntent && !p.has("buildIntent")) p.set("buildIntent", params.buildIntent);
       if (params.buildMethod && !p.has("buildMethod")) p.set("buildMethod", params.buildMethod);
+      if (params.builderUi) p.set("ui", params.builderUi);
       return p;
     },
-    [params.buildIntent, params.buildMethod],
+    [params.buildIntent, params.buildMethod, params.builderUi],
   );
 
   const sharedDeps = {

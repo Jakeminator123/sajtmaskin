@@ -30,6 +30,7 @@ import type { ComposerMode } from "@/lib/builder/composer-route";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import { useWelcomeComposer } from "@/lib/builder/welcome-composer-bridge";
 import { renameProjectIfNameIs } from "@/lib/projects/project-client";
+import { projectsHref } from "@/lib/builder/studio-ui";
 import { fillChatInput } from "@/lib/builder/fill-chat-input";
 import { EXAMPLE_PROMPTS } from "../_lib/mock-data";
 import { StudioVersionComparison, versionDeploymentUrl } from "./studio-version-comparison";
@@ -168,6 +169,8 @@ export function StudioTools({
   setCall,
   vm,
   mode,
+  submitUserBuild,
+  stopQueuedBuilds,
   layout,
   changeLayout,
   canFocus,
@@ -186,6 +189,8 @@ export function StudioTools({
   setCall: (open: boolean) => void;
   vm: BuilderViewModel;
   mode: ComposerMode;
+  submitUserBuild: (chatId: string, text: string) => boolean;
+  stopQueuedBuilds: () => void;
   layout: Layout;
   changeLayout: (mode: Layout) => void;
   canFocus: boolean;
@@ -297,13 +302,13 @@ export function StudioTools({
       disabled: !vm.chatId || !vm.activeVersionId || locked,
     },
     { label: "Publicera", run: vm.handleOpenDeployDialog, disabled: !canPublish },
-    { label: "Mina projekt", run: () => vm.router.push("/projects") },
+    { label: "Mina projekt", run: () => vm.router.push(projectsHref("studio")) },
     { label: "Köp krediter", run: () => vm.router.push("/buy-credits") },
     { label: "Mitt konto", run: () => vm.router.push("/konto") },
   ];
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-      <Link href="/projects" aria-label="Mina projekt">
+      <Link href={projectsHref("studio")} aria-label="Mina projekt">
         <LabLogo
           building={vm.isAnyStreaming}
           launches={vm.effectiveVersionsList.length}
@@ -372,6 +377,8 @@ export function StudioTools({
           {call && (
             <StudioAlinaCall
               key={vm.chatId ?? "start"}
+              submitUserBuild={submitUserBuild}
+              stopQueuedBuilds={stopQueuedBuilds}
               chatId={vm.chatId}
               mode={mode}
               onClose={() => setCall(false)}

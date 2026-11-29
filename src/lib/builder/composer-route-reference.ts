@@ -5,7 +5,7 @@ import {
   classifyAgentMessage,
 } from "@/lib/openclaw/agent-message-kind";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
-import { isSingleAgentProposalReference } from "./composer-route";
+import { classifyComposerIntent, isImplicitProposalAcceptance, isSingleAgentProposalReference } from "./composer-route";
 
 export type AgentProposalReference = {
   agentMessageId: string;
@@ -107,16 +107,32 @@ export function resolveAgentProposalReference(input: {
     return clarify("Öppna den chatt och version som förslaget gäller först.");
   }
   const selections = [...input.text.replace(/\s+/gu, " ").matchAll(SELECTED_POINT)];
-  if (!isSingleAgentProposalReference(input.text) || selections.length !== 1) {
+  const implicit = isImplicitProposalAcceptance(input.text);
+  if (!implicit && (!isSingleAgentProposalReference(input.text) || selections.length !== 1)) {
     return clarify("Ange exakt en numrerad punkt från Sajtagentens senaste förslag.");
   }
-  const selectedPart = pointNumber(selections[0][1]);
-  if (!selectedPart) return clarify("Ange ett giltigt punktnummer från förslaget.");
+  const requestedNumber = implicit ? null : pointNumber(selections[0][1]);
+  if (!implicit && !requestedNumber) return clarify("Ange ett giltigt punktnummer från förslaget.");
 
   for (let index = input.messages.length - 1; index >= 0; index--) {
     const source = input.messages[index];
-    if (!isChatRecommendation(source)) continue;
-    const points = numberedPoints(source.content);
+    if (implicit && source.role === "user") break;
+    if (!isChatRecommendation(source)) {
+      if (implicit && source.role === "assistant" && classifyAgentMessage(source) === "chat") break;
+      continue;
+    }
+    let points = numberedPoints(source.content);
+    if (implicit && points.length === 1 &&
+      classifyComposerIntent(points[0].text.replace(/^[*_]+/u, "")) !== "build") {
+      return clarify("Vad vill du att jag ändrar på sajten?");
+    }
+    if (implicit && !points.length) {
+      // Only a clearly labelled, standalone recommendation can stand in for a
+      // numbered point. Keep the whole instruction and all its qualifications.
+      const single = /^(?:mitt förslag(?: är att)?|jag föreslår att|min rekommendation(?: är att)?|my suggestion|i recommend)[ \t:]+(.+)$/iu.exec(source.content.trim());
+      if (!single) break;
+      points = [{ number: "1", text: single[1].trim() }];
+    }
     if (!points.length) continue;
     // Select the latest advice before checking its target: stale advice never falls back.
     if (
@@ -126,6 +142,11 @@ export function resolveAgentProposalReference(input: {
       return clarify(
         "Det senaste förslaget gäller en annan chatt eller version. Be om ett nytt förslag.",
       );
+    if (implicit && points.length !== 1) {
+      return clarify("Vilken ändring menar du? Skriv till exempel ”gör punkt 2”.");
+    }
+    const selectedPart = requestedNumber ?? points[0].number;
+    if (!selectedPart) return clarify("Vilken ändring vill du göra?");
     const matches = points.filter((point) => point.number === selectedPart);
     if (matches.length !== 1) {
       return clarify(
@@ -146,5 +167,6 @@ export function resolveAgentProposalReference(input: {
       },
     };
   }
-  return clarify("Jag hittar inget numrerat förslag. Be Sajtagenten om tydliga punkter först.");
+  return clarify(implicit ? "Vad vill du att jag ändrar på sajten?" :
+    "Jag hittar inget numrerat förslag. Be Sajtagenten om tydliga punkter först.");
 }

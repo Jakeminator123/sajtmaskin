@@ -220,6 +220,19 @@ function normalize(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+function isSocialMessage(text: string): boolean {
+  return /^(?:(?:hej(?: hej)?|hejsan|hallå|god morgon|god kväll|hi|hello)(?:[\s,!]+(?:hur (?:är läget|mår du)|how are you))?|hur (?:är läget|mår du)|tack(?: så mycket)?|thanks|thank you|how are you)[\s.!?？]*$/iu.test(text.trim());
+}
+
+/** Distinguish a polite order with a site object from a question about capability. */
+export function isPoliteSiteChange(text: string): boolean {
+  const opener = POLITE_BUILD_REQUEST.exec(text);
+  if (!opener || REVIEW_TERMS.test(text) || isReadOnlyComposerRequest(text)) return false;
+  const target = text.slice(opener[0].length).trim();
+  return (matchesAtStart(REVIEW_SITE_TARGET, target) || matchesAtStart(REVIEW_REWRITE_TARGET, target)) &&
+    reviewClauseChange(text) === "positive";
+}
+
 /**
  * En artig begäran som börjar med ett ändringsverb: «Kan du lägga in den här
  * loggan i sidhuvudet?», «Skulle du kunna byta bilden?», «Can you use this as
@@ -341,6 +354,11 @@ function matchProposalReference(rawText: string): { text: string; match: RegExpE
   return match && matchesAtStart(PROPOSAL_REFERENCE, text) ? { text, match } : null;
 }
 
+/** A short acceptance refers to what was just discussed in this conversation. */
+export function isImplicitProposalAcceptance(rawText: string): boolean {
+  return /^(?:ja[\s,]+|yes[\s,]+)?(?:fixa (?:den|det)|rätta (?:den|det)|gör (?:det|så)|genomför (?:det|förslaget)|fix (?:it|that)|do (?:it|that))[\s.!]*$/iu.test(normalize(rawText));
+}
+
 /** Only this narrow grammar may resolve exactly one recommendation. */
 export function isSingleAgentProposalReference(rawText: string): boolean {
   const result = matchProposalReference(rawText);
@@ -353,6 +371,7 @@ export function isSingleAgentProposalReference(rawText: string): boolean {
 
 /** Recognize reference intent before build verbs, including ambiguous/multiple points. */
 export function isAgentProposalReference(rawText: string): boolean {
+  if (isImplicitProposalAcceptance(rawText)) return true;
   const result = matchProposalReference(rawText);
   if (!result) return false;
   const { text, match } = result;
@@ -381,6 +400,7 @@ export function classifyComposerIntent(rawText: string): ComposerIntent {
   if (parseArmingDirective(text) || parseStopDirective(text, "leading")) return "agent";
 
   const lower = text.toLowerCase();
+  if (isSocialMessage(text)) return "agent";
   const endsWithQuestion = /[?？]\s*$/u.test(text);
   const opensWithQuestion = QUESTION_OPENERS.test(lower) && matchesAtStart(QUESTION_OPENERS, lower);
   const opensWithBuild = matchesAtStart(BUILD_OPENERS, lower);
@@ -539,18 +559,20 @@ export function isExplicitOpenClawSiteReview(rawText: string): boolean {
  * regeln skickade i praktiken varje agentbygge till ett godkännandekort.
  */
 export function composerAllowsAgentBuild(input: { mode: ComposerMode; text: string }): boolean {
-  if (input.mode === "agent" || !normalize(input.text)) return false;
+  if (input.mode === "agent" || !normalize(input.text) || isSocialMessage(input.text)) return false;
   if (isReadOnlyComposerRequest(input.text) || isExplicitOpenClawSiteReview(input.text) || parseStopDirective(input.text)) {
     return false;
   }
-  return !opensWithQuestionWord(input.text);
+  return isPoliteSiteChange(input.text) || !opensWithQuestionWord(input.text);
 }
 
 export interface ResolveComposerRouteInput {
   mode: ComposerMode;
   text: string;
-  /** `false` före första bygget — agentärenden kan inte skickas ännu. */
+  /** A saved project chat exists. */
   hasChat: boolean;
+  /** Studio can answer ordinary text questions before the first project build. */
+  welcomeConversation?: boolean;
   /** Filer, Figma-länk eller inspect-punkter vid detta utskick. */
   hasAttachments: boolean;
   /** Valda bilder och dokument som agentens läsväg stöder. */
@@ -588,7 +610,7 @@ export interface ComposerDecision {
 }
 
 function agentBlockReason(input: ResolveComposerRouteInput): ComposerBlockReason {
-  if (!input.hasChat) return "no-chat";
+  if (!input.hasChat && !input.welcomeConversation) return "no-chat";
   if (!input.agentAvailable) return input.agentConfigured ? "agent-unavailable" : "agent-not-configured";
   return "attachments";
 }
@@ -599,7 +621,7 @@ function agentBlockReason(input: ResolveComposerRouteInput): ComposerBlockReason
  */
 export function resolveComposerDecision(input: ResolveComposerRouteInput): ComposerDecision {
   const agentMessageTooLong = input.text.trim().length > OPENCLAW_CHAT_MAX_CONTENT_CHARS;
-  const agentReachable = input.agentAvailable && input.hasChat &&
+  const agentReachable = input.agentAvailable && (input.hasChat || (input.welcomeConversation && !input.hasAttachments)) &&
     (!input.hasAttachments || input.hasAgentReadableAttachments === true);
   const toAgent = (): ComposerDecision => {
     if (!agentReachable) return { route: "blocked", blockReason: agentBlockReason(input) };
@@ -617,10 +639,19 @@ export function resolveComposerDecision(input: ResolveComposerRouteInput): Compo
   }
   if (input.mode === "build") return { route: "build" };
   if (input.builderAwaitingReply) return { route: "build", answersBuilder: true };
-  // Första bygget: allt är en beställning, även en artig fråga
-  // («Kan du göra en sida för mitt kafé?»).
-  if (!input.hasChat) return { route: "build" };
+  // Studio can discuss an idea before the first build. A request for a specific
+  // site still creates it directly, including when phrased as a polite question.
+  if (!input.hasChat) {
+    if (input.welcomeConversation && !input.hasAttachments && classifyComposerIntent(input.text) === "agent") {
+      const opener = POLITE_BUILD_REQUEST.exec(input.text);
+      const object = opener && input.text.slice(opener[0].length).trim();
+      const newSite = object && /^(?:en|ett|a|an|min|mitt|my|our)\s+(?:(?:ny|nytt|new)\s+)?(?:webb(?:sajt|sida|plats|app)|hemsida|sajt|sida|app|site|website|web app|page)(?=\s|[?.!]|$)/iu.test(object);
+      if (!newSite && !isPoliteSiteChange(input.text)) return toAgent();
+    }
+    return { route: "build" };
+  }
   const intent = classifyComposerIntent(input.text);
+  if (input.agentCanBuild === false && isPoliteSiteChange(input.text)) return { route: "build" };
   if (intent === "build") {
     // En längdgräns får inte flytta en stopptur förbi agentens spärrar.
     if (agentMessageTooLong && parseStopDirective(input.text)) return toAgent();
@@ -707,6 +738,7 @@ export function describeComposerDecision(
     hasChat: boolean;
     /** Ett bygge pågår; byggvägen väntar tills det är klart. */
     builderLocked?: boolean;
+    canQueue?: boolean;
     /** Ingen text och inga bilagor ännu. */
     emptyDraft?: boolean;
     /** Vad som ligger med, så att blockeringen kan säga det (V-riggen 2026-11-11). */
@@ -765,6 +797,11 @@ export function describeComposerDecision(
     };
   }
   if (context.builderLocked) {
+    if (context.canQueue) return {
+      tone: "build",
+      label: "Ändring – läggs i kö",
+      hint: "Ändringen byggs när en ny version är klar. Du kan fortsätta ställa frågor här.",
+    };
     return {
       tone: "build",
       label: "Ändring – väntar på pågående bygge",

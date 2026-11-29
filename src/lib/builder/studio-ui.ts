@@ -1,5 +1,17 @@
 export type BuilderUi = "classic" | "studio";
 
+export function explicitBuilderUi(value: string | null): BuilderUi | undefined {
+  return value === "classic" || value === "studio" ? value : undefined;
+}
+
+export function projectsHref(ui?: BuilderUi): string {
+  return ui ? `/projects?ui=${ui}` : "/projects";
+}
+
+export function isBuilderWelcomeScope(scope: string): boolean {
+  return scope === "/builder" || scope === "/builder::builder";
+}
+
 // Release switch for the ordinary /builder entry. Preview also supports explicit opt-in.
 export const DEFAULT_BUILDER_UI: BuilderUi = "classic";
 
@@ -18,8 +30,8 @@ export function builderResetHref(
   restartedFrom?: string | null,
 ): string {
   const next = new URLSearchParams();
-  const ui = search.get("ui");
-  if (ui === "studio" || ui === "classic") next.set("ui", ui);
+  const ui = explicitBuilderUi(search.get("ui"));
+  if (ui) next.set("ui", ui);
   if (restartedFrom) next.set("restartedFrom", restartedFrom);
   const query = next.toString();
   return query ? `/builder?${query}` : "/builder";

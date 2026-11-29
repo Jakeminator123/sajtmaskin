@@ -43,6 +43,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import {
   classifyComposerIntent,
+  isPoliteSiteChange,
   composerAllowsAgentBuild,
   describeComposerDecision,
   hasScopedComposerChangeRestriction,
@@ -63,6 +64,7 @@ import { readTaskAttachmentIds } from "@/lib/openclaw/read-task-input";
 import { appendProjectMediaLibraryScope } from "@/lib/media/project-media-library";
 import { useOpenClawPowers } from "@/components/openclaw/useOpenClawPowers";
 import { useSajtagent } from "./sajtagent/SajtagentProvider";
+import { isBuilderWelcomeScope } from "@/lib/builder/studio-ui";
 import { SajtagentAvatar } from "./sajtagent/SajtagentAvatar";
 import type { AuditComposerToken } from "@/lib/builder/audit-handoff";
 import { builderModeToggleClassName } from "@/lib/builder/icon-language";
@@ -171,6 +173,9 @@ function getExtensionFromDataUrl(dataUrl?: string): string {
 
 interface ChatInterfaceProps {
   composerMode?: ComposerMode;
+  welcomeConversation?: boolean;
+  queueUserBuild?: (chatId: string, text: string, options: MessageOptions) => boolean;
+  onStopQueuedBuilds?: () => void;
   chatId: string | null;
   projectId?: string | null;
   initialPrompt?: string | null;
@@ -289,6 +294,9 @@ const ROUTE_TONE_STYLE: Record<ComposerRouteTone, { icon: LucideIcon; text: stri
 export function ChatInterface({
   chatId,
   composerMode = "auto",
+  welcomeConversation = false,
+  queueUserBuild,
+  onStopQueuedBuilds,
   projectId,
   initialPrompt,
   auditHandoff = null,
@@ -310,7 +318,7 @@ export function ChatInterface({
   onTurnKept,
 }: ChatInterfaceProps) {
   const [input, setInput] = useState("");
-  const [isSending, setIsSending] = useState(false);
+  const [clarification, setClarification] = useState<{ chatId: string | null; text: string; question: string } | null>(null);
   const [promptAssistBusy, setPromptAssistBusy] = useState(false);
   const [files, setFiles] = useState<UploadedFile[]>([]);
   const [selectedSource, setSelectedSource] = useState<{ chatId: typeof chatId; source: SelectedSourcePage; imageId?: string }>();
@@ -319,6 +327,8 @@ export function ChatInterface({
   const [isMediaDrawerOpen, setIsMediaDrawerOpen] = useState(false);
   const videoScope = JSON.stringify([chatId, projectId]);
   const composerScope = useMemo(() => ({ key: videoScope }), [videoScope]);
+  const [sendingScope, setSendingScope] = useState<typeof composerScope | null>(null);
+  const isSending = sendingScope === composerScope;
   const activeComposerScopeRef = useRef(composerScope);
   activeComposerScopeRef.current = composerScope;
   const [preparedVideoScope, setPreparedVideoScope] = useState<string>();
@@ -396,7 +406,8 @@ export function ChatInterface({
   // Sajtagenten. Agenten finns bara med en provider (buildern) och en
   // befintlig chatt; utan den är allt som förut.
   const agent = useSajtagent();
-  const agentAvailable = Boolean(agent?.available && chatId);
+  const welcomeScope = useOpenClawStore((state) => isBuilderWelcomeScope(state.scopeKey));
+  const agentAvailable = Boolean(agent?.available && (chatId || (welcomeConversation && welcomeScope)));
   const agentConfigured = Boolean(agent?.configured ?? agent?.available);
   const agentStreaming = Boolean(agent?.isStreaming);
   // Oklar text går till agenten bara när den själv kan starta bygget
@@ -431,7 +442,7 @@ export function ChatInterface({
   // («vad händer nu?») ska fortfarande gå att ställa. Inputen hålls därför
   // öppen när agenten finns; byggvägen spärras i handleSubmit i stället.
   const builderLocked = Boolean(isBusy);
-  const inputDisabled = isSending || promptAssistBusy || (builderLocked && !agentConfigured);
+  const inputDisabled = isSending || promptAssistBusy || (builderLocked && !agentConfigured && !queueUserBuild);
   const submitDisabled = inputDisabled || hasUploading;
   const showPreparingPrompt = Boolean(isPreparingPrompt);
 
@@ -825,18 +836,25 @@ export function ChatInterface({
 
   const sendMessagePayload = async (
     baseMessage: string,
-    options: { clearDraft?: boolean; planMode?: boolean; promptSourceMeta?: PromptSourceMeta } = {},
+    options: { clearDraft?: boolean; planMode?: boolean; promptSourceMeta?: PromptSourceMeta; userBuild?: boolean; mayQueue?: boolean; versionId?: string } = {},
   ) => {
     // Inputen hålls öppen under ett bygge för Sajtagentens skull; byggvägen
     // (plan, textuppladdning, vanligt utskick) väntar tills turen är klar.
-    if (builderLocked) {
+    if (builderLocked && !options.mayQueue) {
       toast("Ett bygge pågår. Vänta tills det är klart.");
       return;
     }
-    setIsSending(true);
+    setSendingScope(composerScope);
     try {
       const payload = await buildMessagePayload(baseMessage);
       if (activeComposerScopeRef.current !== composerScope || !payload.finalMessage.trim()) return;
+      if (options.versionId) {
+        const target = readActiveBuilderTarget();
+        if (!target || target.chatId !== chatId || target.versionId !== options.versionId) {
+          toast("Versionen har bytts. Be om ett förslag för den nya versionen.");
+          return;
+        }
+      }
       // OpenClaw prepared-prompt fast lane: tag a follow-up send whose FINAL
       // message is exactly what OpenClaw filled into this composer (a power
       // granted, no user edits, no appended Figma/inspect blocks or
@@ -859,10 +877,19 @@ export function ChatInterface({
         promptSourceMeta: options.promptSourceMeta,
         promptSource: openClawPromptSource ?? undefined,
       };
-      if (!chatId) {
+      const queued = chatId && options.mayQueue && !openClawPromptSource &&
+        queueUserBuild?.(chatId, payload.finalMessage, msgOpts);
+      if (!queued && builderLocked) {
+        toast("Byggkön kunde inte ta emot ändringen. Ditt utkast finns kvar.");
+        return;
+      }
+      if (options.userBuild && !queued) clearMissionAwaitingResult();
+      if (queued) {
+        onTurnSent?.();
+      } else if (!chatId) {
         if (!onCreateChat) return;
         const created = await onCreateChat(payload.finalMessage, msgOpts);
-        if (created === false) return;
+        if (created === false || activeComposerScopeRef.current !== composerScope) return;
       } else {
         if (!onSendMessage) return;
         // Före svaret: `onSendMessage` löser först när hela bygget är klart.
@@ -905,12 +932,14 @@ export function ChatInterface({
         setInspectPoints([]);
       }
     } finally {
-      setIsSending(false);
+      setSendingScope((current) => current === composerScope ? null : current);
     }
   };
 
   const hasComposerAttachments =
     hasSuccessFiles || Boolean(normalizedFigmaUrl) || inspectPoints.length > 0;
+  const canQueueUserBuild = Boolean(queueUserBuild && chatId && composerMode !== "agent" &&
+    !builderAwaitingReply && !continuePlanMode && !sourceSelection && !inspectPoints.length);
   const agentAttachmentIds = readTaskAttachmentIds(files);
   const hasAgentReadableAttachments = agentAttachmentIds.length > 0 && agentAttachmentIds.length <= 3 &&
     agentAttachmentIds.length === files.filter((file) => file.status === "success").length &&
@@ -931,10 +960,11 @@ export function ChatInterface({
     ) {
       return { route: "build" };
     }
-    return resolveComposerDecision({
+    const decision = resolveComposerDecision({
       mode: composerMode,
       text,
       hasChat: Boolean(chatId),
+      welcomeConversation,
       hasAttachments: hasComposerAttachments,
       hasAgentReadableAttachments,
       agentAvailable,
@@ -942,23 +972,40 @@ export function ChatInterface({
       agentCanBuild,
       builderAwaitingReply: builderAwaitingReply || continuePlanMode,
     });
+    if (builderLocked && canQueueUserBuild && decision.route === "agent" &&
+      (classifyComposerIntent(text) === "build" || isPoliteSiteChange(text))) {
+      return { route: "build" };
+    }
+    return decision;
   };
   const composerAttachmentKinds: ComposerAttachmentKind[] = [
     ...(hasSuccessFiles ? (["file"] as const) : []),
     ...(normalizedFigmaUrl ? (["figma"] as const) : []),
     ...(inspectPoints.length > 0 ? (["inspect"] as const) : []),
   ];
-  const describeDecision = (decision: ComposerDecision, emptyDraft = false, text = "") =>
-    describeComposerDecision(decision, {
+  const proposalFor = (text: string) => {
+    const target = readActiveBuilderTarget();
+    return resolveAgentProposalReference({
+      text, messages: useOpenClawStore.getState().messages, target: target?.chatId === chatId ? target : null,
+    });
+  };
+  const acceptsProposalDirectly = Boolean(welcomeConversation && composerMode === "auto" && !agentCanBuild &&
+    onSendMessage && !hasComposerAttachments && !sourceSelection);
+  const describeDecision = (decision: ComposerDecision, emptyDraft = false, text = "") => {
+    const buildsProposal = decision.route === "agent" && acceptsProposalDirectly &&
+      isAgentProposalReference(text) && proposalFor(text).kind === "resolved";
+    return describeComposerDecision(buildsProposal ? { route: "build" } : decision, {
       mode: composerMode,
       hasChat: Boolean(chatId),
       builderLocked,
+      canQueue: canQueueUserBuild && !buildsProposal,
       emptyDraft,
       attachmentKinds: composerAttachmentKinds,
       // Samma regel som utskicket sätter `allowBuild` med: etiketten lovar
       // «ändrar inget» bara när agenten faktiskt inte får agera på texten.
-      agentCanAct: !sourceSelection && agentPowers.any && composerAllowsAgentBuild({ mode: composerMode, text }),
+      agentCanAct: Boolean(chatId) && !sourceSelection && agentPowers.any && composerAllowsAgentBuild({ mode: composerMode, text }),
     });
+  };
 
   const handleSubmit = async ({ text }: { text: string }) => {
     if (submitDisabled || activeComposerScopeRef.current !== composerScope) return;
@@ -984,7 +1031,8 @@ export function ChatInterface({
     const hasAuditToken = Boolean(auditHandoff && !chatId);
     if (!trimmed && !hasSuccessFiles && !hasAuditToken) return;
 
-    const restrictBuild = composerMode === "agent" || Boolean(sourceSelection) || isReadOnlyComposerRequest(trimmed);
+    const restrictBuild = !chatId || composerMode === "agent" || Boolean(sourceSelection) || isReadOnlyComposerRequest(trimmed);
+    if (parseStopDirective(trimmed)) onStopQueuedBuilds?.();
     // Ett skrivet stopp återkallar oavsett läge och mottagare: i Bygg-läget når
     // texten aldrig agenten, och under ett pågående bygge skickas den inte alls.
     // Varje mening räknas («Det blev fel. Sluta!»): en falsk träff avslutar bara
@@ -1004,6 +1052,7 @@ export function ChatInterface({
       return;
     }
     if (trimmed && agent && route === "agent") {
+      if (!chatId && (!welcomeConversation || !isBuilderWelcomeScope(useOpenClawStore.getState().scopeKey))) return;
       if (failedUpload) {
         toast.error(failedUpload.error || "Bilagan kunde inte laddas upp.");
         return;
@@ -1014,20 +1063,22 @@ export function ChatInterface({
       }
       let proposalReference: AgentProposalReference | undefined;
       if (isAgentProposalReference(trimmed)) {
-        const target = readActiveBuilderTarget();
-        const resolution = resolveAgentProposalReference({
-          text: trimmed,
-          messages: useOpenClawStore.getState().messages,
-          target: target?.chatId === chatId ? target : null,
-        });
+        const resolution = proposalFor(trimmed);
         if (resolution.kind === "clarify") {
-          toast(resolution.message);
+          setClarification({ chatId, text: trimmed, question: resolution.message });
           return;
         }
         proposalReference = resolution.reference;
+        if (acceptsProposalDirectly && !restrictBuild) {
+          await sendMessagePayload(proposalReference.instruction, {
+            userBuild: true, versionId: proposalReference.builderTarget.versionId,
+          });
+          return;
+        }
       }
       void agent.send(trimmed, {
-        allowBuild: !sourceSelection && composerAllowsAgentBuild({ mode: composerMode, text: trimmed }),
+        allowBuild: !restrictBuild && composerAllowsAgentBuild({ mode: composerMode, text: trimmed }),
+        ...(!chatId ? { allowArming: false } : {}),
         restrictBuild,
         readTask: sourceSelection || hasAgentReadableAttachments ? {
           ...(sourceSelection ? { source: sourceSelection.source } : {}),
@@ -1045,14 +1096,13 @@ export function ChatInterface({
       }).catch(() => toast("Sajtagenten kunde inte ta emot frågan. Ditt utkast finns kvar."));
       return;
     }
-    if (builderLocked) {
+    if (builderLocked && !canQueueUserBuild) {
       toast("Ett bygge pågår. Vänta tills det är klart, eller ställ en fråga till Sajtagenten.");
       return;
     }
     // Det här är användarens eget bygge. En reparation som agenten begärde men
     // som aldrig kom igång har kvar sin väntan; utan det här släppet kunde
     // sammanfattningen efter användarens bygge föra agentens uppdrag vidare.
-    clearMissionAwaitingResult();
     const baseMessage =
       trimmed ||
       (hasAuditToken
@@ -1062,6 +1112,8 @@ export function ChatInterface({
             : "Bygg en förbättrad sajt utifrån audit")
         : "Use the attached files as visual references for the design.");
     await sendMessagePayload(baseMessage, {
+      userBuild: true,
+      mayQueue: canQueueUserBuild,
       planMode: continuePlanMode || undefined,
     });
   };
@@ -1126,6 +1178,9 @@ export function ChatInterface({
   return (
     <div className="border-border bg-background border-t p-4">
       {agentAvailable && !avatarElsewhere ? <SajtagentAvatar key={chatId} /> : null}
+      {clarification && clarification.chatId === chatId && clarification.text === input.trim() && (
+        <p role="status" className="px-4 py-2 text-sm">{clarification.question}</p>
+      )}
       {followUpBaseInfo && (
         // P19 Steg 3 — basversions-indikator. The composer sends the next
         // follow-up against the currently active version (see
