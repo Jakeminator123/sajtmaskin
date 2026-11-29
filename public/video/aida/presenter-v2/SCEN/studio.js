@@ -454,10 +454,11 @@ function showTranscript(text) {
   el("line").textContent = embedded ? "" : text;
 }
 function speakReady() {
-  // The requested expression takes two seconds. A reply can render in parallel.
-  if (phase === "A-IDLE" && Object.hasOwn(expressions, idle) && !film.ended && !film.error && el("listen").hidden) return false;
   const track = readySpeech.shift();
   if (!track) return false;
+  // Ready audio always starts. Replay the requested gesture afterwards if it was barely visible.
+  if (phase === "A-IDLE" && Object.hasOwn(expressions, idle) && !reduced.matches && !film.error &&
+      (film.readyState < 2 || film.currentTime < 0.3)) pendingExpression = idle;
   showTranscript(track.text);
   void startTrack(track);
   return true;
