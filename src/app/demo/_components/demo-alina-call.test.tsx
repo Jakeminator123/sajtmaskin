@@ -10,8 +10,8 @@ import { applyFollowUp } from "../_lib/mock-data";
 let transcribe: ((value: string) => void) | undefined;
 vi.mock("@/components/forms/voice-recorder", () => ({ VoiceRecorder: ({ onTranscript }: { onTranscript: (text: string) => void }) =>
   <button onClick={() => { transcribe = onTranscript; }}>Spela in</button> }));
-vi.mock("@/components/avatar/alina-stage", () => ({ AlinaStage: ({ reply, waitingForModel }: { reply: { text: string } | null; waitingForModel?: boolean }) =>
-  <div data-testid="video" data-wait={Boolean(waitingForModel)}>{reply?.text}</div> }));
+vi.mock("@/components/avatar/alina-stage", () => ({ AlinaStage: ({ reply, waitingForModel, expression }: { reply: { text: string } | null; waitingForModel?: boolean; expression?: string }) =>
+  <div data-testid="video" data-wait={Boolean(waitingForModel)} data-expression={expression}>{reply?.text}</div> }));
 
 function Scenario() {
   const studio = useStudio();
@@ -39,6 +39,19 @@ function answer(text: string, proposal: string | null = null) {
 afterEach(() => { transcribe = undefined; vi.restoreAllMocks(); });
 
 describe("Alina i demobygget", () => {
+  it("visar ett beställt uttryck på rätt tur och låter OpenClaw svara utan att skapa en version", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch");
+    fetcher.mockResolvedValueOnce(answer("Javisst.")).mockResolvedValueOnce(answer("Jag lyssnar."));
+    render(<Scenario />);
+    send("Alina, se glad ut.");
+    await waitFor(() => expect(screen.getByTestId("video").textContent).toBe("Javisst."));
+    expect(screen.getByTestId("video").getAttribute("data-expression")).toBe("glad");
+    send("Jag är arg.");
+    await waitFor(() => expect(screen.getByTestId("video").textContent).toBe("Jag lyssnar."));
+    expect(screen.getByTestId("video").hasAttribute("data-expression")).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("build").textContent).toBe("");
+  });
   it("skiljer accept från en framtida beställning i både samtalet och panelen, även efter versionsbyte", () => {
     const base = createExampleWorkspace();
     const first = base.versions[0];
