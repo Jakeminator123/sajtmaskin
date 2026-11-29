@@ -30,17 +30,27 @@ export function describeDemo(studio: Studio) {
   };
 }
 
-const namedProposal = /^(?:(?:ja|okej|ok|snälla|please)[\s,]+)*(?:bygg|gör|genomför|implementera|build|do|implement)\s+(?:(?:gärna|nu|please)\s+)*(?:(?:ditt|det|the|your)\s+)?(?:förslag(?:et)?|proposal|den|det|it)(?:\s+(?:nu|tack|gärna|now|please))*[\s.!]*$/iu;
+// Identifiera vad verbet avser före tolkningen av tillägget. Då kan en okänd
+// tidsangivelse eller precisering aldrig bli ett fristående bygge av råfrasen.
+const proposalObject = /^(?:(?:ja|okej|ok|snälla|please)[\s,]+)*(?:bygg|skapa|genomför|implementera|build|create|implement)\s+(?:(?:gärna|nu|please)\s+)*(?:(?:ditt|det|the|your)\s+)?(?:förslag(?:et)?|förändringen|ändringen|proposal|den|det|it|that)(?=[\s,.!?？]|$)/iu;
+const immediateSuffix = /^(?:(?:nu|tack|gärna|precis|now|please)[\s,.!]*)*(?:(?:med|utan|with|without)\s+\S[\s\S]*)?$/iu;
+const laterTime = /(?:^|\s)(?:i\s*morgon|i\s*övermorgon|nästa (?:vecka|månad)|tomorrow|next (?:week|month))(?=[\s,.!?？]|$)/iu;
 const deferredOrder = /(?:^|[\s,])(?:(?:om|innan|förrän|if|until|before)\s+(?:jag|vi|du|ni|i|we|you)\b|(?:när|when|once)\s+(?:jag|vi|du|ni|i|we|you)\s+(?:bekräftar|godkänner|säger|ger klartecken|är redo|ber om|confirm|approve|say|give|are ready)\b|(?:vänta|avvakta|senare|kanske|later|maybe)\b|(?:eller|or)\s+(?:ska(?:ll)?|borde|bör|skulle|should|could)\b)/iu;
 
 export function demoProposalIntent(text: string) {
   // Citerad text kan vara den nya rubriken, inklusive frågetecken och ord som ”senare”.
   const instruction = text.replace(/"[^"]*"|[“”][^”]*”|[‘’][^’]*’|'[^']*'/gu, "rubrik");
-  if (isReadOnlyComposerRequest(instruction) || deferredOrder.test(instruction) ||
+  if (isReadOnlyComposerRequest(instruction) || deferredOrder.test(instruction) || laterTime.test(instruction) ||
       (/[?？]/u.test(instruction) && !isPoliteSiteChange(instruction))) {
     return "discuss";
   }
-  if (isFirstBuildReference(text) || isImplicitProposalAcceptance(text) || namedProposal.test(text)) {
+  const object = proposalObject.exec(instruction.trim());
+  if (object) {
+    const suffix = instruction.trim().slice(object[0].length).replace(/^[\s,.!]+|[\s,.!]+$/gu, "");
+    const hasCondition = /(?:^|[\s,])(?:om|när|efter|före|innan|förrän|if|when|after|before|until)(?=\s|$)/iu.test(suffix);
+    return immediateSuffix.test(suffix) && !hasCondition ? "accept" : "discuss";
+  }
+  if (isFirstBuildReference(text) || isImplicitProposalAcceptance(text)) {
     return "accept";
   }
   return null;
