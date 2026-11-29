@@ -106,6 +106,7 @@ function routeNameForRestoredPath(path: string, buildIntent: BuildIntent): strin
  */
 export async function resolveOrchestrationBase(
   input: OrchestrationInput,
+  { includeRemoteUiRecipes = true }: { includeRemoteUiRecipes?: boolean } = {},
 ): Promise<OrchestrationBase> {
   const {
     prompt,
@@ -254,7 +255,7 @@ export async function resolveOrchestrationBase(
   // `prompt` can carry previous-file dumps that mention "quality gate".
   const repairIntentPrompt = input.rawPrompt ?? input.capabilitiesPrompt ?? prompt;
   const freezeUiRecipesForRepair = isTargetedRepairPrompt(repairIntentPrompt);
-  const uiRecipesPromise = freezeUiRecipesForRepair
+  const uiRecipesPromise = freezeUiRecipesForRepair || !includeRemoteUiRecipes
     ? Promise.resolve([] as ShadcnUiRecipe[])
     : resolveShadcnUiRecipes({
         capabilities,

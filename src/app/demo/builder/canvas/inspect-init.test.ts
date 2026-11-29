@@ -1,0 +1,99 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EXAMPLE_PROMPT } from "./example";
+import { inspectInit } from "./inspect-init";
+import { POST } from "./plan/route";
+
+vi.mock("@/lib/config", async (importOriginal) => {
+  const config = await importOriginal<typeof import("@/lib/config")>();
+  return { ...config, FEATURES: { ...config.FEATURES, useDossierPipeline: true } };
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+describe("init-canvasens lokala provplan", () => {
+  it("använder grundfiler, mallreferenser och F2-urval utan nätanrop", async () => {
+    const network = vi.fn(() => {
+      throw new Error("Oväntat nätanrop");
+    });
+    vi.stubGlobal("fetch", network);
+    const plan = await inspectInit({ prompt: EXAMPLE_PROMPT, example: true });
+    expect(plan.briefSource).toBe("example");
+    expect(plan.scaffold?.files).toContain("app/page.tsx");
+    expect(plan.routes.routes.map((r) => r.path)).toContain("/kontakt");
+    expect(plan.dossiers.selected.some((d) => d.id === "gallery-lightbox")).toBe(true);
+    expect(plan.dossiers.deferred).toContain("contact-form");
+    expect(plan.reference?.id).toBeTruthy();
+    expect(plan.variant?.templates).toContain(plan.reference?.id);
+    expect(network).not.toHaveBeenCalled();
+  });
+
+  it("läser briefens sidrubriker och räknar om beroende val för en manuellt vald scaffold", async () => {
+    const brief = {
+      pages: [
+        {
+          name: "Ateljé",
+          path: "/atelje",
+          purpose: "Visa studion",
+          sections: [{ type: "hero", heading: "I ateljén", bullets: ["En video från studion"] }],
+        },
+      ],
+    };
+    const plan = await inspectInit({ prompt: EXAMPLE_PROMPT, brief, scaffoldId: "ecommerce" });
+    expect(plan.briefSource).toBe("imported");
+    expect(plan.brief?.pages?.[0].sections[0].heading).toBe("I ateljén");
+    expect(plan.scaffold?.id).toBe("ecommerce");
+    expect(plan.scaffold?.files).toContain("app/cart/page.tsx");
+    expect(plan.routes.routes.some(({ path }) => path === "/atelje")).toBe(true);
+    const chosen = plan.variantOptions.find((v) => v.id !== plan.variant?.id)!;
+    const changed = await inspectInit({
+      prompt: EXAMPLE_PROMPT,
+      brief,
+      scaffoldId: "ecommerce",
+      variantId: chosen.id,
+    });
+    expect(changed.variant?.id).toBe(chosen.id);
+    await expect(
+      inspectInit({ prompt: EXAMPLE_PROMPT, scaffoldId: "blog", variantId: chosen.id }),
+    ).rejects.toThrow("annan scaffold");
+  });
+
+  it("håller exempelbriefen borta från egna promptar och hanterar en tom inspirationsgren", async () => {
+    const p = await inspectInit({
+      prompt: "Min enkla testsida",
+      example: true,
+      scaffoldId: "projekt-bas-app",
+    });
+    expect(p.briefSource).toBe("none");
+    expect(p.brief).toBeNull();
+    expect(p.reference).toBeNull();
+    expect(p.addendum).toBeNull();
+    await expect(
+      inspectInit({ prompt: "Min enkla testsida", brief: { pages: "inte en lista" } }),
+    ).rejects.toThrow("brief.pages");
+  });
+
+  it("kan visa en förenklad Network-brief med tomma sektioner och färre stilord", async () => {
+    const plan = await inspectInit({
+      prompt: "Skapa en ateljésajt",
+      brief: {
+        projectTitle: "Ateljé",
+        oneSentencePitch: "Hantverk i lera",
+        pages: [{ name: "Start", path: "/", sections: [] }],
+      },
+    });
+    expect(plan.briefSource).toBe("imported");
+    expect(plan.brief?.pages?.[0].sections).toEqual([]);
+  });
+
+  it("stänger även planens egen HTTP-ingång i produktion", async () => {
+    vi.stubEnv("VERCEL_ENV", "production");
+    const response = await POST(
+      new Request("http://localhost/demo/builder/canvas/plan", { method: "POST", body: "{}" }),
+    );
+    expect(response.status).toBe(404);
+  });
+});

@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { EXAMPLE_PROMPTS, SITE_THEMES, type ThemeKey } from "../_lib/mock-data";
 import type { DemoPreferences, SiteType } from "../_lib/use-studio";
 import { LabLogo } from "./lab-logo";
+import { CanvasLink } from "./canvas-link";
 import { IconButton, Kbd, ScrambleText, Segmented, ThemeDots, Ticker } from "./ui-bits";
 
 const EXAMPLE_ICONS = { coffee: Coffee, scissors: Scissors, hammer: Hammer } as const;
@@ -126,12 +127,15 @@ export function LaunchStage({ onBuild }: {
             Demo
           </span>
         </div>
-        <Link
-          href="/demo/builder"
-          className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs text-[var(--lab-muted)] backdrop-blur transition-colors hover:text-white"
-        >
-          Öppna byggaren <ArrowRight className="size-3.5" aria-hidden />
-        </Link>
+        <nav aria-label="Demovyer" className="flex items-center gap-2">
+          <CanvasLink prompt={prompt} />
+          <Link
+            href="/demo/builder"
+            className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs text-[var(--lab-muted)] backdrop-blur transition-colors hover:text-white"
+          >
+            Öppna byggaren <ArrowRight className="size-3.5" aria-hidden />
+          </Link>
+        </nav>
       </header>
 
       <main className="relative z-10 mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center px-4 pb-16 sm:px-6">

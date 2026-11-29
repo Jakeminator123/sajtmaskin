@@ -33,6 +33,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { Studio } from "../_lib/use-studio";
 import { LabLogo } from "./lab-logo";
+import { CanvasLink } from "./canvas-link";
 import { IconButton, Kbd, Segmented } from "./ui-bits";
 
 export type LayoutMode = "panel" | "cube" | "focus";
@@ -87,7 +88,8 @@ export function TopBar({
             wordmarkFrom="2xl"
           />
         </button>
-        <span className="shrink-0 text-xs text-white/65">Demo</span>
+        <CanvasLink compact prompt={state.versions.find((version) => version.parentId === null)?.prompt
+          ?? state.pending?.version.prompt ?? ""} />
         {isDesktop ? (
           <Segmented
             id="layout"

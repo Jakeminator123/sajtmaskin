@@ -1,0 +1,189 @@
+import { z } from "zod";
+import { mergeDossierIdCapabilities } from "@/lib/builder/dossier-id-request";
+import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
+import { simplifiedBriefSchema, siteBriefSchema } from "@/lib/builder/site-brief-generation";
+import { getDossierById, getDossiersByCapability } from "@/lib/gen/dossiers/registry";
+import { resolveOrchestrationBase } from "@/lib/gen/orchestrate/resolve-base";
+import type { OrchestrationInput } from "@/lib/gen/orchestrate/types";
+import { pickScaffoldVariantWithReceipt } from "@/lib/gen/scaffold-variants/matcher";
+import { getVariantById, getVariantsForScaffold } from "@/lib/gen/scaffold-variants/registry";
+import { selectVariantTemplateReference } from "@/lib/gen/scaffold-variants/template-inspiration";
+import { resolveVariantTemplateAddendum } from "@/lib/gen/scaffold-variants/variant-template-addendum";
+import { matchScaffold } from "@/lib/gen/scaffolds/matcher";
+import { getAllScaffolds, getScaffoldById } from "@/lib/gen/scaffolds/registry";
+import { SCAFFOLD_OFF_BASELINE_ID } from "@/lib/gen/scaffolds/types";
+import { EXAMPLE_BRIEF, EXAMPLE_PROMPT } from "./example";
+
+const briefFields = siteBriefSchema.partial();
+const requestSchema = z.object({
+  prompt: z.string().trim().min(4).max(8000),
+  brief: z.unknown().nullish(),
+  example: z.boolean().optional(),
+  scaffoldId: z.string().max(80).nullish(),
+  variantId: z.string().max(160).nullish(),
+});
+
+export class CanvasInputError extends Error {}
+
+function readBrief(value: unknown) {
+  const detailed = briefFields.safeParse(value);
+  if (detailed.success && Object.keys(detailed.data).length) return detailed.data;
+  const simplified = simplifiedBriefSchema.safeParse(value);
+  if (simplified.success) return simplified.data;
+  const path = detailed.success ? [] : detailed.error.issues[0].path;
+  throw new CanvasInputError("Kontrollera briefens JSON vid " + ["brief", ...path].join(".") + ".");
+}
+
+export async function inspectInit(input: unknown) {
+  const parsed = requestSchema.safeParse(input);
+  if (!parsed.success) {
+    throw new CanvasInputError("Ange en prompt på 4–8 000 tecken och giltiga byggval.");
+  }
+  const { prompt, scaffoldId, variantId } = parsed.data;
+  const imported = parsed.data.brief != null;
+  const example = !imported && parsed.data.example && prompt === EXAMPLE_PROMPT;
+  const brief = imported ? readBrief(parsed.data.brief) : example ? readBrief(EXAMPLE_BRIEF) : null;
+  if (scaffoldId && !getScaffoldById(scaffoldId)) throw new CanvasInputError("Okänd scaffold.");
+
+  const hintScaffold = matchScaffold(prompt, "website");
+  const hintVariant = pickScaffoldVariantWithReceipt({
+    prompt,
+    scaffoldId: hintScaffold?.id,
+  }).variant;
+  const detection = mergeDossierIdCapabilities(
+    detectFollowUpCapabilities(prompt, { mode: "init" }),
+    prompt,
+    (id) => getDossierById(id)?.capability ?? null,
+  );
+  const inputBase: OrchestrationInput = {
+    prompt,
+    rawPrompt: prompt,
+    brief,
+    buildIntent: "website",
+    generationMode: "init",
+    embeddingScaffoldMatch: false,
+    lifecycleStage: "design",
+    requestedDossierCapabilities: detection.capabilityIds,
+    requestedCapabilityTiers: detection.tierByCapability,
+  };
+  const local = { includeRemoteUiRecipes: false };
+  const automatic = await resolveOrchestrationBase(inputBase, local);
+  const base = scaffoldId
+    ? await resolveOrchestrationBase(
+        {
+          ...inputBase,
+          scaffoldMode: scaffoldId === SCAFFOLD_OFF_BASELINE_ID ? "off" : "manual",
+          scaffoldId,
+        },
+        local,
+      )
+    : automatic;
+  const scaffold = base.resolvedScaffold;
+  const suggested = pickScaffoldVariantWithReceipt({
+    prompt,
+    rawPrompt: prompt,
+    scaffoldId: scaffold?.id,
+    generationMode: "init",
+    styleKeywords: brief?.visualDirection?.styleKeywords,
+    toneKeywords: brief?.toneAndVoice,
+  });
+  const variant = variantId ? getVariantById(scaffold?.id, variantId) : suggested.variant;
+  if (variantId && !variant) throw new CanvasInputError("Varianten tillhör en annan scaffold.");
+
+  const reference =
+    scaffold?.id === SCAFFOLD_OFF_BASELINE_ID
+      ? null
+      : selectVariantTemplateReference(variant, { selectionContext: { prompt, brief } });
+  const addendum = reference ? resolveVariantTemplateAddendum(reference.templateId) : null;
+  const selection = base.dossierSelection;
+  const dossierIds = new Set(selection?.selected.map(({ entry }) => entry.id));
+  const capabilities = [
+    ...new Set([...base.dossierRequestedCapabilities, ...(base.mutedCapabilities ?? [])]),
+  ];
+  return {
+    prompt,
+    brief,
+    briefSource: imported
+      ? ("imported" as const)
+      : example
+        ? ("example" as const)
+        : ("none" as const),
+    hint: { scaffold: hintScaffold?.id ?? null, variant: hintVariant?.id ?? null },
+    scaffold: scaffold
+      ? {
+          id: scaffold.id,
+          label: scaffold.label,
+          description: scaffold.description,
+          files: scaffold.files.map((file) => file.path),
+          serializeMode: base.serializeMode,
+          routeContract: scaffold.routeContract,
+          features: scaffold.features ?? [],
+          qualityChecklist: scaffold.qualityChecklist ?? [],
+        }
+      : null,
+    scaffoldOptions: getAllScaffolds().map(({ id, label }) => ({ id, label })),
+    scaffoldMatch: automatic.scaffoldSelection,
+    variantOptions: getVariantsForScaffold(scaffold?.id).map(({ id, label }) => ({ id, label })),
+    variant: variant
+      ? {
+          id: variant.id,
+          label: variant.label,
+          fontPairings: variant.fontPairings,
+          motif: variant.signatureMotif,
+          layouts: variant.signaturePatterns?.layouts ?? [],
+          colorMode: variant.colorMode,
+          templates: variant.sourceTemplateIds ?? [],
+        }
+      : null,
+    variantMatch: suggested.selection,
+    reference: reference
+      ? {
+          id: reference.templateId,
+          title: reference.title,
+          category: reference.category,
+          still: reference.stillImageUrl,
+          reason: reference.selectionReason,
+        }
+      : null,
+    addendum: addendum
+      ? {
+          state: addendum.state,
+          paths: (addendum.structuralReferences ?? []).map(({ path }) => path),
+        }
+      : null,
+    routes: base.routePlan,
+    dossiers: {
+      available: selection !== null,
+      poolSize: selection?.poolSize ?? 0,
+      selected:
+        selection?.selected.map(({ entry, reason }) => ({
+          id: entry.id,
+          label: entry.label,
+          capability: entry.capability,
+          kind: entry.class,
+          reason,
+        })) ?? [],
+      deferred: base.mutedCapabilities ?? [],
+      deferredIds: base.mutedDossierIds ?? [],
+      unmatched: base.dossierRequestedCapabilities.filter(
+        (cap) => !selection?.byCapability[cap]?.length,
+      ),
+      alternatives: capabilities.flatMap((capability) =>
+        getDossiersByCapability(capability)
+          .filter((entry) => !dossierIds.has(entry.id))
+          .map(({ id }) => ({ capability, id })),
+      ),
+      decisions: base.dossierIntegrationDecisions,
+    },
+    buildSpec: {
+      buildIntent: base.buildSpec.buildIntent,
+      changeScope: base.buildSpec.changeScope,
+      stylePack: base.buildSpec.stylePack,
+      previewPolicy: base.buildSpec.previewPolicy,
+      verificationPolicy: base.buildSpec.verificationPolicy,
+      contextPolicy: base.buildSpec.contextPolicy,
+    },
+  };
+}
+
+export type InitPlan = Awaited<ReturnType<typeof inspectInit>>;
