@@ -68,6 +68,14 @@ describe("studions första konversation", () => {
     useOpenClawStore.getState().setScope("/builder::builder::another-chat");
     expect(studioFirstBuildBrief("Bygg den")).toBeNull();
   });
+  it("kräver en projektidé även om användaren redan sagt bygg den i frågeläget", () => {
+    useOpenClawStore.setState({ scopeKey: "/builder::builder", messages: [
+      { ...message("hello", "Hur är läget?"), role: "user" },
+      { ...message("order", "Bygg den!"), role: "user" },
+      { ...message("answer", "Vad vill du bygga?"), delivery: "complete" },
+    ] });
+    expect(studioFirstBuildBrief("Bygg den nu")).toBeNull();
+  });
   it("försöker spara välkomsten igen med nästa tur och återläser den efter omladdning", async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
     start();

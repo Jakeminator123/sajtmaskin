@@ -1144,6 +1144,44 @@ describe("runProductPostcheck browser-startpunkt", () => {
     }
   });
 
+  it.each([
+    { name: "öppnar", wasOpen: false, hasLinks: true, delayed: false, blocked: false },
+    { name: "stänger", wasOpen: true, hasLinks: true, delayed: false, blocked: false },
+    { name: "saknar länkar", wasOpen: false, hasLinks: false, delayed: false, blocked: true },
+    { name: "öppen utan länkar", wasOpen: true, hasLinks: false, delayed: false, blocked: true },
+    { name: "animerar in länkar", wasOpen: false, hasLinks: true, delayed: true, blocked: false },
+  ])("verifierar första klicket på en inbyggd meny som $name", async ({ wasOpen, hasLinks, delayed, blocked }) => {
+    const header = document.createElement("header");
+    header.innerHTML = `<details><summary>Meny</summary><nav>${hasLinks ? '<a href="#kontakt">Kontakt</a>' : ""}</nav></details>`;
+    document.body.appendChild(header);
+    const trigger = header.querySelector("summary")!;
+    const details = header.querySelector("details")!;
+    details.open = wasOpen;
+    let animationComplete = !delayed;
+    if (delayed) trigger.addEventListener("click", () => window.setTimeout(() => { animationComplete = true; }, 100));
+    const click = vi.spyOn(trigger, "click");
+    for (const element of header.querySelectorAll("*")) {
+      element.checkVisibility = () => element === trigger || (details.open && animationComplete);
+      element.getBoundingClientRect = () => DOMRect.fromRect({ width: 80, height: 30 });
+    }
+    const mobile = fakePage([]);
+    mobile.evaluate.mockImplementation(async (pageFunction?: unknown, arg?: unknown) =>
+      typeof pageFunction === "function" && pageFunction.name === "probeMobileMenuInBrowser"
+        ? pageFunction(arg) : false);
+    launchCaptureBrowserMock.mockResolvedValue({
+      newPage: vi.fn().mockResolvedValueOnce(fakePage([liveBootProbe, { anchors: [], images: [], ctas: [], forms: [] }, false])).mockResolvedValueOnce(mobile),
+      close: vi.fn(async () => {}),
+    });
+    try {
+      const result = await runProductPostcheck({ previewUrl: "https://vm-fly-jakem.fly.dev/chat_1", chatId: "chat_1", versionId: "v1" });
+      expect(click).toHaveBeenCalledTimes(1);
+      expect(details.open).toBe(!wasOpen);
+      expect(result.productBlocked).toBe(blocked);
+    } finally {
+      header.remove();
+    }
+  });
+
   it("ytar en Chromium-core-dump under körningen som warning, inte bakom passed", async () => {
     // Preview 2026-09-08 (chat 4a2aa301): v1 loggade passed + live review pass
     // medan core.chromium.29 skrevs i samma lambda. Utan warning försvinner

@@ -14,6 +14,7 @@ import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import { useOpenClawStore, type OpenClawMessage } from "@/lib/openclaw/openclaw-store";
 import { classifyAgentMessage, type AgentMessageKind } from "@/lib/openclaw/agent-message-kind";
 import { isBuilderWelcomeScope } from "@/lib/builder/studio-ui";
+import { isSocialMessage } from "@/lib/builder/composer-route";
 import { parseOpenClawMessage } from "./text-field-actions";
 
 export interface PersistedAgentMessage {
@@ -56,11 +57,16 @@ function studioWelcomeMessages(): OpenClawMessage[] {
   return messages;
 }
 
+const buildFromConversation = /^(?:bygg|skapa|build|create)\s+(?:den|det|så|enligt (?:ditt |vårt )?förslag|it|that)(?:\s+(?:nu|now))?[.!]*$/iu;
+
 /** A short, explicit order can refer back to the idea discussed before a site exists. */
 export function studioFirstBuildBrief(order: string): string | null {
-  if (!/^(?:bygg|skapa|build|create)\s+(?:den|det|så|enligt (?:ditt |vårt )?förslag|it|that)(?:\s+(?:nu|now))?[.!]*$/iu.test(order.trim())) return order;
+  if (!buildFromConversation.test(order.trim())) return order;
   const messages = studioWelcomeMessages();
-  if (!messages.some((message) => message.role === "user") || !messages.some((message) => message.role === "assistant")) return null;
+  const hasIdea = messages.some(({ role, content }) =>
+    role === "user" && !isSocialMessage(content) && !buildFromConversation.test(content.trim()),
+  );
+  if (!hasIdea || !messages.some((message) => message.role === "assistant")) return null;
   const conversation = messages.map((message) => (message.role === "user" ? "Användaren" : "Sajtagenten") + ": " + message.content).join("\n\n");
   return order + "\n\nSamtalet om den här sajten före första bygget:\n" + conversation;
 }

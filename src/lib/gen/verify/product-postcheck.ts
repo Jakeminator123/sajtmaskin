@@ -292,12 +292,38 @@ async function probeMobileMenuInBrowser({ timeoutMs, graceMs }: {
     return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 &&
       rect.left < window.innerWidth && rect.top < window.innerHeight;
   };
-  const button = Array.from(document.querySelectorAll("button")).find((candidate) =>
+  const button = Array.from(document.querySelectorAll<HTMLElement>("button, header details > summary:first-of-type, nav details > summary:first-of-type")).find((candidate) =>
     /menu|meny|hamburger|navigation|nav/i.test([
       candidate.getAttribute("aria-label"), candidate.textContent, candidate.className,
     ].join(" ")) && visible(candidate),
   );
   if (!button) return { status: "not_applicable" };
+
+  const observe = async (changed: () => boolean, waitForLoad: boolean) => {
+    const start = Date.now();
+    let loadedAt = waitForLoad ? undefined : start;
+    while (!changed()) {
+      const now = Date.now();
+      if (document.readyState === "complete") loadedAt ??= now;
+      const remaining = Math.min(start + timeoutMs, (loadedAt ?? Infinity) + graceMs) - now;
+      if (remaining <= 0) return false;
+      await new Promise((resolve) => window.setTimeout(resolve, Math.min(75, remaining)));
+    }
+    return true;
+  };
+  if (button.tagName === "SUMMARY" && button.parentElement instanceof HTMLDetailsElement) {
+    const disclosure = button.parentElement;
+    const showsLinks = () => Array.from(disclosure.querySelectorAll("a[href]"))
+      .some((link) => !button.contains(link) && visible(link));
+    const wasOpen = disclosure.open;
+    const hadVisibleLinks = showsLinks();
+    button.click();
+    const changed = () => button.isConnected && button.parentElement === disclosure &&
+      disclosure.open !== wasOpen && showsLinks() === disclosure.open;
+    return hadVisibleLinks === wasOpen && await observe(changed, false)
+      ? { status: "passed" }
+      : { status: "failed", reason: "native_menu_did_not_toggle_navigation" };
+  }
 
   const controls = button.getAttribute("aria-controls")?.trim() ?? "";
   const ids = controls ? controls.split(/\s+/) : [];
@@ -328,27 +354,14 @@ async function probeMobileMenuInBrowser({ timeoutMs, graceMs }: {
     if (expanded === null) return true;
     return expanded === String(!opened) && button.getAttribute("aria-expanded") === String(opened);
   };
-  const observe = async (waitForLoad: boolean) => {
-    const start = Date.now();
-    let loadedAt = waitForLoad ? undefined : start;
-    while (!changed()) {
-      const now = Date.now();
-      if (document.readyState === "complete") loadedAt ??= now;
-      const remaining = Math.min(start + timeoutMs, (loadedAt ?? Infinity) + graceMs) - now;
-      if (remaining <= 0) return false;
-      await new Promise((resolve) => window.setTimeout(resolve, Math.min(75, remaining)));
-    }
-    return true;
-  };
-
   button.click();
-  if (await observe(true)) return { status: "passed" };
+  if (await observe(changed, true)) return { status: "passed" };
   // A second click is safe only if the original control still looks closed
   // and neither it nor its panel reacted during load/hydration.
   const stillClosed = expanded === "false" || (expanded === null && before === 0);
   if (stillClosed && sameControl() && visible(button) && button.getAttribute("aria-expanded") === expanded && visibleTargets() === before) {
     button.click();
-    if (await observe(false)) return { status: "passed" };
+    if (await observe(changed, false)) return { status: "passed" };
   }
   return { status: "failed", reason: "hamburger_button_did_not_change_dom_or_aria" };
 }

@@ -220,7 +220,7 @@ function normalize(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-function isSocialMessage(text: string): boolean {
+export function isSocialMessage(text: string): boolean {
   return /^(?:(?:hej(?: hej)?|hejsan|hallå|god morgon|god kväll|hi|hello)(?:[\s,!]+(?:hur (?:är läget|mår du)|how are you))?|hur (?:är läget|mår du)|tack(?: så mycket)?|thanks|thank you|how are you)[\s.!?？]*$/iu.test(text.trim());
 }
 

@@ -104,6 +104,60 @@ it("waits for voice configuration before accepting the first turn", async () => 
   expect(send).toHaveBeenCalledWith("Hej Alina", expect.objectContaining({ alinaVoice: true }));
 });
 
+it("keeps the first phone conversation in chat and submits its brief once on an explicit order", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 404 })));
+  useOpenClawStore.setState({ scopeKey: "/builder", messages: [] });
+  const pending = Promise.withResolvers<boolean>();
+  const create = vi.fn(() => pending.promise);
+  const call = (mode: "auto" | "agent") => (
+    <StudioAlinaCall chatId={null} mode={mode} createFirstBuild={create} onClose={() => {}} />
+  );
+  const view = render(call("auto"));
+  await screen.findByText(/bild och röst är avstängda/);
+  const input = screen.getByRole("textbox", { name: "Meddelande till Alina" });
+  const submit = screen.getByRole("button", { name: "Skicka till Alina" });
+  const say = async (text: string) => {
+    fireEvent.change(input, { target: { value: text } });
+    await act(async () => { fireEvent.click(submit); });
+  };
+  await say("hur är läget?");
+  await say("En keramikateljé i Varberg");
+  expect(send.mock.calls.map(([message]) => message)).toEqual(["hur är läget?", "En keramikateljé i Varberg"]);
+  expect(create).not.toHaveBeenCalled();
+  act(() => useOpenClawStore.setState({ messages: [
+    { id: "q", role: "user", content: "En keramikateljé i Varberg", timestamp: 1 },
+    { id: "a", role: "assistant", content: "Ett galleri och en bokningssida.", delivery: "complete", timestamp: 2 },
+  ] }));
+  view.rerender(call("agent"));
+  await say("bygg den");
+  expect(create).not.toHaveBeenCalled();
+  expect(send).toHaveBeenLastCalledWith("bygg den", expect.objectContaining({ allowBuild: false, restrictBuild: true }));
+  view.rerender(call("auto"));
+  await say("bygg den");
+  await say("bygg den");
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(create.mock.calls[0]).toEqual([expect.stringContaining("En keramikateljé i Varberg")]);
+  expect(create.mock.calls[0]).toEqual([expect.stringContaining("Ett galleri och en bokningssida.")]);
+  await act(async () => { pending.resolve(false); });
+  expect(input).toHaveProperty("value", "bygg den");
+  expect(screen.getByRole("alert").textContent).toContain("kunde inte starta");
+});
+
+it("asks what to build when the only previous exchange was a greeting", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ enabled: true })));
+  useOpenClawStore.setState({ scopeKey: "/builder", messages: [
+    { id: "q", role: "user", content: "Hur är läget?", timestamp: 1 },
+    { id: "a", role: "assistant", content: "Hej! Vad vill du ha hjälp med?", delivery: "complete", timestamp: 2 },
+  ] });
+  const create = vi.fn().mockResolvedValue(true);
+  render(<StudioAlinaCall chatId={null} mode="auto" createFirstBuild={create} onClose={() => {}} />);
+  await screen.findByTestId("alina");
+  fireEvent.change(screen.getByRole("textbox", { name: "Meddelande till Alina" }), { target: { value: "bygg den" } });
+  fireEvent.click(screen.getByRole("button", { name: "Skicka till Alina" }));
+  expect(screen.getByRole("alert").textContent).toContain("Vilken sajt");
+  expect(create).not.toHaveBeenCalled();
+});
+
 it("keeps hosted voice private and blocks dispatch against a stale project scope", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 403 })));
   render(<StudioAlinaCall chatId="other" mode="auto" onClose={() => {}} />);
