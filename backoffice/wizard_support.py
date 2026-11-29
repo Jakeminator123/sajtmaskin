@@ -31,6 +31,7 @@ from typing import Any
 from backoffice.ai_workloads import (
     WORKLOAD_SCAFFOLD_WIZARD_GUIDE,
     WORKLOAD_SCAFFOLD_WIZARD_PERSONA,
+    resolve_model_alias,
     resolve_reasoning_effort,
 )
 
@@ -351,6 +352,7 @@ def _chat_payload(
     reasoning models that only allow the default. Reasoning-modeller får
     manifestets `reasoning_effort` i stället för
     providerns default. Klassiska och okända id:n får ingen effort."""
+    model = resolve_model_alias(model)
     payload: dict[str, Any] = {
         "model": model,
         "messages": messages,

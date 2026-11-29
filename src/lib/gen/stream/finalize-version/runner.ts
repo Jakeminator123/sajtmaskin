@@ -338,6 +338,7 @@ export async function finalizeAndSaveVersion(
 
   const finalizePath = resolveFinalizePathPolicy({
     buildSpec,
+    resolvedTier,
     repairPassIndex,
     originalPrompt,
     accumulatedContent,

@@ -68,11 +68,11 @@ Committed safe defaults in render.yaml:
 - OPENCLAW_GATEWAY_BIND=loopback (also enforced for existing Render services)
 - OPENCLAW_HEARTBEAT_EVERY=0m
 - OPENCLAW_MODEL_PRIMARY=openai/gpt-6.2-astra
-- OPENCLAW_MODEL_FALLBACK=openai/gpt-6.2-sol,openai/gpt-5.6-sol,openai/gpt-5.5
+- OPENCLAW_MODEL_FALLBACK=openai/gpt-6.2-sol
 - OPENCLAW_MODEL_BALANCED=openai/gpt-6.2-sol
-- OPENCLAW_MODEL_BALANCED_FALLBACK=openai/gpt-5.6-sol,openai/gpt-5.5
+- OPENCLAW_MODEL_BALANCED_FALLBACK=openai/gpt-6.2-astra
 - OPENCLAW_MODEL_FAST=openai/gpt-6.2-sol
-- OPENCLAW_MODEL_FAST_FALLBACK=openai/gpt-5.6-terra,openai/gpt-5.5
+- OPENCLAW_MODEL_FAST_FALLBACK=openai/gpt-6.1-terra
 
 The config generator validates URL/model envs, JSON-serializes all values and
 writes /root/.openclaw/openclaw.json with mode 0600. Never build JSON via shell

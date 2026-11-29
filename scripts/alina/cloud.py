@@ -21,6 +21,9 @@ IDLE_SECONDS = 600
 # A render can finish a final retried request after its five-minute polling
 # deadline, then acknowledge deletion. Reserve eight minutes before dispatch.
 RENDER_SECONDS = 8 * 60
+# Cover the 70-second voice request and local audio/face preparation, with a
+# hard limit if a synthesizer or encoder hangs before it can queue the clip.
+PREPARATION_SECONDS = 3 * 60
 # Retain the previous $0.36 cold-start allowance at the studio's conservative
 # $1/hour reserve, sharing its paid time with subsequent jobs on this pod.
 COLD_SECONDS = 0.36 * 3600 - 180
@@ -170,6 +173,7 @@ class WarmWorker:
         self.idle_seconds, self.factory = idle_seconds, factory
         self.condition = threading.Condition()
         self.queue = deque()
+        self.preparations = {}
         self.until = self.paid_until = 0
         self.state = "sleeping"
         self.warmup_seconds = None
@@ -181,9 +185,13 @@ class WarmWorker:
         )
         self.thread.start()
 
-    def _extend(self, age=0, reserve=None):
+    def _active_until(self):
+        return max(self.until, max(self.preparations.values(), default=0))
+
+    def _extend(self, age=0, reserve=None, *, idle_seconds=None, prepare_until=0):
         now = time.monotonic()
-        end = now + self.idle_seconds - age
+        idle = self.idle_seconds if idle_seconds is None else idle_seconds
+        end = now + idle - age
         # A live queued job owns the next pod's funded start while the old pod
         # closes, even if visitor idle time expires before cleanup finishes.
         pending_start = self.state == "cooling" and self.paid_until > now and any(
@@ -191,12 +199,13 @@ class WarmWorker:
         )
         cold = (
             self.state in ("sleeping", "failed", "cooling")
-            and self.until <= now and not pending_start
+            and self._active_until() <= now and not pending_start
         )
-        paid_end = max(end, now + COLD_SECONDS) if cold else end
+        paid_end = max(end, prepare_until, now + COLD_SECONDS if cold else 0)
         # Activation reserves its whole requirement in one transaction. A
         # refused longer idle period must not consume a partial cold allowance.
         self._reserve_until(paid_end, reserve or self.reserve, check=reserve is not None)
+        self.idle_seconds = idle
         self.until = max(self.until, end)
         if self.state in ("sleeping", "failed"):
             self.state = "warming"
@@ -206,9 +215,7 @@ class WarmWorker:
         with self.condition:
             if self.closing:
                 raise ValueError("Studion stängs av.")
-            if idle_seconds is not None:
-                self.idle_seconds = idle_seconds
-            self._extend(age)
+            self._extend(age, reserve=self.reserve, idle_seconds=idle_seconds)
             return self.status()
 
     def status(self):
@@ -221,21 +228,31 @@ class WarmWorker:
                 "gpu": self.gpu,
             }
 
-    def ensure_active(self, idle_seconds, reserve_cold=None):
+    def ensure_active(self, idle_seconds, reserve_cold=None, *, preparing_folder=None):
         with self.condition:
             if self.closing:
                 raise RuntimeError("Studion stängs av.")
-            warm = (
-                self.state in ("ready", "rendering") and self.until > time.monotonic()
-            )
-            if self.until <= time.monotonic():
-                self.idle_seconds = idle_seconds
-                self._extend(reserve=reserve_cold)
+            now = time.monotonic()
+            active = self._active_until() > now
+            warm = self.state in ("ready", "rendering") and active
+            deadline = now + PREPARATION_SECONDS if preparing_folder is not None else 0
+            if not active:
+                self._extend(reserve=reserve_cold, idle_seconds=idle_seconds, prepare_until=deadline)
+            elif preparing_folder is not None:
+                self._reserve_until(deadline, reserve_cold or self.reserve, check=True)
             elif not warm and reserve_cold is not None:
                 # A second caller joins the same pending start. Its arrival
                 # does not move the already-funded cold-start horizon.
                 reserve_cold(0)
+            if preparing_folder is not None:
+                self.preparations[preparing_folder] = deadline
+                self.condition.notify()
             return warm
+
+    def finish_preparation(self, folder):
+        with self.condition:
+            if self.preparations.pop(folder, None) is not None:
+                self.condition.notify()
 
     def _reserve_until(self, end, reserve, *, check=False):
         # Job-specific callbacks also check chat enablement when no new paid
@@ -256,7 +273,7 @@ class WarmWorker:
             if self.closing:
                 raise RuntimeError("Studion stängs av.")
             now = time.monotonic()
-            expired = self.until <= now
+            expired = self._active_until() <= now
             if expired:
                 # Synthesis may outlive the lease. Fund the whole new activation
                 # before waking the manager, not only the render at dispatch.
@@ -264,6 +281,7 @@ class WarmWorker:
             elif reserve is not None:
                 reserve(0)
             self.queue.append((folder, future, reserve))
+            self.preparations.pop(folder, None)
             self.condition.notify()
         try:
             return future.result(timeout=16 * 60)
@@ -279,6 +297,7 @@ class WarmWorker:
         # cleanup must leave intact.
         self.state = "cooling"
         self.until = self.paid_until = 0
+        self.preparations.clear()
         if error is not None:
             while self.queue:
                 future = self.queue.popleft()[1]
@@ -298,7 +317,7 @@ class WarmWorker:
                         continue
                     self.state = "rendering"
                 else:
-                    remaining = self.until - time.monotonic()
+                    remaining = self._active_until() - time.monotonic()
                     if remaining <= 0 or self.closing:
                         self._retire()
                         return
@@ -333,19 +352,20 @@ class WarmWorker:
         while True:
             with self.condition:
                 self.condition.wait_for(
-                    lambda: self.closing or self.queue or self.until > time.monotonic()
+                    lambda: self.closing or self.queue or self._active_until() > time.monotonic()
                 )
                 while self.queue and self.queue[0][1].cancelled():
                     self.queue.popleft()
                 if self.closing and not self.queue:
                     return
-                if not self.queue and self.until <= time.monotonic():
+                if not self.queue and self._active_until() <= time.monotonic():
                     continue
                 self.state = "warming"
                 self.gpu = None
-            remote = self.factory(self.directory)
+            remote = None
             failed = False
             try:
+                remote = self.factory(self.directory)
                 self._serve(remote)
             except Exception as error:
                 print(
@@ -357,7 +377,7 @@ class WarmWorker:
                 with self.condition:
                     failed = True
                     self._retire(error)
-            while True:
+            while remote is not None:
                 try:
                     remote.close()
                     break
@@ -365,7 +385,7 @@ class WarmWorker:
                     print("Alina pod cleanup:", type(error).__name__, flush=True)
                     time.sleep(10)
             with self.condition:
-                if self.queue or self.until > time.monotonic():
+                if self.queue or self._active_until() > time.monotonic():
                     self.state = "warming"
                 else:
                     self.state = "failed" if failed else "sleeping"

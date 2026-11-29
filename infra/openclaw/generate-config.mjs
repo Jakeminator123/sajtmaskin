@@ -34,7 +34,7 @@ function parseModelRef(name, value) {
   if (!/^[a-z0-9][a-z0-9_-]*\/[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(trimmed)) {
     throw new Error(`${name} must use provider/model format`);
   }
-  return trimmed;
+  return trimmed === "openai/gpt-6.1-sol" ? "openai/gpt-6.2-sol" : trimmed;
 }
 
 function parseModelChain(name, value) {
@@ -71,36 +71,24 @@ const allowedOrigins = unique([
     ),
 ]);
 
-const strong = {
-  primary: parseModelRef(
-    "OPENCLAW_MODEL_PRIMARY",
-    env("OPENCLAW_MODEL_PRIMARY", "openai/gpt-6.2-astra"),
-  ),
-  fallbacks: parseModelChain(
-    "OPENCLAW_MODEL_FALLBACK",
-    env("OPENCLAW_MODEL_FALLBACK", "openai/gpt-6.2-sol,openai/gpt-5.6-sol,openai/gpt-5.5"),
-  ),
-};
-const balanced = {
-  primary: parseModelRef(
-    "OPENCLAW_MODEL_BALANCED",
-    env("OPENCLAW_MODEL_BALANCED", "openai/gpt-6.2-sol"),
-  ),
-  fallbacks: parseModelChain(
-    "OPENCLAW_MODEL_BALANCED_FALLBACK",
-    env("OPENCLAW_MODEL_BALANCED_FALLBACK", "openai/gpt-5.6-sol,openai/gpt-5.5"),
-  ),
-};
-const fast = {
-  primary: parseModelRef(
-    "OPENCLAW_MODEL_FAST",
-    env("OPENCLAW_MODEL_FAST", "openai/gpt-6.2-sol"),
-  ),
-  fallbacks: parseModelChain(
-    "OPENCLAW_MODEL_FAST_FALLBACK",
-    env("OPENCLAW_MODEL_FAST_FALLBACK", "openai/gpt-5.6-terra,openai/gpt-5.5"),
-  ),
-};
+function modelPolicy(primaryKey, defaultPrimary, fallbackKey, defaultFallback) {
+  const primary = parseModelRef(primaryKey, env(primaryKey, defaultPrimary));
+  const fallbacks = parseModelChain(fallbackKey, env(fallbackKey, defaultFallback));
+  return { primary, fallbacks: fallbacks.filter((model) => model !== primary) };
+}
+
+const strong = modelPolicy(
+  "OPENCLAW_MODEL_PRIMARY", "openai/gpt-6.2-astra",
+  "OPENCLAW_MODEL_FALLBACK", "openai/gpt-6.2-sol",
+);
+const balanced = modelPolicy(
+  "OPENCLAW_MODEL_BALANCED", "openai/gpt-6.2-sol",
+  "OPENCLAW_MODEL_BALANCED_FALLBACK", "openai/gpt-6.2-astra",
+);
+const fast = modelPolicy(
+  "OPENCLAW_MODEL_FAST", "openai/gpt-6.2-sol",
+  "OPENCLAW_MODEL_FAST_FALLBACK", "openai/gpt-6.1-terra",
+);
 
 const allModels = unique([
   strong.primary,

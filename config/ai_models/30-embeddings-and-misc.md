@@ -27,7 +27,7 @@ Lokala JSON-filer är cache och får **inte** vara git-tracked (`npm run embeddi
 
 Används bland annat i:
 
-- [`src/app/api/audit/route.ts`](../../src/app/api/audit/route.ts) (inloggad audit; Avancerad `gpt-6.2-sol` + valfritt web search, Vanlig `gpt-6.2-sol`)
+- [`src/app/api/audit/route.ts`](../../src/app/api/audit/route.ts) (inloggad audit; Avancerad `gpt-6.2-astra` high + valfritt web search, Vanlig `gpt-6.2-sol`)
 - [`src/app/api/analys/route.ts`](../../src/app/api/analys/route.ts) (publik `/analys`; `gpt-6.2-sol`, ingen web search)
 - [`src/app/api/wizard/enrich/route.ts`](../../src/app/api/wizard/enrich/route.ts), [`competitors/route.ts`](../../src/app/api/wizard/competitors/route.ts)
 - [`src/app/api/text/analyze/route.ts`](../../src/app/api/text/analyze/route.ts)

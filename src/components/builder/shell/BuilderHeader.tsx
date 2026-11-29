@@ -481,15 +481,14 @@ export function BuilderHeader(props: {
                           disabled={isConfigLocked}
                         >
                           <Wand2 className="mr-2 h-4 w-4" />
-                          Resonemang
+                          Visa resonemang
                         </DropdownMenuCheckboxItem>
                       </div>
                     </TooltipTrigger>
                     <TooltipContent side="left" className="max-w-xs">
                       <p className="text-xs">
-                        På: Låg/Mellan/Hög kör GPT-6.2 Sol med medium/high/xhigh enligt
-                        fasinställningarna; reglaget vid chatten väljer väg. Av: modellens
-                        lägsta resonemangsnivå.
+                        Visar en sammanfattning av modellens resonemang i chatten.
+                        Byggnivån styr hur mycket modellen tänker.
                       </p>
                     </TooltipContent>
                   </Tooltip>

@@ -250,7 +250,8 @@ def prepare_render(job, text, cfg, audio_key):
         started = time.monotonic()
         method = cfg["method"]
         warm = worker.ensure_active(
-            cfg["idleMinutes"] * 60, lambda seconds: reserve_gpu_time(job, seconds)
+            cfg["idleMinutes"] * 60, lambda seconds: reserve_gpu_time(job, seconds),
+            preparing_folder=folder,
         ) if method == "musetalk" else None
         wav, info, audio_cached = recording(
             CACHE, audio_key, text, VOICES[cfg["voice"]], cfg["tempo"],
@@ -295,6 +296,9 @@ def prepare_render(job, text, cfg, audio_key):
     except Exception as error:
         print("Alina job", job, "failed", type(error).__name__, flush=True)
         status = "failed"
+    finally:
+        if cfg["method"] == "musetalk":
+            worker.finish_preparation(folder)
     with closing(db()) as cx, cx:
         cx.execute("UPDATE jobs SET status=? WHERE id=?", (status, job))
     with job_changed:
@@ -435,6 +439,10 @@ def reserve_warm_time(seconds):
     amount = seconds / 3600
     with closing(db()) as cx, cx:
         cx.execute("BEGIN IMMEDIATE")
+        if not read_settings(cx)["enabled"]:
+            raise ChatSpeechDisabled()
+        if not seconds:
+            return
         reserve_cost(cx, "gpu", amount)
         cx.execute(
             "INSERT INTO gpu_extras VALUES('warm-runtime',?) ON CONFLICT(id) "

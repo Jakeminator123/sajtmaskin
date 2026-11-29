@@ -65,22 +65,16 @@ export function createOwnEnginePipelineAndGenerationStream(
     includeIntegrationSignals: input.includeIntegrationSignals !== false,
   });
   const generatorThinking = resolvePhaseThinking(input.resolvedTier, "generator");
-  // Server-side enforcement: if the manifest declares the generator phase
-  // does not support reasoning for this tier, force `thinking=false`
-  // even when the client requested it. This prevents the provider from
-  // silently dropping reasoning deltas, leaving the UI to display an
-  // empty "thinking" panel forever.
-  const requestedThinking = input.pipeline.thinking ?? false;
-  const effectiveThinking = requestedThinking && generatorThinking.thinking;
-  // Captured at stream end via `onAccumulatedThinking`, then handed to
-  // `finalizeAndSaveVersion` so the chain-of-thought is persisted on the
-  // assistant message row alongside the final files.
+  // A saved display preference must not lower the reasoning effort of a build.
+  const showReasoningSummary = input.pipeline.thinking === true && generatorThinking.thinking;
+  // Finalization stores the summary the user opted to see.
   const accumulatedThinkingRef: { current: string | null } = { current: null };
   const pipelineStream = createGenerationPipeline({
     prompt: input.pipeline.prompt,
     systemPrompt: input.pipeline.systemPrompt,
     model: input.pipeline.model,
-    thinking: effectiveThinking,
+    thinking: generatorThinking.thinking,
+    showReasoningSummary,
     reasoningEffort: generatorThinking.reasoningEffort,
     reasoningMode: generatorThinking.reasoningMode,
     abortSignal: input.pipeline.abortSignal,
@@ -103,9 +97,7 @@ export function createOwnEnginePipelineAndGenerationStream(
     chatId: input.chatId,
     pipelineStream,
     abortSignal: input.pipeline.abortSignal,
-    // Reflect the *effective* thinking flag in `meta` so the builder UI
-    // can grey out the reasoning toggle when the server downgraded it.
-    meta: { ...input.meta, thinking: effectiveThinking },
+    meta: { ...input.meta, thinking: showReasoningSummary },
     engineModel: input.engineModel,
     optimizedMessage: input.optimizedMessage,
     rawPrompt: input.rawPrompt,

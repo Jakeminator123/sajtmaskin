@@ -332,7 +332,7 @@ export async function POST(req: Request) {
         projectId: project.id,
         owner: importCapOwner,
         createChat: (database) =>
-          chatRepo.createChat(project.id, engineModel, undefined, undefined, { database }),
+          chatRepo.createChat(project.id, engineModel, undefined, undefined, { database, modelTier: DEFAULT_MODEL_ID }),
       });
       if (createdChat.status === "project_limit") {
         return attachSessionCookie(

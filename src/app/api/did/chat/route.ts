@@ -5,6 +5,7 @@ import {
   decideOpenClawRoutingIntent,
   OPENCLAW_ROUTING_STRATEGY,
   type OpenClawCodeContextMode,
+  type OpenClawRoutingIntent,
   type OpenClawChatMessageLike,
 } from "@/lib/openclaw/chat-context-policy";
 import {
@@ -64,7 +65,10 @@ Regler:
 - Om OpenClaw- eller systemspecifik infrastruktur är irrelevant för användaren: nämn den inte.
 - Om användaren ber om något som kräver webbplatsändring eller builder-ändring: säg kort vad som bör ändras, men låtsas inte att du redan gjort det.`;
 
-function buildRoutingSystemPrompt(intent: "general" | "review"): string {
+function buildRoutingSystemPrompt(intent: OpenClawRoutingIntent): string {
+  if (intent === "complex_build") {
+    return "För en avancerad bygguppgift, reda ut beroenden och behörigheter. Byggmotorn följer användarens valda byggprofil. Om nivåvalet är relevant, förklara vad Extra hög tillför och låt användaren välja.";
+  }
   if (intent === "review") {
     return `Internt läge: review.
 

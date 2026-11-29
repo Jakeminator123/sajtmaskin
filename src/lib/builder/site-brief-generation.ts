@@ -31,16 +31,15 @@ import {
     AUTO_BRIEF_MODEL_ANTHROPIC,
     AUTO_BRIEF_MODEL_OPENAI,
     BRIEF_MODEL,
+    BRIEF_MAX_OUTPUT_TOKENS,
 } from "@/lib/gen/defaults";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { recordLlmUsage } from "@/lib/observability/llm-usage";
-import { debugLog, errorLog } from "@/lib/utils/debug";
+import { debugLog } from "@/lib/utils/debug";
 import type { OpenAIReasoningEffort } from "@/lib/models/openai-capabilities";
 import { generateObject } from "ai";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-
-const ENV_MAX_TOKENS = Number(process.env.AI_BRIEF_MAX_TOKENS) || 81_920;
 
 export const briefRequestSchema = z.object({
   prompt: z
@@ -52,7 +51,7 @@ export const briefRequestSchema = z.object({
   model: z.string().min(1).optional().default(BRIEF_MODEL),
   temperature: z.number().min(0).max(2).optional(),
   imageGenerations: z.boolean().optional().default(true),
-  maxTokens: z.number().int().positive().max(ENV_MAX_TOKENS).optional(),
+  maxTokens: z.number().int().positive().max(BRIEF_MAX_OUTPUT_TOKENS).optional(),
   source: z.string().trim().max(80).optional(),
   /** Byggval Hemsida/App — hard intent for the brief LLM. */
   buildIntent: z.enum(["website", "app"]).optional(),
@@ -73,12 +72,12 @@ export const briefRequestSchema = z.object({
 
 function resolveMaxTokens(requested: number | undefined): number {
   const base = typeof requested === "number" ? requested : ASSIST_MAX_OUTPUT_TOKENS;
-  const capped = Math.min(base, ENV_MAX_TOKENS);
+  const capped = Math.min(base, BRIEF_MAX_OUTPUT_TOKENS);
   if (typeof requested === "number" && capped !== requested) {
     debugLog("AI", "Brief maxTokens capped by env limit", {
       requested,
       capped,
-      envLimit: ENV_MAX_TOKENS,
+      envLimit: BRIEF_MAX_OUTPUT_TOKENS,
     });
   }
   return capped;
@@ -400,7 +399,8 @@ function recordFailedBriefAttempt(params: {
   workload: string;
   error: unknown;
   durationMs: number;
-  schema?: "full" | "simplified";
+  schema: "full" | "simplified";
+  outcome: "retried_full_with_more_tokens" | "retried_with_simplified" | "gave_up";
 }): void {
   const errorObject =
     params.error && typeof params.error === "object"
@@ -416,9 +416,8 @@ function recordFailedBriefAttempt(params: {
     errorCode:
       typeof errorObject?.name === "string" ? errorObject.name : "brief_schema_failed",
     meta: {
-      schema: params.schema ?? "full",
-      outcome:
-        (params.schema ?? "full") === "full" ? "retried_with_simplified" : "gave_up",
+      schema: params.schema,
+      outcome: params.outcome,
     },
   });
 }
@@ -582,7 +581,6 @@ export async function generateSiteBriefObject(
 ): Promise<SiteBriefGenerationResult> {
   const {
     prompt,
-    normalizedModel,
     imageGenerations,
     temperature,
     maxTokens: requestedMaxTokens,
@@ -593,6 +591,7 @@ export async function generateSiteBriefObject(
     auditContext,
     extraHashFields,
   } = input;
+  const normalizedModel = normalizeAssistModel(input.normalizedModel);
   const resolvedProvider = resolvePromptAssistProvider(normalizedModel);
   const logProvider = resolvedProvider;
   const maxTokens = resolveMaxTokens(requestedMaxTokens);
@@ -606,10 +605,10 @@ export async function generateSiteBriefObject(
   const promptLength = userPrompt?.length ?? 0;
   const dynamicMaxTokens =
     promptLength < 200
-      ? Math.min(ENV_MAX_TOKENS, 8_000)
+      ? Math.min(BRIEF_MAX_OUTPUT_TOKENS, 24_000)
       : promptLength < 1_000
-        ? Math.min(ENV_MAX_TOKENS, 24_000)
-        : ENV_MAX_TOKENS;
+        ? Math.min(BRIEF_MAX_OUTPUT_TOKENS, 32_000)
+        : BRIEF_MAX_OUTPUT_TOKENS;
   const outputTokenCap = Math.min(maxTokens, dynamicMaxTokens);
   const briefSource = normalizeBriefLogSource(source);
   const trace = buildBriefTrace({
@@ -656,161 +655,64 @@ export async function generateSiteBriefObject(
     outputTokenCap,
   });
 
-  const briefStartedAt = Date.now();
-  if (resolvedProvider === "anthropic") {
-    const directModel = createDirectModel(`anthropic/${resolveAnthropicBriefModelId(normalizedModel)}`);
-    let usedSimplified = false;
-    let result;
-    try {
-      result = await generateObject({
-        model: directModel,
-        schema: siteBriefSchema,
-        system: BRIEF_SYSTEM_PROMPT,
-        messages: [{ role: "user", content: userPrompt }],
-        maxRetries: 1,
-        maxOutputTokens: outputTokenCap,
-        abortSignal,
-        ...briefGenerateObjectProviderOptions("anthropic", normalizedModel, false),
-        ...getTemperatureConfig(normalizedModel, temperature),
-      });
-    } catch (fullSchemaErr) {
-      debugLog("AI", "Full Anthropic brief schema failed, trying simplified", {
-        error: fullSchemaErr instanceof Error ? fullSchemaErr.message : String(fullSchemaErr),
-      });
-      // Det misslyckade försöket kostade tokens även om det inte gav något
-      // objekt. Utan den här raden försvinner den kostnaden ur körningen.
-      recordFailedBriefAttempt({
-        model: `anthropic/${resolveAnthropicBriefModelId(normalizedModel)}`,
-        workload: briefSource,
-        error: fullSchemaErr,
-        durationMs: Date.now() - briefStartedAt,
-      });
-      try {
-        result = await generateObject({
-          model: directModel,
-          schema: simplifiedBriefSchema,
-          system: BRIEF_SIMPLIFIED_SYSTEM_PROMPT,
-          messages: [{ role: "user", content: userPrompt }],
-          maxRetries: 1,
-          maxOutputTokens: Math.min(outputTokenCap, 40_960),
-          abortSignal,
-          ...briefGenerateObjectProviderOptions("anthropic", normalizedModel, true),
-          ...getTemperatureConfig(normalizedModel, temperature),
-        });
-        usedSimplified = true;
-      } catch (simplifiedErr) {
-        recordFailedBriefAttempt({
-          model: `anthropic/${resolveAnthropicBriefModelId(normalizedModel)}`,
-          workload: briefSource,
-          error: simplifiedErr,
-          durationMs: Date.now() - briefStartedAt,
-          schema: "simplified",
-        });
-        const errMsg = simplifiedErr instanceof Error ? simplifiedErr.message : String(simplifiedErr);
-        errorLog("AI", "Anthropic brief generation failed - both schemas", {
-          model: normalizedModel,
-          promptLength: prompt.length,
-          fullError: fullSchemaErr instanceof Error ? fullSchemaErr.message : String(fullSchemaErr),
-          simplifiedError: errMsg,
-        });
-        throw simplifiedErr;
-      }
-    }
-    recordLlmUsage({
-      phase: "brief",
-      workload: briefSource,
-      model: `anthropic/${resolveAnthropicBriefModelId(normalizedModel)}`,
-      usage: result.usage,
-      durationMs: Date.now() - briefStartedAt,
-      meta: { schema: usedSimplified ? "simplified" : "full" },
-    });
-    const briefObject = result.object as Record<string, unknown>;
-    const reasoningSummary = extractGenerateObjectReasoning(result);
-    const pages = Array.isArray(briefObject.pages) ? briefObject.pages.length : 0;
-    devLogAppend("latest", {
-      type: "assist.brief.response",
-      source: briefSource,
-      traceId: trace.traceId,
-      promptHash: trace.promptHash,
-      provider: "anthropic",
-      model: normalizedModel,
-      schema: usedSimplified ? "simplified" : "full",
-      projectTitle: typeof briefObject.projectTitle === "string" ? briefObject.projectTitle : null,
-      pages,
-      reasoningChars: reasoningSummary?.length ?? 0,
-    });
-    return {
-      brief: attachBriefReasoningSummary(briefObject, reasoningSummary),
-      reasoningSummary,
-      usedSimplified,
-      provider: "anthropic",
-      normalizedModel,
-      trace,
-    };
-  }
+  const modelId = resolvedProvider === "anthropic"
+    ? `anthropic/${resolveAnthropicBriefModelId(normalizedModel)}`
+    : normalizedModel;
+  const directModel = createDirectModel(modelId);
+  const common = {
+    model: directModel,
+    messages: [{ role: "user" as const, content: userPrompt }],
+    abortSignal,
+    maxRetries: 1,
+    ...getTemperatureConfig(normalizedModel, temperature),
+  };
+  const fullBrief = (cap: number) => generateObject({
+    ...common,
+    schema: siteBriefSchema,
+    system: BRIEF_SYSTEM_PROMPT,
+    maxOutputTokens: cap,
+    ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, false),
+  });
+  const simplifiedBrief = () => generateObject({
+    ...common,
+    schema: simplifiedBriefSchema,
+    system: BRIEF_SIMPLIFIED_SYSTEM_PROMPT,
+    maxOutputTokens: Math.min(outputTokenCap, 40_960),
+    ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, true),
+  });
 
-  const directModel = createDirectModel(normalizedModel);
+  let attemptStartedAt = Date.now();
   let usedSimplified = false;
   let result;
   try {
-    result = await generateObject({
-      model: directModel,
-      schema: siteBriefSchema,
-      system: BRIEF_SYSTEM_PROMPT,
-      messages: [{ role: "user", content: userPrompt }],
-      maxRetries: 1,
-      maxOutputTokens: outputTokenCap,
-      abortSignal,
-      ...briefGenerateObjectProviderOptions("openai", normalizedModel, false),
-      ...getTemperatureConfig(normalizedModel, temperature),
-    });
-  } catch (fullSchemaErr) {
-    debugLog("AI", "Full brief schema failed, trying simplified", {
-      error: fullSchemaErr instanceof Error ? fullSchemaErr.message : String(fullSchemaErr),
-    });
+    result = await fullBrief(outputTokenCap);
+  } catch (error) {
+    const failure = error as { finishReason?: string; usage?: { outputTokens?: number } } | null;
+    const truncated = failure?.finishReason === "length" ||
+      (failure?.usage?.outputTokens ?? 0) >= outputTokenCap;
+    const expandedCap = Math.min(maxTokens, outputTokenCap * 2);
+    const retryFull = truncated && expandedCap > outputTokenCap;
     recordFailedBriefAttempt({
-      model: normalizedModel,
-      workload: briefSource,
-      error: fullSchemaErr,
-      durationMs: Date.now() - briefStartedAt,
+      model: modelId, workload: briefSource, error, durationMs: Date.now() - attemptStartedAt,
+      schema: "full",
+      outcome: abortSignal?.aborted ? "gave_up" : retryFull ? "retried_full_with_more_tokens" : "retried_with_simplified",
     });
+    if (abortSignal?.aborted) throw error;
+    attemptStartedAt = Date.now();
+    usedSimplified = !retryFull;
     try {
-      result = await generateObject({
-        model: directModel,
-        schema: simplifiedBriefSchema,
-        system: BRIEF_SIMPLIFIED_SYSTEM_PROMPT,
-        messages: [{ role: "user", content: userPrompt }],
-        maxRetries: 1,
-        maxOutputTokens: Math.min(outputTokenCap, 40_960),
-        abortSignal,
-        ...briefGenerateObjectProviderOptions("openai", normalizedModel, true),
-        ...getTemperatureConfig(normalizedModel, temperature),
-      });
-      usedSimplified = true;
-    } catch (simplifiedErr) {
+      result = retryFull ? await fullBrief(expandedCap) : await simplifiedBrief();
+    } catch (retryError) {
       recordFailedBriefAttempt({
-        model: normalizedModel,
-        workload: briefSource,
-        error: simplifiedErr,
-        durationMs: Date.now() - briefStartedAt,
-        schema: "simplified",
+        model: modelId, workload: briefSource, error: retryError, durationMs: Date.now() - attemptStartedAt,
+        schema: usedSimplified ? "simplified" : "full", outcome: "gave_up",
       });
-      const errMsg = simplifiedErr instanceof Error ? simplifiedErr.message : String(simplifiedErr);
-      errorLog("AI", "Brief generation failed - both schemas", {
-        model: normalizedModel,
-        promptLength: prompt.length,
-        fullError: fullSchemaErr instanceof Error ? fullSchemaErr.message : String(fullSchemaErr),
-        simplifiedError: errMsg,
-      });
-      throw simplifiedErr;
+      throw retryError;
     }
   }
   recordLlmUsage({
-    phase: "brief",
-    workload: briefSource,
-    model: normalizedModel,
-    usage: result.usage,
-    durationMs: Date.now() - briefStartedAt,
+    phase: "brief", workload: briefSource, model: modelId, usage: result.usage,
+    durationMs: Date.now() - attemptStartedAt,
     meta: { schema: usedSimplified ? "simplified" : "full" },
   });
   const briefObject = result.object as Record<string, unknown>;
@@ -821,7 +723,7 @@ export async function generateSiteBriefObject(
     source: briefSource,
     traceId: trace.traceId,
     promptHash: trace.promptHash,
-    provider: "openai",
+    provider: resolvedProvider,
     model: normalizedModel,
     schema: usedSimplified ? "simplified" : "full",
     projectTitle: typeof briefObject.projectTitle === "string" ? briefObject.projectTitle : null,
@@ -832,7 +734,7 @@ export async function generateSiteBriefObject(
     brief: attachBriefReasoningSummary(briefObject, reasoningSummary),
     reasoningSummary,
     usedSimplified,
-    provider: "openai",
+    provider: resolvedProvider,
     normalizedModel,
     trace,
   };

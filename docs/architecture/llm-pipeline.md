@@ -18,6 +18,13 @@ Explicit Bygg, init, svar på byggmotorns motfrågor och bilagebundna ändringar
 följer byggmotorn. Ägare är
 [composer-route.ts](../../src/lib/builder/composer-route.ts).
 
+Planering och kod följer den valda [byggprofilen](../../config/ai_models/10-own-engine.md).
+Builderns reglage **Visa resonemang** styr sammanfattningen. Appändringar,
+ändringar med högt kvalitetsmål och genererade ändringar på Hög eller Extra hög
+går igenom den fördjupade slutkontrollen även
+när en enskild textändring klassas som snabb.
+
+
 Vid omdesign återanvänder
 [delta-brief-phase.ts](../../src/lib/api/engine/chats/chat-message-stream/delta-brief-phase.ts)
 en förberedd JSON-brief i det aktuella meddelandet efter validering med
@@ -52,6 +59,18 @@ User prompt ska inte dupliceras som systemkontext. Typen
 [GenerationInputPackage](../../src/lib/gen/generation-input-package.ts) äger
 de beslutade orkestrerings-/systemdelarna; hela modellrequesten ägs fortfarande
 av requestlagret.
+
+## Sajtagentens roll i ett bygge
+
+Sajtagenten kan besvara en fråga, föreslå en snabbändring eller beställa en ny byggtur med `start_build`. En byggorder innehåller prompt, etikett och motivering. Byggmotorn använder valt byggläge, validerad brief, tidigare version och sparad variant för att välja scaffold, variant, dossier och tillägg i systemprompten. En order går genom samma orkestrering som ett manuellt bygge. Direkt snabbändring har en separat, avgränsad filväg med chattens medgivande.
+
+Modellreglaget väljer resursnivå. **Extra hög** använder Astra i byggmotorn. En vanlig hälsning går till gatewayens snabba Sol när modellroutning är på. En granskning av fel går till Astra. En uttrycklig fråga om sajtens utseende kan i stället gå direkt till Responses med versionsägda skärmbilder. Kodgranskning, skärmbildsbedömning och verifierad interaktion är olika underlag. [Modellöversikt](../../config/ai_models/00-overview.md)
+
+### Parallella underagenter via Responses
+
+Dagens generator använder en modellström per anrop. `stepCountIs` begränsar verktygssteg i samma tur. OpenAI erbjuder separat delegering genom `client.beta.responses.create` med `betas: ["responses_multi_agent=v1"]` och `multi_agent.enabled`. Det installerade OpenAI-SDK:t stöder betan. Sajtmaskins nuvarande AI SDK-adapter för generatorn exponerar inte dessa agenthändelser.
+
+Ett första jämförelseprov kan låta två underagenter läsa samma frysta byggunderlag och oberoende granska mobil layout respektive användarflöden. En huvudagent väger ihop fynden och står ensam för filändringar. Vid ett senare prov med parallell kod ska varje uppgift ha egna filer och lämna ett ändringsförslag till huvudagenten. Integrationen behöver attribuera svar och verktygsanrop till rätt agent, avbryta hela trädet och koppla sammanlagd tokenförbrukning till samma byggversion. Ett tak på samtidiga underagenter begränsar samtidighet. Det behövs också ett tak för kostnad och körtid. Jämför samma beställning på en agent och flera med funktion, mobil/desktop, latens och API-kostnad som utfall. [OpenAI:s guide till multi-agent](https://developers.openai.com/api/docs/guides/responses-multi-agent)
 
 ## Fas 2 — Orkestrering och codegen
 

@@ -192,6 +192,30 @@ beforeEach(() => {
 });
 
 describe("generateCode multi-step streamText", () => {
+  it.each([
+    ["gpt-6.2-sol", "high"],
+    ["gpt-6.2-sol", "xhigh"],
+    ["gpt-6.2-astra", "xhigh"],
+    ["gpt-6.2-astra", "max"],
+  ] as const)("sends %s %s when the Builder hides reasoning summaries", async (model, effort) => {
+    const requests: unknown[] = [];
+    getOpenAIModelMock.mockReturnValue(new MockLanguageModelV3({
+      modelId: model,
+      doStream: async ({ providerOptions }) => {
+        requests.push(providerOptions?.openai);
+        return streamResult(textParts("ok", STEP_ONE));
+      },
+    }));
+    const events = await drain({
+      prompt: "Build a site.", systemPrompt: SYSTEM_PROMPT, model,
+      thinking: true, showReasoningSummary: false, reasoningEffort: effort,
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ reasoningEffort: effort });
+    expect(requests[0]).not.toHaveProperty("reasoningSummary");
+    expect(events.some(({ event }) => event === "thinking")).toBe(false);
+  });
+
   it("executes the tool, reports aggregate SSE tokens, and prices each request separately", async () => {
     const prompts: unknown[] = [];
     getOpenAIModelMock.mockImplementation(
@@ -340,7 +364,7 @@ describe("generateCode multi-step streamText", () => {
     });
     expect(call.meta).toMatchObject({
       requestedModelId: "gpt-6.1-sol",
-      resolvedModelId: "gpt-6.1-sol",
+      resolvedModelId: "gpt-6.2-sol",
       reasoningClampReason: "thinking_disabled_minimum",
       effectiveReasoningEffort: "low",
     });
@@ -422,7 +446,7 @@ describe("generateCode multi-step streamText", () => {
     expect(call.ok).toBe(false);
     expect(call.meta).toEqual({
       requestedModelId: "gpt-6.1-sol",
-      resolvedModelId: "gpt-6.1-sol",
+      resolvedModelId: "gpt-6.2-sol",
       requestedReasoningEffort: "high",
       effectiveReasoningEffort: "low",
       reasoningClampReason: "thinking_disabled_minimum",
@@ -435,7 +459,7 @@ describe("generateCode multi-step streamText", () => {
       options: { model: "gpt-6.1-sol", thinking: false, reasoningEffort: "xhigh" as const },
       meta: {
         requestedModelId: "gpt-6.1-sol",
-        resolvedModelId: "gpt-6.1-sol",
+        resolvedModelId: "gpt-6.2-sol",
         requestedReasoningEffort: "xhigh",
         effectiveReasoningEffort: "low",
         reasoningClampReason: "thinking_disabled_minimum",
@@ -446,7 +470,7 @@ describe("generateCode multi-step streamText", () => {
       options: { model: "gpt-6.1-sol", thinking: false },
       meta: {
         requestedModelId: "gpt-6.1-sol",
-        resolvedModelId: "gpt-6.1-sol",
+        resolvedModelId: "gpt-6.2-sol",
         requestedReasoningEffort: null,
         effectiveReasoningEffort: "low",
         reasoningClampReason: "thinking_disabled_minimum",
@@ -468,7 +492,7 @@ describe("generateCode multi-step streamText", () => {
       options: { model: "gpt-6.1-sol", thinking: true, reasoningEffort: "none" as const },
       meta: {
         requestedModelId: "gpt-6.1-sol",
-        resolvedModelId: "gpt-6.1-sol",
+        resolvedModelId: "gpt-6.2-sol",
         requestedReasoningEffort: "none",
         effectiveReasoningEffort: "low",
         reasoningClampReason: "model_capability_clamp",
@@ -479,7 +503,7 @@ describe("generateCode multi-step streamText", () => {
       options: { model: "gpt-6.1-sol", thinking: true, reasoningEffort: "high" as const },
       meta: {
         requestedModelId: "gpt-6.1-sol",
-        resolvedModelId: "gpt-6.1-sol",
+        resolvedModelId: "gpt-6.2-sol",
         requestedReasoningEffort: "high",
         effectiveReasoningEffort: "high",
         reasoningClampReason: null,

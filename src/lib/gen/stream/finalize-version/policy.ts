@@ -7,6 +7,7 @@
  */
 
 import type { BuildSpec } from "@/lib/gen/build-spec";
+import type { CanonicalModelId } from "@/lib/models/catalog";
 import type { CodeFile } from "@/lib/gen/parser";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import { warnLog } from "@/lib/utils/debug";
@@ -55,6 +56,9 @@ export function resolveVerifierPassPolicy(params: {
   if (buildSpec.verificationPolicy === "strict") {
     return { run: true, reason: "strict_policy" };
   }
+  if (finalizePath.reason === "high_quality_profile") {
+    return { run: true, reason: finalizePath.reason };
+  }
   if (buildSpec.qualityTarget !== "standard") {
     return { run: true, reason: "high_quality_target" };
   }
@@ -93,6 +97,7 @@ function followUpRequestsImagery(params: {
 }
 
 export function resolveFinalizePathPolicy(params: {
+  resolvedTier?: CanonicalModelId;
   buildSpec?: BuildSpec | null;
   repairPassIndex: number;
   originalPrompt?: string;
@@ -107,10 +112,15 @@ export function resolveFinalizePathPolicy(params: {
   }
   const isLightFollowUp =
     buildSpec?.generationMode === "followUp" &&
-    buildSpec?.verificationPolicy === "fast" &&
-    buildSpec?.contextPolicy === "light" &&
-    (buildSpec?.changeScope === "copy" || buildSpec?.changeScope === "local-layout");
+    buildSpec.qualityTarget === "standard" &&
+    buildSpec.buildIntent !== "app" &&
+    buildSpec.verificationPolicy === "fast" &&
+    buildSpec.contextPolicy === "light" &&
+    (buildSpec.changeScope === "copy" || buildSpec.changeScope === "local-layout");
   if (isLightFollowUp) {
+    if (params.resolvedTier === "premium" || params.resolvedTier === "ultra") {
+      return { runDeepPath: true, reason: "high_quality_profile" };
+    }
     // Light path skips `materialize_images`. If the user explicitly asked for
     // imagery (or the model emitted placeholders), force the deep path so
     // Unsplash materialization actually runs — otherwise the preview ships

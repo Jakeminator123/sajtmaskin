@@ -1,6 +1,7 @@
 import { db } from "../client";
 import { engineChats, engineMessages } from "../schema";
 import { eq, desc } from "drizzle-orm";
+import type { CanonicalModelId } from "@/lib/models/catalog";
 import type { Chat, ChatWithMessages, Message } from "./types";
 import { uuid, toRow } from "./internal";
 
@@ -12,6 +13,7 @@ export async function createChat(
   scaffoldId?: string,
   options?: {
     id?: string;
+    modelTier?: CanonicalModelId;
     /** Transaktion att skriva genom, t.ex. takkontrollen i `project-cap.ts`. */
     database?: Pick<typeof db, "insert" | "select">;
   },
@@ -25,6 +27,7 @@ export async function createChat(
     model,
     systemPrompt: systemPrompt ?? null,
     scaffoldId: scaffoldId ?? null,
+    ...(options?.modelTier ? { orchestrationSnapshot: { modelTier: options.modelTier } } : {}),
   });
   const rows = await database.select().from(engineChats).where(eq(engineChats.id, id)).limit(1);
   return toRow(rows[0]) as unknown as Chat;

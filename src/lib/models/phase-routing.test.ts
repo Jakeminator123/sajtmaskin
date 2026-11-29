@@ -18,15 +18,15 @@ const PHASES: GenerationPhase[] = [
 const OPENAI_TIERS = ["pro", "max", "premium", "codex"] as const;
 
 describe("resolvePhaseModel", () => {
-  it("Hög (premium): GPT-6.2 Sol on every phase", () => {
+  it("Hög uses Astra for planning and generation", () => {
     const planner = resolvePhaseModel("premium", "planner");
     const generator = resolvePhaseModel("premium", "generator");
     const fixer = resolvePhaseModel("premium", "fixer");
     const verifier = resolvePhaseModel("premium", "verifier");
     const deploy = resolvePhaseModel("premium", "deploy-assistant");
 
-    expect(planner.modelId).toBe("gpt-6.2-sol");
-    expect(generator.modelId).toBe("gpt-6.2-sol");
+    expect(planner.modelId).toBe("gpt-6.2-astra");
+    expect(generator.modelId).toBe("gpt-6.2-astra");
     expect(fixer.modelId).toBe("gpt-6.2-sol");
     expect(fixer.reason).toBe("manifest-phase-override");
     expect(verifier.modelId).toBe("gpt-6.2-sol");
@@ -34,7 +34,7 @@ describe("resolvePhaseModel", () => {
     expect(deploy.modelId).toBe("gpt-6.2-sol");
     expect(planner.reason).toBe("premium-tier-unified");
     expect(generator.reason).toBe("premium-tier-unified");
-    expect(deploy.reason).toBe("premium-tier-unified");
+    expect(deploy.reason).toBe("manifest-phase-override");
   });
 
   it("Låg (pro): GPT-6.2 Sol on every phase", () => {
@@ -96,8 +96,8 @@ describe("resolvePhaseModel", () => {
     expect(verifier.reason).toBe("anthropic-tier-unified");
   });
 
-  it("OpenAI build profiles all generate with GPT-6.2 Sol", () => {
-    expect(resolvePhaseModel("premium", "generator").modelId).toBe("gpt-6.2-sol");
+  it("routes the build profiles to the selected model families", () => {
+    expect(resolvePhaseModel("premium", "generator").modelId).toBe("gpt-6.2-astra");
     expect(resolvePhaseModel("pro", "generator").modelId).toBe("gpt-6.2-sol");
     expect(resolvePhaseModel("max", "generator").modelId).toBe("gpt-6.2-sol");
     expect(resolvePhaseModel("codex", "generator").modelId).toBe("gpt-6.2-sol");
@@ -112,8 +112,8 @@ describe("getPhaseRoutingSummary", () => {
       expect(summary).toHaveProperty(phase);
       expect(typeof summary[phase]).toBe("string");
     }
-    expect(summary.planner).toBe("gpt-6.2-sol");
-    expect(summary.generator).toBe("gpt-6.2-sol");
+    expect(summary.planner).toBe("gpt-6.2-astra");
+    expect(summary.generator).toBe("gpt-6.2-astra");
     expect(summary.fixer).toBe("gpt-6.2-sol");
     expect(summary.verifier).toBe("gpt-6.2-sol");
     expect(summary["deploy-assistant"]).toBe("gpt-6.2-sol");
@@ -128,12 +128,12 @@ describe("getPhaseRoutingSummary", () => {
     expect(summary["deploy-assistant"]).toBe("gpt-6.2-sol");
   });
 
-  it("Extra hög (ultra): GPT-6.2 Astra builds, Sol fixes and verifies", () => {
+  it("Extra hög (ultra): Astra plans, builds, fixes and verifies", () => {
     expect(getPhaseRoutingSummary("ultra")).toEqual({
       planner: "gpt-6.2-astra",
       generator: "gpt-6.2-astra",
-      fixer: "gpt-6.2-sol",
-      verifier: "gpt-6.2-sol",
+      fixer: "gpt-6.2-astra",
+      verifier: "gpt-6.2-astra",
       "deploy-assistant": "gpt-6.2-sol",
     });
   });
@@ -182,11 +182,11 @@ describe("resolvePhaseThinking", () => {
     }
   });
 
-  it("Hög generator is xhigh / standard; planner is high / standard", () => {
+  it("Hög uses xhigh on both planner and generator", () => {
     expect(resolvePhaseThinking("premium", "planner")).toEqual({
       phase: "planner",
       thinking: true,
-      reasoningEffort: "high",
+      reasoningEffort: "xhigh",
       reasoningMode: "standard",
       reason: "manifest-phase-thinking",
     });
@@ -204,10 +204,11 @@ describe("resolvePhaseThinking", () => {
     process.env.SAJTMASKIN_MODEL_PREMIUM = "gpt-5.5";
     try {
       expect(resolvePhaseModel("premium", "planner").modelId).toBe("gpt-5.5");
-      expect(resolvePhaseThinking("premium", "planner")).toEqual({
-        phase: "planner",
+      expect(resolvePhaseModel("premium", "generator").modelId).toBe("gpt-5.5");
+      expect(resolvePhaseThinking("premium", "generator")).toEqual({
+        phase: "generator",
         thinking: true,
-        reasoningEffort: "high",
+        reasoningEffort: "xhigh",
         reason: "manifest-phase-thinking",
       });
     } finally {
@@ -249,45 +250,21 @@ describe("resolvePhaseThinking", () => {
     });
   });
 
-  it("effort ladder is medium → high → xhigh on the generator (standard mode)", () => {
-    expect(resolvePhaseThinking("pro", "generator")).toMatchObject({
-      thinking: true,
-      reasoningEffort: "medium",
-      reasoningMode: "standard",
-    });
-    expect(resolvePhaseThinking("max", "generator")).toMatchObject({
-      thinking: true,
-      reasoningEffort: "high",
-      reasoningMode: "standard",
-    });
-    expect(resolvePhaseThinking("codex", "generator")).toMatchObject({
-      thinking: true,
-      reasoningEffort: "high",
-      reasoningMode: "standard",
-    });
-    expect(resolvePhaseThinking("premium", "generator")).toMatchObject({
-      thinking: true,
-      reasoningEffort: "xhigh",
-      reasoningMode: "standard",
-    });
-    expect(resolvePhaseThinking("anthropic", "planner").reasoningEffort).toBe("high");
-  });
-
-  it("Låg planner and generator both run at medium / standard", () => {
-    expect(resolvePhaseThinking("pro", "generator")).toEqual({
-      phase: "generator",
-      thinking: true,
-      reasoningEffort: "medium",
-      reasoningMode: "standard",
-      reason: "manifest-phase-thinking",
-    });
-    expect(resolvePhaseThinking("pro", "planner")).toEqual({
-      phase: "planner",
-      thinking: true,
-      reasoningEffort: "medium",
-      reasoningMode: "standard",
-      reason: "manifest-phase-thinking",
-    });
+  it.each([
+    ["pro", "high"],
+    ["max", "xhigh"],
+    ["codex", "xhigh"],
+    ["premium", "xhigh"],
+    ["ultra", "max"],
+  ] as const)("keeps the selected effort on both build phases for %s", (tier, effort) => {
+    for (const phase of ["planner", "generator"] as const) {
+      expect(resolvePhaseThinking(tier, phase)).toMatchObject({
+        phase,
+        thinking: true,
+        reasoningEffort: effort,
+        reasoningMode: "standard",
+      });
+    }
   });
 
   it("fixer effort is medium on Låg/Mellan/Kod Max and high on Hög; thinking stays off", () => {

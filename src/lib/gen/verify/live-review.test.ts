@@ -4,7 +4,7 @@ import { resetServerEnvCacheForTests } from "@/lib/env";
 const generateObject = vi.hoisted(() => vi.fn());
 const createDirectModel = vi.hoisted(() => vi.fn((_modelId: string) => ({ id: "mock-model" })));
 const uploadBlob = vi.hoisted(() => vi.fn());
-/** Product default: Sol medium, no automatic Astra. Tests opt into fallback explicitly. */
+/** Isolated single-model fixture. Manifest contracts test the production policy. */
 const liveReviewManifest = vi.hoisted(() => ({
   defaultModel: "gpt-6.2-sol",
   fallbackModels: [] as string[],
@@ -430,7 +430,7 @@ describe("resolveLiveReviewModelIds", () => {
     resetLiveReviewManifest();
   });
 
-  it("product default is Sol medium and does not add Astra from visionModels", () => {
+  it("single-model configuration does not add Astra from visionModels", () => {
     expect(resolveLiveReviewModelIds()).toEqual(["gpt-6.2-sol"]);
     expect(resolveLiveReviewModelIds("gpt-6-astra")).toEqual(["gpt-6.2-astra"]);
     expect(resolveLiveReviewModelIds("openai/gpt-6-astra")).toEqual(["gpt-6.2-astra"]);
@@ -439,7 +439,6 @@ describe("resolveLiveReviewModelIds", () => {
   });
 
   it("explicit test fixture: a declared fallback is still listed after the default", () => {
-    // Inte produktens default. Manifestet har ingen automatisk Luna-reserv.
     liveReviewManifest.defaultModel = "gpt-6.2-astra";
     liveReviewManifest.fallbackModels = ["gpt-6.2-sol"];
     expect(resolveLiveReviewModelIds()).toEqual(["gpt-6.2-astra", "gpt-6.2-sol"]);
@@ -479,7 +478,6 @@ describe("runLiveReview", () => {
   });
 
   it("a fallback model cannot start after the holder was lost by the first attempt", async () => {
-    // Explicit testfixtur så det finns en andra modell att stoppa. Inte produktens default.
     liveReviewManifest.defaultModel = "gpt-6.2-astra";
     liveReviewManifest.fallbackModels = ["gpt-6.2-sol"];
     const bundle = assembleReviewBundle({ versionId: "v1", parentVersionId: null, userRequest: "x", briefSummary: "",
@@ -488,6 +486,20 @@ describe("runLiveReview", () => {
     generateObject.mockImplementationOnce(async () => { current = false; throw new Error("first model unavailable"); });
     const result = await runLiveReview(bundle, { deadlineAt: Date.now() + 1_000, isTargetCurrent: async () => current });
     expect(result).toMatchObject({ reason: "preview_superseded" });
+    expect(generateObject).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops before a fallback provider call when the durable slots have been consumed", async () => {
+    liveReviewManifest.defaultModel = "gpt-6.2-astra";
+    liveReviewManifest.fallbackModels = ["gpt-6.2-sol"];
+    generateObject.mockRejectedValueOnce(new Error("model overloaded"));
+    const bundle = assembleReviewBundle({
+      versionId: "v1", parentVersionId: null, userRequest: "x", briefSummary: "",
+      changedFiles: [], screenshots: { desktopUrl: "https://blob.example/own.jpg", mobileUrl: null },
+      findings: [], domSummary: null,
+    });
+    const result = await runLiveReview(bundle, { reserveFallback: async () => "cost_capped" });
+    expect(result).toMatchObject({ reason: "cost_capped" });
     expect(generateObject).toHaveBeenCalledTimes(1);
   });
 
@@ -523,6 +535,7 @@ describe("runLiveReview", () => {
       expect.objectContaining({
         maxOutputTokens: 8192,
         maxRetries: 0,
+        system: expect.stringContaining("When interaction evidence is missing, mark the behavior unverified."),
         providerOptions: { openai: { strictJsonSchema: false, reasoningEffort: "medium" } },
         messages: [
           expect.objectContaining({
@@ -640,7 +653,6 @@ describe("runLiveReview", () => {
   });
 
   it("explicit testfixtur: provar fallback-modellen när default kastar vid createDirectModel", async () => {
-    // Inte produktens default. Fallbackmekaniken provas bara med en deklarerad reserv.
     liveReviewManifest.defaultModel = "gpt-6.2-astra";
     liveReviewManifest.fallbackModels = ["gpt-6.2-sol"];
     createDirectModel.mockImplementationOnce(() => {
@@ -673,7 +685,6 @@ describe("runLiveReview", () => {
   });
 
   it("explicit testfixtur: provar fallback-modellen när generateObject på default misslyckas", async () => {
-    // Inte produktens default. Fallbackmekaniken provas bara med en deklarerad reserv.
     liveReviewManifest.defaultModel = "gpt-6.2-astra";
     liveReviewManifest.fallbackModels = ["gpt-6.2-sol"];
     generateObject

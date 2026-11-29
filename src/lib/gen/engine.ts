@@ -60,6 +60,8 @@ export interface GenerateOptions {
   model?: string;
   chatHistory?: ModelMessage[];
   thinking?: boolean;
+  /** Display the provider's reasoning summary in the chat stream. */
+  showReasoningSummary?: boolean;
   reasoningEffort?: ReasoningEffort;
   reasoningMode?: ReasoningMode;
   maxTokens?: number;
@@ -120,6 +122,7 @@ export function generateCode(
     usagePhase,
   } = options;
   const resolvedThinking = thinking ?? defaultThinkingEnabled;
+  const showReasoningSummary = resolvedThinking && (options.showReasoningSummary ?? true);
   const resolvedId = resolveOwnEngineModelId(modelId ?? DEFAULT_MODEL);
   const model = getOpenAIModel(resolvedId);
 
@@ -166,7 +169,7 @@ export function generateCode(
         // the comprehensive summarizer. Non-reasoning models only get a
         // warning from @ai-sdk/openai (the param is omitted). Anthropic
         // never reaches this branch.
-        reasoningSummary: "detailed",
+        ...(showReasoningSummary ? { reasoningSummary: "detailed" } : {}),
         ...(reasoningMode ? { reasoningMode } : {}),
       },
     };
@@ -206,7 +209,7 @@ export function generateCode(
   });
 
   return createCodeGenSSEStream(result, {
-    thinking: resolvedThinking,
+    thinking: showReasoningSummary,
     meta,
     abortController: internalAbortController ?? undefined,
     onAccumulatedThinking,
@@ -228,6 +231,8 @@ export interface PipelineOptions {
   model?: string;
   chatHistory?: GenerateOptions["chatHistory"];
   thinking?: boolean;
+  /** Display the provider's reasoning summary in the chat stream. */
+  showReasoningSummary?: boolean;
   reasoningEffort?: ReasoningEffort;
   reasoningMode?: ReasoningMode;
   maxTokens?: number;
@@ -248,6 +253,7 @@ export function createGenerationPipeline(options: PipelineOptions): ReadableStre
       model: options.model,
       chatHistory: options.chatHistory,
       thinking: options.thinking,
+      showReasoningSummary: options.showReasoningSummary,
       reasoningEffort: options.reasoningEffort,
       reasoningMode: options.reasoningMode,
       maxTokens: options.maxTokens,

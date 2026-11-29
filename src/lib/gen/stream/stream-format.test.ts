@@ -607,11 +607,12 @@ describe("createCodeGenSSEStream", () => {
     expect(captured).toBe("First, second.");
   });
 
-  it("invokes onAccumulatedThinking with null when no reasoning was streamed", async () => {
+  it("invokes onAccumulatedThinking with null when the user hides the summary, even if the provider sends one", async () => {
     let captured: string | null | undefined = "untouched";
     const stream = createCodeGenSSEStream(
       createResult([
         { type: "start" },
+        { type: "reasoning-delta", reasoningDelta: "Provider summary." },
         { type: "text-start" },
         { type: "text-delta", textDelta: "ok" },
         { type: "finish" },

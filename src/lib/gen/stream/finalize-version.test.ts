@@ -217,6 +217,7 @@ vi.mock("@/lib/observability/metrics", () => ({
 }));
 
 import { finalizeAndSaveVersion } from "./finalize-version";
+import { resolveFinalizePathPolicy, resolveVerifierPassPolicy } from "./finalize-version/policy";
 import { persistOrchestrationSnapshot } from "./finalize-version/persist-side-effects";
 import type { BuildSpec } from "@/lib/gen/build-spec";
 import type { GenerationFinalizeInput } from "@/lib/gen/generation-input-package";
@@ -2699,6 +2700,30 @@ export default function Page() {
       errors: call[1], requiredFiles: call[2]?.requiredFiles,
     })))).toHaveBeenCalledTimes(1);
     expect(JSON.parse(result.filesJson)).toContainEqual(expect.objectContaining(repairedFile));
+  });
+
+  it.each([
+    ["app", "standard", "app_intent"],
+    ["website", "premium", "high_quality_target"],
+    ["website", "release-candidate", "high_quality_target"],
+  ] as const)("retains verification on fast copy edits for %s / %s", (buildIntent, qualityTarget, reason) => {
+    const buildSpec = baseBuildSpec({
+      buildIntent, qualityTarget, generationMode: "followUp", changeScope: "copy",
+      verificationPolicy: "fast", contextPolicy: "light",
+    });
+    const finalizePath = resolveFinalizePathPolicy({ buildSpec, repairPassIndex: 0 });
+    expect(finalizePath.runDeepPath).toBe(true);
+    expect(resolveVerifierPassPolicy({ buildSpec, finalizePath, repairPassIndex: 0 })).toEqual({ run: true, reason });
+  });
+
+  it.each(["premium", "ultra"] as const)("keeps a generated copy edit on the selected %s verification path", (resolvedTier) => {
+    const buildSpec = baseBuildSpec({
+      qualityTarget: "standard", generationMode: "followUp", changeScope: "copy",
+      verificationPolicy: "fast", contextPolicy: "light",
+    });
+    const finalizePath = resolveFinalizePathPolicy({ resolvedTier, buildSpec, repairPassIndex: 0 });
+    expect(finalizePath).toEqual({ runDeepPath: true, reason: "high_quality_profile" });
+    expect(resolveVerifierPassPolicy({ buildSpec, finalizePath, repairPassIndex: 0 }).run).toBe(true);
   });
 
   it("skips deep-path image materialization and verifier for light follow-up finalize", async () => {

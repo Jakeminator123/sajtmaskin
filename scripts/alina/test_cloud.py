@@ -1,6 +1,8 @@
 """Exercise the session lifecycle without provisioning cloud resources."""
 
 from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
@@ -101,6 +103,70 @@ class WarmWorkerTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "budget"):
                 denied.activity()
             self.assertEqual((denied.until, denied.paid_until, denied.state), (0, 0, "sleeping"))
+
+    def test_prepaid_activity_rechecks_permission_before_extending_idle_time(self):
+        reserve = Mock()
+        with patch.object(cloud.threading, "Thread"), \
+                patch.object(cloud.time, "monotonic", return_value=1000) as clock:
+            worker = WarmWorker(None, reserve, idle_seconds=1)
+            worker.activity()
+            expires = worker.until
+            clock.return_value = 1000.5
+            reserve.side_effect = ValueError("disabled")
+            with self.assertRaisesRegex(ValueError, "disabled"):
+                worker.activity(idle_seconds=2)
+            self.assertEqual(worker.idle_seconds, 1)
+            reserve.assert_called_with(0)
+            self.assertEqual(worker.until, expires)
+
+    def test_preparations_end_independently_and_expire_on_a_hung_synthesizer(self):
+        pod = FakePod(None)
+        with patch.object(cloud, "PREPARATION_SECONDS", 5), \
+                patch.object(cloud.time, "monotonic", return_value=1000) as clock:
+            worker = WarmWorker(None, Mock(), factory=lambda _: pod)
+            try:
+                worker.ensure_active(1, Mock(), preparing_folder="first")
+                self.assertTrue(pod.started.wait(3))
+                clock.return_value = 1001
+                worker.ensure_active(1, Mock(), preparing_folder="second")
+                worker.finish_preparation("first")
+                self.assertEqual(worker.until, 1001)
+                self.assertEqual(worker._active_until(), 1006)
+                with worker.condition:
+                    clock.return_value = 1006
+                    worker.condition.notify_all()
+                self.assertTrue(pod.stopped.wait(3))
+                self.assertTrue(worker.thread.is_alive())
+            finally:
+                worker.close()
+
+    def test_pod_construction_error_releases_queued_job_and_manager_recovers(self):
+        with TemporaryDirectory() as directory:
+            bad_path = Path(directory) / "not-a-directory"
+            bad_path.touch()
+            pod = FakePod(None)
+
+            def factory(target):
+                if target.is_file():
+                    return cloud.RemotePod(target)
+                return pod
+
+            worker = WarmWorker(bad_path, Mock(), factory=factory)
+            try:
+                # If the manager ever dies again, fail in seconds instead of
+                # waiting for the real 16-minute render timeout.
+                attempt = Future()
+                wait = attempt.result
+                with patch.object(cloud, "Future", return_value=attempt), \
+                        patch.object(attempt, "result", side_effect=lambda **_: wait(timeout=3)), \
+                        self.assertRaises(FileExistsError):
+                    worker.render("first")
+                self.assertTrue(worker.thread.is_alive())
+                bad_path.unlink()
+                self.assertEqual(worker.render("second"), 0.02)
+                self.assertEqual(pod.jobs, ["second"])
+            finally:
+                worker.close()
 
     def test_new_activation_during_idle_or_failed_cleanup_keeps_its_paid_time(self):
         for failed in (False, True):
@@ -433,7 +499,7 @@ class WarmWorkerTests(unittest.TestCase):
             self.assertEqual(worker.until, expires)
             self.assertEqual(len(pods), 1)
             self.assertEqual(pods[0].jobs, ["visitor-a", "visitor-b"])
-            self.assertEqual(len(reserved), 1)
+            self.assertEqual(len([seconds for seconds in reserved if seconds]), 1)
             # Reading status never extends the lease.
             limit = time.monotonic() + 3
             while not pods[0].stopped.wait(0.04):

@@ -233,16 +233,16 @@ describe.skipIf(!shell)("docker-entrypoint.sh config generation", { timeout: 30_
     expect(config.agents.defaults.systemAgent).toEqual({ agentId: "sajtagenten" });
     expect(config.agents.defaults.model).toEqual({
       primary: "openai/gpt-6.2-astra",
-      fallbacks: ["openai/gpt-6.2-sol", "openai/gpt-5.6-sol", "openai/gpt-5.5"],
+      fallbacks: ["openai/gpt-6.2-sol"],
     });
     expect(config.agents.entries.sajtagenten.model).toEqual(config.agents.defaults.model);
     expect(config.agents.entries["sajtagenten-balanced"].model).toEqual({
       primary: "openai/gpt-6.2-sol",
-      fallbacks: ["openai/gpt-5.6-sol", "openai/gpt-5.5"],
+      fallbacks: ["openai/gpt-6.2-astra"],
     });
     expect(config.agents.entries["sajtagenten-fast"].model).toEqual({
       primary: "openai/gpt-6.2-sol",
-      fallbacks: ["openai/gpt-5.6-terra", "openai/gpt-5.5"],
+      fallbacks: ["openai/gpt-6.1-terra"],
     });
     expect(config.agents.defaults.utilityModel).toBe("openai/gpt-6.2-sol");
     const models = config.agents.defaults.models;
@@ -353,6 +353,15 @@ describe.skipIf(!shell)("docker-entrypoint.sh config generation", { timeout: 30_
       primary: "openai/gpt-6.1-terra",
       fallbacks: ["openai/gpt-5.6-terra"],
     });
+  });
+
+  it("upgrades old Sol gateway settings before deduplicating fallbacks", () => {
+    const config = bootAndReadConfig({
+      OPENCLAW_MODEL_PRIMARY: "openai/gpt-6.1-sol",
+      OPENCLAW_MODEL_FALLBACK: "openai/gpt-6.1-sol,openai/gpt-6.2-sol",
+    });
+    expect(config.agents.defaults.model.primary).toBe("openai/gpt-6.2-sol");
+    expect(config.agents.defaults.model.fallbacks).toEqual([]);
   });
 
   it("keeps the config parseable when every fallback entry is blank", () => {

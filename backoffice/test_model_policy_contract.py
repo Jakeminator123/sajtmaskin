@@ -40,6 +40,7 @@ class ModelPolicyContractTests(unittest.TestCase):
         self.assertEqual(resolve_phase_models_for_dashboard(manifest, "verifier")["ultra"], "gpt-6.2-astra")
         self.assertEqual(phase_model_display_label("gpt-6-astra", "ultra", {}), "GPT-6.2 Astra")
         self.assertEqual(active_phase_model("openai/gpt-6.2-sol"), "gpt-6.2-sol")
+        self.assertEqual(active_phase_model("openai/gpt-6.1-sol"), "gpt-6.2-sol")
         self.assertEqual(active_phase_model("anthropic/claude-opus-4.8"), "anthropic/claude-opus-4.8")
         self.assertIn("gpt-6.2-astra", AVAILABLE_PHASE_MODELS)
         self.assertEqual(human_model_label("gpt-6-astra"), "GPT-6 Astra (→ GPT-6.2 Astra)")
@@ -80,10 +81,10 @@ class ModelPolicyContractTests(unittest.TestCase):
             "backoffice_scaffold_wizard_guide": ("gpt-6.2-sol", "low"),
             "backoffice_scaffold_wizard_persona": ("gpt-6.1-terra", "medium"),
             "backoffice_dossier_curation": ("gpt-6.2-sol", "medium"),
-            "live_review": ("gpt-6.2-sol", "medium"),
+            "live_review": ("gpt-6.2-astra", "high"),
             "qa_short_circuit": ("gpt-6.2-sol", "medium"),
             "shadcn_describe_queries": ("openai/gpt-6.2-sol", "low"),
-            "shadcn_describe_ranking": ("openai/gpt-6.2-sol", "low"),
+            "shadcn_describe_ranking": ("openai/gpt-6.2-sol", "medium"),
         }
         for workload_id, (model, effort) in expected.items():
             entry = workloads[workload_id]
@@ -94,7 +95,7 @@ class ModelPolicyContractTests(unittest.TestCase):
                 self.assertNotIn("luna", str(model).lower(), entry["id"])
         self.assertEqual(
             workloads["audit_structured"]["fallbackModels"],
-            ["openai/gpt-5.6-sol"],
+            ["openai/gpt-6.2-sol"],
         )
         for workload_id in (
             "analyze_presentation_vision",
@@ -105,7 +106,7 @@ class ModelPolicyContractTests(unittest.TestCase):
                 ["gpt-6.1-terra", "gpt-6.2-sol"],
             )
         self.assertEqual(workloads["live_review"]["visionModels"], ["gpt-6.2-sol", "gpt-6.2-astra"])
-        self.assertNotIn("fallbackModels", workloads["live_review"])
+        self.assertEqual(workloads["live_review"]["fallbackModels"], ["gpt-6.2-sol"])
         self.assertNotIn("defaultModel", workloads["runtime_embeddings_query"])
         self.assertNotIn("defaultModel", workloads["transcribe"])
         self.assertEqual(
@@ -131,7 +132,7 @@ class ModelPolicyContractTests(unittest.TestCase):
     def test_openai_verifiers_and_low_deploy_assistant_are_medium(self) -> None:
         manifest = _manifest()
         thinking = manifest["phaseRouting"]["thinkingByTier"]
-        for tier in ("premium", "pro", "max", "codex", "ultra"):
+        for tier in ("premium", "pro", "max", "codex"):
             self.assertEqual(thinking[tier]["verifier"]["reasoningEffort"], "medium")
             self.assertFalse(thinking[tier]["verifier"]["thinking"])
             self.assertEqual(
@@ -144,9 +145,9 @@ class ModelPolicyContractTests(unittest.TestCase):
             "medium",
         )
         self.assertEqual(thinking["premium"]["generator"]["reasoningEffort"], "xhigh")
-        self.assertEqual(thinking["pro"]["generator"]["reasoningEffort"], "medium")
-        self.assertEqual(thinking["ultra"]["planner"]["reasoningEffort"], "high")
-        self.assertEqual(thinking["ultra"]["generator"]["reasoningEffort"], "high")
+        self.assertEqual(thinking["pro"]["generator"]["reasoningEffort"], "high")
+        self.assertEqual(thinking["ultra"]["planner"]["reasoningEffort"], "max")
+        self.assertEqual(thinking["ultra"]["generator"]["reasoningEffort"], "max")
         self.assertEqual(thinking["premium"]["fixer"]["reasoningEffort"], "high")
         self.assertEqual(manifest["buildProfiles"]["defaults"]["ultra"], "gpt-6.2-astra")
 

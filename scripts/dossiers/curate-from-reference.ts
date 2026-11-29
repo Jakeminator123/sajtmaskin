@@ -163,7 +163,8 @@ export function resolveCurationModel(requested: string | undefined): string {
         "add a defaultModel there instead of hardcoding one here.",
     );
   }
-  const wanted = (requested ?? "").trim();
+  const input = (requested ?? "").trim();
+  const wanted = /^(?:openai\/)?gpt-6\.1-sol$/.test(input) ? "gpt-6.2-sol" : input;
   if (!wanted) return allowed[0];
   if (!allowed.includes(wanted)) {
     throw new Error(

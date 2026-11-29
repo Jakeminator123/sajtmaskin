@@ -17,7 +17,7 @@ vi.mock("@/lib/tenant", () => ({
 vi.mock("@/lib/gen/version-manager", () => ({ getVersionFiles, getLatestVersionFiles }));
 vi.mock("@/lib/db/services/live-review-runs", () => ({ getLiveReviewRunForVersion: getReview }));
 vi.mock("@/lib/db/services/media", () => ({ getMediaLibraryItemById: vi.fn() }));
-vi.mock("@/lib/gen/defaults", () => ({ AUDIT_STRUCTURED_DEFAULT_MODEL: "test-model" }));
+vi.mock("@/lib/observability/llm-usage", () => ({ recordLlmUsage: vi.fn() }));
 
 // Keep server-context, chat-context-policy and resolve-file-context real: the
 // selected version must reach the model through their ownership/policy gates.

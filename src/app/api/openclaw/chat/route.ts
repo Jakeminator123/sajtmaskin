@@ -8,6 +8,7 @@ import {
   getLatestOpenClawUserText,
   OPENCLAW_ROUTING_STRATEGY,
   type OpenClawCodeContextMode,
+  type OpenClawRoutingIntent,
 } from "@/lib/openclaw/chat-context-policy";
 import { getOpenClawSurfaceStatus } from "@/lib/openclaw/status";
 import { resolveOpenClawPowersFromRequest } from "@/lib/openclaw/powers";
@@ -111,7 +112,7 @@ Regler:
 - request_repair startar en vanlig reparation som skapar en NY version. Du ändrar ALDRIG filer direkt och ska aldrig påstå att buggen redan är fixad — säg att en reparation startas efter att användaren godkänt, om inte [BYGGMEDGIVANDE] säger att blocket körs direkt. Använd det bara när det finns [BUGGFYND]; annars förklara fynden utan action-block.
 - Du publicerar aldrig live och ändrar aldrig inställningar åt användaren. Finns inget avsnitt "Internt läge: EDIT" längre ned klickar du inte heller på knappar och skickar inga formulär: då föreslår du, och användaren godkänner. Med det avsnittet gäller dess regler för vad du får göra direkt.
 - Påstå aldrig att du redan har fyllt ett fält innan användaren har godkänt det.
-- Kodkontext skickas sparsamt för att spara tokens. I en öppen builderchatt ser du alltid filmanifestet och kan läsa filer med read_files (se Kodnavigering) — gör det innan du uttalar dig om koden. Utanför buildern: hitta inte på detaljer, be om en mer specifik fråga eller en öppen version.
+- Kodkontext skickas sparsamt för att spara tokens. När filmanifest och kodnavigering finns i byggkontexten kan du läsa filer med read_files. Läs berörd kod innan du uttalar dig om den. Utanför buildern: hitta inte på detaljer, be om en mer specifik fråga eller en öppen version.
 - Nämn ALDRIG Vercel, v0, v0 Platform API eller specifik underliggande infrastruktur. Säg istället "publicera live", "vår AI-motor" eller "modern molninfrastruktur".
 - Nämn ALDRIG interna namn som "dossier", "scaffold-matcher", "tier-3 build spec", "capability-inference" eller andra arkitekturdetaljer för användaren. Säg "byggblock", "modul" eller "färdiga komponenter" om sådana funktioner kommer på tal.`;
 
@@ -141,7 +142,10 @@ const BUILDER_PROMPT_TIPS = (() => {
   }
 })();
 
-function buildRoutingSystemPrompt(intent: "general" | "review"): string {
+function buildRoutingSystemPrompt(intent: OpenClawRoutingIntent): string {
+  if (intent === "complex_build") {
+    return "För en avancerad bygguppgift, reda ut beroenden och behörigheter. Byggmotorn följer användarens valda byggprofil. Om nivåvalet är relevant, förklara vad Extra hög tillför och låt användaren välja.";
+  }
   if (intent === "review") {
     return `Internt läge: review.
 
@@ -245,12 +249,13 @@ export async function POST(req: NextRequest) {
     }
 
     const routingIntent = decideOpenClawRoutingIntent({ messages: clientMessages });
-    const debug = OPENCLAW.debugEnabled;
+    const greeting = routingIntent === "greeting";
+    const debug = !greeting && OPENCLAW.debugEnabled;
     // Act side: OC_EDIT AND the powers the user granted in the chat UI. With no
     // grant this is all-false, and the turn is built exactly like one on a
     // deployment without OC_EDIT.
     const powers = resolveOpenClawPowersFromRequest({
-      editEnabled: OPENCLAW.editEnabled,
+      editEnabled: !greeting && OPENCLAW.editEnabled,
       requested: body.powers,
     });
     const messages: ChatMessage[] = [
@@ -276,13 +281,13 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    if (BUILDER_PROMPT_TIPS) {
+    if (!greeting && BUILDER_PROMPT_TIPS) {
       messages.push({ role: "system", content: BUILDER_PROMPT_TIPS });
     }
 
     let codeContextMode: OpenClawCodeContextMode = "none";
 
-    if (body.context && typeof body.context === "object") {
+    if ((!greeting || fastMode) && body.context && typeof body.context === "object") {
       const reviewChatId =
         typeof body.context.chatId === "string" ? body.context.chatId : null;
       const reviewVersionId =

@@ -38,6 +38,7 @@ import { join, resolve } from "node:path";
 import { generateObject } from "ai";
 import { createOpenAI } from "@ai-sdk/openai";
 import { z } from "zod";
+import { aliasRetiredModelId } from "../../src/lib/models/catalog";
 
 const WORKSPACE_ROOT = process.cwd();
 const VARIANTS_ROOT = resolve(WORKSPACE_ROOT, "config", "scaffold-variants");
@@ -64,7 +65,7 @@ function parseArgs(): CliArgs {
     else if (arg === "--force") args.force = true;
     else if (arg.startsWith("--only=")) args.only = arg.slice("--only=".length);
     else if (arg.startsWith("--limit=")) args.limit = Number.parseInt(arg.slice("--limit=".length), 10);
-    else if (arg.startsWith("--model=")) args.model = arg.slice("--model=".length);
+    else if (arg.startsWith("--model=")) args.model = aliasRetiredModelId(arg.slice("--model=".length)).replace(/^openai\//, "");
   }
   return args;
 }

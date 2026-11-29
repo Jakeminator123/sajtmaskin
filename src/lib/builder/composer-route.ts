@@ -434,7 +434,7 @@ const REVIEW_ACTION_NEGATION = uWordRegex("inte|ej|aldrig|ingen|inget|inga|not|n
 const REVIEW_OBJECT_DETAIL = uWordRegex("som|vilken|vilket|vilka|så att|so that|that|which|till|to|with", "iu");
 const REVIEW_REPORT_OBJECT = uWordRegex(
   String.raw`(?:(?:en|ett|den|det|de|din|ditt|dina|min|mitt|mina|the|a|an|your|my)\s+(?:[\p{L}-]+\s+){0,3})?` +
-    String.raw`(?:(?:${REVIEW_ASSESSMENT_NOUN}|sammanfattning|beskrivning|redogörelse|rapport|svar|observation|översikt|[\p{L}-]+(?:ning|tion))(?:en|et|ar(?:na)?|er(?:na)?)?|[\p{L}-]*list(?:a|an|or(?:na)?)|summary|description|report|answer)`,
+    String.raw`(?:(?:${REVIEW_ASSESSMENT_NOUN}|sammanfattning|beskrivning|redogörelse|rapport|svar|observation|översikt|punktuppställning|sammanställning|genomlysning|rekommendation|utredning|prioritering|motivering)(?:en|et|ar(?:na)?|er(?:na)?)?|[\p{L}-]*list(?:a|an|or(?:na)?)|summary|description|report|answer)`,
   "iu",
 );
 const REVIEW_REWRITE_VERB = uWordRegex("(?:skriv(?:a)? om|rewrite)$", "iu");

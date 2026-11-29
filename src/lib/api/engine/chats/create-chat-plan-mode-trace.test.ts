@@ -58,6 +58,7 @@ function initParams(): Parameters<typeof startTracedCreateChatPlanModeResponse>[
     plannerSettings: {
       modelId: "test-planner-model",
       thinking: true,
+      showReasoningSummary: true,
       reasoningEffort: "medium",
     },
     planModel: "test-planner-model",

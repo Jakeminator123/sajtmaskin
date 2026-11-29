@@ -46,14 +46,7 @@ def _render_tier_ladder_help(manifest: dict[str, Any], build_profiles: dict[str,
     thinking = ((manifest.get("phaseRouting") or {}).get("thinkingByTier") or {})
     notes = str((manifest.get("phaseRouting") or {}).get("notes") or "").strip()
 
-    lines: list[str] = [
-        "Låg / Mellan / Hög kör **samma byggmodell**. Skillnaden är "
-        "generator-effort (`medium` → `high` → `xhigh`) i `reasoningMode: standard`, "
-        "plus fixerns effort. Fixer- och verifier-modell per nivå står nedan.",
-        "`reasoningMode: \"pro\"` är inte längre default (valbart i backoffice): "
-        "prod `llm_usage` 28 jul–1 sep 2026 visade att Premiums pro-läge blåste "
-        "upp fakturerad input ~6× (142k vs 22k p50).",
-    ]
+    lines: list[str] = []
     for tier in BUILD_PROFILE_ORDER:
         build_model = str(build_profiles.get(tier, "")).strip() or "—"
         tier_routing = routing.get(tier) or {}
@@ -67,7 +60,7 @@ def _render_tier_ladder_help(manifest: dict[str, Any], build_profiles: dict[str,
             f"- **{TIER_LABELS_SV.get(tier, tier)}**: bygg `{build_model}`, "
             f"generator {effort}/{mode}, fixer `{fixer}`, verifier `{verifier}`"
         )
-    with st.expander("Stege Låg → Mellan → Hög (live från manifestet)", expanded=False):
+    with st.expander("Byggnivåernas modeller och resonemang", expanded=False):
         st.markdown("\n".join(lines))
         if notes:
             st.caption(notes)

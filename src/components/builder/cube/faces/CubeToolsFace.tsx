@@ -121,8 +121,8 @@ export function CubeToolsFace({
           className="w-full"
         />
         <ToolSwitch
-          label="Resonemang"
-          description="Modellen tänker igenom uppgiften innan den skriver. Ger ofta bättre resultat, men tar längre tid."
+          label="Visa resonemang"
+          description="Visa modellens sammanfattning i chatten. Byggnivån styr hur mycket modellen tänker."
           checked={enableThinking}
           onCheckedChange={onEnableThinkingChange}
           disabled={locked}

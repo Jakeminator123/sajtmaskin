@@ -15,7 +15,7 @@ vi.mock("@/lib/config", () => ({ SECRETS: { openaiApiKey: "test-key" } }));
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser }));
 vi.mock("@/lib/db/services/media", () => ({ getMediaLibraryItemById }));
 vi.mock("@/lib/rate-limit", () => ({ withRateLimit }));
-vi.mock("@/lib/gen/defaults", () => ({ AUDIT_STRUCTURED_DEFAULT_MODEL: "test-model" }));
+vi.mock("@/lib/observability/llm-usage", () => ({ recordLlmUsage: vi.fn() }));
 import { answerOpenClawReadTask } from "./read-task";
 import { resolveOpenClawReadTask } from "./read-task-input";
 const request = new Request("https://example.com/api/openclaw/chat");
@@ -44,8 +44,18 @@ it("performs one requested web search in the per-user rate bucket and returns ve
   expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     tools: [{ type: "web_search_preview", search_context_size: "low" }],
     max_tool_calls: 1,
+    model: "gpt-6.2-sol", reasoning: { effort: "medium" }, max_output_tokens: 4096,
     store: false,
   }), expect.any(Object));
+});
+
+it("reports an incomplete provider answer without presenting a partial review as complete", async () => {
+  logIn();
+  create.mockResolvedValue({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" },
+    output_text: "Halv mening", output: [] });
+  const response = await answerOpenClawReadTask(request, { source: { url: "https://example.org", passage: "Felsökning" } }, "Hitta rotorsaken i källan.");
+  expect(response.status).toBe(502);
+  expect(create.mock.calls[0][0]).toMatchObject({ model: "gpt-6.2-astra", reasoning: { effort: "high" } });
 });
 
 it.each([
@@ -81,7 +91,7 @@ it("can search once while analyzing owned image pixels and an explicit source", 
     tools: [{ type: "web_search_preview", search_context_size: "low" }],
     input: [{ role: "user", content: [
       { type: "input_text", text: expect.stringContaining("https://example.org/original") },
-      { type: "input_image", image_url: imageUrl, detail: "low" },
+      { type: "input_image", image_url: imageUrl, detail: "auto" },
     ] }],
   }), expect.any(Object));
   expect(safeFetch).not.toHaveBeenCalled();
@@ -137,7 +147,7 @@ it("sends the owned image to vision without web search or executable action mark
   expect(getMediaLibraryItemById).toHaveBeenCalledTimes(1);
   const [params] = create.mock.calls[0]!;
   expect(params.tools).toBeUndefined();
-  expect(params.input[0].content).toContainEqual({ type: "input_image", image_url: url, detail: "low" });
+  expect(params.input[0].content).toContainEqual({ type: "input_image", image_url: url, detail: "auto" });
 });
 
 it("preserves conversational follow-ups and the same persona in a spoken source-reading turn", async () => {
@@ -186,6 +196,7 @@ it("uses actual screenshot pixels only for the owned selected version and curren
   expect(await contextParams.verifyOwnership("chat-own", "version-other")).toBeNull();
   expect(await contextParams.verifyOwnership("chat-own", "version-own")).toEqual({ chatId: "chat-own", versionId: "version-own" });
   const [params] = create.mock.calls[0]!;
+  expect(params).toMatchObject({ model: "gpt-6.2-astra", reasoning: { effort: "high" }, max_output_tokens: 8192 });
   expect(params.input[0].content).toContainEqual({ type: "input_image", image_url: review.desktopUrl, detail: "high" });
   expect(params.input[0].content).toContainEqual({ type: "input_image", image_url: review.mobileUrl, detail: "high" });
   expect(params.input[0].content[0].text).toContain("Björnparken");
@@ -314,3 +325,15 @@ it.each([
 ])("leaves a combined review and edit on the regular route (%s)", (text) => {
   expect(resolveOpenClawReadTask(text)).toBeUndefined();
 });
+
+it.each([[2_349, 200], [8_000, 200], [8_001, 400]])(
+  "applies the composer limit to a source question of %i characters", async (length, status) => {
+    logIn();
+    create.mockResolvedValue({ status: "completed", output_text: "Svar", output: [] });
+    const response = await answerOpenClawReadTask(request, {
+      source: { url: "https://example.org", passage: "Underlag" },
+    }, "a".repeat(length));
+    expect(response.status).toBe(status);
+    expect(create).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+  },
+);

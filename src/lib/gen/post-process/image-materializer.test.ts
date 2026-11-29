@@ -83,6 +83,24 @@ describe("materializeImages", () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
+  it("replaces the local URL by position while preserving external URLs, CSS and JSX", async () => {
+    const local = "/placeholder.svg?width=320&height=200&text=oak";
+    const external = "https://cdn.example" + local;
+    const code = (image: string) => [
+      '<img src="' + external + '" />',
+      '<img src="//cdn.example' + local + '" />',
+      '<img src="https://cdn.example/redirect?next=' + local + '" />',
+      '.hero{background:url(' + image + ');color:red}.next{display:grid}',
+      '.alt{background:URL(  ' + image + '  ) center/cover}',
+      "<Image src={'" + image + "'} alt='Eken' />",
+      "<Image src={`" + image + "`} />",
+    ].join("\n");
+    const result = await materializeImages(code(local), { maxReplacements: 4 });
+
+    expect(result.content).toBe(code("https://images.unsplash.com/oak?w=320&h=200&fit=crop&q=80"));
+    expect(result.searchHitCount).toBe(4);
+  });
+
   it("falls back to bounded dimensions for invalid placeholder sizes", async () => {
     const content =
       '<img src="/placeholder.svg?width=999999&height=-2&text=bounded+image" />';

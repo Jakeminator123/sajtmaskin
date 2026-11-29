@@ -286,7 +286,7 @@ async function initializeLocalTemplateProject(params: {
     projectId,
     owner: params.owner,
     createChat: (database) =>
-      chatRepo.createChat(projectId, String(engineModel), undefined, undefined, { database }),
+      chatRepo.createChat(projectId, String(engineModel), undefined, undefined, { database, modelTier: params.modelTier }),
   });
   if (created.status === "project_limit") throw new ProjectLimitError(created.denial);
   const chat = created.chat;
