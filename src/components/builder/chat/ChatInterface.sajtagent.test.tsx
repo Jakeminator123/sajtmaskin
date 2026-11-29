@@ -317,6 +317,27 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it("kombinerar Bygg den med både samtalets projektidé och den bifogade Figma-referensen", async () => {
+    const design = "https://www.figma.com/design/ref/Kafe?node-id=1-2";
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => Response.json({ imageUrl: "https://assets.example.test/kafe.png", fileName: "Design" })));
+    useOpenClawStore.setState({ scopeKey: "/builder::builder", messages: [
+      { id: "q", role: "user", content: "Jag vill ha en kafésajt för Stockholm.", timestamp: 1 },
+      { id: "a", role: "assistant", content: "Förstasidan kan visa dagens meny.", timestamp: 2, delivery: "complete" },
+    ] });
+    sajtagent.value = makeAgent();
+    const create = vi.fn().mockResolvedValue(true);
+    render(<ComposerUnderTest chatId={null} welcomeConversation isFigmaInputOpen onCreateChat={create} />);
+    fireEvent.change(screen.getByPlaceholderText("Figma-länk (delningslänk)"), { target: { value: design } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Beskriv vad du vill bygga" }), { target: { value: "Bygg den" } });
+    fireEvent.click(screen.getByRole("button", { name: "Skicka" }));
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    const [prompt, options] = create.mock.calls[0];
+    expect(prompt).toContain("kafésajt för Stockholm");
+    expect(prompt).toContain("dagens meny");
+    expect(prompt).toContain(design);
+    expect(options.attachments).toEqual([expect.objectContaining({ purpose: "figma-reference" })]);
+  });
+
   it("tar frågor och köar den uttryckliga ordern från samma fält medan bygget pågår", async () => {
     sajtagent.value = makeAgent();
     const queue = vi.fn(() => true);

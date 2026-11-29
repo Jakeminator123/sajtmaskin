@@ -14,7 +14,6 @@ import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import { useOpenClawStore, type OpenClawMessage } from "@/lib/openclaw/openclaw-store";
 import { classifyAgentMessage, type AgentMessageKind } from "@/lib/openclaw/agent-message-kind";
 import { isBuilderWelcomeScope } from "@/lib/builder/studio-ui";
-import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
 import { parseOpenClawMessage } from "./text-field-actions";
 
 export interface PersistedAgentMessage {
@@ -63,8 +62,7 @@ export function studioFirstBuildBrief(order: string): string | null {
   const messages = studioWelcomeMessages();
   if (!messages.some((message) => message.role === "user") || !messages.some((message) => message.role === "assistant")) return null;
   const conversation = messages.map((message) => (message.role === "user" ? "Användaren" : "Sajtagenten") + ": " + message.content).join("\n\n");
-  const brief = order + "\n\nSamtalet om den här sajten före första bygget:\n" + conversation;
-  return brief.length <= MAX_CHAT_MESSAGE_CHARS ? brief : null;
+  return order + "\n\nSamtalet om den här sajten före första bygget:\n" + conversation;
 }
 
 export function bindStudioWelcomeHistory(chatId: string): void {

@@ -67,6 +67,8 @@ import { useOpenClawPowers } from "@/components/openclaw/useOpenClawPowers";
 import { useSajtagent } from "./sajtagent/SajtagentProvider";
 import { isBuilderWelcomeScope } from "@/lib/builder/studio-ui";
 import { studioFirstBuildBrief } from "@/lib/openclaw/agent-history";
+import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
+import { appendAttachmentPrompt } from "@/lib/hooks/chat/helpers-attachments";
 import { SajtagentAvatar } from "./sajtagent/SajtagentAvatar";
 import type { AuditComposerToken } from "@/lib/builder/audit-handoff";
 import { builderModeToggleClassName } from "@/lib/builder/icon-language";
@@ -850,8 +852,18 @@ export function ChatInterface({
     }
     setSendingScope(composerScope);
     try {
-      const payload = await buildMessagePayload(baseMessage);
+      const firstStudioBuild = !chatId && welcomeConversation;
+      const instruction = firstStudioBuild ? studioFirstBuildBrief(baseMessage) : baseMessage;
+      if (instruction === null) {
+        setClarification({ chatId, text: baseMessage.trim(), question: "Vilken sajt vill du bygga? Beskriv det du vill ha med i första versionen." });
+        return;
+      }
+      const payload = await buildMessagePayload(instruction);
       if (activeComposerScopeRef.current !== composerScope || !payload.finalMessage.trim()) return;
+      if (firstStudioBuild && appendAttachmentPrompt(payload.finalMessage, payload.attachmentPrompt, payload.finalAttachments).length > MAX_CHAT_MESSAGE_CHARS) {
+        setClarification({ chatId, text: baseMessage.trim(), question: "Beställningen och underlagen är för långa tillsammans. Skriv en kortare byggbeställning eller ta bort en bilaga." });
+        return;
+      }
       if (options.versionId) {
         const target = readActiveBuilderTarget();
         if (!target || target.chatId !== chatId || target.versionId !== options.versionId) {
@@ -892,12 +904,7 @@ export function ChatInterface({
         onTurnSent?.();
       } else if (!chatId) {
         if (!onCreateChat) return;
-        const brief = welcomeConversation ? studioFirstBuildBrief(payload.finalMessage) : payload.finalMessage;
-        if (!brief) {
-          setClarification({ chatId, text: baseMessage.trim(), question: "Vilken sajt vill du bygga? Beskriv det du vill ha med i första versionen." });
-          return;
-        }
-        const created = await onCreateChat(brief, msgOpts);
+        const created = await onCreateChat(payload.finalMessage, msgOpts);
         if (created === false || activeComposerScopeRef.current !== composerScope) return;
       } else {
         if (!onSendMessage) return;
