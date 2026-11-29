@@ -14,6 +14,8 @@ export type DeploymentHistoryRow = {
   versionId: string | null;
   status: string | null;
   url: string | null;
+  /** Immutable URL returned by the hosting provider for this deployment. */
+  providerUrl?: string | null;
   inspectorUrl: string | null;
   vercelDeploymentId: string | null;
   vercelProjectId: string | null;

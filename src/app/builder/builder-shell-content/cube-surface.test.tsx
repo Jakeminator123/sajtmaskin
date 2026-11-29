@@ -80,6 +80,7 @@ function makeVm(overrides: Partial<BuilderViewModel> = {}): BuilderViewModel {
 }
 
 interface HarnessProps {
+  conversationTogether?: boolean;
   vm?: BuilderViewModel;
   locked?: boolean;
   statusText?: string | null;
@@ -91,6 +92,7 @@ interface HarnessProps {
 
 /** The shell's part: the content lives in the panel and the cube shows it through outlets. */
 function Harness({
+  conversationTogether = false,
   vm = makeVm(),
   locked = false,
   statusText = null,
@@ -117,6 +119,7 @@ function Harness({
         </Relocatable>
       </div>
       <BuilderCubeSurface
+        conversationTogether={conversationTogether}
         vm={vm}
         openBuildLogRef={openBuildLog}
         slots={{ composer, timeline, notices }}
@@ -130,6 +133,18 @@ function Harness({
     </>
   );
 }
+
+it("keeps the studio conversation and its original composer together after sending", () => {
+  const view = render(<Harness conversationTogether />);
+  const composer = within(face("chat")).getByRole("textbox");
+  expect(within(face("chat")).getByTestId("timeline")).toBeTruthy();
+  view.rerender(<Harness conversationTogether composerTurns={1} />);
+  expect(selected("Chatt")).toBe(true);
+  expect(within(face("chat")).getByRole("textbox")).toBe(composer);
+  fireEvent.click(tab("Historik"));
+  expect(within(face("answers")).getByRole("textbox")).toBe(composer);
+  expect(within(face("answers")).getByTestId("timeline")).toBeTruthy();
+});
 
 it("reveals and focuses the log requested by the relocated answers face", async () => {
   render(<Harness />);

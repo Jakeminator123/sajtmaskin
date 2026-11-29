@@ -1,64 +1,22 @@
-# Builder-labbet (`/builder-lab`)
+# Builderstudion
 
-Fristående koncept för builderns UI/UX. All data är påhittad och körs i
-webbläsaren: inga API-anrop, ingen databas, ingen byggmotor. Sidan svarar 404
-när `VERCEL_ENV=production`. Den riktiga buildern (`/builder`) är orörd.
+På utveckling och preview öppnar `/builder-lab` det riktiga projektet i `/builder?ui=studio`. Projekt- och chattparametrar följer med. Både studion och den klassiska byggaren använder `useBuilderPageController` och samma chatt, versioner, förhandsvisning, filer, publiceringskontroller och domändialoger.
 
-| Fil                           | Ansvar                                                                                                              |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `_lib/engine.ts`              | **Sömmen**: kontraktet `StudioEngine` som UI:t behöver från en motor, med var varje fält finns i `BuilderViewModel` |
-| `_lib/use-studio.ts`          | Påhittad motor + UI-läge; `engine` kontrolleras mot kontraktet med `satisfies`                                      |
-| `_lib/mock-data.ts`           | Påhittade sajter, paletter, byggsteg och uppföljningslogik                                                          |
-| `_components/builder-lab.tsx` | Skalet: layoutlägen (panel/kub/fokus), kortkommandon, dialoger                                                      |
-| `_components/top-bar.tsx`     | Toppraden (tre zoner) och statusfältet med avbryt                                                                   |
-| `_components/chat-dock.tsx`   | Chatten, byggkortet och komposern (med kö)                                                                          |
-| `_components/canvas.tsx`      | Förhandsvisningen: enheter, peka & ändra, jämför, versionssvep                                                      |
-| `_components/build-cube.tsx`  | Byggkuben (sex sidor, svep, solfjäder)                                                                              |
-| `_components/agent-call.tsx`  | Videosamtal med Sajtagenten (bild-i-bild)                                                                           |
-| `_components/lab-logo.tsx`    | Raketloggan som boostar under bygget                                                                                |
+| Ingång | Beteende |
+| --- | --- |
+| `/builder` | Följer `DEFAULT_BUILDER_UI` i `src/lib/builder/studio-ui.ts`. Standard är `classic`. |
+| `/builder?ui=classic` | Öppnar klassiska vyn även om standarden senare ändras. |
+| `/builder-lab?demo=1` | Visar den ursprungliga lokala prototypen med simulerade byggen, publicering och videosamtal. |
+| `/builder-lab` i Vercel Production | Svarar 404. Produktionsbyggaren kräver ett separat beslut om byte av standard. |
 
-## Byta ut den gamla buildern
+## Funktioner i studion
 
-Inget i backend behöver ändras: allt UI:t behöver finns redan i
-`useBuilderPageController()`. Bytet görs stegvis bakom en flagga, så den gamla
-buildern finns kvar tills den nya är bevisad.
+- Välj färgtema och byggförval i startvyn. Exempelknapparna fyller i samma komposer som hanterar filer, webbkällor och riktiga byggen.
+- Panel, kub och fokus visar den vanliga builderns chatt och preview. Dator, surfplatta och mobil ändrar ramens bredd. Kommandomenyn öppnas med Ctrl/Cmd+K.
+- Samma skrivfält tar emot frågor och byggbeställningar. Samtalet före första bygget följer med till den nya projektchatten. I Auto kan användaren be om en ändring eller godkänna ett tydligt förslag från den valda versionen. Vid flera förslag kan användaren välja en punkt. Kubens chattsida visar också svaren.
+- Under ett bygge går frågor till Sajtagenten och nya ändringar från skrivfältet läggs i projektets kö. Kön skickar en beställning per ny färdig version. Om en tur avslutas på samma version kan användaren fortsätta där eller ta bort en väntande ändring. Frågeläget pausar kön. Avbryt, chattbyte och omladdning tömmer den.
+- Versionshistoriken hämtar projektets riktiga filer. Före/efter-reglaget använder hostingtjänstens separata publiceringsadresser när båda versionerna är publicerade. Opublicerade versioner jämförs på filnivå. En löpande previewadress kan visa flera olika versioner över tid.
+- **Prata med Alina** öppnar samtalet vid telefonknappen. Kubens avatarsida öppnar samma panel. Inspelat tal transkriberas med builderns mikrofon. Text och tal går till projektets befintliga Sajtagent och använder dess inställningar för byggmedgivande. En färdig svarstext går till Alinas befintliga scen.
+- Talservern måste vara tillgänglig och Alina aktiverad. Hostad bild och röst kräver administratörsåtkomst. När talservern är avstängd visar panelen detta. Text och mikrofon har egna tjänsteberoenden.
 
-1. **Adapter.** `useLiveStudio(vm)` som ger `StudioEngine` från
-   `BuilderViewModel` (tabellen nedan). Kön för ändringar under bygge bor i
-   adaptern, eftersom motorn själv inte köar.
-2. **Skalet först.** `/builder?ui=studio` renderar labbets skal (toppraden,
-   layoutlägen, kub, ⌘K, statusfält) med adaptern, men med de befintliga
-   panelerna i canvasen: `PreviewPanel`, `MessageList`, `VersionHistory` och
-   `BuilderShellDialogs`. Då följer alla flöden med från dag ett (F3,
-   planer, frågor, publicering, domäner).
-3. **Byt paneler en i taget.** Chatten och byggkortet först (mest synligt),
-   sedan versionstidslinjen, sist förhandsvisningen (peka & ändra går via
-   befintlig inspektionsbrygga i `PreviewPanel`).
-4. **Vänd flaggan.** När `?ui=studio` klarar samma e2e-flöden blir den default;
-   den gamla vägen tas bort i en separat PR.
-
-| `StudioEngine`                        | Finns i dag                                                                   |
-| ------------------------------------- | ----------------------------------------------------------------------------- |
-| `projectName`                         | `vm.appProjectName`                                                           |
-| `messages`                            | `vm.messages` (AI SDK-meddelanden; adaptern plockar text och byggstatus)      |
-| `versions`                            | `vm.effectiveVersionsList`                                                    |
-| `activeVersionId` / `latestVersionId` | `vm.activeVersionId` / `vm.latestVersionId`                                   |
-| `build`                               | `vm.isAnyStreaming` + `getActiveAgentLogLabel` (`chat/tooling/agent-log.tsx`) |
-| `submit`                              | `vm.requestCreateChat` (första prompten), sedan `vm.sendMessage`              |
-| `cancel`                              | `vm.cancelActiveGeneration` + `revokeOpenClawBuildConsent` (som skalet gör)   |
-| `selectVersion`                       | `vm.handleVersionSelect`                                                      |
-| `reset`                               | `vm.resetToNewChat`                                                           |
-
-Övrigt som UI:t visar och var det finns: förhandsvisning `vm.currentPreviewUrl`
-och `PreviewPanel`; publicering `vm.handleOpenDeployDialog` och
-`BuilderShellDialogs`; palett `vm.designTheme` / `vm.handlePaletteSelection`;
-avatar `components/avatar/did-avatar-embed.tsx`.
-
-## Bara i labbet (kräver motorstöd för att bli riktigt)
-
-- **Sektioner som ritas och fylls i:** motorn strömmar filer, inte sektioner.
-  Ersätts av byggfaserna tills motorn rapporterar sektioner.
-- **Ändrade sektioner per version:** kräver att versionen sparar vilka
-  sektioner som ändrades.
-- **Jämför-reglaget:** två förhandsvisningar (två iframes) av olika versioner.
-- **Videosamtalets avatar:** labbet visar en animerad orb; riktigt används D-ID.
+Den ursprungliga skissen visar sektioner som växer fram stegvis. Det riktiga bygget rapporterar filer och byggfaser. Studion visar dessa i byggloggen. Mobilprovet av ljud och de två läppsynkarna kräver en fysisk telefon och en tillgänglig talserver.

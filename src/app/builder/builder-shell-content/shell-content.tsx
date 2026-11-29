@@ -1,5 +1,6 @@
 "use client";
 
+import type { PreviewDevice } from "@/components/builder/preview-panel/runtime/preview-device";
 import { ChatInterface } from "@/components/builder/chat/ChatInterface";
 import { MessageList } from "@/components/builder/chat/MessageList";
 import { PreviewPanel } from "@/components/builder/preview-panel/PreviewPanel";
@@ -17,6 +18,7 @@ import { SajtagentProvider } from "@/components/builder/chat/sajtagent/Sajtagent
 import { RequireAuthModal } from "@/components/auth/require-auth-modal";
 import { registerBuilderBridge } from "@/lib/openclaw/builder-bridge";
 import { revokeOpenClawBuildConsent, useOpenClawStore } from "@/lib/openclaw/openclaw-store";
+import { isBuilderWelcomeScope } from "@/lib/builder/studio-ui";
 import { CampaignAccountBanner } from "@/components/kostnadsfri/campaign-account-banner";
 import { currentBuilderReturnTo } from "@/lib/builder/pending-builder-draft";
 import { useAuthStore } from "@/lib/auth/auth-store";
@@ -36,6 +38,7 @@ import { cn } from "@/lib/utils";
 import { ChevronLeft, Eye, MessageSquare } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { StudioQueueHandle } from "../../builder-lab/_components/studio-build-queue";
 import { BuilderLayout } from "../BuilderLayout";
 import type { BuilderViewModel } from "../useBuilderPageController";
 import {
@@ -50,6 +53,10 @@ import { useShellF3TipsChrome } from "./use-f3-tips-chrome";
 import { useMobilePreviewInspection, useShellPreviewLayout } from "./use-preview-layout";
 import { useShellRegistryInsert } from "./use-registry-insert";
 import { useShellVersionFollowup } from "./use-version-followup";
+
+const StudioBuildQueue = dynamic(() => import("../../builder-lab/_components/studio-build-queue").then((mod) => mod.StudioBuildQueue));
+const StudioTools = dynamic(() => import("../../builder-lab/_components/studio-tools").then((mod) => mod.StudioTools));
+const StudioWelcome = dynamic(() => import("../../builder-lab/_components/studio-tools").then((mod) => mod.StudioWelcome));
 
 const InitFromRepoModal = dynamic(
   () =>
@@ -77,7 +84,23 @@ const VersionHistory = dynamic(
 const CHAT_PANEL_PARKED_CLASS =
   "pointer-events-none invisible absolute inset-y-0 left-0 flex w-96 flex-col border-r border-transparent";
 
-export function BuilderShellContent(vm: BuilderViewModel) {
+export function BuilderShellContent(vm: BuilderViewModel & { studio?: boolean }) {
+  const studio = vm.studio === true;
+  const [studioLayout, setStudioLayout] = useState<"panel" | "cube" | "focus">("panel");
+  const [studioDevice, setStudioDevice] = useState<PreviewDevice>("desktop");
+  const [queueEpoch, setQueueEpoch] = useState(0);
+  const studioQueue = useRef<StudioQueueHandle>(null);
+  const queueUserBuild = useCallback((chatId: string, text: string, options?: Parameters<BuilderViewModel["sendMessage"]>[1]) => {
+    const queue = studioQueue.current;
+    return queue?.chatId === chatId && queue.add(text, options);
+  }, []);
+  const clearStudioQueue = useCallback(() => setQueueEpoch((value) => value + 1), []);
+  const [studioCall, setStudioCall] = useState(false);
+  const openStudioCall = useCallback(() => setStudioCall(true), []);
+  const hasWelcomeTurns = useOpenClawStore((state) => isBuilderWelcomeScope(state.scopeKey) &&
+    state.messages.some((message) => message.role === "user" && message.kind !== "internal"));
+  const studioWelcome = studio && !hasWelcomeTurns && !vm.chatId && !vm.messages.length && !vm.isCreatingChat &&
+    !vm.isPreparingPrompt && !vm.isTemplateLoading && !vm.templateInitError && !vm.previewBuildError && !vm.currentPreviewUrl;
   const [hasMountedImportModal, setHasMountedImportModal] = useState(vm.isImportModalOpen);
   // Under `lg` (mobilflikarna) bor previewverktygen i förhandsvisningsfliken
   // och versionshistoriken öppnas som ett ark från Mer (rigg V-10, § 9).
@@ -145,8 +168,8 @@ export function BuilderShellContent(vm: BuilderViewModel) {
     handleF3Ready,
     previewSurface,
     handleEnableAutofixChange,
-    chatOutputCollapse,
-    isChatOutputCollapsed,
+    chatOutputCollapse: savedCollapse,
+    isChatOutputCollapsed: savedCollapsed,
   } = useShellPreviewLayout(vm, {
     setEnableAutofix,
     setF3Requirements,
@@ -199,7 +222,11 @@ export function BuilderShellContent(vm: BuilderViewModel) {
   // använder de hela chattytan med flikar, bredvid fliken Förhandsvisning.
   // Välkomstläget använder den vanliga inmatningen tills en chatt finns.
   const cubeEnabled = useBuilderCubeEnabled();
-  const cubeActive = cubeEnabled && Boolean(vm.chatId);
+  const cubeActive = (studio ? studioLayout === "cube" : cubeEnabled) && Boolean(vm.chatId);
+  const expandStudio = useCallback(() => setStudioLayout("panel"), []);
+  const toggleStudioFocus = useCallback(() => setStudioLayout((value) => value === "focus" ? "panel" : "focus"), []);
+  const chatOutputCollapse = studio ? { expand: expandStudio, toggle: toggleStudioFocus } : savedCollapse;
+  const isChatOutputCollapsed = studio ? studioLayout === "focus" && vm.messages.length > 0 : savedCollapsed;
   const openCubeBuildLog = useRef<((messageId: string) => void) | null>(null);
   const showMessageBuildLog = useCallback((messageId: string) => openCubeBuildLog.current?.(messageId), []);
   // Fokus följer bytet. Knappen som öppnade kuben blir osynlig och knappen
@@ -209,14 +236,15 @@ export function BuilderShellContent(vm: BuilderViewModel) {
   const focusAfterCubeSwitchRef = useRef(false);
   const openCube = useCallback(() => {
     focusAfterCubeSwitchRef.current = true;
-    setBuilderCubeEnabled(true);
-  }, []);
+    if (studio) setStudioLayout("cube");
+    else setBuilderCubeEnabled(true);
+  }, [studio]);
   const expandChatOutput = chatOutputCollapse.expand;
   const closeCube = useCallback(() => {
     focusAfterCubeSwitchRef.current = true;
     expandChatOutput();
-    setBuilderCubeEnabled(false);
-  }, [expandChatOutput]);
+    if (!studio) setBuilderCubeEnabled(false);
+  }, [expandChatOutput, studio]);
   useEffect(() => {
     if (!focusAfterCubeSwitchRef.current) return;
     focusAfterCubeSwitchRef.current = false;
@@ -262,8 +290,9 @@ export function BuilderShellContent(vm: BuilderViewModel) {
   // på en tur användaren just avbröt.
   const handleCancelGeneration = useCallback(() => {
     revokeOpenClawBuildConsent();
+    if (studio) setQueueEpoch((value) => value + 1);
     vm.cancelActiveGeneration();
-  }, [vm]);
+  }, [vm, studio]);
 
   // Publiceringsspärrar (postcheck-overlay, fake_form, …) visas inte i chatten
   // — de bor i error-log + Versionsdiagnostik (ägare 2026-08-19).
@@ -322,6 +351,18 @@ export function BuilderShellContent(vm: BuilderViewModel) {
         digestEnabled={vm.tipsEnabled}
       >
       <BuilderHeader
+        studioTools={studio ? (
+        <StudioTools vm={vm} mode={composerMode} submitUserBuild={queueUserBuild} stopQueuedBuilds={clearStudioQueue}
+          layout={studioLayout} changeLayout={(layout) => {
+          setStudioLayout(layout);
+          if (!isDesktopShell) setMobileTab(layout === "focus" ? "preview" : "chat");
+        }} canFocus={vm.messages.length > 0 && isDesktopShell} canPublish={canDeploy} locked={isInteractionLocked}
+          call={studioCall} setCall={setStudioCall} device={studioDevice} setDevice={setStudioDevice}
+          cancel={handleCancelGeneration} openImport={() => { setHasMountedImportModal(true); vm.setIsImportModalOpen(true); }}
+          openExport={() => setGithubExportOpen(true)} toggleCode={() => { previewSurface.toggleCodeView(); setMobileTab("preview"); }}
+          canInspect={Boolean(vm.currentPreviewUrl && previewSurface.inspectorEnabled && previewSurface.viewMode === "preview")}
+          toggleInspect={toggleInspectFromChat} />
+        ) : undefined}
         composerSettings={{ mode: composerMode, onModeChange: handleComposerModeChange, buildLocked: isInteractionLocked }}
         scaffoldMode={vm.scaffoldMode}
         scaffoldId={vm.scaffoldId}
@@ -391,6 +432,12 @@ export function BuilderShellContent(vm: BuilderViewModel) {
         previewTools={isDesktopShell ? previewTools() : null}
         onOpenVersionHistory={isDesktopShell ? undefined : () => setIsVersionSheetOpen(true)}
       />
+      {studio && vm.chatId && <StudioBuildQueue key={`${vm.chatId}:${queueEpoch}`}
+        chatId={vm.chatId} queueRef={studioQueue} readOnly={composerMode === "agent"}
+        busy={isInteractionLocked} sendMessage={sendMessage}
+        readyVersion={vm.activeVersionId === vm.latestVersionId && !vm.isAwaitingInput && !vm.isAwaitingPlanApproval &&
+          (activeVersionStatus === "ready" || activeVersionStatus === "promoted") ? vm.activeVersionId : null}
+      />}
       <ModelTraceOverlay
         selectedModelTier={vm.selectedModelTier}
         promptAssistModel={vm.promptAssistModel}
@@ -402,7 +449,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
       <CampaignAccountBanner />
 
       {/* Mobile tab bar (visible < lg) */}
-      <div className="border-border bg-background flex border-b lg:hidden" role="tablist" aria-label="Byggarvyer">
+      <div className={cn("border-border bg-background flex border-b lg:hidden", studioWelcome && "hidden")} role="tablist" aria-label="Byggarvyer">
         <button
           role="tab"
           aria-selected={mobileTab === "chat"}
@@ -456,9 +503,9 @@ export function BuilderShellContent(vm: BuilderViewModel) {
             // panelen täcker ytan utan att fånga klick, kuben fångar sina egna.
             isChatOutputCollapsed || cubeActive
               ? "lg:pointer-events-none lg:absolute lg:inset-0 lg:z-30 lg:border-0 lg:bg-transparent"
-              : "border-r lg:w-96",
+              : studioWelcome ? "lab-root lab-aurora flex-1 justify-center overflow-y-auto" : "border-r lg:w-96",
             isChatOutputCollapsed && "max-lg:border-t",
-            mobileTab === "chat" ? "flex" : "hidden",
+            studioWelcome || mobileTab === "chat" ? "flex" : "hidden",
           )}
         >
           {cubeActive ? (
@@ -476,8 +523,10 @@ export function BuilderShellContent(vm: BuilderViewModel) {
               composerTurns={composerTurns}
               composerTurnsKept={composerTurnsKept}
               embedded={!isDesktopShell}
+              conversationTogether={studio}
               visible={isDesktopShell || mobileTab === "chat"}
               onShowPreview={showSitemapPreview}
+              onOpenAlina={studio ? openStudioCall : undefined}
               onExit={closeCube}
             />
           ) : null}
@@ -526,7 +575,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
             id="builder-chat-output"
             className={cn(
               "relative min-h-0 flex-1 overflow-hidden",
-              isChatOutputCollapsed && "hidden",
+              (isChatOutputCollapsed || studioWelcome) && "hidden",
             )}
           >
             <Relocatable slot={timelineSlot}>
@@ -548,6 +597,8 @@ export function BuilderShellContent(vm: BuilderViewModel) {
             />
             </Relocatable>
           </div>
+          {studioWelcome && <StudioWelcome vm={vm} />}
+          <div className={studioWelcome ? "relative mx-auto w-full max-w-3xl px-3 pb-4" : "contents"}>
           <FloatingCollapsedChatInput
             // I kubläget är panelen dold; då ska den inte flyta.
             floatEnabled={isChatOutputCollapsed && !cubeActive}
@@ -563,6 +614,9 @@ export function BuilderShellContent(vm: BuilderViewModel) {
             <ChatInterface
               chatId={vm.chatId}
               composerMode={composerMode}
+              welcomeConversation={studio}
+              queueUserBuild={studio ? queueUserBuild : undefined}
+              onStopQueuedBuilds={studio ? clearStudioQueue : undefined}
               projectId={vm.mediaProjectId}
               initialPrompt={vm.initialPrompt}
               auditHandoff={vm.auditHandoff}
@@ -579,7 +633,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
               selectedModelTier={vm.selectedModelTier}
               onSelectedModelTierChange={vm.setSelectedModelTier}
               // I kuben har avataren en egen sida; komposern visar då ingen egen knapp.
-              avatarElsewhere={cubeActive}
+              avatarElsewhere={studio || cubeActive}
               onTurnSent={handleComposerTurn}
               onTurnKept={handleComposerTurnKept}
               previewModes={
@@ -599,6 +653,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
             </Relocatable>
           </FloatingCollapsedChatInput>
           </div>
+          </div>
           <BuilderShellDialogs
             vm={vm}
             githubExportOpen={githubExportOpen}
@@ -613,12 +668,13 @@ export function BuilderShellContent(vm: BuilderViewModel) {
           role="tabpanel"
           className={cn(
             "min-h-0 flex-1 overflow-hidden",
-            mobileTab === "preview" ? "flex" : "hidden lg:flex",
+            studioWelcome ? "hidden" : mobileTab === "preview" ? "flex" : "hidden lg:flex",
           )}
         >
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             {isDesktopShell ? null : previewTools("bg-background m-1.5 self-end")}
             <PreviewPanel
+              studioDevice={studio && isDesktopShell ? studioDevice : undefined}
               chatId={vm.chatId}
               mediaProjectId={vm.mediaProjectId}
               versionId={vm.activeVersionId}

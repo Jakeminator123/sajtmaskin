@@ -208,6 +208,7 @@ export function PreviewPanelFrame({
       className={cn(
         "relative h-full overflow-hidden bg-gray-950",
         // Overlays (inspect/composer) ligger i samma ram och följer med.
+        previewDevice === "tablet" && "mx-auto w-full max-w-[768px] border-x border-white/10",
         previewDevice === "mobile" &&
           "mx-auto w-full max-w-[390px] border-x border-white/10 shadow-[0_0_24px_rgba(0,0,0,0.45)]",
       )}

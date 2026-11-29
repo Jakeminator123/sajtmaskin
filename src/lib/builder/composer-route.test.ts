@@ -13,6 +13,39 @@ import {
 import { createArmedMandate, parseArmingDirective } from "@/lib/openclaw/debug/armed-mandate";
 import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "@/lib/openclaw/message-validation";
 
+describe("automatisk Studio-konversation", () => {
+  const studio = { mode: "auto", hasChat: false, welcomeConversation: true, hasAttachments: false,
+    agentAvailable: true, agentCanBuild: false } as const;
+
+  it.each(["Hej!", "Hur är läget?", "Kan du bygga appar?", "Kan du göra en analys av min idé?"])(
+    "svarar före första bygget på %s", (text) => {
+      expect(resolveComposerDecision({ ...studio, text }).route).toBe("agent");
+    },
+  );
+  it.each(["Kan du göra en sida för mitt kafé?", "Kan du bygga en hemsida för en florist?", "Bygg en app för bokningar"])(
+    "startar det uttryckliga första bygget för %s", (text) => {
+      expect(resolveComposerDecision({ ...studio, text }).route).toBe("build");
+    },
+  );
+  it.each(["Kan du byta rubriken till Välkommen?", "Kan du lägga till en sektion för kundomdömen?"])(
+    "skickar order till den mottagare som får utföra den för %s", (text) => {
+      expect(resolveComposerDecision({ ...studio, hasChat: true, text }).route).toBe("build");
+      expect(resolveComposerDecision({ ...studio, hasChat: true, text, agentCanBuild: true }).route).toBe("agent");
+      expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(true);
+      expect(resolveComposerDecision({ ...studio, hasChat: true, mode: "agent", text }).route).toBe("agent");
+      expect(composerAllowsAgentBuild({ mode: "agent", text })).toBe(false);
+    },
+  );
+  it("förklarar när en fråga före första bygget inte kan besvaras", () => {
+    expect(resolveComposerDecision({ ...studio, agentConfigured: true, agentAvailable: false, text: "Hur är läget?" }))
+      .toEqual({ route: "blocked", blockReason: "agent-unavailable" });
+  });
+  it.each(["Stockholm", "Ja tack", "Kafé Eken"])("fortsätter samtalet när användaren svarar %s", (text) => {
+    expect(resolveComposerDecision({ ...studio, text, welcomeHasTurns: true }).route).toBe("agent");
+    expect(resolveComposerDecision({ ...studio, text: "Bygg den", welcomeHasTurns: true }).route).toBe("build");
+  });
+});
+
 describe("agentens längdgräns i kompositören", () => {
   const availability = { hasChat: true, hasAttachments: false, agentAvailable: true, agentCanBuild: true };
   const longOrder = "Ändra startsidans layout. " + "a".repeat(8_000) + " Behåll formuläret.";

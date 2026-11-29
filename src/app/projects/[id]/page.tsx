@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
+import { explicitBuilderUi, projectsHref } from "@/lib/builder/studio-ui";
+import { projectCardBuilderHref } from "@/lib/projects/project-card-mode";
 import { Button } from "@/components/ui/button";
 import { Navbar } from "@/components/layout/navbar";
 import { ShaderBackground } from "@/components/layout/shader-background";
@@ -61,6 +63,7 @@ function Section({
 export default function ProjectSitePage() {
   const { user, isAuthenticated, hasGitHub } = useAuth();
   const params = useParams<{ id: string }>();
+  const builderUi = explicitBuilderUi(useSearchParams().get("ui"));
   const projectId = typeof params?.id === "string" ? params.id : "";
 
   const [project, setProject] = useState<Project | null>(null);
@@ -205,7 +208,7 @@ export default function ProjectSitePage() {
 
       <div className="relative z-10 mx-auto max-w-4xl px-6 pt-24 pb-12">
         <Link
-          href="/projects"
+          href={projectsHref(builderUi)}
           className="mb-6 inline-flex items-center gap-2 text-sm text-gray-400 transition-colors hover:text-white"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -224,7 +227,7 @@ export default function ProjectSitePage() {
           <div className="border border-gray-800 bg-black/50 p-8 text-center">
             <h1 className="text-xl font-semibold text-gray-300">Projektet hittades inte</h1>
             <p className="mt-2 text-gray-500">Det finns inte, eller tillhör ett annat konto.</p>
-            <Link href="/projects" className="mt-6 inline-block">
+            <Link href={projectsHref(builderUi)} className="mt-6 inline-block">
               <Button variant="outline">Till mina projekt</Button>
             </Link>
           </div>
@@ -252,7 +255,7 @@ export default function ProjectSitePage() {
                   </span>
                 )}
               </div>
-              <Link href={`/builder?project=${site.projectId}`}>
+              <Link href={projectCardBuilderHref(site.projectId, builderUi)}>
                 <Button className="bg-brand-teal hover:bg-brand-teal/90 gap-2">
                   <PencilLine className="h-4 w-4" />
                   Redigera sajten
@@ -339,7 +342,7 @@ export default function ProjectSitePage() {
                     </div>
                   ) : (
                     <div className="space-y-2">
-                      <Link href={`/builder?project=${site.projectId}`}>
+                      <Link href={projectCardBuilderHref(site.projectId, builderUi)}>
                         <Button variant="outline" className="gap-2">
                           <Upload className="h-4 w-4" />
                           Publicera i byggaren
@@ -360,6 +363,7 @@ export default function ProjectSitePage() {
               >
                 <BusinessFactsSection
                   projectId={site.projectId}
+                  builderUi={builderUi}
                   hasLiveVersion={Boolean(site.liveVersionId)}
                   support={site.businessFactsSupport}
                 />

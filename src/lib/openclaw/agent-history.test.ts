@@ -3,6 +3,8 @@ import { useOpenClawStore, type OpenClawMessage } from "./openclaw-store";
 import {
   AGENT_MESSAGES_MAX_PER_POST,
   AGENT_MESSAGE_MAX_CONTENT_CHARS,
+  bindStudioWelcomeHistory,
+  studioFirstBuildBrief,
   hydrateAgentHistory,
   persistAgentMessages,
   resetAgentHistoryForTests,
@@ -23,6 +25,65 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("studions första konversation", () => {
+  function start() {
+    useOpenClawStore.setState({ scopeKey: "/builder::builder", messages: [
+      { ...message("q", "Hur skulle en sajt för mitt kafé se ut?"), role: "user", allowBuild: false },
+      { ...message("a", "Jag föreslår en meny med dagens kaffe."), delivery: "complete", consentAtSend: true },
+      { ...message("draft", "Pågående svar"), delivery: "streaming" },
+      { ...message("technical", "Byggstatus"), kind: "internal" },
+    ] });
+    fetchMock.mockImplementation(async (_url, init) => Response.json(init ? { persisted: true } : { messages: [] }));
+    bindStudioWelcomeHistory("created-chat");
+  }
+
+  it("visar välkomstsamtalet före första byggmeddelandet i just den nya chatten", async () => {
+    start();
+    const posted = JSON.parse(fetchMock.mock.calls[0][1].body).messages;
+    expect(posted.map((item: { id: string }) => item.id)).toEqual(["q", "a"]);
+    useOpenClawStore.getState().setScope("/builder::builder::created-chat");
+    await hydrateAgentHistory("created-chat", () => true);
+    const messages = useOpenClawStore.getState().messages;
+    expect(messages.map((item) => item.id)).toEqual(["q", "a"]);
+    expect(messages.every((item) => item.hydrated && item.anchorBuilderMessageIndex === 0 && !item.consentAtSend && !item.allowBuild)).toBe(true);
+  });
+
+  it("överför inte välkomstsamtalet när en annan sajt öppnas", async () => {
+    start();
+    useOpenClawStore.getState().setScope("/builder::builder::another-chat");
+    await hydrateAgentHistory("another-chat", () => true);
+    expect(useOpenClawStore.getState().messages).toEqual([]);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url)).toEqual([
+      expect.stringContaining("/created-chat/agent-messages"),
+    ]);
+  });
+  it("binder Bygg den till synlig projektidé och skiljer en fristående ny beställning", () => {
+    start();
+    expect(studioFirstBuildBrief("Bygg den")).toContain("Hur skulle en sajt för mitt kafé se ut?");
+    expect(studioFirstBuildBrief("Bygg den")).toContain("Jag föreslår en meny med dagens kaffe.");
+    expect(studioFirstBuildBrief("Bygg den")).not.toContain("Byggstatus");
+    expect(studioFirstBuildBrief("Skapa en ny restaurangsajt")).toBe("Skapa en ny restaurangsajt");
+    useOpenClawStore.getState().setScope("/builder::builder::another-chat");
+    expect(studioFirstBuildBrief("Bygg den")).toBeNull();
+  });
+  it("försöker spara välkomsten igen med nästa tur och återläser den efter omladdning", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    start();
+    await vi.waitFor(() => expect(fetchMock.mock.calls).toHaveLength(1));
+    useOpenClawStore.getState().setScope("/builder::builder::created-chat");
+    await hydrateAgentHistory("created-chat", () => true);
+    const local = useOpenClawStore.getState().messages;
+    expect(local.every((item) => item.hydrated)).toBe(true);
+    expect(await persistAgentMessages("created-chat", [...local, message("next")])).toBe(true);
+    const rows = JSON.parse(fetchMock.mock.calls.at(-1)![1].body).messages;
+    expect(rows.map((row: { id: string }) => row.id)).toEqual(["q", "a", "next"]);
+    useOpenClawStore.setState({ messages: [] });
+    fetchMock.mockResolvedValueOnce(Response.json({ messages: rows.map((row: { timestamp: number }) => ({ ...row, createdAt: new Date(row.timestamp).toISOString() })) }));
+    await hydrateAgentHistory("created-chat", () => true);
+    expect(useOpenClawStore.getState().messages.map((row) => row.id)).toEqual(["q", "a", "next"]);
+  });
 });
 
 describe("persistAgentMessages", () => {

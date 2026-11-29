@@ -21,6 +21,25 @@ function resolve(messages: readonly OpenClawMessage[], text = "gör punkt två")
 }
 
 describe("resolveAgentProposalReference", () => {
+  it.each([
+    ["Mitt förslag är att flytta knappen till sidhuvudet.", "flytta knappen till sidhuvudet."],
+    ["1. Flytta knappen till sidhuvudet.", "Flytta knappen till sidhuvudet."],
+  ])("binder ett otvetydigt godkännande till det senaste rådet", (content, instruction) => {
+    expect(resolve([advice("a", { content })], "Fixa den")).toMatchObject({
+      kind: "resolved", reference: { agentMessageId: "a", instruction, builderTarget: target },
+    });
+  });
+  it.each(["1. Rubriken är blå.", "Mitt förslag är att avvakta med ändringen.",
+    "Min rekommendation är att inte byta ut loggan.", "Här är öppettiderna.", "1. Byt loggan.\n2. Flytta menyn."])(
+    "ber om precisering när sista svaret saknar ett entydigt ändringsförslag", (content) => {
+      expect(resolve([advice("old", { content: "1. Byt loggan." }), advice("last", { content })], "Gör det").kind)
+        .toBe("clarify");
+    },
+  );
+  it("använder bara rätt version vid ett kort godkännande", () => {
+    const last = advice("last", { content: "1. Byt rubriken.", builderTarget: { ...target, versionId: "old" } });
+    expect(resolve([last], "Gör det").kind).toBe("clarify");
+  });
   it.each([false, true])(
     "binder exakt vald punkt inklusive fortsättningen, hydrated=%s",
     (hydrated) => {

@@ -1,5 +1,6 @@
 "use client";
 
+import { builderResetHref } from "@/lib/builder/studio-ui";
 import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { toast } from "sonner";
 import { resolveInboundPreviewUrl } from "@/lib/api/preview-url-contract";
@@ -116,10 +117,7 @@ export function useBuilderCallbacks({
   // future enhancement and is out of scope for the P0 UX fix.
   const handleRestartGeneration = useCallback(() => {
     if (typeof window === "undefined") return;
-    const params = new URLSearchParams();
-    if (chatId) params.set("restartedFrom", chatId);
-    const search = params.toString();
-    window.location.href = search.length > 0 ? `/builder?${search}` : "/builder";
+    window.location.href = builderResetHref(new URLSearchParams(window.location.search), chatId);
   }, [chatId]);
 
   const handleVersionSelect = useCallback(
