@@ -1,3 +1,8 @@
+import { ComponentPalettePanel } from "@/components/atlas/component-palette-panel";
+import { DossierDecision } from "@/components/atlas/dossier-decision";
+import { PackageInventoryPanel } from "@/components/atlas/package-inventory-panel";
+import { ScaffoldModeComparison } from "@/components/atlas/scaffold-mode-comparison";
+import { TemplateArchiveGuide } from "@/components/atlas/template-archive";
 import { ComponentLibrary, DossierLibrary } from "@/components/atlas/block-library";
 import { CatalogOverview, PolicyGuide } from "@/components/atlas/scaffold-insights";
 import { ScaffoldGallery } from "@/components/atlas/scaffold-gallery";
@@ -57,6 +62,7 @@ export function PlanDetail({
   busy,
   onChoice,
   onDossiers,
+  onPalette,
   onNavigate,
   sketch,
   onSketch,
@@ -68,6 +74,7 @@ export function PlanDetail({
   busy: boolean;
   onChoice: (scaffold: string, variant: string) => void;
   onDossiers: (ids: string[]) => void;
+  onPalette: (modules: string[]) => void;
   onNavigate: (stage: StageId) => void;
   sketch: PageSketch;
   onSketch: (key: string, change: PageSketch[string]) => void;
@@ -109,6 +116,30 @@ export function PlanDetail({
       busy={busy}
     />
   );
+  const packageInventory = catalog && (
+    <PackageInventoryPanel
+      inventory={catalog.packages}
+      dossiers={catalog.dossiers}
+      requested={plan?.dossiers.requestedIds}
+      onRequest={onDossiers}
+      busy={busy}
+    />
+  );
+  const componentPalette = catalog && (
+    <ComponentPalettePanel
+      probe={plan?.componentPalette ?? catalog.defaultComponentPalette}
+      modules={catalog.componentModules}
+      onChange={onPalette}
+      busy={busy}
+    />
+  );
+  const archive = catalog && (id === "reference" || id === "addendum") && (
+    <TemplateArchiveGuide
+      scaffolds={catalog.scaffolds}
+      scaffoldId={plan?.scaffold?.id}
+      variantId={plan?.variant?.id}
+    />
+  );
   if (id === "agent")
     return (
       <Group title="Möjliga utfall">
@@ -139,6 +170,7 @@ export function PlanDetail({
       </Group>
     );
   }
+  if (!plan && archive) return archive;
   if (!plan && browsing)
     return (
       <>
@@ -150,8 +182,10 @@ export function PlanDetail({
   if (!plan && id === "package" && catalog)
     return (
       <>
-        <PolicyGuide sheet={catalog} />
+        {packageInventory}
+        {componentPalette}
         <ComponentLibrary sheet={catalog} />
+        <PolicyGuide sheet={catalog} />
       </>
     );
   if (!plan)
@@ -201,6 +235,9 @@ export function PlanDetail({
     case "scaffold":
       return (
         <>
+          {plan.scaffold?.modeComparison && (
+            <ScaffoldModeComparison comparison={plan.scaffold.modeComparison} />
+          )}
           {browsing}
           <label>
             Prova scaffold
@@ -268,6 +305,7 @@ export function PlanDetail({
     case "dossiers":
       return (
         <>
+          {catalog && <DossierDecision dossiers={plan.dossiers} items={catalog.dossiers} />}
           {library}
           <Group title="Begärda via ditt katalogval">
             <Tokens
@@ -384,6 +422,7 @@ export function PlanDetail({
               <p>Ingen behörig mall för denna variant.</p>
             )}
           </Group>
+          {archive}
           <Group title="Variantens registrerade kandidater">
             <Tokens values={plan.variant?.templates ?? []} />
           </Group>
@@ -391,18 +430,23 @@ export function PlanDetail({
       );
     case "addendum":
       return (
-        <Group
-          title={plan.addendum ? addendumNames[plan.addendum.state] : "Ingen inspirationsmall"}
-        >
-          <Tokens
-            values={plan.addendum?.paths ?? []}
-            empty="Inga strukturutdrag är tillgängliga för detta val."
-          />
-        </Group>
+        <>
+          {archive}
+          <Group
+            title={plan.addendum ? addendumNames[plan.addendum.state] : "Ingen inspirationsmall"}
+          >
+            <Tokens
+              values={plan.addendum?.paths ?? []}
+              empty="Inga strukturutdrag är tillgängliga för detta val."
+            />
+          </Group>
+        </>
       );
     case "package":
       return (
         <>
+          {packageInventory}
+          {componentPalette}
           {catalog && (
             <>
               <PolicyGuide sheet={catalog} />

@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { buildComponentPaletteProbe, isKnownPaletteModule } from "@/lib/atlas/component-palette";
+import { previewPendingDossiers } from "@/lib/atlas/pending-dossier-preview";
+import { buildScaffoldModeComparison } from "@/lib/atlas/scaffold-mode-comparison";
 import {
   buildAddDossierMessage,
   mergeDossierIdCapabilities,
@@ -26,6 +29,7 @@ const requestSchema = z.object({
   example: z.boolean().optional(),
   scaffoldId: z.string().max(80).nullish(),
   variantId: z.string().max(160).nullish(),
+  paletteModules: z.array(z.string().min(1).max(100)).max(128).optional(),
   dossierIds: z.array(z.string().min(1).max(128)).max(64).optional(),
 });
 
@@ -51,11 +55,8 @@ export async function inspectInit(input: unknown) {
   const brief = imported ? readBrief(parsed.data.brief) : example ? readBrief(EXAMPLE_BRIEF) : null;
   if (scaffoldId && !getScaffoldById(scaffoldId)) throw new CanvasInputError("Okänd scaffold.");
 
-  const hintScaffold = matchScaffold(prompt, "website");
-  const hintVariant = pickScaffoldVariantWithReceipt({
-    prompt,
-    scaffoldId: hintScaffold?.id,
-  }).variant;
+  if (parsed.data.paletteModules?.some((id) => !isKnownPaletteModule(id)))
+    throw new CanvasInputError("Okänd UI-modul i provpaletten.");
   const requestedIds = Array.from(new Set(parsed.data.dossierIds));
   const blockMessages = requestedIds.map((id) => {
     const entry = getDossierById(id);
@@ -63,14 +64,25 @@ export async function inspectInit(input: unknown) {
     return buildAddDossierMessage(entry);
   });
   const requestText = [prompt, ...blockMessages].join("\n");
+  const hintScaffold = matchScaffold(requestText, "website");
+  const hintVariant = pickScaffoldVariantWithReceipt({
+    prompt: requestText,
+    scaffoldId: hintScaffold?.id,
+  }).variant;
   const detection = mergeDossierIdCapabilities(
     detectFollowUpCapabilities(requestText, { mode: "init" }),
     requestText,
     (id) => getDossierById(id)?.capability ?? null,
   );
+  // The init API gives every keyword-based selector the same raw user message.
   const inputBase: OrchestrationInput = {
-    prompt,
+    prompt: requestText,
     rawPrompt: requestText,
+    routePlanPrompt: requestText,
+    buildSpecPrompt: requestText,
+    contractsPrompt: requestText,
+    scaffoldMatchPrompt: requestText,
+    capabilitiesPrompt: requestText,
     brief,
     buildIntent: "website",
     generationMode: "init",
@@ -93,8 +105,8 @@ export async function inspectInit(input: unknown) {
     : automatic;
   const scaffold = base.resolvedScaffold;
   const suggested = pickScaffoldVariantWithReceipt({
-    prompt,
-    rawPrompt: prompt,
+    prompt: requestText,
+    rawPrompt: requestText,
     scaffoldId: scaffold?.id,
     generationMode: "init",
     styleKeywords: brief?.visualDirection?.styleKeywords,
@@ -106,7 +118,9 @@ export async function inspectInit(input: unknown) {
   const reference =
     scaffold?.id === SCAFFOLD_OFF_BASELINE_ID
       ? null
-      : selectVariantTemplateReference(variant, { selectionContext: { prompt, brief } });
+      : selectVariantTemplateReference(variant, {
+          selectionContext: { prompt: requestText, brief },
+        });
   const addendum = reference ? resolveVariantTemplateAddendum(reference.templateId) : null;
   const selection = base.dossierSelection;
   const dossierIds = new Set(selection?.selected.map(({ entry }) => entry.id));
@@ -129,6 +143,15 @@ export async function inspectInit(input: unknown) {
           description: scaffold.description,
           files: scaffold.files.map((file) => file.path),
           serializeMode: base.serializeMode,
+          modeComparison: buildScaffoldModeComparison(scaffold, {
+            generationMode: "init",
+            contextPolicy: base.buildSpec.contextPolicy,
+            routePlan: base.routePlan,
+            capabilities: base.capabilities,
+            actualMode: base.serializeMode,
+            actualContext: base.scaffoldContext,
+            comparisonBudgetChars: 10_000,
+          }),
           routeContract: scaffold.routeContract,
           features: scaffold.features ?? [],
           qualityChecklist: scaffold.qualityChecklist ?? [],
@@ -166,9 +189,12 @@ export async function inspectInit(input: unknown) {
       : null,
     routes: base.routePlan,
     routeFiles: projectRouteFiles(base.routePlan.routes, scaffold?.files ?? []),
-    uiRecipeIntents: buildRecipeSearchIntents(base.capabilities, prompt),
+    componentPalette: buildComponentPaletteProbe(parsed.data.paletteModules),
+    uiRecipeIntents: buildRecipeSearchIntents(base.capabilities, requestText),
     dossiers: {
       requestedIds,
+      blockMessages,
+      pendingForEmptyVersion: previewPendingDossiers(base),
       available: selection !== null,
       poolSize: selection?.poolSize ?? 0,
       selected:

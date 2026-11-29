@@ -1,6 +1,7 @@
 import type { InitSheet } from "../../lib/atlas/init-sheet";
 
-import { ColorChips, ReviewNote, StarterFacts, VariantSample } from "./scaffold-insights";
+import { ColorChips, StarterFacts, VariantSample } from "./scaffold-insights";
+import { TemplateUse } from "./template-archive";
 import { SourceLink } from "./source-link";
 
 type Scaffold = InitSheet["scaffolds"][number];
@@ -8,30 +9,13 @@ type Variant = Scaffold["variants"][number];
 type Template = Variant["templates"][number];
 type Choice = (scaffold: string, variant: string) => void;
 
-const availabilityNames = {
-  "preview-fit": "Förstahandskandidat",
-  "preview-fallback": "Reserv om förstahandskandidat saknas",
-  disabled: "Avstängd för urval",
-  ineligible: "Ej valbar enligt manifestet",
-};
-const addendumNames = {
-  hit: "Giltigt addendum",
-  disabled: "Addendum avstängt",
-  missing: "Addendum saknas",
-  stale: "Addendum avser en annan arkivversion",
-  invalid: "Underlaget kunde inte läsas",
-};
-
 function TemplateRow({ template, selected }: { template: Template; selected: boolean }) {
   return (
     <li className="sg-template">
       <strong>{template.title ?? template.id}</strong>
       {selected && <em>Vald inspiration i provplanen</em>}
-      {template.title && <code>{template.id}</code>}
-      <span>
-        {availabilityNames[template.availability]} · {addendumNames[template.addendum]}
-      </span>
-      <ReviewNote template={template} />
+      {template.title && !template.importCatalogId && <code>{template.id}</code>}
+      <TemplateUse template={template} />
       {template.still && (
         <details
           data-still-preview=""

@@ -10,7 +10,11 @@ import {
   type VariantTemplateAddendumResolution,
 } from "../gen/scaffold-variants/variant-template-addendum";
 import { getAllScaffolds } from "../gen/scaffolds/registry";
+import archives from "../templates/template-blob-manifest.json";
+import { getTemplateById } from "../templates/template-data";
 import { getStarterFacts } from "./scaffold-facts";
+
+const archiveById = new Map(archives.templates.map((row) => [row.id, row]));
 
 type TemplateAvailability = "preview-fit" | "preview-fallback" | "disabled" | "ineligible";
 
@@ -26,6 +30,7 @@ function templateAvailability(
 
 function projectTemplate(id: string) {
   const metadata = getVariantTemplateManifestMetadata(id);
+  const archive = archiveById.get(id);
   const eligibility = classifyVariantTemplateCandidate(id);
   const { state, structuralReferences } = resolveVariantTemplateAddendum(id);
 
@@ -34,6 +39,9 @@ function projectTemplate(id: string) {
     title: metadata?.title ?? null,
     category: metadata?.category ?? null,
     still: metadata?.stillImageUrl ?? null,
+    importCatalogId: getTemplateById(id)?.id ?? null,
+    archiveListed: Boolean(archive?.archiveUrl),
+    archiveSizeBytes: archive?.archiveSizeBytes ?? null,
     eligibility,
     availability: templateAvailability(eligibility, state, metadata?.previewFits),
     addendum: state,

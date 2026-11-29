@@ -90,7 +90,13 @@ describe("init-canvasens lokala provplan", () => {
     expect(plan.dossiers.deferred).toContain("contact-form");
     // A single capability default is deferred without pinning a provider id.
     expect(plan.dossiers.deferredIds).not.toContain("resend-contact-form");
+    expect(plan.dossiers.pendingForEmptyVersion?.map((d) => d.id)).toContain("resend-contact-form");
     const providerChoice = await inspectInit({ prompt, dossierIds: ["supabase-auth"] });
+    expect(providerChoice.dossiers.requestedIds).toEqual(["supabase-auth"]);
+    expect(providerChoice.dossiers.deferred).toContain("database");
+    expect(providerChoice.dossiers.pendingForEmptyVersion?.map((d) => d.id)).toEqual(
+      expect.arrayContaining(["supabase-auth", "postgres-drizzle"]),
+    );
     expect(providerChoice.dossiers.deferred).toContain("auth");
     expect(providerChoice.dossiers.deferredIds).toContain("supabase-auth");
     expect(plan.scaffold?.id).toBe("portfolio");
@@ -114,6 +120,22 @@ describe("init-canvasens lokala provplan", () => {
       expect.objectContaining({ query: "dialog", kind: "keyword" }),
     );
     expect(network).not.toHaveBeenCalled();
+  });
+
+  it("visar vilka prompttexter ett lokalt palettval ändrar", async () => {
+    const prompt = "Visa ateljéns verk";
+    const normal = await inspectInit({ prompt });
+    expect(normal.componentPalette.selected.map((item) => item.id)).toContain("dialog");
+    const plan = await inspectInit({ prompt, paletteModules: ["calendar", "calendar"] });
+    expect(plan.prompt).toBe(prompt);
+    expect(plan.componentPalette.selected.map((item) => item.id)).toEqual(["calendar"]);
+    expect(plan.componentPalette.instruction).toContain("calendar");
+    expect(plan.componentPalette.toolkit).toContain("calendar");
+    const empty = await inspectInit({ prompt, paletteModules: [] });
+    expect(empty.componentPalette).toEqual({ selected: [], instruction: "", toolkit: "" });
+    await expect(inspectInit({ prompt, paletteModules: ["egen-modul"] })).rejects.toThrow(
+      "Okänd UI-modul",
+    );
   });
 
   it("kan visa en förenklad Network-brief med tomma sektioner och färre stilord", async () => {

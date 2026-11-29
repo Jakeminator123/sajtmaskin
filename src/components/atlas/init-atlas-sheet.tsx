@@ -5,6 +5,11 @@ import type { InitSheet } from "../../lib/atlas/init-sheet";
 import { ScaffoldGallery } from "./scaffold-gallery";
 import { SourceLink } from "./source-link";
 import { CatalogOverview, PolicyGuide } from "./scaffold-insights";
+import type { ScaffoldModeComparisonData } from "../../lib/atlas/scaffold-mode-comparison";
+import { ScaffoldModeComparison } from "./scaffold-mode-comparison";
+import { TemplateArchiveGuide } from "./template-archive";
+import { ComponentPalettePanel } from "./component-palette-panel";
+import { PackageInventoryPanel } from "./package-inventory-panel";
 import { ComponentLibrary, DossierLibrary } from "./block-library";
 import { stageEvidence } from "./init-evidence";
 
@@ -42,7 +47,13 @@ const demoPhases: Partial<Record<StageId, { id: string; action: string }>> = {
   },
 };
 
-export function InitAtlasSheet({ sheet }: { sheet: InitSheet }) {
+export function InitAtlasSheet({
+  sheet,
+  exampleModes,
+}: {
+  sheet: InitSheet;
+  exampleModes: ScaffoldModeComparisonData | null;
+}) {
   const variants = sheet.scaffolds.flatMap((scaffold) => scaffold.variants);
   const templates = variants.flatMap((variant) => variant.templates);
   return (
@@ -105,7 +116,29 @@ export function InitAtlasSheet({ sheet }: { sheet: InitSheet }) {
                   </p>
                 )}
                 {id === "dossiers" && <DossierLibrary items={sheet.dossiers} />}
-                {id === "package" && <ComponentLibrary sheet={sheet} />}
+                {id === "package" && (
+                  <>
+                    <PackageInventoryPanel inventory={sheet.packages} dossiers={sheet.dossiers} />
+                    <ComponentPalettePanel
+                      probe={sheet.defaultComponentPalette}
+                      modules={sheet.componentModules}
+                    />
+                    <ComponentLibrary sheet={sheet} />
+                  </>
+                )}
+                {id === "scaffold" && exampleModes && (
+                  <details className="sf-policy">
+                    <summary>Jämför två lägen för fotografens portfolio</summary>
+                    <p>
+                      Exempel från Iris Lunds beställning, med samma brief, vald Portfolio och
+                      normal kontext.
+                    </p>
+                    <ScaffoldModeComparison comparison={exampleModes} />
+                  </details>
+                )}
+                {(id === "reference" || id === "addendum") && (
+                  <TemplateArchiveGuide scaffolds={sheet.scaffolds} />
+                )}
                 {["scaffold", "verify", "package"].includes(id) && <PolicyGuide sheet={sheet} />}
                 {item.question && (
                   <blockquote>

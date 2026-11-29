@@ -20,6 +20,15 @@ describe("init-bladets export", () => {
     const html = renderInitAtlas(process.cwd());
     const { scaffolds, dossiers, componentModules, policies } = buildInitSheet();
     expect(html).toContain("Samband och täckning");
+    expect(html).toContain('aria-label="Kundprojektets paket och Fly-preview"');
+    expect(html).toContain('data-package-choice="embla-carousel-react"');
+    expect(html).toContain("lucide-react");
+    expect(html).toContain("Komponentpaletten i byggprompten");
+    expect(html).toContain("Helimport och mallinspiration");
+    expect(html).toContain("Alla 3 mallar är avstängda efter granskning");
+    expect(html).toContain("Jämför scaffoldlägen för");
+    expect(html).toContain("Friare sidlayout");
+    expect(html).toContain("Behåll grundstrukturen");
     expect(dossiers.find((d) => d.id === "vercel-analytics")).toMatchObject({
       requiresF3: false,
       mutedInDesign: true,

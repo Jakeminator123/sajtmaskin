@@ -28,7 +28,6 @@ function DossierFiles({ entry }: { entry: Dossier }) {
           </li>
         ))}
       </ul>
-      {entry.dependencies.length > 0 && <p>Paketberoenden · {entry.dependencies.join(", ")}</p>}
       {entry.exposes.length > 0 && (
         <p>
           Publika delar ·{" "}
@@ -77,6 +76,11 @@ export function DossierLibrary({
             ) : (
               <strong>{entry.label}</strong>
             )}
+            <small>
+              {entry.dependencies.length
+                ? "Npm-paket i manifestet · " + entry.dependencies.join(", ")
+                : "Manifestet anger inga npm-paket."}
+            </small>
             <DossierFiles entry={entry} />
           </li>
         ))}

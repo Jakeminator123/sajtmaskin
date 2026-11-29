@@ -59,7 +59,7 @@ export const stageEvidence: Record<StageId, { test: string; inspect: string; que
     package: {
       test: "src/lib/gen/orchestrate/source-receipt.test.ts",
       inspect:
-        "Källkvittot för en riktig körning redovisar bild, referenstext och utdrag efter budgetering. Fyra användarbilder kan fylla bildplatserna.",
+        "Här kan du jämföra kundprojektets baspaket med Fly-bildens cache och välja en funktion via dess npm-paket. Källkvittot för en riktig körning redovisar även bild, referenstext och utdrag efter budgetering.",
     },
     code: {
       test: "src/lib/providers/own-engine/generation-stream.golden.test.ts",

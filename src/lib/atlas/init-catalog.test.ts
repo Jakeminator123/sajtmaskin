@@ -1,5 +1,8 @@
 // @vitest-environment node
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { TemplateArchiveGuide } from "../../components/atlas/template-archive";
 import * as variants from "../gen/scaffold-variants/registry";
 import { selectVariantTemplateReference } from "../gen/scaffold-variants/template-inspiration";
 import { resolveVariantTemplateAddendum } from "../gen/scaffold-variants/variant-template-addendum";
@@ -86,6 +89,7 @@ describe("init catalog", () => {
       availability: "preview-fit",
       addendum: "hit",
     });
+    expect(reviewed).not.toHaveProperty("archiveUrl");
     expect(reviewed.still).toMatch(/^https:\/\//);
     expect(reviewed.paths.length).toBeGreaterThan(0);
     expect(reviewed.paths).toEqual(
@@ -100,11 +104,17 @@ describe("init catalog", () => {
     });
     const base = scaffolds.find(({ id }) => id === "base-nextjs")!;
     const neutral = base.variants.find(({ id }) => id === "starter-neutral")!;
-    expect(neutral.templates.length).toBeGreaterThan(0);
+    expect(neutral.templates.map(({ id, archiveSizeBytes }) => [id, archiveSizeBytes])).toEqual([
+      ["sV0OtrkXM6x", 178867],
+      ["ov3ApgfOdx5", 84884],
+      ["Pf7lw1nypu5", 96577],
+    ]);
     for (const candidate of neutral.templates) {
       expect(candidate).toMatchObject({
         availability: "disabled",
         eligibility: "eligible",
+        importCatalogId: candidate.id,
+        archiveListed: true,
         addendum: "disabled",
         reviewStatus: "disabled",
         reviewNotes: expect.any(String),
@@ -117,6 +127,33 @@ describe("init catalog", () => {
     const off = scaffolds.find(({ id }) => id === "projekt-bas-app")!;
     expect(off.variants.length).toBeGreaterThan(0);
     expect(off.variants.flatMap(({ templates }) => templates)).toEqual([]);
+  });
+
+  it("explains disabled sources and distinguishes failures from deliberate exclusions in the export", () => {
+    const base = buildInitCatalog().scaffolds.find((scaffold) => scaffold.id === "base-nextjs")!;
+    const neutral = base.variants.find((v) => v.id === "starter-neutral")!;
+    // The same disabled ID can occur in two variants without becoming two unique templates.
+    const shared = {
+      ...neutral,
+      id: "shared-test-variant",
+      templates: neutral.templates.slice(0, 1),
+    };
+    const scaffolds = [{ ...base, preview: null, variants: [neutral, shared] }];
+    const html = renderToStaticMarkup(
+      createElement(TemplateArchiveGuide, {
+        scaffolds,
+        scaffoldId: "base-nextjs",
+        variantId: "starter-neutral",
+      }),
+    );
+    expect(html).toContain("Alla 3 mallar är avstängda efter granskning");
+    expect(html).toContain("Dokumentationsmallen använde utfyllnadstext");
+    expect(html).toContain("3 unika mallar och 4 variantkopplingar");
+    expect(html).toContain("Avsiktligt avstängt</th><td>3</td><td>4</td>");
+    expect(html).toContain("Kodutdrag saknas</th><td>0</td><td>0</td>");
+    expect(html).toContain("Annan arkivversion</th><td>0</td><td>0</td>");
+    expect(html).toContain("Ogiltigt register</th><td>0</td><td>0</td>");
+    expect(html).not.toContain("template.zip");
   });
 
   it("retains unknown and disallowed configured ids without making them available", () => {
@@ -138,6 +175,9 @@ describe("init catalog", () => {
         title: null,
         category: null,
         still: null,
+        importCatalogId: null,
+        archiveListed: false,
+        archiveSizeBytes: null,
         eligibility: "unknown-template",
         availability: "ineligible",
         addendum: "missing",

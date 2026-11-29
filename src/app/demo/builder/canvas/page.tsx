@@ -15,7 +15,10 @@ export default async function CanvasPage({
   searchParams: Promise<{ steg?: string | string[] }>;
 }) {
   const { steg } = await searchParams;
-  const initialStage = steg === "scaffold" || steg === "variant" ? steg : undefined;
+  const initialStage =
+    steg === "scaffold" || steg === "variant" || steg === "dossiers" || steg === "package"
+      ? steg
+      : undefined;
   const localAtlas =
     process.env.NODE_ENV === "development" &&
     existsSync(join(process.cwd(), "public/demo/atlas-lokalt.html"));

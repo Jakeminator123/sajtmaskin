@@ -2,6 +2,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { InitAtlasSheet } from "../../src/components/atlas/init-atlas-sheet";
+import { EXAMPLE_BRIEF, EXAMPLE_PROMPT } from "../../src/app/demo/builder/canvas/example";
+import { buildScaffoldModeComparison } from "../../src/lib/atlas/scaffold-mode-comparison";
+import { inferCapabilities } from "../../src/lib/gen/capability-inference";
+import { buildRoutePlan } from "../../src/lib/gen/route-plan";
+import { getScaffoldById } from "../../src/lib/gen/scaffolds/registry";
 import { buildInitSheet } from "../../src/lib/atlas/init-sheet";
 
 export function renderInitAtlas(root: string) {
@@ -19,5 +24,22 @@ export function renderInitAtlas(root: string) {
       imagePath: "data:image/webp;base64," + image.toString("base64"),
     };
   }
-  return renderToStaticMarkup(<InitAtlasSheet sheet={sheet} />);
+  const portfolio = getScaffoldById("portfolio");
+  const exampleModes =
+    portfolio &&
+    buildScaffoldModeComparison(portfolio, {
+      generationMode: "init",
+      contextPolicy: "normal",
+      actualMode: null,
+      capabilities: inferCapabilities(EXAMPLE_PROMPT),
+      routePlan: buildRoutePlan({
+        prompt: EXAMPLE_PROMPT,
+        brief: EXAMPLE_BRIEF,
+        resolvedScaffold: portfolio,
+        generationMode: "init",
+        buildIntent: "website",
+      }),
+      comparisonBudgetChars: 10_000,
+    });
+  return renderToStaticMarkup(<InitAtlasSheet sheet={sheet} exampleModes={exampleModes} />);
 }
