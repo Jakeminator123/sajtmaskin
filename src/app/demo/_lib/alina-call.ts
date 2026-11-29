@@ -36,13 +36,16 @@ const courtesy = /^(?:(?:ja|okej|ok|hej|snälla|please)[\s!,.]+)*(?:(?:(?:kan|vi
 const proposalObject = /^(bygg(?:a)?|gör(?:a)?|skapa|genomför(?:a)?|implementera|build|create|do|implement)\s+(?:(?:gärna|nu|please)\s+)*(?:(?:ditt|det|the|your)\s+)?(förslag(?:et)?|förändringen|ändringen|proposal|den|det|it|that)(?=[\s,.!?？]|$)/iu;
 const namedSitePart = /^(?:[\p{L}-]+\s+){0,3}[\p{L}-]*(?:menyn|formuläret|sektionen|knappen|rubriken|sidan|bilden|layouten|sidfoten|sidhuvudet|kalendern|kartan|tabellen|panelen|kortet|fältet)\b/iu;
 const immediateSuffix = /^(?:(?:nu|tack|gärna|precis|now|please)[\s,.!]*)*(?:(?:med|utan|with|without)\s+\S[\s\S]*)?$/iu;
-const laterTime = /(?:^|\s)(?:i\s*morgon|i\s*övermorgon|nästa (?:vecka|månad)|tomorrow|next (?:week|month))(?=[\s,.!?？]|$)/iu;
-const deferredOrder = /(?:^|[\s,])(?:(?:om|innan|förrän|if|until|before)\s+(?:jag|vi|du|ni|i|we|you)\b|(?:när|when|once)\s+(?:jag|vi|du|ni|i|we|you)\s+(?:bekräftar|godkänner|säger|ger klartecken|är redo|ber om|confirm|approve|say|give|are ready)\b|(?:vänta|avvakta|senare|kanske|later|maybe)\b|(?:eller|or)\s+(?:ska(?:ll)?|borde|bör|skulle|should|could)\b)/iu;
+const deferredOrder = /(?:^|[\s,])(?:om|när|efter|före|innan|förrän|först|vänta|avvakta|senare|kanske|i\s*morgon|i\s*övermorgon|nästa (?:vecka|månad)|(?:på |till )?(?:mån|tis|ons|tors|fre|lör|sön)dag|if|when|once|after|before|until|later|maybe|tomorrow|next (?:week|month)|(?:eller|or)\s+(?:ska(?:ll)?|borde|bör|skulle|should|could))(?=[\s,.!?？]|$)/iu;
 
 export function demoProposalIntent(text: string) {
   // Citerad text kan vara den nya rubriken, inklusive frågetecken och ord som ”senare”.
   const instruction = text.replace(/"[^"]*"|[“”][^”]*”|[‘’][^’]*’|'[^']*'/gu, "rubrik");
-  if (isReadOnlyComposerRequest(instruction) || deferredOrder.test(instruction) || laterTime.test(instruction)) {
+  // ”Gör om” är ett verb och ”en sektion om när vi öppnar” anger innehåll.
+  // Övriga tids- och villkorsbisatser får diskuteras innan något byggs.
+  const timing = instruction.replace(/\b(?:gör|bygg|skriv)\s+om\s+/iu, "ändra ")
+    .replace(/\b(sektion(?:en)?|sida(?:n)?|stycke(?:t)?|text(?:en)?)\s+om\s+(?:när|hur|vad|varför|vilka|oss|våra?|företaget|priserna)(?=\s|[,.!?？]|$)/giu, "$1 avseende");
+  if (isReadOnlyComposerRequest(instruction) || deferredOrder.test(timing)) {
     return "discuss";
   }
   const command = instruction.trim().replace(courtesy, "");
@@ -50,8 +53,6 @@ export function demoProposalIntent(text: string) {
   if (object) {
     if (/[?？]/u.test(command) && command === instruction.trim()) return "discuss";
     const suffix = command.slice(object[0].length).trim().replace(/^[\s,.!]+|[\s,.!?？]+$/gu, "");
-    const hasCondition = /(?:^|[\s,])(?:om|när|efter|före|innan|förrän|if|when|after|before|until)(?=\s|$)/iu.test(suffix);
-    if (hasCondition) return "discuss";
     if (immediateSuffix.test(suffix)) return "accept";
     if (/^(?:den|det)$/iu.test(object[2]) && namedSitePart.test(suffix)) return null;
     if (/^gör/iu.test(object[1]) && /^\p{L}+(?:are|re)$/iu.test(suffix)) return null;
