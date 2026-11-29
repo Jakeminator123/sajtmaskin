@@ -16,6 +16,7 @@ vi.mock("@/lib/auth/auth", () => ({ getCurrentUser }));
 vi.mock("@/lib/db/services/media", () => ({ getMediaLibraryItemById }));
 vi.mock("@/lib/rate-limit", () => ({ withRateLimit }));
 vi.mock("@/lib/observability/llm-usage", () => ({ recordLlmUsage: vi.fn() }));
+import { recordLlmUsage } from "@/lib/observability/llm-usage";
 import { answerOpenClawReadTask } from "./read-task";
 import { resolveOpenClawReadTask } from "./read-task-input";
 const request = new Request("https://example.com/api/openclaw/chat");
@@ -39,6 +40,7 @@ it("performs one requested web search in the per-user rate bucket and returns ve
   });
   const response = await answerOpenClawReadTask(request, { search: true }, "Sök på webben efter ek.");
   expect(await response.json()).toEqual({ answer: "Ett resultat.", sources: ["https://example.org/source"] });
+  expect(recordLlmUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ok: true }));
   expect(withRateLimit).toHaveBeenCalledWith(request, "openclaw:read-task", expect.any(Function),
     { userId: "owner", failClosedOnTimeout: true });
   expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -55,6 +57,7 @@ it("reports an incomplete provider answer without presenting a partial review as
     output_text: "Halv mening", output: [] });
   const response = await answerOpenClawReadTask(request, { source: { url: "https://example.org", passage: "Felsökning" } }, "Hitta rotorsaken i källan.");
   expect(response.status).toBe(502);
+  expect(recordLlmUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ok: false, errorCode: "max_output_tokens" }));
   expect(create.mock.calls[0][0]).toMatchObject({ model: "gpt-6.2-astra", reasoning: { effort: "high" } });
 });
 
@@ -64,10 +67,27 @@ it.each([
   { output: [{ type: "web_search_call", status: "completed" }] },
 ])("rejects a model answer without a completed search and citable results ($output)", async ({ output }) => {
   logIn();
-  create.mockResolvedValue({ output_text: "Jag hittade ett resultat.", output });
+  const usage = { input_tokens: 200, output_tokens: 30 };
+  create.mockResolvedValue({ output_text: "Jag hittade ett resultat.", output, usage });
   const response = await answerOpenClawReadTask(request, { search: true }, "Sök på webben efter ek.");
   expect(response.status).toBe(502);
   expect(await response.json()).toEqual({ error: expect.stringContaining("inga verifierbara källor") });
+  expect(recordLlmUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ok: false, errorCode: "unverified_search", usage }));
+});
+
+it.each([
+  ["failed", "Partial result", "provider_failed"],
+  ["cancelled", "Partial result", "provider_cancelled"],
+  ["completed", "  ", "empty_answer"],
+])("records a rejected %s read once with the reported tokens", async (status, text, code) => {
+  logIn();
+  const usage = { input_tokens: 240, output_tokens: 14 };
+  create.mockResolvedValue({ status, output_text: text, output: [], usage });
+  const result = await answerOpenClawReadTask(request, {
+    source: { url: "https://example.org", passage: "Underlag" },
+  }, "Sammanfatta.");
+  expect(result.status).toBe(502);
+  expect(recordLlmUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ok: false, errorCode: code, usage }));
 });
 
 it("can search once while analyzing owned image pixels and an explicit source", async () => {

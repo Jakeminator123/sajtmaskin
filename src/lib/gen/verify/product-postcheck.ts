@@ -317,7 +317,8 @@ async function probeMobileMenuInBrowser({ timeoutMs, graceMs }: {
   };
   const expanded = button.getAttribute("aria-expanded");
   const before = visibleTargets();
-  const sameControl = () => visible(button) && (button.getAttribute("aria-controls")?.trim() ?? "") === controls;
+  // An open modal can make its original trigger inert while its portal remains visible.
+  const sameControl = () => button.isConnected && (button.getAttribute("aria-controls")?.trim() ?? "") === controls;
   const changed = () => {
     if (!sameControl()) return false;
     const after = visibleTargets();
@@ -345,7 +346,7 @@ async function probeMobileMenuInBrowser({ timeoutMs, graceMs }: {
   // A second click is safe only if the original control still looks closed
   // and neither it nor its panel reacted during load/hydration.
   const stillClosed = expanded === "false" || (expanded === null && before === 0);
-  if (stillClosed && sameControl() && button.getAttribute("aria-expanded") === expanded && visibleTargets() === before) {
+  if (stillClosed && sameControl() && visible(button) && button.getAttribute("aria-expanded") === expanded && visibleTargets() === before) {
     button.click();
     if (await observe(false)) return { status: "passed" };
   }

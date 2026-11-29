@@ -91,11 +91,11 @@ function isSourceUrl(address: string): boolean {
 
 function sourceLinks(response: OpenAI.Responses.Response): string[] {
   const links = new Set<string>();
-  for (const item of response.output) {
+  for (const item of response.output ?? []) {
     if (item.type !== "message") continue;
     for (const part of item.content) {
       if (part.type !== "output_text") continue;
-      for (const entry of part.annotations) {
+      for (const entry of part.annotations ?? []) {
         if (entry.type !== "url_citation") continue;
         const url = URL.parse(entry.url);
         if (url?.protocol === "https:" && !url.username && !url.password) links.add(url.href);
@@ -195,20 +195,24 @@ export async function answerOpenClawReadTask(request: Request, raw: unknown, que
           durationMs: Date.now() - startedAt, errorCode: "provider_error" });
         throw error;
       });
-      const incomplete = response.status === "incomplete";
-      recordLlmUsage({ phase: "openclaw", workload, model, userId: user.id, usage: response.usage,
-        durationMs: Date.now() - startedAt, ok: !incomplete,
-        errorCode: incomplete ? response.incomplete_details?.reason ?? "incomplete" : undefined });
-      if (incomplete) return NextResponse.json({ error: "Källanalysen hann inte slutföras." }, { status: 502 });
-      const answer = response.output_text.trim().replaceAll("<", "‹").replaceAll(">", "›");
+      const answer = (response.output_text ?? "").trim().replaceAll("<", "‹").replaceAll(">", "›");
       const sources = search ? sourceLinks(response) : [];
-      if (search && (!response.output.some((item) => item.type === "web_search_call" && item.status === "completed") ||
-          sources.length === 0)) {
-        return NextResponse.json({ error: "Webbsökningen gav inga verifierbara källor. Försök igen med en annan fråga." }, { status: 502 });
+      let failure: { code: string; message: string } | undefined;
+      if (response.status && response.status !== "completed") {
+        failure = response.status === "incomplete"
+          ? { code: response.incomplete_details?.reason ?? "incomplete", message: "Källanalysen hann inte slutföras." }
+          : { code: `provider_${response.status}`, message: "Källanalysen kunde inte slutföras." };
+      } else if (search && (sources.length === 0 ||
+          !response.output.some((item) => item.type === "web_search_call" && item.status === "completed"))) {
+        failure = { code: "unverified_search", message: "Webbsökningen gav inga verifierbara källor. Försök igen med en annan fråga." };
+      } else if (!answer) {
+        failure = { code: "empty_answer", message: "Källan gav inget användbart svar." };
       }
-      if (!answer) {
-        return NextResponse.json({ error: "Källan gav inget användbart svar." }, { status: 502 });
-      }
+      recordLlmUsage({
+        phase: "openclaw", workload, model, userId: user.id, usage: response.usage,
+        durationMs: Date.now() - startedAt, ok: !failure, errorCode: failure?.code,
+      });
+      if (failure) return NextResponse.json({ error: failure.message }, { status: 502 });
       return NextResponse.json({ answer, sources: [...new Set(source ? [source.url, ...sources] : sources)] });
     } catch {
       return NextResponse.json({ error: "Källan gick inte att läsa just nu." }, { status: 502 });

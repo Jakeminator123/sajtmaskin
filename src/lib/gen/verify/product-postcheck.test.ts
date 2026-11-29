@@ -1055,6 +1055,7 @@ describe("runProductPostcheck browser-startpunkt", () => {
     { scenario: "networkidle före färdig dokumentladdning", startup: "earlyIdle", clicks: 2, blocked: false },
     { scenario: "fortsatt trasig meny", startup: "broken", clicks: 2, blocked: true },
     { scenario: "etikettbyte och öppning efter 280 ms", startup: "delayed", clicks: 1, blocked: false },
+    { scenario: "modal meny öppnas i portal och döljer headern", startup: "modal", clicks: 1, blocked: false },
     { scenario: "meny redo vid första klicket", startup: "healthy", clicks: 1, blocked: false },
     { scenario: "orelaterad klocktext", startup: "noise", clicks: 2, blocked: true },
     { scenario: "expanderad knapp med fortsatt dold panel", startup: "hidden", clicks: 1, blocked: true },
@@ -1096,6 +1097,11 @@ describe("runProductPostcheck browser-startpunkt", () => {
         } else {
           trigger.addEventListener("click", () => {
             if (startup === "healthy" || startup === "unlinked") openMenu();
+            if (startup === "modal") {
+              document.body.appendChild(panel);
+              header.setAttribute("aria-hidden", "true");
+              openMenu();
+            }
             if (startup === "delayed") window.setTimeout(openMenu, 280);
             if (startup === "noise") clock.textContent += "1";
             if (startup === "hidden" || startup === "wrongPanel") {
@@ -1133,6 +1139,7 @@ describe("runProductPostcheck browser-startpunkt", () => {
       expect(click).toHaveBeenCalledTimes(clicks);
       expect(hiddenClick).not.toHaveBeenCalled();
     } finally {
+      panel.remove();
       header.remove();
     }
   });
