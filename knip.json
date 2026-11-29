@@ -3,6 +3,7 @@
   "entry": [
     "public/video/aida/presenter-v2/SCEN/entry.js",
     "public/video/aida/presenter-v2/SCEN/studio.css",
+    "infra/openclaw/check-render-memory.mjs",
     "infra/openclaw/check-render-proxy.mjs",
     "infra/openclaw/generate-config.mjs",
     "src/lib/gen/eval/cli.ts",

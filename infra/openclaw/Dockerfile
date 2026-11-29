@@ -32,6 +32,14 @@ RUN --mount=type=bind,source=openclaw-2026.10.34-fast.patch,target=/tmp/fast.pat
  && git apply --check /tmp/fast.patch \
  && git apply /tmp/fast.patch
 
+# Reclaim idle worker memory earlier on the 2 GiB Render gateway.
+RUN --network=none --mount=type=bind,source=openclaw-2026.10.34-render-memory.patch,target=/tmp/render-memory.patch \
+    --mount=type=bind,source=check-render-memory.mjs,target=/tmp/check-render-memory.mjs \
+    cd "$(npm root -g)/openclaw" \
+ && echo 'f757cbe894b1b53477cb0614c809406db67844a21bbe87a8e49fd9af29aea7c8  dist/diagnostic-IOLFOMuf.mjs' | sha256sum -c - \
+ && git apply --unidiff-zero /tmp/render-memory.patch \
+ && node --test /tmp/check-render-memory.mjs
+
 # Seed files (IDENTITY.md, workspace skills) â€” no secrets in image
 RUN mkdir -p /app/seed/workspace
 COPY config/agents/sajtagenten/agent/IDENTITY.md /app/seed/IDENTITY.md
