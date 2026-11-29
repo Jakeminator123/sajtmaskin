@@ -1,3 +1,4 @@
+import { Image as ImageIcon, Video } from "lucide-react";
 import type { ReactNode } from "react";
 import type { InitPlan } from "./inspect-init";
 import type { StageId } from "./stages";
@@ -52,6 +53,18 @@ function PagePlan({
               (section, index) => {
                 const key = route.path + "#" + index;
                 const row = sketch[key];
+                const heading = row?.heading ?? section.heading;
+                const mediaIcon = row?.media?.startsWith("Video") ? (
+                  <Video size={20} />
+                ) : (
+                  <ImageIcon size={20} />
+                );
+                const mediaSlot = row?.media && row.media !== "Ingen media" && (
+                  <span className="init-wireframe-media">
+                    {mediaIcon}
+                    {row.media.split(" ")[0]}
+                  </span>
+                );
                 return (
                   <div className="init-section" key={key}>
                     <span className="init-kicker">
@@ -60,7 +73,7 @@ function PagePlan({
                     <label>
                       Rubrik
                       <input
-                        value={row?.heading ?? section.heading}
+                        value={heading}
                         placeholder="Skriv en provrubrik"
                         onChange={(e) => onSketch(key, { heading: e.target.value })}
                       />
@@ -84,6 +97,17 @@ function PagePlan({
                         ))}
                       </select>
                     </label>
+                    {row?.media && (
+                      <figure
+                        className="init-wireframe"
+                        aria-label={"Sektionsskiss för " + (heading || "rubrik")}
+                      >
+                        <figcaption>Din sektionsskiss</figcaption>
+                        {row.media.endsWith("före rubrik") && mediaSlot}
+                        <strong>{heading || "Din rubrik"}</strong>
+                        {row.media.endsWith("efter rubrik") && mediaSlot}
+                      </figure>
+                    )}
                   </div>
                 );
               },
