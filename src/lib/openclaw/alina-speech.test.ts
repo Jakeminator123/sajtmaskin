@@ -31,6 +31,8 @@ it("isolates speech, proposed work and examples in both output orders", () => {
     "[DEMOFÖRSLAG]\nLägg till bokning.\n[ALINA-TAL]\nSlutsats.",
   ]) expect(splitDemoAlinaReply(full + "\n" + tail)).toEqual({full, spoken: "Slutsats.", proposal: "Lägg till bokning."});
   expect(splitDemoAlinaReply("Text\n[DEMOFÖRSLAG]\nEtt\n[DEMOFÖRSLAG]\nTvå").proposal).toBe("");
+  const indented = "Ett kodexempel:\n\n    [DEMOFÖRSLAG]\n    Råtext.\n    [ALINA-TAL]\n    Exempel.";
+  expect(splitDemoAlinaReply(indented)).toEqual({full: indented, spoken: "", proposal: ""});
 });
 
 it("answers literal integer arithmetic and leaves contextual or ambiguous questions to OpenClaw", () => {

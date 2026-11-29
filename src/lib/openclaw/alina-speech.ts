@@ -1,6 +1,7 @@
 const marker = "[ALINA-TAL]";
 const proposalMarker = "[DEMOFÖRSLAG]";
 const chatReference = "Hela svaret finns i chatten.";
+export const ALINA_SPEECH_HEADER = "X-Alina-Speech";
 
 export const ALINA_SPEECH_PROMPT =
   "Skriv hela svaret som vanligt. Vid fler än tre meningar eller över 300 tecken, " +
@@ -20,7 +21,7 @@ function readSections(raw: string, demo: boolean) {
     const delimiter = /^(`{3,}|~{3,})/.exec(trimmed)?.[1];
     if (!fence && !delimiter) {
       const tag = [marker, ...(demo ? [proposalMarker] : [])].find(
-        (candidate) => trimmed.startsWith(candidate) && (!trimmed[candidate.length] || /\s/.test(trimmed[candidate.length])),
+        (candidate) => line.startsWith(candidate) && (!line[candidate.length] || /\s/.test(line[candidate.length])),
       );
       if (tag) {
         section = tag === marker ? "spoken" : "proposal";

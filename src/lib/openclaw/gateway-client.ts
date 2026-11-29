@@ -11,6 +11,7 @@ interface GatewayChatRequest {
   route: OpenClawModelRoute;
   body: Record<string, unknown>;
   timeoutMs: number;
+  signal?: AbortSignal;
   fastMode?: boolean;
 }
 
@@ -29,6 +30,7 @@ function isUnknownAgentResponse(text: string, route: OpenClawModelRoute): boolea
 
 async function send(params: GatewayChatRequest): Promise<Response> {
   const endpoint = params.fastMode ? "/v1/chat/completions/fast" : "/v1/chat/completions";
+  const timeout = AbortSignal.timeout(params.timeoutMs);
   const response = await fetch(`${params.gatewayUrl}${endpoint}`, {
     method: "POST",
     headers: {
@@ -38,7 +40,7 @@ async function send(params: GatewayChatRequest): Promise<Response> {
         : {}),
     },
     body: JSON.stringify({ ...params.body, model: params.route.model }),
-    signal: AbortSignal.timeout(params.timeoutMs),
+    signal: params.signal ? AbortSignal.any([params.signal, timeout]) : timeout,
   });
   if (params.fastMode && response.ok && response.headers.get(OPENCLAW_FAST_MODE_HEADER) !== "1") {
     await response.body?.cancel().catch(() => {});

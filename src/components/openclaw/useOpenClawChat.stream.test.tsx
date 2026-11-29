@@ -89,6 +89,18 @@ afterEach(() => {
 });
 
 describe("useOpenClawChat — terminal empty stream", () => {
+  it("separates a completed one-shot source answer without assigning it a gateway lane", async () => {
+    const full = "Sidan öppnar tio.\n\nKällor:\nhttps://example.org/";
+    const content = full + "\n\n[ALINA-TAL]\nÖppning klockan tio.";
+    const body = sseBody(JSON.stringify({choices: [{delta: {content}}]}), "[DONE]");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body, {headers: {"X-Alina-Speech": "1"}})));
+    const {result} = renderHook(() => useOpenClawChat());
+    await act(async () => { await result.current.send("Sök på nätet efter öppettiderna."); });
+    const reply = useOpenClawStore.getState().messages.findLast((message) => message.role === "assistant");
+    expect(reply?.content).toBe(full);
+    expect(reply?.alinaSpoken).toBe("Öppning klockan tio.");
+    expect(reply?.alinaWait).toBeFalsy();
+  });
   it("leaves no waiting dots and clears isStreaming after an empty HTTP 200 stream", async () => {
     vi.stubGlobal(
       "fetch",

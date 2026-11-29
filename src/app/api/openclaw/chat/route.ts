@@ -28,7 +28,7 @@ import { buildOpenClawContextSystemMessage } from "@/lib/openclaw/server-context
 import { buildOpenClawReviewContext } from "@/lib/openclaw/review-context";
 import { buildOpenClawPreviewLogBlock } from "@/lib/openclaw/preview-log-context";
 import { postOpenClawChatCompletion } from "@/lib/openclaw/gateway-client";
-import { ALINA_SPEECH_PROMPT, splitAlinaSpeech } from "@/lib/openclaw/alina-speech";
+import { ALINA_SPEECH_HEADER, ALINA_SPEECH_PROMPT, splitAlinaSpeech } from "@/lib/openclaw/alina-speech";
 import { alinaArithmeticAnswer } from "@/lib/openclaw/alina-arithmetic";
 import { hostedAlina } from "@/lib/avatar/alina-hosted";
 import { requireAdminAccess } from "@/lib/auth/admin";
@@ -198,10 +198,10 @@ async function buildOpenClawDebugFindingsBlock(
   return parts.join("\n");
 }
 
-function singleAnswer(content: string) {
+function singleAnswer(content: string, alinaVoice = false) {
   const delta = JSON.stringify({ choices: [{ delta: { content } }] });
   return new Response("data: " + delta + "\n\ndata: [DONE]\n\n", {
-    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" },
+    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store", ...(alinaVoice && { [ALINA_SPEECH_HEADER]: "1" }) },
   });
 }
 
@@ -253,7 +253,7 @@ export async function POST(req: NextRequest) {
       const content = [voice.full, sources.length ? "Källor:\n" + sources.join("\n") : "",
         voice.spoken ? "[ALINA-TAL]\n" + voice.spoken : ""].filter(Boolean).join("\n\n");
       gatewayDispatched = true;
-      return singleAnswer(content);
+      return singleAnswer(content, labVoice);
     }
 
     const fastMode = body.fastMode === true;
@@ -264,7 +264,7 @@ export async function POST(req: NextRequest) {
     const latestTurn = clientMessages.at(-1);
     if (labVoice && !fastMode && !body.context?.chatId && latestTurn?.role === "user") {
       const direct = alinaArithmeticAnswer(latestTurn.content);
-      if (direct) return singleAnswer(direct);
+      if (direct) return singleAnswer(direct, true);
     }
     const routingIntent = decideOpenClawRoutingIntent({ messages: clientMessages });
     const greeting = routingIntent === "greeting";

@@ -97,7 +97,8 @@ describe("demons samtal med Alina", () => {
     expect(await result.json()).toEqual({answer: "Källan visar fredag.", sources: ["https://example.com/fredag"], proposal: null});
     expect(fetcher).toHaveBeenCalledTimes(explicit ? 0 : 1);
     expect(readers.search).toHaveBeenCalledOnce();
-    expect(readers.search).toHaveBeenCalledWith(expect.any(Request), {search: true}, question, expect.objectContaining({alinaVoice: true}));
+    expect(readers.search).toHaveBeenCalledWith(expect.any(Request), {search: true}, question,
+      expect.objectContaining({alinaVoice: true, demoWorkspace: JSON.stringify(payload.workspace)}));
   });
   it("läser en uttryckligen vald hemsida och håller dess innehåll och verktygsförslag borta från byggkön", async () => {
     const page = {url: "https://example.com/kafe", title: "Kafé", passages: ["Lördag: 10–16."]};
@@ -106,6 +107,20 @@ describe("demons samtal med Alina", () => {
     const result = await POST(request({...payload, messages: [{role: "user", content: "Läs https://example.com/kafe och berätta när de öppnar."}]}));
     expect(await result.json()).toEqual({answer: "De öppnar klockan tio.", sources: [page.url], proposal: null});
     expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).messages[2].content).toContain("10–16");
+    expect(readers.search).not.toHaveBeenCalled();
+  });
+  it("skickar klientavbrott vidare och startar ingen sökning efter att samtalet stängts", async () => {
+    const controller = new AbortController();
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementationOnce(async (_url, options) => {
+      controller.abort();
+      expect(options?.signal?.aborted).toBe(true);
+      return Response.json({choices: [{message: {content: "[WEBBSÖK]"}}]});
+    });
+    const req = new NextRequest("https://preview.example/api/demo/alina/chat", {
+      method: "POST", signal: controller.signal, headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload),
+    });
+    expect((await POST(req)).status).toBe(408);
+    expect(fetcher).toHaveBeenCalledOnce();
     expect(readers.search).not.toHaveBeenCalled();
   });
   it("ger ett läsbart fel när agenten är avstängd eller otillgänglig", async () => {

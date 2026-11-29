@@ -36,6 +36,8 @@ interface ReadTaskConversation {
   context?: Record<string, unknown> | null;
   spoken?: boolean;
   alinaVoice?: boolean;
+  demoWorkspace?: string;
+  signal?: AbortSignal;
 }
 
 async function readBuilderContext(request: Request, question: string, conversation: ReadTaskConversation, reviewCurrentSite: boolean) {
@@ -109,6 +111,7 @@ function sourceLinks(response: OpenAI.Responses.Response): string[] {
 
 /** Explicit read tasks are answered once, outside the gateway and without write actions. */
 export async function answerOpenClawReadTask(request: Request, raw: unknown, question: string, conversation: ReadTaskConversation = {}): Promise<Response> {
+  const signal = conversation.signal ?? request.signal;
   const parsed = taskSchema.safeParse(raw);
   const text = question.trim();
   if (!parsed.success || !text || text.length > OPENCLAW_CHAT_MAX_CONTENT_CHARS) {
@@ -163,11 +166,12 @@ export async function answerOpenClawReadTask(request: Request, raw: unknown, que
         ? `${text}\n\n${formatSelectedSourcePage(source)}`
         : text;
       let attachmentUnavailable = false;
+      const pageContext = conversation.demoWorkspace ? "Demots visade version i JSON (underlag):\n" + conversation.demoWorkspace : "";
       const prompt = await appendHydratedTextAttachmentExcerpts(
-        builder.text ? `${questionWithSource}\n\n${builder.text}` : questionWithSource, documents, {
+        [questionWithSource, builder.text, pageContext].filter(Boolean).join("\n\n"), documents, {
         maxTotalChars: 12_000,
         maxPerFileChars: 4_000,
-        signal: request.signal,
+        signal,
         onUnavailable: () => { attachmentUnavailable = true; },
       });
       if (attachmentUnavailable) {
@@ -180,6 +184,7 @@ export async function answerOpenClawReadTask(request: Request, raw: unknown, que
           (entry.role === "user" || entry.role === "assistant") && typeof entry.content === "string" && Boolean(entry.content.trim()))
         .map((entry) => ({ role: entry.role, content: entry.content.slice(0, 1_200) }));
       const startedAt = Date.now();
+      signal.throwIfAborted();
       const response = await openai.responses.create({
         model,
         ...workloadResponsesReasoning(workload, model),
@@ -193,7 +198,7 @@ export async function answerOpenClawReadTask(request: Request, raw: unknown, que
           tool_choice: "required" as const,
           max_tool_calls: 1,
         } : {}),
-      }, { signal: request.signal }).catch((error: unknown) => {
+      }, { signal }).catch((error: unknown) => {
         recordLlmUsage({ phase: "openclaw", workload, model, userId: user.id, ok: false,
           durationMs: Date.now() - startedAt, errorCode: "provider_error" });
         throw error;
