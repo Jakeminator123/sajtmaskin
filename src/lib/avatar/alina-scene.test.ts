@@ -5,15 +5,48 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { expect, it, vi } from "vitest";
 
-it("retries a temporary job-read 503 without submitting or paying for a new speech job", async () => {
+function sceneFunctions(...names: string[]) {
   const source = readFileSync(path.join(process.cwd(), "public/video/aida/presenter-v2/SCEN/studio.js"), "utf8");
   const parsed = ts.createSourceFile("studio.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   // Execute the shipped request and queue functions, with only scene/media effects stubbed.
-  const functions = ["api", "queueSpeech"].map(name => {
+  return names.map(name => {
     const node = parsed.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
     if (!node) throw Error(`Missing scene function: ${name}`);
     return node.getText(parsed);
   }).join("\n");
+}
+
+it("never warms on greeting or a stale timer in an inactive tab", () => {
+  let now = 100_000;
+  const api = vi.fn().mockResolvedValue({});
+  const timers: Array<() => void> = [];
+  const scene = {
+    Date: {now: () => now}, document: {hidden: false}, api,
+    config: {enabled: true, method: "musetalk", entrance: false}, connected: true,
+    lastTouch: 0, lastWarmInput: 0, lastActivity: 0, touchTimer: 0, editing: false,
+    wake: vi.fn(), scheduleSleep: vi.fn(), showRuntime: vi.fn(), clearTimeout: vi.fn(),
+    setTimeout: (fn: () => void) => timers.push(fn), playIdle: vi.fn(), queueSpeech: vi.fn(),
+  };
+  const {greet, markActivity} = runInNewContext(
+    sceneFunctions("markActivity", "greet") + "\n({greet,markActivity});", scene);
+  greet();
+  expect(api).not.toHaveBeenCalled();
+  expect(timers).toHaveLength(0);
+  markActivity(true);
+  expect(api).toHaveBeenCalledTimes(1);
+  now += 100;
+  markActivity(true);
+  now += 16 * 60_000;
+  timers.pop()!();
+  expect(api).toHaveBeenCalledTimes(1);
+  expect(timers).toHaveLength(0);
+  scene.config.method = "visemes";
+  markActivity(true);
+  expect(api).toHaveBeenCalledTimes(1);
+});
+
+it("retries a temporary job-read 503 without submitting or paying for a new speech job", async () => {
+  const functions = sceneFunctions("api", "queueSpeech");
   const job = "a".repeat(32);
   const fetch = vi.fn()
     .mockResolvedValueOnce(Response.json({id: job, status: "pending", text: "Hej!"}))
@@ -26,7 +59,7 @@ it("retries a temporary job-read 503 without submitting or paying for a new spee
     fetch, config: {enabled: true, method: "visemes"}, connected: true,
     epoch: 0, answerPending: true, speechInFlight: null, readySpeech,
     speechParts: (text: string) => [text], phase: "A-IDLE", editing: false,
-    el: () => ({textContent: ""}), sleep, speakReady,
+    el: () => ({textContent: ""}), sleep, speakReady, markActivity: vi.fn(),
   }) as (body: {kind: string; text: string}) => Promise<boolean>;
 
   expect(await queueSpeech({kind: "reply", text: "Hej!"})).toBe(true);

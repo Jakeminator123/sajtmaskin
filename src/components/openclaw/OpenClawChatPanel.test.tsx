@@ -3,6 +3,7 @@ import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyCampaignScript } from "@/lib/kostnadsfri/agent-campaign-script";
 import { OpenClawChatPanel } from "./OpenClawChatPanel";
+import { AlinaStage } from "@/components/avatar/alina-stage";
 import { useOpenClawStore, type OpenClawMessage } from "@/lib/openclaw/openclaw-store";
 
 const chat = vi.hoisted(() => ({ messages: [] as OpenClawMessage[] }));
@@ -40,6 +41,22 @@ beforeEach(() => {
 });
 
 describe("OpenClawChatPanel", () => {
+  it("opens a previous draft and pending turn without warming, then forwards real input and the new answer", () => {
+    const { rerender } = render(<AlinaStage reply={null} draft="Sparat" userTurn="old" />);
+    const target = (screen.getByTitle("Alina i studion") as HTMLIFrameElement).contentWindow!;
+    const post = vi.spyOn(target, "postMessage");
+    fireEvent(window, new MessageEvent("message", {
+      origin: location.origin, source: target, data: { type: "alina:ready" },
+    }));
+    expect(post).not.toHaveBeenCalled();
+    rerender(<AlinaStage reply={null} draft="Sparat!" userTurn="old" />);
+    expect(post).toHaveBeenCalledOnce();
+    expect(post).toHaveBeenCalledWith({type: "alina:activity"}, location.origin);
+    const reply = {id: "new", text: "Ditt svar", summary: false};
+    rerender(<AlinaStage reply={reply} draft="Sparat!" userTurn="old" />);
+    expect(post.mock.calls.map(([message]) => message.type)).toEqual(["alina:activity", "alina:question", "alina:reply"]);
+  });
+
   it("sends completed replies to Alina and keeps an interrupted stream silent", () => {
     act(() => useOpenClawStore.setState({ avatarMode: true }));
     const { rerender } = render(<OpenClawChatPanel onClose={vi.fn()} localAlina />);

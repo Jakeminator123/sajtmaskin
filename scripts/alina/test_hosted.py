@@ -42,6 +42,7 @@ class HostedStudioTest(unittest.TestCase):
                 server.worker.close()
                 with closing(server.db()) as cx, cx:
                     cx.execute("INSERT INTO jobs(id, voice) VALUES('job', 0)")
+                    cx.execute("INSERT INTO settings VALUES(1,?)", (json.dumps({"method": "musetalk"}),))
                 def reserve(_):
                     try:
                         server.reserve_voice("job", 0.25)

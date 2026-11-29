@@ -17,7 +17,7 @@ import zipfile
 
 from trial_api import api, create, recover, save_state, session_state
 
-IDLE_SECONDS = 600
+IDLE_SECONDS = 15 * 60
 # A render can finish a final retried request after its five-minute polling
 # deadline, then acknowledge deletion. Reserve eight minutes before dispatch.
 RENDER_SECONDS = 8 * 60
@@ -195,7 +195,7 @@ class WarmWorker:
         # A live queued job owns the next pod's funded start while the old pod
         # closes, even if visitor idle time expires before cleanup finishes.
         pending_start = self.state == "cooling" and self.paid_until > now and any(
-            not future.done() for _, future, _ in self.queue
+            not future.done() for _, future, _, _ in self.queue
         )
         cold = (
             self.state in ("sleeping", "failed", "cooling")
@@ -217,6 +217,18 @@ class WarmWorker:
                 raise ValueError("Studion stängs av.")
             self._extend(age, reserve=self.reserve, idle_seconds=idle_seconds)
             return self.status()
+
+    def retain_for_reply(self, idle_seconds):
+        # Cached audio/video and completed renders can keep an existing pod,
+        # but playback alone never starts a replacement or delays shutdown.
+        with self.condition:
+            if self.closing or self.state not in ("warming", "ready", "rendering"):
+                return
+            try:
+                self._extend(reserve=self.reserve, idle_seconds=idle_seconds)
+            except Exception as error:
+                # An optional idle tail must never fail an already usable clip.
+                print("Alina idle extension:", type(error).__name__, flush=True)
 
     def status(self):
         with self.condition:
@@ -267,7 +279,7 @@ class WarmWorker:
         if seconds:
             self.paid_until = start + seconds
 
-    def render(self, folder, reserve=None):
+    def render(self, folder, reserve=None, *, reply_idle_seconds=None):
         future = Future()
         with self.condition:
             if self.closing:
@@ -280,7 +292,7 @@ class WarmWorker:
                 self._extend(reserve=reserve)
             elif reserve is not None:
                 reserve(0)
-            self.queue.append((folder, future, reserve))
+            self.queue.append((folder, future, reserve, reply_idle_seconds))
             self.preparations.pop(folder, None)
             self.condition.notify()
         try:
@@ -312,7 +324,7 @@ class WarmWorker:
                 self.warmup_seconds = warmup
                 self.state = "ready"
                 if self.queue:
-                    folder, future, reserve = self.queue.popleft()
+                    folder, future, reserve, reply_idle_seconds = self.queue.popleft()
                     if not future.set_running_or_notify_cancel():
                         continue
                     self.state = "rendering"
@@ -342,6 +354,8 @@ class WarmWorker:
                     with self.condition:
                         self.inference_seconds = seconds
                         self.gpu = getattr(remote, "gpu", None)
+                    if reply_idle_seconds is not None:
+                        self.retain_for_reply(reply_idle_seconds)
                     future.set_result(seconds)
                 except Exception as error:
                     future.set_exception(error)

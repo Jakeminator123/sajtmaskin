@@ -42,7 +42,7 @@ let config = {
   method: "visemes",
   tempo: 1.25,
   chance: 50,
-  idleMinutes: 10,
+  idleMinutes: 15,
   weights: { blink: 30, glance: 28, nod: 18, hair: 16, coffee: 8 },
 };
 let phase = "A-IDLE",
@@ -228,7 +228,7 @@ function playIdle(clip = "breath") {
   void play("../IDLE/" + idlePaths[clip], "A-IDLE");
 }
 function idleRemaining() {
-  return lastActivity + (config.idleMinutes ?? 10) * 60000 - Date.now();
+  return lastActivity + (config.idleMinutes ?? 15) * 60000 - Date.now();
 }
 function scheduleSleep() {
   clearTimeout(sleepTimer);
@@ -317,10 +317,11 @@ function markActivity(warm) {
   lastWarmInput = lastActivity;
   clearTimeout(touchTimer);
   const sendTouch = () => {
-    if (!config.enabled || config.method === "visemes") return;
+    const idleForMs = Date.now() - lastWarmInput;
+    if (document.hidden || idleForMs > 15000 || !config.enabled || config.method === "visemes") return;
     lastTouch = Date.now();
     void api("/api/alina/activity", {
-      idleForMs: Math.min(15000, Math.max(0, lastTouch - lastWarmInput)),
+      idleForMs: Math.max(0, idleForMs),
     })
       .then(showRuntime)
       .catch((error) => {
@@ -573,6 +574,7 @@ async function queueSpeech(body, {method = config.method, readyAt = Date.now(), 
       }
       if (current !== epoch) return false;
       if (status !== "ready") throw Error("Läppsynken blev inte klar. Texten finns kvar.");
+      if (body.kind === "reply") markActivity(false);
       const local = metrics?.method === "visemes";
       const reused = job.videoCached || !!job.url;
       const gpu = local || reused ? "ingen GPU behövdes" :
@@ -606,7 +608,7 @@ async function queueSpeech(body, {method = config.method, readyAt = Date.now(), 
 }
 function greet(audition = false) {
   if (!audition && (!connected || !config.enabled)) return;
-  markActivity(true);
+  markActivity(false);
   if (config.entrance && !reduced.matches) void play("entre.mp4?v=2", "ENTRÉ");
   else playIdle();
   void queueSpeech({ kind: "welcome", testName: editing ? el("name").value.trim() : "" }, {audition});
@@ -754,7 +756,7 @@ window.addEventListener("message", (event) => {
     if (event.data.turn !== currentTurn || !answerPending) return;
     clearTimeout(waitTimer);
     if (trackPlaying?.helper === "vantar") playIdle();
-    if (phase === "A-SOVA" || phase === "SOMNAR") markActivity(true);
+    markActivity(false);
     if (event.data.summary)
       playRecorded("sammanfattning", "Jag har sammanfattat lite mer utförligt nedan.", event.data.readyAt);
     void queueSpeech({ kind: "reply", text: event.data.text }, {readyAt: event.data.readyAt ?? Date.now()});
