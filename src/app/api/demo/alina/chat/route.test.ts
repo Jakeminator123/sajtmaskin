@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "./route";
 
 const access = vi.hoisted(() => ({ admin: vi.fn(), hosted: vi.fn(), status: vi.fn() }));
+const readers = vi.hoisted(() => ({ search: vi.fn(), page: vi.fn() }));
+vi.mock("@/lib/openclaw/read-task", () => ({ answerOpenClawReadTask: readers.search }));
+vi.mock("@/lib/webscraper", () => ({ readPublicSourcePage: readers.page }));
 vi.mock("@/lib/auth/admin", () => ({ requireAdminAccess: access.admin }));
 vi.mock("@/lib/avatar/alina-hosted", () => ({ hostedAlina: access.hosted }));
 vi.mock("@/lib/config", () => ({ OPENCLAW: { gatewayUrl: "https://gateway.example", gatewayToken: "", modelRoutingEnabled: true } }));
@@ -68,6 +71,42 @@ describe("demons samtal med Alina", () => {
     expect(sent).not.toHaveProperty("user");
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(result.headers.get("cache-control")).toContain("no-store");
+  });
+  it("svarar på enkel matematik utan gateway och lämnar sammansatta frågor till modellen", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ choices: [{message: {content: "En förklaring."}}] }));
+    const ask = (content: string) => POST(request({ ...payload, messages: [{ role: "user", content }] }));
+    expect(await (await ask("Vad är 2+2?")).json()).toEqual({ answer: "Det blir 4.", proposal: null });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect((await ask("Vad är 2+2 och varför?")).status).toBe(200);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("behåller ett långt svar, talet och förslaget i skilda fält i ett enda modellanrop", async () => {
+    const full = "Start. Meny. Priser. Bokningen öppnar fredag.";
+    const spoken = "Visa menyn och priserna före bokningsstarten på fredag.";
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
+      choices: [{message: {content: full + "\n[DEMOFÖRSLAG]\nLägg till bokning.\n[ALINA-TAL]\n" + spoken}}],
+    }));
+    expect(await (await POST(request())).json()).toEqual({answer: full, spoken, proposal: "Lägg till bokning."});
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it.each([true, false])("låter användaren eller agenten begära en verifierad webbsökning utan bygge, explicit=%s", async (explicit) => {
+    const question = explicit ? "Sök på nätet efter dagens öppettider." : "Vad gäller den här veckan?";
+    readers.search.mockResolvedValueOnce(Response.json({answer: "Källan visar fredag.", sources: ["https://example.com/fredag"]}));
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ choices: [{message: {content: "[WEBBSÖK]"}}] }));
+    const result = await POST(request({ ...payload, messages: [{ role: "user", content: question }] }));
+    expect(await result.json()).toEqual({answer: "Källan visar fredag.", sources: ["https://example.com/fredag"], proposal: null});
+    expect(fetcher).toHaveBeenCalledTimes(explicit ? 0 : 1);
+    expect(readers.search).toHaveBeenCalledOnce();
+    expect(readers.search).toHaveBeenCalledWith(expect.any(Request), {search: true}, question, expect.objectContaining({alinaVoice: true}));
+  });
+  it("läser en uttryckligen vald hemsida och håller dess innehåll och verktygsförslag borta från byggkön", async () => {
+    const page = {url: "https://example.com/kafe", title: "Kafé", passages: ["Lördag: 10–16."]};
+    readers.page.mockResolvedValue(page);
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({choices: [{message: {content: "De öppnar klockan tio.\n[DEMOFÖRSLAG]\nBygg en sida."}}]}));
+    const result = await POST(request({...payload, messages: [{role: "user", content: "Läs https://example.com/kafe och berätta när de öppnar."}]}));
+    expect(await result.json()).toEqual({answer: "De öppnar klockan tio.", sources: [page.url], proposal: null});
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).messages[2].content).toContain("10–16");
+    expect(readers.search).not.toHaveBeenCalled();
   });
   it("ger ett läsbart fel när agenten är avstängd eller otillgänglig", async () => {
     const fetcher = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("internals"));

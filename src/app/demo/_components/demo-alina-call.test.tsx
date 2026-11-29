@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useDragControls } from "framer-motion";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,8 +10,8 @@ import { applyFollowUp } from "../_lib/mock-data";
 let transcribe: ((value: string) => void) | undefined;
 vi.mock("@/components/forms/voice-recorder", () => ({ VoiceRecorder: ({ onTranscript }: { onTranscript: (text: string) => void }) =>
   <button onClick={() => { transcribe = onTranscript; }}>Spela in</button> }));
-vi.mock("@/components/avatar/alina-stage", () => ({ AlinaStage: ({ reply }: { reply: { text: string } | null }) =>
-  <div data-testid="video">{reply?.text}</div> }));
+vi.mock("@/components/avatar/alina-stage", () => ({ AlinaStage: ({ reply, waitingForModel }: { reply: { text: string } | null; waitingForModel?: boolean }) =>
+  <div data-testid="video" data-wait={Boolean(waitingForModel)}>{reply?.text}</div> }));
 
 function Scenario() {
   const studio = useStudio();
@@ -48,7 +48,7 @@ describe("Alina i demobygget", () => {
       type: "callReply", question: "Vad föreslår du?", answer: "En bokningssektion.", proposal,
     });
     const switched = studioReducer(state, { type: "selectVersion", id: first.id });
-    for (const text of ["Bygg förslaget", "Bygg gärna förslaget", "Bygg förslaget med en grön knapp", "Kan du bygga förslaget med en grön knapp", "Gör det", "Bygg den"]) {
+    for (const text of ["Ja, kör på!", "Kör igång med ditt förslag", "Bygg förslaget", "Bygg gärna förslaget", "Bygg förslaget med en grön knapp", "Kan du bygga förslaget med en grön knapp", "Gör det", "Bygg den"]) {
       const submit = { type: "submit", prompt: text, at: 1, target: null } as const;
       expect(demoCallOrder(state, text)?.instruction).toBe(proposal.instruction + "\n" + text);
       expect(studioReducer(state, submit).pending?.version.prompt).toBe(proposal.instruction + "\n" + text);
@@ -58,6 +58,7 @@ describe("Alina i demobygget", () => {
       expect(studioReducer(clarified, submit).pending).toBeNull();
     }
     for (const text of [
+      "Kör på om det ser bra ut", "Kör på i morgon", "Kör på?", "Kolla https://example.com och säg om jag bör bygga en ny sida",
       "Bygg sidan om företaget godkänner ändringen", "Byt ut sektionen om priserna stiger",
       "Byt rubriken först på fredag", "Bygg en knapp om layouten hinner bli klar", "Bygg den i morgon",
       "Gör det när vi är överens", "Bygg förslaget när vi är överens", "Bygg den om jag bekräftar",
@@ -88,6 +89,8 @@ describe("Alina i demobygget", () => {
     expect(screen.getByTestId("log").textContent).toContain("Vi kan lägga till bokning.");
     const second = JSON.parse(String(fetcher.mock.calls[1][1]?.body));
     expect(second.workspace.project).toBe("Kaffekoppen");
+    expect(second.workspace.content.offers).toContainEqual({ name: "Cortado", price: "42 kr" });
+    expect(second.workspace.content.booking).toBe(false);
     expect(second.messages).toContainEqual({ role: "assistant", content: "Jo tack!" });
     if (surface === "samtalet") send("Bygg den");
     else fireEvent.click(screen.getByRole("button", { name: "Bekräfta i panelen" }));
@@ -122,6 +125,22 @@ describe("Alina i demobygget", () => {
     send("Bygg den");
     expect(screen.getByTestId("video").textContent).toMatch(/Vilken ändring/);
     expect(screen.getByTestId("build").textContent).toBe("");
+  });
+  it("reserverar väntrepliken för granskning och läser en kort talversion medan hela svaret sparas", async () => {
+    let finish!: (response: Response) => void;
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    render(<Scenario />);
+    send("Vad är 2+2?");
+    expect(screen.getByTestId("video").getAttribute("data-wait")).toBe("false");
+    await act(async () => finish(answer("Det blir 4.")));
+    send("Granska hela projektet.");
+    expect(screen.getByTestId("video").getAttribute("data-wait")).toBe("true");
+    const full = "Vi har en meny. Priserna syns. Tiderna saknas. Öppna på fredag.";
+    await act(async () => finish(Response.json({answer: full, spoken: "Visa öppettiderna inför fredagen.", proposal: null})));
+    expect(screen.getByTestId("log").textContent).toContain(full);
+    expect(screen.getByTestId("video").textContent).toBe("Jag sammanfattar. Visa öppettiderna inför fredagen. Hela svaret finns i chatten.");
+    fireEvent.click(screen.getByRole("button", {name: "Läs hela svaret"}));
+    expect(within(screen.getByRole("region", {name: "Samtal med Alina"})).getByRole("status").textContent).toBe(full);
   });
   it("bevarar ett sent transkript i utkastet när en skriven fråga väntar och användaren har börjat skriva igen", async () => {
     let finish!: (response: Response) => void;

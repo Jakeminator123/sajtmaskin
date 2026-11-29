@@ -6,6 +6,7 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { AlinaStage } from "@/components/avatar/alina-stage";
 import { VoiceRecorder } from "@/components/forms/voice-recorder";
 import { alinaSpeechVersion } from "@/lib/openclaw/alina-speech";
+import { decideOpenClawRoutingIntent } from "@/lib/openclaw/chat-context-policy";
 import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "@/lib/openclaw/message-validation";
 import { currentDemoProposal, demoCallOrder, describeDemo } from "../_lib/alina-call";
 import type { Studio } from "../_lib/use-studio";
@@ -21,6 +22,9 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
   const [draft, setDraft] = useState("");
   const [minimized, setMinimized] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [considering, setConsidering] = useState(false);
+  const [showFull, setShowFull] = useState(false);
+  const [sources, setSources] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [turn, setTurn] = useState<string>();
   const [reply, setReply] = useState<{ id: string; text: string; summary: boolean } | null>(null);
@@ -44,9 +48,9 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
     return () => { deliverTranscript.current = null; };
   });
 
-  function speak(id: string, answer: string) {
+  function speak(id: string, answer: string, spoken?: string) {
     setCaption(answer);
-    setReply({ id, ...alinaSpeechVersion(answer) });
+    setReply({ id, ...alinaSpeechVersion(answer, spoken) });
   }
 
   async function send(input: string) {
@@ -60,6 +64,8 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
     setError("");
     setTurn(id);
     setReply(null);
+    setShowFull(false);
+    setSources([]);
     setDraft((current) => current.trim() === question ? "" : current);
 
     const order = demoCallOrder(state, question);
@@ -82,24 +88,37 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
       message.role === "build" || (message.role === "user" && message.status === "dropped") ? [] :
         [{ role: message.role, content: message.text.slice(0, 800) }],
     ).slice(-8);
+    const messages = [...history, { role: "user", content: question }];
+    const intent = decideOpenClawRoutingIntent({ messages });
+    setConsidering(intent === "review" || intent === "complex_build");
     try {
       const response = await fetch("/api/demo/alina/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           workspace: describeDemo(studio),
-          messages: [...history, { role: "user", content: question }],
+          messages,
         }),
         signal: controller.signal,
       });
-      if (!response.ok) throw new Error("chat");
+      if (!response.ok) {
+        const failure = await response.json().catch(() => ({}));
+        if (controller.signal.aborted) return;
+        setError(typeof failure.error === "string" ? failure.error : "Samtalet kunde inte slutföras. Försök igen.");
+        setDraft((current) => current || question);
+        return;
+      }
       const result = await response.json();
       if (typeof result.answer !== "string" || !result.answer.trim()) throw new Error("answer");
       if (controller.signal.aborted) return;
       const suggestion = typeof result.proposal === "string" && result.proposal.trim()
         ? { instruction: result.proposal.trim(), versionId: state.activeVersionId, pendingSince: state.pending?.startedAt ?? null } : undefined;
-      studio.recordCallReply(question, result.answer, suggestion);
-      speak(id, result.answer);
+      const links: string[] = Array.isArray(result.sources) ? result.sources.filter(
+        (url: unknown) => typeof url === "string" && /^https?:\/\//i.test(url) && URL.canParse(url),
+      ).slice(0, 6) : [];
+      setSources(links);
+      studio.recordCallReply(question, [result.answer, ...links].join("\n\n"), suggestion);
+      speak(id, result.answer, typeof result.spoken === "string" ? result.spoken : undefined);
     } catch {
       if (!controller.signal.aborted) {
         setError("Samtalet kunde inte slutföras. Försök igen.");
@@ -129,10 +148,20 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
         </button>
       </header>
       <div hidden={minimized} className="w-[min(21rem,calc(100vw-3rem))] max-w-full">
-        <AlinaStage draft={draft} userTurn={turn} reply={reply} waitingForModel={busy} interrupted={Boolean(error)} />
+        <AlinaStage draft={draft} userTurn={turn} reply={reply} waitingForModel={busy && considering} interrupted={Boolean(error)} />
         <div role="status" className="max-h-24 overflow-auto px-3 pt-1 text-sm">
-          {error || (busy ? "Alina tänker…" : caption)}
+          {error || (busy ? "Alina svarar…" : reply?.summary && !showFull ? reply.text : caption)}
         </div>
+        {reply?.summary && !busy && !error && (
+          <button type="button" aria-expanded={showFull} className="mx-3 mt-1 text-xs underline" onClick={() => setShowFull(!showFull)}>
+            {showFull ? "Visa sammanfattningen" : "Läs hela svaret"}
+          </button>
+        )}
+        {sources.length > 0 && (
+          <ul aria-label="Källor" className="flex flex-wrap gap-x-3 px-3 text-xs">
+            {sources.map((url) => <li key={url}><a className="underline" href={url} target="_blank" rel="noreferrer">{new URL(url).hostname}</a></li>)}
+          </ul>
+        )}
         {proposal && state.composerMode !== "ask" && !busy && (
           <button type="button" className="mx-3 mt-2 rounded-full border border-white/20 px-3 py-1 text-xs" onClick={() => void send("Bygg den")}>Bygg förslaget</button>
         )}

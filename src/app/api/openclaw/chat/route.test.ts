@@ -117,6 +117,17 @@ function request(body = JSON.stringify({ messages: [{ role: "user", content: "he
   return new NextRequest("http://localhost/api/openclaw/chat", { method: "POST", body });
 }
 
+it("returns simple arithmetic through Alina's normal stream without a gateway call", async () => {
+  const messages = [{role: "user", content: "Vad är 2+2?"}];
+  mocks.studio.mockReturnValue(true);
+  mocks.admin.mockResolvedValue({ok: true});
+  mocks.validateMessages.mockReturnValue({ok: true, messages});
+  const response = await POST(request(JSON.stringify({messages, alinaVoice: true})));
+  expect(await response.text()).toBe('data: {"choices":[{"delta":{"content":"Det blir 4."}}]}\n\ndata: [DONE]\n\n');
+  expect(mocks.gateway).not.toHaveBeenCalled();
+  expect(response.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_NOT_STARTED);
+});
+
 it("sends the gateway an accurate Auto role and movable builder views", async () => {
   const response = await POST(request());
   expect(response.status).toBe(200);

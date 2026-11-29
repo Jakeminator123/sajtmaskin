@@ -28,7 +28,8 @@ import { buildOpenClawContextSystemMessage } from "@/lib/openclaw/server-context
 import { buildOpenClawReviewContext } from "@/lib/openclaw/review-context";
 import { buildOpenClawPreviewLogBlock } from "@/lib/openclaw/preview-log-context";
 import { postOpenClawChatCompletion } from "@/lib/openclaw/gateway-client";
-import { ALINA_SPEECH_PROMPT } from "@/lib/openclaw/alina-speech";
+import { ALINA_SPEECH_PROMPT, splitAlinaSpeech } from "@/lib/openclaw/alina-speech";
+import { alinaArithmeticAnswer } from "@/lib/openclaw/alina-arithmetic";
 import { hostedAlina } from "@/lib/avatar/alina-hosted";
 import { requireAdminAccess } from "@/lib/auth/admin";
 import {
@@ -197,6 +198,13 @@ async function buildOpenClawDebugFindingsBlock(
   return parts.join("\n");
 }
 
+function singleAnswer(content: string) {
+  const delta = JSON.stringify({ choices: [{ delta: { content } }] });
+  return new Response("data: " + delta + "\n\ndata: [DONE]\n\n", {
+    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" },
+  });
+}
+
 export async function POST(req: NextRequest) {
   let gatewayDispatched = false;
   const response = await withRateLimit(req, "openclaw:chat", async () => {
@@ -227,20 +235,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: validatedMessages.error }, { status: 400 });
     }
     const clientMessages = validatedMessages.messages;
+    const labVoice = body.alinaVoice === true && (
+      (process.env.NODE_ENV === "development" && gatewayUrl === "http://127.0.0.1:18792")
+      || (Boolean(hostedAlina()) && (await requireAdminAccess(req)).ok)
+    );
     if (body.readTask !== undefined) {
       const { answerOpenClawReadTask } = await import("@/lib/openclaw/read-task");
       const question = clientMessages.findLast((message) => message.role === "user")?.content ?? "";
       const readAnswer = await answerOpenClawReadTask(req, body.readTask, question, {
         history: clientMessages.slice(0, -1),
         context: body.context,
+        ...(labVoice && { alinaVoice: true }),
       });
       if (!readAnswer.ok) return readAnswer;
       const { answer, sources } = await readAnswer.json() as { answer: string; sources: string[] };
-      const content = sources.length ? `${answer}\n\nKällor:\n${sources.join("\n")}` : answer;
+      const voice = labVoice ? splitAlinaSpeech(answer) : { full: answer, spoken: "" };
+      const content = [voice.full, sources.length ? "Källor:\n" + sources.join("\n") : "",
+        voice.spoken ? "[ALINA-TAL]\n" + voice.spoken : ""].filter(Boolean).join("\n\n");
       gatewayDispatched = true;
-      return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n`, {
-        headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
-      });
+      return singleAnswer(content);
     }
 
     const fastMode = body.fastMode === true;
@@ -248,6 +261,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Öppna din byggarchatt för att använda OpenAI Fast." }, { status: 403 });
     }
 
+    const latestTurn = clientMessages.at(-1);
+    if (labVoice && !fastMode && !body.context?.chatId && latestTurn?.role === "user") {
+      const direct = alinaArithmeticAnswer(latestTurn.content);
+      if (direct) return singleAnswer(direct);
+    }
     const routingIntent = decideOpenClawRoutingIntent({ messages: clientMessages });
     const greeting = routingIntent === "greeting";
     const debug = !greeting && OPENCLAW.debugEnabled;
@@ -470,10 +488,6 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const labVoice = body.alinaVoice === true && (
-      (process.env.NODE_ENV === "development" && gatewayUrl === "http://127.0.0.1:18792")
-      || (Boolean(hostedAlina()) && (await requireAdminAccess(req)).ok)
-    );
     if (labVoice) messages.push({role: "system", content: ALINA_SPEECH_PROMPT});
     messages.push(...clientMessages);
 
