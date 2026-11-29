@@ -51,11 +51,17 @@ describe("automatisk Studio-konversation", () => {
     "Bygg inte någon hemsida ännu.",
     "Gör en lista över problemen i briefen.",
     "Kan du skapa en kort plan för webbutiken?",
+    "Skapa en projektplan för hemsidan.",
+    "Skapa ett exempel på en rubrik till briefen.",
+    "Gör det kortare",
+    "Skapa en knapp för menyn.",
+    "Could you create a website proposal for the gallery?",
   ])("håller diskussionen om projektidén i chatten för %s", (text) => {
     expect(resolveComposerDecision({ ...studio, welcomeHasTurns: true, text }).route).toBe("agent");
   });
   it.each(["Bygg den, tack!", "Kan du bygga den nu?", "Ja, bygg den!", "Bygg den enligt vår diskussion",
-    "Skapa en portfolio för keramikateljén", "Skapa en bokningsportal för min salong", "Kan du bygga en webbutik åt mig?"])(
+    "Skapa en portfolio för keramikateljén", "Skapa en bokningsportal för min salong", "Kan du bygga en webbutik åt mig?",
+    "Gör en 3danimerad pizzasida som har två sidor", "Bygg en intuitiv app för bokning"])(
     "accepterar en tydlig första beställning i samtalet för %s", text => {
       expect(resolveComposerDecision({ ...studio, welcomeHasTurns: true, text }).route).toBe("build");
     },

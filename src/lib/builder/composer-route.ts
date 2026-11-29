@@ -224,12 +224,15 @@ export function isSocialMessage(text: string): boolean {
   return /^(?:(?:hej(?: hej)?|hejsan|hallå|god morgon|god kväll|hi|hello)(?:[\s,!]+(?:hur (?:är läget|mår du)|how are you))?|hur (?:är läget|mår du)|tack(?: så mycket)?|thanks|thank you|how are you)[\s.!?？]*$/iu.test(text.trim());
 }
 
-function firstSiteRequest(text: string): { target: string; polite: boolean } | null {
+function firstSiteRequest(text: string): { target: string; canReferToBuild: boolean } | null {
   const request = normalize(text).replace(/^(?:(?:ja|okej|yes|ok|okay|hej|hi|snälla|vänligen|please)[\s,.!]+)+/iu, "");
   const polite = POLITE_BUILD_REQUEST.exec(request);
   const opener = polite ?? /^(?:bygg|skapa|gör|designa|build|create|make|design)\s+/iu.exec(request);
   if (!opener || !/(?:bygg(?:a)?|skapa|gör(?:a)?|designa?|build|create|make)$/iu.test(opener[0].trim())) return null;
-  return { target: request.slice(opener[0].length).trim(), polite: Boolean(polite) };
+  return {
+    target: request.slice(opener[0].length).trim(),
+    canReferToBuild: /(?:bygg(?:a)?|skapa|build|create)$/iu.test(opener[0].trim()),
+  };
 }
 
 function refersToDiscussedSite(target: string): boolean {
@@ -241,21 +244,29 @@ function refersToDiscussedSite(target: string): boolean {
 /** Keep the brief even when the user adds instructions to "build it". */
 export function isFirstBuildReference(text: string): boolean {
   const request = firstSiteRequest(text);
-  return Boolean(request && refersToDiscussedSite(request.target));
+  return Boolean(request?.canReferToBuild && refersToDiscussedSite(request.target));
 }
+
+const FIRST_SITE_NOUN = new RegExp(
+  String.raw`(?:^|\s)(?:[\p{L}\p{N}-]*(?:` +
+    "webbplats(?:en)?|hemsida(?:n)?|sajt(?:en)?|sida(?:n)?|portal(?:en)?|butik(?:en)?|shop(?:pen)?|" +
+    "blogg(?:en)?|spel(?:et)?|verktyg(?:et)?|system(?:et)?|galleri(?:et)?|forum(?:et)?|" +
+    "kalender(?:n)?|kalkylator(?:n)?|plattform(?:en)?)|" +
+    String.raw`(?:webb?|mobil|väder|[\p{L}]+s|[\p{L}\p{N}]+-)?app(?:en)?|` +
+    "portfolio(?:n)?|dashboard(?:en)?|website|webpage|site|page|application|store|tool|game|blog|platform)$",
+  "iu",
+);
 
 /** Before there is a site, requests for drafts and changes to the idea stay in chat. */
 function isFirstSiteOrder(text: string): boolean {
   const request = firstSiteRequest(text);
   if (!request) return false;
-  const { target, polite } = request;
-  if (!target || matchesAtStart(REVIEW_REPORT_OBJECT, target) || opensWithQuestionWord(target) ||
-    /^(?:(?:en|ett|a|an|the|några|some)\s+)?(?:(?:kort|enkel|ny|nytt|första|short|new|simple)\s+)*(?:plan|brief|skiss|förslag|idéer?|utkast|outline|draft|suggestions?)(?=[\s,.!?？]|$)/iu.test(target)) return false;
-  if (refersToDiscussedSite(target)) return true;
-  // "Can you build apps?" asks about capability. "Can you build a booking
-  // portal for my salon?" orders a particular deliverable, regardless of its name.
-  return polite ? /^(?:en|ett|a|an|min|mitt|vår|vårt|my|our|the|this)\s+\S/iu.test(target)
-    : !/[?？]\s*$/u.test(text);
+  const { target, canReferToBuild } = request;
+  if (canReferToBuild && refersToDiscussedSite(target)) return true;
+  // The requested object is the phrase before its first qualifier. This
+  // distinguishes a booking portal for a salon from a project plan for a site.
+  const object = target.split(/[,.:;!?？\n]|\s+(?:för|åt|till|på|i|av|om|med|utan|som|enligt|från|över|nu|och|for|to|with|without|that|which|about|of|in|and|now)(?=\s|[,.!?？]|$)/iu, 1)[0].trim();
+  return FIRST_SITE_NOUN.test(object);
 }
 
 /** Distinguish a polite order with a site object from a question about capability. */

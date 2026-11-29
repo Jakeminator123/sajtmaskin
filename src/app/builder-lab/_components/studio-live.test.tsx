@@ -124,9 +124,11 @@ it("keeps the first phone conversation in chat and submits its brief once on an 
   await say("En keramikateljé i Varberg");
   await say("Vi bör inte ta bort menyn.");
   await say("Jag funderar på om vi ska ta bort bokningen i förslaget.");
+  await say("Skapa en projektplan för hemsidan.");
+  await say("Gör det kortare");
   expect(send.mock.calls.map(([message]) => message)).toEqual([
     "hur är läget?", "En keramikateljé i Varberg", "Vi bör inte ta bort menyn.",
-    "Jag funderar på om vi ska ta bort bokningen i förslaget.",
+    "Jag funderar på om vi ska ta bort bokningen i förslaget.", "Skapa en projektplan för hemsidan.", "Gör det kortare",
   ]);
   expect(create).not.toHaveBeenCalled();
   act(() => useOpenClawStore.setState({ messages: [
