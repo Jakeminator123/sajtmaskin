@@ -426,7 +426,7 @@ async function startTrack(track) {
     } catch (err) {
       if (trackPlaying !== track) return;
       if (err.name === "NotAllowedError") el("listen").hidden = false;
-      else { el("line").textContent = "Munbilderna eller ljudet kunde inte laddas."; finishSpeech(false); return; }
+      else { finishSpeech(false); el("line").textContent = "Munbilderna eller ljudet kunde inte laddas."; return; }
     }
   } else {
     await play(track.url, "A-TALK", true);
@@ -438,19 +438,22 @@ async function startTrack(track) {
     el("measure-" + track.method).value = track.label + " · väntar på ljudgodkännande";
   observeSpeech(track);
 }
+function showTranscript(text) {
+  // The enclosing chat owns the readable answer. Playback errors still use this line.
+  el("line").textContent = embedded ? "" : text;
+}
 function speakReady() {
   const track = readySpeech.shift();
   if (!track) return false;
-  el("line").textContent = track.text;
+  showTranscript(track.text);
   void startTrack(track);
   return true;
 }
-function playRecorded(name, text, readyAt = Date.now()) {
-  el("line").textContent = text;
-  const intro = name === "sammanfattning";
-  void startTrack({ url: "../TAL/" + name + ".mp4", text, helper: name, local: false,
-    label: intro ? "Förinspelad inledning" : "Väntreplik", method: "intro",
-    onset: intro ? 0.09 : 0.01, readyAt });
+function playWaitingLine() {
+  const text = "Låt mig fundera lite.";
+  showTranscript(text);
+  void startTrack({ url: "../TAL/vantar.mp4", text, helper: "vantar", local: false,
+    label: "Väntreplik", method: "intro", onset: 0.01, readyAt: Date.now() });
 }
 function finishSpeech(success = true) {
   const track = trackPlaying;
@@ -517,13 +520,6 @@ function speechParts(text) {
     .replace(/\s+/g, " ")
     .trim();
   const parts = [];
-  if (remaining.length > 180 && typeof Intl.Segmenter === "function") {
-    const first = new Intl.Segmenter("sv", { granularity: "sentence" }).segment(remaining)[Symbol.iterator]().next().value?.segment.trim();
-    if (first && first.length >= 24 && first.length <= 160) {
-      parts.push(first);
-      remaining = remaining.slice(first.length).trim();
-    }
-  }
   while (remaining.length > 450) {
     const head = remaining.slice(0, 450);
     const stops = [...head.matchAll(/[.!?](?=\s)/g)];
@@ -555,7 +551,7 @@ async function queueSpeech(body, {method = config.method, readyAt = Date.now(), 
       const next = index + 1 < requests.length
         ? api(endpoint, requests[index + 1]).then(value => ({ value }), error => ({ error }))
         : null;
-      if (phase !== "A-TALK") el("line").textContent = job.text;
+      if (phase !== "A-TALK") showTranscript(job.text);
       let status = job.status, metrics;
       const deadline = Date.now() + 16 * 60000;
       if (job.id) {
@@ -760,16 +756,14 @@ window.addEventListener("message", (event) => {
     const awaiting = currentTurn;
     waitTimer = setTimeout(() => {
       if (currentTurn === awaiting && answerPending)
-        playRecorded("vantar", "Låt mig fundera lite.");
-    }, 900);
+        playWaitingLine();
+    }, 2500);
   }
   if (event.data?.type === "alina:reply" && typeof event.data.text === "string") {
     if (event.data.turn !== currentTurn || !answerPending) return;
     clearTimeout(waitTimer);
     if (trackPlaying?.helper === "vantar") playIdle();
     markActivity(false);
-    if (event.data.summary)
-      playRecorded("sammanfattning", "Jag har sammanfattat lite mer utförligt nedan.", event.data.readyAt);
     void queueSpeech({ kind: "reply", text: event.data.text }, {readyAt: event.data.readyAt ?? Date.now()});
   }
 });

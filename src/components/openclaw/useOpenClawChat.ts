@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef } from "react";
-import { splitAlinaSpeech } from "@/lib/openclaw/alina-speech";
+import { ALINA_SPEECH_HEADER, splitAlinaSpeech } from "@/lib/openclaw/alina-speech";
 import {
   readActiveOpenClawPowerIds,
   readOpenClawPowers,
@@ -463,6 +463,7 @@ export function useOpenClawChat() {
         }
 
         const lane = res.headers.get("X-Alina-Lane");
+        const voice = Boolean(lane) || res.headers.get(ALINA_SPEECH_HEADER) === "1";
         const patchVoice = (fields: Pick<OpenClawMessage, "alinaWait" | "alinaSpoken">) =>
           useOpenClawStore.setState(s => ({messages: s.messages.map(m =>
             m.id === placeholderId ? { ...m, ...fields } : m)}));
@@ -480,7 +481,7 @@ export function useOpenClawChat() {
             streamError.current = event.description;
             return;
           }
-          if (lane) {
+          if (voice) {
             voiceResponse += event.text;
             accumulated = splitAlinaSpeech(voiceResponse).full;
           } else accumulated += event.text;
@@ -488,7 +489,7 @@ export function useOpenClawChat() {
         });
         if (!ownsTurn()) return;
         const gatewayError = streamError.current;
-        if (lane && !gatewayError) patchVoice({alinaSpoken: splitAlinaSpeech(voiceResponse).spoken});
+        if (voice && !gatewayError) patchVoice({alinaSpoken: splitAlinaSpeech(voiceResponse).spoken});
 
         // The gateway answers 200 with a valid stream even when every model in
         // the fallback chain failed, so the reason lives in an error chunk

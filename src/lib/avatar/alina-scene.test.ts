@@ -59,7 +59,7 @@ it("retries a temporary job-read 503 without submitting or paying for a new spee
     fetch, config: {enabled: true, method: "visemes"}, connected: true,
     epoch: 0, answerPending: true, speechInFlight: null, readySpeech,
     speechParts: (text: string) => [text], phase: "A-IDLE", editing: false,
-    el: () => ({textContent: ""}), sleep, speakReady, markActivity: vi.fn(),
+    el: () => ({textContent: ""}), showTranscript: vi.fn(), sleep, speakReady, markActivity: vi.fn(),
   }) as (body: {kind: string; text: string}) => Promise<boolean>;
 
   expect(await queueSpeech({kind: "reply", text: "Hej!"})).toBe(true);
@@ -71,4 +71,26 @@ it("retries a temporary job-read 503 without submitting or paying for a new spee
   expect(sleep).toHaveBeenCalledWith(500);
   expect(readySpeech).toMatchObject([{url: "/api/alina/media/" + job, text: "Hej!"}]);
   expect(speakReady).toHaveBeenCalledTimes(1);
+});
+
+it("sends a fitting spoken answer in a single clip and keeps every job within the speech API limit", () => {
+  const split = runInNewContext(sceneFunctions("speechParts") + "\nspeechParts;") as (text: string) => string[];
+  const sentence = "Jag vill gärna börja med menyn och sedan lägga till en bokningsknapp. ";
+  const answer = sentence.repeat(4).trim();
+  expect(split(answer)).toEqual([answer]);
+  const long = sentence.repeat(15).trim();
+  const parts = split(long);
+  expect(parts.join(" ")).toBe(long);
+  expect(parts.every(part => part.length <= 450)).toBe(true);
+});
+
+it("leaves the blue ledge clear in a conversation and preserves the director transcript", () => {
+  const line = {textContent: ""};
+  const scene = {embedded: true, el: () => line};
+  const show = runInNewContext(sceneFunctions("showTranscript") + "\nshowTranscript;", scene);
+  show("Det blir 4.");
+  expect(line.textContent).toBe("");
+  scene.embedded = false;
+  show("Det blir 4.");
+  expect(line.textContent).toBe("Det blir 4.");
 });
