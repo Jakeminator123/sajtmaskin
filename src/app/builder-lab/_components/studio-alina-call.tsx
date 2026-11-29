@@ -1,0 +1,204 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { PhoneOff, Send } from "lucide-react";
+import { AlinaStage } from "@/components/avatar/alina-stage";
+import { useSajtagent } from "@/components/builder/chat/sajtagent/SajtagentProvider";
+import { VoiceRecorder } from "@/components/forms/voice-recorder";
+import { Button } from "@/components/ui/button";
+import {
+  composerAllowsAgentBuild,
+  isAgentProposalReference,
+  isReadOnlyComposerRequest,
+  type ComposerMode,
+} from "@/lib/builder/composer-route";
+import { resolveAgentProposalReference } from "@/lib/builder/composer-route-reference";
+import { readActiveBuilderTarget } from "@/lib/openclaw/builder-target";
+import { alinaSpeechVersion } from "@/lib/openclaw/alina-speech";
+import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
+import { parseOpenClawMessage } from "@/lib/openclaw/text-field-actions";
+
+export function StudioAlinaCall({
+  chatId,
+  mode,
+  onClose,
+}: {
+  chatId: string | null;
+  mode: ComposerMode;
+  onClose: () => void;
+}) {
+  const agent = useSajtagent();
+  const scope = useOpenClawStore((state) => state.scopeKey);
+  const [voice, setVoice] = useState<"checking" | "ready" | "private" | "offline">("checking");
+  const [draft, setDraft] = useState("");
+  const [notice, setNotice] = useState("");
+  const [turn, setTurn] = useState<{ user: string; assistant: string } | null>(null);
+  const sending = useRef(false);
+  const mounted = useRef(false);
+  const inScope = chatId
+    ? scope.endsWith(`::${chatId}`)
+    : scope === "/builder" || scope === "/builder::builder";
+  const ready = Boolean(agent?.available && inScope && !agent.isStreaming);
+
+  useEffect(() => {
+    mounted.current = true;
+    const controller = new AbortController();
+    async function checkVoice() {
+      try {
+        const res = await fetch("/api/alina/config", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const enabled = res.ok && (await res.json()).enabled === true;
+        if (!controller.signal.aborted) {
+          setVoice(enabled ? "ready" : [401, 403].includes(res.status) ? "private" : "offline");
+        }
+      } catch {
+        if (!controller.signal.aborted) setVoice("offline");
+      }
+    }
+    void checkVoice();
+    return () => {
+      mounted.current = false;
+      controller.abort();
+    };
+  }, []);
+
+  const send = async (text: string) => {
+    const message = text.trim();
+    if (!ready || !message || !agent || sending.current) return;
+    const target = readActiveBuilderTarget();
+    const proposal = isAgentProposalReference(message)
+      ? resolveAgentProposalReference({
+          text: message,
+          messages: agent.messages,
+          target: target?.chatId === chatId ? target : null,
+        })
+      : null;
+    if (proposal?.kind === "clarify") {
+      setNotice(proposal.message);
+      return;
+    }
+    sending.current = true;
+    setNotice("");
+    let accepted = false;
+    try {
+      await agent.send(message, {
+        alinaVoice: voice === "ready",
+        allowBuild: Boolean(chatId) && composerAllowsAgentBuild({ mode, text: message }),
+        restrictBuild: !chatId || mode === "agent" || isReadOnlyComposerRequest(message),
+        allowArming: Boolean(chatId),
+        proposalReference: proposal?.kind === "resolved" ? proposal.reference : undefined,
+        onDispatchAccepted() {
+          accepted = true;
+          const state = useOpenClawStore.getState();
+          if (!mounted.current || state.scopeKey !== scope) return;
+          const user = state.messages.findLast((item) => item.role === "user");
+          const assistant = state.messages.at(-1);
+          if (user && assistant?.role === "assistant")
+            setTurn({ user: user.id, assistant: assistant.id });
+          setDraft((current) => (current.trim() === message ? "" : current));
+        },
+      });
+    } catch {
+      accepted = false;
+    } finally {
+      sending.current = false;
+      if (!accepted && mounted.current) setNotice("Frågan kunde inte skickas. Försök igen.");
+    }
+  };
+  const latest =
+    inScope && turn ? agent?.messages.find((item) => item.id === turn.assistant) : undefined;
+  const answer = latest ? parseOpenClawMessage(latest.content).visibleContent.trim() : "";
+  const reply =
+    latest?.delivery === "complete" && answer
+      ? { id: latest.id, ...alinaSpeechVersion(answer, latest.alinaSpoken) }
+      : null;
+
+  return (
+    <section
+      aria-label="Samtal med Alina"
+      className="flex max-h-[min(78dvh,42rem)] flex-col overflow-y-auto"
+    >
+      <div className="flex items-center justify-between border-b px-4 py-2">
+        <h2 className="font-semibold">Alina</h2>
+      </div>
+      {voice === "ready" && inScope ? (
+        <AlinaStage
+          reply={reply}
+          draft={draft}
+          userTurn={turn?.user}
+          interrupted={latest?.delivery === "interrupted"}
+          waitingForModel={agent?.isStreaming && latest?.alinaWait}
+        />
+      ) : (
+        <p role="status" className="bg-muted px-4 py-3 text-sm">
+          {voice === "checking"
+            ? "Ansluter till Alinas studio…"
+            : voice === "private"
+              ? "Bild och röst kräver ett administratörskonto i labbet."
+              : voice === "offline"
+                ? "Alinas bild och röst är avstängda. Du kan fortsätta i text."
+                : "Öppnar projektet…"}
+        </p>
+      )}
+      <div className="space-y-2 px-4 py-3">
+        <div aria-live="polite" className="max-h-32 overflow-y-auto text-sm whitespace-pre-wrap">
+          {answer || (agent?.isStreaming ? "Sajtagenten svarar…" : "")}
+        </div>
+        <form
+          className="flex items-center gap-1.5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void send(draft);
+          }}
+        >
+          <VoiceRecorder
+            compact
+            disabled={!ready}
+            onTranscript={(text) => {
+              setDraft(text);
+              void send(text);
+            }}
+          />
+          <input
+            aria-label="Meddelande till Alina"
+            placeholder="Skriv till Alina…"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            className="bg-background min-w-0 flex-1 rounded-lg border px-2 py-1.5 text-sm"
+          />
+          <Button
+            type="submit"
+            size="icon-sm"
+            aria-label="Skicka till Alina"
+            disabled={!ready || !draft.trim()}
+          >
+            <Send />
+          </Button>
+        </form>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label="Avsluta samtalet"
+          onClick={onClose}
+        >
+          <PhoneOff /> Avsluta samtalet
+        </Button>
+        {!agent?.available && (
+          <p role="status" className="text-muted-foreground text-xs">
+            {agent?.healthStatus === "checking"
+              ? "Ansluter till Sajtagenten…"
+              : "Sajtagenten är inte tillgänglig för tillfället."}
+          </p>
+        )}
+        {notice && (
+          <p role="alert" className="text-sm">
+            {notice}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}

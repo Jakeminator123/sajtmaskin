@@ -1,5 +1,6 @@
 "use client";
 
+import { builderResetHref } from "@/lib/builder/studio-ui";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import type { ChatMessage } from "@/lib/builder/types";
 import type { PaletteState } from "@/lib/builder/palette";
@@ -255,7 +256,7 @@ export function useBuilderProjectActions({
     setCurrentPreviewUrl(null);
     setAppProjectId(null);
 
-    router.replace("/builder");
+    router.replace(builderResetHref(searchParams));
     startUiTransition(() => {
       setAppProjectId(null);
       setAppProjectName(null);
@@ -279,6 +280,7 @@ export function useBuilderProjectActions({
     });
   }, [
     router,
+    searchParams,
     chatId,
     startUiTransition,
     pendingInstructionsRef,

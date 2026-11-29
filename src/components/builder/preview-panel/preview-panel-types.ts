@@ -45,6 +45,8 @@ export type InspectPulseMarker = {
 };
 
 export interface PreviewPanelProps {
+  /** When provided, the studio toolbar owns viewport selection. */
+  studioDevice?: import("./runtime/preview-device").PreviewDevice;
   mediaProjectId?: string | null;
   chatId: string | null;
   versionId: string | null;

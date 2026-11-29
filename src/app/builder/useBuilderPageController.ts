@@ -260,6 +260,7 @@ export function useBuilderPageController() {
   // knows the live deployment + hosting project. The SSE stream (below) still
   // drives the in-session build/ready transitions and takes precedence.
   const {
+    deployments: projectDeployments,
     project: hydratedProject,
     liveDeployment,
     latestFailedDeployment,
@@ -934,6 +935,7 @@ export function useBuilderPageController() {
     deploymentUrl: deploymentStatus.url,
     deploymentInspectorUrl: deploymentStatus.inspectorUrl,
     // Hydrated publish state (survives reloads; see useDeploymentHistory).
+    projectDeployments,
     liveDeploymentUrl: liveDeployment?.url ?? null,
     liveDeploymentVersionId: liveDeployment?.versionId ?? null,
     liveDeploymentId: liveDeployment?.deploymentId ?? null,
@@ -968,6 +970,7 @@ export function useBuilderPageController() {
     existingUiComponents: state.existingUiComponents,
     appProjectId: state.appProjectId,
     appProjectName: state.appProjectName,
+    setAppProjectName: state.setAppProjectName,
     mediaProjectId: hydratedChatProjectId ?? state.appProjectId,
 
     // Setters the shell needs for onChange handlers

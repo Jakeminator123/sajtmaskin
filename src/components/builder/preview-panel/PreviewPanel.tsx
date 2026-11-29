@@ -92,6 +92,7 @@ const PREVIEW_REFRESH_QUERY_PARAM = "__sm_refresh";
  * Public export surface is unchanged (`export function PreviewPanel`).
  */
 export function PreviewPanel({
+  studioDevice,
   chatId,
   mediaProjectId,
   versionId,
@@ -1111,8 +1112,8 @@ export function PreviewPanel({
       previewBuildError={previewBuildError}
       previewProdBuild={previewProdBuild}
       versionIndicator={versionIndicator}
-      previewDevice={previewDevice}
-      onPreviewDeviceChange={setPreviewDevice}
+      previewDevice={studioDevice ?? previewDevice}
+      onPreviewDeviceChange={studioDevice ? undefined : setPreviewDevice}
       onRestartStalledPreview={
         startingTooLong && onForcePreviewResync ? handleRestartStalledPreview : undefined
       }

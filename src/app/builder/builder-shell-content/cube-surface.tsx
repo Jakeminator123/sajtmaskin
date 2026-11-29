@@ -83,6 +83,7 @@ export interface BuilderCubeSurfaceProps {
   embedded?: boolean;
   /** Det omgivande skalets chattflik är synlig. */
   visible?: boolean;
+  onOpenAlina?: () => void;
   onShowPreview?: () => void;
   onExit: () => void;
 }
@@ -129,6 +130,7 @@ export function BuilderCubeSurface({
   embedded = false,
   visible = true,
   onShowPreview,
+  onOpenAlina,
   onExit,
 }: BuilderCubeSurfaceProps) {
   const { layout, setLayout, resetLayout } = useCubeLayout();
@@ -346,7 +348,7 @@ export function BuilderCubeSurface({
       avatar: {
         label: "Avatar",
         icon: <Video />,
-        content: <SajtagentAvatar variant="stage" chatId={vm.chatId} />,
+        content: onOpenAlina ? <button type="button" className={FACE_BUTTON_CLASS} onClick={onOpenAlina}><Video /> Prata med Alina</button> : <SajtagentAvatar variant="stage" chatId={vm.chatId} />,
       },
       sitemap: {
         label: "Sajtkarta",
@@ -371,6 +373,7 @@ export function BuilderCubeSurface({
       cardsMode,
       locked,
       noticesPending,
+      onOpenAlina,
       onShowPreview,
       selectedLogId,
       preview,

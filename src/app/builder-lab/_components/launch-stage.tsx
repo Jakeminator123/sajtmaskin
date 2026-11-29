@@ -119,19 +119,7 @@ export function LaunchStage({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, transition: { duration: 0.35 } }}
     >
-      <div className="pointer-events-none absolute inset-0" aria-hidden>
-        <MeshGradient
-          className="absolute inset-0 size-full"
-          colors={["#060912", "#13306e", "#0d5e57", "#a3401f", "#2a1f5c"]}
-          distortion={0.85}
-          swirl={0.6}
-          speed={reduceMotion ? 0 : 0.22}
-          grainOverlay={0.12}
-        />
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_70%_at_50%_45%,rgba(7,9,14,0.35)_0%,rgba(7,9,14,0.92)_70%,#07090e_100%)]" />
-        <div className="lab-grid absolute inset-0" />
-        <div className="lab-noise absolute inset-0" />
-      </div>
+      <LaunchBackdrop />
 
       <header className="relative z-10 flex items-center justify-between px-5 py-4 sm:px-8">
         <div className="flex items-center gap-2.5">
@@ -165,9 +153,7 @@ export function LaunchStage({
             </span>
             <ScrambleText text="AI-studio för företag" />
           </span>
-          <h1 className="mt-5 text-[2.4rem] leading-[1.02] font-semibold tracking-[-0.03em] sm:text-6xl">
-            Vad ska vi <span className="lab-gradient-text">bygga</span> idag?
-          </h1>
+          <LaunchHeading />
           <p className="mx-auto mt-4 max-w-xl text-[15px] leading-relaxed text-[var(--lab-muted)] sm:text-base">
             Beskriv din idé med egna ord. Du ser sajten ritas, byggas och granskas live, och kan
             peka på vad som helst för att ändra det.
@@ -353,5 +339,32 @@ function PalettePicker({
         ))}
       </PopoverContent>
     </Popover>
+  );
+}
+
+export function LaunchBackdrop() {
+  const reduceMotion = useReducedMotion();
+  return (
+      <div className="pointer-events-none absolute inset-0" aria-hidden>
+        <MeshGradient
+          className="absolute inset-0 size-full"
+          colors={["#060912", "#13306e", "#0d5e57", "#a3401f", "#2a1f5c"]}
+          distortion={0.85}
+          swirl={0.6}
+          speed={reduceMotion ? 0 : 0.22}
+          grainOverlay={0.12}
+        />
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_70%_at_50%_45%,rgba(7,9,14,0.35)_0%,rgba(7,9,14,0.92)_70%,#07090e_100%)]" />
+        <div className="lab-grid absolute inset-0" />
+        <div className="lab-noise absolute inset-0" />
+      </div>
+  );
+}
+
+export function LaunchHeading() {
+  return (
+          <h1 className="mt-5 text-[2.4rem] leading-[1.02] font-semibold tracking-[-0.03em] sm:text-6xl">
+            Vad ska vi <span className="lab-gradient-text">bygga</span> idag?
+          </h1>
   );
 }

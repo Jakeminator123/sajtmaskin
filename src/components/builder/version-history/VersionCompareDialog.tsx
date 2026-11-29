@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Loader2 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -23,6 +23,7 @@ type Props = {
   versions: VersionSummary[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  renderComparison?: (previous: string, current: string) => ReactNode;
 };
 
 async function fetchVersionFiles(chatId: string, versionId: string, signal: AbortSignal): Promise<FileEntry[]> {
@@ -37,7 +38,7 @@ async function fetchVersionFiles(chatId: string, versionId: string, signal: Abor
   return Array.isArray(data?.files) ? data.files : [];
 }
 
-export function VersionCompareDialog({ chatId, versionId, versions, open, onOpenChange }: Props) {
+export function VersionCompareDialog({ chatId, versionId, versions, open, onOpenChange, renderComparison }: Props) {
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [contentDiffs, setContentDiffs] = useState<FileContentDiff[]>([]);
   const [openPaths, setOpenPaths] = useState<Set<string>>(new Set());
@@ -104,7 +105,7 @@ export function VersionCompareDialog({ chatId, versionId, versions, open, onOpen
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Jämför versioner</DialogTitle>
           <DialogDescription>
@@ -112,6 +113,7 @@ export function VersionCompareDialog({ chatId, versionId, versions, open, onOpen
           </DialogDescription>
         </DialogHeader>
 
+        {versionId && previousVersionId && renderComparison?.(previousVersionId, versionId)}
         {!previousVersionId ? (
           <div className="rounded-md border border-border/70 bg-muted/20 p-3 text-sm text-muted-foreground">
             Det finns ingen tidigare version att jämföra med ännu.

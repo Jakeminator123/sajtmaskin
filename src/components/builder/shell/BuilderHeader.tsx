@@ -72,6 +72,7 @@ const MANUALLY_SELECTABLE_SCAFFOLD_CLIENT_LIST = SCAFFOLD_CLIENT_LIST.filter(
 );
 
 export function BuilderHeader(props: {
+  studioTools?: ReactNode;
   composerSettings?: { mode: ComposerMode; onModeChange: (mode: ComposerMode) => void; buildLocked: boolean };
   scaffoldMode: ScaffoldMode;
   scaffoldId: string | null;
@@ -265,11 +266,12 @@ export function BuilderHeader(props: {
     <header
       className={cn(
         "border-border bg-background flex shrink-0 flex-wrap items-center justify-between border-b",
+        props.studioTools && "lab-root lab-aurora",
         compact ? "min-h-12 gap-x-2 gap-y-1.5 px-3 py-1.5" : "min-h-14 gap-x-3 gap-y-2 px-4 py-2",
       )}
     >
-      <div className="flex min-w-0 items-center gap-3">
-        <button
+      <div className={cn("flex min-w-0 items-center gap-3", props.studioTools && "flex-1")}>
+        {props.studioTools ?? <button
           type="button"
           onClick={onGoHome}
           className={cn(
@@ -280,7 +282,7 @@ export function BuilderHeader(props: {
           title="Till startsidan"
         >
           Sajtmaskin
-        </button>
+        </button>}
         {!compact && hasMounted && isAuthenticated && (
           <Button variant="ghost" size="sm" onClick={handleLogout} title="Logga ut">
             <LogOut className="h-4 w-4" />
