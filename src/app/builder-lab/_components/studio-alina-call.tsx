@@ -8,6 +8,7 @@ import { VoiceRecorder } from "@/components/forms/voice-recorder";
 import { Button } from "@/components/ui/button";
 import {
   composerAllowsAgentBuild,
+  isActionableSiteProposal,
   resolveComposerDecision,
   isAgentProposalReference,
   isReadOnlyComposerRequest,
@@ -102,7 +103,7 @@ export function StudioAlinaCall({
       mode, text: message, hasChat: Boolean(chatId), welcomeConversation: !chatId,
       hasAttachments: false, agentAvailable: agent.available, agentCanBuild: armed,
     });
-    if (proposal?.kind === "resolved" && mode === "auto" && allowBuild && !armed) {
+    if (proposal?.kind === "resolved" && mode === "auto" && allowBuild && !armed && isActionableSiteProposal(proposal.reference.instruction)) {
       const bridge = getBuilderBridge();
       const { builderTarget, instruction } = proposal.reference;
       if (!bridge?.canSend() || bridge.getChatId() !== builderTarget.chatId ||

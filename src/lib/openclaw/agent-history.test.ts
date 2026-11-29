@@ -4,6 +4,7 @@ import {
   AGENT_MESSAGES_MAX_PER_POST,
   AGENT_MESSAGE_MAX_CONTENT_CHARS,
   bindStudioWelcomeHistory,
+  studioFirstBuildBrief,
   hydrateAgentHistory,
   persistAgentMessages,
   resetAgentHistoryForTests,
@@ -57,6 +58,31 @@ describe("studions första konversation", () => {
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url)).toEqual([
       expect.stringContaining("/created-chat/agent-messages"),
     ]);
+  });
+  it("binder Bygg den till synlig projektidé och skiljer en fristående ny beställning", () => {
+    start();
+    expect(studioFirstBuildBrief("Bygg den")).toContain("Hur skulle en sajt för mitt kafé se ut?");
+    expect(studioFirstBuildBrief("Bygg den")).toContain("Jag föreslår en meny med dagens kaffe.");
+    expect(studioFirstBuildBrief("Bygg den")).not.toContain("Byggstatus");
+    expect(studioFirstBuildBrief("Skapa en ny restaurangsajt")).toBe("Skapa en ny restaurangsajt");
+    useOpenClawStore.getState().setScope("/builder::builder::another-chat");
+    expect(studioFirstBuildBrief("Bygg den")).toBeNull();
+  });
+  it("försöker spara välkomsten igen med nästa tur och återläser den efter omladdning", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    start();
+    await vi.waitFor(() => expect(fetchMock.mock.calls).toHaveLength(1));
+    useOpenClawStore.getState().setScope("/builder::builder::created-chat");
+    await hydrateAgentHistory("created-chat", () => true);
+    const local = useOpenClawStore.getState().messages;
+    expect(local.every((item) => item.hydrated)).toBe(true);
+    expect(await persistAgentMessages("created-chat", [...local, message("next")])).toBe(true);
+    const rows = JSON.parse(fetchMock.mock.calls.at(-1)![1].body).messages;
+    expect(rows.map((row: { id: string }) => row.id)).toEqual(["q", "a", "next"]);
+    useOpenClawStore.setState({ messages: [] });
+    fetchMock.mockResolvedValueOnce(Response.json({ messages: rows.map((row: { timestamp: number }) => ({ ...row, createdAt: new Date(row.timestamp).toISOString() })) }));
+    await hydrateAgentHistory("created-chat", () => true);
+    expect(useOpenClawStore.getState().messages.map((row) => row.id)).toEqual(["q", "a", "next"]);
   });
 });
 

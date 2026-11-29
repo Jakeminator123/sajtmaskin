@@ -307,6 +307,13 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     await waitFor(() => expect(agent.send).toHaveBeenCalledWith("Hur är läget?", expect.objectContaining({
       allowBuild: false, allowArming: false, restrictBuild: true,
     })));
+    act(() => useOpenClawStore.setState({ messages: [
+      { id: "question", role: "user", content: "Hur kan jag planera min sajt?", timestamp: 1 },
+      { id: "answer", role: "assistant", content: "Vilken stad gäller det?", timestamp: 2, delivery: "complete" },
+    ] }));
+    fireEvent.change(input, { target: { value: "Stockholm" } });
+    fireEvent.click(screen.getByRole("button", { name: "Skicka" }));
+    await waitFor(() => expect(agent.send).toHaveBeenCalledWith("Stockholm", expect.objectContaining({ restrictBuild: true })));
     expect(create).not.toHaveBeenCalled();
   });
 

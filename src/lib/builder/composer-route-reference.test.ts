@@ -29,7 +29,8 @@ describe("resolveAgentProposalReference", () => {
       kind: "resolved", reference: { agentMessageId: "a", instruction, builderTarget: target },
     });
   });
-  it.each(["1. Rubriken är blå.", "Här är öppettiderna.", "1. Byt loggan.\n2. Flytta menyn."])(
+  it.each(["1. Rubriken är blå.", "Mitt förslag är att avvakta med ändringen.",
+    "Min rekommendation är att inte byta ut loggan.", "Här är öppettiderna.", "1. Byt loggan.\n2. Flytta menyn."])(
     "ber om precisering när sista svaret saknar ett entydigt ändringsförslag", (content) => {
       expect(resolve([advice("old", { content: "1. Byt loggan." }), advice("last", { content })], "Gör det").kind)
         .toBe("clarify");

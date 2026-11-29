@@ -44,6 +44,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   classifyComposerIntent,
   isPoliteSiteChange,
+  isActionableSiteProposal,
   composerAllowsAgentBuild,
   describeComposerDecision,
   hasScopedComposerChangeRestriction,
@@ -65,6 +66,7 @@ import { appendProjectMediaLibraryScope } from "@/lib/media/project-media-librar
 import { useOpenClawPowers } from "@/components/openclaw/useOpenClawPowers";
 import { useSajtagent } from "./sajtagent/SajtagentProvider";
 import { isBuilderWelcomeScope } from "@/lib/builder/studio-ui";
+import { studioFirstBuildBrief } from "@/lib/openclaw/agent-history";
 import { SajtagentAvatar } from "./sajtagent/SajtagentAvatar";
 import type { AuditComposerToken } from "@/lib/builder/audit-handoff";
 import { builderModeToggleClassName } from "@/lib/builder/icon-language";
@@ -407,6 +409,8 @@ export function ChatInterface({
   // befintlig chatt; utan den är allt som förut.
   const agent = useSajtagent();
   const welcomeScope = useOpenClawStore((state) => isBuilderWelcomeScope(state.scopeKey));
+  const welcomeHasTurns = useOpenClawStore((state) => !chatId && welcomeConversation && isBuilderWelcomeScope(state.scopeKey) &&
+    state.messages.some((message) => message.role === "user" && message.kind !== "internal"));
   const agentAvailable = Boolean(agent?.available && (chatId || (welcomeConversation && welcomeScope)));
   const agentConfigured = Boolean(agent?.configured ?? agent?.available);
   const agentStreaming = Boolean(agent?.isStreaming);
@@ -888,7 +892,12 @@ export function ChatInterface({
         onTurnSent?.();
       } else if (!chatId) {
         if (!onCreateChat) return;
-        const created = await onCreateChat(payload.finalMessage, msgOpts);
+        const brief = welcomeConversation ? studioFirstBuildBrief(payload.finalMessage) : payload.finalMessage;
+        if (!brief) {
+          setClarification({ chatId, text: baseMessage.trim(), question: "Vilken sajt vill du bygga? Beskriv det du vill ha med i första versionen." });
+          return;
+        }
+        const created = await onCreateChat(brief, msgOpts);
         if (created === false || activeComposerScopeRef.current !== composerScope) return;
       } else {
         if (!onSendMessage) return;
@@ -965,6 +974,7 @@ export function ChatInterface({
       text,
       hasChat: Boolean(chatId),
       welcomeConversation,
+      welcomeHasTurns,
       hasAttachments: hasComposerAttachments,
       hasAgentReadableAttachments,
       agentAvailable,
@@ -992,8 +1002,8 @@ export function ChatInterface({
   const acceptsProposalDirectly = Boolean(welcomeConversation && composerMode === "auto" && !agentCanBuild &&
     onSendMessage && !hasComposerAttachments && !sourceSelection);
   const describeDecision = (decision: ComposerDecision, emptyDraft = false, text = "") => {
-    const buildsProposal = decision.route === "agent" && acceptsProposalDirectly &&
-      isAgentProposalReference(text) && proposalFor(text).kind === "resolved";
+    const proposal = decision.route === "agent" && acceptsProposalDirectly && isAgentProposalReference(text) ? proposalFor(text) : null;
+    const buildsProposal = proposal?.kind === "resolved" && isActionableSiteProposal(proposal.reference.instruction);
     return describeComposerDecision(buildsProposal ? { route: "build" } : decision, {
       mode: composerMode,
       hasChat: Boolean(chatId),
@@ -1069,7 +1079,7 @@ export function ChatInterface({
           return;
         }
         proposalReference = resolution.reference;
-        if (acceptsProposalDirectly && !restrictBuild) {
+        if (acceptsProposalDirectly && !restrictBuild && isActionableSiteProposal(proposalReference.instruction)) {
           await sendMessagePayload(proposalReference.instruction, {
             userBuild: true, versionId: proposalReference.builderTarget.versionId,
           });

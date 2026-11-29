@@ -518,6 +518,12 @@ function reviewClauseChange(clause: string): "positive" | "read" | undefined {
     ? "read" : "positive";
 }
 
+/** A numbered observation or a recommendation to wait cannot become a site edit. */
+export function isActionableSiteProposal(instruction: string): boolean {
+  const text = instruction.trim().replace(/^[*_]+/u, "");
+  return !isReadOnlyComposerRequest(text) && reviewClauseChange(text) === "positive";
+}
+
 export function isExplicitOpenClawSiteReview(rawText: string): boolean {
   const text = rawText.trim();
   const opener = SITE_REVIEW_OPENER.exec(text);
@@ -573,6 +579,8 @@ export interface ResolveComposerRouteInput {
   hasChat: boolean;
   /** Studio can answer ordinary text questions before the first project build. */
   welcomeConversation?: boolean;
+  /** The user and agent are already discussing a site which has no build yet. */
+  welcomeHasTurns?: boolean;
   /** Filer, Figma-länk eller inspect-punkter vid detta utskick. */
   hasAttachments: boolean;
   /** Valda bilder och dokument som agentens läsväg stöder. */
@@ -642,11 +650,13 @@ export function resolveComposerDecision(input: ResolveComposerRouteInput): Compo
   // Studio can discuss an idea before the first build. A request for a specific
   // site still creates it directly, including when phrased as a polite question.
   if (!input.hasChat) {
-    if (input.welcomeConversation && !input.hasAttachments && classifyComposerIntent(input.text) === "agent") {
+    if (input.welcomeConversation && !input.hasAttachments) {
+      const intent = classifyComposerIntent(input.text);
       const opener = POLITE_BUILD_REQUEST.exec(input.text);
       const object = opener && input.text.slice(opener[0].length).trim();
       const newSite = object && /^(?:en|ett|a|an|min|mitt|my|our)\s+(?:(?:ny|nytt|new)\s+)?(?:webb(?:sajt|sida|plats|app)|hemsida|sajt|sida|app|site|website|web app|page)(?=\s|[?.!]|$)/iu.test(object);
-      if (!newSite && !isPoliteSiteChange(input.text)) return toAgent();
+      if (!newSite && !isPoliteSiteChange(input.text) &&
+        (intent === "agent" || (intent === "unsure" && input.welcomeHasTurns))) return toAgent();
     }
     return { route: "build" };
   }

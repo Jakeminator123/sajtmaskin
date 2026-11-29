@@ -14,6 +14,7 @@ import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import { useOpenClawStore, type OpenClawMessage } from "@/lib/openclaw/openclaw-store";
 import { classifyAgentMessage, type AgentMessageKind } from "@/lib/openclaw/agent-message-kind";
 import { isBuilderWelcomeScope } from "@/lib/builder/studio-ui";
+import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
 import { parseOpenClawMessage } from "./text-field-actions";
 
 export interface PersistedAgentMessage {
@@ -39,10 +40,11 @@ const persistedIds = new Set<string>();
 // Only the first creation response can bind the current tab's welcome transcript.
 // A normal project navigation never calls this function.
 let welcomeHistory: { chatId: string; messages: OpenClawMessage[] } | null = null;
+const unconfirmedWelcome = new Map<string, OpenClawMessage[]>();
 
-export function bindStudioWelcomeHistory(chatId: string): void {
+function studioWelcomeMessages(): OpenClawMessage[] {
   const state = useOpenClawStore.getState();
-  if (!isBuilderWelcomeScope(state.scopeKey) || !chatId || welcomeHistory?.chatId === chatId) return;
+  if (!isBuilderWelcomeScope(state.scopeKey)) return [];
   const messages: OpenClawMessage[] = [];
   for (const message of state.messages) {
     if (message.hydrated || message.builderTarget || classifyAgentMessage(message) !== "chat" ||
@@ -52,9 +54,26 @@ export function bindStudioWelcomeHistory(chatId: string): void {
       id: message.id, role: message.role, content, timestamp: message.timestamp, kind: "chat", anchorBuilderMessageIndex: 0,
     });
   }
+  return messages;
+}
+
+/** A short, explicit order can refer back to the idea discussed before a site exists. */
+export function studioFirstBuildBrief(order: string): string | null {
+  if (!/^(?:bygg|skapa|build|create)\s+(?:den|det|så|enligt (?:ditt |vårt )?förslag|it|that)(?:\s+(?:nu|now))?[.!]*$/iu.test(order.trim())) return order;
+  const messages = studioWelcomeMessages();
+  if (!messages.some((message) => message.role === "user") || !messages.some((message) => message.role === "assistant")) return null;
+  const conversation = messages.map((message) => (message.role === "user" ? "Användaren" : "Sajtagenten") + ": " + message.content).join("\n\n");
+  const brief = order + "\n\nSamtalet om den här sajten före första bygget:\n" + conversation;
+  return brief.length <= MAX_CHAT_MESSAGE_CHARS ? brief : null;
+}
+
+export function bindStudioWelcomeHistory(chatId: string): void {
+  if (!chatId || welcomeHistory?.chatId === chatId) return;
+  const messages = studioWelcomeMessages();
   if (!messages.some((message) => message.role === "user")) return;
   welcomeHistory = { chatId, messages };
-  void persistAgentMessages(chatId, messages);
+  unconfirmedWelcome.set(chatId, messages);
+  void persistAgentMessages(chatId, []);
 }
 
 /** Speglar routens gränser (`agent-messages/route.ts`): rader per POST och tecken per rad. */
@@ -155,9 +174,11 @@ export async function persistAgentMessages(
   chatId: string,
   messages: readonly OpenClawMessage[],
 ): Promise<boolean> {
-  const fresh = messages.filter(
+  const pending = unconfirmedWelcome.get(chatId) ?? [];
+  const ordered = new Map([...pending, ...messages.filter((message) => !message.hydrated)].map((message) => [message.id, message]));
+  const fresh = [...ordered.values()].filter(
     (message) =>
-      !message.hydrated && !persistedIds.has(message.id) && message.content.trim().length > 0,
+      !persistedIds.has(message.id) && message.content.trim().length > 0,
   );
   if (fresh.length === 0) return false;
   for (const message of fresh) persistedIds.add(message.id);
@@ -170,6 +191,11 @@ export async function persistAgentMessages(
       // nästa anrop (nästa avslutade tur) skickar dem igen.
       for (const message of batch) persistedIds.delete(message.id);
       allPersisted = false;
+    } else if (unconfirmedWelcome.has(chatId)) {
+      const confirmed = new Set(batch.map((message) => message.id));
+      const remaining = (unconfirmedWelcome.get(chatId) ?? []).filter((message) => !confirmed.has(message.id));
+      if (remaining.length) unconfirmedWelcome.set(chatId, remaining);
+      else unconfirmedWelcome.delete(chatId);
     }
   }
   return allPersisted;
@@ -192,5 +218,6 @@ async function postBatch(chatId: string, batch: readonly OpenClawMessage[]): Pro
 
 export function resetAgentHistoryForTests(): void {
   welcomeHistory = null;
+  unconfirmedWelcome.clear();
   persistedIds.clear();
 }

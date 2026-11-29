@@ -5,7 +5,7 @@ import {
   classifyAgentMessage,
 } from "@/lib/openclaw/agent-message-kind";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
-import { classifyComposerIntent, isImplicitProposalAcceptance, isSingleAgentProposalReference } from "./composer-route";
+import { isActionableSiteProposal, isImplicitProposalAcceptance, isSingleAgentProposalReference } from "./composer-route";
 
 export type AgentProposalReference = {
   agentMessageId: string;
@@ -122,10 +122,6 @@ export function resolveAgentProposalReference(input: {
       continue;
     }
     let points = numberedPoints(source.content);
-    if (implicit && points.length === 1 &&
-      classifyComposerIntent(points[0].text.replace(/^[*_]+/u, "")) !== "build") {
-      return clarify("Vad vill du att jag ändrar på sajten?");
-    }
     if (implicit && !points.length) {
       // Only a clearly labelled, standalone recommendation can stand in for a
       // numbered point. Keep the whole instruction and all its qualifications.
@@ -154,6 +150,7 @@ export function resolveAgentProposalReference(input: {
       );
     }
     const instruction = matches[0].text;
+    if (implicit && !isActionableSiteProposal(instruction)) return clarify("Vad vill du att jag ändrar på sajten?");
     if (!source.id.trim() || !instruction || instruction.length > 4000) {
       return clarify("Punkten är tom eller för lång. Be om en kortare, komplett instruktion.");
     }

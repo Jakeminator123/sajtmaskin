@@ -40,6 +40,10 @@ describe("automatisk Studio-konversation", () => {
     expect(resolveComposerDecision({ ...studio, agentConfigured: true, agentAvailable: false, text: "Hur är läget?" }))
       .toEqual({ route: "blocked", blockReason: "agent-unavailable" });
   });
+  it.each(["Stockholm", "Ja tack", "Kafé Eken"])("fortsätter samtalet när användaren svarar %s", (text) => {
+    expect(resolveComposerDecision({ ...studio, text, welcomeHasTurns: true }).route).toBe("agent");
+    expect(resolveComposerDecision({ ...studio, text: "Bygg den", welcomeHasTurns: true }).route).toBe("build");
+  });
 });
 
 describe("agentens längdgräns i kompositören", () => {
