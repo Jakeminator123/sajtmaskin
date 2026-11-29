@@ -76,6 +76,46 @@ describe("init-canvasens lokala provplan", () => {
     ).rejects.toThrow("brief.pages");
   });
 
+  it("går från flera begärda byggblock till valda och uppskjutna utan att ändra beställningen", async () => {
+    const prompt = "Skapa en sida för ateljén";
+    const plan = await inspectInit({
+      prompt,
+      scaffoldId: "portfolio",
+      dossierIds: ["gallery-lightbox", "resend-contact-form", "gallery-lightbox"],
+    });
+    expect(plan.prompt).toBe(prompt);
+    expect(plan.dossiers.requestedIds).toEqual(["gallery-lightbox", "resend-contact-form"]);
+    expect(plan.dossiers.selected.map((d) => d.id)).toContain("gallery-lightbox");
+    expect(plan.dossiers.selected.map((d) => d.id)).not.toContain("resend-contact-form");
+    expect(plan.dossiers.deferred).toContain("contact-form");
+    // A single capability default is deferred without pinning a provider id.
+    expect(plan.dossiers.deferredIds).not.toContain("resend-contact-form");
+    const providerChoice = await inspectInit({ prompt, dossierIds: ["supabase-auth"] });
+    expect(providerChoice.dossiers.deferred).toContain("auth");
+    expect(providerChoice.dossiers.deferredIds).toContain("supabase-auth");
+    expect(plan.scaffold?.id).toBe("portfolio");
+    await expect(inspectInit({ prompt, dossierIds: ["okant-byggblock"] })).rejects.toThrow(
+      "Okänt byggblock",
+    );
+  });
+
+  it("redovisar lokala UI-sökord och håller scaffoldens läge skilt från verifieringen", async () => {
+    const network = vi.fn(() => {
+      throw Error("Fjärrhämtning i lokalt prov");
+    });
+    vi.stubGlobal("fetch", network);
+    const plan = await inspectInit({
+      prompt: "Bygg en portfolio med en modal",
+      scaffoldId: "portfolio",
+    });
+    expect(plan.scaffold?.serializeMode).toBe("structural");
+    expect(plan.buildSpec.verificationPolicy).toBe("standard");
+    expect(plan.uiRecipeIntents).toContainEqual(
+      expect.objectContaining({ query: "dialog", kind: "keyword" }),
+    );
+    expect(network).not.toHaveBeenCalled();
+  });
+
   it("kan visa en förenklad Network-brief med tomma sektioner och färre stilord", async () => {
     const plan = await inspectInit({
       prompt: "Skapa en ateljésajt",

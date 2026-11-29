@@ -1,5 +1,8 @@
 import type { InitSheet } from "../../lib/atlas/init-sheet";
 
+import { ColorChips, ReviewNote, StarterFacts, VariantSample } from "./scaffold-insights";
+import { SourceLink } from "./source-link";
+
 type Scaffold = InitSheet["scaffolds"][number];
 type Variant = Scaffold["variants"][number];
 type Template = Variant["templates"][number];
@@ -19,17 +22,6 @@ const addendumNames = {
   invalid: "Underlaget kunde inte läsas",
 };
 
-export function SourceLink({ path }: { path: string }) {
-  const url =
-    "https://github.com/Jakeminator123/sajtmaskin/blob/preview/" +
-    path.split("/").map(encodeURIComponent).join("/");
-  return (
-    <a href={url} target="_blank" rel="noreferrer">
-      <code>{path}</code>
-    </a>
-  );
-}
-
 function TemplateRow({ template, selected }: { template: Template; selected: boolean }) {
   return (
     <li className="sg-template">
@@ -39,10 +31,28 @@ function TemplateRow({ template, selected }: { template: Template; selected: boo
       <span>
         {availabilityNames[template.availability]} · {addendumNames[template.addendum]}
       </span>
+      <ReviewNote template={template} />
       {template.still && (
-        <a href={template.still} target="_blank" rel="noreferrer">
-          Öppna inspirationsmallens stillbild ↗
-        </a>
+        <details
+          data-still-preview=""
+          onToggle={(event) => {
+            const el = event.currentTarget;
+            const img = el.querySelector("img");
+            if (el.open && img?.dataset.src && !img.hasAttribute("src")) img.src = img.dataset.src;
+          }}
+        >
+          <summary>Visa inspirationsmallens stillbild</summary>
+          <p>Mallarkivets bild hämtas när du öppnar den.</p>
+          {/* eslint-disable-next-line @next/next/no-img-element -- The portable HTML loads this remote reference on demand. */}
+          <img
+            className="sg-reference-image"
+            data-src={template.still}
+            alt={"Stillbild från " + (template.title ?? template.id)}
+          />
+          <a href={template.still} target="_blank" rel="noreferrer">
+            Öppna originalbilden ↗
+          </a>
+        </details>
       )}
       {template.paths.length > 0 && (
         <details>
@@ -85,6 +95,14 @@ function VariantDetail({
       <summary>
         <span>
           <strong>{variant.label}</strong>
+          <ColorChips
+            colors={[
+              variant.themeTokens?.background,
+              variant.themeTokens?.foreground,
+              variant.themeTokens?.primary,
+              variant.themeTokens?.accent,
+            ]}
+          />
           {selected && <em>Vald i provet</em>}
           <small>
             {variant.templates.length
@@ -94,7 +112,8 @@ function VariantDetail({
         </span>
       </summary>
       <div className="sg-inside">
-        <code>{variant.id}</code>
+        <SourceLink path={"config/scaffold-variants/" + scaffoldId + "/" + variant.id + ".json"} />
+        <VariantSample variant={variant} />
         {variant.motif && <p>{variant.motif}</p>}
         {onChoice && (
           <button type="button" disabled={busy} onClick={() => onChoice(scaffoldId, variant.id)}>
@@ -135,8 +154,8 @@ export function ScaffoldGallery({
   return (
     <section className="sg-gallery" aria-label="Scaffoldkatalog">
       <p className="sg-caption">
-        Startmallarnas första vy. Bilderna är renderade från startfilerna med systemtypsnitt och
-        platshållare för externa foton. Öppna en mall för att följa dess varianter och källor.
+        Korten visar kundsajtens startfiler före variantvalet, med systemtypsnitt och platshållare
+        för externa foton. Öppna ett kort för att jämföra grundfärger, mått och variantpaletter.
       </p>
       <div className="sg-grid">
         {scaffolds.map((scaffold) => (
@@ -160,7 +179,12 @@ export function ScaffoldGallery({
               <span className="sg-name">
                 <strong>{scaffold.label}</strong>
                 <small>
-                  {scaffold.variants.length} varianter · {scaffold.files.length} startfiler
+                  {scaffold.palette.tone === "dark"
+                    ? "Mörk grund"
+                    : scaffold.palette.tone === "light"
+                      ? "Ljus grund"
+                      : "Grundpalett"}{" "}
+                  · {scaffold.variants.length} varianter · {scaffold.files.length} startfiler
                 </small>
                 {chosenScaffold === scaffold.id && <em>Vald i provet</em>}
               </span>
@@ -168,6 +192,7 @@ export function ScaffoldGallery({
             <div className="sg-inside">
               <code>{scaffold.id}</code>
               <p>{scaffold.description}</p>
+              <StarterFacts scaffold={scaffold} />
               {scaffold.preview && (
                 <p>
                   Visad rutt <code>{scaffold.preview.route}</code> ·{" "}

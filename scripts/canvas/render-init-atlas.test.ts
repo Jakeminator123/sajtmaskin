@@ -18,11 +18,20 @@ describe("init-bladets export", () => {
 
   it("embeds the registered starter images and keeps the live gallery paths intact", () => {
     const html = renderInitAtlas(process.cwd());
-    const { scaffolds } = buildInitSheet();
+    const { scaffolds, dossiers, componentModules, policies } = buildInitSheet();
+    expect(html).toContain("Samband och täckning");
+    expect(dossiers.find((d) => d.id === "vercel-analytics")).toMatchObject({
+      requiresF3: false,
+      mutedInDesign: true,
+    });
+    for (const entry of dossiers) expect(html).toContain('data-dossier="' + entry.id + '"');
+    for (const { path } of componentModules) expect(html).toContain("<code>" + path + "</code>");
+    expect(policies.verification).toContainEqual({ previewPolicy: "fidelity3", policy: "strict" });
     expect(html.match(/data:image\/webp;base64,/g)).toHaveLength(scaffolds.length);
     for (const scaffold of scaffolds) {
       expect(html).toContain('data-scaffold="' + scaffold.id + '"');
       expect(scaffold.preview?.imagePath).toBe("/demo/scaffold-previews/" + scaffold.id + ".webp");
+      expect(scaffold.preview?.layout.map((view) => view.width)).toEqual([1120, 390]);
       for (const variant of scaffold.variants) {
         expect(html).toContain('data-variant="' + variant.id + '"');
       }

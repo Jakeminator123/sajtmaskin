@@ -7,6 +7,7 @@ export type CanvasRequest = {
   example?: boolean;
   scaffoldId?: string;
   variantId?: string;
+  dossierIds?: string[];
 };
 
 export type CanvasResult = {

@@ -22,7 +22,7 @@ import type { CanvasRequest, CanvasResult } from "./session-types";
 import { PlanDetail, type PageSketch } from "./plan-detail";
 import { choiceStops, stages, tour, type StageId } from "./stages";
 
-type BuildChoice = Pick<CanvasRequest, "scaffoldId" | "variantId">;
+type BuildChoice = Pick<CanvasRequest, "scaffoldId" | "variantId" | "dossierIds">;
 
 function unpackBrief(text: string): unknown {
   if (!text.trim()) return null;
@@ -224,6 +224,7 @@ export function InitCanvas({
         example: brief === null && trimmedPrompt === EXAMPLE_PROMPT,
         scaffoldId,
         variantId,
+        dossierIds: previous?.dossierIds,
         ...choice,
       },
       destination,
@@ -332,10 +333,16 @@ export function InitCanvas({
                 <span className="init-stepcount">
                   {index < 0
                     ? "Sidogren"
-                    : String(index + 1).padStart(2, "0") + " / " + tour.length}
+                    : "Steg " + (index + 1) + " av " + tour.length + " · " + stage.title}
                 </span>
                 <span className="init-state" role="status">
-                  {busy ? "Beräknar…" : playing ? "Spelar upp" : plan ? "Pausad" : "Redo"}
+                  {busy
+                    ? "Beräknar provplan…"
+                    : playing
+                      ? "Spelar genomgång"
+                      : plan
+                        ? "Provplan beräknad"
+                        : "Kartan visas utan provplan"}
                 </span>
               </div>
               <div className="init-stepbuttons">
@@ -348,7 +355,7 @@ export function InitCanvas({
                 </button>
                 <button
                   className="init-play"
-                  title="Uppspelningen pausar vid scaffold, sidplan och variant"
+                  title="Uppspelningen pausar vid scaffold, sidplan, dossiers och variant"
                   disabled={!plan || busy}
                   onClick={() => {
                     if (!playing && (active === "preview" || active === "agent"))
@@ -409,6 +416,7 @@ export function InitCanvas({
                         canvasChoices: {
                           scaffoldId: applied?.scaffoldId || null,
                           variantId: applied?.variantId || null,
+                          dossierIds: applied?.dossierIds ?? [],
                         },
                         pageSketch: sketch,
                       },
@@ -474,6 +482,8 @@ export function InitCanvas({
                               : "scaffold";
                           start(destination, { scaffoldId, variantId });
                         }}
+                        onDossiers={(dossierIds) => start("dossiers", { dossierIds })}
+                        onNavigate={select}
                         sketch={sketch}
                         onSketch={(key, change) =>
                           setResult(

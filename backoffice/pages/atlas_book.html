@@ -17,6 +17,12 @@
   const tour = panels.filter(panel => Number(panel.dataset.tourIndex) >= 0)
     .sort((a,b) => Number(a.dataset.tourIndex) - Number(b.dataset.tourIndex));
   const button = key => sheet.querySelector('[data-tour="' + key + '"]');
+  sheet.addEventListener("toggle", event => {
+    const details = event.target;
+    if (!details.open || !details.hasAttribute("data-still-preview")) return;
+    const image = details.querySelector("img[data-src]");
+    if (image && !image.hasAttribute("src")) image.src = image.dataset.src;
+  }, true);
   const demoUrl = __DEMO_URL__;
   if (demoUrl) {
     const link = sheet.querySelector("[data-demo-link]");

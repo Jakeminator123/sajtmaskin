@@ -1,8 +1,9 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "capture": {
     "kind": "offline-starter-render",
     "scope": "desktop-viewport",
+    "layout": "desktop-and-mobile",
     "font": "system",
     "externalImages": "placeholders"
   },
@@ -16,6 +17,30 @@
       "imagePath": "/demo/scaffold-previews/base-nextjs.webp",
       "width": 1120,
       "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 336,
+            "y": 305,
+            "width": 448,
+            "height": 48
+          },
+          "image": null
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 24,
+            "y": 109,
+            "width": 342,
+            "height": 48
+          },
+          "image": null
+        }
+      ],
       "imageSha256": "74fc9304b3fab14315d434b1f8a5aecc9418d3af96d7bc3e9b195bcd5998546d"
     },
     {
@@ -27,6 +52,30 @@
       "imagePath": "/demo/scaffold-previews/landing-page.webp",
       "width": 1120,
       "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 32,
+            "y": 255,
+            "width": 580,
+            "height": 180
+          },
+          "image": null
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 24,
+            "y": 207,
+            "width": 342,
+            "height": 144
+          },
+          "image": null
+        }
+      ],
       "imageSha256": "e4d4591d73c865ebb9f79284798aa08095c6d8e4dbcecce5b50e60be0c30f940"
     },
     {
@@ -38,6 +87,30 @@
       "imagePath": "/demo/scaffold-previews/saas-landing.webp",
       "width": 1120,
       "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 176,
+            "y": 235,
+            "width": 768,
+            "height": 180
+          },
+          "image": null
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 24,
+            "y": 203,
+            "width": 342,
+            "height": 240
+          },
+          "image": null
+        }
+      ],
       "imageSha256": "ca037c6a34f0b1ec1a99205575e28ae56ac423aba509592a42a09cdd943c1f8d"
     },
     {
@@ -49,6 +122,40 @@
       "imagePath": "/demo/scaffold-previews/portfolio.webp",
       "width": 1120,
       "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 72,
+            "y": 320,
+            "width": 768,
+            "height": 120
+          },
+          "image": {
+            "x": 32,
+            "y": 80,
+            "width": 1056,
+            "height": 512
+          }
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 48,
+            "y": 138,
+            "width": 294,
+            "height": 192
+          },
+          "image": {
+            "x": 24,
+            "y": 64,
+            "width": 342,
+            "height": 486
+          }
+        }
+      ],
       "imageSha256": "20d9d37fb830b0f2adc449611e0c266577e711a09e1d51f1a93cfb3c02bd25ef"
     },
     {
@@ -60,6 +167,30 @@
       "imagePath": "/demo/scaffold-previews/blog.webp",
       "width": 1120,
       "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 32,
+            "y": 183,
+            "width": 534,
+            "height": 48
+          },
+          "image": null
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 24,
+            "y": 167,
+            "width": 342,
+            "height": 80
+          },
+          "image": null
+        }
+      ],
       "imageSha256": "d70d32a548846959923457cccab8773227d8e78b45dacc5dbba09cfca255a009"
     },
     {
@@ -71,6 +202,30 @@
       "imagePath": "/demo/scaffold-previews/dashboard.webp",
       "width": 1120,
       "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 292,
+            "y": 32,
+            "width": 796,
+            "height": 32
+          },
+          "image": null
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 292,
+            "y": 32,
+            "width": 66,
+            "height": 32
+          },
+          "image": null
+        }
+      ],
       "imageSha256": "6d4d7495282bbaab2c061dd23f160eb144752453b8f881a5da4f31fe418cc3fb"
     },
     {
@@ -82,6 +237,20 @@
       "imagePath": "/demo/scaffold-previews/auth-pages.webp",
       "width": 1120,
       "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": null,
+          "image": null
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": null,
+          "image": null
+        }
+      ],
       "imageSha256": "2a24ae66d0f4b596e4167c8ca10c344e9bf68ac004d20822601829b041999fce"
     },
     {
@@ -93,6 +262,40 @@
       "imagePath": "/demo/scaffold-previews/ecommerce.webp",
       "width": 1120,
       "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 259,
+            "y": 247,
+            "width": 603,
+            "height": 48
+          },
+          "image": {
+            "x": 358,
+            "y": 692,
+            "width": 118,
+            "height": 78
+          }
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 24,
+            "y": 215,
+            "width": 342,
+            "height": 80
+          },
+          "image": {
+            "x": 99,
+            "y": 688,
+            "width": 191,
+            "height": 128
+          }
+        }
+      ],
       "imageSha256": "c9078f0685153e73f7e18f7ee164f440201768d253c68254e42ec8770175ed2e"
     },
     {
@@ -104,6 +307,30 @@
       "imagePath": "/demo/scaffold-previews/app-shell.webp",
       "width": 1120,
       "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 292,
+            "y": 32,
+            "width": 796,
+            "height": 32
+          },
+          "image": null
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 292,
+            "y": 32,
+            "width": 66,
+            "height": 32
+          },
+          "image": null
+        }
+      ],
       "imageSha256": "e0f4b5ef9605424ba80cc26f41bbfe0666f2e35f8ec8961977958e2cc433b5a5"
     },
     {
@@ -115,6 +342,30 @@
       "imagePath": "/demo/scaffold-previews/projekt-bas-app.webp",
       "width": 1120,
       "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 526,
+            "y": 408,
+            "width": 67,
+            "height": 40
+          },
+          "image": null
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 161,
+            "y": 358,
+            "width": 67,
+            "height": 40
+          },
+          "image": null
+        }
+      ],
       "imageSha256": "9ff6971207491983acfc46579156cfe58308ccaf5750c3cd3107aa19c4ffdd7a"
     }
   ]

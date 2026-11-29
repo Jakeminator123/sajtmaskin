@@ -2,7 +2,10 @@ import { FIRST_BUILD_STEPS } from "../../app/demo/_lib/mock-data";
 import { FlowMap } from "../../app/demo/builder/canvas/flow-map";
 import { choiceStops, stages, tour, type StageId } from "../../app/demo/builder/canvas/stages";
 import type { InitSheet } from "../../lib/atlas/init-sheet";
-import { ScaffoldGallery, SourceLink } from "./scaffold-gallery";
+import { ScaffoldGallery } from "./scaffold-gallery";
+import { SourceLink } from "./source-link";
+import { CatalogOverview, PolicyGuide } from "./scaffold-insights";
+import { ComponentLibrary, DossierLibrary } from "./block-library";
 import { stageEvidence } from "./init-evidence";
 
 const demoPhases: Partial<Record<StageId, { id: string; action: string }>> = {
@@ -101,6 +104,9 @@ export function InitAtlasSheet({ sheet }: { sheet: InitSheet }) {
                     {demo.action}
                   </p>
                 )}
+                {id === "dossiers" && <DossierLibrary items={sheet.dossiers} />}
+                {id === "package" && <ComponentLibrary sheet={sheet} />}
+                {["scaffold", "verify", "package"].includes(id) && <PolicyGuide sheet={sheet} />}
                 {item.question && (
                   <blockquote>
                     <small>Fråga i demon</small>
@@ -200,6 +206,7 @@ export function InitAtlasSheet({ sheet }: { sheet: InitSheet }) {
             inspirationsmallar
           </p>
         </header>
+        <CatalogOverview scaffolds={sheet.scaffolds} />
         <ScaffoldGallery scaffolds={sheet.scaffolds} />
       </section>
     </article>

@@ -135,7 +135,7 @@ describe("init-canvasens plan och utkast", () => {
 
     chooseStep("variant");
     fireEvent.click(screen.getByRole("button", { name: "Prova varianten" }));
-    await screen.findByText("Pausad");
+    await screen.findByText("Provplan beräknad");
     chooseStep("pages");
     const sketch = screen.getByRole("textbox", { name: "Rubrik i skissen" });
     fireEvent.change(sketch, { target: { value: "Min rubrik" } });
@@ -143,7 +143,7 @@ describe("init-canvasens plan och utkast", () => {
     chooseStep("brief");
     fireEvent.click(screen.getByText("Läs in Deep Brief från Network"));
     fireEvent.click(screen.getByRole("button", { name: "Räkna om med briefen" }));
-    await screen.findByText("Pausad");
+    await screen.findByText("Provplan beräknad");
     expect(planRequest(fetchPlan.mock.lastCall![1])).toMatchObject({
       scaffoldId: "",
       variantId: "vald-variant",

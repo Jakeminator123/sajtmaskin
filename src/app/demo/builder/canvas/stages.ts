@@ -87,7 +87,7 @@ export const stages = {
     row: 3,
     owner: "src/lib/gen/scaffold-variants/variant-template-addendum.ts",
     detail:
-      "Granskade kodutdrag är knutna till inspirationsmallens arkivversion med SHA. Vid en giltig träff kan korta strukturutdrag följa med. En saknad eller inaktuell post lämnar utdragen tomma.",
+      "Registrerade kodutdrag är knutna till inspirationsmallens arkivversion med SHA. Vid en giltig träff kan korta strukturutdrag följa med. En saknad eller inaktuell post lämnar utdragen tomma.",
   },
   package: {
     title: "Byggunderlag",
@@ -142,7 +142,7 @@ export const tour: readonly StageId[] = [
   "verify",
   "preview",
 ];
-export const choiceStops: readonly StageId[] = ["scaffold", "pages", "variant"];
+export const choiceStops: readonly StageId[] = ["scaffold", "pages", "dossiers", "variant"];
 export const edges: { from: StageId; to: StageId; path: string; optional?: boolean }[] = [
   { from: "prompt", to: "hint", path: "M100 50H300" },
   { from: "prompt", to: "agent", path: "M100 50V150", optional: true },

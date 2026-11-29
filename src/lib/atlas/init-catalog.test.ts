@@ -5,6 +5,7 @@ import { selectVariantTemplateReference } from "../gen/scaffold-variants/templat
 import { resolveVariantTemplateAddendum } from "../gen/scaffold-variants/variant-template-addendum";
 import { getAllScaffolds } from "../gen/scaffolds/registry";
 import { buildInitCatalog } from "./init-catalog";
+import { getStarterFacts } from "./scaffold-facts";
 
 describe("init catalog", () => {
   it("projects manifest files and each variant's configured source order", () => {
@@ -25,6 +26,52 @@ describe("init catalog", () => {
     }
   });
 
+  it("keeps the starter palette and direct UI imports separate from its variant design", () => {
+    const { scaffolds } = buildInitCatalog();
+    const landing = scaffolds.find(({ id }) => id === "landing-page")!;
+    expect(landing.palette.tone).toBe("light");
+    expect(landing.components).toEqual(["badge", "button", "card", "separator"]);
+    expect(landing.manualMode).toBe("inspirational");
+    const asymmetric = landing.variants.find(({ id }) => id === "asymmetric-stack")!;
+    const owner = variants.getVariantById(landing.id, asymmetric.id)!;
+    expect(asymmetric).toMatchObject({
+      colorMode: owner.colorMode,
+      themeTokens: owner.themeTokens,
+      fontPairings: owner.fontPairings,
+      layouts: owner.signaturePatterns!.layouts,
+      motifs: owner.signaturePatterns!.motifs,
+    });
+    expect(asymmetric.themeTokens!.primary).not.toBe(landing.palette.primary);
+    expect(asymmetric.templates[0]).toMatchObject({
+      addendum: "hit",
+      reviewStatus: "generated",
+      reviewNotes: null,
+    });
+    expect(scaffolds.find(({ id }) => id === "dashboard")).toMatchObject({
+      palette: { tone: "dark" },
+      manualMode: "structural",
+    });
+    expect(scaffolds.find(({ id }) => id === "projekt-bas-app")?.manualMode).toBe("inspirational");
+  });
+
+  it("leaves unresolved colors unknown and only lists imports in starter TSX", () => {
+    const result = getStarterFacts({
+      id: "landing-page",
+      files: [
+        { path: "app/globals.css", content: "@theme { --color-background: var(--surface); }" },
+        { path: "app/page.tsx", content: 'const help = "@/components/ui/dialog";' },
+        { path: "README.md", content: 'import { Button } from "@/components/ui/button";' },
+      ],
+    });
+    expect(result.palette).toEqual({
+      background: "var(--surface)",
+      foreground: null,
+      primary: null,
+      tone: "unknown",
+    });
+    expect(result.components).toEqual([]);
+  });
+
   it("distinguishes primary, fallback, curated-off and empty branches", () => {
     const { scaffolds } = buildInitCatalog();
     const app = scaffolds.find(({ id }) => id === "app-shell")!;
@@ -33,6 +80,8 @@ describe("init catalog", () => {
     expect(reviewed).toMatchObject({
       title: "AEGIS-Ω",
       category: "ai",
+      reviewStatus: "reviewed",
+      reviewNotes: expect.stringContaining("quantum-aegis"),
       eligibility: "eligible",
       availability: "preview-fit",
       addendum: "hit",
@@ -57,6 +106,8 @@ describe("init catalog", () => {
         availability: "disabled",
         eligibility: "eligible",
         addendum: "disabled",
+        reviewStatus: "disabled",
+        reviewNotes: expect.any(String),
         paths: [],
       });
     }
@@ -90,6 +141,8 @@ describe("init catalog", () => {
         eligibility: "unknown-template",
         availability: "ineligible",
         addendum: "missing",
+        reviewStatus: null,
+        reviewNotes: null,
         paths: [],
       });
       expect(disallowed).toMatchObject({

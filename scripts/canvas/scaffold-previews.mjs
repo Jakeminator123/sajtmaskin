@@ -24,6 +24,7 @@ const INDEX = path.join(OUT, "index.json");
 const SOURCE_ROOT = "src/lib/gen/scaffolds";
 const URL_ROOT = "/demo/scaffold-previews";
 const VIEWPORT = { width: 1120, height: 920 };
+const MOBILE_VIEWPORT = { width: 390, height: 844 };
 const PREVIEW_URL = "http://scaffold-preview.invalid/";
 const FONT_FALLBACK = ".starter-system-font { --font-sans: system-ui, sans-serif; }";
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -100,7 +101,7 @@ function addPreviewModules(files, { route, pagePath }) {
   `);
   files.set("/__next-image.tsx", `
     export default function Image({ alt, className, fill, height, width }) {
-      return <span role="img" aria-label={alt} className={className} style={{
+      return <span data-starter-image="" role="img" aria-label={alt} className={className} style={{
         position: fill ? "absolute" : "relative",
         inset: fill ? 0 : undefined,
         width: fill ? "100%" : width,
@@ -201,6 +202,24 @@ function launchOptions() {
   return executablePath ? { executablePath } : {};
 }
 
+/** Element boxes intersecting the first viewport, measured in CSS pixels from its top left. */
+function measureLayout(page) {
+  return page.evaluate(() => {
+    function firstVisible(selector) {
+      for (const el of document.querySelectorAll(selector)) {
+        const box = el.getBoundingClientRect();
+        if (!el.checkVisibility() || box.width <= 0 || box.height <= 0 ||
+            box.right <= 0 || box.bottom <= 0 || box.x >= innerWidth || box.y >= innerHeight) continue;
+        return { x: Math.round(box.x), y: Math.round(box.y),
+          width: Math.round(box.width), height: Math.round(box.height) };
+      }
+      return null;
+    }
+    return { width: innerWidth, height: innerHeight, heading: firstVisible("h1"),
+      image: firstVisible("img, [data-starter-image]") };
+  });
+}
+
 async function capture(browser, starter) {
   const { script, styles } = await compileStarter(starter);
   const context = await browser.newContext({
@@ -234,7 +253,10 @@ async function capture(browser, starter) {
       throw new Error(`Could not capture ${starter.entry.id}: ${state.error ?? errors.join(", ")}`);
     }
     const png = await page.screenshot({ animations: "disabled" });
-    return await sharp(png).webp({ quality: 89 }).toBuffer();
+    const desktop = await measureLayout(page);
+    await page.setViewportSize(MOBILE_VIEWPORT);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    return { image: await sharp(png).webp({ quality: 89 }).toBuffer(), layout: [desktop, await measureLayout(page)] };
   } finally {
     await context.close();
   }
@@ -243,13 +265,25 @@ async function capture(browser, starter) {
 async function verify(starters) {
   const index = JSON.parse(await readFile(INDEX, "utf8"));
   const { schemaVersion, previews } = index;
-  if (schemaVersion !== 1 || previews.length !== starters.length) {
+  if (schemaVersion !== 2 || previews.length !== starters.length) {
     throw new Error("Starter preview index does not match the runtime registry");
   }
   for (const { entry } of starters) {
     const recorded = previews.find(({ id }) => id === entry.id);
     for (const [key, value] of Object.entries(entry)) {
       if (recorded?.[key] !== value) throw new Error(`Stale ${entry.id} preview field ${key}`);
+    }
+    for (const [i, viewport] of [VIEWPORT, MOBILE_VIEWPORT].entries()) {
+      const measurement = recorded.layout?.[i];
+      if (measurement?.width !== viewport.width || measurement.height !== viewport.height) {
+        throw new Error(`Missing ${entry.id} layout at ${viewport.width}px`);
+      }
+      for (const box of [measurement.heading, measurement.image]) {
+        if (box === null) continue;
+        if (!box || ![box.x, box.y, box.width, box.height].every(Number.isFinite) || box.width <= 0 || box.height <= 0) {
+          throw new Error(`Invalid element box for ${entry.id}`);
+        }
+      }
     }
     const image = await readFile(path.join(OUT, `${entry.id}.webp`));
     const { width, height, format } = await sharp(image).metadata();
@@ -266,8 +300,8 @@ async function generate(starters) {
   const shots = [];
   try {
     for (const starter of starters) {
-      const image = await capture(browser, starter);
-      shots.push({ entry: { ...starter.entry, imageSha256: sha256(image) }, image });
+      const { image, layout } = await capture(browser, starter);
+      shots.push({ entry: { ...starter.entry, layout, imageSha256: sha256(image) }, image });
       console.log(`Captured ${starter.entry.id} ${starter.entry.route}`);
     }
   } finally {
@@ -276,8 +310,8 @@ async function generate(starters) {
   await mkdir(OUT, { recursive: true });
   await Promise.all(shots.map(({ entry, image }) => writeFile(path.join(OUT, `${entry.id}.webp`), image)));
   const index = {
-    schemaVersion: 1,
-    capture: { kind: "offline-starter-render", scope: "desktop-viewport", font: "system", externalImages: "placeholders" },
+    schemaVersion: 2,
+    capture: { kind: "offline-starter-render", scope: "desktop-viewport", layout: "desktop-and-mobile", font: "system", externalImages: "placeholders" },
     previews: shots.map(({ entry }) => entry),
   };
   await writeFile(INDEX, JSON.stringify(index, null, 2) + "\n");

@@ -1,7 +1,11 @@
 import { z } from "zod";
-import { mergeDossierIdCapabilities } from "@/lib/builder/dossier-id-request";
+import {
+  buildAddDossierMessage,
+  mergeDossierIdCapabilities,
+} from "@/lib/builder/dossier-id-request";
 import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
 import { simplifiedBriefSchema, siteBriefSchema } from "@/lib/builder/site-brief-generation";
+import { buildRecipeSearchIntents } from "@/lib/gen/data/shadcn-recipe-search";
 import { getDossierById, getDossiersByCapability } from "@/lib/gen/dossiers/registry";
 import { resolveOrchestrationBase } from "@/lib/gen/orchestrate/resolve-base";
 import type { OrchestrationInput } from "@/lib/gen/orchestrate/types";
@@ -22,6 +26,7 @@ const requestSchema = z.object({
   example: z.boolean().optional(),
   scaffoldId: z.string().max(80).nullish(),
   variantId: z.string().max(160).nullish(),
+  dossierIds: z.array(z.string().min(1).max(128)).max(64).optional(),
 });
 
 export class CanvasInputError extends Error {}
@@ -51,14 +56,21 @@ export async function inspectInit(input: unknown) {
     prompt,
     scaffoldId: hintScaffold?.id,
   }).variant;
+  const requestedIds = Array.from(new Set(parsed.data.dossierIds));
+  const blockMessages = requestedIds.map((id) => {
+    const entry = getDossierById(id);
+    if (!entry) throw new CanvasInputError("Okänt byggblock: " + id);
+    return buildAddDossierMessage(entry);
+  });
+  const requestText = [prompt, ...blockMessages].join("\n");
   const detection = mergeDossierIdCapabilities(
-    detectFollowUpCapabilities(prompt, { mode: "init" }),
-    prompt,
+    detectFollowUpCapabilities(requestText, { mode: "init" }),
+    requestText,
     (id) => getDossierById(id)?.capability ?? null,
   );
   const inputBase: OrchestrationInput = {
     prompt,
-    rawPrompt: prompt,
+    rawPrompt: requestText,
     brief,
     buildIntent: "website",
     generationMode: "init",
@@ -154,7 +166,9 @@ export async function inspectInit(input: unknown) {
       : null,
     routes: base.routePlan,
     routeFiles: projectRouteFiles(base.routePlan.routes, scaffold?.files ?? []),
+    uiRecipeIntents: buildRecipeSearchIntents(base.capabilities, prompt),
     dossiers: {
+      requestedIds,
       available: selection !== null,
       poolSize: selection?.poolSize ?? 0,
       selected:

@@ -1,3 +1,5 @@
+import { ComponentLibrary, DossierLibrary } from "@/components/atlas/block-library";
+import { CatalogOverview, PolicyGuide } from "@/components/atlas/scaffold-insights";
 import { ScaffoldGallery } from "@/components/atlas/scaffold-gallery";
 import { stageEvidence } from "@/components/atlas/init-evidence";
 import { useCanvasCatalog } from "./catalog-context";
@@ -54,6 +56,8 @@ export function PlanDetail({
   variantId,
   busy,
   onChoice,
+  onDossiers,
+  onNavigate,
   sketch,
   onSketch,
 }: {
@@ -63,6 +67,8 @@ export function PlanDetail({
   variantId: string;
   busy: boolean;
   onChoice: (scaffold: string, variant: string) => void;
+  onDossiers: (ids: string[]) => void;
+  onNavigate: (stage: StageId) => void;
   sketch: PageSketch;
   onSketch: (key: string, change: PageSketch[string]) => void;
 }) {
@@ -70,6 +76,17 @@ export function PlanDetail({
   const browsing =
     catalog && (id === "scaffold" || id === "variant") ? (
       <Group title={stageEvidence[id].question!}>
+        {id === "scaffold" && <CatalogOverview scaffolds={catalog.scaffolds} />}
+        {id === "variant" && plan && (
+          <button className="sf-action" onClick={() => onNavigate("dossiers")}>
+            Välj funktionspaket →
+          </button>
+        )}
+        {id === "scaffold" && plan && (
+          <button className="sf-action" onClick={() => onNavigate("variant")}>
+            Jämför varianter →
+          </button>
+        )}
         <ScaffoldGallery
           scaffolds={
             id === "variant" && plan?.scaffold
@@ -84,6 +101,14 @@ export function PlanDetail({
         />
       </Group>
     ) : null;
+  const library = catalog && (
+    <DossierLibrary
+      items={catalog.dossiers}
+      requested={plan?.dossiers.requestedIds}
+      onApply={onDossiers}
+      busy={busy}
+    />
+  );
   if (id === "agent")
     return (
       <Group title="Möjliga utfall">
@@ -110,10 +135,25 @@ export function PlanDetail({
           ))}
         </ol>
         <p className="init-note">Beskrivet steg. Provläget stannar vid byggunderlaget.</p>
+        {id === "verify" && catalog && <PolicyGuide sheet={catalog} />}
       </Group>
     );
   }
-  if (!plan && browsing) return browsing;
+  if (!plan && browsing)
+    return (
+      <>
+        {browsing}
+        {id === "scaffold" && catalog && <PolicyGuide sheet={catalog} />}
+      </>
+    );
+  if (!plan && id === "dossiers" && library) return library;
+  if (!plan && id === "package" && catalog)
+    return (
+      <>
+        <PolicyGuide sheet={catalog} />
+        <ComponentLibrary sheet={catalog} />
+      </>
+    );
   if (!plan)
     return (
       <p className="init-note">Starta en genomgång från Beställning för att se utfallet här.</p>
@@ -211,6 +251,7 @@ export function PlanDetail({
                   </ul>
                 </details>
               )}
+              {catalog && <PolicyGuide sheet={catalog} />}
               <Group title="Användning i modellprompten">
                 <code>{plan.scaffold.serializeMode}</code>
               </Group>
@@ -227,6 +268,13 @@ export function PlanDetail({
     case "dossiers":
       return (
         <>
+          {library}
+          <Group title="Begärda via ditt katalogval">
+            <Tokens
+              values={plan.dossiers.requestedIds ?? []}
+              empty="Inga byggblock tillagda via katalogen."
+            />
+          </Group>
           <Group title="Valda i designsteget">
             {plan.dossiers.selected.length ? (
               <ul className="init-list">
@@ -249,6 +297,15 @@ export function PlanDetail({
           </Group>
           <Group title="Uppskjutet till integrationssteget">
             <Tokens values={plan.dossiers.deferred} empty="Inga uppskjutna funktioner." />
+            {plan.dossiers.deferred.length > 0 && (
+              <>
+                <small>Leverantörs-id som följer med till F3</small>
+                <Tokens
+                  values={plan.dossiers.deferredIds ?? []}
+                  empty="Funktionen är uppskjuten. Leverantören kan bestämmas i integrationssteget."
+                />
+              </>
+            )}
           </Group>
           {plan.dossiers.unmatched.length > 0 && (
             <Group title="Utan valt dossier">
@@ -346,6 +403,12 @@ export function PlanDetail({
     case "package":
       return (
         <>
+          {catalog && (
+            <>
+              <PolicyGuide sheet={catalog} />
+              <ComponentLibrary sheet={catalog} intents={plan.uiRecipeIntents} />
+            </>
+          )}
           <Group title="Beräknat BuildSpec">
             <dl className="init-pairs">
               {Object.entries(plan.buildSpec).map(([k, v]) => (

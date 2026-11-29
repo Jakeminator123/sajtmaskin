@@ -36,6 +36,7 @@ export const stageEvidence: Record<StageId, { test: string; inspect: string; que
     },
     dossiers: {
       test: "src/lib/gen/orchestrate/native-video-dossier.test.ts",
+      question: "Vilka funktioner vill du lägga till på kundens sajt?",
       inspect:
         "Provet visar vilka paket som valdes, vilka alternativ som fanns och vilka integrationsförmågor som sköts upp till F3.",
     },
@@ -53,7 +54,7 @@ export const stageEvidence: Record<StageId, { test: string; inspect: string; que
     addendum: {
       test: "src/lib/gen/scaffold-variants/variant-template-addendum.test.ts",
       inspect:
-        "Mallens id slår upp granskade utdrag. Arkivets SHA och kurateringen avgör om de är giltiga. Expandera en källmall för att se filnamnen.",
+        "Mallens id slår upp maskinellt genererade eller manuellt granskade utdrag. Arkivets SHA och kurateringen avgör om de är giltiga. Expandera en källmall för att se filnamnen.",
     },
     package: {
       test: "src/lib/gen/orchestrate/source-receipt.test.ts",

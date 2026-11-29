@@ -5,10 +5,12 @@ import {
   type VariantTemplateCandidateEligibility,
 } from "../gen/scaffold-variants/template-inspiration";
 import {
+  getVariantTemplateReviewMetadata,
   resolveVariantTemplateAddendum,
   type VariantTemplateAddendumResolution,
 } from "../gen/scaffold-variants/variant-template-addendum";
 import { getAllScaffolds } from "../gen/scaffolds/registry";
+import { getStarterFacts } from "./scaffold-facts";
 
 type TemplateAvailability = "preview-fit" | "preview-fallback" | "disabled" | "ineligible";
 
@@ -35,6 +37,7 @@ function projectTemplate(id: string) {
     eligibility,
     availability: templateAvailability(eligibility, state, metadata?.previewFits),
     addendum: state,
+    ...getVariantTemplateReviewMetadata(id),
     paths: (structuralReferences ?? []).map(({ path }) => path),
   };
 }
@@ -47,10 +50,18 @@ export function buildInitCatalog() {
       label: scaffold.label,
       description: scaffold.description,
       files: scaffold.files.map(({ path }) => path),
+      ...getStarterFacts(scaffold),
       variants: getVariantsForScaffold(scaffold.id).map((variant) => ({
         id: variant.id,
         label: variant.label,
         motif: variant.signatureMotif,
+        colorMode: variant.colorMode,
+        keywords: variant.keywords,
+        promptHints: variant.promptHints,
+        themeTokens: variant.themeTokens ?? null,
+        fontPairings: variant.fontPairings,
+        layouts: variant.signaturePatterns?.layouts ?? [],
+        motifs: variant.signaturePatterns?.motifs ?? [],
         templates: (variant.sourceTemplateIds ?? []).map(projectTemplate),
       })),
     })),
