@@ -4,6 +4,7 @@ import { motion, type DragControls } from "framer-motion";
 import { GripHorizontal, Maximize2, Minimize2, PhoneOff, Send } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { AlinaStage } from "@/components/avatar/alina-stage";
+import { requestedAlinaExpression, type AlinaExpression } from "@/lib/avatar/alina-expression";
 import { VoiceRecorder } from "@/components/forms/voice-recorder";
 import { alinaSpeechVersion } from "@/lib/openclaw/alina-speech";
 import { decideOpenClawRoutingIntent } from "@/lib/openclaw/chat-context-policy";
@@ -26,7 +27,7 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
   const [showFull, setShowFull] = useState(false);
   const [sources, setSources] = useState<string[]>([]);
   const [error, setError] = useState("");
-  const [turn, setTurn] = useState<string>();
+  const [turn, setTurn] = useState<{ id: string; expression?: AlinaExpression }>();
   const [reply, setReply] = useState<{ id: string; text: string; summary: boolean } | null>(null);
   const [caption, setCaption] = useState("");
   const request = useRef<AbortController | null>(null);
@@ -62,13 +63,14 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
     }
     const id = crypto.randomUUID();
     setError("");
-    setTurn(id);
+    const expression = requestedAlinaExpression(question);
+    setTurn({ id, expression });
     setReply(null);
     setShowFull(false);
     setSources([]);
     setDraft((current) => current.trim() === question ? "" : current);
 
-    const order = demoCallOrder(state, question);
+    const order = expression ? null : demoCallOrder(state, question);
     if (order?.instruction) {
       studio.submit(order.instruction, state.selectedSection, true);
       speak(id, state.pending ? "Jag har lagt ändringen i demokön." : "Jag startar demobygget.");
@@ -148,7 +150,7 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
         </button>
       </header>
       <div hidden={minimized} className="w-[min(21rem,calc(100vw-3rem))] max-w-full">
-        <AlinaStage draft={draft} userTurn={turn} reply={reply} waitingForModel={busy && considering} interrupted={Boolean(error)} />
+        <AlinaStage draft={draft} userTurn={turn?.id} expression={turn?.expression} reply={reply} waitingForModel={busy && considering} interrupted={Boolean(error)} />
         <div role="status" className="max-h-24 overflow-auto px-3 pt-1 text-sm">
           {error || (busy ? "Alina svarar…" : reply?.summary && !showFull ? reply.text : caption)}
         </div>

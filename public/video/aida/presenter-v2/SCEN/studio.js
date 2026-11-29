@@ -23,14 +23,19 @@ const idlePaths = {
   hair: "05-harkli.mp4?v=4",
   coffee: "VARIANTER/kaffepaus.mp4",
   listening: "VARIANTER/sidoblick-armgest.mp4",
+  turn: "VARIANTER/liten-sidovandning.mp4",
+  focus: "VARIANTER/samlade-bryn.mp4",
+  hand: "VARIANTER/liten-handgest.mp4",
+  collar: "VARIANTER/hand-vid-nyckelbenet.mp4",
 };
 const gestureGroups = {
-  blink: { label: "Blinkning", clips: { blink: "Blinkning" } },
-  glance: { label: "Blick åt sidan", clips: { glance: "Sidoblick", listening: "Sidoblick och armgest" } },
+  blink: { label: "Ögon och bryn", clips: { blink: "Blinkning", focus: "Samlade bryn" } },
+  glance: { label: "Blick åt sidan", clips: { glance: "Sidoblick", turn: "Liten sidovändning", listening: "Sidoblick och armgest" } },
   nod: { label: "Nick", clips: { nod: "Nick" } },
-  hair: { label: "Hårkli", clips: { hair: "Hårkli" } },
+  hair: { label: "Handrörelser", clips: { hair: "Hårkli", hand: "Liten handgest", collar: "Hand vid nyckelbenet" } },
   coffee: { label: "Kaffepaus", clips: { coffee: "Kaffepaus" } },
 };
+const expressions = { arg: "Arg", glad: "Glad", imponerad: "Imponerad", forvirrad: "Förvirrad" };
 let config = {
   enabled: true,
   scene: "kvall",
@@ -226,7 +231,8 @@ async function play(url, state, withSound = false, startAt = 0) {
 function playIdle(clip = "breath") {
   stopTrack();
   idle = clip;
-  void play("../IDLE/" + idlePaths[clip], "A-IDLE");
+  const src = Object.hasOwn(expressions, clip) ? "../UTTRYCK/" + clip + ".mp4" : "../IDLE/" + idlePaths[clip];
+  void play(src, "A-IDLE");
 }
 function idleRemaining() {
   return lastActivity + (config.idleMinutes ?? 15) * 60000 - Date.now();
@@ -646,12 +652,14 @@ async function probe(compare) {
 }
 tryReply.onclick = () => probe(false);
 el("compare").onclick = () => probe(true);
-el("sample").onclick = () => {
+function auditionSpeech(src) {
   markActivity(false);
   cancelSpeech();
   el("line").textContent = "Hej, jag heter Alina. Jag öppnar mappen och visar dig bilden.";
-  void play("../TAL/alina-sanna-musetalk-1_25x.mp4", "A-TALK", true);
-};
+  void play("../TAL/" + src, "A-TALK", true);
+}
+el("sample").onclick = () => auditionSpeech("alina-sanna-musetalk-1_25x.mp4");
+el("motion-sample").onclick = () => auditionSpeech("tal-med-rorelse.mp4");
 el("computer").onclick = () => {
   markActivity(false);
   cancelSpeech();
@@ -664,6 +672,18 @@ el("sleep-preview").onclick = () => {
   cancelSpeech();
   startSleep();
 };
+function auditionGesture(clip) {
+  markActivity(false);
+  cancelSpeech();
+  playIdle(clip);
+}
+for (const [id, label] of Object.entries(expressions)) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.onclick = () => auditionGesture(id);
+  el("expressions").append(button);
+}
 for (const [id, group] of Object.entries(gestureGroups)) {
   const label = document.createElement("label");
   const output = document.createElement("output");
@@ -680,12 +700,7 @@ for (const [id, group] of Object.entries(gestureGroups)) {
     preview.type = "button";
     preview.textContent = title;
     preview.setAttribute("aria-label", "Provspela " + title.toLowerCase());
-    preview.onclick = () => {
-      markActivity(false);
-      cancelSpeech();
-      el("line").textContent = "";
-      playIdle(clip);
-    };
+    preview.onclick = () => auditionGesture(clip);
     previews.append(preview);
   }
   const row = document.createElement("div");
@@ -747,6 +762,9 @@ window.addEventListener("message", (event) => {
     currentTurn = event.data.turn;
     answerPending = true;
     markActivity(true);
+    const expression = event.data.expression;
+    if (phase === "A-IDLE" && !reduced.matches && typeof expression === "string" && Object.hasOwn(expressions, expression))
+      playIdle(expression);
   }
   if (event.data?.type === "alina:cancel" && event.data.turn === currentTurn) cancelSpeech();
   if (event.data?.type === "alina:wait" && event.data.turn === currentTurn && answerPending && !waitScheduled) {

@@ -1,16 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { AlinaExpression } from "@/lib/avatar/alina-expression";
 
 type Props = {
   reply: { id: string; text: string; summary: boolean } | null;
   draft: string;
   userTurn?: string;
+  expression?: AlinaExpression;
   interrupted?: boolean;
   waitingForModel?: boolean;
 };
 
-export function AlinaStage({ reply, draft, userTurn, interrupted, waitingForModel }: Props) {
+export function AlinaStage({ reply, draft, userTurn, expression, interrupted, waitingForModel }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
   const [ratio, setRatio] = useState(16 / 9);
@@ -45,8 +47,8 @@ export function AlinaStage({ reply, draft, userTurn, interrupted, waitingForMode
     const target = frame.current?.contentWindow;
     if (lastTurn.current) target?.postMessage({ type: "alina:cancel", turn: lastTurn.current }, location.origin);
     lastTurn.current = userTurn;
-    if (userTurn) target?.postMessage({ type: "alina:question", turn: userTurn }, location.origin);
-  }, [ready, userTurn, reply]);
+    if (userTurn) target?.postMessage({ type: "alina:question", turn: userTurn, expression }, location.origin);
+  }, [ready, userTurn, reply, expression]);
   useEffect(() => {
     if (ready && userTurn && (interrupted || waitingForModel))
       frame.current?.contentWindow?.postMessage({
