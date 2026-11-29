@@ -3,7 +3,9 @@ import { useDragControls } from "framer-motion";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DemoAlinaCall } from "./demo-alina-call";
-import { useStudio } from "../_lib/use-studio";
+import { createExampleWorkspace, studioReducer, useStudio } from "../_lib/use-studio";
+import { demoCallOrder } from "../_lib/alina-call";
+import { applyFollowUp } from "../_lib/mock-data";
 
 let transcribe: ((value: string) => void) | undefined;
 vi.mock("@/components/forms/voice-recorder", () => ({ VoiceRecorder: ({ onTranscript }: { onTranscript: (text: string) => void }) =>
@@ -37,6 +39,27 @@ function answer(text: string, proposal: string | null = null) {
 afterEach(() => { transcribe = undefined; vi.restoreAllMocks(); });
 
 describe("Alina i demobygget", () => {
+  it("skiljer accept från en framtida beställning i både samtalet och panelen, även efter versionsbyte", () => {
+    const base = createExampleWorkspace();
+    const first = base.versions[0];
+    const second = applyFollowUp(first, "Byt färg till grönt", null, 2);
+    const proposal = { instruction: "Lägg till bokning.", versionId: second.id, pendingSince: null };
+    const state = studioReducer({ ...base, versions: [first, second], activeVersionId: second.id }, {
+      type: "callReply", question: "Vad föreslår du?", answer: "En bokningssektion.", proposal,
+    });
+    const switched = studioReducer(state, { type: "selectVersion", id: first.id });
+    for (const text of ["Bygg förslaget", "Gör det", "Bygg den"]) {
+      const submit = { type: "submit", prompt: text, at: 1, target: null } as const;
+      expect(demoCallOrder(state, text)?.instruction).toContain(proposal.instruction);
+      expect(studioReducer(state, submit).pending?.version.prompt).toContain(proposal.instruction);
+      expect(demoCallOrder(switched, text)?.clarify).toBe(true);
+      expect(studioReducer(switched, submit).pending).toBeNull();
+    }
+    for (const text of ["Bygg den om jag bekräftar", "Bygg det när jag säger till", "Ändra färgen till röd när jag säger till", "Lägg till en sektion eller borde jag vänta?"]) {
+      expect(demoCallOrder(state, text)).toBeNull();
+      expect(studioReducer(state, { type: "submit", prompt: text, at: 1, target: null }).pending).toBeNull();
+    }
+  });
   it.each(["samtalet", "panelen"])("kräver en mänsklig byggorder i %s och bygger det diskuterade förslaget", async (surface) => {
     const fetcher = vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(answer("Jo tack!"))
@@ -84,6 +107,20 @@ describe("Alina i demobygget", () => {
     expect(screen.queryByRole("button", { name: "Bygg förslaget" })).toBeNull();
     send("Bygg den");
     expect(screen.getByTestId("video").textContent).toMatch(/Vilken ändring/);
+    expect(screen.getByTestId("build").textContent).toBe("");
+  });
+  it("bevarar ett sent transkript i utkastet när en skriven fråga väntar och användaren har börjat skriva igen", async () => {
+    let finish!: (response: Response) => void;
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    render(<Scenario />);
+    fireEvent.click(screen.getByRole("button", { name: "Spela in" }));
+    send("Hur är läget?");
+    const input = screen.getByLabelText("Skriv till Alina") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Min idé." } });
+    await act(async () => transcribe?.("Lägg till bokning."));
+    await act(async () => finish(answer("Det är fint.")));
+    expect(input.value).toBe("Min idé. Lägg till bokning.");
+    expect(fetcher).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("build").textContent).toBe("");
   });
   it("tystar ett sent svar efter stängning och bevarar ett nytt utkast vid fel", async () => {

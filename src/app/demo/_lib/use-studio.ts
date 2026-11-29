@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useReducer } from "react";
-import { classifyComposerIntent, isFirstBuildReference, isReadOnlyComposerRequest } from "@/lib/builder/composer-route";
-import { currentDemoProposal, type DemoProposal } from "./alina-call";
+import { classifyComposerIntent } from "@/lib/builder/composer-route";
+import { demoCallOrder, type DemoProposal } from "./alina-call";
 import {
   EXAMPLE_PROMPTS,
   FIRST_BUILD_STEPS,
@@ -32,7 +32,7 @@ export type ChatMessage =
       status?: "queued" | "dropped";
     }
   | { id: string; role: "build"; versionId: string; first: boolean; cancelled?: boolean }
-  | { id: string; role: "assistant"; text: string; versionId: string | null; changed: SectionId[]; demoProposal?: DemoProposal };
+  | { id: string; role: "assistant"; text: string; versionId: string | null; changed: SectionId[]; fromAlina?: boolean; demoProposal?: DemoProposal };
 
 export type PendingBuild = {
   version: SiteVersion;
@@ -172,7 +172,7 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
         messages: [
           ...state.messages,
           { id: nextId("m"), role: "user", text: action.question, target: null },
-          { id: nextId("m"), role: "assistant", text: action.answer, versionId: null, changed: [], demoProposal: action.proposal },
+          { id: nextId("m"), role: "assistant", text: action.answer, versionId: null, changed: [], fromAlina: true, demoProposal: action.proposal },
         ],
       };
     case "start":
@@ -181,19 +181,14 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
       });
     case "submit": {
       const last = state.messages.at(-1);
-      if (!action.confirmed && state.composerMode !== "ask" && last?.role === "assistant" &&
-          last.demoProposal && isFirstBuildReference(action.prompt) && !isReadOnlyComposerRequest(action.prompt)) {
-        const proposal = currentDemoProposal(state);
-        if (!proposal) return studioReducer(state, {
-          type: "callReply", question: action.prompt, answer: "Vilken ändring vill du prova i den här versionen?",
-        });
-        return studioReducer(state, { ...action, prompt: proposal.instruction + "\n" + action.prompt, confirmed: true });
-      }
+      const followsCall = !action.confirmed && last?.role === "assistant" && last.fromAlina;
+      const order = followsCall ? demoCallOrder(state, action.prompt) : null;
+      const buildPrompt = order?.instruction ?? action.prompt;
       const active = state.versions.find((v) => v.id === state.activeVersionId) ?? null;
       const messageId = nextId("m");
 
-      const asksForReply = state.composerMode === "ask" ||
-        (!action.confirmed && state.composerMode === "auto" && Boolean(active || state.pending) &&
+      const asksForReply = state.composerMode === "ask" || (followsCall && !order?.instruction) ||
+        (!action.confirmed && !order?.instruction && state.composerMode === "auto" && Boolean(active || state.pending) &&
           classifyComposerIntent(action.prompt) === "agent");
       // Avgör avsikten när meddelandet skickas. Bara bygguppdrag går i kön,
       // så ett senare lägesbyte kan inte göra en fråga till en ändring.
@@ -205,7 +200,7 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
           messages: [
             ...state.messages,
             { id: messageId, role: "user", text: action.prompt, target: action.target },
-            { id: nextId("m"), role: "assistant", text: ASK_REPLY, versionId: null, changed: [] },
+            { id: nextId("m"), role: "assistant", text: order?.clarify ? "Vilken ändring vill du prova i den här versionen?" : ASK_REPLY, versionId: null, changed: [] },
           ],
         };
       }
@@ -224,7 +219,7 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
               status: "queued",
             },
           ],
-          queue: [...state.queue, { messageId, prompt: action.prompt, target: action.target }],
+          queue: [...state.queue, { messageId, prompt: buildPrompt, target: action.target }],
         };
       }
 
@@ -236,7 +231,7 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
             { id: messageId, role: "user", text: action.prompt, target: action.target },
           ],
         },
-        action.prompt,
+        buildPrompt,
         action.target,
         action.at,
         active,

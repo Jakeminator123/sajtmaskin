@@ -1,6 +1,7 @@
 import {
   isActionableSiteProposal,
   isFirstBuildReference,
+  isImplicitProposalAcceptance,
   isPoliteSiteChange,
   isReadOnlyComposerRequest,
 } from "@/lib/builder/composer-route";
@@ -29,13 +30,18 @@ export function describeDemo(studio: Studio) {
   };
 }
 
-export function demoCallOrder(studio: Studio, text: string) {
-  if (studio.state.composerMode === "ask" || isReadOnlyComposerRequest(text)) return null;
-  if (isFirstBuildReference(text)) {
-    const proposal = currentDemoProposal(studio.state);
+const namedProposal = /^(?:(?:ja|okej|ok|snälla|please)[\s,]+)*(?:bygg|genomför|implementera|build|implement)\s+(?:(?:ditt|det|the|your)\s+)?(?:förslag(?:et)?|proposal)(?:\s+(?:nu|tack|now|please))?[\s.!]*$/iu;
+const deferredOrder = /(?:^|[\s,])(?:(?:när|om|innan|förrän|when|if|once|until|before)\s+(?:jag|vi|du|ni|i|we|you)\b|(?:vänta|avvakta|senare|kanske|later|maybe)\b|(?:eller|or)\s+(?:ska(?:ll)?|borde|bör|skulle|should|could)\b)/iu;
+
+export function demoCallOrder(state: StudioState, text: string) {
+  const polite = isPoliteSiteChange(text);
+  if (state.composerMode === "ask" || isReadOnlyComposerRequest(text) || deferredOrder.test(text) ||
+      (/[?？]/u.test(text) && !polite)) return null;
+  if (isFirstBuildReference(text) || isImplicitProposalAcceptance(text) || namedProposal.test(text)) {
+    const proposal = currentDemoProposal(state);
     if (!proposal) return { clarify: true } as const;
     return { instruction: proposal.instruction + "\n" + text } as const;
   }
-  if (isActionableSiteProposal(text) || isPoliteSiteChange(text)) return { instruction: text } as const;
+  if (isActionableSiteProposal(text) || polite) return { instruction: text } as const;
   return null;
 }

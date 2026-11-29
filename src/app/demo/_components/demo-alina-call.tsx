@@ -26,14 +26,22 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
   const [reply, setReply] = useState<{ id: string; text: string; summary: boolean } | null>(null);
   const [caption, setCaption] = useState("");
   const request = useRef<AbortController | null>(null);
-  const latestSend = useRef<((input: string) => Promise<void>) | null>(null);
+  const deliverTranscript = useRef<((input: string) => void) | null>(null);
   const { state } = studio;
   const proposal = currentDemoProposal(state);
 
   useLayoutEffect(() => () => { request.current?.abort(); }, []);
   useLayoutEffect(() => {
-    latestSend.current = send;
-    return () => { latestSend.current = null; };
+    deliverTranscript.current = (text) => {
+      const spoken = text.trim();
+      if (!spoken) return;
+      if (request.current || draft.trim()) {
+        setDraft((current) => [current.trimEnd(), spoken].filter(Boolean).join(" "));
+      } else {
+        void send(spoken);
+      }
+    };
+    return () => { deliverTranscript.current = null; };
   });
 
   function speak(id: string, answer: string) {
@@ -54,7 +62,7 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
     setReply(null);
     setDraft((current) => current.trim() === question ? "" : current);
 
-    const order = demoCallOrder(studio, question);
+    const order = demoCallOrder(state, question);
     if (order?.instruction) {
       studio.submit(order.instruction, state.selectedSection, true);
       speak(id, state.pending ? "Jag har lagt ändringen i demokön." : "Jag startar demobygget.");
@@ -116,7 +124,7 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
         <button type="button" aria-label={minimized ? "Visa Alina" : "Minimera samtalet"} className="rounded p-1.5 hover:bg-white/10" onClick={() => setMinimized(!minimized)}>
           {minimized ? <Maximize2 size={15} /> : <Minimize2 size={15} />}
         </button>
-        <button type="button" aria-label="Avsluta samtalet" className="rounded p-1.5 text-rose-300 hover:bg-white/10" onClick={() => { request.current?.abort(); latestSend.current = null; onClose(); }}>
+        <button type="button" aria-label="Avsluta samtalet" className="rounded p-1.5 text-rose-300 hover:bg-white/10" onClick={() => { request.current?.abort(); deliverTranscript.current = null; onClose(); }}>
           <PhoneOff size={16} />
         </button>
       </header>
@@ -129,7 +137,7 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
           <button type="button" className="mx-3 mt-2 rounded-full border border-white/20 px-3 py-1 text-xs" onClick={() => void send("Bygg den")}>Bygg förslaget</button>
         )}
         <form className="flex items-center gap-2 p-3" onSubmit={(event) => { event.preventDefault(); void send(draft); }}>
-          <VoiceRecorder compact language="sv" disabled={busy} onTranscript={(text) => void latestSend.current?.(text)} />
+          <VoiceRecorder compact language="sv" disabled={busy} onTranscript={(text) => deliverTranscript.current?.(text)} />
           <input aria-label="Skriv till Alina" placeholder="Skriv till Alina…" value={draft} onChange={(event) => setDraft(event.target.value)}
             className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/20 px-2 py-2 text-sm" />
           <button type="submit" aria-label="Skicka till Alina" disabled={busy || !draft.trim()} className="rounded-lg bg-blue-600 p-2 disabled:opacity-40"><Send size={16} /></button>
