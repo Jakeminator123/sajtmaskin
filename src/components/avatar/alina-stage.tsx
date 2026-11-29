@@ -62,13 +62,17 @@ export function AlinaStage({ reply, draft, userTurn, interrupted, waitingForMode
     lastSent.current = reply.id;
   }, [ready, reply, userTurn]);
   return (
-    <div className="shrink-0 bg-[#161b20] px-1">
+    <div className="shrink-0 px-1">
       <iframe
         ref={frame}
         title="Alina i studion"
         src="/video/aida/presenter-v2/SCEN/index.html?embed=1"
         allow="autoplay"
-        style={{ aspectRatio: ratio, width: `min(100%, ${40 * ratio}dvh)` }}
+        style={{
+          colorScheme: "dark",
+          aspectRatio: ratio,
+          width: `min(100%, ${40 * ratio}dvh)`,
+        }}
         className="mx-auto block border-0"
       />
     </div>

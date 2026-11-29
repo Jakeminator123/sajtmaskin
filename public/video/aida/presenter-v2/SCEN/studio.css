@@ -339,6 +339,17 @@ button[type="submit"] {
   background: #bfd4bf;
   color: #19281d;
 }
+:root:has(> body.embedded) {
+  --surround: transparent;
+}
+.embedded .sill {
+  display: none;
+}
+/* Let the chat show through below the ledge. Waking hands can reach across it. */
+.embedded #outgoing,
+.embedded .stage:not([data-state="SOMNAR"], [data-state="VAKNAR"]) #person {
+  clip-path: inset(0 0 var(--sill-height));
+}
 .embedded main {
   padding: 0;
 }
