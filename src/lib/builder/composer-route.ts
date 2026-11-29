@@ -220,10 +220,60 @@ function normalize(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-function isSocialMessage(text: string): boolean {
+export function isSocialMessage(text: string): boolean {
   return /^(?:(?:hej(?: hej)?|hejsan|hallå|god morgon|god kväll|hi|hello)(?:[\s,!]+(?:hur (?:är läget|mår du)|how are you))?|hur (?:är läget|mår du)|tack(?: så mycket)?|thanks|thank you|how are you)[\s.!?？]*$/iu.test(text.trim());
 }
 
+function firstSiteRequest(text: string): { target: string; canReferToBuild: boolean } | null {
+  const request = normalize(text).replace(/^(?:(?:ja|okej|yes|ok|okay|hej|hi|snälla|vänligen|please)[\s,.!]+)+/iu, "");
+  const polite = POLITE_BUILD_REQUEST.exec(request);
+  const opener = polite ?? /^(?:bygg|skapa|gör|designa|build|create|make|design)\s+/iu.exec(request);
+  if (!opener || !/(?:bygg(?:a)?|skapa|gör(?:a)?|designa?|build|create|make)$/iu.test(opener[0].trim())) return null;
+  return {
+    target: request.slice(opener[0].length).trim(),
+    canReferToBuild: /(?:bygg(?:a)?|skapa|build|create)$/iu.test(opener[0].trim()),
+  };
+}
+
+function refersToDiscussedSite(target: string): boolean {
+  const pronoun = /^(?:den|det|så|it|that)(?:[\s,.!?？]*$|[\s,]+(?:tack|nu|sedan|precis|gärna|med|utan|enligt|utifrån|som|för|please|now|with|without|according|as|for)(?=[\s,.!?？]|$))/iu;
+  const discussion = /(?:enligt|utifrån) (?:ditt |vårt |vår |ert |den |det )?(?:förslag(?:et)?|diskussion(?:en)?|samtal(?:et)?)|som (?:vi diskuterade|vi pratade om|du föreslog)|as (?:discussed|you suggested)/iu;
+  if (pronoun.test(target)) return true;
+  const reference = discussion.exec(target);
+  if (!reference) return false;
+  const namedObject = target.slice(0, reference.index).trim();
+  return !namedObject || hasFirstSiteObject(namedObject);
+}
+
+/** Keep the brief even when the user adds instructions to "build it". */
+export function isFirstBuildReference(text: string): boolean {
+  const request = firstSiteRequest(text);
+  return Boolean(request?.canReferToBuild && refersToDiscussedSite(request.target));
+}
+
+const FIRST_SITE_NOUN = new RegExp(
+  String.raw`(?:^|\s)(?:[\p{L}\p{N}-]*(?:` +
+    "webbplats(?:en)?|hemsida(?:n)?|sajt(?:en)?|sida(?:n)?|portal(?:en)?|butik(?:en)?|shop(?:pen)?|" +
+    "blogg(?:en)?|spel(?:et)?|verktyg(?:et)?|system(?:et)?|galleri(?:et)?|forum(?:et)?|" +
+    "kalender(?:n)?|kalkylator(?:n)?|plattform(?:en)?)|" +
+    String.raw`(?:webb?|mobil|väder|[\p{L}]+s|[\p{L}\p{N}]+-)?app(?:en)?|` +
+    "portfolio(?:n)?|dashboard(?:en)?|website|webpage|site|page|application|store|tool|game|blog|platform)$",
+  "iu",
+);
+
+function hasFirstSiteObject(target: string): boolean {
+  // The requested object is the phrase before its first qualifier. This
+  // distinguishes a booking portal for a salon from a project plan for a site.
+  const object = target.split(/[,.:;!?？\n]|\s+(?:för|åt|till|på|i|av|om|med|utan|som|enligt|från|över|nu|och|for|to|with|without|that|which|about|of|in|and|now)(?=\s|[,.!?？]|$)/iu, 1)[0].trim();
+  return FIRST_SITE_NOUN.test(object);
+}
+
+/** Before there is a site, requests for drafts and changes to the idea stay in chat. */
+function isFirstSiteOrder(text: string): boolean {
+  const request = firstSiteRequest(text);
+  if (!request) return false;
+  return hasFirstSiteObject(request.target) || (request.canReferToBuild && refersToDiscussedSite(request.target));
+}
 /** Distinguish a polite order with a site object from a question about capability. */
 export function isPoliteSiteChange(text: string): boolean {
   const opener = POLITE_BUILD_REQUEST.exec(text);
@@ -652,11 +702,10 @@ export function resolveComposerDecision(input: ResolveComposerRouteInput): Compo
   if (!input.hasChat) {
     if (input.welcomeConversation && !input.hasAttachments) {
       const intent = classifyComposerIntent(input.text);
-      const opener = POLITE_BUILD_REQUEST.exec(input.text);
-      const object = opener && input.text.slice(opener[0].length).trim();
-      const newSite = object && /^(?:en|ett|a|an|min|mitt|my|our)\s+(?:(?:ny|nytt|new)\s+)?(?:webb(?:sajt|sida|plats|app)|hemsida|sajt|sida|app|site|website|web app|page)(?=\s|[?.!]|$)/iu.test(object);
-      if (!newSite && !isPoliteSiteChange(input.text) &&
-        (intent === "agent" || (intent === "unsure" && input.welcomeHasTurns))) return toAgent();
+      if (parseStopDirective(input.text) ||
+        (REVIEW_ACTION_NEGATION.test(input.text) && reviewClauseChange(input.text) === "read")) return toAgent();
+      if (isFirstSiteOrder(input.text)) return { route: "build" };
+      if (input.welcomeHasTurns || intent !== "unsure") return toAgent();
     }
     return { route: "build" };
   }

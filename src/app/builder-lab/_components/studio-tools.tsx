@@ -377,6 +377,7 @@ export function StudioTools({
           {call && (
             <StudioAlinaCall
               key={vm.chatId ?? "start"}
+              createFirstBuild={locked || vm.chatId ? undefined : vm.requestCreateChat}
               submitUserBuild={submitUserBuild}
               stopQueuedBuilds={stopQueuedBuilds}
               chatId={vm.chatId}

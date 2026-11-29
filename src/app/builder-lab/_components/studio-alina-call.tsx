@@ -19,6 +19,8 @@ import { readActiveBuilderTarget } from "@/lib/openclaw/builder-target";
 import { getBuilderBridge } from "@/lib/openclaw/builder-bridge";
 import { clearMissionAwaitingResult } from "@/lib/openclaw/agent-action-consent";
 import { isBuilderWelcomeScope } from "@/lib/builder/studio-ui";
+import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
+import { studioFirstBuildBrief } from "@/lib/openclaw/agent-history";
 import { parseStopDirective } from "@/lib/openclaw/debug/armed-mandate";
 import { alinaSpeechVersion } from "@/lib/openclaw/alina-speech";
 import { readOpenClawPowers, useOpenClawStore } from "@/lib/openclaw/openclaw-store";
@@ -27,12 +29,14 @@ import { parseOpenClawMessage } from "@/lib/openclaw/text-field-actions";
 export function StudioAlinaCall({
   chatId,
   mode,
+  createFirstBuild,
   submitUserBuild,
   stopQueuedBuilds,
   onClose,
 }: {
   chatId: string | null;
   mode: ComposerMode;
+  createFirstBuild?: (instruction: string) => Promise<boolean>;
   submitUserBuild?: (chatId: string, text: string) => boolean;
   stopQueuedBuilds?: () => void;
   onClose: () => void;
@@ -83,7 +87,7 @@ export function StudioAlinaCall({
 
   const send = async (text: string) => {
     const message = text.trim();
-    if (!ready || !message || !agent || sending.current) return;
+    if (!ready || !message || !agent || sending.current || useOpenClawStore.getState().scopeKey !== scope) return;
     if (parseStopDirective(message)) stopQueuedBuilds?.();
     const target = readActiveBuilderTarget();
     const proposal = isAgentProposalReference(message)
@@ -101,8 +105,42 @@ export function StudioAlinaCall({
     const armed = readOpenClawPowers().armedAutonomy;
     const decision = resolveComposerDecision({
       mode, text: message, hasChat: Boolean(chatId), welcomeConversation: !chatId,
+      // Opening a call is conversational from the first turn. A short answer
+      // such as a place name stays in the conversation until there is an order.
+      welcomeHasTurns: !chatId,
       hasAttachments: false, agentAvailable: agent.available, agentCanBuild: armed,
     });
+    if (!chatId && decision.route === "build" && composerAllowsAgentBuild({ mode, text: message })) {
+      const instruction = studioFirstBuildBrief(message);
+      if (!instruction) {
+        setNotice("Vilken sajt vill du bygga? Beskriv det du vill ha med i första versionen.");
+        return;
+      }
+      if (instruction.length > MAX_CHAT_MESSAGE_CHARS) {
+        setNotice("Samtalet är för långt för en byggbeställning. Beskriv sajten i en ny, kortare beställning.");
+        return;
+      }
+      if (!createFirstBuild) {
+        setNotice("Byggaren är upptagen. Ditt utkast finns kvar.");
+        return;
+      }
+      sending.current = true;
+      setNotice("");
+      try {
+        clearMissionAwaitingResult();
+        const created = await createFirstBuild(instruction);
+        if (mounted.current && useOpenClawStore.getState().scopeKey === scope) {
+          if (created) setDraft((current) => current.trim() === message ? "" : current);
+          else setNotice("Bygget kunde inte starta. Ditt utkast finns kvar.");
+        }
+      } catch {
+        if (mounted.current && useOpenClawStore.getState().scopeKey === scope)
+          setNotice("Bygget kunde inte starta. Ditt utkast finns kvar.");
+      } finally {
+        sending.current = false;
+      }
+      return;
+    }
     if (proposal?.kind === "resolved" && mode === "auto" && allowBuild && !armed && isActionableSiteProposal(proposal.reference.instruction)) {
       const bridge = getBuilderBridge();
       const { builderTarget, instruction } = proposal.reference;

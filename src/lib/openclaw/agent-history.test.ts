@@ -63,10 +63,24 @@ describe("studions första konversation", () => {
     start();
     expect(studioFirstBuildBrief("Bygg den")).toContain("Hur skulle en sajt för mitt kafé se ut?");
     expect(studioFirstBuildBrief("Bygg den")).toContain("Jag föreslår en meny med dagens kaffe.");
+    expect(studioFirstBuildBrief("Bygg den, tack!")).toContain("Jag föreslår en meny med dagens kaffe.");
+    expect(studioFirstBuildBrief("Kan du bygga den nu?")).toContain("Hur skulle en sajt för mitt kafé se ut?");
+    expect(studioFirstBuildBrief("Bygg den enligt vår diskussion")).toContain("Hur skulle en sajt för mitt kafé se ut?");
+    expect(studioFirstBuildBrief("Bygg den med en bokningssida")).toContain("Jag föreslår en meny med dagens kaffe.");
+    expect(studioFirstBuildBrief("Bygg en bokningsportal enligt vår diskussion")).toContain("Hur skulle en sajt för mitt kafé se ut?");
     expect(studioFirstBuildBrief("Bygg den")).not.toContain("Byggstatus");
     expect(studioFirstBuildBrief("Skapa en ny restaurangsajt")).toBe("Skapa en ny restaurangsajt");
+    expect(studioFirstBuildBrief("Bygg den nya restaurangsajten enligt WCAG")).toBe("Bygg den nya restaurangsajten enligt WCAG");
     useOpenClawStore.getState().setScope("/builder::builder::another-chat");
     expect(studioFirstBuildBrief("Bygg den")).toBeNull();
+  });
+  it("kräver en projektidé även om användaren redan sagt bygg den i frågeläget", () => {
+    useOpenClawStore.setState({ scopeKey: "/builder::builder", messages: [
+      { ...message("hello", "Hur är läget?"), role: "user" },
+      { ...message("order", "Bygg den!"), role: "user" },
+      { ...message("answer", "Vad vill du bygga?"), delivery: "complete" },
+    ] });
+    expect(studioFirstBuildBrief("Bygg den nu")).toBeNull();
   });
   it("försöker spara välkomsten igen med nästa tur och återläser den efter omladdning", async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));

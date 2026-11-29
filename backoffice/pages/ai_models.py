@@ -1136,6 +1136,7 @@ def render(ctx: BackofficeContext) -> None:
             "Per-tier policy",
             "Övriga route-modeller",
             "Workloads",
+            "Modellatlas",
             "manifest.json",
             "Markdown / .txt",
         ],
@@ -1161,5 +1162,9 @@ def render(ctx: BackofficeContext) -> None:
         _render_other_route_models(man_path, manifest)
     elif models_part == "Workloads":
         _render_workloads(manifest)
+    elif models_part == "Modellatlas":
+        from backoffice.model_atlas import render_backoffice
+
+        render_backoffice(ctx.repo_root)
     elif models_part == "manifest.json":
         _render_manifest_json(ctx, man_path, manifest)

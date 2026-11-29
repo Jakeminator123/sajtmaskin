@@ -44,6 +44,33 @@ describe("automatisk Studio-konversation", () => {
     expect(resolveComposerDecision({ ...studio, text, welcomeHasTurns: true }).route).toBe("agent");
     expect(resolveComposerDecision({ ...studio, text: "Bygg den", welcomeHasTurns: true }).route).toBe("build");
   });
+  it.each([
+    "Vi bör inte ta bort menyn.",
+    "Jag funderar på om vi ska ta bort bokningen i förslaget.",
+    "Ta bort bokningen från förslaget.",
+    "Bygg inte någon hemsida ännu.",
+    "Gör en lista över problemen i briefen.",
+    "Kan du skapa en kort plan för webbutiken?",
+    "Skapa en projektplan för hemsidan.",
+    "Skapa en projektplan för hemsidan enligt vår diskussion.",
+    "Kan du skapa ett utkast enligt vårt förslag?",
+    "Skapa ett exempel på en rubrik till briefen.",
+    "Gör det kortare",
+    "Skapa en knapp för menyn.",
+    "Could you create a website proposal for the gallery?",
+  ])("håller diskussionen om projektidén i chatten för %s", (text) => {
+    expect(resolveComposerDecision({ ...studio, welcomeHasTurns: true, text }).route).toBe("agent");
+  });
+  it.each(["Bygg den, tack!", "Kan du bygga den nu?", "Ja, bygg den!", "Bygg den enligt vår diskussion",
+    "Skapa en portfolio för keramikateljén", "Skapa en bokningsportal för min salong", "Kan du bygga en webbutik åt mig?",
+    "Gör en 3danimerad pizzasida som har två sidor", "Bygg en intuitiv app för bokning"])(
+    "accepterar en tydlig första beställning i samtalet för %s", text => {
+      expect(resolveComposerDecision({ ...studio, welcomeHasTurns: true, text }).route).toBe("build");
+    },
+  );
+  it("respekterar en nekad byggorder även som första meddelande", () => {
+    expect(resolveComposerDecision({ ...studio, text: "Bygg inte någon hemsida ännu." }).route).toBe("agent");
+  });
 });
 
 describe("agentens längdgräns i kompositören", () => {
