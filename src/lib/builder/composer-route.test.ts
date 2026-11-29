@@ -50,10 +50,12 @@ describe("automatisk Studio-konversation", () => {
     "Ta bort bokningen från förslaget.",
     "Bygg inte någon hemsida ännu.",
     "Gör en lista över problemen i briefen.",
+    "Kan du skapa en kort plan för webbutiken?",
   ])("håller diskussionen om projektidén i chatten för %s", (text) => {
     expect(resolveComposerDecision({ ...studio, welcomeHasTurns: true, text }).route).toBe("agent");
   });
-  it.each(["Bygg den, tack!", "Kan du bygga den nu?", "Ja, bygg den!", "Skapa en portfolio för keramikateljén"])(
+  it.each(["Bygg den, tack!", "Kan du bygga den nu?", "Ja, bygg den!", "Bygg den enligt vår diskussion",
+    "Skapa en portfolio för keramikateljén", "Skapa en bokningsportal för min salong", "Kan du bygga en webbutik åt mig?"])(
     "accepterar en tydlig första beställning i samtalet för %s", text => {
       expect(resolveComposerDecision({ ...studio, welcomeHasTurns: true, text }).route).toBe("build");
     },
