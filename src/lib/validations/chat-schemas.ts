@@ -32,6 +32,10 @@ const MAX_PROMPT_META_LABEL_CHARS = 200;
 
 const promptMetaSchema = z
   .object({
+    heroCorrectionSource: z.strictObject({
+      versionId: z.string().min(1).max(128),
+      filesRevision: z.string().regex(/^[0-9a-f]{32}$/),
+    }).optional(),
     heroCorrectionFilesRevision: z.string().regex(/^[0-9a-f]{32}$/).optional(),
     promptOriginal: z.string().max(MAX_PROMPT_META_TEXT_CHARS).optional(),
     promptFormatted: z.string().max(MAX_PROMPT_META_TEXT_CHARS).optional(),

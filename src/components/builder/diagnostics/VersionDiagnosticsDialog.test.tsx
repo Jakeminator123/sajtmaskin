@@ -40,6 +40,21 @@ describe("VersionDiagnosticsDialog", () => {
       });
     } finally { unregister(); }
   });
+  it("explicitly confirms a prior order for a separate current base", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, logs: [], summary: {
+      heroReceipt: { requested: null, status: "unverified" }, heroCorrectionRevision: "r2",
+      heroCorrectionSource: { versionId: "v1", filesRevision: "r1", versionNumber: 1 },
+    } })));
+    const sendMessage = vi.fn(async () => ({ status: "started", via: "stream" } as const));
+    const unregister = registerBuilderBridge({ getChatId: () => "c", getActiveVersionId: () => "v2", canSend: () => true, sendMessage, cancelGeneration: vi.fn() });
+    try {
+      render(<VersionDiagnosticsDialog chatId="c" versionId="v2" isLatestVersion open onOpenChange={vi.fn()} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Tillämpa herovalet från v1" }));
+      expect(sendMessage).toHaveBeenCalledWith("Tillämpa herovalet från v1 på startsidan.", {
+        engineBaseVersionIdOverride: "v2", heroCorrectionFilesRevision: "r2", heroCorrectionSource: { versionId: "v1", filesRevision: "r1" },
+      });
+    } finally { unregister(); }
+  });
   it("shows the requested medium, placement and current verdict in version diagnostics", async () => {
     const fetcher = vi.fn(async () => Response.json({
       success: true,

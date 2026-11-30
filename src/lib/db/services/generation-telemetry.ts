@@ -1,4 +1,3 @@
-import { readInitHeroChoice } from "@/lib/builder/init-build-choices";
 import { createHash } from "node:crypto";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
@@ -451,23 +450,7 @@ export async function recordPreviewRuntimeOutcomeForVersion(
 }
 
 /** The generation order belongs to this version and file revision, independent of chat continuity. */
-export async function getVersionHeroChoice(versionId: string, filesRevision: string, currentDesignChatId?: string) {
-  assertDbConfigured();
-  const [row] = await db.select({
-    choice: sql<unknown>`${generationTelemetry.meta} #> '{buildSpec,initBuildChoices,heroChoice}'`,
-  }).from(generationTelemetry).where(and(
-    eq(generationTelemetry.versionId, versionId),
-    eq(generationTelemetry.filesRevision, filesRevision),
-    // A correction must still refer to the newest design's exact content at the moment
-    // its order is read. Historical diagnostics can read their own version independently.
-    currentDesignChatId ? sql`${generationTelemetry.versionId} = (
-      SELECT CASE WHEN files_revision = ${filesRevision} AND lifecycle_stage = 'design' THEN id END
-      FROM engine_versions WHERE chat_id = ${currentDesignChatId} ORDER BY version_number DESC LIMIT 1
-    )` : undefined,
-    sql`${generationTelemetry.meta} ? 'buildSpec'`,
-  )).orderBy(desc(generationTelemetry.createdAt)).limit(1);
-  return readInitHeroChoice(row?.choice);
-}
+export { getVersionHeroChoice } from "./version-hero-orders";
 
 export async function getTelemetryForVersion(versionId: string) {
   assertDbConfigured();

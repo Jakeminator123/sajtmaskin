@@ -17,8 +17,8 @@ import { orchestratePromptMessage } from "@/lib/builder/prompt-orchestration";
 import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { getGuidedChoicesForFirstChat } from "@/lib/db/services/guided-chat-order";
-import { getVersionHeroChoice } from "@/lib/db/services/generation-telemetry";
-import type { InitHeroChoice } from "@/lib/builder/init-build-choices";
+import { getConfirmedHeroSource } from "@/lib/db/services/version-hero-orders";
+import type { ConfirmedHeroOrder } from "@/lib/builder/init-build-choices";
 import { restoreGuidedInit } from "../restore-guided-init";
 import { isShellPageContent } from "@/lib/gen/build-spec";
 import { getDefaultThinkingEnabled } from "@/lib/gen/default-thinking";
@@ -347,19 +347,25 @@ export async function handleMessageStreamRequest(
             ({ parsedMeta, system } = restoreGuidedInit(order, meta, parsedMeta, system));
           }
         }
-        let confirmedHeroCorrection: InitHeroChoice | undefined;
+        let confirmedHeroOrder: ConfirmedHeroOrder | undefined;
+        if (meta?.heroCorrectionSource && !heroCorrectionRevision) {
+          return attachSessionCookie(NextResponse.json({ code: "hero_correction_unavailable" }, { status: 409 }));
+        }
         if (heroCorrectionRevision) {
           const latest = existingVersionsForChat[0];
           // The chat is already owner-checked and locked. Require its actual newest row,
           // the revision read with the base files, and an order for that exact revision.
-          if (versionsQuerySucceeded && !importedRepoMode && !metaPlanMode &&
+          if (versionsQuerySucceeded && !importedRepoMode && !metaPlanMode && metaPromptSourceKind !== "autofix" &&
               parsedMeta.lifecycleStage === "design" && latest?.lifecycle_stage === "design" &&
               metaEngineBaseVersionId && latest.id === metaEngineBaseVersionId &&
               previousBase.versionId === latest.id && previousFiles.length &&
               latest.files_revision === heroCorrectionRevision && previousBase.filesRevision === heroCorrectionRevision) {
-            confirmedHeroCorrection = await getVersionHeroChoice(latest.id, heroCorrectionRevision, engineChat.id);
+            const base = { versionId: latest.id, filesRevision: heroCorrectionRevision };
+            const source = meta?.heroCorrectionSource ?? base;
+            const choice = await getConfirmedHeroSource(engineChat.id, usageOwnerId, base, source);
+            if (choice) confirmedHeroOrder = { base, source, choice };
           }
-          if (!confirmedHeroCorrection) {
+          if (!confirmedHeroOrder) {
             return attachSessionCookie(NextResponse.json({
               error: "Herovalet hör inte längre till den aktuella filrevisionen. Öppna versionsdiagnostiken igen.",
               code: "hero_correction_unavailable",
@@ -442,7 +448,7 @@ export async function handleMessageStreamRequest(
         // approving reply so the env-readiness gate + credit gate run
         // against the real F3 intent.
         // The customer's version-bound design correction cannot approve a pending integration.
-        const f3ContinuationDecision = confirmedHeroCorrection ? null : await resolveF3ContinuationPhaseA({
+        const f3ContinuationDecision = confirmedHeroOrder ? null : await resolveF3ContinuationPhaseA({
           chatId,
           message,
           engineChat,
@@ -838,7 +844,7 @@ export async function handleMessageStreamRequest(
         const { f3ApprovedDossierCapabilities, f3EffectiveApprovedProviders } = f3ApprovalRound;
 
         return await runCodegenTurn({
-          confirmedHeroCorrection,
+          confirmedHeroOrder,
           req,
           chatId,
           promptStartedAt,

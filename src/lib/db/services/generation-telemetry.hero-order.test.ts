@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { getVersionHeroChoice } from "./generation-telemetry";
+import { getConfirmedHeroSource, getVersionHeroChoice } from "./version-hero-orders";
 
 const query = vi.hoisted(() => vi.fn());
 vi.mock("./shared", () => ({ assertDbConfigured: vi.fn() }));
@@ -14,12 +14,15 @@ vi.mock("@/lib/db/client", async () => {
 it("reads a correction against the chat head and its live revision in the same SQL statement", async () => {
   const revision = "a".repeat(32);
   const choice = { kind: "image", url: "https://assets.test/photo.jpg", placement: "before-title" };
-  query.mockResolvedValueOnce({ rows: [[choice]] }).mockResolvedValueOnce({ rows: [] });
-  expect(await getVersionHeroChoice("v1", revision, "owned-chat")).toEqual(choice);
+  query.mockResolvedValueOnce({ rows: [{ choice }] }).mockResolvedValueOnce({ rows: [] });
+  expect(await getConfirmedHeroSource("owned-chat", "owner", { versionId: "v2", filesRevision: "b".repeat(32) }, { versionId: "v1", filesRevision: revision })).toEqual(choice);
   const [{ text }, args] = query.mock.calls[0];
-  expect(text).toContain("CASE WHEN files_revision = $3 AND lifecycle_stage = 'design' THEN id END");
-  expect(text).toContain("WHERE chat_id = $4 ORDER BY version_number DESC LIMIT 1");
-  expect(args.slice(0, 4)).toEqual(["v1", revision, revision, "owned-chat"]);
+  expect(text).toContain("newer.version_number > head.version_number");
+  expect(text).toContain("v.chat_id = head.chat_id");
+  expect(text).toContain("p.user_id =");
+  expect(text).toContain("part->>'filesRevision' = v.files_revision");
+  expect(text).toContain("t.files_revision = v.files_revision");
+  expect(args).toEqual(["v2", "b".repeat(32), "owned-chat", "owner", "v1", revision]);
   expect(await getVersionHeroChoice("v1", revision)).toBeUndefined();
-  expect(query.mock.calls[1][0].text).not.toContain("ORDER BY version_number");
+  expect(query.mock.calls[1][0].text).not.toContain("newer.version_number");
 });

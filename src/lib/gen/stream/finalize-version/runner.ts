@@ -580,6 +580,7 @@ export async function finalizeAndSaveVersion(
         lifecycleStage: buildSpec?.previewPolicy === "fidelity3" ? "integrations" : "design",
         parentVersionId: lifecycleParentVersionId ?? null,
         thinking: thinkingForPersist,
+        confirmedHeroOrder: generationInput?.confirmedHeroOrder,
         // Null when empty — the column means "no dossier declared env keys".
         selectedDossierEnvKeys: selectedDossierEnvKeys.length > 0 ? selectedDossierEnvKeys : null,
         // Only normal NEW typed finalize. Quick-edit uses its separate writer

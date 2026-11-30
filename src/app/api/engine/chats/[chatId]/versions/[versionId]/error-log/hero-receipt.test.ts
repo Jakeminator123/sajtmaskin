@@ -6,6 +6,8 @@ const { scope, readLogs, readChoice } = vi.hoisted(() => ({
   readLogs: vi.fn(),
   readChoice: vi.fn(),
 }));
+const findPrevious = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db/services/version-hero-orders", () => ({ findPreviousHeroSource: findPrevious }));
 vi.mock("@/lib/tenant", () => ({ getEngineVersionForChatByIdForRequest: scope }));
 vi.mock("@/lib/db/services/generation-telemetry", () => ({ getVersionHeroChoice: readChoice }));
 vi.mock("@/lib/db/services/version-errors", () => ({
@@ -88,6 +90,15 @@ describe("scoped hero receipt", () => {
     },
   );
 
+  it("offers a named older choice without inventing an order or QA verdict on this version", async () => {
+    scope.mockResolvedValue({ chat: { id: "owned" }, version: { id: "v2", version_number: 2, files_revision: "r2", lifecycle_stage: "design" } });
+    readChoice.mockResolvedValue(undefined);
+    const source = { versionId: "v1", filesRevision: "r1", versionNumber: 1 };
+    findPrevious.mockResolvedValue(source);
+    const { summary } = await (await read()).json();
+    expect(findPrevious).toHaveBeenCalledWith("owned", { versionId: "v2", filesRevision: "r2" });
+    expect(summary).toMatchObject({ heroCorrectionSource: source, heroCorrectionRevision: "r2", heroReceipt: { requested: null, status: "unverified" } });
+  });
   it("cannot mark a different or missing order as verified", async () => {
     readChoice
       .mockResolvedValueOnce({ ...requested, url: "https://example.test/other.mp4" })

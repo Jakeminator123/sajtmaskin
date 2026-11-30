@@ -13,9 +13,7 @@ const sendMessageSchemaSafeParse = vi.hoisted(() => vi.fn());
 const getEngineChatByIdForRequest = vi.hoisted(() => vi.fn());
 const getGuidedChoicesForFirstChat = vi.hoisted(() => vi.fn());
 const getVersionHeroChoice = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/db/services/generation-telemetry", async (original) => ({
-  ...(await original<typeof import("@/lib/db/services/generation-telemetry")>()), getVersionHeroChoice,
-}));
+vi.mock("@/lib/db/services/version-hero-orders", () => ({ getConfirmedHeroSource: getVersionHeroChoice }));
 vi.mock("@/lib/db/services/guided-chat-order", () => ({ getGuidedChoicesForFirstChat }));
 const getChatByV0ChatIdForRequest = vi.hoisted(() => vi.fn());
 const resolveFollowUpPreviousFiles = vi.hoisted(() => vi.fn());
@@ -1168,7 +1166,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       const response = await post({ ...correction, heroChoice: { kind: "none" }, dossierIds: ["clerk-auth"] });
       expect(response.status).toBe(200);
       await readSseEvents(response);
-      expect(getVersionHeroChoice).toHaveBeenCalledWith("v1", revision, "chat_1");
+      expect(getVersionHeroChoice).toHaveBeenCalledWith("chat_1", "user_1", { versionId: "v1", filesRevision: revision }, { versionId: "v1", filesRevision: revision });
       const input = resolveOrchestrationBase.mock.calls[0][0];
       expect(input.generationMode).toBe("followUp");
       expect(input.confirmedHeroCorrection).toEqual(hero);
@@ -1192,6 +1190,17 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect((await post(correction)).status).toBe(404);
       expect(getVersionHeroChoice).toHaveBeenCalledTimes(1);
       expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+    it("requires explicit source and latest base revisions for a previous version's order", async () => {
+      const source = { versionId: "older", filesRevision: "ab".repeat(16) };
+      getVersionHeroChoice.mockResolvedValueOnce(hero);
+      const response = await post({ ...correction, heroCorrectionSource: source });
+      expect(response.status).toBe(200);
+      await readSseEvents(response);
+      expect(getVersionHeroChoice).toHaveBeenCalledWith("chat_1", "user_1", { versionId: "v1", filesRevision: revision }, source);
+      expect(createGenerationPipeline.mock.calls[0][0].prompt).toContain(hero.url);
+      expect((await post({ heroCorrectionSource: source })).status).toBe(409);
+      expect((await post({ ...correction, promptSourceKind: "autofix" })).status).toBe(409);
     });
     it("leaves free text and untrusted init metadata on the ordinary follow-up policy", async () => {
       const response = await post({ engineBaseVersionId: "v1", heroChoice: hero });

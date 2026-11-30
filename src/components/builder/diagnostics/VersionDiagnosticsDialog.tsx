@@ -38,6 +38,7 @@ type VersionDiagnosticsLog = {
 type DiagnosticsSummary = {
   heroReceipt?: VersionHeroReceipt;
   heroCorrectionRevision?: string;
+  heroCorrectionSource?: { versionId: string; filesRevision: string; versionNumber: number };
   total: number;
   activeTotal?: number;
   latestPassId?: string | null;
@@ -408,7 +409,8 @@ export function VersionDiagnosticsDialog({
     log.category !== "product_postcheck.skipped";
   const canAutoFix = activeLogs.some(isAutoFixableLog);
 
-  const correctionRevision = isLatestVersion && currentSummary?.heroReceipt?.requested
+  const source = currentSummary?.heroCorrectionSource;
+  const correctionRevision = isLatestVersion && (currentSummary?.heroReceipt?.requested || source)
     ? currentSummary.heroCorrectionRevision
     : null;
   const handleHeroCorrection = () => {
@@ -419,9 +421,11 @@ export function VersionDiagnosticsDialog({
       return;
     }
     onOpenChange(false);
-    void bridge.sendMessage("Tillämpa mitt heroval på startsidan.", {
+    const message = source ? `Tillämpa herovalet från v${source.versionNumber} på startsidan.` : "Tillämpa mitt heroval på startsidan.";
+    void bridge.sendMessage(message, {
       engineBaseVersionIdOverride: versionId,
       heroCorrectionFilesRevision: correctionRevision,
+      ...(source && { heroCorrectionSource: { versionId: source.versionId, filesRevision: source.filesRevision } }),
     }).catch(() => toast.error("Korrigeringen kunde inte skickas."));
   };
 
@@ -495,7 +499,7 @@ export function VersionDiagnosticsDialog({
             {currentSummary.heroReceipt.detail && <p>{currentSummary.heroReceipt.detail}</p>}
             {correctionRevision && (
               <Button type="button" size="sm" variant="outline" className="mt-2" onClick={handleHeroCorrection}>
-                Tillämpa mitt heroval
+                {source ? `Tillämpa herovalet från v${source.versionNumber}` : "Tillämpa mitt heroval"}
               </Button>
             )}
           </section>

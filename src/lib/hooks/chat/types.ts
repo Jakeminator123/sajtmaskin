@@ -50,6 +50,7 @@ export type MessageOptions = {
   engineBaseVersionIdOverride?: string | null;
   /** Explicit request to reapply the hero order stored for this exact base. */
   heroCorrectionFilesRevision?: string;
+  heroCorrectionSource?: import("@/lib/builder/init-build-choices").HeroVersionRef;
   /**
    * F3 wiring: set on the auto-start that follows a successful
    * `/finalize-design` call. Forwarded as `meta.lifecycleStage` so the

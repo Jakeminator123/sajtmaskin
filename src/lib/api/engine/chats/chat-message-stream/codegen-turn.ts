@@ -47,7 +47,7 @@ import { buildEngineStreamResponse } from "../stream-error-response";
 import { resolveConfiguredEnvKeys } from "../configured-env-keys";
 import type { createCommitCreditsOnce } from "../credits-handler";
 import { buildFollowUpOrchestrationInput } from "../follow-up-orchestration-input";
-import { describeInitHero, type InitHeroChoice } from "@/lib/builder/init-build-choices";
+import { describeInitHero, type ConfirmedHeroOrder } from "@/lib/builder/init-build-choices";
 import { buildBoundedChatHistory } from "../follow-up-history";
 import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
 import type { F3ContinuationDecision } from "./f3-continuation-phase";
@@ -55,7 +55,7 @@ import { buildQaShortCircuitStream, generateQaShortCircuitText } from "./qa-shor
 
 /** Runs the codegen turn end-to-end and returns the streaming Response. */
 export async function runCodegenTurn(params: {
-  confirmedHeroCorrection?: InitHeroChoice;
+  confirmedHeroOrder?: ConfirmedHeroOrder;
   req: Request;
   chatId: string;
   promptStartedAt: number;
@@ -314,7 +314,8 @@ export async function runCodegenTurn(params: {
     tier3BuildSpec: fileDerivedTier3BuildSpec,
   });
   const orchestrationStartedAt = Date.now();
-  if (params.confirmedHeroCorrection) orchestrationInput.confirmedHeroCorrection = params.confirmedHeroCorrection;
+  const order = params.confirmedHeroOrder;
+  if (order) orchestrationInput.confirmedHeroCorrection = order.choice;
   const orchestrationBase = await resolveOrchestrationBase(orchestrationInput);
   debugLog("orchestration", "Follow-up orchestration base resolved", {
     chatId,
@@ -453,7 +454,7 @@ export async function runCodegenTurn(params: {
   }
   const generationInputPackage = buildGenerationInputPackage(
     orchestrationBase,
-    { ...orchestrationInput, materializeImages: params.materializeImages === true && versionsQuerySucceeded && !importedRepoMode },
+    { ...orchestrationInput, confirmedHeroOrder: order, materializeImages: params.materializeImages === true && versionsQuerySucceeded && !importedRepoMode },
     finalized,
   );
   writeOrchestrationDynamicDump(generationInputPackage);
@@ -465,8 +466,8 @@ export async function runCodegenTurn(params: {
   debugLog("prompt-cache", "System prompt lengths", promptLengths);
 
   const { compressed, urlMap } = compressUrls(promptForLlm);
-  const enginePrompt = params.confirmedHeroCorrection
-    ? `${compressed}\n\n${describeInitHero(params.confirmedHeroCorrection)}`
+  const enginePrompt = order
+    ? `${compressed}\n\n${describeInitHero(order.choice)}`
     : compressed;
   const generatorThinking = resolvePhaseThinking(resolvedModelTier, "generator");
   const effectiveGeneratorThinking = resolvedThinking && generatorThinking.thinking;

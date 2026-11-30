@@ -53,6 +53,7 @@ export interface GenerationSource {
 }
 
 export interface GenerationInputPackage extends OrchestrationBase {
+  confirmedHeroOrder?: import("@/lib/builder/init-build-choices").ConfirmedHeroOrder;
   /** Post-processing policy, not prompt/hash input. Legacy packages omit it (= off). */
   materializeImages?: boolean;
   /** User-turn text that shaped orchestration/system assembly for this run. */
@@ -102,6 +103,7 @@ export type GenerationFinalizeInput = Pick<
   | "resolvedScaffold"
   | "lineageHash"
   | "materializeImages"
+  | "confirmedHeroOrder"
   | "variantId"
   | "dossierSelection"
   | "preGenerationContracts"

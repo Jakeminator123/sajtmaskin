@@ -346,6 +346,7 @@ export function useSendMessage(
         }
         if (options.heroCorrectionFilesRevision && usedEngineBaseVersionOverride) {
           promptMeta.heroCorrectionFilesRevision = options.heroCorrectionFilesRevision;
+          if (options.heroCorrectionSource) promptMeta.heroCorrectionSource = options.heroCorrectionSource;
         }
         // 5-2 stale-base gate (client half): on a regular follow-up the base is
         // the user's current builder selection, so tell the server which

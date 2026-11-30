@@ -87,6 +87,9 @@ export const initHeroChoiceSchema = z.discriminatedUnion("kind", [
 ]);
 export type InitHeroChoice = z.infer<typeof initHeroChoiceSchema>;
 
+export type HeroVersionRef = { versionId: string; filesRevision: string };
+export type ConfirmedHeroOrder = { source: HeroVersionRef; base: HeroVersionRef; choice: InitHeroChoice };
+
 export const initRegistryIdSchema = z.string().max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 export const initDossierIdsSchema = z.array(initRegistryIdSchema).max(64);
 

@@ -277,10 +277,16 @@ export async function GET(request: Request, ctx: RouteParams) {
             .catch(() => undefined)
         : undefined,
     ]);
+    const source = includeHero && !order && revision && version.lifecycle_stage === "design" && version.version_number > 1
+      ? await import("@/lib/db/services/version-hero-orders")
+          .then(({ findPreviousHeroSource }) => findPreviousHeroSource(scopedVersion.chat.id, { versionId: version.id, filesRevision: revision }))
+          .catch(() => undefined)
+      : undefined;
     const summary = {
       ...buildErrorLogSummary(logs),
+      ...(source && { heroCorrectionSource: source }),
       ...(includeHero && { heroReceipt: buildVersionHeroReceipt(order, logs, revision) }),
-      ...(order && revision && version.lifecycle_stage === "design" && { heroCorrectionRevision: revision }),
+      ...((order || source) && revision && version.lifecycle_stage === "design" && { heroCorrectionRevision: revision }),
     };
     return NextResponse.json({ success: true, stored: true, logs, summary }, {
       headers: { "Cache-Control": "private, no-store" },
