@@ -9,13 +9,9 @@ import type { ScaffoldId } from "@/lib/gen/scaffolds/types";
 const FONT_USAGE_RE = /\bconst\s+\w+\s*=\s*(\w+)\s*\(\s*\{/g;
 const FONT_IMPORT_RE = /import\s+\{[^}]*\}\s+from\s+["']next\/font\/google["']/;
 
-// TODO(#4): bandage — preview-host serves `_next/static/media/*` woff2 files
-// for Geist/Geist_Mono with a 404 when basePath is set. Until that pipeline
-// bug is fixed in `preview-host/src/runtime.js`, force-rewrite Geist usages
-// to Inter/JetBrains_Mono so generated layouts render without missing
-// glyphs. Drop this map once preview-host serves the assets correctly.
+// TODO(#4): Retain the historical mono fallback until Geist Mono has
+// been verified under the preview basePath.
 const PREVIEW_FONT_REPLACEMENTS: Record<string, string> = {
-  Geist: "Inter",
   Geist_Mono: "JetBrains_Mono",
 };
 
@@ -38,11 +34,6 @@ function applyPreviewFontReplacement(name: string): string {
  * concrete `next/font/google` import names. Returns `null` when the
  * variant is unknown, has no font pairings, or maps to a font we cannot
  * materialize (display name not in the registry).
- *
- * Geist/Geist_Mono are remapped to the preview-host workaround pair so
- * the generated layout renders without missing-glyph 404s. Drop this
- * remap once `preview-host/src/runtime.js` serves the woff2 assets
- * correctly under basePath (TODO #4).
  */
 function resolveVariantFontPair(
   context: VariantFontContext | undefined,
@@ -76,7 +67,7 @@ function applyPreviewFontReplacements(
     next = next.replace(new RegExp(`\\b${from}\\b`, "g"), to);
     fixes.push({
       fixer: "font-import-fixer",
-      description: `Replaced ${from} with ${to} (preview-host can't serve Geist woff2 — see TODO #4)`,
+      description: `Replaced ${from} with ${to} (preview mono fallback, see TODO #4)`,
       file: filePath,
     });
   }
@@ -175,9 +166,7 @@ export function fixFontImport(
   let workingCode = code;
   const aggregatedFixes: AutoFixEntry[] = [];
 
-  // 1. Variant font materialization (one-shot on the baseline `Inter`
-  // scaffold layouts). Runs BEFORE preview-host Geist replacement so we
-  // never accidentally overwrite an LLM-shaped pair we just materialized.
+  // Materialize the variant pair on baseline Inter layouts.
   const variantPair = resolveVariantFontPair(variantContext);
   if (variantPair) {
     const materialized = materializeVariantFontPair(
@@ -191,8 +180,7 @@ export function fixFontImport(
     }
   }
 
-  // 2. Preview-host Geist workaround: rewrite remaining Geist/Geist_Mono
-  // references the LLM might emit even after variant materialization.
+  // Apply the mono fallback to references in custom layouts too.
   const replaced = applyPreviewFontReplacements(workingCode, filePath);
   workingCode = replaced.code;
   aggregatedFixes.push(...replaced.fixes);
