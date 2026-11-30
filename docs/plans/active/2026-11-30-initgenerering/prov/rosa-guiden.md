@@ -31,3 +31,17 @@ I den sparade filen `app/page.tsx` delade rubriken och filmen en behållare med 
 Efter bygget besvarade **Fråga Alina** en fråga om denna version via OpenClaw. Hon hänvisade till `app/page.tsx`, som även hämtades från den sparade versionens filer.
 
 När utvecklingsserverns Chromium hade installerats startades förhandsvisningen om från byggaren. Vid omprovet 04.58 UTC returnerade ordinarie Product Postcheck **Avviker** med `wrong_placement` för samma version och filrevision. Den hittade rätt film med spelarkontroller och uppspelning. Filmen följde rubriken i DOM men låg bredvid den i datorvyn.
+
+## Kundens korrigering
+
+Klockan 05.15 UTC valde kunden **Tillämpa mitt heroval** i v1:s versionsdiagnostik på `31bef8900`. En uppföljning i samma chatt skapade version `facc3de3-a279-4259-8678-cf115725eb93` med filrevision `e26f8526977f5f31c4093dacff44d0de`. Fly levererade v2 och v1 fanns kvar.
+
+| Besökarprov i Chrome | Dator, 1600 × 1080 | Mobil, 390 × 844 |
+|---|---|---|
+| Rätt mediefil under rubriken | Rubriken slutade på y 271 och videon började på y 479. Hela filmens bredd syntes. | Rubriken slutade på y 258 och videon började på y 473. Hela filmens bredd syntes. |
+| Uppspelning från besökarens knapp | Tidslinjen gick från 0 till 1,58 s. | Tidslinjen gick från 0 till 0,79 s. |
+| Galleri | Öppna, nästa och stäng fungerade. | Öppna, nästa och stäng fungerade. |
+
+[Korrigerad kundsajt på dator](./rosa-v2-dator.png) · [Korrigerad kundsajt på mobil](./rosa-v2-mobil.png).
+
+V2:s första automatiska kvitto visade **Kan ej verifieras**. En läsning begränsad till provchatten visade en telemetrirad för vardera versionens aktuella revision. Källan och placeringen fanns i v1:s byggorder. V2:s rad innehöll en BuildSpec men saknade det strukturerade herovalet. Därför kan Chrome-provet ovan belägga besökarens upplevelse även när den automatiska jämförelsen saknar underlag.

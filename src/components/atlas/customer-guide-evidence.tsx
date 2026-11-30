@@ -25,9 +25,11 @@ export function CustomerGuideEvidence() {
       </p>
       <p>
         Öppna projektets versionshistorik och välj diagnostik för en version. Under{" "}
-        <strong>Ditt heroval</strong> visas beställningen och webbläsarens kontroll av just den
-        versionens filer. En äldre revision, en överhoppad kontroll eller en saknad beställning ger{" "}
-        <strong>Kan ej verifieras</strong>.
+        <strong>Ditt heroval</strong> visas beställningen och kontrollen på dator och mobil.
+        Webbläsaren mäter vad som hamnade över eller under rubriken och om den valda filmen
+        går att spela. En överhoppad kontroll visas som <strong>Kan ej verifieras</strong>.
+        Med <strong>Tillämpa mitt heroval</strong> på den senaste versionen kan kunden begära
+        en rättning med samma fil och placering.
       </p>
       <p>
         I kundprovet med Kafé Linnea bytte kunden Alinas bildförslag mot en film och drog den
