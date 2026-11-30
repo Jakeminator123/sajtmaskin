@@ -102,6 +102,18 @@ afterEach(() => {
 });
 
 describe("launchCaptureBrowser", () => {
+  it("matches the production playwright-core Chromium major to the Sparticuz binary", () => {
+    // The Playwright test runner can install a different nested playwright-core.
+    const modules = path.resolve(import.meta.dirname, "../../../node_modules");
+    const { browsers } = JSON.parse(fs.readFileSync(path.join(modules, "playwright-core/browsers.json"), "utf8"));
+    const { version } = JSON.parse(fs.readFileSync(path.join(modules, "@sparticuz/chromium/package.json"), "utf8"));
+    const target = browsers.find((browser: { name: string }) => browser.name === "chromium")?.browserVersion;
+
+    expect(version).toMatch(/^\d+\./);
+    expect(target?.split(".")[0], `playwright-core targets Chromium ${target}, @sparticuz/chromium is ${version}`)
+      .toBe(version.split(".")[0]);
+  });
+
   it("använder @sparticuz/chromium när den kör serverless", async () => {
     // Detta är hela poängen: utan den här vägen svarade inspector-capture 503
     // i prod, så bildfångsten fanns bara i utvecklarens maskin.
