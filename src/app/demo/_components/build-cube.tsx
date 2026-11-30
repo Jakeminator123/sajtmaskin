@@ -12,7 +12,6 @@ import {
   Bot,
   Box,
   Columns2,
-  FilePlus2,
   GripHorizontal,
   History,
   LayoutGrid,
@@ -26,7 +25,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
   SECTION_LABELS,
@@ -39,6 +37,7 @@ import {
 import type { Studio } from "../_lib/use-studio";
 import { agentLine } from "./agent-call";
 import { BuildCard, Composer, MessageRow } from "./chat-dock";
+import { PlanConversation, useStudioPlan } from "./studio-planning";
 import { Segmented, ThemeDots } from "./ui-bits";
 
 type FaceId = "chat" | "log" | "versions" | "map" | "agent" | "tools";
@@ -144,6 +143,7 @@ export function BuildCube({
   callOpen,
   constraintsRef,
   dragControls,
+  startWithCards = false,
 }: {
   studio: Studio;
   onExit: () => void;
@@ -152,6 +152,7 @@ export function BuildCube({
   callOpen: boolean;
   constraintsRef: RefObject<HTMLDivElement | null>;
   dragControls: DragControls;
+  startWithCards?: boolean;
 }) {
   const reduceMotion = useReducedMotion();
   const { state } = studio;
@@ -163,7 +164,7 @@ export function BuildCube({
   // Ett bygge som startat efter användarens senaste val visar byggloggen.
   const face: FaceId = state.pending && userFace.at < state.pending.startedAt ? "log" : userFace.id;
 
-  const [fanned, setFanned] = useState(false);
+  const [fanned, setFanned] = useState(startWithCards);
   const [liftedFace, setLiftedFace] = useState<FaceId | null>(null);
   const rx = useMotionValue(0);
   const ry = useMotionValue(0);
@@ -509,6 +510,7 @@ function ChatFace({
             onFocusSection={onFocusSection}
           />
         ))}
+        <PlanConversation studio={studio} />
       </div>
       <div className="relative">
         <Composer studio={studio} layoutId={null} showHint={false} />
@@ -617,9 +619,11 @@ function MapFace({
   const { state, activeVersion, set } = studio;
   const version = activeVersion ?? state.pending?.version ?? null;
   const sections = version ? visibleSections(version.content) : [];
+  const plan = useStudioPlan()?.result?.plan;
+  const routes = plan?.routes ?? (version ? ["/"] : []);
   return (
     <>
-      <FaceHeader icon={MapIcon} title="Sajtkarta" aside="1 sida" />
+      <FaceHeader icon={MapIcon} title="Sajtkarta" aside={routes.length === 1 ? "1 sida" : routes.length + " sidor"} />
       <div className="lab-scrollbar relative min-h-0 flex-1 overflow-y-auto p-3">
         <div className="rounded-2xl border border-white/[0.06] bg-white/[0.02] p-2">
           <p className="flex items-center justify-between px-2 py-1.5 text-[12px] font-semibold">
@@ -651,15 +655,10 @@ function MapFace({
             })}
           </ol>
         </div>
+        {routes.filter((route) => route !== "/").map((route) => <p key={route} className="mt-2 px-3 text-xs text-[var(--lab-muted)]">{route}</p>)}
+        {Boolean(plan?.dossierLabels.length) && <p className="mt-3 px-3 text-xs text-[var(--lab-muted)]">Planerade funktioner · {plan?.dossierLabels.join(", ")}</p>}
       </div>
-      <div className="relative grid grid-cols-2 gap-2 border-t border-white/[0.06] p-3">
-        <button
-          type="button"
-          onClick={() => toast("Demon visar en exempelsida i byggkuben.")}
-          className="flex h-9 items-center justify-center gap-1.5 rounded-full bg-white/[0.07] text-[12px] font-medium hover:bg-white/[0.12]"
-        >
-          <FilePlus2 className="size-3.5" /> Ny sida
-        </button>
+      <div className="relative grid border-t border-white/[0.06] p-3">
         <button
           type="button"
           disabled={!activeVersion || Boolean(state.pending)}

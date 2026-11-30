@@ -187,7 +187,7 @@ export function CommandPalette({
         <CommandSeparator />
         <CommandGroup heading="Projekt">
           <CommandItem className={ITEM} disabled={!hasSite} onSelect={() => run(onPublish)}>
-            <Rocket /> Publicera
+            <Rocket /> Bygg sajten
             <CommandShortcut>P</CommandShortcut>
           </CommandItem>
           <CommandItem

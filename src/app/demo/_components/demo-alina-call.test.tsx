@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useDragControls } from "framer-motion";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DemoAlinaCall } from "./demo-alina-call";
 import { createExampleWorkspace, studioReducer, useStudio } from "../_lib/use-studio";
@@ -15,6 +15,8 @@ vi.mock("@/components/avatar/alina-stage", () => ({ AlinaStage: ({ reply, waitin
 
 function Scenario() {
   const studio = useStudio();
+  const seed = studio.set;
+  useEffect(() => { seed(createExampleWorkspace()); }, [seed]);
   const { state } = studio;
   const controls = useDragControls();
   const box = useRef<HTMLDivElement>(null);

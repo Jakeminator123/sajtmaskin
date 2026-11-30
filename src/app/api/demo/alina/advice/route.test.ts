@@ -42,6 +42,39 @@ beforeEach(() => {
   mocks.admin.mockResolvedValue({ ok: true, user: { id: "one", name: "Eva" } });
 });
 describe("Alina recommendation gate", () => {
+  it("låter Alina tolka en fri studiofråga mot verkliga val och respekterar låst struktur och bortval", async () => {
+    vi.stubEnv("IMPLEMENT_UNDERSCORE_CLAW", "1");
+    const send = (surface: string) => POST(new NextRequest("https://preview.example/api/demo/alina/advice", {
+      method: "POST", body: JSON.stringify({
+        surface, stage: "plan", question: "Vilka typsnitt passar för Bankkollen?",
+        input: { prompt: "Bankkollen jämför banker", scaffoldId: "base-nextjs", excludedDossierIds: ["supabase-auth", "clerk-auth"] },
+      }),
+    }));
+    expect((await send("rosa")).status).toBe(400);
+    mocks.post.mockImplementation(async ({ body }) => {
+      const context = JSON.parse(body.messages[1].content);
+      expect(context.customerDisplayName).toBe("Eva");
+      expect(body.messages[0].content).not.toContain("Eva");
+      expect(Object.keys(context).indexOf("candidates")).toBeLessThan(Object.keys(context).indexOf("order"));
+      expect(context.customerQuestion).toContain("Bankkollen");
+      expect(context.candidates.some((c: { kind: string }) => c.kind === "scaffold")).toBe(false);
+      expect(context.candidates.some((c: { registryId: string }) => c.registryId === "supabase-auth")).toBe(false);
+      const choices = context.candidates.filter((c: { kind: string }) => c.kind === "variant").slice(0, 2)
+        .map((c: { id: string; detail: string }) => {
+          expect(c.detail).toContain("Rubrik ");
+          return { id: c.id, title: "Typsnitt", reason: "Lätt att läsa banknamn.", effect: "Rubriken får ett tydligt uttryck." };
+        });
+      return { response: Response.json({ choices: [{ message: { content: JSON.stringify({ choices }) } }] }) };
+    });
+    try {
+      const response = await send("studio");
+      expect(response.status).toBe(200);
+      const { choices } = await response.json();
+      expect(choices).toHaveLength(2);
+      expect(choices[0].kind).toBe("variant");
+      expect(choices[0].id).not.toContain(":");
+    } finally { vi.unstubAllEnvs(); }
+  });
   it("skickar stegets fråga som kunddata till Alina endast från den rosa guiden", async () => {
     const send = (question: string, surface?: "rosa", selectedInSketch?: string[]) => POST(new NextRequest("https://preview.example/api/demo/alina/advice", {
       method: "POST",

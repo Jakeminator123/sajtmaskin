@@ -34,6 +34,7 @@
   if (demoUrl) {
     const link = sheet.querySelector("[data-demo-link]");
     link.href = demoUrl;
+    sheet.querySelector("[data-template-link]").href = new URL("/atlas/mall", demoUrl).href;
     sheet.querySelector("[data-start-link]").href = new URL("/demo", demoUrl).href;
     link.closest("nav").hidden = false;
   }
