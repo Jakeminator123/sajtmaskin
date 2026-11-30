@@ -13,6 +13,7 @@ import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-d
 import { guidedBuildChoicesSchema } from "@/lib/builder/guided-build-choices";
 import { buildInitBuildChoicesMeta, DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 import { renderGenerationProfileBlock } from "../system-prompt/sections/session-contracts";
+import { buildRoutePlan } from "../route-plan";
 import { resolveOrchestrationBase } from "./resolve-base";
 
 vi.mock("@/lib/config", async (importOriginal) => {
@@ -79,6 +80,29 @@ describe("guided init dossier exclusions", () => {
     const mixed = await run([booking], [pages[0], { ...pages[1], purpose: "Bokning och kontakt", sections: [contact, embed] }]);
     expect(mixed.effectiveBrief?.pages).toEqual([pages[0], { ...pages[1], purpose: "Bokning och kontakt", sections: [contact] }]);
     expect(mixed.routePlan.routes.map(({ path }) => path)).toContain("/boka-tid");
+  });
+
+  it("keeps a removed feature-only custom route out of the plan even when the original prompt names it", async () => {
+    const grid = { type: "gallery", heading: "Bildgalleri" };
+    const pages = [
+      { path: "/", name: "Hem", sections: [grid] },
+      { path: "/ljusarkiv", name: "Ljusarkiv", purpose: "Klickbara bilder i en lightbox", sections: [grid] },
+      { path: "/fotogalleri", name: "Fotogalleri", sections: [grid, { type: "footer", heading: "Sidfot" }] },
+      { path: "/praktiskt", purpose: "Adress och öppettider" },
+      { path: "/besok", purpose: "Vägbeskrivning till ateljén", sections: [grid] },
+    ];
+    const namedPrompt = 'Skapa en sida kallad "Ljusarkiv".';
+    expect(buildRoutePlan({ prompt: namedPrompt, buildIntent: "website", generationMode: "init", resolvedScaffold: null })
+      .routes.map(({ path }) => path)).toContain("/ljusarkiv");
+    const base = await resolveOrchestrationBase({
+      prompt: namedPrompt, generationMode: "init", buildIntent: "website",
+      scaffoldMode: "off", embeddingScaffoldMatch: false, initBuildChoices: { excludedDossierIds: [gallery] },
+      brief: { pages },
+    }, { includeRemoteUiRecipes: false });
+    expect(base.effectiveBrief?.pages).toEqual([
+      { ...pages[0], sections: [] }, pages[3], { ...pages[4], sections: [] },
+    ]);
+    expect(base.routePlan.routes.map(({ path }) => path)).toEqual(["/", "/praktiskt", "/besok"]);
   });
 
   it("separates excluded choices in the brief and chat keys without changing legacy defaults", () => {

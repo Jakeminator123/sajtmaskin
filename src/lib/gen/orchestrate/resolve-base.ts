@@ -5,7 +5,7 @@
  */
 import { detectCapabilityRemoval } from "@/lib/builder/follow-up-capability-removal";
 import { getExcludedFeatureRoutePaths } from "../route-plan/route-patterns";
-import { filterExcludedFeaturePages } from "../route-plan/planning-helpers";
+import { scopeExcludedFeaturePages } from "../route-plan/planning-helpers";
 import { resolveInitDossierExclusions } from "../dossiers/init-exclusions";
 import { isCapabilityNegated } from "@/lib/builder/prompt-negation";
 import {
@@ -203,12 +203,13 @@ export async function resolveOrchestrationBase(
     !initBuildChoices?.dossierIds?.includes("gallery-lightbox") &&
     excludesImageGallery(capabilityRemovalPrompt);
   const excludedFeatures = excludeBriefGallery ? [...excluded.capabilities, "gallery-lightbox"] : excluded.capabilities;
-  const excludedFeatureRoutePaths = getExcludedFeatureRoutePaths(excludedFeatures);
   const scopedBrief = filterRemovedCapabilitiesFromBriefSummary(
     inputBrief as Record<string, unknown> | null,
     [...removedCapabilities, ...(excludeBriefGallery ? ["gallery-lightbox"] : []), ...excluded.signals],
   );
-  const brief = filterExcludedFeaturePages(scopedBrief, excludedFeatureRoutePaths, excludedFeatures);
+  const { brief, excludedRoutePaths: excludedFeatureRoutePaths } = scopeExcludedFeaturePages(
+    scopedBrief, getExcludedFeatureRoutePaths(excludedFeatures), excludedFeatures,
+  );
   const removedDossiers = resolveDossiersPresentInVersion(
     (input.previousFilePaths ?? []).map((path) => ({ path })),
     input.configuredEnvKeys,

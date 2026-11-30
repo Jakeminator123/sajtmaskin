@@ -1,3 +1,4 @@
+import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
 import { outsidePageSubject, splitPageSubject } from "@/lib/builder/page-subject";
 import { isTermFullyNegated } from "@/lib/builder/prompt-negation";
 import type { BuildIntent } from "@/lib/builder/build-intent";
@@ -909,22 +910,68 @@ function isExcludedFeatureSection(section: BriefSectionLike | null, excludeGalle
     /\b(?:boka|bokning|bokningskalender|booking|schedule|appointment|kalender|calendar|embed)\b/i.test(asString(section.heading));
 }
 
-/** An alias can also host independent content. Let that brief page own its route. */
+/** Reuse the route vocabulary only to recognize a feature-specific purpose.
+ * Preserve independent or ambiguous purpose text even when the last widget is removed. */
+function hasIndependentPageText(text: unknown, featurePatterns: RoutePatternEntry[], excluded: ReadonlySet<string | undefined>) {
+  const clauses = asString(text).split(/\s+(?:och|samt|and)\s+|[;\n]|[.!?](?=\s|$)/iu);
+  return clauses.some((clause) => clause.trim() &&
+    !featurePatterns.some((pattern) => pattern.match.test(clause)) &&
+    !detectFollowUpCapabilities(clause, { mode: "init" }).capabilityIds.some((id) => excluded.has(id)));
+}
+
+/** Resolve against the original brief, before removing sections or applying the route ceiling. */
 export function getEffectiveFeatureRouteExclusions(
   brief: Record<string, unknown> | null | undefined,
   paths: ReadonlySet<string> | undefined,
 ) {
-  if (!paths?.size || !Array.isArray(brief?.pages)) return paths;
   const result = new Set(paths);
-  const excludeGallery = paths.has("/gallery");
-  const excludeBooking = paths.has("/booking");
+  if (!paths?.size || !Array.isArray(brief?.pages)) return result;
+  const featurePatterns = WEBSITE_ROUTE_PATTERNS.filter((pattern) => pattern.requiresCapability && paths.has(pattern.path));
+  const excludedCapabilities = new Set(featurePatterns.map((pattern) => pattern.requiresCapability));
+  const excludeGallery = excludedCapabilities.has("gallery-lightbox");
+  const excludeBooking = excludedCapabilities.has("booking");
+  const preserved = new Set(["/"]);
   for (const page of brief.pages) {
     const path = briefPagePath(page);
-    if (paths.has(path) && Array.isArray(page?.sections) && page.sections.some(
-      (section: BriefSectionLike | null) => section?.type && !isExcludedFeatureSection(section, excludeGallery, excludeBooking),
-    )) result.delete(path);
+    const sections: BriefSectionLike[] = Array.isArray(page?.sections) ? page.sections : [];
+    const kept = sections.filter((section) => !isExcludedFeatureSection(section, excludeGallery, excludeBooking));
+    const removedSection = kept.length < sections.length;
+    if (!paths.has(path) && !removedSection) continue;
+
+    // A named portfolio/contact page can still serve its stated purpose even
+    // if the rejected widget was the only section a speculative brief supplied.
+    const independentlyNamed = WEBSITE_ROUTE_PATTERNS.some((pattern) =>
+      !featurePatterns.includes(pattern) && pattern.match.test(asString(page?.name) + " " + path));
+    const independentContent = kept.some((section) => {
+      if (!removedSection || !section?.type) return true;
+      if (section.type === "footer") return false;
+      if (section.type !== "hero") return true;
+      // A title repeating the page name can frame a feature-only page. Preserve
+      // any additional hero copy that has its own purpose.
+      return [section.heading, ...(Array.isArray(section.bullets) ? section.bullets : [])]
+        .some((line) => asString(line) !== asString(page.name) && hasIndependentPageText(line, featurePatterns, excludedCapabilities));
+    });
+    if (independentlyNamed || independentContent || hasIndependentPageText(page?.purpose, featurePatterns, excludedCapabilities)) preserved.add(path);
+    else result.add(path);
   }
+  for (const path of preserved) result.delete(path);
   return result;
+}
+
+export function scopeExcludedFeaturePages(
+  brief: Record<string, unknown> | null,
+  paths: ReadonlySet<string>,
+  excludedCapabilities: readonly string[],
+) {
+  const excludedRoutePaths = getEffectiveFeatureRouteExclusions(brief, paths);
+  if (!paths.size || !Array.isArray(brief?.pages)) return { brief, excludedRoutePaths };
+  const excludeGallery = excludedCapabilities.includes("gallery-lightbox");
+  const excludeBooking = excludedCapabilities.includes("booking");
+  const keepPages = brief.pages.filter((page) => !excludedRoutePaths.has(briefPagePath(page)));
+  const pages = keepPages.map((page) => Array.isArray(page?.sections)
+    ? { ...page, sections: page.sections.filter((section: BriefSectionLike | null) => !isExcludedFeatureSection(section, excludeGallery, excludeBooking)) }
+    : page);
+  return { brief: { ...brief, pages }, excludedRoutePaths };
 }
 
 export function filterExcludedFeaturePages(
@@ -932,14 +979,7 @@ export function filterExcludedFeaturePages(
   paths: ReadonlySet<string>,
   excludedCapabilities: readonly string[],
 ) {
-  if (!paths.size || !Array.isArray(brief?.pages)) return brief;
-  const effectivePaths = getEffectiveFeatureRouteExclusions(brief, paths);
-  const excludeGallery = excludedCapabilities.includes("gallery-lightbox");
-  const excludeBooking = excludedCapabilities.includes("booking");
-  const keepPages = brief.pages.filter((page) => !effectivePaths?.has(briefPagePath(page)));
-  return { ...brief, pages: keepPages.map((page) => Array.isArray(page?.sections)
-    ? { ...page, sections: page.sections.filter((section: BriefSectionLike | null) => !isExcludedFeatureSection(section, excludeGallery, excludeBooking)) }
-    : page) };
+  return scopeExcludedFeaturePages(brief, paths, excludedCapabilities).brief;
 }
 
 export function buildRoutesFromBrief(
