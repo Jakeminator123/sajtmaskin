@@ -16,14 +16,17 @@ type Media = {
   playbackAdvanced?: boolean;
 };
 
+export const HERO_VIEWPORT_WIDTHS = { desktop: 1280, mobile: 375 } as const;
+
 type Observation = {
+  viewportWidth?: number;
   hero: "marked" | "semantic" | null;
   media: Media[];
   otherMedia: boolean;
   pageUrl: string;
 };
 
-export type HeroMediaCheck = {
+type HeroViewportCheck = {
   status: "verified" | "mismatch" | "unverified";
   source: "desktop-browser" | "unavailable";
   reason: string;
@@ -31,8 +34,28 @@ export type HeroMediaCheck = {
   observed: Omit<Observation, "pageUrl"> | null;
 };
 
-/** This function runs inside the customer's desktop page via Playwright. */
-export async function observeHomepageHero(probeVideoPlayback = false): Promise<Observation> {
+type ViewportResult = Pick<HeroViewportCheck, "status" | "reason">;
+export type HeroViewportStatuses = {
+  desktop: HeroViewportCheck["status"];
+  mobile: HeroViewportCheck["status"];
+};
+
+export type HeroMediaCheck = Omit<HeroViewportCheck, "source"> & {
+  source: HeroViewportCheck["source"] | "responsive-browser";
+  /** Desktop observation stays at observed for older consumers. */
+  viewports?: {
+    desktop: ViewportResult;
+    mobile: ViewportResult & Pick<HeroViewportCheck, "observed">;
+  };
+};
+
+/** Runs inside either customer viewport via Playwright. */
+export async function observeHomepageHero(
+  probe: boolean | { video: boolean; timeoutMs: number } = false,
+): Promise<Observation> {
+  const probeVideoPlayback = typeof probe === "boolean" ? probe : probe.video;
+  const waitBudget =
+    typeof probe === "boolean" ? 1800 : Math.min(1800, Math.max(0, probe.timeoutMs));
   const visible = (el: Element) => {
     const rect = el.getBoundingClientRect();
     if (!rect.width || !rect.height) return false;
@@ -50,7 +73,13 @@ export async function observeHomepageHero(probeVideoPlayback = false): Promise<O
   const marker = heading?.closest("[data-sajtmaskin-hero]");
   const semantic = heading?.closest("section, header, #hero, .hero");
   const hero = marker && semantic && marker.contains(semantic) ? semantic : (marker ?? semantic);
-  const result: Observation = { hero: null, media: [], otherMedia: false, pageUrl: location.href };
+  const result: Observation = {
+    viewportWidth: window.innerWidth,
+    hero: null,
+    media: [],
+    otherMedia: false,
+    pageUrl: location.href,
+  };
   if (!heading || !hero || !main.contains(hero)) return result;
   // A marker around the whole page is insufficient. A later content section
   // with its own heading could carry a gallery or another video.
@@ -108,7 +137,7 @@ export async function observeHomepageHero(probeVideoPlayback = false): Promise<O
           return finish(src);
       };
       const poll = setInterval(sample, 75);
-      const deadline = setTimeout(() => finish(null), 1800);
+      const deadline = setTimeout(() => finish(null), waitBudget);
       if (wasPaused) {
         try {
           void video.play().then(sample, () => finish(null));
@@ -131,7 +160,7 @@ export async function observeHomepageHero(probeVideoPlayback = false): Promise<O
         video.removeEventListener("error", done);
         resolve();
       };
-      const timer = setTimeout(done, 1000);
+      const timer = setTimeout(done, Math.min(1000, waitBudget));
       video.addEventListener("loadedmetadata", done, { once: true });
       video.addEventListener("error", done, { once: true });
     });
@@ -231,7 +260,7 @@ export function evaluateHeroMedia(
   observation: Observation | null,
   previewUrl: string,
   chatId: string,
-): HeroMediaCheck {
+): HeroViewportCheck {
   const preview = new URL(URL.canParse(previewUrl) ? previewUrl : "https://preview.invalid");
   const expected = choice.kind === "none" ? null : assetUrl(choice.url, preview, chatId);
   const display = (url: URL | null) =>
@@ -240,7 +269,7 @@ export function evaluateHeroMedia(
     choice.kind === "none"
       ? { kind: choice.kind }
       : { kind: choice.kind, placement: choice.placement, url: display(expected) ?? "" };
-  const result: HeroMediaCheck = {
+  const result: HeroViewportCheck = {
     status: "unverified",
     source: "unavailable",
     reason: "browser_not_run",
@@ -259,6 +288,7 @@ export function evaluateHeroMedia(
   }
   const { hero, otherMedia, media } = observation;
   result.observed = {
+    viewportWidth: observation.viewportWidth,
     hero,
     otherMedia,
     media: media.map((el) => ({ ...el, url: display(assetUrl(el.url, preview, chatId)) })),
@@ -297,49 +327,103 @@ export function evaluateHeroMedia(
   return { ...result, status: "verified", reason: "matched" };
 }
 
-/** Read a version's QA log against its current file revision, including legacy and policy skips. */
-export function readHeroMediaStatus(
-  row: { category?: string | null; meta?: Record<string, unknown> | null } | null | undefined,
-  filesRevision: string | null,
-): HeroMediaCheck["status"] {
-  if (
-    !filesRevision ||
-    row?.category !== "product_postcheck.summary" ||
-    row.meta?.attestedFilesRevision !== filesRevision
-  )
-    return "unverified";
-  const check = row.meta.heroMediaCheck;
-  if (
-    !check ||
-    typeof check !== "object" ||
-    !("source" in check) ||
-    check.source !== "desktop-browser" ||
-    !("status" in check) ||
-    !("observed" in check) ||
-    !check.observed
-  )
-    return "unverified";
-  if (check.status === "mismatch") return "mismatch";
-  if (
-    check.status !== "verified" ||
-    typeof check.observed !== "object" ||
-    !("media" in check.observed) ||
-    !Array.isArray(check.observed.media)
-  )
-    return "unverified";
-  const media: unknown[] = check.observed.media;
-  const video = media.find(
-    (item): item is Record<string, unknown> =>
-      !!item && typeof item === "object" && "kind" in item && item.kind === "video",
-  );
-  const request = "requested" in check ? check.requested : null;
-  if (
-    video ||
-    (request && typeof request === "object" && "kind" in request && request.kind === "video")
-  ) {
-    return media.length === 1 && video?.controls === true && video.playbackAdvanced === true
-      ? "verified"
-      : "unverified";
+/** Preserve a confirmed deviation even if the other viewport could not be read. */
+export function combineHeroViewports(
+  desktop: HeroViewportCheck,
+  mobile: HeroViewportCheck,
+): HeroMediaCheck {
+  const atWidth = (view: HeroViewportCheck, width: number): HeroViewportCheck =>
+    view.observed && view.observed.viewportWidth !== width
+      ? { ...view, status: "unverified", reason: "viewport_unconfirmed" }
+      : view;
+  desktop = atWidth(desktop, HERO_VIEWPORT_WIDTHS.desktop);
+  mobile = atWidth(mobile, HERO_VIEWPORT_WIDTHS.mobile);
+  const decisive =
+    [desktop, mobile].find((view) => view.status === "mismatch") ??
+    [desktop, mobile].find((view) => view.status === "unverified") ??
+    desktop;
+  return {
+    ...desktop,
+    source: desktop.observed || mobile.observed ? "responsive-browser" : "unavailable",
+    status: decisive.status,
+    reason: decisive.reason,
+    viewports: {
+      desktop: { status: desktop.status, reason: desktop.reason },
+      mobile: { status: mobile.status, reason: mobile.reason, observed: mobile.observed },
+    },
+  };
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function readViewport(
+  status: unknown,
+  observation: unknown,
+  kind: unknown,
+  expectedWidth?: number,
+): HeroViewportCheck["status"] {
+  const view = record(observation);
+  if (!view || (view.hero !== "marked" && view.hero !== "semantic")) return "unverified";
+  if (expectedWidth !== undefined && view.viewportWidth !== expectedWidth) return "unverified";
+  if (status === "mismatch") return "mismatch";
+  if (status !== "verified" || !Array.isArray(view.media)) return "unverified";
+  if (kind === "none")
+    return !view.media.length && view.otherMedia === false ? "verified" : "unverified";
+  const media = view.media.length === 1 ? record(view.media[0]) : null;
+  if (!media || media.kind !== kind) return "unverified";
+  if (kind === "image") return "verified";
+  return kind === "video" && media.controls === true && media.playbackAdvanced === true
+    ? "verified"
+    : "unverified";
+}
+
+type HeroLogRow =
+  { category?: string | null; meta?: Record<string, unknown> | null } | null | undefined;
+
+/** A legacy desktop observation can still explain a deviation, but has no mobile evidence. */
+export function readHeroMediaViewports(
+  row: HeroLogRow,
+  revision: string | null,
+): HeroViewportStatuses | undefined {
+  if (!revision || row?.meta?.attestedFilesRevision !== revision) return undefined;
+  const check = record(row.meta.heroMediaCheck);
+  if (!check) return undefined;
+  const kind = record(check.requested)?.kind;
+  if (check.source === "desktop-browser" && row.category === "product_postcheck.summary") {
+    return { desktop: readViewport(check.status, check.observed, kind), mobile: "unverified" };
   }
-  return "verified";
+  if (
+    check.source !== "responsive-browser" ||
+    (row.category !== "product_postcheck.summary" && row.category !== "product_postcheck.skipped")
+  )
+    return undefined;
+  const views = record(check.viewports);
+  const mobile = record(views?.mobile);
+  return {
+    desktop: readViewport(
+      record(views?.desktop)?.status,
+      check.observed,
+      kind,
+      HERO_VIEWPORT_WIDTHS.desktop,
+    ),
+    mobile: readViewport(mobile?.status, mobile?.observed, kind, HERO_VIEWPORT_WIDTHS.mobile),
+  };
+}
+
+export function readHeroMediaStatus(
+  row: HeroLogRow,
+  revision: string | null,
+): HeroMediaCheck["status"] {
+  const views = readHeroMediaViewports(row, revision);
+  if (views?.desktop === "mismatch" || views?.mobile === "mismatch") return "mismatch";
+  return row?.category === "product_postcheck.summary" &&
+    record(row.meta?.heroMediaCheck)?.status === "verified" &&
+    views?.desktop === "verified" &&
+    views.mobile === "verified"
+    ? "verified"
+    : "unverified";
 }

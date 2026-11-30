@@ -1,6 +1,6 @@
 import type { Browser, Page, Response as PlaywrightResponse } from "playwright-core";
 import type { InitHeroChoice } from "@/lib/builder/init-build-choices";
-import { evaluateHeroMedia, observeHomepageHero, type HeroMediaCheck } from "./hero-media-check";
+import { combineHeroViewports, HERO_VIEWPORT_WIDTHS, evaluateHeroMedia, observeHomepageHero, type HeroMediaCheck } from "./hero-media-check";
 import { randomUUID } from "node:crypto";
 import { load } from "cheerio";
 import {
@@ -1591,7 +1591,25 @@ export async function runProductPostcheck(params: {
   let desktopServerCtaBaseline: ServerCtaBaseline = { labels: [] };
   let mobileServerCtaBaseline: ServerCtaBaseline = { labels: [] };
   let settled: ProductPostcheckResult | undefined;
+  const choice = params.heroChoice;
+  const unavailableHero = choice && evaluateHeroMedia(choice, null, previewUrl, params.chatId);
+  let desktopHero = unavailableHero;
+  let mobileHero = unavailableHero;
+  const readHero = async (viewport: Page) => {
+    const remaining = timeoutMs - (Date.now() - startedAt);
+    if (!choice || remaining <= 0) return unavailableHero;
+    const observed = await viewport.evaluate(observeHomepageHero, {
+      video: choice.kind === "video", timeoutMs: remaining,
+    }).catch(() => null);
+    return evaluateHeroMedia(choice, observed, previewUrl, params.chatId);
+  };
+  const heroCheck = () => desktopHero && mobileHero ? combineHeroViewports(desktopHero, mobileHero) : undefined;
   const settle = (result: ProductPostcheckResult): ProductPostcheckResult => {
+    const check = result.heroMediaCheck ?? heroCheck();
+    if (check && result.skippedReason !== "preview_superseded") {
+      if (result.skipped && check.status === "verified") check.status = "unverified";
+      result.heroMediaCheck = check;
+    }
     settled = result;
     return result;
   };
@@ -1651,7 +1669,7 @@ export async function runProductPostcheck(params: {
     logCaptureLifecycle("launched");
     capturePhase = "desktop_check";
     page = await browser.newPage({
-      viewport: { width: 1280, height: 900 },
+      viewport: { width: HERO_VIEWPORT_WIDTHS.desktop, height: 900 },
       userAgent:
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
       // Service-worker-requests går förbi route-interception (PR #426).
@@ -1925,9 +1943,7 @@ export async function runProductPostcheck(params: {
     },
       { meaningfulHrefSource: isMeaningfulCtaHref.toString(), fragmentTargetSource: hasHtmlFragmentTarget.toString() },
     );
-    const heroMediaCheck = params.heroChoice ? evaluateHeroMedia(
-      params.heroChoice, await page.evaluate(observeHomepageHero, params.heroChoice.kind === "video").catch(() => null), previewUrl, params.chatId,
-    ) : undefined;
+    if (choice) desktopHero = await readHero(page);
     snapshot.hydrationCtaLabels = await page
       .evaluate(captureHydrationCtaLabelsInBrowser)
       .catch(() => []);
@@ -2024,7 +2040,7 @@ export async function runProductPostcheck(params: {
 
     capturePhase = "mobile_check";
     mobilePage = await browser.newPage({
-      viewport: { width: 375, height: 667 },
+      viewport: { width: HERO_VIEWPORT_WIDTHS.mobile, height: 667 },
       serviceWorkers: "block",
     });
     await applyCaptureRequestGate(mobilePage);
@@ -2043,6 +2059,7 @@ export async function runProductPostcheck(params: {
     await mobilePage
       .waitForLoadState("networkidle", { timeout: Math.min(8_000, timeoutMs) })
       .catch(() => {});
+    if (choice) mobileHero = await readHero(mobilePage);
     const mobileHydrationCtaLabels = await mobilePage
       .evaluate(captureHydrationCtaLabelsInBrowser)
       .catch(() => []);
@@ -2088,6 +2105,7 @@ export async function runProductPostcheck(params: {
       ...browserEval.warnings,
       ...hydrationDomEval.warnings,
     ];
+    const heroMediaCheck = heroCheck();
     if (heroMediaCheck?.status === "mismatch") {
       warnings.push(warning("hero_media_mismatch", "Startsidans hero avviker från den beställda medietypen, källan eller placeringen."));
     }
@@ -2146,8 +2164,8 @@ export async function runProductPostcheck(params: {
       checkedUrl: previewUrl,
       routesChecked,
       screenshots,
-      domSummary,
       heroMediaCheck,
+      domSummary,
     });
   } catch (err) {
     if (err instanceof PreviewTargetSupersededError) {

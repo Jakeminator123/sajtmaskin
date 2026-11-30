@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { evaluateHeroMedia, observeHomepageHero, readHeroMediaStatus } from "./hero-media-check";
+import {
+  combineHeroViewports,
+  evaluateHeroMedia,
+  observeHomepageHero,
+  readHeroMediaStatus,
+  readHeroMediaViewports,
+} from "./hero-media-check";
 
 const src = "https://files.example/test.mp4?signature=private";
 const videoOrder = { kind: "video", url: src, placement: "after-title" } as const;
@@ -260,16 +266,84 @@ describe("homepage hero receipt", () => {
           status: "verified",
           source: "desktop-browser",
           requested: { kind: "video" },
-          observed: { media: video ? [{ kind: "video", ...video }] : [] },
+          observed: { hero: "marked", media: video ? [{ kind: "video", ...video }] : [] },
         },
       },
     });
     expect(readHeroMediaStatus(row({ ready: true, duration: 1.36 }), "rev")).toBe("unverified");
     expect(readHeroMediaStatus(row({ controls: true }), "rev")).toBe("unverified");
     expect(readHeroMediaStatus(row(null), "rev")).toBe("unverified");
-    expect(readHeroMediaStatus(row({ controls: true, playbackAdvanced: true }), "rev")).toBe(
-      "verified",
+    const legacy = row({ controls: true, playbackAdvanced: true });
+    expect(readHeroMediaStatus(legacy, "rev")).toBe("unverified");
+    expect(readHeroMediaViewports(legacy, "rev")).toEqual({
+      desktop: "verified",
+      mobile: "unverified",
+    });
+  });
+  it("requires independent responsive playback and retains an observed mismatch against an unavailable viewport", async () => {
+    document.body.innerHTML = markup('<h1>Start</h1><video controls data-top="80"></video>');
+    loadedVideo();
+    const desktop = evaluateHeroMedia(
+      videoOrder,
+      await observeHomepageHero(true),
+      preview,
+      "chat-1",
     );
+    document.body.innerHTML = markup('<video controls></video><h1 data-top="80">Start</h1>');
+    loadedVideo();
+    const reversed = evaluateHeroMedia(
+      videoOrder,
+      await observeHomepageHero(true),
+      preview,
+      "chat-1",
+    );
+    const missing = evaluateHeroMedia(videoOrder, null, preview, "chat-1");
+    const sized = (view: typeof desktop, viewportWidth: number) => ({
+      ...view,
+      observed: view.observed && { ...view.observed, viewportWidth },
+    });
+    expect(combineHeroViewports(sized(desktop, 1280), sized(desktop, 1280)).status).toBe(
+      "unverified",
+    );
+    for (const [left, right, expected] of [
+      [desktop, desktop, "verified"],
+      [desktop, reversed, "mismatch"],
+      [reversed, desktop, "mismatch"],
+      [missing, reversed, "mismatch"],
+      [reversed, missing, "mismatch"],
+      [missing, desktop, "unverified"],
+    ] as const) {
+      const check = combineHeroViewports(sized(left, 1280), sized(right, 375));
+      const row = {
+        category: "product_postcheck.summary",
+        meta: { attestedFilesRevision: "rev", heroMediaCheck: check },
+      };
+      expect(check.status).toBe(expected);
+      expect(readHeroMediaStatus(row, "rev")).toBe(expected);
+      expect(readHeroMediaViewports(row, "rev")).toEqual({
+        desktop: left.status,
+        mobile: right.status,
+      });
+      expect(readHeroMediaStatus(row, "stale")).toBe("unverified");
+      expect(readHeroMediaStatus({ ...row, category: "product_postcheck.skipped" }, "rev")).toBe(
+        expected === "mismatch" ? "mismatch" : "unverified",
+      );
+    }
+    const checked = combineHeroViewports(sized(desktop, 1280), sized(desktop, 375));
+    const mobile = checked.viewports!.mobile;
+    const tampered = {
+      ...checked,
+      viewports: { ...checked.viewports, mobile: { ...mobile, observed: null } },
+    };
+    expect(
+      readHeroMediaStatus(
+        {
+          category: "product_postcheck.summary",
+          meta: { attestedFilesRevision: "rev", heroMediaCheck: tampered },
+        },
+        "rev",
+      ),
+    ).toBe("unverified");
   });
   it("only presents an observed verdict for the attested file revision", () => {
     const summary = {
@@ -283,7 +357,7 @@ describe("homepage hero receipt", () => {
         },
       },
     };
-    expect(readHeroMediaStatus(summary, "rev-1")).toBe("verified");
+    expect(readHeroMediaStatus(summary, "rev-1")).toBe("unverified");
     expect(readHeroMediaStatus(summary, "rev-2")).toBe("unverified");
     expect(
       readHeroMediaStatus({ ...summary, category: "product_postcheck.skipped" }, "rev-1"),

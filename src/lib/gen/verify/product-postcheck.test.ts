@@ -1220,6 +1220,25 @@ describe("runProductPostcheck browser-startpunkt", () => {
     expect(result.warningCount).toBe(result.warnings.length);
   });
 
+  it("measures the home hero on both existing pages and retains desktop evidence if mobile navigation fails", async () => {
+    const previewUrl = previewSession.previewUrl;
+    const textOnly = { hero: "marked", media: [], otherMedia: false, pageUrl: previewUrl, viewportWidth: 1280 };
+    const hasMedia = { ...textOnly, otherMedia: true };
+    for (const failsNavigation of [false, true]) {
+      const desktop = fakePage([liveBootProbe, { anchors: [], images: [], ctas: [], forms: [] }, failsNavigation ? hasMedia : textOnly, false]);
+      const mobile = fakePage([{ ...hasMedia, viewportWidth: 375 }, { status: "not_applicable" }, false]);
+      if (failsNavigation) mobile.goto.mockRejectedValueOnce(new Error("page.goto: navigation failed"));
+      const newPage = vi.fn().mockResolvedValueOnce(desktop).mockResolvedValueOnce(mobile);
+      launchCaptureBrowserMock.mockResolvedValue({ newPage, close: vi.fn() });
+      const result = await runProductPostcheck({ previewUrl, chatId: "chat_1", versionId: "v1", heroChoice: { kind: "none" } });
+      expect(newPage).toHaveBeenCalledTimes(2);
+      expect(result.heroMediaCheck).toMatchObject({
+        status: "mismatch", source: "responsive-browser",
+        viewports: { desktop: { status: failsNavigation ? "mismatch" : "verified" }, mobile: { status: failsNavigation ? "unverified" : "mismatch" } },
+      });
+    }
+  });
+
   it("loggar close-fel med körnings-ID men fortsätter hela städningen utan att blockera produkten", async () => {
     const desktop = fakePage([
       liveBootProbe,

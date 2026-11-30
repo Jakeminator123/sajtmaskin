@@ -467,6 +467,9 @@ export function VersionDiagnosticsDialog({
             <h3 className="font-semibold">Ditt heroval</h3>
             <p>{formatHeroOrder(currentSummary.heroReceipt.requested)}</p>
             <p>Kontroll av den hÃ¤r filrevisionen Â· {heroStatusLabels[currentSummary.heroReceipt.status]}</p>
+            {currentSummary.heroReceipt.viewports && (
+              <p>Dator · {heroStatusLabels[currentSummary.heroReceipt.viewports.desktop]} / Mobil · {heroStatusLabels[currentSummary.heroReceipt.viewports.mobile]}</p>
+            )}
             {currentSummary.heroReceipt.detail && <p>{currentSummary.heroReceipt.detail}</p>}
           </section>
         )}

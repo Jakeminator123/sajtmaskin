@@ -43,8 +43,12 @@ function result(revision: string, status = "verified", category = "product_postc
       attestedFilesRevision: revision,
       heroMediaCheck: {
         requested: { ...order, url: "https://example.test/film.mp4" },
-        observed: { hero: "marked", media: [{ kind: "video", controls: true, playbackAdvanced: true }] },
-        source: "desktop-browser",
+        observed: { viewportWidth: 1280, hero: "marked", media: [{ kind: "video", controls: true, playbackAdvanced: true }] },
+        source: "responsive-browser",
+        viewports: {
+          desktop: { status },
+          mobile: { status: "verified", observed: { viewportWidth: 375, hero: "semantic", media: [{ kind: "video", controls: true, playbackAdvanced: true }] } },
+        },
         status,
       },
     },
@@ -63,7 +67,7 @@ describe("scoped hero receipt", () => {
     const data = await (await read()).json();
     expect(readChoice).toHaveBeenCalledWith("version", "current");
     expect(data.summary.heroReceipt).toEqual({
-      requested: order, status: "verified",
+      requested: order, status: "verified", viewports: { desktop: "verified", mobile: "verified" },
       detail: "Webbläsaren spelade upp den valda videon före rubriken med inbyggda kontroller.",
     });
     expect(JSON.stringify(data)).not.toContain("token=private");
@@ -78,7 +82,8 @@ describe("scoped hero receipt", () => {
     async (revision, raw, category, expected) => {
       readLogs.mockResolvedValue([result(revision, raw, category)]);
       const data = await (await read()).json();
-      expect(data.summary.heroReceipt).toEqual({ requested: order, status: expected });
+      expect(data.summary.heroReceipt).toMatchObject({ requested: order, status: expected });
+      if (expected === "mismatch") expect(data.summary.heroReceipt.viewports).toEqual({ desktop: "mismatch", mobile: "verified" });
     },
   );
 
@@ -103,9 +108,11 @@ describe("scoped hero receipt", () => {
 
   it("explains a missing playback control only on the matching revision", async () => {
     const failed = result("current", "mismatch");
-    const check = { ...failed.meta.heroMediaCheck, reason: "controls_missing" };
+    const check = { ...failed.meta.heroMediaCheck, reason: "controls_missing", viewports: {
+      ...failed.meta.heroMediaCheck.viewports, desktop: { status: "mismatch", reason: "controls_missing" },
+    } };
     readLogs.mockResolvedValue([{ ...failed, meta: { ...failed.meta, heroMediaCheck: check } }]);
-    expect((await (await read()).json()).summary.heroReceipt.detail).toContain("uppspelningskontroller");
+    expect((await (await read()).json()).summary.heroReceipt.detail).toContain("Dator � Videon saknar inbyggda uppspelningskontroller");
     readLogs.mockResolvedValue([{ ...failed, meta: { attestedFilesRevision: "older", heroMediaCheck: check } }]);
     expect((await (await read()).json()).summary.heroReceipt.detail).toBeUndefined();
   });

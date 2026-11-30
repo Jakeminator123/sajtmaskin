@@ -1,5 +1,5 @@
 import type { InitHeroChoice } from "@/lib/builder/init-build-choices";
-import { readHeroMediaStatus } from "@/lib/gen/verify/hero-media-check";
+import { readHeroMediaStatus, readHeroMediaViewports, type HeroViewportStatuses } from "@/lib/gen/verify/hero-media-check";
 
 type HeroLog = { category?: string | null; meta?: unknown };
 
@@ -10,9 +10,12 @@ export type VersionHeroReceipt = {
     | null;
   status: ReturnType<typeof readHeroMediaStatus>;
   detail?: string;
+  viewports?: HeroViewportStatuses;
 };
 
 const observationReasons: Record<string, string> = {
+  viewport_unconfirmed: "Webbl‰saren kunde inte bekr‰fta den avsedda sk‰rmbredden.",
+  browser_not_run: "Kontrollen kunde inte l‰sa vyn.",
   controls_missing: "Videon saknar inbyggda uppspelningskontroller.",
   playback_unverified: "Webbl√§saren kunde inte bekr√§fta att videon spelades upp.",
   wrong_kind: "Webbl√§saren hittade en annan medietyp i heron.",
@@ -58,16 +61,26 @@ export function buildVersionHeroReceipt(
   );
   const meta = object(row?.meta) ? row.meta : null;
   const check = meta?.heroMediaCheck;
-  if (row?.category !== "product_postcheck.summary" || meta?.attestedFilesRevision !== revision ||
-      !object(check) || check.source !== "desktop-browser" || !matchesOrder(check.requested, choice)) {
+  if (!row || !meta || !object(check) || !matchesOrder(check.requested, choice)) {
     return { requested, status: "unverified" };
   }
-  const status = readHeroMediaStatus({ category: row.category, meta }, revision);
+  const proof = { category: row.category, meta };
+  const viewports = readHeroMediaViewports(proof, revision);
+  if (!viewports) return { requested, status: "unverified" };
+  const status = readHeroMediaStatus(proof, revision);
   if (status === "verified" && choice.kind === "video") {
     const position = choice.placement === "before-title" ? "f√∂re" : "efter";
-    return { requested, status, detail: `Webbl√§saren spelade upp den valda videon ${position} rubriken med inbyggda kontroller.` };
+    return { requested, status, viewports, detail: `Webbl√§saren spelade upp den valda videon ${position} rubriken med inbyggda kontroller.` };
   }
-  const detail = typeof check.reason === "string" && Object.hasOwn(observationReasons, check.reason)
-    ? observationReasons[check.reason] : undefined;
-  return { requested, status, ...(detail && { detail }) };
+  const views = object(check.viewports) ? check.viewports : null;
+  const details: string[] = [];
+  for (const viewport of ["desktop", "mobile"] as const) {
+    if (viewports[viewport] === "verified") continue;
+    const view = views?.[viewport] ?? (viewport === "desktop" && !views ? check : null);
+    const reason = object(view) && typeof view.reason === "string" ? view.reason : null;
+    if (reason && Object.hasOwn(observationReasons, reason)) {
+      details.push((viewport === "desktop" ? "Dator ñ " : "Mobil ñ ") + observationReasons[reason]);
+    }
+  }
+  return { requested, status, viewports, ...(details.length && { detail: details.join(" ") }) };
 }
