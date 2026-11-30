@@ -46,7 +46,7 @@ export function RosaGuidance({
   prompt,
   brand,
   onChange,
-  liveAlina,
+  adviceAccess,
   onBuild,
   building,
   buildError,
@@ -55,7 +55,7 @@ export function RosaGuidance({
   prompt: string;
   brand: string;
   onChange: (patch: Partial<GuideDraft>) => void;
-  liveAlina: boolean;
+  adviceAccess: import("../_lib/rosa-guide").RosaAdviceAccess;
   onBuild: () => void;
   building: boolean;
   buildError: string;
@@ -157,9 +157,9 @@ export function RosaGuidance({
         </div>
         <p className="mt-2 text-xs leading-relaxed text-white/65">
           I skissen · {selectedLabel}.{" "}
-          {liveAlina ? "" : "Lokalt demoförslag. Alina är inte ansluten här."}
+          {adviceAccess === "guest" ? "Lokalt demoförslag. Inloggade administratörer kan även fråga Alina." : adviceAccess === "offline" ? "Lokalt demoförslag. Alinas textgateway är inte ansluten här." : ""}
         </p>
-        {liveAlina && (
+        {adviceAccess === "available" && (
           <LiveAdvice
             key={JSON.stringify([
               stage,

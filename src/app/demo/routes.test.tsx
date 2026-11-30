@@ -11,7 +11,8 @@ import DemoBuilderPage from "./builder/page";
 import DemoLayout from "./layout";
 import DemoPage from "./page";
 
-const access = vi.hoisted(() => ({ hosted: vi.fn(), admin: vi.fn() }));
+const access = vi.hoisted(() => ({ hosted: vi.fn(), admin: vi.fn(), text: vi.fn() }));
+vi.mock("@/lib/openclaw/alina-rosa-availability", () => ({ isRosaAlinaTextAvailable: access.text }));
 vi.mock("@/lib/avatar/alina-hosted", () => ({ hostedAlina: access.hosted }));
 vi.mock("@/lib/auth/admin", () => ({ getAdminUserForPage: access.admin }));
 vi.mock("next/navigation", () => ({
@@ -24,6 +25,18 @@ vi.mock("./_components/demo-workspace", () => ({ DemoWorkspace: () => null }));
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
 
 describe("ingångar till byggaren och demon", () => {
+  it.each([
+    [true, true, "available"], [true, false, "guest"], [false, true, "offline"],
+  ] as const)("väljer rosa textråd oberoende av talstudio: gateway=%s admin=%s", async (configured, admin, expected) => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    access.hosted.mockReturnValue(null);
+    access.text.mockReturnValue(configured);
+    access.admin.mockResolvedValue({ ok: admin });
+    const page = await DemoBuilderPage({ searchParams: Promise.resolve({ guide: "rosa" }) });
+    expect(page.props.liveAlina).toBe(false);
+    expect(page.props.adviceAccess).toBe(expected);
+    expect(access.admin).toHaveBeenCalledTimes(configured ? 1 : 0);
+  });
   it("öppnar rosa guidning i samma byggare endast för guide=rosa", async () => {
     for (const [guide, expected] of [["rosa", true], ["annan", false], [undefined, false]] as const) {
       const page = await DemoBuilderPage({ searchParams: Promise.resolve({ guide }) });

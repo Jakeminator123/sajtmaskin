@@ -4,6 +4,7 @@ import { PREVIEW_BACKDROP_VIDEO_SOURCES } from "@/lib/builder/preview-backdrop-m
 import { ROSA_ADVICE_OPTIONS } from "@/lib/openclaw/alina-rosa-options";
 import type { SiteKind, SiteVersion } from "./mock-data";
 
+export type RosaAdviceAccess = "offline" | "guest" | "available";
 export type GuideStage = "scaffold" | "dossiers" | "variant";
 export type Structure = (typeof ROSA_ADVICE_OPTIONS.scaffold)[number];
 export type Feature = (typeof ROSA_ADVICE_OPTIONS.dossiers)[number];

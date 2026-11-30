@@ -4,7 +4,7 @@ import { AnimatePresence, LayoutGroup, MotionConfig, motion, useDragControls } f
 import { useRouter } from "next/navigation";
 import { createPortal } from "react-dom";
 import { GuidedBuildLoginRequired, startGuidedBuild } from "@/lib/builder/guided-build-handoff";
-import { consumeGuideAfterLogin, guideOrder, saveGuideForLogin } from "../_lib/rosa-guide";
+import { consumeGuideAfterLogin, guideOrder, saveGuideForLogin, type RosaAdviceAccess } from "../_lib/rosa-guide";
 import { RosaGuidance } from "./rosa-guidance";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LG_UP_MEDIA_QUERY, useMediaQuery } from "@/lib/hooks/use-media-query";
@@ -29,7 +29,7 @@ const LiveAlinaCall = dynamic(() => import("./demo-alina-call").then((module) =>
 
 const LoginPrompt = dynamic(() => import("@/components/auth/require-auth-modal").then((module) => module.RequireAuthModal));
 
-export function DemoWorkspace({ liveAlina = false, guided = false }: { liveAlina?: boolean; guided?: boolean }) {
+export function DemoWorkspace({ liveAlina = false, guided = false, adviceAccess = "offline" }: { liveAlina?: boolean; guided?: boolean; adviceAccess?: RosaAdviceAccess }) {
   const Call = liveAlina ? LiveAlinaCall : AgentCall;
   const router = useRouter();
   const studio = useDemoWorkspace();
@@ -82,7 +82,7 @@ export function DemoWorkspace({ liveAlina = false, guided = false }: { liveAlina
     }
   }
   const guideCard = draft && first && <RosaGuidance draft={draft} prompt={first.prompt} brand={first.content.brand}
-    liveAlina={liveAlina} onChange={changeGuide} building={building} buildError={buildError} onBuild={() => void buildCustomerSite()} />;
+    adviceAccess={adviceAccess} onChange={changeGuide} building={building} buildError={buildError} onBuild={() => void buildCustomerSite()} />;
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishSession, setPublishSession] = useState(0);
@@ -224,6 +224,7 @@ export function DemoWorkspace({ liveAlina = false, guided = false }: { liveAlina
                 ) : null}
                 {callOpen ? (
                   <Call
+                    {...(guided && liveAlina ? { surface: "rosa" as const } : {})}
                     key={liveAlina ? (state.versions[0]?.createdAt ?? state.pending?.version.createdAt ?? "empty") : "call"}
                     studio={studio}
                     onClose={() => setCallOpen(false)}

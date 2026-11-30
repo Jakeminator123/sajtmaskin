@@ -22,7 +22,7 @@ function WorkspaceExample({ live = false }: { live?: boolean }) {
         onChange={patchGuide}
         prompt={activeVersion.prompt}
         brand={activeVersion.content.brand}
-        liveAlina={live}
+        adviceAccess={live ? "available" : "offline"}
         building={false}
         buildError=""
         onBuild={() => order(guideOrder(activeVersion.prompt, guideDraft))}

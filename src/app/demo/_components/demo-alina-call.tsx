@@ -14,13 +14,14 @@ import { requestDemoAlina } from "../_lib/alina-request";
 import type { Studio } from "../_lib/use-studio";
 
 type Props = {
+  surface?: "rosa";
   studio: Studio;
   onClose: () => void;
   constraintsRef: RefObject<HTMLDivElement | null>;
   dragControls: DragControls;
 };
 
-export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }: Props) {
+export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls, surface }: Props) {
   const [draft, setDraft] = useState("");
   const [minimized, setMinimized] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -97,7 +98,7 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
     setConsidering(intent === "review" || intent === "complex_build");
     try {
       const response = await requestDemoAlina("/api/demo/alina/chat", {
-        workspace: describeDemo(studio), messages,
+        workspace: describeDemo(studio), messages, surface,
       }, run, controller.signal);
       if (studio.alinaRun.current !== run || controller.signal.aborted) return;
       if (!response.ok) {
