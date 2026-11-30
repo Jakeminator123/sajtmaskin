@@ -96,6 +96,8 @@ export interface PickScaffoldVariantInput {
   toneKeywords?: string[];
   generationMode?: "init" | "followUp";
   sessionSeed?: string;
+  /** Preliminary variant identity for diagnostics only. */
+  hintId?: string;
 }
 
 export type VariantSelectionSource =
@@ -110,6 +112,10 @@ export interface VariantSelection {
   source: VariantSelectionSource;
   score: number | null;
   runnerUpScore: number | null;
+  /** Highest-scoring alternative to the actual pick, including after hash rotation. */
+  runnerUpId?: string;
+  /** Score from this ranking, only when the preliminary variant was scored. */
+  hintScore?: number;
   margin: number | null;
   hintId: string | null;
   finalId: string | null;

@@ -209,6 +209,40 @@ describe("variant candidate authority", () => {
     );
   });
 
+  it("pairs a rotated pick with its highest-ranked alternative and the hint's measured score", async () => {
+    const scaffoldId = "landing-page" as const;
+    const top = "warm-editorial";
+    const rotated = "futuristic-investment-landing";
+    const orthogonal = "minimalist-mag";
+    const embeddings = [
+      { id: top, scaffoldId, embedding: [1, 0] },
+      { id: rotated, scaffoldId, embedding: [0.98, Math.sqrt(1 - 0.98 ** 2)] },
+      { id: orthogonal, scaffoldId, embedding: [0, 1] },
+    ];
+    const load = vi.spyOn(embeddingsStorage, "loadEmbeddingsArtifact").mockResolvedValue({
+      _meta: { model: "fixture", dimensions: 2, generated: "fixture", count: embeddings.length },
+      embeddings,
+    });
+    try {
+      const input = { scaffoldId, prompt: "receipt fixture", sessionSeed: "switch", queryVector: [1, 0] };
+      const result = await pickScaffoldVariantAsyncWithReceipt({ ...input, hintId: top });
+      expect(result.selection).toMatchObject({
+        source: "hash", finalId: rotated, runnerUpId: top, runnerUpScore: 1,
+        hintId: top, hintScore: 1, changedFromHint: true,
+      });
+      expect(result.selection.score).toBeCloseTo(0.98);
+      expect(result.selection.margin).toBeCloseTo(-0.02);
+
+      const lowHint = await pickScaffoldVariantAsyncWithReceipt({ ...input, hintId: orthogonal });
+      expect(lowHint.selection).toMatchObject({ finalId: rotated, hintScore: 0, runnerUpId: top });
+      const missingVector = await pickScaffoldVariantAsyncWithReceipt({ ...input, hintId: "nature-flow" });
+      expect(missingVector.selection.finalId).toBe(rotated);
+      expect(missingVector.selection).not.toHaveProperty("hintScore");
+    } finally {
+      load.mockRestore();
+    }
+  });
+
   it("keeps the full committed pool in the async embedding path", async () => {
     const variants = getVariantsForScaffold("landing-page");
     const targetId = "asymmetric-stack";

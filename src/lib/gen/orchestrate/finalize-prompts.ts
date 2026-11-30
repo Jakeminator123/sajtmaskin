@@ -19,6 +19,7 @@ import {
 } from "../scaffold-variants";
 import type {
   ScaffoldVariant,
+  VariantSelection,
   VariantTemplateDecisionReceipt,
   VariantTemplateInspiration,
 } from "../scaffold-variants";
@@ -176,11 +177,12 @@ export async function finalizeOrchestrationPrompts(
           // Explicit variant commands must come from the canonical raw request,
           // never previous-file context or brief text embedded in `prompt`.
           input.rawPrompt ?? "",
+          hintedVariant?.id,
         );
   let resolvedVariant =
     exactVariant ?? styleChoiceVariant ?? persistedVariant ?? matched?.variant ?? hintedVariant ?? null;
   const hintId = input.variantHintId ?? null;
-  const variantSelection = matched?.selection ?? {
+  const variantSelection: VariantSelection = matched?.selection ?? {
     source: exactVariant ? ("explicit" as const) : styleChoiceVariant
       ? ("style-choice" as const)
       : persistedVariant
@@ -225,6 +227,8 @@ export async function finalizeOrchestrationPrompts(
       variantSelection.source = "follow-up-lock";
       variantSelection.score = null;
       variantSelection.runnerUpScore = null;
+      delete variantSelection.runnerUpId;
+      delete variantSelection.hintScore;
       variantSelection.margin = null;
     }
   }

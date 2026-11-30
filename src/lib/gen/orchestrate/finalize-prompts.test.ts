@@ -325,6 +325,8 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
 
     expect(finalized.variantSelection.source).toBe("keyword");
     expect(finalized.variantSelection.hintId).toBe("nature-flow");
+    expect(finalized.variantSelection.hintScore).toBe(0);
+    expect(finalized.variantSelection.runnerUpId).toBeTruthy();
     expect(finalized.variantSelection.finalId).toBeTruthy();
     expect(finalized.variantSelection.changedFromHint).toBe(
       finalized.variantSelection.finalId !== "nature-flow",
@@ -368,6 +370,7 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     expect(first.variantId).toBe(second.variantId);
     expect(first.variantSelection.source).toBe("keyword");
     expect(first.variantSelection.changedFromHint).toBe(true);
+    expect(first.variantSelection).not.toHaveProperty("hintScore");
   });
 
   it("receipts a neutral accepted follow-up as a lock", async () => {
@@ -396,6 +399,8 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     });
 
     expect(finalized.variantId).toBe("editorial-lux");
+    expect(finalized.variantSelection).not.toHaveProperty("runnerUpId");
+    expect(finalized.variantSelection).not.toHaveProperty("hintScore");
     expect(finalized.variantSelection).toMatchObject({
       source: "follow-up-lock",
       score: null,
