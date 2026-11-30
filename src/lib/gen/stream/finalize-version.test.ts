@@ -97,6 +97,9 @@ vi.mock("@/lib/gen/verify/verifier-pass", () => ({
   parseUndefinedJsxSymbolFinding: () => null,
   parseImportRepairRefsFromFinding: () => [] as Array<{ file: string; symbol: string }>,
   checkUndefinedJsxSymbols: () => [],
+  // The runner leaves this marker out of the chat receipt ("the review could
+  // not run" is not a finding about the site).
+  VERIFIER_LLM_UNAVAILABLE_FINDING_ID: "verifier-llm-unavailable",
   // Confirmation-rerun availability receipt. Legacy mocks omit the field and
   // stay completed (same helper as production).
   didVerifierLlmComplete: (result: { llmAvailability?: string }) =>

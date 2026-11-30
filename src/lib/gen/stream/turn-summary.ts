@@ -81,6 +81,12 @@ export type TurnSummaryInput = {
    * the receipt said "Klart" 13 versions in a row while header and footer
    * links stayed dead, and the owner asked for the same fix four times
    * (prod chat 92c84c88, 2026-11-26..30).
+   *
+   * The caller passes real findings only. Nothing is filtered here: finding
+   * ids are free text chosen by the review model, so an id list cannot tell
+   * noise from defects. Noise is kept out at the source instead — the review
+   * is told what a design preview is allowed to leave unwired
+   * (`buildVerifierSystemPrompt`).
    */
   unresolvedFindings?: ReadonlyArray<{ id: string; detail: string }> | null;
 };
@@ -308,43 +314,6 @@ function smallFixesSentence(count: number): string {
 const NAMED_FINDINGS_MAX = 3;
 /** A finding is free text from the check and can run to a paragraph. */
 const FINDING_DETAIL_MAX_CHARS = 160;
-
-/**
- * Product-postcheck / design-mode noise that must never enter the chat
- * receipt. `fake_form` fires on every F2 demo contact form (they are
- * intentionally unwired until F3); quoting it would re-alarm every turn
- * while the owner already knows the form is a mock.
- */
-const RECEIPT_NOISE_FINDING_IDS = new Set([
-  "fake_form",
-  "cta_no_handler",
-]);
-
-/**
- * Pick which residual verifier findings the owner should see in the
- * receipt. Design mode (not F3) keeps force-promoted nav/footer issues and
- * drops the known demo-form / CTA noise; F3 keeps every residual blocking
- * finding except the same noise denylist.
- */
-export function selectUnresolvedFindingsForReceipt(
-  findings: ReadonlyArray<{ id: string; detail: string }> | null | undefined,
-  previewPolicy?: string | null,
-): Array<{ id: string; detail: string }> {
-  const list = (findings ?? []).filter((finding) => {
-    const id = String(finding?.id ?? "").trim();
-    if (!id || RECEIPT_NOISE_FINDING_IDS.has(id)) return false;
-    const detail = String(finding?.detail ?? "").replace(/\s+/g, " ").trim();
-    return Boolean(detail || id);
-  });
-  if (previewPolicy === "fidelity3") return list.map((f) => ({ id: f.id, detail: f.detail }));
-  // F2/design: surface force-blocking product issues (dead nav/footer) and
-  // anything else that reached the blocking lane — the denylist above already
-  // removed the demo-form chatter that made an earlier receipt plan too noisy.
-  return list.map((f) => ({
-    id: String(f.id),
-    detail: String(f.detail ?? ""),
-  }));
-}
 
 /**
  * One line per finding. Whitespace is collapsed because a detail can span

@@ -6,7 +6,6 @@ import {
   composePersistedAssistantContent,
   extractUsefulModelProse,
   hasModelProseSummary,
-  selectUnresolvedFindingsForReceipt,
   summarizeVersionChanges,
   TURN_SUMMARY_TECHNICAL_PREFIX,
 } from "./turn-summary";
@@ -287,24 +286,25 @@ describe("buildTurnSummary", () => {
     expect(summary).not.toContain("Min automatiska kontroll");
     expect(summary).not.toContain("Kvar att rätta");
   });
-});
 
-describe("selectUnresolvedFindingsForReceipt", () => {
-  it("drops demo-form noise that would re-alarm every F2 turn", () => {
-    const selected = selectUnresolvedFindingsForReceipt(
-      [
-        { id: "fake_form", detail: "Formulär ser aktivt ut men saknar action/integration." },
-        { id: "cta_no_handler", detail: "CTA-knapp saknar tydlig handling." },
-        {
-          id: "navigation-placeholder-actions",
-          detail: "Menylänkar pekar på #.",
-        },
+  it("counts in correct Swedish and keeps file names in the details drawer", () => {
+    const summary = buildTurnSummary({
+      generationMode: "followUp",
+      files: [file("app/page.tsx", "new")],
+      previousFiles: [file("app/page.tsx", "old")],
+      unresolvedFindings: [
+        { id: "footer-dead-links", detail: "components/site-footer.tsx: /#filosofi saknar mål" },
+        { id: "missing-required-prop", detail: "components/site-header.tsx: knapp utan text." },
+        { id: "a", detail: "tredje" },
+        { id: "b", detail: "fjärde" },
       ],
-      "fidelity2",
+    }) as string;
+    const [visible, technical] = summary.split("\n\n");
+    expect(visible).toContain("hittade 4 saker som jag inte lyckades rätta");
+    expect(visible).not.toContain("site-footer");
+    expect(technical).toContain(
+      "Kvar att rätta: (1) components/site-footer.tsx: /#filosofi saknar mål. (2) components/site-header.tsx: knapp utan text. (3) tredje. Och 1 till.",
     );
-    expect(selected).toEqual([
-      { id: "navigation-placeholder-actions", detail: "Menylänkar pekar på #." },
-    ]);
   });
 });
 
