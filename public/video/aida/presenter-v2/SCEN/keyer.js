@@ -21,8 +21,10 @@ function fitPresenter(canvas, source, maxHeight) {
 // independent so even a nearly opaque strand of hair can lose its green fringe.
 const matteStart = 12;
 const matteEnd = 88;
-const edgeTintRange = 32;
-const edgeBlueWeight = 0.35;
+const edgeTintRange = 24;
+const edgeBlueWeight = 0.55;
+// Reflected green on warm skin can look yellow before green overtakes red.
+const warmSpillWeight = 0.22;
 
 export function createKeyer(canvas) {
   const gl = canvas.getContext("webgl", {
@@ -52,7 +54,8 @@ export function createKeyer(canvas) {
           float inFront = smoothstep(.01, .065, c.r - c.b);
           float belowEdge = step(0., atSill) * smoothstep(.7995, .8005, uv.y);
           alpha *= mix(1., max(0., atSill) * inFront, belowEdge);
-          float edgeTint = clamp(spill / ${edgeTintRange}.0, 0., 1.);
+          float tintSpill = spill + max(0., c.r - c.b) * 255. * ${warmSpillWeight};
+          float edgeTint = clamp(tintSpill / ${edgeTintRange}.0, 0., 1.);
           float neutral = mix(c.r, c.b, ${edgeBlueWeight});
           c.g = min(c.g, mix(peak, neutral, edgeTint));
           gl_FragColor = vec4(c, alpha);
@@ -108,10 +111,15 @@ export function createKeyer(canvas) {
       const r = p[i], b = p[i + 2];
       const peak = Math.max(r, b);
       const spill = p[i + 1] - peak;
-      if (spill > 0) {
-        const edgeTint = Math.min(1, spill / edgeTintRange);
+      if (spill >= matteEnd) {
+        p[i + 3] = 0;
+        continue;
+      }
+      const tintSpill = spill + Math.max(0, r - b) * warmSpillWeight;
+      if (tintSpill > 0) {
+        const edgeTint = Math.min(1, tintSpill / edgeTintRange);
         const neutral = r + (b - r) * edgeBlueWeight;
-        p[i + 1] = peak + (neutral - peak) * edgeTint;
+        p[i + 1] = Math.min(p[i + 1], peak + (neutral - peak) * edgeTint);
         if (spill > matteStart) {
           const t = Math.min(1, (spill - matteStart) / (matteEnd - matteStart));
           p[i + 3] = 255 * (1 - t * t * (3 - 2 * t));
