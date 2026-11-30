@@ -54,6 +54,33 @@ describe("guided init dossier exclusions", () => {
     expect(after.dossierSelection?.byCapability.booking).toEqual([booking]);
   });
 
+  it("drops dedicated cached booking and gallery pages while preserving independent page content", async () => {
+    const embed = { type: "custom", heading: "Boka tid", bullets: ["Välj tid i Cal.com-kalendern"] };
+    const photoGrid = { type: "gallery", heading: "Bildgalleri" };
+    const contact = { type: "contact", heading: "Ring oss", bullets: ["Ring receptionen om din bokning"] };
+    const story = { type: "about", heading: "Berättelsen bakom projektet" };
+    const pages = [
+      { path: "/", name: "Hem" },
+      { path: "/boka-tid", name: "Boka tid", purpose: "Boka tid via Cal.com", sections: [embed] },
+      { path: "/bildgalleri", name: "Bildgalleri", purpose: "Se vårt galleri", sections: [photoGrid] },
+      { path: "/portfolio", name: "Portfolio", sections: [story, photoGrid] },
+      { path: "/kontakt", name: "Kontakt", sections: [contact, embed] },
+    ];
+    const run = (excludedDossierIds?: string[], sourcePages = pages) => resolveOrchestrationBase({
+      prompt: "Visa öppettiderna.", generationMode: "init", buildIntent: "website", scaffoldMode: "off",
+      embeddingScaffoldMatch: false, initBuildChoices: excludedDossierIds ? { excludedDossierIds } : undefined,
+      brief: { pages: sourcePages },
+    }, { includeRemoteUiRecipes: false });
+    const scoped = await run([booking, gallery]);
+    expect(scoped.routePlan.routes.map(({ path }) => path)).toEqual(["/", "/portfolio", "/kontakt"]);
+    expect(scoped.effectiveBrief?.pages).toEqual([pages[0], { ...pages[3], sections: [story] }, { ...pages[4], sections: [contact] }]);
+    const legacy = await run();
+    expect(legacy.effectiveBrief?.pages).toEqual(pages);
+    const mixed = await run([booking], [pages[0], { ...pages[1], purpose: "Bokning och kontakt", sections: [contact, embed] }]);
+    expect(mixed.effectiveBrief?.pages).toEqual([pages[0], { ...pages[1], purpose: "Bokning och kontakt", sections: [contact] }]);
+    expect(mixed.routePlan.routes.map(({ path }) => path)).toContain("/boka-tid");
+  });
+
   it("separates excluded choices in the brief and chat keys without changing legacy defaults", () => {
     const without = briefBuildChoicesFromMeta(buildInitBuildChoicesMeta(picked));
     const withExclusion = briefBuildChoicesFromMeta(buildInitBuildChoicesMeta({ ...picked, excludedDossierIds: [gallery] }));

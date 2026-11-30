@@ -897,17 +897,48 @@ function briefPagePath(page?: BriefPageLike | null) {
   return normalizeRoutePath(asString(page?.path) || inferPathFromPageName(asString(page?.name)));
 }
 
+type BriefSectionLike = { type?: string; heading?: string; bullets?: unknown[] };
+
+function isExcludedFeatureSection(section: BriefSectionLike | null, excludeGallery: boolean, excludeBooking: boolean) {
+  if (section?.type === "gallery") return excludeGallery;
+  if (!excludeBooking || section?.type !== "custom") return false;
+  // Deep Brief has no booking section type. Require the hosted scheduler in
+  // the custom block, so a contact section about phone bookings stays intact.
+  const bullets = Array.isArray(section.bullets) ? section.bullets.filter((line) => typeof line === "string") : [];
+  return /\bcal\.com\b|@calcom\/embed-react/i.test([section.heading, ...bullets].join(" ")) &&
+    /\b(?:boka|bokning|bokningskalender|booking|schedule|appointment|kalender|calendar|embed)\b/i.test(asString(section.heading));
+}
+
+/** An alias can also host independent content. Let that brief page own its route. */
+export function getEffectiveFeatureRouteExclusions(
+  brief: Record<string, unknown> | null | undefined,
+  paths: ReadonlySet<string> | undefined,
+) {
+  if (!paths?.size || !Array.isArray(brief?.pages)) return paths;
+  const result = new Set(paths);
+  const excludeGallery = paths.has("/gallery");
+  const excludeBooking = paths.has("/booking");
+  for (const page of brief.pages) {
+    const path = briefPagePath(page);
+    if (paths.has(path) && Array.isArray(page?.sections) && page.sections.some(
+      (section: BriefSectionLike | null) => section?.type && !isExcludedFeatureSection(section, excludeGallery, excludeBooking),
+    )) result.delete(path);
+  }
+  return result;
+}
+
 export function filterExcludedFeaturePages(
   brief: Record<string, unknown> | null,
   paths: ReadonlySet<string>,
   excludedCapabilities: readonly string[],
 ) {
   if (!paths.size || !Array.isArray(brief?.pages)) return brief;
-  const keepPages = brief.pages.filter((page) => !paths.has(briefPagePath(page)));
-  if (!excludedCapabilities.includes("gallery-lightbox")) return { ...brief, pages: keepPages };
-  // "gallery" is a distinct Deep Brief section type. Other photo-bearing sections stay intact.
+  const effectivePaths = getEffectiveFeatureRouteExclusions(brief, paths);
+  const excludeGallery = excludedCapabilities.includes("gallery-lightbox");
+  const excludeBooking = excludedCapabilities.includes("booking");
+  const keepPages = brief.pages.filter((page) => !effectivePaths?.has(briefPagePath(page)));
   return { ...brief, pages: keepPages.map((page) => Array.isArray(page?.sections)
-    ? { ...page, sections: page.sections.filter((section: { type?: string } | null) => section?.type !== "gallery") }
+    ? { ...page, sections: page.sections.filter((section: BriefSectionLike | null) => !isExcludedFeatureSection(section, excludeGallery, excludeBooking)) }
     : page) };
 }
 
