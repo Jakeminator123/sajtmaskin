@@ -1,7 +1,8 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { ArrowLeft, ArrowRight, Check, Image as ImageIcon, Sparkles, Video } from "lucide-react";
+import Image from "next/image";
+import { ArrowLeft, ArrowRight, Check, Image as ImageIcon, Video } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { MAX_MEDIA_FILE_BYTES } from "@/lib/media/upload-limits";
 import { ROSA_ADVICE_OPTIONS } from "@/lib/openclaw/alina-rosa-options";
@@ -109,10 +110,20 @@ export function RosaGuidance({
       aria-label="Rosa guidning"
       className="rounded-2xl rounded-tl-sm border border-pink-300/30 bg-gradient-to-br from-[#382030] via-[#271d2a] to-[#1c1926] p-4 text-white"
     >
-      <p className="flex items-center gap-2 text-xs font-semibold text-pink-200">
-        <Sparkles size={14} /> Alinas guide{" "}
-        <span className="ml-auto font-normal text-pink-100/70">Demoskiss</span>
-      </p>
+      <div className="flex items-center gap-2.5">
+        <span className="block size-10 shrink-0 overflow-hidden rounded-full ring-1 ring-pink-200/50">
+          <Image
+            src="/video/aida/presenter-v2/IDLE/VARIANTER/samlade-bryn.webp"
+            alt=""
+            width={160}
+            height={176}
+            unoptimized
+            className="size-full origin-[50%_8%] scale-[1.6] object-cover object-top"
+          />
+        </span>
+        <p className="text-sm font-semibold text-pink-100">Alinas guide</p>
+        <span className="ml-auto text-xs text-pink-100/70">Demoskiss</span>
+      </div>
       <nav aria-label="Val i skissen" className="mt-3 flex flex-wrap gap-1">
         {stages.map((item) => (
           <button
