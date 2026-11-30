@@ -134,6 +134,7 @@ async function createChatAfterAcquiringInitLock(input: {
   projectId: string;
   guidedOrder: Awaited<ReturnType<typeof readGuidedChatStart>>;
   message: string;
+  initOptions: Record<string, unknown>;
   model: string;
   modelTier: CanonicalModelId;
   systemPrompt?: string;
@@ -143,14 +144,14 @@ async function createChatAfterAcquiringInitLock(input: {
 }): Promise<
   | {
       status: "acquired";
-      chat: Awaited<ReturnType<typeof chatRepo.createChat>>;
+      chat: { id: string };
       lock: ChatGenerationLock;
     }
   | { status: "existing"; chatId: string }
   | { status: "held" | "unavailable" }
   | { status: "project_limit"; denial: ProjectLimitDenial }
 > {
-  const id = crypto.randomUUID();
+  const id = input.guidedOrder?.chatId ?? crypto.randomUUID();
   const lockResult = await acquireChatGenerationLock(id);
   if (lockResult.status !== "acquired") {
     return { status: lockResult.status };
@@ -164,7 +165,7 @@ async function createChatAfterAcquiringInitLock(input: {
           id, database, modelTier: input.modelTier,
         });
         if (input.guidedOrder) {
-          return createGuidedOrderChat(input.guidedOrder, input.message, database, insertChat);
+          return createGuidedOrderChat(input.guidedOrder, input.message, database, insertChat, input.initOptions);
         }
         return { status: "created" as const, chat: await insertChat() };
       },
@@ -174,6 +175,13 @@ async function createChatAfterAcquiringInitLock(input: {
       return { status: "project_limit", denial: created.denial };
     }
     if (created.chat.status === "existing") {
+      if (created.chat.pendingMessage) {
+        if (id === created.chat.chatId && input.message === created.chat.pendingMessage) {
+          return { status: "acquired", chat: { id }, lock: lockResult.lock };
+        }
+        await releaseChatGenerationLock(lockResult.lock);
+        return { status: "held" };
+      }
       await releaseChatGenerationLock(lockResult.lock);
       return created.chat;
     }
@@ -226,38 +234,40 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           );
         }
 
-        const {
-          message,
-          attachments,
-          projectId,
-          system,
-          modelId = DEFAULT_MODEL_ID,
-          thinking,
-          imageGenerations,
-          materializeImages,
-          chatPrivacy,
-          meta,
-        } = validationResult.data;
-        const requestAttachments = normalizeRequestAttachments(attachments);
-        let parsedMeta = parseChatRequestMeta(meta);
+        const { message: submittedMessage, ...submittedOptions } = validationResult.data;
+        const submittedMeta = parseChatRequestMeta(submittedOptions.meta);
         // Resolve ownership before rehosting audit media, paid enrichment or
         // scaffold work. Reuse this exact project throughout both paths.
         const projectIdForChat = await resolveAppProjectIdForRequest(
           req,
-          { appProjectId: parsedMeta.appProjectId, projectId },
+          { appProjectId: submittedMeta.appProjectId, projectId: submittedOptions.projectId },
           { sessionId },
         );
         if (!projectIdForChat) {
           return attachSessionCookie(
             NextResponse.json(
-              { error: `${parsedMeta.planMode ? "Plan mode" : "Own-engine generation"} requires a valid app project id. Create or resolve a project before retrying.` },
+              { error: `${submittedMeta.planMode ? "Plan mode" : "Own-engine generation"} requires a valid app project id. Create or resolve a project before retrying.` },
               { status: 400 },
             ),
           );
         }
         const ownerUser = await getCurrentUser(req).catch(() => null);
-        let guidedOrder = await readGuidedChatStart(projectIdForChat, ownerUser?.id ?? null, parsedMeta.promptHandoffId);
-        if (guidedOrder?.chatId) return reopenGuidedChat(guidedOrder.chatId);
+        let guidedOrder = await readGuidedChatStart(projectIdForChat, ownerUser?.id ?? null, submittedMeta.promptHandoffId);
+        if (guidedOrder?.chatId && !guidedOrder.pendingMessage) return reopenGuidedChat(guidedOrder.chatId);
+        const pendingMessage = guidedOrder?.pendingMessage;
+        let options = submittedOptions;
+        if (pendingMessage && guidedOrder?.resumeOptions !== undefined) {
+          const saved = guidedOrder.resumeOptions;
+          if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new GuidedChatStartError(409);
+          const restored = createChatSchema.safeParse({ ...saved, message: pendingMessage });
+          if (!restored.success) throw new GuidedChatStartError(409);
+          options = restored.data;
+        }
+        const message = pendingMessage ?? submittedMessage;
+        const { attachments, projectId, system, modelId = DEFAULT_MODEL_ID, thinking, imageGenerations,
+          materializeImages, chatPrivacy, meta } = options;
+        const requestAttachments = normalizeRequestAttachments(attachments);
+        let parsedMeta = parseChatRequestMeta(meta);
         // SM-133: första chatten gör ett tomt projekt startat. Pröva taket innan
         // brief, krediter och bygge; den låsta kontrollen vid INSERT stänger
         // fönstret mellan två flikar som startar samtidigt.
@@ -371,14 +381,19 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         if (!creditCheck.ok) {
           if (guidedOrder) {
             const latest = await readGuidedChatStart(projectIdForChat, guidedOrder.userId, guidedOrder.id);
-            if (latest?.chatId) return reopenGuidedChat(latest.chatId);
+            if (latest?.chatId && !latest.pendingMessage) return reopenGuidedChat(latest.chatId);
           }
           return attachSessionCookie(creditCheck.response);
         }
         acquiredUserGenerationLock = creditCheck.generationLock;
         if (guidedOrder || !ownerUser) {
           guidedOrder = await readGuidedChatStart(projectIdForChat, creditCheck.user.id, guidedOrder?.id ?? parsedMeta.promptHandoffId);
-          if (guidedOrder?.chatId) return reopenGuidedChat(guidedOrder.chatId);
+          if (guidedOrder?.chatId && !guidedOrder.pendingMessage) return reopenGuidedChat(guidedOrder.chatId);
+          if (guidedOrder?.pendingMessage && pendingMessage !== guidedOrder.pendingMessage) {
+            // Another request committed between the early read and account admission. Its saved
+            // inputs must be reloaded before doing provider work or pricing the retry.
+            return attachSessionCookie(NextResponse.json({ error: "Beställningen har sparats. Försök bygga igen." }, { status: 409 }));
+          }
         }
         // `prepareGenerationCredits` holds account admission through the response.
         // Pricing is still only an eligibility check. Prewarm is deliberately
@@ -791,7 +806,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
 
           const plannerChatDbStartedAt = Date.now();
           const plannerBoot = await createChatAfterAcquiringInitLock({
-            guidedOrder, message,
+            guidedOrder, message, initOptions: submittedOptions,
             projectId: projectIdForChat,
             owner: {
               userId: creditCheck.user.id,
@@ -1052,7 +1067,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
 
           const engineChatDbStartedAt = Date.now();
           const initBoot = await createChatAfterAcquiringInitLock({
-            guidedOrder, message,
+            guidedOrder, message, initOptions: submittedOptions,
             projectId: projectIdForChat,
             owner: {
               userId: creditCheck.user.id,

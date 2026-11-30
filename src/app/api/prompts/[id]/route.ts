@@ -108,12 +108,12 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
           ),
         );
       }
-      guided = { guidedChoices, chatId: project.chatId };
+      guided = { guidedChoices, chatId: project.pendingMessage ? null : project.chatId, prompt: project.pendingMessage ?? row.prompt };
     }
     return attachSessionCookie(
       NextResponse.json({
         success: true,
-        prompt: guided ? row.prompt : (cachedPrompt ?? row.prompt),
+        prompt: cachedPrompt ?? row.prompt,
         source: row.source || null,
         projectId: row.project_id || null,
         consumedAt: row.consumed_at ? String(row.consumed_at) : null,

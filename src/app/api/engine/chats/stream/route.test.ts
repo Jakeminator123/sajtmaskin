@@ -892,21 +892,59 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     expect(settleGenerationBilling).toHaveBeenCalledTimes(1);
   });
 
-  it("reopens the durable chat if acknowledgement fails after commit without settling a new init", async () => {
-    const order = { id: "guided_order", userId: "user_1", projectId: "app_proj_1", chatId: null as string | null };
+  it("delivers one version on the bound chat when two tabs retry a lost commit acknowledgement", async () => {
+    const order = {
+      id: "guided_order", userId: "user_1", projectId: "app_proj_1", chatId: null as string | null,
+      pendingMessage: null as string | null, resumeOptions: undefined as Record<string, unknown> | undefined,
+    };
     readGuidedChatStart.mockImplementation(async () => ({ ...order }));
-    createGuidedOrderChat.mockImplementationOnce(async (_order, _message, _tx, insertChat) => {
+    createGuidedOrderChat.mockImplementation(async (_order, message, _tx, insertChat, options) => {
+      if (order.chatId) return { status: "existing", chatId: order.chatId, pendingMessage: order.pendingMessage };
       order.chatId = (await insertChat()).id;
+      order.pendingMessage = message;
+      order.resumeOptions = options;
       throw new Error("Missing commit acknowledgement");
     });
-    const send = () => POST(new Request("http://localhost/api/engine/chats/stream", {
-      method: "POST", body: JSON.stringify({ message: "Bygg ett kafé" }),
+    createGenerationPipeline.mockReturnValue(buildPipelineStream([
+      { event: "content", data: { text: "<main>Kafé</main>" } },
+      { event: "done", data: { promptTokens: 1, completionTokens: 1 } },
+    ]));
+    finalizeOrHandleEmptyGeneration.mockImplementationOnce(async () => {
+      order.pendingMessage = null;
+      return {
+        version: { id: "ver_recovered" }, messageId: "reply", previewUrl: null,
+        preflight: { previewBlocked: false, verificationBlocked: false, previewBlockingReason: null },
+        contentForVersion: "<main>Kafé</main>", rejectedShrinks: [], rejectedStructural: [], crossFileStubs: [],
+      };
+    });
+    const send = (message: string, thinking: boolean) => POST(new Request("http://localhost/api/engine/chats/stream", {
+      method: "POST", body: JSON.stringify({ message, thinking }),
     }));
-    expect((await send()).status).toBe(500);
-    expect(await (await send()).json()).toEqual({ id: "engine_chat_1", reusedGuidedChat: true });
-    expect(createChat).toHaveBeenCalledTimes(1);
+    expect((await send("Bygg ett kafé", false)).status).toBe(500);
     expect(createGenerationPipeline).not.toHaveBeenCalled();
-    expect(settleGenerationBilling).not.toHaveBeenCalled();
+    const priorAdmissions = prepareCredits.mock.calls.length;
+    const retries = await Promise.all([send("Ändrad text", true), send("Ändrad text", true)]);
+    const response = retries.find((res) => res.headers.get("content-type")?.includes("text/event-stream"));
+    expect(response?.status).toBe(200);
+    const events = await readSseEvents(response!);
+    expect(events.find((event) => event.event === "done")?.data).toMatchObject({
+      chatId: "engine_chat_1", versionId: "ver_recovered",
+    });
+    expect([200, 409]).toContain(retries.find((res) => res !== response)!.status);
+    const retryAdmissions = prepareCredits.mock.calls.slice(priorAdmissions);
+    expect(retryAdmissions.length).toBeGreaterThan(0);
+    for (const [, , context] of retryAdmissions) expect(context.thinking).toBe(false);
+    expect(await (await send("Igen", true)).json()).toEqual({ id: "engine_chat_1", reusedGuidedChat: true });
+    expect(createChat).toHaveBeenCalledTimes(1);
+    expect(addMessage).not.toHaveBeenCalled();
+    expect(createGenerationPipeline).toHaveBeenCalledTimes(1);
+    expect(finalizeOrHandleEmptyGeneration).toHaveBeenCalledWith(expect.objectContaining({
+      finalizeParams: expect.objectContaining({ chatId: "engine_chat_1", originalPrompt: "Bygg ett kafé" }),
+    }));
+    expect(establishGenerationBilling).toHaveBeenCalledTimes(1);
+    expect(settleGenerationBilling).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      chatId: "engine_chat_1", versionId: "ver_recovered",
+    }));
   });
 
   it("denies an unowned guided order before admission or writes", async () => {

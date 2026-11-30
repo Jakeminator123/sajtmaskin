@@ -17,7 +17,14 @@ export class GuidedChatStartError extends Error {
 
 type GuidedChatDatabase = Pick<typeof db, "select" | "insert" | "update">;
 
-type GuidedOrder = { id: string; userId: string; projectId: string; chatId: string | null };
+type GuidedOrder = {
+  id: string;
+  userId: string;
+  projectId: string;
+  chatId: string | null;
+  pendingMessage: string | null;
+  resumeOptions: unknown;
+};
 
 /** Older tabs do not send the handoff id. The guided handoff belongs to a dedicated project. */
 export async function readGuidedChatStart(
@@ -56,7 +63,11 @@ export async function readGuidedChatStart(
   }
   const project = await getOwnedGuidedProject(projectId, userId, database, order.payload);
   if (!project) throw new GuidedChatStartError(409);
-  return { id: order.id, projectId, userId, chatId: project.chatId };
+  return {
+    id: order.id, projectId, userId, chatId: project.chatId,
+    pendingMessage: project.pendingMessage,
+    resumeOptions: project.pendingMessage ? order.payload.guidedInitOptions : undefined,
+  };
 }
 
 /** Called inside the project-cap owner's locked transaction, before any generation can settle. */
@@ -65,16 +76,17 @@ export async function createGuidedOrderChat<T extends { id: string }>(
   message: string,
   database: GuidedChatDatabase,
   createChat: () => Promise<T>,
-): Promise<{ status: "created"; chat: T } | { status: "existing"; chatId: string }> {
+  initOptions?: Record<string, unknown>,
+): Promise<{ status: "created"; chat: T } | { status: "existing"; chatId: string; pendingMessage: string | null }> {
   const latest = await readGuidedChatStart(order.projectId, order.userId, order.id, database);
   if (!latest) throw new GuidedChatStartError(404);
-  if (latest.chatId) return { status: "existing", chatId: latest.chatId };
+  if (latest.chatId) return { status: "existing", chatId: latest.chatId, pendingMessage: latest.pendingMessage };
   const chat = await createChat();
   await addMessage(chat.id, "user", message, undefined, undefined, database);
   const bound = await database
     .update(promptHandoffs)
     .set({
-      payload: sql`jsonb_set(${promptHandoffs.payload}, '{guidedChatId}', to_jsonb(${chat.id}::text))`,
+      payload: sql`${promptHandoffs.payload} || ${JSON.stringify({ guidedChatId: chat.id, guidedInitOptions: initOptions })}::jsonb`,
     })
     .where(
       and(

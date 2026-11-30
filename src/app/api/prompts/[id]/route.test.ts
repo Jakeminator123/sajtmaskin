@@ -79,6 +79,15 @@ describe("GET /api/prompts/[id]", () => {
       expect(getOwnedGuidedProject).toHaveBeenCalledWith("project_1", "user_1", undefined, guided.payload);
     },
   );
+  it("restores the build action when the saved first turn has no answer or version", async () => {
+    const guided = row({ source: "guided-init", user_id: "user_1", project_id: "project_1",
+      payload: { guidedChoices: DEFAULT_INIT_BUILD_CHOICES, guidedChatId: "chat_1" } });
+    consumePromptHandoffForOwner.mockResolvedValue(null);
+    getPromptHandoffByIdForOwner.mockResolvedValue(guided);
+    getOwnedGuidedProject.mockResolvedValue({ id: "project_1", chatId: "chat_1", pendingMessage: "Min redigerade beställning" });
+    const res = await GET(request(), { params: Promise.resolve({ id: "handoff_1" }) });
+    expect(await res.json()).toMatchObject({ chatId: null, prompt: "Min redigerade beställning", projectId: "project_1" });
+  });
   it("returns no guided choices or chat for a foreign account", async () => {
     consumePromptHandoffForOwner.mockResolvedValue(null);
     getPromptHandoffByIdForOwner.mockResolvedValue(

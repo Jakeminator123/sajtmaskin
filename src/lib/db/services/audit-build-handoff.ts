@@ -41,11 +41,23 @@ export async function getOwnedGuidedProject(
   userId: string,
   database: Pick<typeof db, "select"> = db,
   payload?: Record<string, unknown> | null,
-): Promise<{ id: string; chatId: string | null } | null> {
+): Promise<{ id: string; chatId: string | null; pendingMessage: string | null } | null> {
   const boundId = payload?.guidedChatId;
   if (boundId != null && (typeof boundId !== "string" || !boundId)) return null;
   const [project] = await database
-    .select({ id: appProjects.id, chatId: engineChats.id })
+    .select({
+      id: appProjects.id,
+      chatId: engineChats.id,
+      // Only a bound guided chat with exactly its initial user message and no artifact can resume.
+      // LIMIT 2 keeps completed conversations cheap to reopen.
+      pendingMessage: typeof boundId === "string" ? sql<string | null>`(
+        select min(initial.content) from (
+          select role, content from engine_messages where chat_id = ${engineChats.id} limit 2
+        ) initial
+        having count(*) = 1 and min(initial.role) = 'user'
+          and not exists (select 1 from engine_versions where chat_id = ${engineChats.id})
+      )` : sql<null>`null`,
+    })
     .from(appProjects)
     .leftJoin(engineChats, and(
       eq(engineChats.projectId, appProjects.id),
@@ -148,7 +160,7 @@ async function createOwnedProjectHandoff(
         projectId: project.id,
         promptId,
         consumed: Boolean(existing.consumed_at),
-        ...(guided && "chatId" in project ? { chatId: project.chatId } : {}),
+        ...(guided && "chatId" in project ? { chatId: project.pendingMessage ? null : project.chatId } : {}),
       };
     }
     const limit = await canCreateProject(params.userId, null, params.isPaidUser, tx);

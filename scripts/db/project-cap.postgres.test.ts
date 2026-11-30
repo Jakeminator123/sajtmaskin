@@ -166,9 +166,17 @@ describe.skipIf(!target.url)("projekttaket vid första chatten mot riktig Postgr
       const canonical = await readGuidedChatStart(projectId, userId, null); // Stale tab, no handoff id.
       expect(canonical?.chatId).toBeTruthy();
       expect(canonical!.chatId).not.toBe(importId);
+      expect(canonical!.pendingMessage).toBe("Bygg min sajt");
       const messages = await pool.query("select content from engine_messages where chat_id = $1", [canonical!.chatId]);
       expect(messages.rows).toEqual([{ content: "Bygg min sajt" }]);
       expect(await chatCount(projectId)).toBe(2);
+      const versionId = id("guided_version");
+      await pool.query("insert into engine_versions (id, chat_id, version_number, files_json) values ($1, $2, 1, '[]')",
+        [versionId, canonical!.chatId]);
+      expect((await readGuidedChatStart(projectId, userId, orderId))?.pendingMessage).toBeNull();
+      await pool.query("delete from engine_versions where id = $1", [versionId]);
+      await chatRepo.addMessage(canonical!.chatId!, "assistant", "Vilka öppettider ska stå på sajten?");
+      expect((await readGuidedChatStart(projectId, userId, orderId))?.pendingMessage).toBeNull();
       await pool.query("delete from engine_chats where id = $1", [canonical!.chatId]);
       await expect(readGuidedChatStart(projectId, userId, orderId)).rejects.toMatchObject({ status: 409 });
       expect(await chatCount(projectId)).toBe(1);
