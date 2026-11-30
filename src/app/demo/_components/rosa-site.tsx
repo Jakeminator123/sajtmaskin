@@ -38,6 +38,7 @@ export function RosaHero({
   const hero = draft.hero;
   const home = !isMulti || page === "home";
   const media = (placement: Placement) => {
+    if (hero.kind === "none") return null;
     const occupied = hero.placement === placement;
     return (
       <div
@@ -116,7 +117,7 @@ export function RosaHero({
   return (
     <div className="px-5 pt-3 pb-5 @3xl:px-10">
       <nav
-        aria-label="Kundsajtens meny"
+        aria-label={draft.target === "app" ? "Appens navigering" : "Kundsajtens meny"}
         className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-[var(--s-line)] pb-2"
       >
         <button
@@ -124,7 +125,7 @@ export function RosaHero({
           onClick={(event) => navigate("home", event)}
           className="mr-auto py-2 text-lg font-semibold tracking-tight"
         >
-          {content.brand}
+          {content.brand}{draft.target === "app" && " · Arbetsyta"}
         </button>
         {(["offer", "about"] as const).map((key) => (
           <button
@@ -154,7 +155,7 @@ export function RosaHero({
           <p className="mt-3 max-w-prose text-sm leading-relaxed text-[var(--s-muted)]">
             {content.hero.lead}
           </p>
-          <button
+          {draft.feature !== "none" && <button
             type="button"
             className="mt-4 inline-flex items-center gap-2 rounded-full bg-[var(--s-accent)] px-4 py-2 text-sm font-semibold text-[var(--s-accent-text)]"
             onClick={(event) =>
@@ -165,7 +166,7 @@ export function RosaHero({
             }
           >
             {FEATURES[draft.feature]} <ArrowRight size={14} />
-          </button>
+          </button>}
         </>
       )}
     </div>
@@ -212,7 +213,7 @@ export function RosaFeature({
   feature,
 }: {
   content: SiteContent;
-  feature: GuideDraft["feature"];
+  feature: Exclude<GuideDraft["feature"], "none">;
 }) {
   const [slide, setSlide] = useState(0);
   const [result, setResult] = useState("");

@@ -44,12 +44,23 @@ export function DemoWorkspace({ liveAlina = false, guided = false, adviceAccess 
   const inFlight = useRef(false);
   const resumeToken = useRef<string | undefined>(undefined);
   const restored = useRef(false);
+  const rememberGuide = useCallback((prompt: string, current: NonNullable<typeof draft>) => {
+    const saved = saveGuideForLogin(prompt, current, resumeToken.current);
+    const token = new URL(saved, window.location.origin).searchParams.get("resume");
+    if (token && token !== resumeToken.current) {
+      resumeToken.current = token;
+      window.history.replaceState({ ...window.history.state, rosaGuideId: token }, "", window.location.href);
+    }
+  }, []);
   useEffect(() => {
     if (!guided || restored.current) return;
     restored.current = true;
     const address = new URL(window.location.href);
     const token = address.searchParams.get("resume") ?? window.history.state?.rosaGuideId;
-    if (!token) return;
+    if (!token) {
+      if (first && draft) rememberGuide(first.prompt, draft);
+      return;
+    }
     const cached = consumeGuideAfterLogin(token, address.origin);
     if (cached) {
       resumeToken.current = token;
@@ -58,16 +69,11 @@ export function DemoWorkspace({ liveAlina = false, guided = false, adviceAccess 
     }
     address.searchParams.delete("resume");
     window.history.replaceState({ ...window.history.state, rosaGuideId: cached ? token : undefined }, "", address);
-  }, [guided, studio]);
+  }, [guided, studio, first, draft, rememberGuide]);
   function changeGuide(patch: Partial<NonNullable<typeof draft>>) {
     if (!draft || !first) return;
     studio.patchGuide(patch);
-    const saved = saveGuideForLogin(first.prompt, { ...draft, ...patch }, resumeToken.current);
-    const token = new URL(saved, window.location.origin).searchParams.get("resume");
-    if (token && token !== resumeToken.current) {
-      resumeToken.current = token;
-      window.history.replaceState({ ...window.history.state, rosaGuideId: token }, "", window.location.href);
-    }
+    rememberGuide(first.prompt, { ...draft, ...patch });
     set({ view: "preview", compare: false, inspect: false, selectedSection: null });
   }
   const video = useGuideVideo(studio.alinaRun, draft, changeGuide);
@@ -197,7 +203,9 @@ export function DemoWorkspace({ liveAlina = false, guided = false, adviceAccess 
                   />
                 ) : null}
               </AnimatePresence>
-              <Canvas studio={studio} isDesktop={isDesktop} focusRequest={focusRequest} guide={draft ? { draft, onPlacement: (placement) => changeGuide({ placementFrom: "customer", hero: { ...draft.hero, placement } }) } : undefined} />
+              <Canvas studio={studio} isDesktop={isDesktop} focusRequest={focusRequest} guide={draft ? { draft, onPlacement: (placement) => {
+                if (draft.hero.kind !== "none") changeGuide({ placementFrom: "customer", hero: { ...draft.hero, placement } });
+              } } : undefined} />
 
               <AnimatePresence>
                 {mode === "cube" ? (

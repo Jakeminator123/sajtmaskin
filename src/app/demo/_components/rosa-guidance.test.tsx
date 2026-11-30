@@ -36,7 +36,9 @@ function WorkspaceExample({ live = false }: { live?: boolean }) {
         version={activeVersion}
         guide={{
           draft: guideDraft,
-          onPlacement: (placement) => patchGuide({ placementFrom: "customer", hero: { ...guideDraft.hero, placement } }),
+          onPlacement: (placement) => {
+            if (guideDraft.hero.kind !== "none") patchGuide({ placementFrom: "customer", hero: { ...guideDraft.hero, placement } });
+          },
         }}
       />
       <button
@@ -198,7 +200,7 @@ describe("Rosa guidning på kundens exempelsajt", () => {
       fireEvent.click(screen.getByRole("button", { name: "Video" }));
       fireEvent.click(screen.getByRole("button", { name: "Fråga Alina om mitt val" }));
       const apply = await screen.findByRole("button", { name: "Använd rådet i skissen" });
-      expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string).guidance).toEqual({ heroMedia: "video" });
+      expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string).guidance).toMatchObject({ heroMedia: "video", buildTarget: "auto" });
       fireEvent.click(apply);
       expect(screen.getByLabelText("Startsidans video")).toBeTruthy();
       expect(screen.getByText(/Placeringen följer Alinas råd/)).toBeTruthy();
@@ -214,5 +216,54 @@ describe("Rosa guidning på kundens exempelsajt", () => {
       "https://x.public.blob.vercel-storage.com.evil.test/film.mp4",
     ])
       expect(playableVideoUrl(bad, "https://demo.test")).toBeNull();
+  });
+
+  it("håller orört Auto öppet och respekterar uttryckligen avböjda funktioner", () => {
+    const prompt = "En textsida utan funktioner eller bilder.";
+    const draft = initialGuide(createInitialVersion(prompt, "auto"));
+    const order = guideOrder(prompt, draft);
+    expect(order.choices).toMatchObject({ buildTarget: "auto", siteType: "auto", pageCount: 0, style: "auto", tone: "auto", hero: { kind: "none" } });
+    expect(order.choices.primaryDossierId).toBeUndefined();
+    expect(order.choices).toHaveProperty("excludedDossierIds", expect.arrayContaining(["gallery-lightbox", "resend-contact-form", "calcom-booking"]));
+    expect(order.dossierIds).toEqual([]);
+    expect(order.variantId).toBeUndefined();
+  });
+
+  it("skiljer sidhuvudets motiv från ett galleri längre ned och respekterar bildval på en textsida", () => {
+    function orderFor(prompt: string) {
+      return guideOrder(prompt, initialGuide(createInitialVersion(prompt, "auto")));
+    }
+    const gallery = orderFor("Ingen bild i sidhuvudet. Visa ett galleri med klickbara bilder längre ned.");
+    expect(gallery.choices.hero).toEqual({ kind: "none" });
+    expect(gallery.dossierIds).toEqual(["gallery-lightbox"]);
+    expect(gallery.choices).not.toHaveProperty("excludedDossierIds");
+    const image = orderFor("En textsida med en stor bild före rubriken.");
+    expect(image.choices.hero).toMatchObject({ kind: "image", placement: "before-title" });
+    expect(image.dossierIds).toEqual([]);
+    expect(image.choices).not.toHaveProperty("excludedDossierIds");
+    const neutral = orderFor("En sida med våra öppettider.");
+    expect(neutral.dossierIds).toEqual([]);
+    expect(neutral.choices).not.toHaveProperty("excludedDossierIds");
+    const footer = orderFor("Inga bilder i sidfoten. En startsida med öppettider.");
+    expect(footer.choices.hero?.kind).toBe("image");
+    expect(footer.choices).not.toHaveProperty("excludedDossierIds");
+  });
+
+  it("återställer äldre kataloggissningar efter negation och bevarar uttryckliga medieval", () => {
+    const prompt = "En textsida utan bilder eller galleri. Besökaren ska boka en tid.";
+    for (const mediaFrom of ["catalog", "customer"] as const) {
+      const draft = initialGuide(createInitialVersion("Varm hemsida med galleri", "auto"), "site");
+      const token = crypto.randomUUID();
+      saveGuideForLogin(prompt, draft, token);
+      const key = "rosa-login:" + token;
+      const previous = JSON.parse(sessionStorage.getItem(key)!);
+      delete previous.draft.target;
+      delete previous.draft.excludedFeatures;
+      previous.draft.mediaFrom = mediaFrom;
+      sessionStorage.setItem(key, JSON.stringify(previous));
+      const restored = consumeGuideAfterLogin(token, "https://demo.se")!;
+      expect(restored.draft.feature).toBe("calcom-booking");
+      expect(restored.draft.hero.kind).toBe(mediaFrom === "customer" ? "image" : "none");
+    }
   });
 });
