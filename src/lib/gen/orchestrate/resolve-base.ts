@@ -37,7 +37,7 @@ import {
   suppressRemovedInferredCapabilities,
 } from "../capability-removal";
 import { resolveDossierCapabilitiesFromInferredCapabilities } from "../capability-dossier-bridge";
-import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
+import { detectFollowUpCapabilities, isGalleryFullyNegated } from "@/lib/builder/follow-up-capability-detection";
 import { buildRoutePlan, collectExplicitRouteRemovals, normalizeRoutePath } from "../route-plan";
 import type { PlannedRoute } from "../route-plan";
 import {
@@ -193,9 +193,14 @@ export async function resolveOrchestrationBase(
     inferredCapabilities,
     removedCapabilities,
   );
+  // A speculative init brief can contradict the original request. Apply the
+  // exclusion before route planning, dossier fallback and prompt composition.
+  const excludeBriefGallery = resolvedMode === "init" &&
+    !initBuildChoices?.dossierIds?.includes("gallery-lightbox") &&
+    isGalleryFullyNegated(capabilityRemovalPrompt);
   const brief = filterRemovedCapabilitiesFromBriefSummary(
     inputBrief as Record<string, unknown> | null,
-    removedCapabilities,
+    excludeBriefGallery ? ["gallery-lightbox"] : removedCapabilities,
   );
   const removedDossiers = resolveDossiersPresentInVersion(
     (input.previousFilePaths ?? []).map((path) => ({ path })),

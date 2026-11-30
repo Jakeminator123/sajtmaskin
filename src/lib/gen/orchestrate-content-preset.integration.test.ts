@@ -86,6 +86,41 @@ describe("content subjects from Byggval through brief and generation", () => {
   });
 
   it.each([
+    { extra: "", pickGallery: false, expectGallery: false },
+    { extra: "", pickGallery: true, expectGallery: true },
+    { extra: " Visa klickbara bilder i en egen sektion.", pickGallery: false, expectGallery: true },
+  ])("keeps the booking order and resolves a conflicting gallery brief ($pickGallery, '$extra')", async ({
+    extra, pickGallery, expectGallery,
+  }) => {
+    const prompt = "En textsida utan bilder eller galleri. Besökaren ska boka en tid." + extra;
+    const dossierIds = pickGallery ? ["calcom-booking", "gallery-lightbox"] : ["calcom-booking"];
+    const meta = buildInitBuildChoicesMeta({
+      ...DEFAULT_INIT_BUILD_CHOICES, buildTarget: "app", siteType: "appshell", hero: { kind: "none" },
+      primaryDossierId: "calcom-booking", dossierIds,
+    });
+    const detected = detectFollowUpCapabilities(prompt, { mode: "init" });
+    expect(detected.capabilityIds).toEqual(extra ? ["booking", "gallery-lightbox"] : ["booking"]);
+    const input = generationInput(prompt, {
+      ...meta, initBuildChoices: meta, scaffoldMode: "manual",
+      brief: { requestedCapabilities: ["booking", "gallery-lightbox"] },
+      requestedDossierCapabilities: detected.capabilityIds,
+    });
+    const base = await resolveOrchestrationBase(input);
+    const final = await finalizeOrchestrationPrompts(base, input);
+    const expected = expectGallery ? ["booking", "gallery-lightbox"] : ["booking"];
+    expect(base.effectiveBrief?.requestedCapabilities).toEqual(expected);
+    expect(base.dossierRequestedCapabilities).toEqual(expected);
+    expect(base.dossierSelection?.selected.map(({ entry }) => entry.id)).toEqual(
+      expectGallery ? ["calcom-booking", "gallery-lightbox"] : ["calcom-booking"],
+    );
+    expect(base.buildSpec.buildIntent).toBe("app");
+    expect(base.resolvedScaffold?.id).toBe("app-shell");
+    expect(final.engineSystemPrompt).toContain("Display no image or video in the hero");
+    expect(final.engineSystemPrompt).toContain("section or page for calcom-booking");
+    expect(final.engineSystemPrompt.includes("(`gallery-lightbox`)")).toBe(expectGallery);
+  });
+
+  it.each([
     ["Skapa en app om fjärilar", "app", "app-shell"],
     ["Build an app about bear cubs", "app", "app-shell"],
     ["Bygg en page about owls", "website", "base-nextjs"],

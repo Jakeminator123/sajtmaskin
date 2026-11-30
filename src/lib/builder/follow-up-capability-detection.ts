@@ -29,6 +29,7 @@
 import {
   BOOKING_APPOINTMENT_OBJECT_SOURCE,
   CAPABILITY_VOCABULARY,
+  GALLERY_LIGHTBOX_PATTERNS,
   type CapabilityVocabularyEntry,
 } from "./follow-up-capability-vocabulary";
 import { outsidePageSubject } from "./page-subject";
@@ -353,6 +354,19 @@ function resolveTier(params: {
   if (hasBehaviorMarker) return "specific";
   if (wordCount > GENERIC_TIER_WORD_BUDGET) return "specific";
   return "generic";
+}
+
+// A bare gallery is ambiguous as a positive request (it may be a venue), but
+// "utan galleri" can rule out a gallery proposed by the brief. Include the
+// lightbox vocabulary so a separate positive "klickbara bilder" still wins.
+const galleryMentions = [
+  /(?<![\p{L}\p{N}_])(?:galleri(?:et|er|erna)?|galler(?:y|ies))(?![\p{L}\p{N}_])/iu,
+  ...GALLERY_LIGHTBOX_PATTERNS,
+];
+
+export function isGalleryFullyNegated(prompt: string): boolean {
+  const mentioned = galleryMentions.filter((term) => term.test(prompt));
+  return mentioned.length > 0 && mentioned.every((term) => isTermFullyNegated(prompt, term));
 }
 
 /**
