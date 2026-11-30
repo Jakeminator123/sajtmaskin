@@ -90,7 +90,7 @@ function VariantDetail({
           {selected && <em>Vald i provet</em>}
           <small>
             {variant.templates.length
-              ? primary + " primära · " + reserve + " i reserv · " + active + " giltiga addenda"
+              ? primary + " primära · " + reserve + " med begränsad preview · " + active + " giltiga addenda"
               : "Ingen kopplad inspirationsmall"}
           </small>
         </span>

@@ -8,7 +8,7 @@ vi.mock("./data/shadcn-ui-recipes", () => ({
   resolveShadcnUiRecipes: vi.fn(async () => []),
 }));
 
-import { resolveOrchestrationBase } from "./orchestrate";
+import { resolveOrchestrationBase, type OrchestrationInput } from "./orchestrate";
 import type { InferredCapabilities } from "./capability-inference";
 import { searchScaffoldsWithDiagnostics } from "./scaffolds/scaffold-search";
 
@@ -36,6 +36,15 @@ const noCapabilities: InferredCapabilities = {
 
 const simpleWebsitePrompt =
   "Skapa en sajt för ett litet företag i Umeå. Startsida, kort presentation och kontakt.";
+
+const contentWebsite: OrchestrationInput = {
+  prompt: "En sida om björnungar",
+  brief: { pages: [{ path: "/", name: "Björnungar", purpose: "Berätta om björnungars liv." }] },
+  buildIntent: "website",
+  generationMode: "init",
+  scaffoldMode: "auto",
+  embeddingScaffoldMatch: false,
+};
 
 describe("resolveOrchestrationBase serializeMode", () => {
   beforeEach(() => {
@@ -95,6 +104,57 @@ describe("resolveOrchestrationBase serializeMode", () => {
 
     expect(base.buildSpec.contextPolicy).not.toBe("heavy");
     expect(base.serializeMode).toBe("inspirational");
+  });
+
+  it("keeps the same content layout freedom when a contact form needs a heavy context", async () => {
+    const plain = await resolveOrchestrationBase(contentWebsite);
+    const contact = await resolveOrchestrationBase({
+      ...contentWebsite,
+      prompt: contentWebsite.prompt + " med kontaktformulär",
+    });
+    const formOnly = await resolveOrchestrationBase({
+      ...contentWebsite,
+      capabilities: { ...plain.capabilities, needsForms: true },
+    });
+
+    expect(plain.capabilities.needsForms).toBe(false);
+    expect(contact.capabilities.needsForms).toBe(true);
+    expect(plain.buildSpec.contextPolicy).toBe("normal");
+    expect(contact.buildSpec.contextPolicy).toBe("heavy");
+    expect(contact.resolvedScaffold?.id).toBe(plain.resolvedScaffold?.id);
+    expect(contact.routePlan.routes).toEqual(plain.routePlan.routes);
+    expect(plain.serializeMode).toBe("inspirational");
+    expect(contact.serializeMode).toBe("inspirational");
+    expect(formOnly.buildSpec.contextPolicy).toBe("heavy");
+    expect(formOnly.serializeMode).toBe("inspirational");
+  });
+
+  it("keeps a real integration contract in heavy context without anchoring the website layout", async () => {
+    const base = await resolveOrchestrationBase({
+      ...contentWebsite,
+      prompt: contentWebsite.prompt + ". Skicka nyhetsbrev med Mailchimp.",
+      lifecycleStage: "integrations",
+    });
+
+    expect(base.capabilities.needsForms).toBe(false);
+    expect(base.preGenerationContracts.contracts.integrations).toContainEqual(
+      expect.objectContaining({ providerKey: "mailchimp", status: "chosen" }),
+    );
+    expect(base.buildSpec.contextPolicy).toBe("heavy");
+    expect(base.serializeMode).toBe("inspirational");
+  });
+
+  it("keeps a heavy auto application structural", async () => {
+    const base = await resolveOrchestrationBase({
+      prompt: "Bygg en dashboard för teamet med inloggning och rapporter.",
+      buildIntent: "app", generationMode: "init", scaffoldMode: "auto",
+      embeddingScaffoldMatch: false,
+    });
+
+    expect(base.buildSpec.buildIntent).toBe("app");
+    expect(base.resolvedScaffold?.siteKind).toBe("app");
+    expect(base.buildSpec.contextPolicy).toBe("heavy");
+    expect(base.serializeMode).toBe("structural");
   });
 
   it("uses inspirational for Scaffold: Av on a normal website init", async () => {

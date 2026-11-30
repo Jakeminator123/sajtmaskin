@@ -934,6 +934,7 @@ export async function resolveOrchestrationBase(
     resolvedSerializeMode = resolveScaffoldSerializeMode({
       generationMode: resolvedMode,
       contextPolicy: buildSpec.contextPolicy,
+      buildIntent: buildSpec.buildIntent,
       scaffoldMode: effectiveScaffoldMode,
       scaffoldId: resolvedScaffold.id,
       siteKind: resolvedScaffold.siteKind,

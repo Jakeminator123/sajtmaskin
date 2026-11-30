@@ -216,7 +216,7 @@ export function renderF2ContractBlock(
     "",
     "**INSTEAD in F2, for any 'backend' need:**",
     "",
-    '- Mock all data inline as TypeScript constants: `const ROOMS = [{ id: "1", name: "Skogssvit", price: 1290 }, ...]`.',
+    "- Store preview data in local TypeScript constants. Preserve supplied prices and other facts. Use example records only for requested sample data.",
     '- Forms: use `useState` + `toast.success("Bokningen mottagen!")` on submit. No POST endpoint, no DB.',
     "- Mark every F2 demo `<form>` with `data-demo-only` on the form or a wrapper. Product postcheck already honors that attribute. Do not invent an `action` URL or API route.",
     "- Contact/booking forms that would SEND EMAIL: still render the full, beautiful form UI (name/email/message fields, validation, loading state) — but the submit handler is a pure client-side mock (`toast.success(\"Meddelandet mottaget! (demo — mejl aktiveras i 'Bygg integrationer')\")`). Do NOT emit an email API route, do NOT import an email SDK, and do NOT reference `process.env` for email addresses — never invent env keys like `BOOKING_TO_EMAIL`, `CONTACT_EMAIL_TO` or other `*_EMAIL` variables. Real email delivery is wired in F3 via the contact-form dossier's canonical keys (`RESEND_API_KEY`, `EMAIL_FROM`, `CONTACT_EMAIL_TO`).",

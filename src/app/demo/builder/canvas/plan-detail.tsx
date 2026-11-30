@@ -7,6 +7,12 @@ import { ComponentLibrary, DossierLibrary } from "@/components/atlas/block-libra
 import { CatalogOverview, PolicyGuide } from "@/components/atlas/scaffold-insights";
 import { ScaffoldGallery } from "@/components/atlas/scaffold-gallery";
 import { stageEvidence } from "@/components/atlas/init-evidence";
+import {
+  BriefPaths,
+  BudgetEvidence,
+  TemplateDecisionExamples,
+  VariantPromptPreview,
+} from "@/components/atlas/init-decision-evidence";
 import { useCanvasCatalog } from "./catalog-context";
 import { PagePlan, type PageSketch } from "./page-plan";
 import type { ReactNode } from "react";
@@ -170,7 +176,16 @@ export function PlanDetail({
       </Group>
     );
   }
-  if (!plan && archive) return archive;
+  if (!plan && id === "brief") return <BriefPaths />;
+  if (!plan && archive)
+    return (
+      <>
+        {id === "reference" && catalog && (
+          <TemplateDecisionExamples examples={catalog.templateExamples} />
+        )}
+        {archive}
+      </>
+    );
   if (!plan && browsing)
     return (
       <>
@@ -182,6 +197,7 @@ export function PlanDetail({
   if (!plan && id === "package" && catalog)
     return (
       <>
+        <BudgetEvidence example={catalog.budgetExample} />
         {packageInventory}
         {componentPalette}
         <ComponentLibrary sheet={catalog} />
@@ -196,7 +212,7 @@ export function PlanDetail({
     case "hint":
       return (
         <>
-          <Group title="Scaffold före briefen">
+          <Group title="Förmatchning från beställarens text">
             <code>{plan.hint.scaffold ?? "Ingen"}</code>
           </Group>
           <Group title="Variant som stiltips">
@@ -226,10 +242,7 @@ export function PlanDetail({
             </p>
             {plan.brief && <Tokens values={Object.keys(plan.brief)} />}
           </Group>
-          <p className="init-note">
-            I Network kan du öppna svaret från POST /api/ai/brief. I init-anropet kan briefen redan
-            följa med i metadata. En serverbrief skapas inuti strömanropet.
-          </p>
+          <BriefPaths />
         </>
       );
     case "scaffold":
@@ -379,7 +392,8 @@ export function PlanDetail({
           </label>
           {plan.variant ? (
             <>
-              <Group title={plan.variant.label}>
+              <VariantPromptPreview block={plan.variant.promptBlock} />
+              <Group title={plan.variant.label + " i katalogen"}>
                 <p>{plan.variant.motif}</p>
                 <small>
                   {plan.variant.colorMode} ·{" "}
@@ -391,7 +405,7 @@ export function PlanDetail({
               <Group title="Typografi">
                 <Tokens values={plan.variant.fontPairings.map((f) => f.heading + " / " + f.body)} />
               </Group>
-              <Group title="Layoutförslag">
+              <Group title="Layoutförslag i katalogen">
                 <ul className="init-list">
                   {plan.variant.layouts.map((l) => (
                     <li key={l}>{l}</li>
@@ -419,9 +433,11 @@ export function PlanDetail({
                 </a>
               </>
             ) : (
-              <p>Ingen behörig mall för denna variant.</p>
+              <strong>Ingen mall vald</strong>
             )}
           </Group>
+          <p>{plan.templateDecision.reason}</p>
+          {catalog && <TemplateDecisionExamples examples={catalog.templateExamples} />}
           {archive}
           <Group title="Variantens registrerade kandidater">
             <Tokens values={plan.variant?.templates ?? []} />
@@ -445,6 +461,7 @@ export function PlanDetail({
     case "package":
       return (
         <>
+          {catalog && <BudgetEvidence example={catalog.budgetExample} />}
           {packageInventory}
           {componentPalette}
           {catalog && (

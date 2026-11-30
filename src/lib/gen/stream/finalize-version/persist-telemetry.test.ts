@@ -237,9 +237,23 @@ describe("persistTelemetryRecord — källkvitto", () => {
     const variantSelection = {
       source: "hint-fallback", score: null, runnerUpScore: null, margin: null,
       hintId: "nature-flow", finalId: "nature-flow", changedFromHint: false,
+      templateDecision: { status: "abstained", templateId: null, reason: "Ingen positiv träff." },
     };
     await persistTelemetryRecord(makeParams({ orchestrationStreamMeta: { variantSelection } }));
     expect(createGenerationTelemetryRecord.mock.calls[0][0].meta.variantSelection).toEqual(variantSelection);
+  });
+
+  it("keeps budget estimates separate from provider usage and preserves legacy receipts", async () => {
+    const dynamicContextPruning = {
+      budgetTokens: 900, usedTokens: 912, keptBlockKeys: ["must_have"],
+      truncatedBlockKeys: ["must_have"], droppedBlockKeys: ["variant_template_inspiration"],
+    };
+    await persistTelemetryRecord(makeParams({ orchestrationStreamMeta: { dynamicContextPruning } }));
+    const record = createGenerationTelemetryRecord.mock.calls[0][0];
+    expect(record.meta.dynamicContextPruning).toEqual(dynamicContextPruning);
+    expect(record.promptTokens).toBeNull();
+    await persistTelemetryRecord(makeParams());
+    expect(createGenerationTelemetryRecord.mock.calls[1][0].meta).not.toHaveProperty("dynamicContextPruning");
   });
 
   it("utelämnar nyckeln när sources är tom eller saknas", async () => {

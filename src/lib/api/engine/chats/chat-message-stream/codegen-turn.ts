@@ -539,6 +539,7 @@ export async function runCodegenTurn(params: {
       variantSelection: finalized.variantSelection,
       variantTemplateId: finalized.variantTemplateId,
       sources: finalized.sources,
+      dynamicContextPruning: finalized.dynamicContextPruning,
     }),
     engineModel: generatorModel,
     optimizedMessage,

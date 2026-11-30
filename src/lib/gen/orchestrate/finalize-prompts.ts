@@ -15,8 +15,14 @@ import {
 import {
   buildVariantTemplateReferenceAttachments,
   getVariantById,
-  resolveVariantTemplateInspiration,
+  resolveVariantTemplateInspirationWithDecision,
 } from "../scaffold-variants";
+import type {
+  ScaffoldVariant,
+  VariantTemplateDecisionReceipt,
+  VariantTemplateInspiration,
+} from "../scaffold-variants";
+import type { VariantTemplateSelectionContext } from "../scaffold-variants/template-inspiration";
 import { SCAFFOLD_OFF_BASELINE_ID } from "../scaffolds/types";
 import { resolveVariantForStyleChoice } from "../scaffold-variants/style-choice-variants";
 import { resolveScaffoldVariantWithReceipt } from "./scaffold-variant-resolver";
@@ -41,16 +47,35 @@ import type { FinalizedOrchestrationContext, OrchestrationBase, OrchestrationInp
  * prompt, attachments and source receipt stay byte-identical to the
  * init-only gate. Imported-repo mode and Scaffold: Av never resolve.
  */
-export function shouldResolveVariantTemplateInspiration(input: {
+type TemplateTurn = {
   resolvedMode: "init" | "followUp";
   followUpIntent?: FollowUpIntentMode | null;
   importedRepoMode?: boolean;
   scaffoldId?: string | null;
-}): boolean {
+};
+
+export function shouldResolveVariantTemplateInspiration(input: TemplateTurn): boolean {
   const allowedMode = input.resolvedMode === "init" || input.followUpIntent === "clear-redesign";
   return (
     allowedMode && input.importedRepoMode !== true && input.scaffoldId !== SCAFFOLD_OFF_BASELINE_ID
   );
+}
+
+/** Shared by real builds and the local canvas so skipping and abstaining have the same meaning. */
+export function resolveTemplateForGeneration(
+  turn: TemplateTurn,
+  variant: ScaffoldVariant | null | undefined,
+  selectionContext: VariantTemplateSelectionContext,
+): { inspiration: VariantTemplateInspiration | null; decision: VariantTemplateDecisionReceipt } {
+  if (shouldResolveVariantTemplateInspiration(turn)) {
+    return resolveVariantTemplateInspirationWithDecision(variant, { selectionContext });
+  }
+  const reason = turn.importedRepoMode
+    ? "Mallinspiration är avstängd vid repoimport."
+    : turn.scaffoldId === SCAFFOLD_OFF_BASELINE_ID
+      ? "Mallinspiration är avstängd med Scaffold Av."
+      : "Denna uppföljning behåller tidigare formgivning.";
+  return { inspiration: null, decision: { status: "skipped", templateId: null, reason } };
 }
 
 /**
@@ -201,16 +226,17 @@ export async function finalizeOrchestrationPrompts(
     }
   }
 
-  const variantTemplateInspiration = shouldResolveVariantTemplateInspiration({
-    resolvedMode,
-    followUpIntent: input.followUpIntent,
-    importedRepoMode: input.importedRepoMode,
-    scaffoldId: scaffoldIdForVariant,
-  })
-    ? await resolveVariantTemplateInspiration(resolvedVariant, {
-        selectionContext: { prompt, brief },
-      })
-    : null;
+  const { inspiration: variantTemplateInspiration, decision: templateDecision } =
+    resolveTemplateForGeneration(
+      {
+        resolvedMode,
+        followUpIntent: input.followUpIntent,
+        importedRepoMode: input.importedRepoMode,
+        scaffoldId: scaffoldIdForVariant,
+      },
+      resolvedVariant,
+      { prompt, brief },
+    );
   const variantTemplateReferenceAttachments = buildVariantTemplateReferenceAttachments(
     variantTemplateInspiration,
   );
@@ -292,28 +318,6 @@ export async function finalizeOrchestrationPrompts(
     ? lockedColorPalette ?? getThemeColors(normalizedDesignTheme) ?? themeColors
     : themeColors;
   const effectiveBrief = applyBriefColorPalette(brief, resolvedMode === "init" ? colorThemeOverride : null);
-  // The registry variant is shared. Adapt only this generation's color fields;
-  // typography, geometry and the user's selected variant id retain their owners.
-  if (resolvedVariant && lockedColorPalette) {
-    resolvedVariant = {
-      ...resolvedVariant,
-      colorMode: input.colorModeHint ?? resolvedVariant.colorMode,
-      themeTokens: { ...resolvedVariant.themeTokens, ...lockedColorPalette },
-    };
-  } else if (resolvedVariant && resolvedMode === "init" && hasBriefSurfaces) {
-    resolvedVariant = {
-      ...resolvedVariant,
-      colorMode: input.colorModeHint ?? "either",
-      themeTokens: {
-        radius: resolvedVariant.themeTokens?.radius,
-        bodyBackgroundImage: resolvedVariant.themeTokens?.bodyBackgroundImage,
-        ...colorThemeOverride,
-        background: briefBackground as string,
-        foreground: briefText as string,
-      },
-    };
-  }
-
   const dynamicOpts: DynamicContextOptions = {
     intent: finalBuildIntent,
     brief: effectiveBrief as DynamicContextOptions["brief"],
@@ -335,7 +339,8 @@ export async function finalizeOrchestrationPrompts(
     buildSpec: base.buildSpec,
     customInstructions,
     businessFacts: input.businessFacts ?? null,
-    userPrompt: input.prompt,
+    userPrompt: resolvedMode === "init" ? input.rawPrompt ?? input.prompt : input.prompt,
+    colorModeHint: input.colorModeHint,
     generationMode: resolvedMode,
     importedRepoMode: input.importedRepoMode === true,
     importedRepoContractContext: input.importedRepoContractContext,
@@ -386,6 +391,7 @@ export async function finalizeOrchestrationPrompts(
       ...variantSelection,
       finalId: dynamic.variantId,
       changedFromHint: hintId !== null && dynamic.variantId !== hintId,
+      templateDecision,
     },
     variantTemplateId: variantTemplateInspiration?.templateId ?? null,
     variantTemplateReferenceAttachments,

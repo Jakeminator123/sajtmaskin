@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { buildComponentPaletteProbe, isKnownPaletteModule } from "@/lib/atlas/component-palette";
+import { getVariantPromptPreview } from "@/lib/atlas/init-decision-examples";
 import { previewPendingDossiers } from "@/lib/atlas/pending-dossier-preview";
 import { buildScaffoldModeComparison } from "@/lib/atlas/scaffold-mode-comparison";
 import {
@@ -14,7 +15,7 @@ import { resolveOrchestrationBase } from "@/lib/gen/orchestrate/resolve-base";
 import type { OrchestrationInput } from "@/lib/gen/orchestrate/types";
 import { pickScaffoldVariantWithReceipt } from "@/lib/gen/scaffold-variants/matcher";
 import { getVariantById, getVariantsForScaffold } from "@/lib/gen/scaffold-variants/registry";
-import { selectVariantTemplateReference } from "@/lib/gen/scaffold-variants/template-inspiration";
+import { resolveTemplateForGeneration } from "@/lib/gen/orchestrate/finalize-prompts";
 import { resolveVariantTemplateAddendum } from "@/lib/gen/scaffold-variants/variant-template-addendum";
 import { matchScaffold } from "@/lib/gen/scaffolds/matcher";
 import { getAllScaffolds, getScaffoldById } from "@/lib/gen/scaffolds/registry";
@@ -115,12 +116,11 @@ export async function inspectInit(input: unknown) {
   const variant = variantId ? getVariantById(scaffold?.id, variantId) : suggested.variant;
   if (variantId && !variant) throw new CanvasInputError("Varianten tillhör en annan scaffold.");
 
-  const reference =
-    scaffold?.id === SCAFFOLD_OFF_BASELINE_ID
-      ? null
-      : selectVariantTemplateReference(variant, {
-          selectionContext: { prompt: requestText, brief },
-        });
+  const { inspiration: reference, decision: templateDecision } = resolveTemplateForGeneration(
+    { resolvedMode: "init", scaffoldId: scaffold?.id },
+    variant,
+    { prompt: requestText, brief },
+  );
   const addendum = reference ? resolveVariantTemplateAddendum(reference.templateId) : null;
   const selection = base.dossierSelection;
   const dossierIds = new Set(selection?.selected.map(({ entry }) => entry.id));
@@ -166,12 +166,18 @@ export async function inspectInit(input: unknown) {
           label: variant.label,
           fontPairings: variant.fontPairings,
           motif: variant.signatureMotif,
+          promptBlock: getVariantPromptPreview(variant, {
+            intent: base.buildSpec.buildIntent,
+            userPrompt: requestText,
+            brief,
+          }),
           layouts: variant.signaturePatterns?.layouts ?? [],
           colorMode: variant.colorMode,
           templates: variant.sourceTemplateIds ?? [],
         }
       : null,
     variantMatch: suggested.selection,
+    templateDecision,
     reference: reference
       ? {
           id: reference.templateId,

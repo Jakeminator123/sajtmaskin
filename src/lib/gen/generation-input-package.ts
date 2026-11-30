@@ -48,7 +48,7 @@ export interface GenerationSource {
   stillImageSent?: boolean;
   /** `variant-reference` only: the inspiration text block survived budgeting. */
   inspirationBlockKept?: boolean;
-  /** `variant-reference` only: block survived AND the entry carried excerpts. */
+  /** `variant-reference` only: excerpt delivery. Unknown when a shortened block carried excerpts. */
   addendumTextSent?: boolean;
 }
 

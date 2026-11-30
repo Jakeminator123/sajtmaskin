@@ -2,14 +2,17 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { stages, type StageId } from "../../src/app/demo/builder/canvas/stages";
+import { isStageId, stages, type StageId } from "../../src/app/demo/builder/canvas/stages";
 import { stageEvidence } from "../../src/components/atlas/init-evidence";
 import { buildInitSheet } from "../../src/lib/atlas/init-sheet";
 import { renderInitAtlas } from "./render-init-atlas";
 
 describe("init-bladets export", () => {
   it("connects every node to its runtime owner and an existing test", () => {
+    expect(isStageId(["brief"])).toBe(false);
+    expect(isStageId("constructor")).toBe(false);
     for (const [id, stage] of Object.entries(stages)) {
+      expect(isStageId(id)).toBe(true);
       for (const path of [stage.owner, stageEvidence[id as StageId].test]) {
         expect(existsSync(join(process.cwd(), path)), path).toBe(true);
       }
@@ -20,6 +23,27 @@ describe("init-bladets export", () => {
     const html = renderInitAtlas(process.cwd());
     const { scaffolds, dossiers, componentModules, policies } = buildInitSheet();
     expect(html).toContain("Samband och täckning");
+    const { templateExamples, budgetExample } = buildInitSheet();
+    expect(templateExamples[0].title).toMatch(/YoYo/i);
+    expect(templateExamples[1].title).not.toBe("Task Manager");
+    expect(templateExamples[2].title).toBeNull();
+    for (const item of templateExamples) {
+      expect(html).toContain(item.prompt);
+      expect(html).toContain(item.reason);
+    }
+    expect(budgetExample).toMatchObject({
+      full: ["intent"],
+      truncated: ["brief"],
+      dropped: ["inspiration"],
+    });
+    expect(html).toContain("truncatedBlockKeys");
+    expect(html).toContain("Vilka av variantens stilråd följer med?");
+    const example = buildInitSheet().portfolioPromptExample;
+    expect(example?.block).toContain("dominant full-bleed project image");
+    expect(example?.block).not.toMatch(/dark charcoal|occasional green accent/i);
+    expect(html).toContain("X-Brief-Cache: hit");
+    expect(policies.heavyWebsite).toBe("inspirational");
+    expect(policies.heavyApp).toBe("structural");
     expect(html).toContain('aria-label="Kundprojektets paket och Fly-preview"');
     expect(html).toContain('data-package-choice="embla-carousel-react"');
     expect(html).toContain("lucide-react");

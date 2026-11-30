@@ -70,6 +70,8 @@ export interface EvalResult {
   generatedSurfaceFiles: number;
   scaffoldId: string | null;
   variantId: string | null;
+  /** Absent for historical results and runs that never reached template selection. */
+  templateDecision?: import("../scaffold-variants").VariantTemplateDecisionReceipt;
   promptSize: {
     totalChars: number;
     totalEstimatedTokens: number;
@@ -771,6 +773,7 @@ async function evaluatePrompt(
     // repair path downstream would spend another provider call on a run that
     // already failed at the provider.
     const result = makeStreamFailureResult(evalPrompt, outcome.failure, generationTimeMs);
+    result.templateDecision = generationInput.variantSelection.templateDecision;
     const artifact = await recordPromptArtifacts({
       ...artifactContext,
       prompt: evalPrompt,
@@ -902,6 +905,7 @@ async function evaluatePrompt(
     generatedSurfaceFiles: sources.generatedSurfaceFiles.length,
     scaffoldId: generationInput.resolvedScaffold?.id ?? null,
     variantId: generationInput.variantId ?? null,
+    templateDecision: generationInput.variantSelection.templateDecision,
     promptSize: {
       totalChars: generationInput.promptSize.total.chars,
       totalEstimatedTokens: generationInput.promptSize.total.estimatedTokens,

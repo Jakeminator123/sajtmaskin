@@ -12,6 +12,12 @@ import { ComponentPalettePanel } from "./component-palette-panel";
 import { PackageInventoryPanel } from "./package-inventory-panel";
 import { ComponentLibrary, DossierLibrary } from "./block-library";
 import { stageEvidence } from "./init-evidence";
+import {
+  BriefPaths,
+  BudgetEvidence,
+  TemplateDecisionExamples,
+  VariantPromptPreview,
+} from "./init-decision-evidence";
 
 const demoPhases: Partial<Record<StageId, { id: string; action: string }>> = {
   prompt: {
@@ -63,7 +69,8 @@ export function InitAtlasSheet({
           <h1>Init-generering</h1>
           <p>
             Följ en beställning från första prompt till förhandsvisning. Välj en nod för att se
-            vilket beslut som tas och var det går att kontrollera.
+            vilket beslut som tas och var det går att kontrollera. Turens nummer visar läsordningen.
+            Streckade grenar gäller bara vissa byggen.
           </p>
         </div>
         <nav className="ia-entry-links" aria-label="Prova genereringen" hidden>
@@ -115,9 +122,20 @@ export function InitAtlasSheet({
                     {demo.action}
                   </p>
                 )}
+                {id === "brief" && <BriefPaths />}
+                {id === "variant" && sheet.portfolioPromptExample && (
+                  <VariantPromptPreview
+                    block={sheet.portfolioPromptExample.block}
+                    prompt={sheet.portfolioPromptExample.prompt}
+                  />
+                )}
+                {id === "reference" && (
+                  <TemplateDecisionExamples examples={sheet.templateExamples} />
+                )}
                 {id === "dossiers" && <DossierLibrary items={sheet.dossiers} />}
                 {id === "package" && (
                   <>
+                    <BudgetEvidence example={sheet.budgetExample} />
                     <PackageInventoryPanel inventory={sheet.packages} dossiers={sheet.dossiers} />
                     <ComponentPalettePanel
                       probe={sheet.defaultComponentPalette}
@@ -183,8 +201,7 @@ export function InitAtlasSheet({
           </dd>
           <dt>Inspirationsmall</dt>
           <dd>
-            Variantens kandidater rangordnas från prompt och brief. Ett Blob-id i fritext ger ingen
-            garanterad mall. <SourceLink path={stages.reference.owner} />
+            Ett känt namn eller Blob-id kan välja en tillåten mall i variantens kandidatlista. Prompt och brief kan också få väljaren att avstå. <SourceLink path={stages.reference.owner} />
           </dd>
           <dt>Addendum</dt>
           <dd>

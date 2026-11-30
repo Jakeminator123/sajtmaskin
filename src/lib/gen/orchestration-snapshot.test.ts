@@ -16,6 +16,14 @@ import {
 } from "./orchestration-snapshot";
 import { buildImportedRepoBaselineSnapshot } from "@/lib/templates/imported-repo-contract";
 
+it("keeps per-run prompt block decisions out of the bounded chat continuity snapshot", () => {
+  const snapshot = buildPersistedOrchestrationSnapshot({
+    streamMeta: { dynamicContextPruning: { keptBlockKeys: ["must_have"], truncatedBlockKeys: [] } },
+    chatId: "chat", versionId: "version",
+  });
+  expect(snapshot).not.toHaveProperty("dynamicContextPruning");
+});
+
 describe("follow-up contract prior build intent", () => {
   it.each([
     [{ buildIntent: "website", buildSpec: { buildIntent: "app" } }, "website"],

@@ -593,6 +593,19 @@ ol.init-list {
   }
 }
 @media (max-width: 420px) {
+  .init-bar {
+    height: auto;
+    min-height: 52px;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    padding-block: 4px;
+  }
+  .init-brand {
+    gap: 5px;
+  }
+  .init-return-links {
+    margin-inline-start: auto;
+  }
   .init-bar,
   .init-body {
     padding-inline: 10px;

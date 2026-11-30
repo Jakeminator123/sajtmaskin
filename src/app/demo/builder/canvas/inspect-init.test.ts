@@ -31,6 +31,20 @@ describe("init-canvasens lokala provplan", () => {
     expect(network).not.toHaveBeenCalled();
   });
 
+  it("förklarar ett avstående även när varianten har aktiva mallar", async () => {
+    const plan = await inspectInit({
+      prompt: "Marsvinsskötsel för dvärguppfödare",
+      scaffoldId: "landing-page",
+      variantId: "bold-startup",
+    });
+    expect(plan.variant?.templates.length).toBeGreaterThan(0);
+    expect(plan.reference).toBeNull();
+    expect(plan.templateDecision).toMatchObject({
+      status: "abstained",
+      reason: expect.stringContaining("positiv träff"),
+    });
+  });
+
   it("läser briefens sidrubriker och räknar om beroende val för en manuellt vald scaffold", async () => {
     const brief = {
       pages: [
@@ -71,6 +85,11 @@ describe("init-canvasens lokala provplan", () => {
     expect(p.brief).toBeNull();
     expect(p.reference).toBeNull();
     expect(p.addendum).toBeNull();
+    expect(p.templateDecision).toMatchObject({
+      status: "skipped",
+      templateId: null,
+      reason: expect.stringContaining("Scaffold Av"),
+    });
     await expect(
       inspectInit({ prompt: "Min enkla testsida", brief: { pages: "inte en lista" } }),
     ).rejects.toThrow("brief.pages");

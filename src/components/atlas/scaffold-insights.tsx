@@ -14,7 +14,7 @@ const flowDiagram = `Prompt + eventuell Deep Brief
 |   |
 |   +-- Variant: layout, motiv, typsnitt, palett
 |       |
-|       +-- 0..n kandidater -> primära, annars reserv
+|       +-- 0..n kandidater -> kundens önskemål och förbud
 |           +-- 0..1 vald inspirationsmall
 |               +-- stillbild -> bildindata
 |               +-- addendum -> kodutdrag i texten
@@ -57,6 +57,10 @@ export function CatalogOverview({ scaffolds }: { scaffolds: Scaffold[] }) {
   const reserveOnly = variants.filter(
     (v) => usable(v) && v.templates.every((t) => t.availability !== "preview-fit"),
   );
+  const eligibleCounts = variants.map(
+    (v) => v.templates.filter((t) => t.availability.startsWith("preview-")).length,
+  );
+  const uniqueEligible = unique.filter((t) => t.availability.startsWith("preview-")).length;
   const noVariants = scaffolds.filter((s) => !s.variants.length);
   const review = (status: keyof typeof reviewLabels) =>
     unique.filter((t) => t.reviewStatus === status).length;
@@ -102,8 +106,8 @@ export function CatalogOverview({ scaffolds }: { scaffolds: Scaffold[] }) {
               <tr>
                 <th>Scaffold</th>
                 <th>Varianter</th>
-                <th>Primära</th>
-                <th>Reserv</th>
+                <th>Passar preview</th>
+                <th>Begränsad preview</th>
                 <th>Spärrade¹</th>
               </tr>
             </thead>
@@ -122,11 +126,16 @@ export function CatalogOverview({ scaffolds }: { scaffolds: Scaffold[] }) {
         </div>
         <small>¹ Avstängda eller obehöriga för urvalet.</small>
         <ul>
+          <li>
+            {uniqueEligible} unika mallar kan delta. {eligibleCounts.filter((n) => n === 1).length}{" "}
+            varianter har precis en valbar mall och {eligibleCounts.filter((n) => n === 0).length}{" "}
+            har ingen. Ett enskilt uppdrag kan få en tom referens även om kandidater finns.
+          </li>
           <li>Scaffolds utan varianter: {noVariants.map((s) => s.label).join(", ") || "inga"}.</li>
           <li>
             Varianter med valbar inspiration: {variants.filter(usable).length} av {variants.length}.
-            Enbart reserver: {reserveOnly.length ? reserveOnly.map((v) => v.id).join(", ") : "inga"}
-            .
+            Enbart begränsad preview:{" "}
+            {reserveOnly.length ? reserveOnly.map((v) => v.id).join(", ") : "inga"}.
           </li>
           <li>
             Utan koppling: {empty.map((v) => v.id).join(", ") || "inga"}. Med enbart spärrade
@@ -367,10 +376,15 @@ export function PolicyGuide({ sheet }: { sheet: Pick<InitSheet, "policies" | "sc
           <code>structural</code> för {manual("structural")}. Modellen får arkitektur och valda
           sidor som grund och anpassar färger och text.
         </dd>
-        <dt>Tung kontext / uppföljning på scaffoldvägen</dt>
+        <dt>Auto med tung teknisk kontext</dt>
         <dd>
-          <code>{policies.heavy}</code> / <code>{policies.followUp}</code>. Motorn avgör
-          kontextnivån utifrån bland annat byggval, förmågor och sidomfång.
+          Presentationssajt med formulär → <code>{policies.heavyWebsite}</code>. App →{" "}
+          <code>{policies.heavyApp}</code>. Båda kan få mer tekniskt underlag.
+        </dd>
+        <dt>Uppföljning på scaffoldvägen</dt>
+        <dd>
+          <code>{policies.followUp}</code> bevarar projektets struktur när en befintlig version
+          ändras.
         </dd>
       </dl>
       <SourceLink path="src/lib/gen/scaffolds/serialize.ts" />

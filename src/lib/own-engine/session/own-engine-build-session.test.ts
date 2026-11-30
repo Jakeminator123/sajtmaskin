@@ -293,6 +293,10 @@ describe("buildOwnEngineGenerationStreamMeta", () => {
   });
 
   it("carries a non-empty source receipt and omits an empty one", () => {
+    const dynamicContextPruning = {
+      budgetTokens: 900, usedTokens: 912, keptBlockKeys: ["must_have"],
+      truncatedBlockKeys: ["must_have"], droppedBlockKeys: ["variant_template_inspiration"],
+    };
     const sources = [
       {
         kind: "dossier" as const,
@@ -307,14 +311,17 @@ describe("buildOwnEngineGenerationStreamMeta", () => {
       ...common,
       routeVariant: "follow-up",
       sources,
+      dynamicContextPruning,
     });
     expect(withSources.sources).toEqual(sources);
+    expect(withSources.dynamicContextPruning).toEqual(dynamicContextPruning);
 
     const withoutSources = buildOwnEngineGenerationStreamMeta({
       ...common,
       routeVariant: "follow-up",
     });
     expect(withoutSources).not.toHaveProperty("sources");
+    expect(withoutSources).not.toHaveProperty("dynamicContextPruning");
   });
 
   it("carries the canonical variant-selection receipt into stream meta", () => {

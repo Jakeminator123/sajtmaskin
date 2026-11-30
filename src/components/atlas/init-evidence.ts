@@ -10,7 +10,7 @@ export const stageEvidence: Record<StageId, { test: string; inspect: string; que
     agent: {
       test: "src/lib/openclaw/text-field-actions.start-build.test.ts",
       inspect:
-        "Ett samtal kan sluta i ett svar eller en godkänd byggorder. Vid en order fortsätter flödet i byggmotorn.",
+        "En uttryckligt anlitad agent kan föra över en godkänd byggorder. I den riktiga byggaren går den till motorn. På preview kan en administratör i byggdemon prata med Alina medan byggordern fortfarande simuleras. Den rosa canvasen gör lokala prov.",
     },
     hint: {
       test: "src/lib/gen/scaffolds/matcher.test.ts",
@@ -20,7 +20,7 @@ export const stageEvidence: Record<StageId, { test: string; inspect: string; que
     brief: {
       test: "src/lib/builder/site-brief-generation.test.ts",
       inspect:
-        "Öppna svaret från /api/ai/brief eller briefen i init-anropets metadata. En servergenererad brief kan uppstå inuti strömmen. Fälten pages, sections och visualDirection bär vidare innehåll och form.",
+        "Svaret från /api/ai/brief kan vara nyskapat eller cachat. I init-anropets metadata syns en medskickad brief. Pages, sections och visualDirection bär vidare innehåll och form.",
     },
     scaffold: {
       test: "src/lib/gen/scaffolds/matcher.test.ts",
@@ -49,7 +49,7 @@ export const stageEvidence: Record<StageId, { test: string; inspect: string; que
     reference: {
       test: "src/lib/gen/scaffold-variants/template-inspiration.test.ts",
       inspect:
-        "Urvalet kan ge en primär kandidat, en reserv eller ingen referens. En fungerande stillbild visar att bildfilen går att hämta. Källkvittot visar om bilden kom med i modellunderlaget.",
+        "Urvalet kan ge en primär kandidat, en reserv eller ingen referens. En fungerande stillbild visar att bildfilen går att hämta. I versionstelemetrin visar variantSelection.templateDecision skälet till valet, avståendet eller att urvalet hoppades över. Källkvittot visar om bilden kom med i modellunderlaget.",
     },
     addendum: {
       test: "src/lib/gen/scaffold-variants/variant-template-addendum.test.ts",
@@ -74,6 +74,6 @@ export const stageEvidence: Record<StageId, { test: string; inspect: string; que
     preview: {
       test: "src/lib/gen/preview/preview-session.test.ts",
       inspect:
-        "En sparad version och en fungerande preview-session är de sista kontrollerna för en verkligt byggd sajt.",
+        "Knyt besökarprovet till versionId och files_revision. Öppna exempelvis ett namngivet projekt och nå kontakt från mobilmenyn. En godkänd integrationsrunda kan följa efter designversionen.",
     },
   };

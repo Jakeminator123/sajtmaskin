@@ -8,7 +8,7 @@ type Template = Variant["templates"][number];
 
 const availability = {
   "preview-fit": "Förstahandskandidat",
-  "preview-fallback": "Reserv om förstahandskandidat saknas",
+  "preview-fallback": "Alternativ med begränsad previewkompatibilitet",
   disabled: "Avstängd för inspiration",
   ineligible: "Utesluten av inspirationsurvalet",
 };
@@ -85,7 +85,10 @@ function VariantArchive({ variant }: { variant: Variant }) {
     <>
       <p>
         {primary || reserve
-          ? primary + " förstahandskandidater och " + reserve + " reserver. Högst en mall väljs."
+          ? primary +
+            " förstahandskandidater och " +
+            reserve +
+            " alternativ med begränsad previewkompatibilitet. En uttrycklig träff kan vinna i båda grupperna."
           : disabled === total
             ? "Alla " +
               total +

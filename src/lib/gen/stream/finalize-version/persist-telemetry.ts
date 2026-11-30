@@ -215,6 +215,11 @@ export async function persistTelemetryRecord(params: {
       telemetryMeta.sources = sources;
     }
 
+    const pruning = orchestrationStreamMeta?.dynamicContextPruning;
+    if (pruning && typeof pruning === "object" && !Array.isArray(pruning)) {
+      telemetryMeta.dynamicContextPruning = pruning;
+    }
+
     const variantSelection = orchestrationStreamMeta?.variantSelection;
     if (variantSelection && typeof variantSelection === "object" && !Array.isArray(variantSelection)) {
       telemetryMeta.variantSelection = variantSelection;

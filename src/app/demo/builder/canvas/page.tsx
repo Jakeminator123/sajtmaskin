@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 import { buildInitSheet } from "@/lib/atlas/init-sheet";
 import { CatalogProvider } from "./catalog-context";
 import { InitCanvas } from "./init-canvas";
+import { isStageId } from "./stages";
 import "./canvas.css";
 import "@/components/atlas/init-atlas.css";
 
@@ -15,10 +16,7 @@ export default async function CanvasPage({
   searchParams: Promise<{ steg?: string | string[] }>;
 }) {
   const { steg } = await searchParams;
-  const initialStage =
-    steg === "scaffold" || steg === "variant" || steg === "dossiers" || steg === "package"
-      ? steg
-      : undefined;
+  const initialStage = isStageId(steg) ? steg : undefined;
   const localAtlas =
     process.env.NODE_ENV === "development" &&
     existsSync(join(process.cwd(), "public/demo/atlas-lokalt.html"));

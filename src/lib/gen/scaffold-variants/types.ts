@@ -101,6 +101,10 @@ export interface PickScaffoldVariantInput {
 export type VariantSelectionSource =
   "style-choice" | "follow-up-lock" | "hint-fallback" | "explicit" | "keyword" | "embedding" | "hash";
 
+export type VariantTemplateDecisionReceipt =
+  | { status: "selected"; templateId: string; reason: string }
+  | { status: "abstained" | "skipped"; templateId: null; reason: string };
+
 /** Compact, JSON-safe receipt for the variant decision. */
 export interface VariantSelection {
   source: VariantSelectionSource;
@@ -110,4 +114,6 @@ export interface VariantSelection {
   hintId: string | null;
   finalId: string | null;
   changedFromHint: boolean;
+  /** Decision in this generation. Absent on historical and pre-finalization receipts. */
+  templateDecision?: VariantTemplateDecisionReceipt;
 }

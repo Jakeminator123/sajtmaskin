@@ -56,14 +56,13 @@ function retainSketch(previous: CanvasResult | null, plan: InitPlan): PageSketch
   );
 }
 
-type EntryStage = "scaffold" | "variant" | "dossiers" | "package";
 
 export function InitCanvas({
   localAtlas = false,
   initialStage,
 }: {
   localAtlas?: boolean;
-  initialStage?: EntryStage;
+  initialStage?: StageId;
 } = {}) {
   const { canvasPrompt, setCanvasPrompt, state, inspection, setInspection } = useDemoWorkspace();
   const pausedBuild = state.pending?.first && state.pending.pausedAt != null ? state.pending : null;

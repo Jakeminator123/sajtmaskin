@@ -33,7 +33,7 @@ export const stages = {
     row: 0,
     owner: "src/lib/builder/site-brief-generation.ts",
     detail:
-      "En klientbrief kan redan finnas i init-anropets metadata. Annars kan servern skapa en automatisk brief om villkoren tillåter. Bygget kan också gå vidare från prompten ensam.",
+      "Klientens brief kan redan finnas före förmatchningen. Servern kan annars skapa en brief efter förmatchningen eller fortsätta med råtext.",
   },
   scaffold: {
     title: "Scaffold",
@@ -127,6 +127,10 @@ export const stages = {
   },
 } as const;
 export type StageId = keyof typeof stages;
+
+export function isStageId(value: unknown): value is StageId {
+  return typeof value === "string" && Object.hasOwn(stages, value);
+}
 export const tour: readonly StageId[] = [
   "prompt",
   "hint",
@@ -147,9 +151,10 @@ export const edges: { from: StageId; to: StageId; path: string; optional?: boole
   { from: "prompt", to: "hint", path: "M100 50H300" },
   { from: "prompt", to: "agent", path: "M100 50V150", optional: true },
   { from: "agent", to: "hint", path: "M100 150H300V50", optional: true },
-  { from: "hint", to: "brief", path: "M300 50H500" },
+  { from: "prompt", to: "brief", path: "M100 50V8H500V50", optional: true },
+  { from: "hint", to: "brief", path: "M300 50H500", optional: true },
   { from: "hint", to: "scaffold", path: "M300 50V101H500V150", optional: true },
-  { from: "brief", to: "scaffold", path: "M500 50V150" },
+  { from: "brief", to: "scaffold", path: "M500 50V150", optional: true },
   { from: "scaffold", to: "dossiers", path: "M500 150V202H100V250" },
   { from: "scaffold", to: "pages", path: "M500 150V202H300V250" },
   { from: "scaffold", to: "variant", path: "M500 150V250" },

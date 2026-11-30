@@ -1175,6 +1175,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
               variantSelection: finalized.variantSelection,
               variantTemplateId: finalized.variantTemplateId,
               sources: finalized.sources,
+              dynamicContextPruning: finalized.dynamicContextPruning,
             }),
             engineModel: generatorModel,
             optimizedMessage,

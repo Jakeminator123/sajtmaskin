@@ -9,6 +9,11 @@ import { resolveScaffoldSerializeMode } from "../gen/scaffolds/serialize";
 import { buildComponentPaletteProbe } from "./component-palette";
 import { buildPackageInventory } from "./package-inventory";
 import { buildInitCatalog } from "./init-catalog";
+import {
+  getBudgetExample,
+  getPortfolioPromptExample,
+  getTemplateDecisionExamples,
+} from "./init-decision-examples";
 
 export function buildInitSheet() {
   const { scaffolds } = buildInitCatalog();
@@ -26,6 +31,9 @@ export function buildInitSheet() {
       preview: previewIndex.previews.find((item) => item.id === scaffold.id) ?? null,
     })),
     packages: buildPackageInventory(),
+    templateExamples: getTemplateDecisionExamples(),
+    budgetExample: getBudgetExample(),
+    portfolioPromptExample: getPortfolioPromptExample(),
     defaultComponentPalette: buildComponentPaletteProbe(),
     componentModules: Array.from(modules, ([path, names]) => ({ path, names })).sort((a, b) =>
       a.path.localeCompare(b.path, "en"),
@@ -55,7 +63,20 @@ export function buildInitSheet() {
         contextPolicy: "normal",
         scaffoldMode: "auto",
       }),
-      heavy: resolveScaffoldSerializeMode({ generationMode: "init", contextPolicy: "heavy" }),
+      heavyWebsite: resolveScaffoldSerializeMode({
+        generationMode: "init",
+        scaffoldMode: "auto",
+        contextPolicy: "heavy",
+        buildIntent: "website",
+        siteKind: "marketing",
+      }),
+      heavyApp: resolveScaffoldSerializeMode({
+        generationMode: "init",
+        scaffoldMode: "auto",
+        contextPolicy: "heavy",
+        buildIntent: "app",
+        siteKind: "app",
+      }),
       followUp: resolveScaffoldSerializeMode({
         generationMode: "followUp",
         contextPolicy: "normal",

@@ -23,6 +23,8 @@
  *   that the legacy path would have filled.
  */
 
+import { escapeRegexLiteral } from "@/lib/utils/unicode-word-boundary";
+import { isTermFullyNegated } from "@/lib/builder/prompt-negation";
 import { isAffirmativeEnvValue, sanitizeEnvString } from "@/lib/env-affirmative";
 import {
   loadCommunitySeedEntries,
@@ -100,7 +102,8 @@ export function pushCandidate(
 
 export function promptIncludes(prompt: string, terms: readonly string[]): boolean {
   const lower = prompt.toLowerCase();
-  return terms.some((term) => lower.includes(term));
+  // These are static literal keyword lists. Only a positive occurrence nominates UI.
+  return terms.some((term) => lower.includes(term) && !isTermFullyNegated(lower, new RegExp(escapeRegexLiteral(term), "iu")));
 }
 
 /** Section vocabulary → community section types (Swedish + English). */
