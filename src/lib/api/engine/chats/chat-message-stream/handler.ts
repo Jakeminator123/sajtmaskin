@@ -16,6 +16,8 @@ import { MAX_PROMPT_HANDOFF_CHARS } from "@/lib/builder/prompt-limits";
 import { orchestratePromptMessage } from "@/lib/builder/prompt-orchestration";
 import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
+import { getGuidedChoicesForFirstChat } from "@/lib/db/services/guided-chat-order";
+import { restoreGuidedInit } from "../restore-guided-init";
 import { isShellPageContent } from "@/lib/gen/build-spec";
 import { getDefaultThinkingEnabled } from "@/lib/gen/default-thinking";
 import { getDossierById } from "@/lib/gen/dossiers/registry";
@@ -128,12 +130,13 @@ export async function handleMessageStreamRequest(
           thinking,
           imageGenerations,
           materializeImages,
-          system,
+          system: requestSystem,
           meta,
           promptSource,
         } = validationResult.data;
         const requestAttachments = normalizeRequestAttachments(attachments);
-        const parsedMeta = parseChatRequestMeta(meta);
+        let system = requestSystem;
+        let parsedMeta = parseChatRequestMeta(meta);
         const engineChat = await getEngineChatByIdForRequest(req, chatId, { sessionId });
         if (!engineChat) {
           return attachSessionCookie(
@@ -241,7 +244,6 @@ export async function handleMessageStreamRequest(
         const resolvedImageGenerations =
           typeof imageGenerations === "boolean" ? imageGenerations : true;
         const metaBuildMethod = parsedMeta.buildMethod;
-        const metaBuildIntent = parsedMeta.buildIntent;
         const metaPromptSourceKind = parsedMeta.promptSourceKind;
         const metaPromptSourceTechnical = parsedMeta.promptSourceTechnical;
         const metaPromptSourcePreservePayload = parsedMeta.promptSourcePreservePayload;
@@ -259,8 +261,6 @@ export async function handleMessageStreamRequest(
               null
             : null;
         const metaAppProjectId = parsedMeta.appProjectId;
-        const metaScaffoldMode = parsedMeta.scaffoldMode;
-        const metaScaffoldId = parsedMeta.scaffoldId;
         // Follow-ups do not carry the init brief inline. For clear-redesign
         // follow-ups, a delta-brief is generated below. Otherwise `metaBrief`
         // stays null — but the original brief still lives in the chat's
@@ -288,7 +288,8 @@ export async function handleMessageStreamRequest(
           message,
         );
 
-        if (metaAppProjectId && engineChat.project_id !== metaAppProjectId) {
+        const requestedProjectChange = metaAppProjectId && engineChat.project_id !== metaAppProjectId;
+        if (requestedProjectChange) {
           // IDOR guard: the caller can request a re-mapping to any
           // project id, so we must independently verify they actually
           // own the target project before re-pointing the chat row.
@@ -314,6 +315,21 @@ export async function handleMessageStreamRequest(
           }
         }
 
+        const previousBase = await resolveFollowUpPreviousBase(chatId, metaEngineBaseVersionId);
+        const previousFiles = previousBase.files;
+        if (
+          !requestedProjectChange && engineChat.project_id &&
+          versionsQuerySucceeded && existingVersionsForChat.length === 0 &&
+          !previousBase.versionId && previousFiles.length === 0
+        ) {
+          const order = await getGuidedChoicesForFirstChat(engineChat.project_id, engineChat.id, usageOwnerId);
+          if (order) {
+            ({ parsedMeta, system } = restoreGuidedInit(order, meta, parsedMeta, system));
+          }
+        }
+        const metaBuildIntent = parsedMeta.buildIntent;
+        const metaScaffoldMode = parsedMeta.scaffoldMode;
+        const metaScaffoldId = parsedMeta.scaffoldId;
         const promptOrchestration = orchestratePromptMessage({
           // On a consumed scope-clarification answer, orchestrate the ORIGINAL
           // request so the follow-up wrapping below carries the user's detailed
@@ -341,9 +357,6 @@ export async function handleMessageStreamRequest(
           optimizedMessage,
           engineChat.orchestration_snapshot ?? null,
         );
-
-        const previousBase = await resolveFollowUpPreviousBase(chatId, metaEngineBaseVersionId);
-        const previousFiles = previousBase.files;
 
         // 5-2 stale-base gate — mirrors finalize-design's `stale_design_version`
         // 409 (finalize-design/route.ts). A follow-up must not silently build

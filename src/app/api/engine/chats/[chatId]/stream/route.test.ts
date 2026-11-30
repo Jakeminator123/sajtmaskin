@@ -11,6 +11,8 @@ vi.mock("@/lib/api/engine/chats/chat-message-stream-post", () => ({
 // when `delegatedPost.mockImplementation(realImpl)` is wired up below. ---
 const sendMessageSchemaSafeParse = vi.hoisted(() => vi.fn());
 const getEngineChatByIdForRequest = vi.hoisted(() => vi.fn());
+const getGuidedChoicesForFirstChat = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db/services/guided-chat-order", () => ({ getGuidedChoicesForFirstChat }));
 const getChatByV0ChatIdForRequest = vi.hoisted(() => vi.fn());
 const resolveFollowUpPreviousFiles = vi.hoisted(() => vi.fn());
 const resolveFollowUpPreviousBase = vi.hoisted(() => vi.fn());
@@ -93,6 +95,7 @@ vi.mock("@/lib/rate-limit", () => ({
 }));
 
 vi.mock("@/lib/tenant", () => ({
+  getAppProjectByIdForRequest: vi.fn(async () => null),
   getChatByV0ChatIdForRequest,
   getEngineChatByIdForRequest,
   // Ägaren till tokenförbrukningen (llm_usage) slås upp här.
@@ -134,7 +137,8 @@ vi.mock("@/lib/validations/chat-schemas", () => ({
   },
 }));
 
-vi.mock("@/lib/builder/prompt-limits", () => ({
+vi.mock("@/lib/builder/prompt-limits", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/builder/prompt-limits")>()),
   WARN_CHAT_MESSAGE_CHARS: 20_000,
   WARN_CHAT_SYSTEM_CHARS: 20_000,
   MAX_AI_BRIEF_PROMPT_CHARS: 20_000,
@@ -278,22 +282,8 @@ vi.mock("@/lib/gen/agent-tools", () => ({
   getAgentTools: () => [],
 }));
 
-vi.mock("@/lib/gen/request-metadata", () => ({
-  extractAppProjectIdFromMeta: () => "app_proj_1",
-  extractBriefFromMeta: () => null,
-  extractComplexityHintFromMeta: () => null,
-  extractDesignThemePresetFromMeta: () => null,
-  extractPageCountHintFromMeta: () => null,
-  extractPaletteStateFromMeta: () => null,
-  extractScaffoldSettingsFromMeta: () => ({
-    scaffoldMode: "auto",
-    scaffoldId: null,
-  }),
-  extractStyleKeywordsHintFromMeta: () => [],
-  extractToneKeywordsHintFromMeta: () => [],
-  extractStyleChoiceHintFromMeta: () => null,
-  extractColorModeHintFromMeta: () => null,
-  extractThemeColorsFromMeta: () => null,
+vi.mock("@/lib/gen/request-metadata", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/gen/request-metadata")>()),
   normalizeRequestAttachments: (attachments: unknown[] | undefined) => attachments ?? [],
   summarizeDesignReferences: () => [],
 }));
@@ -1146,6 +1136,68 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
     expect(response.status).toBe(200);
     expect(createGenerationPipeline).toHaveBeenCalled();
+  });
+
+  describe("the first design after answering a guided project's clarification", () => {
+    const orderedHero = { kind: "video", url: "https://media.example.se/order-7.mp4", placement: "after-title" };
+    const dossiers = ["native-video-embed", "resend-contact-form"];
+    async function answer(meta: Record<string, unknown> = {}, built = false) {
+      getVersionsByChat.mockResolvedValueOnce(built ? [{ id: "version_1" }] : []);
+      if (!built) resolveFollowUpPreviousFiles.mockResolvedValue([]);
+      getEngineChatByIdForRequest.mockResolvedValueOnce({
+        id: "chat_1", project_id: "saved-project", scaffold_id: "landing-page",
+        messages: [
+          { id: "msg_1", role: "user", content: "Bygg en sida för filmklubben." },
+          { id: "msg_2", role: "assistant", content: "Vad heter filmklubben?" },
+        ],
+      });
+      getGuidedChoicesForFirstChat.mockResolvedValueOnce({
+        buildTarget: "website", siteType: "landing", pageCount: 2, complexity: "auto",
+        style: "auto", colorMode: "dark", tone: "auto",
+        hero: orderedHero, variantId: "bold-startup", dossierIds: dossiers,
+      });
+      const { sendMessageSchema } = await vi.importActual<typeof import("@/lib/validations/chat-schemas")>("@/lib/validations/chat-schemas");
+      sendMessageSchemaSafeParse.mockImplementationOnce((body) => sendMessageSchema.safeParse(body));
+      createGenerationPipeline.mockReturnValue(buildPipelineStream([{ event: "done", data: {} }]));
+      const response = await POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "Den heter Skymning. Bygg sidan.", thinking: true, meta }),
+      }), { params: Promise.resolve({ chatId: "chat_1" }) });
+      if (!response.ok) throw new Error(`Stream returned ${response.status}: ${await response.text()}`);
+      await readSseEvents(response);
+      return resolveOrchestrationBase.mock.calls[0][0];
+    }
+
+    afterEach(() => getGuidedChoicesForFirstChat.mockReset());
+
+    it("recovers the exact order without client choices or a handoff ID after reload", async () => {
+      const input = await answer();
+      expect(getGuidedChoicesForFirstChat).toHaveBeenCalledWith("saved-project", "chat_1", "user_1");
+      expect(input).toMatchObject({
+        initBuildChoices: { heroChoice: orderedHero, variantId: "bold-startup", dossierIds: dossiers },
+        scaffoldMode: "manual", scaffoldId: "landing-page", colorModeHint: "dark", pageCountHint: 2,
+      });
+      expect(input.customInstructions).toContain("mörkt färgtema");
+    });
+
+    it("honors new explicit choices while preserving unedited fields", async () => {
+      const input = await answer({ heroChoice: { kind: "none" }, variantId: "asymmetric-stack", dossierIds: [] });
+      expect(input.initBuildChoices).toMatchObject({ heroChoice: { kind: "none" }, variantId: "asymmetric-stack" });
+      expect(input.initBuildChoices.dossierIds).toBeUndefined();
+      expect(input.pageCountHint).toBe(2);
+    });
+
+    it("keeps an existing version on the ordinary follow-up policy", async () => {
+      const input = await answer({}, true);
+      expect(getGuidedChoicesForFirstChat).not.toHaveBeenCalled();
+      expect(input.generationMode).toBe("followUp");
+      expect(input.initBuildChoices).toBeUndefined();
+    });
+
+    it("rejects a foreign project from the client without consulting its order", async () => {
+      await expect(answer({ appProjectId: "someone-elses-project", source: "guided-init" })).rejects.toThrow("Stream returned 403");
+      expect(getGuidedChoicesForFirstChat).not.toHaveBeenCalled();
+    });
   });
 
   it("fires a fire-and-forget preview prewarm for a chat with no versions yet", async () => {
