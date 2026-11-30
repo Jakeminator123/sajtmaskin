@@ -5,10 +5,7 @@ import { renderQuickSiteHtml, type QuickSite } from "./quick-site";
 
 /** Materialize the reviewed page as editable JSX, CSS and ordinary image files. */
 export function buildQuickBuilderFiles(site: QuickSite): CodeFile[] {
-  // HTML parsing preserves the original tree; JSX requires self-closing image and break tags.
-  const $ = load(renderQuickSiteHtml(site), {
-    xml: { xmlMode: false, selfClosingTags: true, encodeEntities: "utf8" },
-  });
+  const $ = load(renderQuickSiteHtml(site));
   const files: CodeFile[] = [];
   $("body img").each((index, element) => {
     const photo = $(element);
@@ -24,7 +21,9 @@ export function buildQuickBuilderFiles(site: QuickSite): CodeFile[] {
   });
   // The only markup comes from our renderer, which HTML-escapes every company
   // string. Keep literal braces as text when moving those strings into JSX.
-  const markup = $.xml($("body").contents())
+  // Serialize the parsed nodes with JSX void tags and readable Swedish text.
+  const output = { xmlMode: false, selfClosingTags: true, encodeEntities: "utf8" } as const;
+  const markup = $.html($("body").contents().toArray(), { xml: output })
     .replaceAll("{", "&#123;")
     .replaceAll("}", "&#125;")
     .replace(/></g, ">\n<")
