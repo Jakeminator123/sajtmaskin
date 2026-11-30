@@ -10,7 +10,15 @@ Kundprovet med Strandlinjen motiverade två samtidiga besökarfunktioner. Nu gå
 
 Webbläsarprovet vid 1360 och 390 px följde samma idé från demostarten till pausen, valde tre sidor, formulär, galleri och en film efter rubriken. Återgången öppnade samma paus och valen låg kvar när guiden öppnades igen. Vid byggklicket fångade provet begäran till `/api/prompts` före servern. Den innehöll originaltexten, båda funktions-id:n i `dossierIds`, formuläret i `primaryDossierId` och den valda filmplaceringen. Provet slutade där. Hur en ny genererad kundsajt följer just den kombinationen återstår att mäta. [Orderkontraktet](../../../../../src/lib/builder/guided-build-choices.ts) · [Kontroll av byggprompten](../../../../../src/lib/gen/orchestrate/init-design-context.integration.test.ts).
 
+## Fråga Alina vid ett vägval
+
+På preview kan en inloggad administratör skriva en egen fråga om sidstruktur, funktioner eller utseende. **Fråga Alina om mitt val** skickar frågan till `openclaw:alina-init`. Alina ser beställningen, det aktuella stegets kandidater, de markerade alternativen i skissen och kundens låsta val. Svaret kan ge två alternativ, ett enda vid begränsat urval, eller avstå. Varje kort visar skälet och vad besökaren kan se eller göra. **Prova** ändrar skissen. **Bygg kundsajten** skickar den godkända beställningen till den ordinarie byggaren. [Rådgivning](../../../../../src/app/api/demo/alina/advice/route.ts) · [Kundens följdfråga och byggklick](../../../../../src/app/demo/_components/rosa-guidance.test.tsx).
+
 ## Rättningar efter granskningen
+
+**Ateljé Ljunndal.** Ett prov från den lokala demostarten på `6b334fdbe` använde DEV-inloggning och en riktig byggorder. Alina gav råd om en sammanhängande sida och om galleri med kontaktformulär. Två stilfrågor gav 503 efter att gatewayen hade svarat 200. Ett isolerat omprov med samma fråga gav två giltiga stilkort, med bildrådet inuti det första kortet. Parsern avvisade då båda. Rättningen läser ett sådant bildråd separat och behåller de giltiga stilkorten även om bildrådet strider mot kundens val. [Omprov av svar, främmande id och låst video](../../../../../src/lib/openclaw/alina-advice.test.ts).
+
+Byggmotorn sparade version `48704ced-748b-43e7-887d-6a379562f0db`. Den färdiga Fly-sidan visade namnet och lördagstiden 11–15. Besökaren öppnade **Förstora Havre** och samma vasbild växte från 368 × 316 till 710 × 610 px. **Stäng bilden** återställde galleriet. Provet omfattade ingen mejlleverans. [Kundsajt](https://p-70f3d7fe4dc63aa85569.vm.sajtmaskin.com/d74a6ccb-ca57-437f-9ab3-1065c80213b4).
 
 Den externa granskaren följde App-valet från landningen med beställningen ”En textsida utan bilder eller galleri. Besökaren ska boka en tid.” På samma demokod som den gemensamma previewn visade sammanfattningen galleri och bild före rubriken. Den utgående ordern innehöll också `buildTarget: website`. [Ursprungligt orderinnehåll och revision](./granskning-av-byggmotorn.md#extern-granskning-den-30-november-kl-0850).
 
