@@ -73,7 +73,7 @@ Den lokala rättningen skiljer ett prisfält på en vara från en begäran om en
 | Led | Belagt i designversion `7fae41f0-2d63-4a92-8094-2f8cade6a861`, filrevision `d75fc000459efd73a0dd6cb08846310d` |
 | --- | --- |
 | Beställning | Sex fiktiva reparationer i tre statuslägen, statusfilter, detaljvisning, återgång och en mobilvy med ordernamn och status. |
-| Motor och material | Mellan, `gpt-6.2-sol`, `dashboard`, tung kontext och `structural`. `calm-ops` återkom som hint och slutval via embedding. Mall `JfGEPnqVAVL` fick skickad stillbild, bevarat block och skickat utdrag. |
+| Motor och material | Mellan, `gpt-6.2-sol`, `dashboard`, tung kontext och `structural`. Versionstelemetrin registrerade metoden `manual` för Dashboard. `calm-ops` återkom som hint och slutval via embedding. Mall `JfGEPnqVAVL` fick skickad stillbild, bevarat block och skickat utdrag. |
 | Sparad kod | 43 filer. `lib/workshop-orders.ts` innehåller två väntande, två pågående och två färdiga reparationer. `components/order-overview.tsx` har statusfilter och knappar för att öppna och återvända. Versionsbunden produktkontroll registrerade tre kontrollerade rutter och noll blockering. |
 | Besökarprov | Edge vid 1280 × 900 och 390 × 844 visade sex ordrar. ”Pågår” lämnade två. Den första raden öppnade ”Felsökning av kaffebryggare” (OV-103). Dokumentet var 1280 respektive 390 CSS-pixlar brett. Återknappen tog bort orderparametern ur URL:en. Efter tre sekunder stod kaffebryggarens rubrik kvar och antalet synliga orderrader var noll i båda bredderna. [Mobilens filtrerade lista](./05-omlopp-mobil.jpg). |
 

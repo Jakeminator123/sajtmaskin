@@ -47,5 +47,7 @@ Arbetsgrenen synkades med `preview` vid `69043b4d`. Efter sammanfogningen gick t
 
 ## Separat produktverifiering
 
+- [ ] **Rosa guidens tre kundval.** Följ valen genom den riktiga byggordern till sidans innehåll och besökarens handling i samma sparade filrevision. Versionskvittot för guiden ska ange vad varje val förändrade och vilka steg som saknade observerbar effekt.
+
 - [ ] **Sex manuella kundbyggen i Cursor.** [Provprotokollet](./prov/provprotokoll.md) innehåller beställningarna och interaktionerna. [Körresultaten](./prov/resultat.md) knyter varje bedömning till en sparad version. Den [oberoende GitHub-granskningen](./prov/prompt-till-github-granskare.md) beskriver vad som går att belägga i kod.
 - [ ] **Effekten av stilreferenser.** Samma brief och samma modellkörningsinställningar med ingen referens, enbart bild, enbart kod och båda. Sex olika sajter kan visa felmönster. En jämförelse med fasta förutsättningar behövs för att uppskatta effekten av en enskild kanal.
