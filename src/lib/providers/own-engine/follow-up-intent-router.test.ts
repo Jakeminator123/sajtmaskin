@@ -4,20 +4,18 @@ import type { FollowUpIntentMode } from "@/lib/gen/follow-up-intent-types";
 const getMatchStrategyMock = vi.hoisted(() =>
   vi.fn<() => "keyword" | "embedding" | "small-llm">(),
 );
-const readFollowUpIntentEnvModeMock = vi.hoisted(() =>
-  vi.fn<() => "keyword" | "small-llm" | "shadow" | null>(),
-);
 const llmClassifyMock = vi.hoisted(() =>
-  vi.fn<(message: string) => Promise<FollowUpIntentMode>>(),
+  vi.fn<
+    (
+      message: string,
+      opts?: { keywordIntent?: FollowUpIntentMode },
+    ) => Promise<FollowUpIntentMode>
+  >(),
 );
 
 vi.mock("@/lib/ai-models/load-manifest", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/ai-models/load-manifest")>();
-  return {
-    ...actual,
-    getMatchStrategy: getMatchStrategyMock,
-    readFollowUpIntentEnvMode: readFollowUpIntentEnvModeMock,
-  };
+  return { ...actual, getMatchStrategy: getMatchStrategyMock };
 });
 
 vi.mock("./follow-up-intent-llm-classifier", () => ({
@@ -44,8 +42,6 @@ const SAMPLE_MESSAGES = [
 describe("classifyFollowUpIntentWithStrategy", () => {
   beforeEach(() => {
     getMatchStrategyMock.mockReset();
-    readFollowUpIntentEnvModeMock.mockReset();
-    readFollowUpIntentEnvModeMock.mockReturnValue(null);
     llmClassifyMock.mockReset();
   });
 
@@ -93,7 +89,9 @@ describe("classifyFollowUpIntentWithStrategy", () => {
       llmClassifyMock.mockResolvedValue("capability-add");
       const result = await classifyFollowUpIntentWithStrategy(message);
 
-      expect(llmClassifyMock).toHaveBeenCalledWith(message);
+      // The keyword label rides along so the classifier can store both on its
+      // usage row; that row is what the disagreement rate is measured from.
+      expect(llmClassifyMock).toHaveBeenCalledWith(message, { keywordIntent: "clear-refine" });
       expect(result).toBe("capability-add");
     });
 
@@ -118,32 +116,6 @@ describe("classifyFollowUpIntentWithStrategy", () => {
 
       const result = await classifyFollowUpIntentWithStrategy(message);
       expect(result).toBe(deterministic);
-    });
-  });
-
-  describe("shadow measure mode", () => {
-    beforeEach(() => {
-      readFollowUpIntentEnvModeMock.mockReturnValue("shadow");
-      getMatchStrategyMock.mockReturnValue("keyword");
-    });
-
-    it("keeps keyword authoritative while still calling the LLM", async () => {
-      const message = "Ändra rubriken till Hej";
-      const deterministic = classifyFollowUpIntent(message);
-      llmClassifyMock.mockResolvedValue("capability-add");
-
-      const result = await classifyFollowUpIntentWithStrategy(message);
-
-      expect(llmClassifyMock).toHaveBeenCalledWith(message);
-      expect(result).toBe(deterministic);
-      expect(result).not.toBe("capability-add");
-    });
-
-    it("still returns keyword when the shadow LLM fails", async () => {
-      const message = "byt till mörkt tema";
-      llmClassifyMock.mockRejectedValue(new Error("provider exploded"));
-      const result = await classifyFollowUpIntentWithStrategy(message);
-      expect(result).toBe(classifyFollowUpIntent(message));
     });
   });
 });

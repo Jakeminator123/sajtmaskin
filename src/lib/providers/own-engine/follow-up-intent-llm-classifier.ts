@@ -2,9 +2,11 @@
  * Backoffice 2.0 fas 6 — small-LLM follow-up intent classifier.
  *
  * Self-contained `generateObject` classifier that maps a follow-up message
- * onto a single {@link FollowUpIntentMode} label. It is ONLY reached when
- * `config/ai_models/manifest.json` `matching.followUpIntent` is explicitly set
- * to `"small-llm"` (see {@link classifyFollowUpIntentWithStrategy}). The caller
+ * onto a single {@link FollowUpIntentMode} label. It is ONLY reached when the
+ * `followUpIntent` strategy is explicitly `"small-llm"`: in
+ * `config/ai_models/manifest.json` `matching.followUpIntent`, or for one
+ * deployment through `SAJTMASKIN_MATCH_FOLLOW_UP_INTENT`
+ * (see {@link classifyFollowUpIntentWithStrategy}). The caller
  * always wraps this in a try/catch and falls back to the deterministic keyword
  * classifier, so any throw here (missing API key, timeout, schema mismatch,
  * provider error) is fail-safe.
@@ -68,6 +70,30 @@ export interface LlmClassifyFollowUpIntentOptions {
   timeoutMs?: number;
   /** Override the manifest workload model (mainly for tests/tuning). */
   model?: string;
+  /**
+   * What the deterministic keyword classifier says about the same message.
+   * Stored on this call's `llm_usage` row together with the LLM label, so the
+   * disagreement rate can be read from the database before the classifier is
+   * trusted anywhere else. Labels only — never message text.
+   */
+  keywordIntent?: FollowUpIntentMode;
+}
+
+/**
+ * Comparison fields for the usage row. Both values come from the closed label
+ * set, so free model text can never reach `meta`: an unexpected LLM label is
+ * left out (the validation below then throws and the caller falls back).
+ */
+function intentComparisonMeta(
+  llmIntent: string | null,
+  keywordIntent: FollowUpIntentMode | undefined,
+): Record<string, string> | null {
+  const meta: Record<string, string> = {};
+  if (llmIntent && FOLLOW_UP_INTENT_MODES.has(llmIntent as FollowUpIntentMode)) {
+    meta.llmIntent = llmIntent;
+  }
+  if (keywordIntent) meta.keywordIntent = keywordIntent;
+  return Object.keys(meta).length > 0 ? meta : null;
 }
 
 /**
@@ -116,16 +142,17 @@ export async function llmClassifyFollowUpIntent(
       ...workloadOpenAIProviderOptions(MATCH_CLASSIFIER_WORKLOAD_ID, modelId),
     });
 
+    const intent = result.object.intent;
     recordLlmUsage({
       phase: "classifier",
       workload: "match_classifier",
       model: modelId,
       usage: result.usage,
       durationMs: Date.now() - classifierStartedAt,
+      meta: intentComparisonMeta(intent, opts.keywordIntent),
     });
     usageRecorded = true;
 
-    const intent = result.object.intent;
     if (!FOLLOW_UP_INTENT_MODES.has(intent)) {
       throw new Error(`[match_classifier] unexpected intent label: ${intent}`);
     }
@@ -146,6 +173,9 @@ export async function llmClassifyFollowUpIntent(
         ok: false,
         errorCode:
           typeof errorObject?.name === "string" ? errorObject.name : "classifier_failed",
+        // The label the caller falls back to, so failed calls stay countable
+        // per keyword outcome.
+        meta: intentComparisonMeta(null, opts.keywordIntent),
       });
     }
     throw err;

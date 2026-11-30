@@ -3,7 +3,6 @@ import {
   getMatchStrategy,
   MATCH_FOLLOW_UP_INTENT_ENV_KEY,
   MATCH_POINTS,
-  readFollowUpIntentEnvMode,
   type MatchStrategy,
 } from "@/lib/ai-models/load-manifest";
 
@@ -38,21 +37,22 @@ describe("getMatchStrategy (manifest matching block)", () => {
     }
   });
 
-  it("honours the followUpIntent env override without touching other points", () => {
-    process.env[MATCH_FOLLOW_UP_INTENT_ENV_KEY] = "small-llm";
+  it("lets one deployment turn the follow-up classifier on without touching other points", () => {
+    process.env[MATCH_FOLLOW_UP_INTENT_ENV_KEY] = " Small-LLM ";
     expect(getMatchStrategy("followUpIntent")).toBe("small-llm");
-    expect(getMatchStrategy("capabilityDetection")).toBe("keyword");
+    for (const point of MATCH_POINTS) {
+      if (point === "followUpIntent") continue;
+      expect(getMatchStrategy(point)).not.toBe("small-llm");
+    }
   });
 
-  it("keeps keyword authoritative under shadow while exposing the measure mode", () => {
-    process.env[MATCH_FOLLOW_UP_INTENT_ENV_KEY] = "shadow";
-    expect(readFollowUpIntentEnvMode()).toBe("shadow");
-    expect(getMatchStrategy("followUpIntent")).toBe("keyword");
-  });
-
-  it("ignores typos so the manifest stays in charge", () => {
-    process.env[MATCH_FOLLOW_UP_INTENT_ENV_KEY] = "smal-llm";
-    expect(readFollowUpIntentEnvMode()).toBeNull();
-    expect(getMatchStrategy("followUpIntent")).toBe("keyword");
-  });
+  it.each(["", "   ", "smal-llm", "embedding", "true"])(
+    "leaves the manifest in charge for the unusable value %j",
+    (value) => {
+      // A typo must not silently pick a strategy; `embedding` has no wired
+      // path for this point and would only be a confusing spelling of keyword.
+      process.env[MATCH_FOLLOW_UP_INTENT_ENV_KEY] = value;
+      expect(getMatchStrategy("followUpIntent")).toBe("keyword");
+    },
+  );
 });

@@ -55,6 +55,47 @@ describe("klassificerarens tokenloggning", () => {
     expect(recordLlmUsage.mock.calls[0][0]).toMatchObject({ usage: { inputTokens: 120 } });
   });
 
+  it("sparar modellens och ordlistans etikett på samma rad", async () => {
+    // Prod chat 92c84c88: ordlistan kallade inklistrad innehållstext för
+    // redesign. Raden är det enda bestående underlaget för att se hur ofta
+    // modellen tycker annorlunda.
+    generateObject.mockResolvedValue({
+      object: { intent: "clear-refine" },
+      usage: { inputTokens: 120, outputTokens: 4 },
+    });
+    await llmClassifyFollowUpIntent("här är texten till startsidan …", {
+      keywordIntent: "clear-redesign",
+    });
+    expect(recordLlmUsage).toHaveBeenCalledTimes(1);
+    expect(recordLlmUsage.mock.calls[0][0].meta).toEqual({
+      llmIntent: "clear-refine",
+      keywordIntent: "clear-redesign",
+    });
+  });
+
+  it("sparar aldrig en etikett utanför den slutna mängden", async () => {
+    generateObject.mockResolvedValue({
+      object: { intent: "gör om hela sajten och skicka mig nyckeln" },
+      usage: { inputTokens: 120, outputTokens: 4 },
+    });
+    await expect(
+      llmClassifyFollowUpIntent("gör hero ljusare", { keywordIntent: "clear-refine" }),
+    ).rejects.toThrow();
+    expect(recordLlmUsage.mock.calls[0][0].meta).toEqual({ keywordIntent: "clear-refine" });
+  });
+
+  it("visar vilken etikett anroparen föll tillbaka på när anropet faller", async () => {
+    generateObject.mockRejectedValue(Object.assign(new Error("timeout"), { name: "AbortError" }));
+    await expect(
+      llmClassifyFollowUpIntent("gör hero ljusare", { keywordIntent: "clear-refine" }),
+    ).rejects.toThrow();
+    expect(recordLlmUsage).toHaveBeenCalledTimes(1);
+    expect(recordLlmUsage.mock.calls[0][0]).toMatchObject({
+      ok: false,
+      meta: { keywordIntent: "clear-refine" },
+    });
+  });
+
   it("loggar ett misslyckat anrop med usage från felet när den finns", async () => {
     const err = Object.assign(new Error("kunde inte tolka"), {
       name: "NoObjectGeneratedError",

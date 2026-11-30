@@ -559,21 +559,12 @@ const MATCH_STRATEGY_DEFAULTS: Record<MatchPoint, MatchStrategy> = {
  * at the next promote, so it cannot express "small-llm on staging only". This
  * key lets one Vercel environment trial the classifier while the manifest (and
  * therefore production) stays on `keyword`.
- *
- * Values:
- * - `keyword` / `small-llm` — authoritative strategy for the router
- * - `shadow` — keep keyword authoritative, but the router also runs the LLM
- *   and logs agree/disagree (measure path; no behaviour change for the user)
  */
 export const MATCH_FOLLOW_UP_INTENT_ENV_KEY = "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT";
 
-export type FollowUpIntentEnvMode = "keyword" | "small-llm" | "shadow";
-
-const FOLLOW_UP_INTENT_ENV_MODES: readonly FollowUpIntentEnvMode[] = [
-  "keyword",
-  "small-llm",
-  "shadow",
-];
+// `embedding` is a valid manifest value but has no wired path for this point,
+// so accepting it here would only be a confusing spelling of `keyword`.
+const FOLLOW_UP_INTENT_ENV_STRATEGIES: readonly MatchStrategy[] = ["keyword", "small-llm"];
 
 /**
  * Read on every call (no module-level cache) so a changed value applies to a
@@ -581,9 +572,9 @@ const FOLLOW_UP_INTENT_ENV_MODES: readonly FollowUpIntentEnvMode[] = [
  * unrecognised values return `null`: a typo must leave the manifest in charge
  * rather than silently pick a strategy nobody asked for.
  */
-export function readFollowUpIntentEnvMode(): FollowUpIntentEnvMode | null {
+function readFollowUpIntentStrategyOverride(): MatchStrategy | null {
   const raw = sanitizeEnvString(process.env[MATCH_FOLLOW_UP_INTENT_ENV_KEY])?.toLowerCase();
-  return FOLLOW_UP_INTENT_ENV_MODES.find((mode) => mode === raw) ?? null;
+  return FOLLOW_UP_INTENT_ENV_STRATEGIES.find((strategy) => strategy === raw) ?? null;
 }
 
 /**
@@ -591,15 +582,11 @@ export function readFollowUpIntentEnvMode(): FollowUpIntentEnvMode | null {
  * current-default method when the manifest omits it. Returns `keyword` /
  * `embedding` / `small-llm`. Only `followUpIntent` honours an env override
  * ({@link MATCH_FOLLOW_UP_INTENT_ENV_KEY}); every other point is manifest-only.
- *
- * `shadow` keeps the authoritative strategy on `keyword` so measuring never
- * changes scaffold/variant locks — see {@link readFollowUpIntentEnvMode}.
  */
 export function getMatchStrategy(point: MatchPoint): MatchStrategy {
   if (point === "followUpIntent") {
-    const mode = readFollowUpIntentEnvMode();
-    if (mode === "keyword" || mode === "small-llm") return mode;
-    // shadow → keyword authoritative
+    const override = readFollowUpIntentStrategyOverride();
+    if (override) return override;
   }
   const configured = getAiModelsManifest().matching?.[point];
   return configured ?? MATCH_STRATEGY_DEFAULTS[point];
