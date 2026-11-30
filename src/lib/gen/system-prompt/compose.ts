@@ -39,12 +39,12 @@ export function composeEngineSystemPrompt(dynamicContextText: string): string {
   return `${loadStaticCoreSync()}${SYSTEM_PROMPT_SEPARATOR}${dynamicContextText}`;
 }
 
-/** Only the unmodified shared core is eligible for a provider cache breakpoint. */
+/** Only a shared core loaded by this runtime's composer is eligible for a cache breakpoint. */
 export function splitCacheableSystemPrompt(prompt: string) {
   const boundary = prompt.indexOf(SYSTEM_PROMPT_SEPARATOR);
-  if (boundary <= 0) return null;
+  if (boundary <= 0 || _cachedStaticCore === null) return null;
   const core = prompt.slice(0, boundary);
-  return core === loadStaticCoreSync() ? { core, request: prompt.slice(boundary) } : null;
+  return core === _cachedStaticCore ? { core, request: prompt.slice(boundary) } : null;
 }
 
 /**
