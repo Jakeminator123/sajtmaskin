@@ -121,7 +121,7 @@ describe("POST /api/domains/link", () => {
 
     expect(res.status).toBe(200);
     expect(getRegisteredLoopiaOrder).toHaveBeenCalledWith("user_1", "proj_1", "mittforetag.se");
-    expect(ensureLoopiaDns).toHaveBeenCalledWith("customer_number", "mittforetag.se", dnsInstructionRecords());
+    expect(ensureLoopiaDns).toHaveBeenCalledWith("customer_number", "mittforetag.se", dnsInstructionRecords(), { projectId: "proj_1", userId: "user_1" });
     expect(body.dnsSetup).toMatchObject({ success: true, method: "loopia" });
   });
 

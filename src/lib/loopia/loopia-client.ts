@@ -58,6 +58,18 @@ function decode($: CheerioAPI, value: ReturnType<CheerioAPI>): RpcValue {
   throw new Error("Unexpected Loopia type");
 }
 
+// Loopia documents these as rejections before an order can be accepted.
+const rejectedFaults: Readonly<Record<string, string>> = {
+  "401": "AUTH_ERROR",
+  "40001": "DOMAIN_OCCUPIED",
+  "40004": "BAD_INDATA",
+  "40011": "BAD_INDATA",
+  "40014": "BAD_INDATA",
+  "40015": "BAD_INDATA",
+  "50001": "BAD_INDATA",
+  "60001": "INSUFFICIENT_FUNDS",
+};
+
 export async function loopiaRpc(method: string, ...params: RpcValue[]): Promise<RpcValue> {
   const user = process.env.LOOPIA_API_USER?.trim();
   const password = process.env.LOOPIA_API_PASSWORD?.trim();
@@ -81,6 +93,16 @@ export async function loopiaRpc(method: string, ...params: RpcValue[]): Promise<
   if (!response.ok) throw new Error("Loopia HTTP " + response.status);
   const $ = load(await response.text(), { xmlMode: true });
   // Fault strings can contain submitted contact details. Never return or log them.
+  const fault = $("methodResponse > fault, methodresponse > fault");
+  if (fault.length) {
+    const code = fault.find("struct > member").filter((_, member) =>
+      $(member).children("name").text() === "faultCode",
+    ).children("value").children("int, i4").text().trim();
+    const reason = Object.hasOwn(rejectedFaults, code) ? rejectedFaults[code] : undefined;
+    if (reason && method === "createNewAccount") throw new LoopiaOrderRejected(reason);
+    if (reason && method === "domainIsFree") return reason;
+    throw new Error("Unconfirmed Loopia RPC fault");
+  }
   return decode($, $("methodResponse > params > param > value"));
 }
 
@@ -118,7 +140,7 @@ export async function submitLoopiaOrder(domain: string, holder: Registrant): Pro
       acceptedTerms,
     ),
   );
-  if (["AUTH_ERROR", "BAD_INDATA", "DOMAIN_OCCUPIED"].includes(String(result.status))) {
+  if (["AUTH_ERROR", "BAD_INDATA", "DOMAIN_OCCUPIED", "INSUFFICIENT_FUNDS"].includes(String(result.status))) {
     throw new LoopiaOrderRejected(String(result.status));
   }
   if (

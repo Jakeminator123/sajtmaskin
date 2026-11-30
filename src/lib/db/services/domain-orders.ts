@@ -13,7 +13,7 @@
  * idiom for the path that spends money would be the worst place to do it.
  */
 
-import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, gt, isNull, lt, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { appProjects, domainOrders } from "@/lib/db/schema";
@@ -43,24 +43,23 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 /**
- * Free names held by pending orders whose checkout window has passed.
- *
- * Called before every insert rather than on a timer: a sweep that only runs
- * on a schedule leaves the name unbuyable until it fires, and the moment we
- * actually care is the moment someone tries to buy it again.
+ * Release an unissued reservation, or a legacy order without holder details.
+ * An issued pilot Checkout keeps its name and encrypted holder until Stripe
+ * confirms its outcome (webhook or scheduled reconciliation).
  */
 export async function releaseExpiredPendingOrders(domain?: string): Promise<number> {
   assertDbConfigured();
   const conditions = [
     eq(domainOrders.status, "pending_payment"),
     lt(domainOrders.expires_at, new Date()),
+    or(isNull(domainOrders.stripe_session_id), isNull(domainOrders.registrant_encrypted)),
   ];
   if (domain) {
     conditions.push(sql`lower(${domainOrders.domain}) = ${domain.toLowerCase()}`);
   }
   const result = await db
     .update(domainOrders)
-    .set({ status: "expired", registrant_encrypted: null, updated_at: new Date(), failure_reason: "checkout_expired" })
+    .set({ status: "expired", registrant_encrypted: null, reconcile_after: null, updated_at: new Date(), failure_reason: "checkout_expired" })
     .where(and(...conditions));
   return result.rowCount ?? 0;
 }
@@ -93,6 +92,7 @@ export async function createPendingDomainOrder(
   await releaseExpiredPendingOrders(input.domain);
 
   const now = new Date();
+  const expiresAt = new Date(now.getTime() + PENDING_ORDER_TTL_MS);
   try {
     const rows = await db
       .insert(domainOrders)
@@ -111,7 +111,8 @@ export async function createPendingDomainOrder(
         registrant_encrypted: input.holder?.encrypted,
         terms_accepted_at: input.holder ? now : null,
         renewal_price_ore: input.holder?.renewalOre,
-        expires_at: new Date(now.getTime() + PENDING_ORDER_TTL_MS),
+        expires_at: expiresAt,
+        reconcile_after: input.holder ? expiresAt : null,
         created_at: now,
         updated_at: now,
       })
@@ -128,10 +129,12 @@ export async function attachStripeSession(
   sessionId: string,
 ): Promise<void> {
   assertDbConfigured();
-  await db
-    .update(domainOrders)
+  const result = await db.update(domainOrders)
     .set({ stripe_session_id: sessionId, updated_at: new Date() })
-    .where(and(eq(domainOrders.id, orderId), or(isNull(domainOrders.stripe_session_id), eq(domainOrders.stripe_session_id, sessionId))));
+    .where(and(eq(domainOrders.id, orderId), eq(domainOrders.status, "pending_payment"),
+      gt(domainOrders.expires_at, new Date()),
+      or(isNull(domainOrders.stripe_session_id), eq(domainOrders.stripe_session_id, sessionId))));
+  if (result.rowCount !== 1) throw new Error("Checkout reservation is no longer available");
 }
 
 export async function getDomainOrderById(
@@ -213,8 +216,16 @@ export async function markDomainOrderPaid(
       .returning();
     if (rows[0]) return { outcome: "paid", order: rows[0] };
   } catch (error) {
-    if (isUniqueViolation(error)) return { outcome: "domain_taken" };
-    throw error;
+    if (!isUniqueViolation(error)) throw error;
+    // A concurrent revival may win after the unique conflict. Only the worker
+    // that durably claims the refund may ask Stripe to return the money.
+    const claim = await db.update(domainOrders).set({
+      status: "registration_failed", failure_reason: "refund_pending: domain_taken_before_late_payment",
+      stripe_session_id: sessionId, stripe_payment_intent: paymentIntentId, paid_at: new Date(),
+      registrant_encrypted: null, reconcile_after: new Date(), updated_at: new Date(),
+    }).where(and(eq(domainOrders.id, orderId), inArray(domainOrders.status, ["expired", "canceled"]),
+      or(isNull(domainOrders.stripe_session_id), eq(domainOrders.stripe_session_id, sessionId))));
+    if (claim.rowCount === 1) return { outcome: "domain_taken" };
   }
   const existing = await getDomainOrderById(orderId);
   if (existing?.stripe_session_id && existing.stripe_session_id !== sessionId) return { outcome: "other_session" };
@@ -345,7 +356,7 @@ export async function markDomainOrderExpired(orderId: string, sessionId: string)
   assertDbConfigured();
   await db
     .update(domainOrders)
-    .set({ status: "expired", registrant_encrypted: null, failure_reason: "checkout_expired", updated_at: new Date() })
+    .set({ status: "expired", registrant_encrypted: null, reconcile_after: null, failure_reason: "checkout_expired", updated_at: new Date() })
     .where(and(eq(domainOrders.id, orderId), eq(domainOrders.status, "pending_payment"),
       or(isNull(domainOrders.stripe_session_id), eq(domainOrders.stripe_session_id, sessionId))));
 }
@@ -371,6 +382,22 @@ export async function claimPurchasedDomainConnection(order: DomainOrder): Promis
     if (!project) return false;
     await tx.update(domainOrders).set({ connection_started_at: new Date() }).where(eq(domainOrders.id, order.id));
     return true;
+  });
+}
+
+/** Serialize one bounded provider mutation with project unlink, transfer or address changes. */
+export async function withSelectedDomainWrite<T>(
+  scope: { projectId: string; userId: string },
+  domain: string,
+  apply: () => Promise<T>,
+): Promise<T> {
+  assertDbConfigured();
+  return db.transaction(async (tx) => {
+    const [project] = await tx.select({ id: appProjects.id }).from(appProjects)
+      .where(and(eq(appProjects.id, scope.projectId), eq(appProjects.user_id, scope.userId),
+        eq(appProjects.custom_domain, domain))).for("update");
+    if (!project) throw new Error("Project domain is no longer selected");
+    return apply();
   });
 }
 

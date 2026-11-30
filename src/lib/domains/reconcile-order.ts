@@ -14,9 +14,11 @@ import {
   linkCustomerDomain,
   verifyCustomerDomain,
 } from "./customer-domain-flow";
+import { reconcileDomainCheckout } from "./checkout-state";
 import { fulfilDomainOrder, reconcileRegistration, refundDomainOrder } from "./fulfilment";
 
 export async function advanceDomainOrder(order: DomainOrder) {
+  if (order.status === "pending_payment") return reconcileDomainCheckout(order);
   if (order.status === "paid") return fulfilDomainOrder(order);
   if (order.status === "registering") {
     if (!order.order_id && order.failure_reason === "dispatch_started")
@@ -64,7 +66,11 @@ export async function advanceDomainOrder(order: DomainOrder) {
   });
   if (!linked.ok) return;
   const records = dnsInstructionRecords(linked.snapshot);
-  if (records.length) await ensureLoopiaDns(order.loopia_customer_number, order.domain, records);
+  if (records.length) {
+    await ensureLoopiaDns(order.loopia_customer_number, order.domain, records, {
+      projectId: project.id, userId: order.user_id,
+    });
+  }
   const verification = await verifyCustomerDomain({
     hosting,
     domain: order.domain,

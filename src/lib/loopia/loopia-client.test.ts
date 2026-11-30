@@ -9,6 +9,9 @@ import { ensureLoopiaDns } from "./managed-dns";
 import type { Registrant } from "@/lib/domains/registrant";
 import type { DnsRecord } from "@/lib/domains/domain-observation";
 
+const guard = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db/services/domain-orders", () => ({ withSelectedDomainWrite: guard }));
+const scope = { projectId: "project", userId: "owner" };
 const fetcher = vi.fn();
 const calls = () => fetcher.mock.calls.map((args) => String(args[1]?.body));
 const holder: Registrant = {
@@ -70,6 +73,7 @@ beforeEach(() => {
   vi.stubEnv("LOOPIA_API_USER", "fixture");
   vi.stubEnv("LOOPIA_API_PASSWORD", "fixture");
   fetcher.mockReset();
+  guard.mockReset().mockImplementation((_scope, _domain, apply) => apply());
   vi.stubGlobal("fetch", fetcher);
 });
 afterEach(() => {
@@ -100,6 +104,33 @@ describe("Loopia XML-RPC", () => {
     );
   });
 
+  it.each([
+    [401, "AUTH_ERROR"], [40001, "DOMAIN_OCCUPIED"], [50001, "BAD_INDATA"], [60001, "INSUFFICIENT_FUNDS"],
+  ])("classifies documented registrar fault %i without retaining holder details", async (code, reason) => {
+    const fault = "<methodResponse><fault><value>" + value({ faultCode: code, faultString: holder.email }) +
+      "</value></fault></methodResponse>";
+    fetcher.mockResolvedValueOnce(new Response(fault));
+    await expect(submitLoopiaOrder(owned.domain, holder)).rejects.toEqual(new LoopiaOrderRejected(String(reason)));
+    if (code === 40001) {
+      fetcher.mockResolvedValueOnce(new Response(fault));
+      expect(await domainIsFree(owned.domain)).toBe("DOMAIN_OCCUPIED");
+    }
+  });
+
+  it("retains ambiguous faults for reconciliation without exposing provider text", async () => {
+    fetcher.mockResolvedValueOnce(new Response("<methodResponse><fault><value>" +
+      value({ faultCode: 404, faultString: holder.email }) + "</value></fault></methodResponse>"));
+    await expect(submitLoopiaOrder(owned.domain, holder)).rejects.toEqual(new Error("Unconfirmed Loopia RPC fault"));
+  });
+
+  it.each([true, false])("checks the current selected project before DNS mutation (host exists %s)", async (exists) => {
+    responds(owned, exists ? ["@"] : [], []);
+    guard.mockRejectedValueOnce(new Error("Project domain is no longer selected"));
+    await expect(ensureLoopiaDns("cust1", owned.domain, [a], scope)).rejects.toThrow("no longer selected");
+    expect(guard).toHaveBeenCalledWith(scope, owned.domain, expect.any(Function));
+    expect(calls().some((body) => body.includes("<methodName>add"))).toBe(false);
+  });
+
   it("never treats processing or an unrelated domain in the customer account as registration", async () => {
     const processed = { order_status: "PROCESSED", customer_number: "cust1" };
     responds(
@@ -124,7 +155,7 @@ describe("Loopia XML-RPC", () => {
     responds(owned, ["@", "www"], [{ type: "MX", rdata: "mail.example." }], "OK", [
       { type: "CNAME", rdata: "SITE.EXAMPLE" },
     ]);
-    await ensureLoopiaDns("cust1", owned.domain, [a, www]);
+    await ensureLoopiaDns("cust1", owned.domain, [a, www], scope);
     const writes = calls().filter((body) => body.includes("<methodName>addZoneRecord"));
     expect(writes).toHaveLength(1);
     expect(writes[0]).toContain(a.value);
@@ -133,16 +164,16 @@ describe("Loopia XML-RPC", () => {
   });
   it("rejects foreign hosts before any provider call, and refuses conflicting records", async () => {
     await expect(
-      ensureLoopiaDns("cust1", owned.domain, [{ ...a, host: "other.se" }]),
+      ensureLoopiaDns("cust1", owned.domain, [{ ...a, host: "other.se" }], scope),
     ).rejects.toThrow("outside");
     expect(fetcher).not.toHaveBeenCalled();
     responds(owned, ["@"], [{ type: "A", rdata: "192.0.2.55" }]);
-    await expect(ensureLoopiaDns("cust1", owned.domain, [a])).rejects.toThrow("Conflicting");
+    await expect(ensureLoopiaDns("cust1", owned.domain, [a], scope)).rejects.toThrow("Conflicting");
     expect(calls().join("")).not.toContain("<methodName>addZoneRecord");
   });
   it("requires proof of the exact registered zone before writing DNS", async () => {
     responds({ ...owned, domain: "annan.se" });
-    await expect(ensureLoopiaDns("cust1", owned.domain, [a])).rejects.toThrow("ownership");
+    await expect(ensureLoopiaDns("cust1", owned.domain, [a], scope)).rejects.toThrow("ownership");
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });

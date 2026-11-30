@@ -103,7 +103,9 @@ export async function POST(req: NextRequest) {
       const customer = await getRegisteredLoopiaOrder(user.id, resolution.appProjectId, normalized.domain).catch(() => null);
       if (customer) {
         try {
-          await ensureLoopiaDns(customer, normalized.domain, observed);
+          await ensureLoopiaDns(customer, normalized.domain, observed, {
+            projectId: resolution.appProjectId, userId: user.id,
+          });
           dnsSetup = { success: true, method: "loopia" };
         } catch {
           dnsSetup = { success: false, method: "loopia", error: "DNS setup failed" };

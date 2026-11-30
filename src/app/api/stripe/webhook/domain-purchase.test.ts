@@ -130,7 +130,7 @@ function domainSessionEvent(type: string, sessionId = "cs_domain_1") {
     data: {
       object: {
         id: sessionId,
-        mode: "payment", livemode: true, payment_status: "paid", currency: "sek", amount_total: 20000,
+        mode: "payment", livemode: true, payment_status: type === "checkout.session.expired" ? "unpaid" : "paid", currency: "sek", amount_total: 20000,
         payment_intent: "pi_1",
         metadata: { kind: "domain_purchase", domainOrderId: "ord_1", userId: "usr_1", domain: "x.com" },
       },

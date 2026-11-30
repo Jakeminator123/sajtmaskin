@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createTransaction, getTransactionByStripeSession } from "@/lib/db/services/transactions";
 import { getUserById } from "@/lib/db/services/users";
 import { SECRETS } from "@/lib/config";
+import { domainPaymentMatches } from "@/lib/domains/checkout-state";
 import { fulfilDomainOrder, refundDomainOrder, reconcileRegistration } from "@/lib/domains/fulfilment";
 import { getDomainOrderById, markDomainOrderExpired, markDomainOrderPaid } from "@/lib/db/services/domain-orders";
 import { readRequestTextWithLimit } from "@/lib/api/read-limited-body";
@@ -208,15 +209,12 @@ export async function POST(req: NextRequest) {
     case "checkout.session.expired": {
       const session = event.data.object as Stripe.Checkout.Session;
       const expiredOrderId = session.metadata?.domainOrderId;
-      if (session.livemode && session.mode === "payment" && session.metadata?.kind === "domain_purchase" && expiredOrderId) {
-        // Release the name. Without this the reservation would only lapse via
-        // the TTL sweep, which runs when someone next tries to buy that exact
-        // domain — so an abandoned checkout could sit on a name for a while.
-        // A late `completed` for the same session can still revive the order
-        // (see `markDomainOrderPaid`), so expiring is not a point of no return.
-        await markDomainOrderExpired(expiredOrderId, session.id).catch((err) =>
-          console.error("[Stripe/webhook] Could not expire domain order:", err),
-        );
+      if (session.livemode && session.mode === "payment" && session.payment_status === "unpaid" && session.metadata?.kind === "domain_purchase" && expiredOrderId) {
+        try {
+          await markDomainOrderExpired(expiredOrderId, session.id);
+        } catch {
+          return NextResponse.json({ error: "domain_order_update_failed" }, { status: 503 });
+        }
       }
       break;
     }
@@ -270,9 +268,7 @@ async function handleDomainPurchaseCompleted(
     const existing = await getDomainOrderById(orderId);
     if (!existing) return refundUnmatchedDomainPayment(paymentIntent, "unknown_domain_order");
     if (!paymentIntent) return NextResponse.json({ error: "domain_payment_mismatch" }, { status: 409 });
-    if (existing.user_id !== session.metadata?.userId ||
-        existing.domain !== session.metadata?.domain || existing.currency?.toLowerCase() !== session.currency ||
-        existing.price_ore !== session.amount_total || !session.amount_total) {
+    if (!domainPaymentMatches(existing, session)) {
       return NextResponse.json({ error: "domain_payment_mismatch" }, { status: 409 });
     }
     if ((existing.stripe_session_id && existing.stripe_session_id !== session.id) ||

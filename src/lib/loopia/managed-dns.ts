@@ -1,3 +1,4 @@
+import { withSelectedDomainWrite } from "@/lib/db/services/domain-orders";
 import { loopiaRpc } from "./loopia-client";
 import type { DnsRecord } from "@/lib/domains/domain-observation";
 
@@ -12,6 +13,7 @@ export async function ensureLoopiaDns(
   customer: string,
   domain: string,
   records: DnsRecord[],
+  scope: { projectId: string; userId: string },
 ): Promise<void> {
   if (!customer || !records.length) throw new Error("Missing Loopia account or DNS instructions");
   const requested = new Map<string, DnsRecord[]>();
@@ -44,7 +46,9 @@ export async function ensureLoopiaDns(
   if (!Array.isArray(names)) throw new Error("Unknown Loopia zone");
   for (const [name, desired] of requested) {
     if (!names.includes(name)) {
-      const created = await loopiaRpc("addSubdomain", customer, domain, name);
+      const created = await withSelectedDomainWrite(scope, domain, () =>
+        loopiaRpc("addSubdomain", customer, domain, name),
+      );
       if (created !== "OK") throw new Error("Could not create Loopia host");
     }
     const current = await loopiaRpc("getZoneRecords", customer, domain, name);
@@ -88,12 +92,9 @@ export async function ensureLoopiaDns(
       )
         continue;
       const rdata = record.type === "CNAME" ? record.value.replace(/\.$/, "") + "." : record.value;
-      const outcome = await loopiaRpc("addZoneRecord", customer, domain, name, {
-        type: record.type,
-        rdata,
-        ttl: 3600,
-        priority: 0,
-      });
+      const outcome = await withSelectedDomainWrite(scope, domain, () =>
+        loopiaRpc("addZoneRecord", customer, domain, name, { type: record.type, rdata, ttl: 3600, priority: 0 }),
+      );
       if (outcome !== "OK") throw new Error("Loopia DNS write unconfirmed");
       existing.push({ type: record.type, data: rdata });
     }

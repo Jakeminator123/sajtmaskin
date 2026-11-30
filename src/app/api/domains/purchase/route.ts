@@ -33,6 +33,7 @@ import { registrantSchema } from "@/lib/domains/registrant";
 import { normalizeObservedDomain } from "@/lib/domains/domain-observation";
 import { sekToOre } from "@/lib/domains/pricing";
 import { resolveChatProjectContext } from "@/lib/domains/resolve-vercel-project";
+import { customerDomainWritesEnabled } from "@/lib/domains/customer-domain-flow";
 import { getProjectByIdForOwner } from "@/lib/db/services/projects";
 import { normalizeDomainHostname } from "@/lib/live-site-url";
 import {
@@ -78,7 +79,10 @@ export async function GET(req: NextRequest) {
     if (!order) {
       return NextResponse.json({ error: "Ordern hittades inte." }, { status: 404 });
     }
-    const project = order.domain_added_to_project ? await getProjectByIdForOwner(order.project_id, { userId: user.id }) : null;
+    const project = order.status === "registered" ? await getProjectByIdForOwner(order.project_id, { userId: user.id }) : null;
+    const connectionPending = Boolean(order.status === "registered" && !order.domain_added_to_project &&
+      order.reconcile_after && project?.vercel_project_id && customerDomainWritesEnabled() &&
+      (!project.custom_domain || project.custom_domain === order.domain));
     return NextResponse.json({
       success: true,
       order: {
@@ -87,7 +91,8 @@ export async function GET(req: NextRequest) {
         status: order.status,
         priceSek: order.price_ore === null ? null : order.price_ore / 100,
         currency: order.currency,
-        linkedToProject: Boolean(project?.custom_domain_verified_at && project.custom_domain === order.domain),
+        linkedToProject: Boolean(order.domain_added_to_project && project?.custom_domain_verified_at && project.custom_domain === order.domain),
+        connectionPending,
         refundPending: order.status === "registration_failed" && order.failure_reason?.startsWith("refund_pending:"),
         needsReview: order.status === "registering" && !order.order_id &&
           (order.failure_reason === "awaiting_registrar_review" || Date.now() - order.updated_at.getTime() > 5 * 60_000),

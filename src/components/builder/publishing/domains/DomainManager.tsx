@@ -69,6 +69,7 @@ type DomainOrderStatus = {
   priceSek: number | null;
   currency: string | null;
   linkedToProject: boolean;
+  connectionPending?: boolean;
   needsReview?: boolean;
   refundPending?: boolean;
   renewalSek?: number | null;
@@ -97,7 +98,8 @@ function describeOrderStatus(order: DomainOrderStatus): {
         title: `${order.domain} är din`,
         detail: order.linkedToProject
           ? "Din domän är registrerad och din sajt är tillgänglig via HTTPS."
-          : "Domänen är registrerad. Vi kontrollerar DNS och HTTPS när sajten är publicerad.",
+          : order.connectionPending ? "Vi kontrollerar DNS och HTTPS för din publicerade sajt."
+          : "Du kan se eller koppla domänen i sajtens domäninställningar.",
       };
     case "refunded":
       return {
@@ -189,6 +191,14 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
   const [orderStatus, setOrderStatus] = useState<DomainOrderStatus | null>(null);
   const verifyIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const orderIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const orderRequestRef = useRef<AbortController | null>(null);
+  const stopOrderPolling = useCallback(() => {
+    orderRequestRef.current?.abort();
+    orderRequestRef.current = null;
+    if (orderIntervalRef.current) clearInterval(orderIntervalRef.current);
+    orderIntervalRef.current = null;
+  }, []);
+
   // Request-token for the fire-and-forget background save. Bumped on every
   // dialog reset so a slow save from a previous link cannot land after the
   // dialog has been closed/reopened and write a warning onto newer state.
@@ -228,23 +238,18 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
         clearInterval(verifyIntervalRef.current);
         verifyIntervalRef.current = null;
       }
-      if (orderIntervalRef.current) {
-        clearInterval(orderIntervalRef.current);
-        orderIntervalRef.current = null;
-      }
+      stopOrderPolling();
     }
-  }, [open]);
+  }, [open, stopOrderPolling]);
 
   useEffect(() => {
     return () => {
       if (verifyIntervalRef.current) {
         clearInterval(verifyIntervalRef.current);
       }
-      if (orderIntervalRef.current) {
-        clearInterval(orderIntervalRef.current);
-      }
+      stopOrderPolling();
     };
-  }, []);
+  }, [stopOrderPolling]);
 
   const handleSearch = useCallback(async () => {
     if (!query.trim()) return;
@@ -287,33 +292,39 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
    * definite answer.
    */
   const startOrderPolling = useCallback((orderId: string) => {
-    if (orderIntervalRef.current) clearInterval(orderIntervalRef.current);
-
+    stopOrderPolling();
+    const request = new AbortController();
+    orderRequestRef.current = request;
+    let inFlight = false;
     const poll = async () => {
+      if (inFlight || request.signal.aborted) return;
+      inFlight = true;
       try {
         const res = await fetch(
           `/api/domains/purchase?orderId=${encodeURIComponent(orderId)}`,
+          { signal: request.signal },
         );
         const data = await res.json().catch(() => null);
+        if (request.signal.aborted) return;
         if (!res.ok || !data?.order) {
           setPurchaseError(data?.error ?? "Kunde inte läsa ordern just nu.");
-          if ([401, 404].includes(res.status) && orderIntervalRef.current) clearInterval(orderIntervalRef.current);
+          if ([401, 404].includes(res.status)) stopOrderPolling();
           return;
         }
         setPurchaseError(null);
         setOrderStatus(data.order as DomainOrderStatus);
-        if (((!IN_FLIGHT_ORDER_STATUSES.has(data.order.status) && !data.order.refundPending) || data.order.needsReview) && orderIntervalRef.current) {
-          clearInterval(orderIntervalRef.current);
-          orderIntervalRef.current = null;
-        }
+        const pending = IN_FLIGHT_ORDER_STATUSES.has(data.order.status) || data.order.refundPending || data.order.connectionPending;
+        if (!pending || data.order.needsReview) stopOrderPolling();
       } catch (err) {
-        console.error("[DomainManager] Order poll failed:", err);
+        if (!request.signal.aborted) console.error("[DomainManager] Order poll failed:", err);
+      } finally {
+        inFlight = false;
       }
     };
 
     void poll();
     orderIntervalRef.current = setInterval(poll, 12_000);
-  }, []);
+  }, [stopOrderPolling]);
 
   // Coming back from Stripe: the redirect carries the order id, so the dialog
   // resumes on the purchase step instead of dropping the customer on a blank
@@ -596,7 +607,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
               )}
               <Separator className="my-3" />
               <Button variant="outline" className="w-full" onClick={() => {
-                if (orderIntervalRef.current) clearInterval(orderIntervalRef.current);
+                stopOrderPolling();
                 const url = new URL(window.location.href);
                 url.searchParams.delete("domainOrder");
                 url.searchParams.delete("domainPurchase");

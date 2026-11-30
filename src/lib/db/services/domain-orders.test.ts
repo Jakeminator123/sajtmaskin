@@ -7,7 +7,7 @@ vi.mock("@/lib/db/client", async () => {
 });
 vi.mock("./shared", () => ({ assertDbConfigured: vi.fn() }));
 
-import { createPendingDomainOrder, DomainAlreadyOrderedError, markDomainOrderPaid } from "./domain-orders";
+import { createPendingDomainOrder, DomainAlreadyOrderedError, markDomainOrderPaid, releaseExpiredPendingOrders, attachStripeSession, withSelectedDomainWrite } from "./domain-orders";
 import { hasPostgresErrorCode } from "../postgres-errors";
 
 const input = { userId: "u", chatId: "c", projectId: "p", vercelProjectId: null,
@@ -24,9 +24,43 @@ describe("domain order PostgreSQL conflict handling through the installed Drizzl
   });
 
   it("routes a wrapped late-payment conflict to compensation", async () => {
-    query.mockRejectedValueOnce(Object.assign(new Error("duplicate key"), { code: "23505" }));
+    query.mockRejectedValueOnce(Object.assign(new Error("duplicate key"), { code: "23505" }))
+      .mockResolvedValueOnce({ rowCount: 1, rows: [] });
     await expect(markDomainOrderPaid("order", "cs", "pi")).resolves.toEqual({ outcome: "domain_taken" });
-    expect(query).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[1][1]).toContain("refund_pending: domain_taken_before_late_payment");
+    expect(query.mock.calls[1][1]).toContain("pi");
+  });
+
+  it("rechecks state if another worker won the decision after the uniqueness conflict", async () => {
+    query.mockRejectedValueOnce(Object.assign(new Error("duplicate key"), { code: "23505" }))
+      .mockResolvedValueOnce({ rowCount: 0, rows: [] })
+      .mockResolvedValueOnce({ rows: [[]] });
+    const outcome = await markDomainOrderPaid("order", "cs", "pi");
+    expect(outcome.outcome).toBe("already_handled");
+  });
+
+  it("limits the local expiry sweep to unissued sessions or legacy orders without holder data", async () => {
+    query.mockResolvedValueOnce({ rowCount: 1 });
+    await releaseExpiredPendingOrders("example.se");
+    const statement = query.mock.calls[0][0].text;
+    expect(statement).toMatch(/"stripe_session_id" is null or .*"registrant_encrypted" is null/);
+    expect(query.mock.calls[0][1]).toContain("pending_payment");
+  });
+
+  it("withholds a checkout link after the reservation has expired", async () => {
+    query.mockResolvedValueOnce({ rowCount: 0 });
+    await expect(attachStripeSession("o", "cs")).rejects.toThrow("no longer available");
+  });
+
+  it("locks the selected project and owner before a DNS write and cancels on unlink", async () => {
+    query.mockResolvedValue({ rows: [], rowCount: 0 });
+    const apply = vi.fn();
+    await expect(withSelectedDomainWrite({ projectId: "project", userId: "owner" }, "example.se", apply))
+      .rejects.toThrow("no longer selected");
+    const [selection, args] = query.mock.calls[1];
+    expect(selection.text).toContain("for update");
+    expect(args).toEqual(["project", "owner", "example.se"]);
+    expect(apply).not.toHaveBeenCalled();
   });
 
   it("does not disguise other database failures as a domain conflict", async () => {

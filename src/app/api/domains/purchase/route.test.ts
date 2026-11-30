@@ -22,6 +22,7 @@ vi.mock("@/lib/config", () => ({
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_req: Request, _bucket: string, handler: () => Promise<Response>) => handler(),
 }));
+vi.mock("@/lib/domains/customer-domain-flow", () => ({ customerDomainWritesEnabled: () => true }));
 vi.mock("@/lib/domains/registrar", () => ({ resolveDomainOffer }));
 vi.mock("@/lib/domains/resolve-vercel-project", () => ({ resolveChatProjectContext }));
 vi.mock("@/lib/db/services/domain-orders", () => ({
@@ -121,6 +122,15 @@ describe("GET /api/domains/purchase", () => {
     expect(getDomainOrderById).toHaveBeenCalledWith("order1", "user_1");
     expect(body.order.linkedToProject).toBe(false);
     expect(JSON.stringify(body)).not.toContain("enc:sensitive");
+  });
+  it.each([
+    [new Date(), "exempel.se", true], [new Date(), "annan.se", false], [null, "exempel.se", false],
+  ])("reports whether the project is still waiting for DNS and HTTPS", async (next, selected, pending) => {
+    getDomainOrderById.mockResolvedValue({ id: "order1", domain: "exempel.se", project_id: "project1",
+      status: "registered", domain_added_to_project: false, reconcile_after: next });
+    getProjectByIdForOwner.mockResolvedValue({ vercel_project_id: "vc", custom_domain: selected });
+    const response = await GET(new NextRequest("http://localhost/api/domains/purchase?orderId=order1"));
+    expect((await response.json()).order).toMatchObject({ connectionPending: pending, linkedToProject: false });
   });
   it("rejects an oversized order id before database lookup", async () => {
     const response = await GET(

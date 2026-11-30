@@ -49,6 +49,27 @@ describe("DomainManager error/status surfacing", () => {
     });
   });
 
+  it("follows a registered order until the worker confirms DNS and HTTPS", async () => {
+    const originalUrl = window.location.href;
+    const order = { id: "o", domain: "exempel.se", status: "registered" };
+    const orders = vi.fn().mockReturnValueOnce({ ...order, connectionPending: true })
+      .mockReturnValueOnce({ ...order, linkedToProject: true });
+    mockFetch(() => json({ order: orders() }));
+    vi.useFakeTimers();
+    window.history.replaceState({}, "", "/builder?domainOrder=o");
+    try {
+      await act(async () => { render(<DomainManager open onClose={() => {}} chatId="chat_1" />); });
+      expect(screen.getByText(/Vi kontrollerar DNS och HTTPS/)).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+      expect(screen.getByText(/din sajt är tillgänglig via HTTPS/)).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(24_000); });
+      expect(orders).toHaveBeenCalledTimes(2);
+    } finally {
+      window.history.replaceState({}, "", originalUrl);
+      vi.useRealTimers();
+    }
+  });
+
   it("opens the holder form with both prices and waits for consent before checkout", async () => {
     const checkout = vi.fn();
     mockFetch((url, init) => {

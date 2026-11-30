@@ -61,7 +61,7 @@ it("attaches the purchased zone to the published project and marks it live after
     domain: order.domain,
     requireStoredCandidate: true,
   });
-  expect(m.dns).toHaveBeenCalledWith("c", order.domain, records);
+  expect(m.dns).toHaveBeenCalledWith("c", order.domain, records, { projectId: "p", userId: "u" });
   expect(m.mark).toHaveBeenCalledWith("o", true);
 });
 it.each([{ user_id: "other" }, { user_id: "u", custom_domain: "annan.se" }])(
