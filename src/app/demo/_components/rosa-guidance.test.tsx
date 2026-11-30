@@ -208,6 +208,35 @@ describe("Rosa guidning på kundens exempelsajt", () => {
       expect(screen.getByRole("heading", { level: 1 }).compareDocumentPosition(screen.getByLabelText("Startsidans video")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     } finally { fetchMock.mockRestore(); }
   });
+  it("tar en följdfråga i samma steg och ändrar skissen först när kunden provar rådet", async () => {
+    const reply = { id: "base-nextjs", title: "Egen kurssida", label: "Base Next.js",
+      reason: "Kurserna har olika datum.", effect: "Varje kurs kan få en egen länk." };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ choices: [reply] }));
+    try {
+      render(<DemoSession><WorkspaceExample live /></DemoSession>);
+      const question = screen.getByRole("textbox", { name: /Din fråga till Alina/ });
+      const currentStructure = () => screen.getByRole("group", { name: "Sidstruktur" }).querySelector('[aria-pressed="true"]')?.textContent;
+      const initial = currentStructure();
+      expect(fetchMock).not.toHaveBeenCalled();
+      fireEvent.change(question, { target: { value: "Behöver kurserna var sin sida?" } });
+      fireEvent.click(screen.getByRole("button", { name: "Fråga Alina om mitt val" }));
+      await screen.findByText(reply.effect);
+      expect(currentStructure()).toBe(initial);
+      fireEvent.change(question, { target: { value: "  Hur hittar besökaren nästa kurs? " } });
+      fireEvent.click(screen.getByRole("button", { name: "Fråga Alina igen" }));
+      await screen.findByText("Din fråga · Hur hittar besökaren nästa kurs?");
+      const requests = fetchMock.mock.calls.map(([url, init]) => ({ url, body: JSON.parse(init!.body as string) }));
+      expect(requests.map(({ url }) => url)).toEqual(["/api/demo/alina/advice", "/api/demo/alina/advice"]);
+      expect(requests.map(({ body }) => body.question)).toEqual(["Behöver kurserna var sin sida?", "Hur hittar besökaren nästa kurs?"]);
+      fireEvent.click(screen.getByRole("button", { name: /Prova Tre sidor/ }));
+      expect(currentStructure()).toContain("Tre sidor");
+      fireEvent.click(within(screen.getByRole("navigation", { name: "Val i skissen" })).getByRole("button", { name: "Utseende" }));
+      expect((screen.getByRole("textbox", { name: /Din fråga till Alina/ }) as HTMLTextAreaElement).value).toBe("");
+      expect(order).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Bygg kundsajten" }));
+      expect(JSON.stringify(order.mock.calls[0])).not.toContain("Hur hittar besökaren");
+    } finally { fetchMock.mockRestore(); }
+  });
   it("avvisar privata eller tillfälliga filmadresser", () => {
     for (const bad of [
       "blob:https://demo.test/x",

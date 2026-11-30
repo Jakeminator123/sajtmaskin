@@ -12,6 +12,10 @@ Webbläsarprovet vid 1360 och 390 px följde samma idé från demostarten till p
 
 ## Rättningar efter granskningen
 
+### Fråga Alina vid ett vägval
+
+På preview kan en inloggad administratör skriva en egen fråga om sidstruktur, funktioner eller utseende. **Fråga Alina om mitt val** skickar frågan till `openclaw:alina-init` tillsammans med beställningen, det aktuella stegets kandidater och kundens låsta val. Svaret kan ge två alternativ, ett enda vid begränsat urval, eller avstå. Varje kort visar skälet och vad besökaren kan se eller göra. **Prova** ändrar skissen. **Bygg kundsajten** skickar den godkända beställningen till den ordinarie byggaren. [Rådgivning](../../../../../src/app/api/demo/alina/advice/route.ts) · [Kundens följdfråga och byggklick](../../../../../src/app/demo/_components/rosa-guidance.test.tsx).
+
 Den externa granskaren följde App-valet från landningen med beställningen ”En textsida utan bilder eller galleri. Besökaren ska boka en tid.” På samma demokod som den gemensamma previewn visade sammanfattningen galleri och bild före rubriken. Den utgående ordern innehöll också `buildTarget: website`. [Ursprungligt orderinnehåll och revision](./granskning-av-byggmotorn.md#extern-granskning-den-30-november-kl-0850).
 
 Efter rättningen följde Chrome samma beställning med 1360 respektive 390 px bredd. På båda skärmarna visade sammanfattningen **App**, **Boka en tid** och **Enbart text**. Skissen hade varken galleri eller medieyta vid rubriken. Besökaren kunde öppna bokningen och prova en tid. Skissen upplyste om att ingen tid reserverats och att kundens Cal.com-kalender behövs för riktiga bokningar. [Bokningsappens beställning och skiss](./rosa-bokningsapp.png).

@@ -8,3 +8,5 @@ export const ROSA_ADVICE_OPTIONS = {
     "base-nextjs": ["studio-soft", "starter-neutral"],
   },
 } as const;
+
+export const ROSA_ADVICE_QUESTION_MAX = 400;

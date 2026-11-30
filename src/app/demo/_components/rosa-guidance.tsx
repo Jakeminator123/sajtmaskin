@@ -5,7 +5,7 @@ import Image from "next/image";
 import { ArrowLeft, ArrowRight, Check, Image as ImageIcon, Type, Video } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { GuideVideo } from "./use-guide-video";
-import { ROSA_ADVICE_OPTIONS } from "@/lib/openclaw/alina-rosa-options";
+import { ROSA_ADVICE_OPTIONS, ROSA_ADVICE_QUESTION_MAX } from "@/lib/openclaw/alina-rosa-options";
 import type { AdviceCard } from "@/lib/openclaw/alina-advice";
 import { requestDemoAlina } from "../_lib/alina-request";
 import {
@@ -32,6 +32,11 @@ const questions = {
   scaffold: "Hur ska besökaren hitta runt?",
   dossiers: "Vad ska besökaren kunna göra?",
   variant: "Hur ska första intrycket kännas?",
+};
+const exampleQuestions: Record<GuideStage, string> = {
+  scaffold: "Behöver mina kurser var sin sida?",
+  dossiers: "Hur kan en besökare boka en visning?",
+  variant: "Passar en kort film bättre efter rubriken?",
 };
 const connectionNeeded: Partial<Record<Feature, string>> = {
   "resend-contact-form": "För att ta emot förfrågningar behöver du ansluta Resend och ange en mottagaradress.",
@@ -173,6 +178,25 @@ export function RosaGuidance({
           {questions[stage]}
         </h2>
         <p className="mt-1 text-xs leading-relaxed text-pink-100/80">{why}</p>
+        {adviceAccess === "available" && !(stage === "dossiers" && draft.excludedFeatures.length === ROSA_ADVICE_OPTIONS.dossiers.length) && (
+          <LiveAdvice
+            key={JSON.stringify([
+              stage, prompt, draft.target, draft.structure, draft.feature, draft.extraFeatures,
+              draft.look, draft.hero.kind, draft.hero.kind !== "none" && draft.hero.placement,
+              draft.excludedFeatures, draft.mediaFrom, draft.placementFrom,
+            ])}
+            draft={draft}
+            prompt={prompt}
+            allowed={stage === "dossiers" ? options.filter((id) => id !== "none" && !draft.excludedFeatures.includes(id as Feature)) : options}
+            labelFor={(id) => option(id).label}
+            onChoose={choose}
+            onSuggestion={(suggestion) => {
+              if (draft.mediaFrom === "catalog") video.keepCurrent();
+              onChange(applyHeroSuggestion(draft, suggestion));
+              setFeedback("Alinas råd är tillämpat i skissen.");
+            }}
+          />
+        )}
         <div className="mt-3 grid gap-2" role="group" aria-label={STAGE_LABELS[stage]}>
           {options.map((id) => (
             <button
@@ -220,30 +244,6 @@ export function RosaGuidance({
           I skissen · {selectedLabel}.{" "}
           {adviceAccess === "guest" ? "Lokalt demoförslag. Inloggade administratörer kan även fråga Alina." : adviceAccess === "offline" ? "Lokalt demoförslag. Alinas textgateway är inte ansluten här." : ""}
         </p>
-        {adviceAccess === "available" && !(stage === "dossiers" && draft.excludedFeatures.length === ROSA_ADVICE_OPTIONS.dossiers.length) && (
-          <LiveAdvice
-            key={JSON.stringify([
-              stage,
-              prompt,
-              draft.structure,
-              draft.feature,
-              draft.extraFeatures,
-              draft.look,
-              draft.hero.kind,
-              draft.hero.kind !== "none" && draft.hero.placement, draft.excludedFeatures,
-              draft.mediaFrom, draft.placementFrom,
-            ])}
-            draft={draft}
-            prompt={prompt}
-            allowed={stage === "dossiers" ? options.filter((id) => id !== "none" && !draft.excludedFeatures.includes(id as Feature)) : options}
-            onChoose={choose}
-            onSuggestion={(suggestion) => {
-              if (draft.mediaFrom === "catalog") video.keepCurrent();
-              onChange(applyHeroSuggestion(draft, suggestion));
-              setFeedback("Alinas råd är tillämpat i skissen.");
-            }}
-          />
-        )}
         {stage === "variant" && (
           <>
             <HeroControls draft={draft} onChange={onChange} video={video} building={building} />
@@ -322,6 +322,7 @@ function LiveAdvice({
   draft,
   prompt,
   allowed,
+  labelFor,
   onChoose,
   onSuggestion,
 }: {
@@ -329,20 +330,26 @@ function LiveAdvice({
   draft: GuideDraft;
   prompt: string;
   allowed: readonly string[];
+  labelFor: (id: string) => string;
   onChoose: (id: string) => void;
 }) {
   const { alinaRun } = useDemoWorkspace();
   const [state, setState] = useState<"idle" | "busy" | "error" | "done">("idle");
+  const [question, setQuestion] = useState("");
+  const [answeredQuestion, setAnsweredQuestion] = useState("");
   const [heroAdvice, setHeroAdvice] = useState<HeroSuggestion | null>(null);
   const [cards, setCards] = useState<AdviceCard[]>([]);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
   async function ask() {
     if (pending.current) return;
+    const submitted = question.trim();
     const controller = new AbortController();
     const run = alinaRun.current;
     pending.current = controller;
     setState("busy");
+    setCards([]);
+    setHeroAdvice(null);
     const heroMedia = guideHeroMediaForAdvice(prompt, draft);
     try {
       const response = await requestDemoAlina(
@@ -350,6 +357,7 @@ function LiveAdvice({
         {
           surface: "rosa",
           stage: draft.stage,
+          question: submitted || undefined,
           input: {
             prompt,
             scaffoldId: draft.stage === "scaffold" || draft.structure === "auto" ? undefined : draft.structure,
@@ -369,6 +377,7 @@ function LiveAdvice({
       const payload = await response.json();
       if (!Array.isArray(payload.choices)) throw Error();
       if (!controller.signal.aborted && alinaRun.current === run) {
+        setAnsweredQuestion(submitted);
         setCards(payload.choices.filter((card: AdviceCard) => allowed.includes(card.id)));
         const hero = payload.heroSuggestion;
         if (draft.stage === "variant" && draft.hero.kind !== "none" && allowed.includes(payload.choices[0]?.id) &&
@@ -385,35 +394,52 @@ function LiveAdvice({
     }
   }
   return (
-    <div className="mt-3 text-xs" aria-live="polite">
-      {state !== "done" && (
-        <button disabled={state === "busy"} type="button" onClick={ask} className={smallButton}>
-          {state === "busy" ? "Alina läser beställningen…" : "Fråga Alina om mitt val"}
-        </button>
-      )}
-      {state === "error" && <p>Alina kunde inte svara. Du kan välja alla alternativ i skissen.</p>}
-      {state === "done" && !cards.length && (
-        <p>Alina avstår från ett råd för den här beställningen.</p>
-      )}
-      {heroAdvice && draft.hero.kind !== "none" && <div className="my-3 rounded-xl border border-pink-200/30 p-3">
-        <strong>Alinas råd för huvudmotivet</strong>
-        <p className="mt-1">{draft.mediaFrom === "catalog" ? (heroAdvice.kind === "image" ? "Bild" : "Video") : (draft.hero.kind === "image" ? "Din valda bild" : "Din valda video")} {((draft.placementFrom === "catalog" ? heroAdvice.placement === "above" : draft.hero.placement === "before-title") ? "före" : "efter")} rubriken.</p>
-        <p className="my-2">{heroAdvice.reason}</p>
-        <button type="button" className={smallButton} onClick={() => onSuggestion(heroAdvice)}>Använd rådet i skissen</button>
-        <button type="button" className="ml-2 py-2 underline" onClick={() => setHeroAdvice(null)}>Avvisa</button>
-      </div>}
-      {cards.map((card, index) => (
-        <div key={card.id} className="mt-2 border-l-2 border-pink-300/50 pl-2">
-          <strong>
-            {index ? "Alinas alternativ" : "Alinas råd"} · {card.title}
-          </strong>
-          <p>{card.reason}</p>
-          <button type="button" className="py-1 underline" onClick={() => onChoose(card.id)}>
-            Prova {card.label}
-          </button>
-        </div>
-      ))}
-    </div>
+    <section aria-label="Råd från Alina" className="my-3 space-y-2 rounded-xl border border-pink-200/30 bg-[#241821] p-3 text-xs">
+      <label className="block font-semibold text-pink-100">
+        Din fråga till Alina <span className="font-normal text-pink-100/65">(valfritt)</span>
+        <textarea
+          rows={2}
+          maxLength={ROSA_ADVICE_QUESTION_MAX}
+          value={question}
+          disabled={state === "busy"}
+          onChange={(event) => setQuestion(event.target.value)}
+          placeholder={exampleQuestions[draft.stage]}
+          className="mt-1.5 block w-full resize-y rounded-lg border border-white/20 bg-black/15 px-3 py-2 text-sm font-normal text-white placeholder:text-white/50 focus-visible:outline-pink-300"
+        />
+      </label>
+      <button
+        disabled={state === "busy" || (state === "done" && question.trim() === answeredQuestion)}
+        type="button"
+        onClick={ask}
+        className={smallButton + " disabled:opacity-60"}
+      >
+        {state === "busy" ? "Alina läser beställningen…" : state === "done" ? "Fråga Alina igen" : "Fråga Alina om mitt val"}
+      </button>
+      <div aria-live="polite" className="space-y-2">
+        {state === "done" && answeredQuestion && <p className="break-words text-pink-100/80">Din fråga · {answeredQuestion}</p>}
+        {state === "error" && <p>Alina kunde inte svara. Du kan välja alla alternativ i skissen.</p>}
+        {state === "done" && !cards.length && <p>Alina avstår från ett råd för den här beställningen.</p>}
+        {heroAdvice && draft.hero.kind !== "none" && (
+          <div className="my-3 rounded-xl border border-pink-200/30 p-3">
+            <strong>Alinas råd för huvudmotivet</strong>
+            <p className="mt-1">{draft.mediaFrom === "catalog" ? (heroAdvice.kind === "image" ? "Bild" : "Video") : (draft.hero.kind === "image" ? "Din valda bild" : "Din valda video")} {((draft.placementFrom === "catalog" ? heroAdvice.placement === "above" : draft.hero.placement === "before-title") ? "före" : "efter")} rubriken.</p>
+            <p className="my-2">{heroAdvice.reason}</p>
+            <button type="button" className={smallButton} onClick={() => onSuggestion(heroAdvice)}>Använd rådet i skissen</button>
+            <button type="button" className="ml-2 py-2 underline" onClick={() => setHeroAdvice(null)}>Avvisa</button>
+          </div>
+        )}
+        {cards.map((card, index) => (
+          <div key={card.id} className="mt-2 border-l-2 border-pink-300/50 pl-2">
+            <strong>{index ? "Alinas alternativ" : "Alinas råd"} · {card.title}</strong>
+            <p>{card.reason}</p>
+            <p className="mt-1 text-pink-100/80">{card.effect}</p>
+            <button type="button" className="py-1 underline" onClick={() => onChoose(card.id)}>
+              Prova {labelFor(card.id)}
+            </button>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 

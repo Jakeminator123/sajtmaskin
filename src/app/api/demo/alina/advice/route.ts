@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdminAccess } from "@/lib/auth/admin";
 import { isRosaAlinaTextAvailable } from "@/lib/openclaw/alina-rosa-availability";
+import { ROSA_ADVICE_QUESTION_MAX } from "@/lib/openclaw/alina-rosa-options";
 import { hostedAlina } from "@/lib/avatar/alina-hosted";
 import { OPENCLAW } from "@/lib/config";
 import { withRateLimit } from "@/lib/rate-limit";
@@ -28,10 +29,12 @@ const requestSchema = z
     stage: z.enum(adviceStages),
     run: z.string().max(110).optional(),
     surface: z.literal("rosa").optional(),
+    question: z.string().trim().min(1).max(ROSA_ADVICE_QUESTION_MAX).optional(),
     project: alinaProjectBinding.optional(),
     guidance: guidanceSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine(({ surface, question }) => !question || surface === "rosa");
 
 export async function POST(req: NextRequest) {
   const studioAvailable = Boolean(hostedAlina());
@@ -53,7 +56,7 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) return new Response(null, { status: 400 });
     if (parsed.data.surface === "rosa" ? !rosaAvailable : !studioAvailable)
       return new Response(null, { status: 404 });
-    const { input, stage, run, surface, project, guidance } = parsed.data;
+    const { input, stage, run, surface, question, project, guidance } = parsed.data;
     const scope = demoAlinaScope(access.user.id, run, OPENCLAW.gatewayToken);
     if (!scope) return run ? new Response(null, { status: 403 }) : unavailable();
     if (
@@ -88,6 +91,7 @@ export async function POST(req: NextRequest) {
           messages: buildAdviceMessages(plan, stage, candidates, access.user.name, {
             project: owned?.facts,
             surface,
+            question,
             manualScaffold: input.scaffoldId,
             manualVariant: input.variantId,
             guidance,

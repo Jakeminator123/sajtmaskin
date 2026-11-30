@@ -99,6 +99,7 @@ export function buildAdviceMessages(
   options?: {
     project?: AlinaProjectFacts;
     surface?: "rosa";
+    question?: string;
     manualScaffold?: unknown;
     manualVariant?: unknown;
     guidance?: z.infer<typeof guidanceSchema>;
@@ -110,6 +111,7 @@ export function buildAdviceMessages(
     stage,
     surface: options?.surface ?? "canvas",
     order: plan.prompt,
+    customerQuestion: options?.question,
     customerBrief: plan.brief && {
       brand: plan.brief.brandName?.slice(0, 160),
       offer: plan.brief.oneSentencePitch?.slice(0, 480),
@@ -140,6 +142,7 @@ export function buildAdviceMessages(
       content: [
         alinaIdentity(displayName),
         instructions,
+        ...(options?.question ? ["Besvara kundens fråga för det här steget i kortens skäl och följder. Frågan ber om råd. Bara ett uttryckligt val i skissen ändrar beställningen."] : []),
         "Följ alla låsta val. Utgå från beställarens verksamhet, målgrupp och erbjudande. Presentera branschpraxis som förslag. Ägarkontrollerade projektuppgifter kommer under ownedProject. Skilj sparad kod och deklarerat schema från levande kunddata. Ange läst fil vid kodobservation.",
         {
           scaffold:
