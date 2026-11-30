@@ -81,6 +81,8 @@ Cursor valde även statusen Väntar, fick två av sex och öppnade OV-101. Åter
 
 **Repro för återgången.** Öppna versionens preview, välj Pågår, öppna OV-103 och tryck ”Tillbaka till orderöversikten”. Godkänt utfall är att de två filtrerade raderna åter syns med samma statusval. I `components/order-overview.tsx:124` anropar återknappen `history.back()`. Händelsehanteraren på rad 70–85 avslutas direkt när `window.location.pathname !== "/"`. Previewadressen innehöll ett chattprefix. Det finns inget motsvarande besökarprov på en publicerad rotdomän.
 
+Det isolerade Edge-provet monterade därefter den exporterade komponenten på både `/` och `/test-chat/`. På 390 och 1280 px kom de två raderna tillbaka på roten och noll på prefixet. När händelsehanteraren jämförde med sökvägen där översikten faktiskt monterats återkom båda raderna i samtliga fyra fall. Webbläsarhistoriken och orderdatan var riktiga. Bildkomponenten var ersatt i det lokala provet. Motorns [navigeringsregel](../../../../../config/prompt-core/01-behavioral-contract.md) kräver nu att valda filter och återgång fungerar med ett previewprefix. [Kontroll av byggprompten](../../../../../src/lib/gen/static-core-navigation.test.ts). En ny generering med samma orderbrief behövs för att mäta modellens följsamhet.
+
 Produktkontrollen provar bland annat trasiga ankare och mobilmeny. Den saknar ordningens specifika förväntan om filter, detalj och återgång. Ett nästa acceptansprov hör hemma vid den begärda orderinteraktionen med samma flöde på rot och på previewprefix. [Produktkontrollens befintliga regler](../../../../../src/lib/gen/verify/product-postcheck.ts).
 
 ### 06 · Strandlinjens ateljé, galleri och kontakt

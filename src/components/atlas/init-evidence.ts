@@ -6,7 +6,7 @@ export const initCustomerStudy = {
     ["Mira Sand, två versioner", "Samma variant, mall och strukturella läge gav olika bildordning på mobil. Kontaktlänken fungerade i båda. En version visade ett formulär, den andra en sida utan mottagaradress."],
     ["Runa Signal", "Veckoknappen nådde sju dagar. Alt-texten beskrev en kör med dirigent, men besökaren såg en konsertpublik och ordet JESUS."],
     ["Tallkorn", "Brödknappen nådde tabellen. Alla fyra bröd saknade namn och belopp i beställningen och i de sparade filerna."],
-    ["Omloppsverkstan", "Filtret gav två pågående reparationer och detaljvyn öppnades. På previewadressen återställde knappen Tillbaka ingen synlig lista."],
+    ["Omloppsverkstan", "Filtret gav två ordrar. På previewadressen fastnade Tillbaka i detaljvyn. I ett isolerat prov återkom båda raderna när komponenten använde den monterade sökvägen. Navigeringsregeln i byggprompten täcker nu previewprefix."],
     ["Strandlinjens ateljé", "Tre verk fanns i galleriet. Det första kunde öppnas, bläddras till nästa och stängas på dator och mobil. Formuläret förklarade att mottagare saknas och gjorde ingen skrivbegäran."],
   ],
 } as const;
