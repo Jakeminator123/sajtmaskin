@@ -269,19 +269,26 @@ export async function GET(request: Request, ctx: RouteParams) {
     const { version } = scopedVersion;
     const revision = version.files_revision;
     const includeHero = new URL(request.url).searchParams.get("includeHero") === "1";
-    const [logs, order] = await Promise.all([
+    const readHero = async () => {
+      if (!includeHero || !revision) return {};
+      const { getVersionHeroChoice, findPreviousHeroSource } = await import("@/lib/db/services/version-hero-orders");
+      const order = await getVersionHeroChoice(version.id, revision);
+      const source = !order && version.lifecycle_stage === "design" && version.version_number > 1
+        ? await findPreviousHeroSource(scopedVersion.chat.id, { versionId: version.id, filesRevision: revision })
+        : undefined;
+      return { order, source };
+    };
+    const [logs, hero] = await Promise.all([
       getEngineVersionErrorLogs(version.id),
-      includeHero && revision
-        ? import("@/lib/db/services/generation-telemetry")
-            .then(({ getVersionHeroChoice }) => getVersionHeroChoice(version.id, revision))
-            .catch(() => undefined)
-        : undefined,
+      readHero().catch(error => {
+        console.warn("[diagnostics] hero order read failed:", error);
+        return null;
+      }),
     ]);
-    const source = includeHero && !order && revision && version.lifecycle_stage === "design" && version.version_number > 1
-      ? await import("@/lib/db/services/version-hero-orders")
-          .then(({ findPreviousHeroSource }) => findPreviousHeroSource(scopedVersion.chat.id, { versionId: version.id, filesRevision: revision }))
-          .catch(() => undefined)
-      : undefined;
+    if (!hero) return NextResponse.json({
+      error: "Herovalet kunde inte hämtas. Försök igen.", retryable: true,
+    }, { status: 503, headers: { "Cache-Control": "private, no-store", "Retry-After": "3" } });
+    const { order, source } = hero;
     const summary = {
       ...buildErrorLogSummary(logs),
       ...(source && { heroCorrectionSource: source }),

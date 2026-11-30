@@ -63,6 +63,33 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 describe("wrapper and held core", () => {
+  it("retries the same revision after a failed order read without acquiring a product claim or storing a clean pass", async () => {
+    const heroChoice = { kind: "none" };
+    mocks.hero.mockRejectedValueOnce(new Error("transient order read")).mockResolvedValueOnce(heroChoice);
+    expect(await runVersionProductPostcheck(input)).toEqual({ kind: "unavailable", code: "claim_unavailable" });
+    expect(mocks.claim).not.toHaveBeenCalled();
+    expect(mocks.crawl).not.toHaveBeenCalled();
+    expect(mocks.commit).not.toHaveBeenCalled();
+    expect(mocks.release).toHaveBeenCalledWith("v1", "holder1");
+
+    const heroMediaCheck = { requested: heroChoice, status: "mismatch" };
+    mocks.crawl.mockResolvedValueOnce({ ...clean, heroMediaCheck });
+    expect(await runVersionProductPostcheck(input)).toMatchObject({ kind: "result", result: {
+      heroMediaCheck, storageReceipt: { status: "stored", versionId: "v1", filesRevision: "rev1" },
+    } });
+    expect(mocks.claim).toHaveBeenCalledOnce();
+    expect(mocks.claim).toHaveBeenCalledWith(expect.objectContaining({ requireHeroReceipt: true }));
+    expect(mocks.crawl).toHaveBeenCalledWith(expect.objectContaining({ heroChoice }));
+  });
+  it("does not acquire a claim if the revision changed while reading the order", async () => {
+    mocks.hero.mockImplementationOnce(async () => {
+      mocks.version.mockResolvedValue({ ...version, files_revision: "rev2" });
+      return { kind: "none" };
+    });
+    expect(await runVersionProductPostcheck(input)).toMatchObject({ result: { skippedReason: "preview_superseded" } });
+    expect(mocks.claim).not.toHaveBeenCalled();
+    expect(mocks.commit).not.toHaveBeenCalled();
+  });
   it("reads the order for the exact version and keeps a skipped browser unverified", async () => {
     const heroChoice = { kind: "video", placement: "after-title", url: "https://media.example/clip.mp4" };
     mocks.hero.mockResolvedValue(heroChoice);

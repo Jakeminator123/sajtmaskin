@@ -7,9 +7,8 @@ const { scope, readLogs, readChoice } = vi.hoisted(() => ({
   readChoice: vi.fn(),
 }));
 const findPrevious = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/db/services/version-hero-orders", () => ({ findPreviousHeroSource: findPrevious }));
+vi.mock("@/lib/db/services/version-hero-orders", () => ({ findPreviousHeroSource: findPrevious, getVersionHeroChoice: readChoice }));
 vi.mock("@/lib/tenant", () => ({ getEngineVersionForChatByIdForRequest: scope }));
-vi.mock("@/lib/db/services/generation-telemetry", () => ({ getVersionHeroChoice: readChoice }));
 vi.mock("@/lib/db/services/version-errors", () => ({
   getEngineVersionErrorLogs: readLogs,
   createEngineVersionErrorLogs: vi.fn(),
@@ -98,6 +97,31 @@ describe("scoped hero receipt", () => {
     const { summary } = await (await read()).json();
     expect(findPrevious).toHaveBeenCalledWith("owned", { versionId: "v2", filesRevision: "r2" });
     expect(summary).toMatchObject({ heroCorrectionSource: source, heroCorrectionRevision: "r2", heroReceipt: { requested: null, status: "unverified" } });
+  });
+  it("never suggests an older choice on a failed own-order read and recovers on the next GET", async () => {
+    scope.mockResolvedValue({ chat: { id: "owned" }, version: { id: "v2", version_number: 2, files_revision: "r2", lifecycle_stage: "design" } });
+    readChoice.mockRejectedValueOnce(new Error("transient")).mockResolvedValueOnce(requested);
+    findPrevious.mockResolvedValue({ versionId: "v1", filesRevision: "r1", versionNumber: 1 });
+    const failed = await read();
+    expect(failed.status).toBe(503);
+    expect(failed.headers.get("Retry-After")).toBeTruthy();
+    expect(await failed.json()).toMatchObject({ retryable: true });
+    expect(findPrevious).not.toHaveBeenCalled();
+    const recovered = await read();
+    expect(recovered.status).toBe(200);
+    const { summary } = await recovered.json();
+    expect(summary.heroReceipt.requested).toEqual(order);
+    expect(summary.heroCorrectionSource).toBeUndefined();
+    expect(findPrevious).not.toHaveBeenCalled();
+  });
+  it("distinguishes unavailable history from an absent previous order", async () => {
+    scope.mockResolvedValue({ chat: { id: "owned" }, version: { id: "v2", version_number: 2, files_revision: "r2", lifecycle_stage: "design" } });
+    readChoice.mockResolvedValue(undefined);
+    findPrevious.mockRejectedValueOnce(new Error("history offline")).mockResolvedValueOnce(undefined);
+    expect((await read()).status).toBe(503);
+    const result = await (await read()).json();
+    expect(result.summary.heroReceipt).toEqual({ requested: null, status: "unverified" });
+    expect(result.summary.heroCorrectionSource).toBeUndefined();
   });
   it("cannot mark a different or missing order as verified", async () => {
     readChoice

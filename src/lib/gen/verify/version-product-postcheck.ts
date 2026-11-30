@@ -223,16 +223,16 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
     if (!target) return await discard();
     mutationRevision = normalizeProductPostcheckMutationRevision(session?.mutationRevision ?? activeSession?.mutationRevision);
     previewUrl = session?.previewUrl?.trim() || previewUrl;
+    // A read failure must leave the tuple immediately retryable. Only a successful
+    // read returning undefined means this revision did not request a hero.
+    const heroChoice = await getVersionHeroChoice(input.versionId, target.filesRevision);
     if (!(await current())) return await discard();
     const key = claimKey(input.versionId, target, mutationRevision);
-    const claim = await claimProductPostcheckRun({ chatId: input.chatId, owner: input.userId, key });
+    const claim = await claimProductPostcheckRun({ chatId: input.chatId, owner: input.userId, key,
+      requireHeroReceipt: Boolean(heroChoice) });
     if (claim.kind === "unavailable") return unavailable("claim_unavailable");
     if (claim.kind === "busy" || claim.kind === "settled") return await replay(input.versionId, claim.runId, claim.status, previewUrl, target);
     const verificationRunId = claim.runId;
-    const heroChoice = await getVersionHeroChoice(input.versionId, target.filesRevision).catch(error => {
-      console.warn("[product-postcheck] hero order unavailable:", error);
-      return undefined;
-    });
     const commit = async (result: ProductPostcheckResult): Promise<VersionProductPostcheckOutcome> => {
       if (!(await current(input.deadlineAt))) return await discard();
       result.verificationRunId = verificationRunId;
