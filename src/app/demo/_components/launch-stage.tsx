@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { EXAMPLE_PROMPTS, SITE_THEMES, type ThemeKey } from "../_lib/mock-data";
 import type { DemoPreferences, SiteType } from "../_lib/use-studio";
 import { LabLogo } from "./lab-logo";
+import { CanvasLink } from "./canvas-link";
 import { IconButton, Kbd, ScrambleText, Segmented, ThemeDots, Ticker } from "./ui-bits";
 
 const EXAMPLE_ICONS = { coffee: Coffee, scissors: Scissors, hammer: Hammer } as const;
@@ -80,7 +81,8 @@ function useTypewriter(lines: string[], enabled: boolean) {
   return enabled ? text : "";
 }
 
-export function LaunchStage({ onBuild }: {
+export function LaunchStage({ onBuild, onGuide }: {
+  onGuide?: (prompt: string, theme: DemoPreferences["preferredTheme"]) => void;
   onBuild: (prompt: string, preferences: DemoPreferences) => void;
 }) {
   const [preferredTheme, setPreferredTheme] = useState<DemoPreferences["preferredTheme"]>("auto");
@@ -126,12 +128,15 @@ export function LaunchStage({ onBuild }: {
             Demo
           </span>
         </div>
-        <Link
-          href="/demo/builder"
-          className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs text-[var(--lab-muted)] backdrop-blur transition-colors hover:text-white"
-        >
-          Öppna byggaren <ArrowRight className="size-3.5" aria-hidden />
-        </Link>
+        <nav aria-label="Demovyer" className="flex items-center gap-2">
+          <CanvasLink prompt={prompt} />
+          <Link
+            href="/demo/builder"
+            className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs text-[var(--lab-muted)] backdrop-blur transition-colors hover:text-white"
+          >
+            Öppna byggaren <ArrowRight className="size-3.5" aria-hidden />
+          </Link>
+        </nav>
       </header>
 
       <main className="relative z-10 mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center px-4 pb-16 sm:px-6">
@@ -150,8 +155,8 @@ export function LaunchStage({ onBuild }: {
           </span>
           <LaunchHeading />
           <p className="mx-auto mt-4 max-w-xl text-[15px] leading-relaxed text-[var(--lab-muted)] sm:text-base">
-            Beskriv din idé med egna ord. Du ser sajten ritas, byggas och granskas live, och kan
-            peka på vad som helst för att ändra det.
+            Beskriv kundens sajt. Demon väljer en exempelsajt och pausar vid sidplan och design.
+            Du bestämmer när bygget ska spelas vidare.
           </p>
         </motion.div>
 
@@ -212,6 +217,10 @@ export function LaunchStage({ onBuild }: {
                 { value: "app", label: "App", icon: AppWindow },
               ]}
             />
+            <Link href="/demo/builder?guide=rosa" prefetch={false} onNavigate={() => onGuide?.(prompt, preferredTheme)}
+              className="rounded-full border border-pink-300/40 bg-pink-300/10 px-3 py-2 text-xs font-semibold text-pink-200 hover:bg-pink-300/20">
+              Bygg steg för steg
+            </Link>
             <div className="ml-auto flex items-center gap-2">
               <span className="hidden text-[11px] text-white/30 sm:inline">
                 <Kbd>⏎</Kbd> bygg · <Kbd>⇧⏎</Kbd> ny rad

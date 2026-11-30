@@ -19,10 +19,6 @@ vi.mock("@/lib/config", async (original) => {
 });
 vi.mock("./data/shadcn-ui-recipes", () => ({ resolveShadcnUiRecipes: async () => [] }));
 vi.mock("./scaffolds/scaffold-search", () => ({ searchScaffoldsWithDiagnostics: vi.fn() }));
-vi.mock("./scaffold-variants", async (original) => ({
-  ...await original<typeof import("./scaffold-variants")>(),
-  resolveVariantTemplateInspiration: async () => null,
-}));
 vi.mock("./system-prompt", async (original) => ({
   ...await original<typeof import("./system-prompt")>(),
   composeEngineSystemPrompt: (dynamicContext: string) => dynamicContext,

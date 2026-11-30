@@ -39,7 +39,12 @@ vi.mock("../client", () => ({
           return [{ id: row.id }];
         } }) };
       } }),
-      update: () => ({ set: () => ({ where: async () => [] }) }),
+      update: (table: Table) => ({ set: (patch: Record<string, unknown>) => ({ where: async () => {
+        if (getTableName(table) === "engine_messages") {
+          Object.assign(state.messages.at(-1)!, patch);
+          state.order.push("hero");
+        }
+      } }) }),
       execute: async (statement: SQL) => {
         const query = new PgDialect().sqlToQuery(statement);
         expect(query.sql).toContain("INSERT INTO engine_versions");
@@ -104,6 +109,22 @@ beforeEach(() => {
 });
 
 describe("atomic trusted new finalize bootstrap", () => {
+  it("atomically records the confirmed source, base and DB-generated child revision on its assistant", async () => {
+    const order = { source: { versionId: "v1", filesRevision: "1".repeat(32) },
+      base: { versionId: "v2", filesRevision: "2".repeat(32) },
+      choice: { kind: "video", placement: "after-title", url: "https://assets.test/hero.mp4" } } as const;
+    const write = () => addAssistantMessageAndCreateDraftVersion("chat", "output", "[]", {
+      confirmedHeroOrder: order, lifecycleStage: "design",
+    });
+    state.revision = null;
+    await expect(write()).rejects.toThrow(/bind the confirmed/);
+    expect(state.messages).toHaveLength(0);
+    expect(state.versions).toHaveLength(0);
+    state.revision = "c".repeat(32);
+    const { version } = await write();
+    expect(state.messages[0].uiParts).toEqual([{ type: "confirmed-hero-order", ...order, versionId: version.id, filesRevision: state.revision }]);
+    expect(state.order.slice(-4)).toEqual(["message", "version", "hero", "commit"]);
+  });
   it("retries only the version allocation while keeping assistant and receipt atomic", async () => {
     state.versionConflicts = 2;
     await create();

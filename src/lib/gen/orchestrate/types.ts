@@ -33,7 +33,13 @@ import type { ImportedRepoContractContext } from "@/lib/templates/imported-repo-
 import type { CodeFile } from "../parser";
 import type { DossierIntegrationDecision } from "../contract/provider-compatibility";
 
+import type { InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
+
 export interface OrchestrationInput {
+  /** Verified hero-only correction for one existing version; never inherited from the snapshot. */
+  confirmedHeroCorrection?: InitBuildChoicesMeta["heroChoice"];
+  /** Explicit init selections retained separately from the inferred result. */
+  initBuildChoices?: InitBuildChoicesMeta;
   prompt: string;
   /**
    * User's original message before any wrapping/optimization. Used downstream

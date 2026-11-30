@@ -48,6 +48,15 @@ if [ -d "$SEED_DIR/workspace" ]; then
   echo "[entrypoint] Seeded workspace files refreshed from image"
 fi
 
+# The API agent receives its curated skill even in text-only gateway turns.
+# AGENTS.md is projected from the shipped skill so both entry points agree.
+alina_workspace="$OPENCLAW_DIR/workspace-alina-init"
+alina_agent="$OPENCLAW_DIR/agents/alina-init/agent"
+mkdir -p "$alina_workspace" "$alina_agent"
+cp -R "$SEED_DIR/alina-init/." "$alina_workspace/"
+cp "$alina_workspace/IDENTITY.md" "$alina_agent/IDENTITY.md"
+sed '1,/^---$/d' "$alina_workspace/skills/guida-sajtbygge/SKILL.md" > "$alina_workspace/AGENTS.md"
+
 # Keep shell interpolation out of JSON entirely. The Node generator validates
 # URLs/model refs, serializes every env value safely, and writes mode 0600. This
 # also handles valid secrets beginning with '-' without passing them as Node

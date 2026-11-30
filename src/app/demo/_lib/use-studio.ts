@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useReducer } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { classifyComposerIntent } from "@/lib/builder/composer-route";
 import { demoCallOrder, demoProposalIntent, type DemoProposal } from "./alina-call";
 import {
@@ -15,6 +15,7 @@ import {
   type SiteVersion,
   type ThemeKey,
 } from "./mock-data";
+import type { DemoAlinaRun } from "./alina-request";
 import type { StudioEngine } from "./engine";
 
 export type Device = "desktop" | "tablet" | "mobile";
@@ -38,7 +39,11 @@ export type PendingBuild = {
   version: SiteVersion;
   steps: BuildStep[];
   stepIndex: number;
+  runId: string;
   startedAt: number;
+  stepStartedAt: number;
+  elapsedBeforeStep: number;
+  pausedAt: number | null;
   first: boolean;
   target: SectionId | null;
   previousProjectName: string;
@@ -72,12 +77,15 @@ export type StudioState = {
 
 export type DemoPreferences = Pick<StudioState, "siteType" | "preferredTheme">;
 
+type BuildCursor = Pick<PendingBuild, "runId" | "stepIndex">;
+
 type Action =
   | { type: "start"; prompt: string; preferences: DemoPreferences; at: number }
   | { type: "submit"; prompt: string; target: SectionId | null; at: number; confirmed?: boolean }
   | { type: "callReply"; question: string; answer: string; proposal?: DemoProposal }
-  | { type: "advance"; at: number }
-  | { type: "reveal" }
+  | (BuildCursor & { type: "advance" | "continueInit"; at: number })
+  | (BuildCursor & { type: "reveal" })
+  | (BuildCursor & { type: "setInitTheme"; theme: ThemeKey | "auto" })
   | { type: "set"; patch: Partial<StudioState> }
   | { type: "selectVersion"; id: string }
   | { type: "cancel" }
@@ -112,7 +120,10 @@ const ASK_REPLY =
 
 /** A direct visit opens the same café example offered on the start page. */
 export function createExampleWorkspace(): StudioState {
-  const version = createInitialVersion(EXAMPLE_PROMPTS[0].prompt, "auto", 0);
+  return workspaceForSketch(createInitialVersion(EXAMPLE_PROMPTS[0].prompt, "auto", 0, "default"));
+}
+
+function workspaceForSketch(version: SiteVersion): StudioState {
   return {
     ...INITIAL_STUDIO_STATE,
     projectName: version.content.brand,
@@ -129,6 +140,16 @@ export function createExampleWorkspace(): StudioState {
   };
 }
 
+export function getBuildElapsedMs(pending: PendingBuild, now: number): number {
+  return pending.elapsedBeforeStep + (pending.pausedAt === null
+    ? Math.max(0, now - pending.stepStartedAt)
+    : 0);
+}
+
+function matchesPending(pending: PendingBuild | null, cursor: BuildCursor): pending is PendingBuild {
+  return pending !== null && pending.runId === cursor.runId && pending.stepIndex === cursor.stepIndex;
+}
+
 /** Startar ett bygge från `base` (eller ett första bygge) och lägger byggkortet i chatten. */
 function startBuild(
   state: StudioState,
@@ -142,15 +163,20 @@ function startBuild(
   const version = base
     ? applyFollowUp(base, prompt, target, nextNumber)
     : createInitialVersion(prompt, state.preferredTheme, at);
+  const runId = nextId("m");
   return {
     ...state,
     projectName: first ? version.content.brand : state.projectName,
-    messages: [...state.messages, { id: nextId("m"), role: "build", versionId: version.id, first }],
+    messages: [...state.messages, { id: runId, role: "build", versionId: version.id, first }],
     pending: {
       version,
       steps: first ? FIRST_BUILD_STEPS : FOLLOW_UP_STEPS,
       stepIndex: 0,
+      runId,
       startedAt: at,
+      stepStartedAt: at,
+      elapsedBeforeStep: 0,
+      pausedAt: null,
       first,
       target,
       previousProjectName: state.projectName,
@@ -237,12 +263,29 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
         active,
       );
     }
-    case "advance": {
+    case "advance":
+    case "continueInit": {
       const pending = state.pending;
-      if (!pending) return state;
+      const continuing = action.type === "continueInit";
+      if (!matchesPending(pending, action) || continuing !== (pending.pausedAt !== null)) {
+        return state;
+      }
+
+      const elapsed = getBuildElapsedMs(pending, action.at);
       const stepIndex = pending.stepIndex + 1;
-      if (stepIndex < pending.steps.length) {
-        return { ...state, pending: { ...pending, stepIndex } };
+      const nextStep = pending.steps[stepIndex];
+      if (nextStep) {
+        const pause = pending.first && (nextStep.id === "plan" || nextStep.id === "design");
+        return {
+          ...state,
+          pending: {
+            ...pending,
+            stepIndex,
+            stepStartedAt: action.at,
+            elapsedBeforeStep: elapsed,
+            pausedAt: pause ? action.at : null,
+          },
+        };
       }
       const { version } = pending;
       const finished: StudioState = {
@@ -252,7 +295,7 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
         versions: [...state.versions, version],
         activeVersionId: version.id,
         freshVersionId: pending.first ? null : version.id,
-        lastBuildMs: { ...state.lastBuildMs, [version.id]: action.at - pending.startedAt },
+        lastBuildMs: { ...state.lastBuildMs, [version.id]: elapsed },
         messages: [
           ...state.messages,
           {
@@ -286,7 +329,7 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
     case "cancel": {
       if (!state.pending) return state;
       const dropped = new Set(state.queue.map((item) => item.messageId));
-      const pendingId = state.pending.version.id;
+      const pendingId = state.pending.runId;
       return {
         ...state,
         pending: null,
@@ -302,7 +345,7 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
             if (dropped.has(message.id) && message.role === "user") {
               return { ...message, status: "dropped" };
             }
-            if (message.role === "build" && message.versionId === pendingId && !message.cancelled) {
+            if (message.role === "build" && message.id === pendingId) {
               return { ...message, cancelled: true };
             }
             return message;
@@ -320,8 +363,27 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
         ],
       };
     }
-    case "reveal":
-      return { ...state, revealed: state.revealed + 1 };
+    case "reveal": {
+      const pending = state.pending;
+      if (!matchesPending(pending, action) || !pending.first || pending.steps[pending.stepIndex]?.id !== "build") {
+        return state;
+      }
+      const revealed = Math.min(state.revealed + 1, visibleSections(pending.version.content).length);
+      return revealed === state.revealed ? state : { ...state, revealed };
+    }
+    case "setInitTheme": {
+      const pending = state.pending;
+      if (!matchesPending(pending, action) || pending.pausedAt === null ||
+          pending.steps[pending.stepIndex]?.id !== "design") {
+        return state;
+      }
+      const { version } = pending;
+      const theme = action.theme === "auto"
+        ? createInitialVersion(version.prompt, "auto", version.createdAt).theme
+        : action.theme;
+      if (theme === version.theme) return state;
+      return { ...state, pending: { ...pending, version: { ...version, theme } } };
+    }
     case "set":
       return {
         ...state,
@@ -344,27 +406,33 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
 
 export function useStudio() {
   const [state, dispatch] = useReducer(studioReducer, undefined, createExampleWorkspace);
+  const alinaRun = useRef<DemoAlinaRun>({});
   const { pending } = state;
 
-  // Stegen i ett pågående bygge går framåt på timer — en simulering av
-  // byggmotorns faser.
+  const { runId, stepIndex, stepStartedAt, pausedAt } = pending ?? {};
+  const step = pending?.steps[pending.stepIndex];
+
   useEffect(() => {
-    if (!pending) return;
-    const step = pending.steps[pending.stepIndex];
-    const timer = window.setTimeout(() => dispatch({ type: "advance", at: Date.now() }), step.ms);
+    if (!runId || stepIndex === undefined || stepStartedAt === undefined || !step || pausedAt !== null) {
+      return;
+    }
+    const delay = Math.max(0, stepStartedAt + step.ms - Date.now());
+    const timer = window.setTimeout(
+      () => dispatch({ type: "advance", runId, stepIndex, at: Date.now() }),
+      delay,
+    );
     return () => window.clearTimeout(timer);
-  }, [pending]);
+  }, [runId, stepIndex, stepStartedAt, step, pausedAt]);
 
   // Under första byggets «Bygger sektioner» materialiseras sektionerna en i taget.
-  const isBuildStep = Boolean(pending?.first && pending.steps[pending.stepIndex]?.id === "build");
+  const isBuildStep = Boolean(pending?.first && step?.id === "build");
   const sectionCount = pending ? visibleSections(pending.version.content).length : 0;
   useEffect(() => {
-    if (!isBuildStep || !pending) return;
-    const buildStep = pending.steps[pending.stepIndex];
-    const every = Math.max(240, Math.floor(buildStep.ms / (sectionCount + 1)));
-    const timer = window.setInterval(() => dispatch({ type: "reveal" }), every);
+    if (!runId || stepIndex === undefined || !isBuildStep || !step) return;
+    const every = Math.max(240, Math.floor(step.ms / (sectionCount + 1)));
+    const timer = window.setInterval(() => dispatch({ type: "reveal", runId, stepIndex }), every);
     return () => window.clearInterval(timer);
-  }, [isBuildStep, pending, sectionCount]);
+  }, [isBuildStep, runId, step, stepIndex, sectionCount]);
 
   // Glöden runt ändrade sektioner visas en gång, direkt efter bygget.
   useEffect(() => {
@@ -397,10 +465,27 @@ export function useStudio() {
   }, []);
   const set = useCallback((patch: Partial<StudioState>) => dispatch({ type: "set", patch }), []);
   const selectVersion = useCallback((id: string) => dispatch({ type: "selectVersion", id }), []);
-  const reset = useCallback(() => dispatch({ type: "reset" }), []);
+  const reset = useCallback(() => { alinaRun.current = {}; dispatch({ type: "reset" }); }, []);
   const cancel = useCallback(() => dispatch({ type: "cancel" }), []);
+  const continueInit = useCallback(() => {
+    if (!runId || stepIndex === undefined || pausedAt == null) return;
+    dispatch({ type: "continueInit", runId, stepIndex, at: Date.now() });
+  }, [runId, stepIndex, pausedAt]);
+  const setInitTheme = useCallback((theme: ThemeKey | "auto") => {
+    if (!runId || stepIndex === undefined || pausedAt == null) return;
+    dispatch({ type: "setInitTheme", runId, stepIndex, theme });
+  }, [runId, stepIndex, pausedAt]);
+  const sketchProject = useCallback((prompt: string, theme: ThemeKey | "auto" = "auto") => {
+    alinaRun.current = {};
+    const version = createInitialVersion(prompt, theme);
+    dispatch({ type: "set", patch: workspaceForSketch(version) });
+    return version;
+  }, []);
   const startProject = useCallback((prompt: string, preferences: DemoPreferences) => {
-    dispatch({ type: "start", prompt: prompt.trim(), preferences, at: Date.now() });
+    const trimmed = prompt.trim();
+    if (!trimmed) return;
+    alinaRun.current = {};
+    dispatch({ type: "start", prompt: trimmed, preferences, at: Date.now() });
   }, []);
 
   // Demomotorn följer kontraktet i `engine.ts`. En adapter mot
@@ -459,7 +544,11 @@ export function useStudio() {
 
   return {
     engine,
+    alinaRun,
     startProject,
+    sketchProject,
+    continueInit,
+    setInitTheme,
     state,
     activeVersion,
     previousVersion,

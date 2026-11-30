@@ -187,6 +187,12 @@ const config = {
         model: fast,
         thinkingDefault: "low",
       }),
+      "alina-init": {
+        ...agent({ id: "alina-init", model: strong, thinkingDefault: "high" }),
+        name: "Alina",
+        workspace: path.join(openClawDir, "workspace-alina-init"),
+        skills: ["guida-sajtbygge"],
+      },
     },
   },
   session: {
@@ -205,7 +211,7 @@ writeFileSync(configFile, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 
 chmodSync(configFile, 0o600);
 
 process.stdout.write(
-  `[entrypoint] Config written — agents=sajtagenten,sajtagenten-balanced,sajtagenten-fast, ` +
+  `[entrypoint] Config written — agents=${Object.keys(config.agents.entries).join(",")}, ` +
     `models=${strong.primary}|${balanced.primary}|${fast.primary}, ` +
     `heartbeat=${config.agents.defaults.heartbeat.every}\n`,
 );

@@ -42,6 +42,7 @@ import type {
 
 type DeriveBuildSpecParams = {
   prompt: string;
+  initBuildChoices?: BuildSpec["initBuildChoices"];
   buildIntent: BuildIntent;
   generationMode: BuildSpecGenerationMode;
   resolvedScaffold: ScaffoldManifest | null;
@@ -169,6 +170,7 @@ export function deriveBuildSpec(params: DeriveBuildSpecParams): BuildSpec {
   const styleResult = inferStylePack(prompt, buildIntent, resolvedScaffold, changeScope, brief);
 
   return {
+    ...(params.initBuildChoices && { initBuildChoices: params.initBuildChoices }),
     buildIntent,
     generationMode,
     changeScope,

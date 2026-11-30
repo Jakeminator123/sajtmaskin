@@ -529,6 +529,7 @@ export function buildProductPostcheckLogItems(
         message: "F2 Product Postcheck skipped.",
         meta: {
           ...attestationMeta,
+          ...(result.heroMediaCheck ? { heroMediaCheck: result.heroMediaCheck } : {}),
           skippedReason,
           durationMs: result.durationMs ?? null,
           checkedUrl: result.checkedUrl ?? null,
@@ -558,6 +559,7 @@ export function buildProductPostcheckLogItems(
         : "F2 Product Postcheck passed.",
     meta: {
       ...attestationMeta,
+      ...(result.heroMediaCheck ? { heroMediaCheck: result.heroMediaCheck } : {}),
       warningCount: warnings.length,
       // Routens rapporterade antal vs vad som faktiskt persisteras här. En
       // diff mellan talen pekar direkt på var fynd försvann (9-vs-7-klassen).

@@ -44,6 +44,7 @@ RUN --network=none --mount=type=bind,source=openclaw-2026.10.34-render-memory.pa
 RUN mkdir -p /app/seed/workspace
 COPY config/agents/sajtagenten/agent/IDENTITY.md /app/seed/IDENTITY.md
 COPY config/workspace/ /app/seed/workspace/
+COPY config/alina-init/ /app/seed/alina-init/
 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY docker-healthcheck.sh /usr/local/bin/docker-healthcheck.sh

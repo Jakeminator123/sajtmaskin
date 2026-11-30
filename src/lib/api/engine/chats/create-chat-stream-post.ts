@@ -86,6 +86,7 @@ import { createCommitCreditsOnce } from "./credits-handler";
 import { appendHydratedTextAttachmentExcerpts } from "@/lib/gen/attachment-text-hydrate";
 import { resolveOwnEngineMaxSteps } from "@/lib/own-engine/resolve-max-steps";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
+import { createGuidedOrderChat, GuidedChatStartError, readGuidedChatStart } from "@/lib/db/services/guided-chat-start";
 import { bindKostnadsfriCampaignInitialChat } from "@/lib/db/services/kostnadsfri-campaign";
 import { resolveBuildIntentForMethod } from "@/lib/builder/build-intent";
 import { buildOwnEngineGenerationStreamMeta } from "@/lib/own-engine/session/own-engine-build-session";
@@ -104,7 +105,7 @@ import {
   createPreviewPrewarmLeaseKey,
   prewarmPreviewSession,
 } from "@/lib/gen/preview/preview-prewarm";
-import { pickScaffoldVariant } from "@/lib/gen/scaffold-variants";
+import { getVariantById, pickScaffoldVariant } from "@/lib/gen/scaffold-variants";
 import { resolveVariantForStyleChoice } from "@/lib/gen/scaffold-variants/style-choice-variants";
 import { inferCapabilities } from "@/lib/gen/capability-inference";
 import {
@@ -131,6 +132,9 @@ import {
  */
 async function createChatAfterAcquiringInitLock(input: {
   projectId: string;
+  guidedOrder: Awaited<ReturnType<typeof readGuidedChatStart>>;
+  message: string;
+  initOptions: Record<string, unknown>;
   model: string;
   modelTier: CanonicalModelId;
   systemPrompt?: string;
@@ -140,13 +144,14 @@ async function createChatAfterAcquiringInitLock(input: {
 }): Promise<
   | {
       status: "acquired";
-      chat: Awaited<ReturnType<typeof chatRepo.createChat>>;
+      chat: { id: string };
       lock: ChatGenerationLock;
     }
+  | { status: "existing"; chatId: string }
   | { status: "held" | "unavailable" }
   | { status: "project_limit"; denial: ProjectLimitDenial }
 > {
-  const id = crypto.randomUUID();
+  const id = input.guidedOrder?.chatId ?? crypto.randomUUID();
   const lockResult = await acquireChatGenerationLock(id);
   if (lockResult.status !== "acquired") {
     return { status: lockResult.status };
@@ -155,19 +160,33 @@ async function createChatAfterAcquiringInitLock(input: {
     const created = await createFirstChatWithinProjectCap({
       projectId: input.projectId,
       owner: input.owner,
-      createChat: (database) =>
-        chatRepo.createChat(input.projectId, input.model, input.systemPrompt, input.scaffoldId, {
-          id,
-          database,
-          modelTier: input.modelTier,
-        }),
+      createChat: async (database) => {
+        const insertChat = () => chatRepo.createChat(input.projectId, input.model, input.systemPrompt, input.scaffoldId, {
+          id, database, modelTier: input.modelTier,
+        });
+        if (input.guidedOrder) {
+          return createGuidedOrderChat(input.guidedOrder, input.message, database, insertChat, input.initOptions);
+        }
+        return { status: "created" as const, chat: await insertChat() };
+      },
     });
     if (created.status === "project_limit") {
       await releaseChatGenerationLock(lockResult.lock).catch(() => {});
       return { status: "project_limit", denial: created.denial };
     }
+    if (created.chat.status === "existing") {
+      if (created.chat.pendingMessage) {
+        if (id === created.chat.chatId && input.message === created.chat.pendingMessage) {
+          return { status: "acquired", chat: { id }, lock: lockResult.lock };
+        }
+        await releaseChatGenerationLock(lockResult.lock);
+        return { status: "held" };
+      }
+      await releaseChatGenerationLock(lockResult.lock);
+      return created.chat;
+    }
     // createFirstChatWithinProjectCap nollar /projects-cachen efter commit.
-    return { status: "acquired", chat: created.chat, lock: lockResult.lock };
+    return { status: "acquired", chat: created.chat.chat, lock: lockResult.lock };
   } catch (error) {
     await releaseChatGenerationLock(lockResult.lock).catch(() => {});
     throw error;
@@ -194,6 +213,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         }
         return response;
       };
+      const reopenGuidedChat = (chatId: string) =>
+        attachSessionCookie(NextResponse.json({ id: chatId, reusedGuidedChat: true }));
       let acquiredGenerationLock: ChatGenerationLock | null = null;
       let acquiredUserGenerationLock: ChatGenerationLock | null = null;
       const runGeneration = async () => {
@@ -213,36 +234,40 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           );
         }
 
-        const {
-          message,
-          attachments,
-          projectId,
-          system,
-          modelId = DEFAULT_MODEL_ID,
-          thinking,
-          imageGenerations,
-          materializeImages,
-          chatPrivacy,
-          meta,
-        } = validationResult.data;
-        const requestAttachments = normalizeRequestAttachments(attachments);
-        let parsedMeta = parseChatRequestMeta(meta);
+        const { message: submittedMessage, ...submittedOptions } = validationResult.data;
+        const submittedMeta = parseChatRequestMeta(submittedOptions.meta);
         // Resolve ownership before rehosting audit media, paid enrichment or
         // scaffold work. Reuse this exact project throughout both paths.
         const projectIdForChat = await resolveAppProjectIdForRequest(
           req,
-          { appProjectId: parsedMeta.appProjectId, projectId },
+          { appProjectId: submittedMeta.appProjectId, projectId: submittedOptions.projectId },
           { sessionId },
         );
         if (!projectIdForChat) {
           return attachSessionCookie(
             NextResponse.json(
-              { error: `${parsedMeta.planMode ? "Plan mode" : "Own-engine generation"} requires a valid app project id. Create or resolve a project before retrying.` },
+              { error: `${submittedMeta.planMode ? "Plan mode" : "Own-engine generation"} requires a valid app project id. Create or resolve a project before retrying.` },
               { status: 400 },
             ),
           );
         }
         const ownerUser = await getCurrentUser(req).catch(() => null);
+        let guidedOrder = await readGuidedChatStart(projectIdForChat, ownerUser?.id ?? null, submittedMeta.promptHandoffId);
+        if (guidedOrder?.chatId && !guidedOrder.pendingMessage) return reopenGuidedChat(guidedOrder.chatId);
+        const pendingMessage = guidedOrder?.pendingMessage;
+        let options = submittedOptions;
+        if (pendingMessage && guidedOrder?.resumeOptions !== undefined) {
+          const saved = guidedOrder.resumeOptions;
+          if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new GuidedChatStartError(409);
+          const restored = createChatSchema.safeParse({ ...saved, message: pendingMessage });
+          if (!restored.success) throw new GuidedChatStartError(409);
+          options = restored.data;
+        }
+        const message = pendingMessage ?? submittedMessage;
+        const { attachments, projectId, system, modelId = DEFAULT_MODEL_ID, thinking, imageGenerations,
+          materializeImages, chatPrivacy, meta } = options;
+        const requestAttachments = normalizeRequestAttachments(attachments);
+        let parsedMeta = parseChatRequestMeta(meta);
         // SM-133: första chatten gör ett tomt projekt startat. Pröva taket innan
         // brief, krediter och bygge; den låsta kontrollen vid INSERT stänger
         // fönstret mellan två flikar som startar samtidigt.
@@ -354,9 +379,22 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           campaignPhase: "initial",
         });
         if (!creditCheck.ok) {
+          if (guidedOrder) {
+            const latest = await readGuidedChatStart(projectIdForChat, guidedOrder.userId, guidedOrder.id);
+            if (latest?.chatId && !latest.pendingMessage) return reopenGuidedChat(latest.chatId);
+          }
           return attachSessionCookie(creditCheck.response);
         }
         acquiredUserGenerationLock = creditCheck.generationLock;
+        if (guidedOrder || !ownerUser) {
+          guidedOrder = await readGuidedChatStart(projectIdForChat, creditCheck.user.id, guidedOrder?.id ?? parsedMeta.promptHandoffId);
+          if (guidedOrder?.chatId && !guidedOrder.pendingMessage) return reopenGuidedChat(guidedOrder.chatId);
+          if (guidedOrder?.pendingMessage && pendingMessage !== guidedOrder.pendingMessage) {
+            // Another request committed between the early read and account admission. Its saved
+            // inputs must be reloaded before doing provider work or pricing the retry.
+            return attachSessionCookie(NextResponse.json({ error: "Beställningen har sparats. Försök bygga igen." }, { status: 409 }));
+          }
+        }
         // `prepareGenerationCredits` holds account admission through the response.
         // Pricing is still only an eligibility check. Prewarm is deliberately
         // lease-bound by the canonical rate-limit subject (verified user, else
@@ -418,7 +456,10 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             // the wrong scaffold. Pre-existing for the keyword pick below too —
             // closing it means making brief generation wait for the embedding
             // scaffold resolution, which costs a round-trip on every init.
-            (resolveVariantForStyleChoice(preMatchScaffold.id, parsedMeta.styleChoiceHint) ??
+            ((parsedMeta.initBuildChoices?.variantId
+              ? getVariantById(preMatchScaffold.id, parsedMeta.initBuildChoices.variantId)
+              : null) ??
+            resolveVariantForStyleChoice(preMatchScaffold.id, parsedMeta.styleChoiceHint) ??
             pickScaffoldVariant({
               prompt: message,
               scaffoldId: preMatchScaffold.id,
@@ -435,6 +476,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           : null;
         const variantHints = buildVariantHintsForBrief(preMatchScaffold, preMatchVariant);
         const variantHintsText = formatBriefBuildChoicesForPrompt({
+          ...parsedMeta.initBuildChoices,
           buildIntent: parsedMeta.buildIntentExplicit && metaBuildIntent !== "template" ? metaBuildIntent : undefined,
           scaffoldId: parsedMeta.scaffoldMode === "manual" ? parsedMeta.scaffoldId ?? undefined : undefined,
           pageCountHint: parsedMeta.pageCountHint ?? undefined,
@@ -719,6 +761,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             styleChoiceHint: parsedMeta.styleChoiceHint,
             colorModeHint: parsedMeta.colorModeHint,
             buildIntentExplicit: parsedMeta.buildIntentExplicit,
+            initBuildChoices: parsedMeta.initBuildChoices,
             complexityHint: parsedMeta.complexityHint,
             brief: effectiveBrief,
             themeColors: parsedMeta.themeColors,
@@ -763,6 +806,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
 
           const plannerChatDbStartedAt = Date.now();
           const plannerBoot = await createChatAfterAcquiringInitLock({
+            guidedOrder, message, initOptions: submittedOptions,
             projectId: projectIdForChat,
             owner: {
               userId: creditCheck.user.id,
@@ -774,6 +818,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             systemPrompt: planSystemPrompt,
             scaffoldId: planOrchestration.resolvedScaffold?.id,
           });
+          if (plannerBoot.status === "existing") return reopenGuidedChat(plannerBoot.chatId);
           if (plannerBoot.status === "project_limit") {
             return attachSessionCookie(
               NextResponse.json(projectLimitResponseBody(plannerBoot.denial), { status: 403 }),
@@ -785,7 +830,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           acquiredGenerationLock = plannerBoot.lock;
           const plannerChat = plannerBoot.chat;
           await attachCreateChatPromptLogChatId(createChatPromptLogId, plannerChat.id);
-          await chatRepo.addMessage(plannerChat.id, "user", message);
+          if (!guidedOrder) await chatRepo.addMessage(plannerChat.id, "user", message);
           // Tredje chat-skapande vägen (utöver own-engine och kontraktsgrinden):
           // brief och scaffold-embeddings har redan kört, och planner-strömmen
           // loggar mer förbrukning efter detta.
@@ -936,6 +981,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             styleChoiceHint: parsedMeta.styleChoiceHint,
             colorModeHint: parsedMeta.colorModeHint,
             buildIntentExplicit: parsedMeta.buildIntentExplicit,
+            initBuildChoices: parsedMeta.initBuildChoices,
             complexityHint: parsedMeta.complexityHint,
             brief: metaBrief,
             themeColors: metaThemeColors,
@@ -1021,6 +1067,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
 
           const engineChatDbStartedAt = Date.now();
           const initBoot = await createChatAfterAcquiringInitLock({
+            guidedOrder, message, initOptions: submittedOptions,
             projectId: projectIdForChat,
             owner: {
               userId: creditCheck.user.id,
@@ -1032,6 +1079,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             systemPrompt: engineSystemPrompt,
             scaffoldId: resolvedScaffold?.id,
           });
+          if (initBoot.status === "existing") return reopenGuidedChat(initBoot.chatId);
           if (initBoot.status === "project_limit") {
             return attachSessionCookie(
               NextResponse.json(projectLimitResponseBody(initBoot.denial), { status: 403 }),
@@ -1054,7 +1102,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             }
           }
           await attachCreateChatPromptLogChatId(createChatPromptLogId, engineChat.id);
-          await chatRepo.addMessage(
+          if (!guidedOrder) await chatRepo.addMessage(
             engineChat.id,
             "user",
             message,
@@ -1175,6 +1223,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
               variantSelection: finalized.variantSelection,
               variantTemplateId: finalized.variantTemplateId,
               sources: finalized.sources,
+              dynamicContextPruning: finalized.dynamicContextPruning,
             }),
             engineModel: generatorModel,
             optimizedMessage,
@@ -1205,6 +1254,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
       } catch (err) {
         if (acquiredGenerationLock) {
           await releaseChatGenerationLock(acquiredGenerationLock).catch(() => {});
+        }
+        if (err instanceof GuidedChatStartError) {
+          return attachSessionCookie(NextResponse.json({ error: err.message }, { status: err.status }));
         }
         return buildStreamErrorResponse({
           err,

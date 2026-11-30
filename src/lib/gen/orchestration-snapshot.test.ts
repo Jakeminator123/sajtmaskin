@@ -16,6 +16,14 @@ import {
 } from "./orchestration-snapshot";
 import { buildImportedRepoBaselineSnapshot } from "@/lib/templates/imported-repo-contract";
 
+it("keeps per-run prompt block decisions out of the bounded chat continuity snapshot", () => {
+  const snapshot = buildPersistedOrchestrationSnapshot({
+    streamMeta: { dynamicContextPruning: { keptBlockKeys: ["must_have"], truncatedBlockKeys: [] } },
+    chatId: "chat", versionId: "version",
+  });
+  expect(snapshot).not.toHaveProperty("dynamicContextPruning");
+});
+
 describe("follow-up contract prior build intent", () => {
   it.each([
     [{ buildIntent: "website", buildSpec: { buildIntent: "app" } }, "website"],
@@ -470,6 +478,8 @@ function realisticStreamMeta(): Record<string, unknown> {
       source: "keyword",
       score: 8,
       runnerUpScore: 3,
+      runnerUpId: "nature-flow",
+      hintScore: 8,
       margin: 5,
       hintId: "warm-editorial",
       finalId: "warm-editorial",
@@ -528,6 +538,8 @@ describe("capability-signalnycklar överlever nyckelbudgeten (spår 01 steg 3)",
       source: "keyword",
       score: 8,
       runnerUpScore: 3,
+      runnerUpId: "nature-flow",
+      hintScore: 8,
       margin: 5,
       hintId: "warm-editorial",
       finalId: "warm-editorial",

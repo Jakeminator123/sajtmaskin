@@ -449,6 +449,9 @@ export async function recordPreviewRuntimeOutcomeForVersion(
   }
 }
 
+/** The generation order belongs to this version and file revision, independent of chat continuity. */
+export { getVersionHeroChoice } from "./version-hero-orders";
+
 export async function getTelemetryForVersion(versionId: string) {
   assertDbConfigured();
   return db

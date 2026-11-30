@@ -410,6 +410,37 @@ describe("finalizeAndSaveVersion", () => {
     const args = () => ({ accumulatedContent: BASIC_GENERATED_CONTENT, chatId: "chat_1", model: "gpt-5.4",
       urlMap: {}, startedAt: Date.now() - 500, resolvedScaffold: null });
 
+    it("carries the explicit order through the generation package, real preflight and saved version", async () => {
+      const { resolveOrchestrationBase } = await import("@/lib/gen/orchestrate/resolve-base");
+      const { buildGenerationInputPackage } = await import("@/lib/gen/orchestrate/generation-package");
+      const choice = { kind: "video", placement: "after-title", url: "https://example.test/selected.mp4" } as const;
+      const order = { source: { versionId: "v1", filesRevision: "a".repeat(32) },
+        base: { versionId: "v2", filesRevision: "b".repeat(32) }, choice };
+      const prompt = "Tillämpa herovalet från v1 på startsidan.";
+      const base = await resolveOrchestrationBase({ prompt, buildIntent: "website", scaffoldMode: "off",
+        generationMode: "followUp", previousFilesCount: 2 }, { includeRemoteUiRecipes: false });
+      expect(base.buildSpec.initBuildChoices).toBeUndefined();
+      const generationInput = buildGenerationInputPackage(base, { prompt, confirmedHeroOrder: order }, {
+        engineSystemPrompt: "", dynamicContext: "", dynamicContextBlocks: [],
+        dynamicContextPruning: { budgetTokens: 100, usedTokens: 0, keptBlockKeys: [], droppedBlockKeys: [] },
+        variantId: null, variantSelection: { source: "hash", score: null, runnerUpScore: null, margin: null, hintId: null, finalId: null, changedFromHint: false },
+        variantTemplateId: null, variantTemplateReferenceAttachments: [],
+      });
+      const page = { path: "src/app/page.tsx", language: "tsx",
+        content: 'export default function Page(){return <main><section data-sajtmaskin-hero=""><div className="grid lg:grid-cols-2"><video data-sajtmaskin-hero-media="" controls src="'
+          + choice.url + '"/><h1>Kafé</h1></div></section></main>}' };
+      const accumulatedContent = mockFinalizeEmissions([page]);
+      await finalizeAndSaveVersion({ ...args(), generationInput, accumulatedContent });
+      const [, , bytes, opts] = addAssistantMessageAndCreateDraftVersion.mock.calls[0];
+      const writtenPage = (JSON.parse(bytes) as CodeFile[]).find((file) => file.path.endsWith("app/page.tsx"))!.content;
+      expect(writtenPage).toContain(choice.url);
+      expect(writtenPage).toContain("lg:grid-cols-1");
+      expect(writtenPage.indexOf("<video")).toBeGreaterThan(writtenPage.indexOf("<h1"));
+      expect(opts.confirmedHeroOrder).toEqual(order);
+      expect(createGenerationTelemetryRecord).toHaveBeenCalledWith(expect.objectContaining({
+        assessedFilesJson: bytes, meta: expect.objectContaining({ buildSpec: expect.objectContaining({ initBuildChoices: { heroChoice: choice } }) }),
+      }));
+    });
     it("passes decided typed inputs and actual observations to the atomic creator before post-commit work", async () => {
       const generationInput = input();
       const result = await finalizeAndSaveVersion({ ...args(), generationInput,

@@ -5,6 +5,7 @@ import { POST } from "./route";
 const getVersion = vi.hoisted(() => vi.fn());
 const getRequestUserId = vi.hoisted(() => vi.fn(async () => "user_1"));
 const runProductPostcheck = vi.hoisted(() => vi.fn());
+const getVersionHeroChoice = vi.hoisted(() => vi.fn());
 const emitBusEvent = vi.hoisted(() => vi.fn());
 const beginLiveReviewSession = vi.hoisted(() => vi.fn());
 const finishLiveReviewSession = vi.hoisted(() => vi.fn());
@@ -52,6 +53,8 @@ vi.mock("@/lib/observability/llm-usage", () => ({
   setLlmUsageContext,
   safeUsageOwnerId: async (lookup: () => Promise<string | null>) => lookup(),
 }));
+
+vi.mock("@/lib/db/services/generation-telemetry", () => ({ getVersionHeroChoice }));
 
 vi.mock("@/lib/gen/verify/product-postcheck", () => ({
   runProductPostcheck,
@@ -188,6 +191,7 @@ function setF2ProductPostcheck(value: boolean): void {
 describe("POST product-postcheck", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    getVersionHeroChoice.mockResolvedValue(null);
     resolveUserRequestForVersion.mockReturnValue({ text: "", source: "empty" });
     setF2ProductPostcheck(false);
     readProductPostcheckVerdictForVersion.mockResolvedValue({
@@ -429,6 +433,8 @@ describe("POST product-postcheck", () => {
   });
 
   it("feature flag on + preview URL => kör server-helper efter version-scope-check", async () => {
+    const heroChoice = { kind: "video", placement: "after-title", url: "https://media.example.com/hero.mp4" };
+    getVersionHeroChoice.mockResolvedValue(heroChoice);
     setF2ProductPostcheck(true);
     getVersion.mockResolvedValue({ version: { id: "v1", files_revision: "rev_n" } });
     runProductPostcheck.mockResolvedValue({
@@ -450,7 +456,9 @@ describe("POST product-postcheck", () => {
     expect(body.skipped).toBe(false);
     expect(body.warningCount).toBe(1);
     expect(getVersion).toHaveBeenCalled();
+    expect(getVersionHeroChoice).toHaveBeenCalledWith("v1", "rev_n");
     expect(runProductPostcheck).toHaveBeenCalledWith({
+      heroChoice,
       previewUrl: "https://vm-fly-jakem.fly.dev/chat_1",
       chatId: "chat_1",
       versionId: "v1",
@@ -543,6 +551,7 @@ describe("POST product-postcheck", () => {
       params: Promise.resolve({ chatId: "chat_1" }),
     });
     expect(res.status).toBe(404);
+    expect(getVersionHeroChoice).not.toHaveBeenCalled();
     expect(runProductPostcheck).not.toHaveBeenCalled();
   });
 

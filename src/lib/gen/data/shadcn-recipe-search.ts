@@ -23,6 +23,8 @@
  *   that the legacy path would have filled.
  */
 
+import { escapeRegexLiteral } from "@/lib/utils/unicode-word-boundary";
+import { isTermFullyNegated } from "@/lib/builder/prompt-negation";
 import { isAffirmativeEnvValue, sanitizeEnvString } from "@/lib/env-affirmative";
 import {
   loadCommunitySeedEntries,
@@ -100,7 +102,21 @@ export function pushCandidate(
 
 export function promptIncludes(prompt: string, terms: readonly string[]): boolean {
   const lower = prompt.toLowerCase();
-  return terms.some((term) => lower.includes(term));
+  // These are static literal keyword lists. Only a positive occurrence nominates UI.
+  return terms.some((term) => lower.includes(term) && !isTermFullyNegated(lower, new RegExp(escapeRegexLiteral(term), "iu")));
+}
+
+// A price is often a field of a catalog item. Ignore just that occurrence in
+// pricing UI discovery; the original brief and any independent pricing request survive.
+function pricingContext(prompt: string): string {
+  return prompt.replace(
+    /(?<![\p{L}\p{N}])(?:bröd(?:en)?|produkt(?:er(?:na)?)?|var(?:a|or(?:na)?)|artik(?:el|lar(?:na)?)|rätt(?:er(?:na)?)?|tjänst(?:er(?:na)?)?)\s+med\s+(?:(?:sitt|sina|respektive)\s+)?(?:styck)?pris(?:er)?(?![\p{L}\p{N}])/giu,
+    "",
+  );
+}
+
+export function requestsPricingUi(prompt: string): boolean {
+  return promptIncludes(pricingContext(prompt), ["pricing", "pris", "paket", "abonnemang"]);
 }
 
 /** Section vocabulary → community section types (Swedish + English). */
@@ -131,7 +147,7 @@ export function detectSectionTypes(prompt: string): string[] {
     },
   ];
   return sectionPatterns
-    .filter(({ terms }) => promptIncludes(prompt, terms))
+    .filter(({ terms, sectionType }) => promptIncludes(sectionType === "pricing" ? pricingContext(prompt) : prompt, terms))
     .map(({ sectionType }) => sectionType);
 }
 
@@ -244,7 +260,7 @@ export function buildRecipeSearchIntents(
   if (promptIncludes(prompt, ["login", "inloggning", "signup", "registrering"])) {
     add("login", "prompt explicitly asks for auth UI", 94, "keyword");
   }
-  if (promptIncludes(prompt, ["pricing", "pris", "paket", "abonnemang"])) {
+  if (requestsPricingUi(prompt)) {
     add("card", "prompt explicitly asks for pricing/package UI", 88, "keyword");
     add("tabs", "pricing often benefits from billing-cycle tabs", 65, "keyword");
   }

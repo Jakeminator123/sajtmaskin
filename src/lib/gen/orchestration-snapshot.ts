@@ -146,6 +146,8 @@ export function sanitizeOrchestrationSnapshotForStorage(
   }
   if (keyCount.n > MAX_KEYS) return out;
   for (const [k, v] of Object.entries(input)) {
+    // Per-run block decisions live in version telemetry. The continuity snapshot caps arrays.
+    if (depth === 0 && k === "dynamicContextPruning") continue;
     if (depth === 0 && PROTECTED_TOP_LEVEL_KEY_SET.has(k)) continue;
     if (depth === 0 && (capabilitySignalsWritten.has(k) || k === "contractIntegrations")) continue;
     if (keyCount.n > MAX_KEYS) break;
@@ -250,7 +252,12 @@ export function mergePersistedOrchestrationSnapshots(
   if (typeof base.variantId === "string" && next.variantId === null) {
     merged.variantId = base.variantId;
   }
-  if (typeof base.variantTemplateId === "string" && next.variantTemplateId === null) {
+  const templateDecision = isPlainObjectRecord(next.variantSelection)
+    ? next.variantSelection.templateDecision
+    : null;
+  // An evaluated redesign may deliberately clear the previous template.
+  const abstained = isPlainObjectRecord(templateDecision) && templateDecision.status === "abstained";
+  if (typeof base.variantTemplateId === "string" && next.variantTemplateId === null && !abstained) {
     merged.variantTemplateId = base.variantTemplateId;
   }
   if (typeof base.scaffoldId === "string" && next.scaffoldId === null) {

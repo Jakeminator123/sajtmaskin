@@ -191,6 +191,36 @@ describe("runFinalizePreflight", () => {
     runAutoFix.mockResolvedValue({ fixedContent: "", fixes: [], warnings: [], dependencies: [] });
   });
 
+  it("persists and previews the same stacked hero when the build spec carries a customer choice", async () => {
+    const source = `export default function Page() {
+      return <main>
+        <section data-sajtmaskin-hero>
+          <div className="grid lg:grid-cols-2">
+            <h1>Välkommen till vårt kvarterskafé</h1>
+            <video data-sajtmaskin-hero-media src="https://example.test/cafe.mp4" controls />
+          </div>
+        </section>
+        <section><h2>Från disken</h2><p>${"Kardemummabullar och kaffe. ".repeat(12)}</p></section>
+      </main>
+    }`;
+    buildPreviewHtml.mockReturnValue("<html>preview</html>");
+    const result = await runFinalizePreflight({
+      chatId: "chat-hero",
+      model: "test",
+      filesJson: JSON.stringify([{ path: "app/page.tsx", content: source, language: "tsx" }]),
+      buildSpec: {
+        initBuildChoices: {
+          heroChoice: { kind: "video", placement: "before-title", url: "https://example.test/cafe.mp4" },
+        },
+      } as NonNullable<Parameters<typeof runFinalizePreflight>[0]["buildSpec"]>,
+    });
+    const home = result.finalizedFilesForPreview.find(file => file.path === "app/page.tsx")!.content;
+    expect(home).toContain('className="grid lg:grid-cols-1"');
+    expect(home.indexOf("<video")).toBeLessThan(home.indexOf("<h1"));
+    expect(JSON.parse(result.filesJson)).toContainEqual(expect.objectContaining({ path: "app/page.tsx", content: home }));
+    expect(result.postMergeFixes).toContainEqual(expect.objectContaining({ fixer: "selected-hero-placement", file: "app/page.tsx" }));
+  });
+
   it("threads project env artifact scope into scaffold completion", async () => {
     buildPreviewHtml.mockReturnValue("<html><body>preview</body></html>");
     const projectEnvLocalOptions = {

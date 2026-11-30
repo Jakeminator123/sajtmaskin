@@ -57,7 +57,7 @@ export function renderScaffoldVariantBlock(
     `- **Variant:** ${effectiveVariant.label} (\`${effectiveVariant.id}\`)`,
     `- **Scaffold:** \`${effectiveVariant.scaffoldId}\``,
     `- **Color mode:** ${effectiveVariant.colorMode}`,
-    `- **Signature motif:** ${effectiveVariant.signatureMotif}`,
+    ...(effectiveVariant.signatureMotif ? [`- **Signature motif:** ${effectiveVariant.signatureMotif}`] : []),
   ];
   if (effectiveVariant.description) {
     parts.push(`- **Variant purpose:** ${effectiveVariant.description}`);
@@ -182,7 +182,7 @@ export function renderDesignPriorityBlock(): string[] {
     "",
     "When multiple sources suggest different colors, fonts, or visual direction, follow this order:",
     "1. User-locked theme tokens (if set in builder UI) — absolute, never override",
-    "2. Brief visual direction (colorPalette, typography, tone, domainProfile) — primary design intent",
+    "2. Colors and visual direction explicitly requested by the user, then the brief (colorPalette, typography, tone, domainProfile)",
     "3. Scaffold Variant defaults (theme tokens, font pairings, signature motif, prompt hints) — fallback when brief is silent",
     "4. Static core defaults — fallback values from Core Rules when neither brief nor variant provides guidance",
     "",

@@ -38,6 +38,7 @@
  * from `./index.ts` (barrel). No behavior change.
  */
 
+import { projectInitVariant } from "./init-variant";
 import { debugLog } from "@/lib/utils/debug";
 import { SCAFFOLD_PROTECTED_PATHS } from "../scaffolds/protected-paths";
 import { pickScaffoldVariant } from "../scaffold-variants";
@@ -190,7 +191,7 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
   // only runs when buildDynamicContext is called outside the standard
   // orchestrate flow (e.g. legacy tests, snapshot rendering) — keeping it
   // sync avoids forcing this whole function async.
-  const effectiveVariant =
+  const selectedVariant =
     resolvedVariant ??
     pickScaffoldVariant({
       prompt: fallbackVariantPrompt,
@@ -203,6 +204,10 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
       generationMode,
       sessionSeed,
     });
+
+  const effectiveVariant = selectedVariant && !isFollowUp
+    ? projectInitVariant(selectedVariant, options)
+    : selectedVariant;
 
   const parts: string[] = [];
   parts.push(...renderGenerationModeBlock(isFollowUp));
@@ -385,12 +390,13 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
     kept: keptKeys.has(block.key),
   }));
 
-  if (budgeted.droppedKeys.length > 0) {
+  if (budgeted.droppedKeys.length > 0 || budgeted.truncatedKeys.length > 0) {
     try {
       debugLog("engine", "Dynamic context pruned to token budget", {
         budgetTokens,
         usedTokens: budgeted.usedTokens,
         droppedBlocks: budgeted.droppedKeys,
+        truncatedBlocks: budgeted.truncatedKeys,
         keptBlocks: budgeted.keptKeys,
       });
     } catch {
@@ -405,6 +411,7 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
       usedTokens: budgeted.usedTokens,
       droppedBlockKeys: budgeted.droppedKeys,
       keptBlockKeys: budgeted.keptKeys,
+      truncatedBlockKeys: budgeted.truncatedKeys,
     },
     blocks: blockTrace,
     variantId: effectiveVariant?.id ?? null,

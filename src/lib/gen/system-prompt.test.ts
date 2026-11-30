@@ -442,6 +442,15 @@ describe("buildDynamicContext", () => {
       const { context, pruning, blocks } = await buildDynamicContext({
         intent: "website",
         generationMode: "init",
+        customInstructions: "Keep these instructions. ".repeat(300) + "END_OF_INSTRUCTIONS",
+        variantTemplateInspiration: {
+          templateId: "budget-fixture",
+          title: "Optional reference",
+          category: "landing-pages",
+          archiveUrl: "https://example.com/reference.zip",
+          stillImageUrl: "https://example.com/still.png",
+          structuralReferences: [],
+        },
         brief: {
           projectTitle: "Acme",
           pages: [{ name: "Home", path: "/", purpose: "Marketing", sections: [{ type: "hero", heading: "Welcome" }] }],
@@ -464,9 +473,13 @@ describe("buildDynamicContext", () => {
       });
 
       expect(pruning.budgetTokens).toBe(900);
-      expect(pruning.usedTokens).toBeGreaterThan(0);
-      expect(context.length).toBeGreaterThan(0);
-      expect(pruning.droppedBlockKeys.length + pruning.keptBlockKeys.length).toBeGreaterThan(0);
+      const customKey = "custom_instructions_from_the_user";
+      expect(pruning.keptBlockKeys).toContain(customKey);
+      expect(pruning.truncatedBlockKeys).toEqual([customKey]);
+      expect(pruning.droppedBlockKeys).toContain("variant_template_inspiration");
+      expect(context).toContain("Keep these instructions.");
+      expect(context).not.toContain("END_OF_INSTRUCTIONS");
+      expect(context).not.toContain("Optional reference");
       expect(blocks.length).toBeGreaterThan(0);
       expect(blocks.some((block) => block.title === "Build Intent: Website")).toBe(true);
       expect(blocks.some((block) => block.kept)).toBe(true);

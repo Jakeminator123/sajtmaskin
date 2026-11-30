@@ -96,18 +96,30 @@ export interface PickScaffoldVariantInput {
   toneKeywords?: string[];
   generationMode?: "init" | "followUp";
   sessionSeed?: string;
+  /** Preliminary variant identity for diagnostics only. */
+  hintId?: string;
 }
 
 export type VariantSelectionSource =
   "style-choice" | "follow-up-lock" | "hint-fallback" | "explicit" | "keyword" | "embedding" | "hash";
+
+export type VariantTemplateDecisionReceipt =
+  | { status: "selected"; templateId: string; reason: string }
+  | { status: "abstained" | "skipped"; templateId: null; reason: string };
 
 /** Compact, JSON-safe receipt for the variant decision. */
 export interface VariantSelection {
   source: VariantSelectionSource;
   score: number | null;
   runnerUpScore: number | null;
+  /** Highest-scoring alternative to the actual pick, including after hash rotation. */
+  runnerUpId?: string;
+  /** Score from this ranking, only when the preliminary variant was scored. */
+  hintScore?: number;
   margin: number | null;
   hintId: string | null;
   finalId: string | null;
   changedFromHint: boolean;
+  /** Decision in this generation. Absent on historical and pre-finalization receipts. */
+  templateDecision?: VariantTemplateDecisionReceipt;
 }

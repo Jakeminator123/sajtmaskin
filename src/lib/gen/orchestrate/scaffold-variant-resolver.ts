@@ -55,6 +55,7 @@ export async function resolveScaffoldVariantWithReceipt(
   extraStyleKeywords?: string[],
   extraToneKeywords?: string[],
   rawPrompt?: string,
+  hintId?: string,
 ): Promise<{ variant: ScaffoldVariant | null; selection: VariantSelection }> {
   const briefStyleKeywords = Array.isArray(
     (brief as { visualDirection?: { styleKeywords?: unknown } } | null)?.visualDirection
@@ -107,6 +108,7 @@ export async function resolveScaffoldVariantWithReceipt(
   return pickScaffoldVariantAsyncWithReceipt({
     prompt,
     rawPrompt,
+    hintId,
     scaffoldId: (scaffoldId as ScaffoldVariant["scaffoldId"] | null | undefined) ?? null,
     styleKeywords,
     toneKeywords,

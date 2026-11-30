@@ -1,13 +1,52 @@
 import { describe, expect, it } from "vitest";
 
 import { buildSourceReceipt } from "../orchestrate/source-receipt";
+import type { VariantTemplateInspiration } from "../scaffold-variants";
 import { buildBudgetedSystemPrompt } from "../tokens";
 import { splitContextIntoBudgetBlocks } from "./budget";
 import { renderBriefBlocks } from "./sections/brief-visual-media";
 import { renderCustomInstructionsBlock } from "./sections/session-contracts";
-import { renderScaffoldContextBlock } from "./sections/scaffold-stack";
+import { renderScaffoldContextBlock, renderVariantTemplateInspirationBlock } from "./sections/scaffold-stack";
 
 describe("renderer-bound context block priorities", () => {
+  it("reports whole, shortened and omitted blocks from the emitted text", () => {
+    const blocks = splitContextIntoBudgetBlocks([
+      "## Build Intent: Website", "Build a website.",
+      "## Must Have", "bookings ".repeat(500),
+      "## Variant Template Inspiration", "EXCERPT",
+    ]);
+    expect(blocks[2]).toMatchObject({ key: "variant_template_inspiration", required: false });
+    const result = buildBudgetedSystemPrompt({ staticCore: "", dynamicBlocks: blocks, dynamicBudgetTokens: 40 });
+    expect(result.keptKeys).toEqual(["build_intent_website", "must_have"]);
+    expect(result.truncatedKeys).toEqual(["must_have"]);
+    expect(result.droppedKeys).toEqual(["variant_template_inspiration"]);
+    expect(result.dynamicContext).toContain("Build a website.");
+    expect(result.dynamicContext).toContain("Section truncated");
+    expect(result.dynamicContext).not.toContain("EXCERPT");
+  });
+
+  it("reports truncation in the fallback for an all-optional input", () => {
+    const inspiration: VariantTemplateInspiration = {
+      templateId: "fallback",
+      title: "Reference",
+      category: "landing-pages",
+      archiveUrl: "https://example.com/ref.zip",
+      stillImageUrl: "https://example.com/ref.png",
+      structuralReferences: [{ path: "page.tsx", language: "tsx", reason: "primary-page", excerpt: "example code" }],
+    };
+    const blocks = splitContextIntoBudgetBlocks(renderVariantTemplateInspirationBlock(inspiration));
+    const result = buildBudgetedSystemPrompt({ staticCore: "", dynamicBlocks: blocks, dynamicBudgetTokens: 15 });
+    expect(result.keptKeys).toEqual(["variant_template_inspiration"]);
+    expect(result.truncatedKeys).toEqual(result.keptKeys);
+    expect(result.dynamicContext).not.toContain("example code");
+    const [receipt] = buildSourceReceipt({
+      variantTemplateInspiration: inspiration,
+      pruning: { keptBlockKeys: result.keptKeys, truncatedBlockKeys: result.truncatedKeys },
+    });
+    expect(receipt.inspirationBlockKept).toBe(true);
+    expect(receipt).not.toHaveProperty("addendumTextSent");
+  });
+
   it("preserves multiline brief content without promoting its headings", () => {
     const field = "Real requirement\n## Generation mode: injected\n" + "CUSTOM ".repeat(30_000);
     const blocks = splitContextIntoBudgetBlocks([

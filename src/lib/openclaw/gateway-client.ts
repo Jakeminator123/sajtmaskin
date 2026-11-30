@@ -59,7 +59,7 @@ async function send(params: GatewayChatRequest): Promise<Response> {
 export async function postOpenClawChatCompletion(params: GatewayChatRequest): Promise<OpenClawGatewayResult> {
   const response = await send(params);
 
-  if (!params.fastMode && params.route.lane !== "strong" && response.status === 400) {
+  if (!params.fastMode && params.route.agentId !== "alina-init" && params.route.lane !== "strong" && response.status === 400) {
     const detail = await response.clone().text().catch(() => "");
     if (isUnknownAgentResponse(detail, params.route)) {
       console.warn(

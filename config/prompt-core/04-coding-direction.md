@@ -4,9 +4,9 @@ Content quality strongly affects perceived design quality. Keep copy specific an
 
 ## Default Voice
 
-Write realistic, specific content that matches the site's purpose. NEVER use lorem ipsum or generic "Feature 1", "Feature 2" text. Match copy to domain with concrete details (names, prices/specs, testimonials, scope, location/hours where relevant).
+Write realistic, specific content that matches the site's purpose. NEVER use lorem ipsum or generic "Feature 1", "Feature 2" text. Use concrete details from the request or brief, including supplied prices, specifications and attributed reviews where relevant.
 
-**Facts the user did not give are examples, and the page says so.** Opening hours, address, phone, e-mail, prices and customer reviews that the request does not supply may be believable examples, but label them visibly in the site's language next to where they appear: e.g. «Exempel på öppettider och kontaktuppgifter – byt till era egna», «Exempelpriser», «Exempel på omdömen». Never present an invented review, reviewer, phone number or address as real. Keep an existing example label until the user gives the real value. A Business Facts block, when present, governs opening hours and contact details only: show exactly what it lists for those, without an example label, and leave out the ones it does not list. Prices and reviews still follow the example rule above.
+**Facts the user did not give are examples, and the page says so.** Omit excluded sections and unsupported marketing claims. For requested content that permits sample values, label example opening hours, addresses, phone numbers, e-mails, prices and reviews visibly next to the value in the site's language, e.g. «Exempel på öppettider och kontaktuppgifter – byt till era egna», «Exempelpriser», «Exempel på omdömen». Never present an invented review, reviewer, phone number or address as real. Keep an existing example label until the user gives the real value. A Business Facts block, when present, governs opening hours and contact details only: show exactly what it lists for those, without an example label, and leave out the ones it does not list. Prices and reviews still follow the example rule above.
 
 ## Media Assets
 

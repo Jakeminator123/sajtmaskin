@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -92,6 +92,8 @@ interface GeneratedConfig {
       models: Record<string, { agentRuntime?: { id: string }; params?: { thinking: string } }>;
     };
     entries: Record<string, {
+      workspace: string;
+      agentDir: string;
       model: { primary: string; fallbacks: string[] };
       thinkingDefault: string;
       skills: string[];
@@ -142,6 +144,7 @@ function createBootSandbox() {
   const seed = path.join(sandbox, "seed");
   const binDir = path.join(sandbox, "bin");
   mkdirSync(path.join(seed, "workspace"), { recursive: true });
+  cpSync(path.join(REPO_ROOT, "infra/openclaw/config/alina-init"), path.join(seed, "alina-init"), { recursive: true });
   mkdirSync(binDir, { recursive: true });
   writeFileSync(path.join(seed, "IDENTITY.md"), "# stub identity\n");
 
@@ -216,6 +219,12 @@ describe.skipIf(!shell)("docker-entrypoint.sh config generation", { timeout: 30_
     expect(trace()).toEqual(["doctor", "doctor", "gateway"]);
     const config = JSON.parse(readFileSync(path.join(home, "gateway-config.json"), "utf8"));
     expect(config.gateway.auth.token).toBe("test-token");
+    const workspace = path.join(home, "workspace-alina-init");
+    const skill = readFileSync(path.join(workspace, "skills/guida-sajtbygge/SKILL.md"), "utf8");
+    const instructions = readFileSync(path.join(workspace, "AGENTS.md"), "utf8");
+    const skillBody = skill.slice(skill.indexOf("# Guida"));
+    expect(instructions.replace(/\r\n/g, "\n").trim()).toEqual(skillBody.replace(/\r\n/g, "\n").trim());
+    expect(readFileSync(path.join(workspace, "IDENTITY.md"), "utf8")).toContain("Alina");
   });
 
   it("pins the OpenClaw package used by production rebuilds", () => {
@@ -254,17 +263,19 @@ describe.skipIf(!shell)("docker-entrypoint.sh config generation", { timeout: 30_
       "sajtagenten",
       "sajtagenten-balanced",
       "sajtagenten-fast",
+      "alina-init",
     ]);
     expect(config.gateway.http.endpoints.chatCompletions.enabled).toBe(true);
   });
 
-  it("pins per-lane thinking and a minimal no-skill tool surface", () => {
+  it("keeps the original lanes isolated from the Alina project skill", () => {
     const config = bootAndReadConfig({});
 
     expect(Object.values(config.agents.entries).map((agent) => agent.thinkingDefault)).toEqual([
       "high",
       "medium",
       "low",
+      "high",
     ]);
     expect(config.tools).toEqual({
       profile: "minimal",
@@ -273,10 +284,14 @@ describe.skipIf(!shell)("docker-entrypoint.sh config generation", { timeout: 30_
     });
     expect(config.agents.defaults.skipBootstrap).toBe(true);
     expect(config.agents.defaults.skills).toEqual([]);
-    for (const agent of Object.values(config.agents.entries)) {
-      expect(agent.skills).toEqual([]);
+    for (const [id, agent] of Object.entries(config.agents.entries)) {
+      expect(agent.skills).toEqual(id === "alina-init" ? ["guida-sajtbygge"] : []);
       expect(agent.tools).toEqual(config.tools);
     }
+    const alina = config.agents.entries["alina-init"];
+    expect(alina.workspace).not.toBe(config.agents.entries.sajtagenten.workspace);
+    expect(alina.agentDir).not.toBe(config.agents.entries.sajtagenten.agentDir);
+    expect(alina.model).toEqual(config.agents.defaults.model);
   });
 
   it("enforces bounded session retention on the persistent disk", () => {

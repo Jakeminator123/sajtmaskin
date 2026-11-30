@@ -27,6 +27,7 @@ import {
 export async function persistTelemetryRecord(params: {
   chatId: string;
   versionId: string;
+  assessedFilesJson?: string;
   resolvedScaffold: ScaffoldManifest | null;
   scaffoldSelection: Record<string, unknown> | null;
   model: string;
@@ -175,6 +176,7 @@ export async function persistTelemetryRecord(params: {
     };
     if (buildSpec) {
       telemetryMeta.buildSpec = {
+        ...(buildSpec.initBuildChoices && { initBuildChoices: buildSpec.initBuildChoices }),
         generationMode: buildSpec.generationMode,
         changeScope: buildSpec.changeScope,
         qualityTarget: buildSpec.qualityTarget,
@@ -215,6 +217,11 @@ export async function persistTelemetryRecord(params: {
       telemetryMeta.sources = sources;
     }
 
+    const pruning = orchestrationStreamMeta?.dynamicContextPruning;
+    if (pruning && typeof pruning === "object" && !Array.isArray(pruning)) {
+      telemetryMeta.dynamicContextPruning = pruning;
+    }
+
     const variantSelection = orchestrationStreamMeta?.variantSelection;
     if (variantSelection && typeof variantSelection === "object" && !Array.isArray(variantSelection)) {
       telemetryMeta.variantSelection = variantSelection;
@@ -243,6 +250,7 @@ export async function persistTelemetryRecord(params: {
     const telemetryRecord = await createGenerationTelemetryRecord({
       chatId,
       versionId,
+      ...(params.assessedFilesJson !== undefined && { assessedFilesJson: params.assessedFilesJson }),
       scaffoldId: resolvedScaffold?.id ?? null,
       scaffoldSelectionMethod,
       scaffoldSelectionConfidence,

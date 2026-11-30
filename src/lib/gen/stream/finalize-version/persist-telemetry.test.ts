@@ -56,6 +56,44 @@ describe("persistTelemetryRecord — dossier-val (Fas 0)", () => {
     createGenerationTelemetryRecord.mockResolvedValue({ id: "tel_1" });
   });
 
+  it("binds just the confirmed hero to the new follow-up version's written contents", async () => {
+    const { resolveOrchestrationBase } = await import("@/lib/gen/orchestrate/resolve-base");
+    const hero = { kind: "video", placement: "after-title", url: "https://assets.test/test.mp4" } as const;
+    const { buildSpec } = await resolveOrchestrationBase({
+      prompt: "Tillämpa mitt heroval på startsidan.", buildIntent: "website", scaffoldMode: "manual",
+      scaffoldId: "landing-page", previousFilesCount: 2, generationMode: "followUp",
+      initBuildChoices: { variantId: "old-variant", dossierIds: ["old-dossier"], heroChoice: { kind: "none" } },
+      confirmedHeroCorrection: hero,
+    }, { includeRemoteUiRecipes: false });
+    expect(buildSpec.initBuildChoices).toEqual({ heroChoice: hero });
+    const assessedFilesJson = JSON.stringify([{ path: "app/page.tsx", content: "<main/>" }]);
+    await persistTelemetryRecord(makeParams({ versionId: "version_2", assessedFilesJson, buildSpec }));
+    expect(createGenerationTelemetryRecord).toHaveBeenCalledWith(expect.objectContaining({
+      versionId: "version_2", assessedFilesJson, meta: expect.objectContaining({
+        buildSpec: expect.objectContaining({ initBuildChoices: { heroChoice: hero } }),
+      }),
+    }));
+  });
+
+  it("attaches the requested source and composition to the saved version", async () => {
+    const { resolveOrchestrationBase } = await import("@/lib/gen/orchestrate/resolve-base");
+    const choices = {
+      heroChoice: { kind: "video", placement: "after-title", url: "https://assets.test/mira.mp4" },
+      variantId: "minimal-studio", dossierIds: ["native-video-embed"],
+    } as const;
+    const initBuildChoices = { ...choices, dossierIds: [...choices.dossierIds] };
+    const { buildSpec } = await resolveOrchestrationBase({
+      prompt: "Miras portfolio", buildIntent: "website", generationMode: "init", scaffoldMode: "off",
+      embeddingScaffoldMatch: false, initBuildChoices,
+    }, { includeRemoteUiRecipes: false });
+    await persistTelemetryRecord(makeParams({ versionId: "ver_guided", buildSpec }));
+    expect(createGenerationTelemetryRecord).toHaveBeenCalledWith(expect.objectContaining({
+      versionId: "ver_guided", meta: expect.objectContaining({
+        buildSpec: expect.objectContaining({ initBuildChoices }),
+      }),
+    }));
+  });
+
   it("skriver meta.selectedDossierIds när dossiers valdes", async () => {
     await persistTelemetryRecord(
       makeParams({ selectedDossierIds: ["stripe-checkout", "clerk-auth"] }),
@@ -237,9 +275,23 @@ describe("persistTelemetryRecord — källkvitto", () => {
     const variantSelection = {
       source: "hint-fallback", score: null, runnerUpScore: null, margin: null,
       hintId: "nature-flow", finalId: "nature-flow", changedFromHint: false,
+      templateDecision: { status: "abstained", templateId: null, reason: "Ingen positiv träff." },
     };
     await persistTelemetryRecord(makeParams({ orchestrationStreamMeta: { variantSelection } }));
     expect(createGenerationTelemetryRecord.mock.calls[0][0].meta.variantSelection).toEqual(variantSelection);
+  });
+
+  it("keeps budget estimates separate from provider usage and preserves legacy receipts", async () => {
+    const dynamicContextPruning = {
+      budgetTokens: 900, usedTokens: 912, keptBlockKeys: ["must_have"],
+      truncatedBlockKeys: ["must_have"], droppedBlockKeys: ["variant_template_inspiration"],
+    };
+    await persistTelemetryRecord(makeParams({ orchestrationStreamMeta: { dynamicContextPruning } }));
+    const record = createGenerationTelemetryRecord.mock.calls[0][0];
+    expect(record.meta.dynamicContextPruning).toEqual(dynamicContextPruning);
+    expect(record.promptTokens).toBeNull();
+    await persistTelemetryRecord(makeParams());
+    expect(createGenerationTelemetryRecord.mock.calls[1][0].meta).not.toHaveProperty("dynamicContextPruning");
   });
 
   it("utelämnar nyckeln när sources är tom eller saknas", async () => {

@@ -32,6 +32,7 @@ import {
   buildInitBuildChoicesInstructions,
   buildInitBuildChoicesMeta,
   getCurrentInitBuildChoices,
+  readInitCompositionChoices,
   resetInitBuildChoices,
 } from "@/lib/builder/init-build-choices";
 
@@ -283,6 +284,7 @@ export function useSendMessage(
         }
         const thinkingForTier = enableThinking;
         const promptMeta: Record<string, unknown> = {
+          ...readInitCompositionChoices(initChoicesMeta),
           promptOriginal: messageText,
           promptFormatted: formattedMessage,
           formattedChanged: formattedMessage.trim() !== messageText.trim(),
@@ -341,6 +343,10 @@ export function useSendMessage(
           : activeVersionId?.trim();
         if (trimmedVersionId) {
           promptMeta.engineBaseVersionId = trimmedVersionId;
+        }
+        if (options.heroCorrectionFilesRevision && usedEngineBaseVersionOverride) {
+          promptMeta.heroCorrectionFilesRevision = options.heroCorrectionFilesRevision;
+          if (options.heroCorrectionSource) promptMeta.heroCorrectionSource = options.heroCorrectionSource;
         }
         // 5-2 stale-base gate (client half): on a regular follow-up the base is
         // the user's current builder selection, so tell the server which
@@ -638,6 +644,13 @@ export function useSendMessage(
           }
           if (handleStaleBaseVersion(response.status, errorData)) {
             return { status: "rejected", reason: "stale_base_version", turnRecorded: false };
+          }
+          if (response.status === 409 && errorData?.code === "hero_correction_unavailable") {
+            const message = "Öppna versionsdiagnostiken igen för att kontrollera det aktuella herovalet.";
+            toast.error(message);
+            mutateVersions();
+            settleRejectedTurn(message);
+            return { status: "rejected", reason: "hero_correction_unavailable", turnRecorded: false };
           }
           if (isSajtmaskinAuthRequired(errorData)) {
             savePendingBuilderDraft({

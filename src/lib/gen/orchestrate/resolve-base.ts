@@ -57,6 +57,7 @@ import {
   type ShadcnUiRecipe,
 } from "../data/shadcn-ui-recipes";
 import {
+  getDossierById,
   isExplicitDossierChoice,
   normalizeCapabilityId,
   resolveCapabilitiesPresentInVersion,
@@ -106,6 +107,7 @@ function routeNameForRestoredPath(path: string, buildIntent: BuildIntent): strin
  */
 export async function resolveOrchestrationBase(
   input: OrchestrationInput,
+  { includeRemoteUiRecipes = true }: { includeRemoteUiRecipes?: boolean } = {},
 ): Promise<OrchestrationBase> {
   const {
     prompt,
@@ -169,6 +171,7 @@ export async function resolveOrchestrationBase(
   });
   const resolvedMode: "init" | "followUp" =
     generationMode ?? (isOrchestrationFollowUp ? "followUp" : "init");
+  const initBuildChoices = resolvedMode === "init" && !input.importedRepoMode ? input.initBuildChoices : undefined;
   const capabilityRemovalPrompt =
     input.rawPrompt ?? input.capabilitiesPrompt ?? input.prompt ?? "";
   const capabilityRemoval =
@@ -254,7 +257,7 @@ export async function resolveOrchestrationBase(
   // `prompt` can carry previous-file dumps that mention "quality gate".
   const repairIntentPrompt = input.rawPrompt ?? input.capabilitiesPrompt ?? prompt;
   const freezeUiRecipesForRepair = isTargetedRepairPrompt(repairIntentPrompt);
-  const uiRecipesPromise = freezeUiRecipesForRepair
+  const uiRecipesPromise = freezeUiRecipesForRepair || !includeRemoteUiRecipes
     ? Promise.resolve([] as ShadcnUiRecipe[])
     : resolveShadcnUiRecipes({
         capabilities,
@@ -662,6 +665,9 @@ export async function resolveOrchestrationBase(
     inheritQualityTargetFromPriorVersion(
       input.chatId,
       deriveBuildSpec({
+        initBuildChoices: resolvedMode === "followUp" && !input.importedRepoMode && input.confirmedHeroCorrection
+          ? { heroChoice: input.confirmedHeroCorrection }
+          : initBuildChoices,
         prompt: buildSpecPrompt ?? prompt,
         buildIntent: effectiveBuildIntent,
         generationMode: resolvedMode,
@@ -730,16 +736,25 @@ export async function resolveOrchestrationBase(
         !isCapabilityNegated(rawDossierPrompt, "video-embed")
           ? ["video-embed"]
           : [];
+      const pickedDossiers = (initBuildChoices?.dossierIds ?? [])
+        .map((id) => getDossierById(id)).filter((entry) => entry !== null);
+      const pinnedDossierIds = pickedDossiers.map((entry) => entry.id);
+      const pickedCapabilities = pickedDossiers.map((entry) => entry.capability);
+      // Physics uses the existing renderer dossier as its shell.
+      if (pickedCapabilities.includes("physics-3d")) pickedCapabilities.push("visual-3d");
       const mergedCapsRaw = Array.from(
         new Set([
           ...briefCapsArray.map((c) => c.toLowerCase()),
           ...inferredCapabilityIds,
           ...callerProvidedCapabilityIds,
           ...attachmentCapabilityIds,
+          ...pickedCapabilities,
+          ...(initBuildChoices?.heroChoice?.kind === "video" ? ["video-embed"] : []),
         ]),
       );
       const promptFilter = filterDossierCapabilitiesForPromptWithMutes({
         capabilities: mergedCapsRaw,
+        explicitCapabilities: pickedCapabilities,
         prompt: rawDossierPrompt,
         previewPolicy: buildSpec.previewPolicy,
       });
@@ -761,6 +776,7 @@ export async function resolveOrchestrationBase(
         // faller tillbaka på `mutedCapabilities` och därmed på samma default.
         mutedDossierIds = selectDossiersForRequest({
           requestedCapabilities: mutedCapabilities,
+          pinnedDossierIds,
           disableBriefFallback: true,
           promptText: input.rawPrompt ?? input.capabilitiesPrompt ?? input.prompt,
           configuredEnvKeys: input.configuredEnvKeys,
@@ -870,6 +886,7 @@ export async function resolveOrchestrationBase(
         // restoring speculative brief/floor capabilities (Task 2). Identical to
         // the floor set on F2/design rounds.
         requestedCapabilities: dossierRequestedCapabilities,
+        pinnedDossierIds,
         // Authoritative empty list — select.ts's brief fallback must not
         // resurrect caps we already dropped:
         // - F3 scope (integrations): scoped [] + brief with N caps → N dossiers
@@ -933,6 +950,7 @@ export async function resolveOrchestrationBase(
     resolvedSerializeMode = resolveScaffoldSerializeMode({
       generationMode: resolvedMode,
       contextPolicy: buildSpec.contextPolicy,
+      buildIntent: buildSpec.buildIntent,
       scaffoldMode: effectiveScaffoldMode,
       scaffoldId: resolvedScaffold.id,
       siteKind: resolvedScaffold.siteKind,

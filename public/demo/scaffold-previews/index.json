@@ -1,0 +1,372 @@
+{
+  "schemaVersion": 2,
+  "capture": {
+    "kind": "offline-starter-render",
+    "scope": "desktop-viewport",
+    "layout": "desktop-and-mobile",
+    "font": "system",
+    "externalImages": "placeholders"
+  },
+  "previews": [
+    {
+      "id": "base-nextjs",
+      "route": "/",
+      "pagePath": "app/page.tsx",
+      "sourcePath": "src/lib/gen/scaffolds/base-nextjs/files/app/page.tsx",
+      "sourceSha256": "2bde29e36b62c5409c8ebbc573c44bfa0bd5defe20e54b2de833c5487319e43d",
+      "imagePath": "/demo/scaffold-previews/base-nextjs.webp",
+      "width": 1120,
+      "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 336,
+            "y": 305,
+            "width": 448,
+            "height": 48
+          },
+          "image": null
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 24,
+            "y": 109,
+            "width": 342,
+            "height": 48
+          },
+          "image": null
+        }
+      ],
+      "imageSha256": "74fc9304b3fab14315d434b1f8a5aecc9418d3af96d7bc3e9b195bcd5998546d"
+    },
+    {
+      "id": "landing-page",
+      "route": "/",
+      "pagePath": "app/page.tsx",
+      "sourcePath": "src/lib/gen/scaffolds/landing-page/files/app/page.tsx",
+      "sourceSha256": "0f2e31346b9aa5c24ba9a7239e1245c64785c464911f84bc5b1b7265d86e7704",
+      "imagePath": "/demo/scaffold-previews/landing-page.webp",
+      "width": 1120,
+      "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 32,
+            "y": 255,
+            "width": 580,
+            "height": 180
+          },
+          "image": null
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 24,
+            "y": 207,
+            "width": 342,
+            "height": 144
+          },
+          "image": null
+        }
+      ],
+      "imageSha256": "e4d4591d73c865ebb9f79284798aa08095c6d8e4dbcecce5b50e60be0c30f940"
+    },
+    {
+      "id": "saas-landing",
+      "route": "/",
+      "pagePath": "app/page.tsx",
+      "sourcePath": "src/lib/gen/scaffolds/saas-landing/files/app/page.tsx",
+      "sourceSha256": "9db165febdda174a2bc6ca62d6fd1d036afa78f51db39735a255ff3f3f3e98d3",
+      "imagePath": "/demo/scaffold-previews/saas-landing.webp",
+      "width": 1120,
+      "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 176,
+            "y": 235,
+            "width": 768,
+            "height": 180
+          },
+          "image": null
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 24,
+            "y": 203,
+            "width": 342,
+            "height": 240
+          },
+          "image": null
+        }
+      ],
+      "imageSha256": "ca037c6a34f0b1ec1a99205575e28ae56ac423aba509592a42a09cdd943c1f8d"
+    },
+    {
+      "id": "portfolio",
+      "route": "/",
+      "pagePath": "app/page.tsx",
+      "sourcePath": "src/lib/gen/scaffolds/portfolio/files/app/page.tsx",
+      "sourceSha256": "6e2e5d233607be612449979732a4425c20a176f320cbb73c207c561dba172244",
+      "imagePath": "/demo/scaffold-previews/portfolio.webp",
+      "width": 1120,
+      "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 72,
+            "y": 320,
+            "width": 768,
+            "height": 120
+          },
+          "image": {
+            "x": 32,
+            "y": 80,
+            "width": 1056,
+            "height": 512
+          }
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 48,
+            "y": 138,
+            "width": 294,
+            "height": 192
+          },
+          "image": {
+            "x": 24,
+            "y": 64,
+            "width": 342,
+            "height": 486
+          }
+        }
+      ],
+      "imageSha256": "20d9d37fb830b0f2adc449611e0c266577e711a09e1d51f1a93cfb3c02bd25ef"
+    },
+    {
+      "id": "blog",
+      "route": "/",
+      "pagePath": "app/page.tsx",
+      "sourcePath": "src/lib/gen/scaffolds/blog/files/app/page.tsx",
+      "sourceSha256": "15a8da3046ec36275d993ceb5fffe535a4efbe1bf7c6597a2cdebe053fbfa49c",
+      "imagePath": "/demo/scaffold-previews/blog.webp",
+      "width": 1120,
+      "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 32,
+            "y": 183,
+            "width": 534,
+            "height": 48
+          },
+          "image": null
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 24,
+            "y": 167,
+            "width": 342,
+            "height": 80
+          },
+          "image": null
+        }
+      ],
+      "imageSha256": "d70d32a548846959923457cccab8773227d8e78b45dacc5dbba09cfca255a009"
+    },
+    {
+      "id": "dashboard",
+      "route": "/",
+      "pagePath": "app/page.tsx",
+      "sourcePath": "src/lib/gen/scaffolds/dashboard/files/app/page.tsx",
+      "sourceSha256": "edd0974a852d1593f5046920eb988e75e1613949f623014e9002dae9331b12fe",
+      "imagePath": "/demo/scaffold-previews/dashboard.webp",
+      "width": 1120,
+      "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 292,
+            "y": 32,
+            "width": 796,
+            "height": 32
+          },
+          "image": null
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 292,
+            "y": 32,
+            "width": 66,
+            "height": 32
+          },
+          "image": null
+        }
+      ],
+      "imageSha256": "6d4d7495282bbaab2c061dd23f160eb144752453b8f881a5da4f31fe418cc3fb"
+    },
+    {
+      "id": "auth-pages",
+      "route": "/login",
+      "pagePath": "app/login/page.tsx",
+      "sourcePath": "src/lib/gen/scaffolds/auth-pages/files/app/login/page.tsx",
+      "sourceSha256": "549e8ebc7b3454aec30019fd21caf74605195be8321354631e8037aaa7d858ee",
+      "imagePath": "/demo/scaffold-previews/auth-pages.webp",
+      "width": 1120,
+      "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": null,
+          "image": null
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": null,
+          "image": null
+        }
+      ],
+      "imageSha256": "2a24ae66d0f4b596e4167c8ca10c344e9bf68ac004d20822601829b041999fce"
+    },
+    {
+      "id": "ecommerce",
+      "route": "/",
+      "pagePath": "app/page.tsx",
+      "sourcePath": "src/lib/gen/scaffolds/ecommerce/files/app/page.tsx",
+      "sourceSha256": "1ca7ada26bc702c0262760bafa3e20f033a1e4a9cf889be54758bdd6475ea77b",
+      "imagePath": "/demo/scaffold-previews/ecommerce.webp",
+      "width": 1120,
+      "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 259,
+            "y": 247,
+            "width": 603,
+            "height": 48
+          },
+          "image": {
+            "x": 358,
+            "y": 692,
+            "width": 118,
+            "height": 78
+          }
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 24,
+            "y": 215,
+            "width": 342,
+            "height": 80
+          },
+          "image": {
+            "x": 99,
+            "y": 688,
+            "width": 191,
+            "height": 128
+          }
+        }
+      ],
+      "imageSha256": "c9078f0685153e73f7e18f7ee164f440201768d253c68254e42ec8770175ed2e"
+    },
+    {
+      "id": "app-shell",
+      "route": "/",
+      "pagePath": "app/page.tsx",
+      "sourcePath": "src/lib/gen/scaffolds/app-shell/files/app/page.tsx",
+      "sourceSha256": "50693ce0e08aac1fe9d7eb198d77accca28a6b42c26123826a064d8801d34e33",
+      "imagePath": "/demo/scaffold-previews/app-shell.webp",
+      "width": 1120,
+      "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 292,
+            "y": 32,
+            "width": 796,
+            "height": 32
+          },
+          "image": null
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 292,
+            "y": 32,
+            "width": 66,
+            "height": 32
+          },
+          "image": null
+        }
+      ],
+      "imageSha256": "e0f4b5ef9605424ba80cc26f41bbfe0666f2e35f8ec8961977958e2cc433b5a5"
+    },
+    {
+      "id": "projekt-bas-app",
+      "route": "/",
+      "pagePath": "app/page.tsx",
+      "sourcePath": "src/lib/gen/scaffolds/projekt-bas-app/files/app/page.tsx",
+      "sourceSha256": "38967ec3b5dfe9c20e3e8ae23c5c1a6ce3ef57383ac788831aa785aae19e7f71",
+      "imagePath": "/demo/scaffold-previews/projekt-bas-app.webp",
+      "width": 1120,
+      "height": 920,
+      "layout": [
+        {
+          "width": 1120,
+          "height": 920,
+          "heading": {
+            "x": 526,
+            "y": 408,
+            "width": 67,
+            "height": 40
+          },
+          "image": null
+        },
+        {
+          "width": 390,
+          "height": 844,
+          "heading": {
+            "x": 161,
+            "y": 358,
+            "width": 67,
+            "height": 40
+          },
+          "image": null
+        }
+      ],
+      "imageSha256": "9ff6971207491983acfc46579156cfe58308ccaf5750c3cd3107aa19c4ffdd7a"
+    }
+  ]
+}
