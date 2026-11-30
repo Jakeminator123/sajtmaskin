@@ -1,0 +1,219 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { evaluateHeroMedia, observeHomepageHero, readHeroMediaStatus } from "./hero-media-check";
+
+const src = "https://files.example/test.mp4?signature=private";
+const videoOrder = { kind: "video", url: src, placement: "after-title" } as const;
+const preview = location.origin + "/chat-1";
+const markup = (hero: string) =>
+  "<main><section data-sajtmaskin-hero>" +
+  hero +
+  "</section><section><h2>Galleri</h2><video></video></section></main>";
+
+beforeEach(() => {
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const top = Number(this.getAttribute("data-top") || 0);
+    return { top, bottom: top + 40, width: 320, height: 40 } as DOMRect;
+  });
+  const original = window.getComputedStyle.bind(window);
+  vi.stubGlobal("getComputedStyle", (el: Element, pseudo?: string) =>
+    pseudo ? { backgroundImage: "none" } : original(el),
+  );
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+});
+
+function mediaFacts(el: Element, facts: Record<string, unknown>) {
+  for (const [key, value] of Object.entries(facts))
+    Object.defineProperty(el, key, { value, configurable: true });
+}
+function loadedVideo(url = src) {
+  const video = document.querySelector("video")!;
+  mediaFacts(video, {
+    currentSrc: url,
+    videoWidth: 640,
+    videoHeight: 360,
+    duration: 2,
+    readyState: 2,
+  });
+  return video;
+}
+
+describe("homepage hero receipt", () => {
+  it("reads the video's intrinsic metadata, full source identity and actual placement", async () => {
+    document.body.innerHTML = markup('<h1>Start</h1><video data-top="80"></video>');
+    loadedVideo();
+    const observation = await observeHomepageHero();
+    const result = evaluateHeroMedia(videoOrder, observation, preview, "chat-1");
+    expect(result).toMatchObject({
+      status: "verified",
+      source: "desktop-browser",
+      observed: {
+        hero: "marked",
+        media: [
+          {
+            kind: "video",
+            width: 640,
+            height: 360,
+            duration: 2,
+            documentOrder: "after-title",
+            visualOrder: "after-title",
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain("signature");
+    expect(
+      evaluateHeroMedia(
+        { ...videoOrder, url: src.replace("private", "other") },
+        observation,
+        preview,
+        "chat-1",
+      ).reason,
+    ).toBe("wrong_url");
+    expect(
+      evaluateHeroMedia(
+        { ...videoOrder, url: src.replace("files.example", "other.example") },
+        observation,
+        preview,
+        "chat-1",
+      ).reason,
+    ).toBe("wrong_url");
+  });
+  it("checks the explicitly designated hero media instead of an incidental thumbnail", async () => {
+    document.body.innerHTML = markup(
+      '<h1>Start</h1><img alt="Profil"><figure data-sajtmaskin-hero-media><video data-top="80"></video></figure>',
+    );
+    loadedVideo();
+    const observed = await observeHomepageHero();
+    expect(evaluateHeroMedia(videoOrder, observed, preview, "chat-1")).toMatchObject({
+      status: "verified",
+      observed: { otherMedia: true },
+    });
+    expect(evaluateHeroMedia({ kind: "none" }, observed, preview, "chat-1").status).toBe(
+      "mismatch",
+    );
+  });
+  it("does not borrow a video from another section or infer delivery from the order", async () => {
+    document.body.innerHTML = markup("<h1>Start</h1>");
+    const observation = await observeHomepageHero();
+    expect(evaluateHeroMedia(videoOrder, observation, preview, "chat-1").reason).toBe(
+      "missing_media",
+    );
+    expect(evaluateHeroMedia({ kind: "none" }, observation, preview, "chat-1").status).toBe(
+      "verified",
+    );
+    expect(evaluateHeroMedia(videoOrder, null, preview, "chat-1")).toMatchObject({
+      status: "unverified",
+      source: "unavailable",
+      observed: null,
+    });
+  });
+  it("requires a credible H1 scope on the homepage, and observes CSS imagery for a text-only order", async () => {
+    document.body.innerHTML = "<main><h1>Root</h1><section><video></video></section></main>";
+    expect(
+      evaluateHeroMedia({ kind: "none" }, await observeHomepageHero(), preview, "chat-1").reason,
+    ).toBe("hero_not_identified");
+    document.body.innerHTML =
+      '<main><section style="background-image:url(/bg.jpg)"><h1>Root</h1></section></main>';
+    const observed = await observeHomepageHero();
+    expect(evaluateHeroMedia({ kind: "none" }, observed, preview, "chat-1").reason).toBe(
+      "unexpected_media",
+    );
+    expect(
+      evaluateHeroMedia(
+        { kind: "none" },
+        { ...observed, pageUrl: preview + "/about" },
+        preview,
+        "chat-1",
+      ).reason,
+    ).toBe("not_homepage");
+  });
+  it("does not accept a page-wide marker around a different section's video", async () => {
+    document.body.innerHTML =
+      '<main data-sajtmaskin-hero><h1>Start</h1><section><h2>Galleri</h2><video data-top="100"></video></section></main>';
+    loadedVideo();
+    expect(
+      evaluateHeroMedia(videoOrder, await observeHomepageHero(), preview, "chat-1").status,
+    ).toBe("unverified");
+  });
+  it("rejects CSS reversal and waits for real video metadata", async () => {
+    document.body.innerHTML = markup('<h1 data-top="90">Start</h1><video></video>');
+    const video = loadedVideo();
+    expect(
+      evaluateHeroMedia(videoOrder, await observeHomepageHero(), preview, "chat-1").reason,
+    ).toBe("wrong_placement");
+    mediaFacts(video, { duration: NaN });
+    expect(
+      evaluateHeroMedia(videoOrder, await observeHomepageHero(), preview, "chat-1").status,
+    ).toBe("unverified");
+  });
+  it("distinguishes a broken image, a hidden image and a large inline hero illustration", async () => {
+    document.body.innerHTML = markup('<h1>Start</h1><img alt="Kund" data-top="80">');
+    const img = document.querySelector("img")!;
+    mediaFacts(img, {
+      complete: true,
+      naturalWidth: 0,
+      naturalHeight: 0,
+      currentSrc: "https://files.example/a.png",
+    });
+    const order = {
+      kind: "image",
+      placement: "after-title",
+      url: "https://files.example/a.png",
+    } as const;
+    expect(evaluateHeroMedia(order, await observeHomepageHero(), preview, "chat-1").reason).toBe(
+      "media_failed",
+    );
+    expect(
+      evaluateHeroMedia(videoOrder, await observeHomepageHero(), preview, "chat-1").reason,
+    ).toBe("wrong_kind");
+    img.style.display = "none";
+    expect(
+      evaluateHeroMedia({ kind: "none" }, await observeHomepageHero(), preview, "chat-1").status,
+    ).toBe("verified");
+    document.body.innerHTML = markup('<h1>Start</h1><svg role="img"><circle r="50" /></svg>');
+    expect(
+      evaluateHeroMedia({ kind: "none" }, await observeHomepageHero(), preview, "chat-1").reason,
+    ).toBe("unexpected_media");
+  });
+  it("recognizes a loaded Next Image URL through the Fly base path", async () => {
+    const image = "https://files.example/a.png";
+    document.body.innerHTML = markup('<img alt="Kund"><h1 data-top="90">Start</h1>');
+    mediaFacts(document.querySelector("img")!, {
+      currentSrc: preview + "/_next/image?url=" + encodeURIComponent(image) + "&w=640&q=80",
+      naturalWidth: 640,
+      naturalHeight: 360,
+      complete: true,
+    });
+    expect(
+      evaluateHeroMedia(
+        { kind: "image", placement: "before-title", url: image },
+        await observeHomepageHero(),
+        preview,
+        "chat-1",
+      ).status,
+    ).toBe("verified");
+  });
+  it("only presents an observed verdict for the attested file revision", () => {
+    const summary = {
+      category: "product_postcheck.summary",
+      meta: {
+        attestedFilesRevision: "rev-1",
+        heroMediaCheck: {
+          source: "desktop-browser",
+          status: "verified",
+          observed: { hero: "marked", media: [] },
+        },
+      },
+    };
+    expect(readHeroMediaStatus(summary, "rev-1")).toBe("verified");
+    expect(readHeroMediaStatus(summary, "rev-2")).toBe("unverified");
+    expect(
+      readHeroMediaStatus({ ...summary, category: "product_postcheck.skipped" }, "rev-1"),
+    ).toBe("unverified");
+    expect(readHeroMediaStatus(null, "rev-1")).toBe("unverified");
+  });
+});

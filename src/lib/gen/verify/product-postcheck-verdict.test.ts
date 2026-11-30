@@ -599,3 +599,21 @@ describe("buildProductPostcheckLogItems live review", () => {
     ).toEqual([]);
   });
 });
+
+it("persists the hero decision on the attested QA row and keeps skipped runs unverified", () => {
+  const verified = {
+    status: "verified", source: "desktop-browser", reason: "text_only", requested: { kind: "none" },
+    observed: { hero: "marked", media: [], otherMedia: false },
+  } as const;
+  const passed = buildProductPostcheckLogItems(result({ heroMediaCheck: { ...verified, observed: { ...verified.observed, media: [] } } }));
+  expect(passed[0]).toMatchObject({ category: "product_postcheck.summary", meta: {
+    attestedFilesRevision: ATTESTATION.filesRevision, heroMediaCheck: verified,
+  } });
+  const skipped = buildProductPostcheckLogItems(result({
+    skipped: true, skippedReason: "playwright_unavailable",
+    heroMediaCheck: { ...verified, status: "unverified", source: "unavailable", reason: "browser_not_run", observed: null },
+  }));
+  expect(skipped[0]).toMatchObject({ category: "product_postcheck.skipped", meta: {
+    attestedFilesRevision: ATTESTATION.filesRevision, heroMediaCheck: { status: "unverified", observed: null },
+  } });
+});

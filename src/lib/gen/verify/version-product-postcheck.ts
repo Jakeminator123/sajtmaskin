@@ -1,3 +1,5 @@
+import { getVersionHeroChoice } from "@/lib/db/services/generation-telemetry";
+import { evaluateHeroMedia } from "./hero-media-check";
 import { FEATURES } from "@/lib/config";
 import {
   acquireVersionLease, getChat, getVersionById, leaseTableExists,
@@ -227,9 +229,16 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
     if (claim.kind === "unavailable") return unavailable("claim_unavailable");
     if (claim.kind === "busy" || claim.kind === "settled") return await replay(input.versionId, claim.runId, claim.status, previewUrl, target);
     const verificationRunId = claim.runId;
+    const heroChoice = await getVersionHeroChoice(input.versionId, target.filesRevision).catch(error => {
+      console.warn("[product-postcheck] hero order unavailable:", error);
+      return undefined;
+    });
     const commit = async (result: ProductPostcheckResult): Promise<VersionProductPostcheckOutcome> => {
       if (!(await current(input.deadlineAt))) return await discard();
       result.verificationRunId = verificationRunId;
+      if (heroChoice && !result.heroMediaCheck) {
+        result.heroMediaCheck = evaluateHeroMedia(heroChoice, null, previewUrl, input.chatId);
+      }
       const stored = await commitProductPostcheckResult({ held: input.held, key, claim, result, deadlineAt: input.deadlineAt });
       if (stored.status === "superseded") return await discard();
       if (stored.status !== "stored") return unavailable("claim_unavailable");
@@ -265,7 +274,7 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
     }
     try {
       productResult = await runProductPostcheck({ previewUrl, chatId: input.chatId, versionId: input.versionId,
-        verificationRunId, timeoutMs, captureEnabled: liveReviewSession?.captureEnabled ?? false,
+        heroChoice, verificationRunId, timeoutMs, captureEnabled: liveReviewSession?.captureEnabled ?? false,
         captureUserId: input.userId === "anonymous" ? undefined : input.userId,
         filesRevision: input.held.filesRevision, previewSessionId: target.previewSessionId,
         lifecycleToken: target.lifecycleToken, versionNumber: version.version_number,

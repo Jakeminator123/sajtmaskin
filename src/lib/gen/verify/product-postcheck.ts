@@ -1,4 +1,6 @@
 import type { Browser, Page, Response as PlaywrightResponse } from "playwright-core";
+import type { InitHeroChoice } from "@/lib/builder/init-build-choices";
+import { evaluateHeroMedia, observeHomepageHero, type HeroMediaCheck } from "./hero-media-check";
 import { randomUUID } from "node:crypto";
 import { load } from "cheerio";
 import {
@@ -30,6 +32,7 @@ import {
 export type ProductPostcheckWarningCode =
   | "broken_anchor"
   | "broken_image"
+  | "hero_media_mismatch"
   | "cta_no_handler"
   | "mobile_menu_failed"
   | "fake_form"
@@ -191,6 +194,7 @@ export type ProductPostcheckResult = {
   domSummary?: ProductDomSummary | null;
   /** Critic verdict. Absent when the flag is off or the review was not eligible. */
   liveReview?: LiveReviewResult | null;
+  heroMediaCheck?: HeroMediaCheck;
   /** Exact preview lifecycle/revision this result attests, set by the route. */
   attestation?: ProductPostcheckAttestation | null;
   /** A server-confirmed durable write, not a client-supplied permission. */
@@ -1529,6 +1533,7 @@ export async function runProductPostcheck(params: {
   lifecycleToken?: string | null;
   versionNumber?: number | null;
   liveReviewAllowed?: boolean;
+  heroChoice?: InitHeroChoice;
 }): Promise<ProductPostcheckResult> {
   const startedAt = Date.now();
   const previewUrl = params.previewUrl.trim();
@@ -1920,6 +1925,9 @@ export async function runProductPostcheck(params: {
     },
       { meaningfulHrefSource: isMeaningfulCtaHref.toString(), fragmentTargetSource: hasHtmlFragmentTarget.toString() },
     );
+    const heroMediaCheck = params.heroChoice ? evaluateHeroMedia(
+      params.heroChoice, await page.evaluate(observeHomepageHero).catch(() => null), previewUrl, params.chatId,
+    ) : undefined;
     snapshot.hydrationCtaLabels = await page
       .evaluate(captureHydrationCtaLabelsInBrowser)
       .catch(() => []);
@@ -2080,6 +2088,9 @@ export async function runProductPostcheck(params: {
       ...browserEval.warnings,
       ...hydrationDomEval.warnings,
     ];
+    if (heroMediaCheck?.status === "mismatch") {
+      warnings.push(warning("hero_media_mismatch", "Startsidans hero avviker från den beställda medietypen, källan eller placeringen."));
+    }
     // productBlocked comes ONLY from DOM + render-fatal evaluators — browser
     // runtime issues are advisory-only by design.
     // This is the last point before capture buffers are uploaded under the
@@ -2136,6 +2147,7 @@ export async function runProductPostcheck(params: {
       routesChecked,
       screenshots,
       domSummary,
+      heroMediaCheck,
     });
   } catch (err) {
     if (err instanceof PreviewTargetSupersededError) {
