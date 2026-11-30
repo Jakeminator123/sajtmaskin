@@ -10,6 +10,8 @@ import {
   isSiteTypeAllowedForTarget,
   resetInitBuildChoices,
   setCurrentInitBuildChoices,
+  subscribeInitBuildChoices,
+  readInitHeroChoice,
   type InitBuildChoices,
 } from "./init-build-choices";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
@@ -185,6 +187,30 @@ describe("buildInitBuildChoicesInstructions (custom-instructions-kanalen)", () =
 });
 
 describe("init build choices store (delad källa panel ↔ useCreateChat)", () => {
+  it("notifies subscribers after handoff and reset, and releases them on unmount", () => {
+    const snapshots: InitBuildChoices[] = [];
+    const unsubscribe = subscribeInitBuildChoices(() => snapshots.push(getCurrentInitBuildChoices()));
+    const chosen = withChoices({ hero: { kind: "none" } });
+    try {
+      setCurrentInitBuildChoices(chosen);
+      setCurrentInitBuildChoices(chosen);
+      resetInitBuildChoices();
+      unsubscribe();
+      setCurrentInitBuildChoices(chosen);
+      expect(snapshots).toEqual([chosen, DEFAULT_INIT_BUILD_CHOICES]);
+    } finally {
+      unsubscribe();
+      resetInitBuildChoices();
+    }
+  });
+
+  it("requires a durable media source and rejects contradictory empty heroes", () => {
+    expect(readInitHeroChoice({ kind: "none", url: "https://assets.test/a" })).toBeUndefined();
+    for (const url of ["blob:abc", "http://assets.test/photo", "https://user:secret@assets.test/a"]) {
+      expect(readInitHeroChoice({ kind: "image", placement: "before-title", url })).toBeUndefined();
+    }
+  });
+
   it("round-trips set → get and resets to defaults", () => {
     try {
       const chosen = withChoices({ siteType: "blog", pageCount: 2, tone: "playful" });

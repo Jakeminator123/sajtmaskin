@@ -11,6 +11,11 @@ const runa =
 const bakery =
   "Visa bageriets prislista. Ta med Karins godkända omdöme. Inga påhittade priser eller kundsiffror.";
 const palette = { background: "#fffcf5", text: "#121212", accent: "#a3432c" };
+const pickedHeroes = [
+  { kind: "video", placement: "after-title", url: "https://assets.test/selected.mp4?v=2" },
+  { kind: "image", placement: "before-title", url: "https://assets.test/selected.webp" },
+  { kind: "none" },
+] as const;
 const inputs = [
   { prompt: mira },
   { prompt: mira, brief: { visualDirection: { colorPalette: palette } } },
@@ -30,6 +35,11 @@ const inputs = [
     scaffoldMode: "manual",
     scaffoldId: "portfolio",
   },
+  ...pickedHeroes.map(heroChoice => ({
+    prompt: "Bygg en portfoliosida.",
+    scaffoldMode: "manual", scaffoldId: "portfolio", styleChoiceHint: "minimal",
+    initBuildChoices: { variantId: "showcase-bold", heroChoice },
+  })),
 ];
 
 // Exercise the real CJS static core loader, scaffold serializer, variant pick,
@@ -62,7 +72,7 @@ const output = execFileSync(
     env: { ...process.env, OPENAI_API_KEY: "", NODE_ENV: "test" },
   },
 );
-const [raw, brief, locked, choir, bread, defaults]: Array<{ variant: string; prompt: string }> =
+const [raw, brief, locked, choir, bread, defaults, ...heroBuilds]: Array<{ variant: string; prompt: string }> =
   JSON.parse(output.trimEnd().split("\n").at(-1)!);
 
 describe("design and content precedence in the final init system prompt", () => {
@@ -78,6 +88,22 @@ describe("design and content precedence in the final init system prompt", () => 
         /Add social proof blocks|stats row, logo wall|business type calls for it|cards with borders, soft shadows, glassy panels/,
       );
       expect(result.prompt).not.toContain("oklch(0.7 0.12 155)");
+    },
+  );
+
+  it.each(pickedHeroes.map((hero, i) => [hero, heroBuilds[i]] as const))(
+    "renders an explicit hero and variant in the final generator payload", (hero, build) => {
+      expect(build.variant).toBe("showcase-bold");
+      expect(build.prompt).toContain("data-sajtmaskin-hero");
+      expect(build.prompt).not.toContain("compact intro overlaid on the photograph");
+      if (hero.kind === "none") {
+        expect(build.prompt).toContain("Display no image or video in the hero");
+      } else {
+        expect(build.prompt).toContain(hero.url);
+        expect(build.prompt).toContain(hero.placement === "after-title" ? "after the main heading" : "before the main heading");
+        expect(build.prompt).toContain("data-sajtmaskin-hero-media");
+        if (hero.kind === "video") expect(build.prompt).toContain("native <video>");
+      }
     },
   );
 

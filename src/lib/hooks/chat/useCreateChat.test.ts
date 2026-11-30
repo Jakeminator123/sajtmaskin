@@ -248,6 +248,16 @@ describe("useCreateChat broken-stream handling", () => {
       expect(Object.fromEntries(url.searchParams)).toMatchObject({ ui: "classic", chatId: "first-site", project: "project-1" });
     }
   });
+  it("sends the exact atlas choices in a normal create", async () => {
+    const hero = { kind: "image", placement: "before-title", url: "https://assets.test/work.webp" } as const;
+    setCurrentInitBuildChoices({ ...DEFAULT_INIT_BUILD_CHOICES, hero, variantId: "showcase-bold", dossierIds: ["embla-carousel"] });
+    fetchMock.mockResolvedValue(jsonResponse(200, { chatId: "guided-create", versionId: "v1" }));
+    const { result } = createHarness();
+    await create(result);
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1].body));
+    expect(body.meta).toMatchObject({ heroChoice: hero, variantId: "showcase-bold", dossierIds: ["embla-carousel"] });
+  });
+
   it.each(["light", "dark", "auto"] as const)("shows the chosen palette in the reloaded Deep Brief blueprint with %s mode and no server visibility metadata", async (colorMode) => {
     setCurrentInitBuildChoices({ ...DEFAULT_INIT_BUILD_CHOICES, colorMode });
     const providerBrief = {

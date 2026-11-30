@@ -36,6 +36,7 @@ vi.mock("@/lib/utils/debug", () => ({
   warnLog: vi.fn(),
 }));
 
+import { DEFAULT_INIT_BUILD_CHOICES, resetInitBuildChoices, setCurrentInitBuildChoices } from "@/lib/builder/init-build-choices";
 import { useSendMessage } from "./useSendMessage";
 
 let capturedBody: Record<string, unknown> | null = null;
@@ -163,6 +164,23 @@ afterEach(() => {
 });
 
 describe("useSendMessage 5-2 stale-base gate (client half)", () => {
+  it.each([undefined, "version_1"])("only sends the selected hero on first codegen with base %s", async (activeVersionId) => {
+    const hero = { kind: "video", placement: "after-title", url: "https://assets.test/herofilm.mp4" } as const;
+    setCurrentInitBuildChoices({ ...DEFAULT_INIT_BUILD_CHOICES, hero });
+    try {
+      fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+        capturedBody = JSON.parse(String(init?.body));
+        return new Response(null, { status: 200 });
+      });
+      const { result } = createHarness({ activeVersionId });
+      await send(result, "Bygg förslaget");
+      if (activeVersionId) expect(capturedBody?.meta).not.toHaveProperty("heroChoice");
+      else expect(capturedBody).toMatchObject({ meta: { heroChoice: hero } });
+    } finally {
+      resetInitBuildChoices();
+    }
+  });
+
   it.each([false, true])("sends a model selection only once chat preferences are ready (%s)", async (modelTierReady) => {
     fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
       capturedBody = JSON.parse(String(init?.body));

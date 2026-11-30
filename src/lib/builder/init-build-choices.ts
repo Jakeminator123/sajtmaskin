@@ -28,6 +28,7 @@
  * `designTheme`/`themeColors` shell state, which follow-ups also carry.
  */
 
+import { z } from "zod";
 import { SCAFFOLD_CLIENT_LIST } from "@/lib/gen/scaffolds/scaffold-client-list.generated";
 
 /**
@@ -67,7 +68,49 @@ export type ColorModeChoice = "auto" | "light" | "dark";
 
 export type ToneChoice = "auto" | "professional" | "warm" | "playful";
 
+/** The optional hero override uses a durable source URL, never a preview blob. */
+export const initHeroChoiceSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("none") }),
+  z.strictObject({
+    kind: z.enum(["image", "video"]),
+    placement: z.enum(["before-title", "after-title"]),
+    url: z.string().max(2048).url().refine((value) => {
+      try {
+        const url = new URL(value);
+        return url.protocol === "https:" && !url.username && !url.password && !/[\s<>"`\\]/u.test(value);
+      } catch {
+        return false;
+      }
+    }),
+  }),
+]);
+export type InitHeroChoice = z.infer<typeof initHeroChoiceSchema>;
+
+export const initRegistryIdSchema = z.string().max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+export const initDossierIdsSchema = z.array(initRegistryIdSchema).max(64);
+
+export function readInitHeroChoice(value: unknown): InitHeroChoice | undefined {
+  return initHeroChoiceSchema.safeParse(value).data;
+}
+
+export function describeInitHero(choice: InitHeroChoice): string {
+  if (choice.kind === "none") {
+    return "Mark the homepage hero wrapper with data-sajtmaskin-hero and keep it text-only. Display no image or video in the hero, including background media.";
+  }
+  const element = choice.kind === "video" ? "native <video> with a playable source" : "image";
+  const position = choice.placement === "before-title" ? "before" : "after";
+  return [
+    "Mark the homepage hero wrapper with data-sajtmaskin-hero and its chosen media element with data-sajtmaskin-hero-media.",
+    `Place the chosen ${element} ${position} the main heading within the homepage hero, in both visible and document order.`,
+    ...(choice.kind === "video" ? ["Show native controls so the visitor can play the selected video."] : []),
+    `Use this exact media URL: ${choice.url}`,
+  ].join(" ");
+}
+
 export interface InitBuildChoices {
+  hero?: InitHeroChoice;
+  variantId?: string;
+  dossierIds?: string[];
   /** Hemsida eller App — narrows which site types are offered. */
   buildTarget: BuildTargetChoice;
   siteType: SiteTypeChoice;
@@ -164,6 +207,9 @@ const TONE_KEYWORD_HINTS: Record<Exclude<ToneChoice, "auto">, string[]> = {
 };
 
 export interface InitBuildChoicesMeta {
+  heroChoice?: InitHeroChoice;
+  variantId?: string;
+  dossierIds?: string[];
   scaffoldId?: string;
   /** Byggval Hemsida/App → `BuildIntent`. Overrides the entry-derived intent. */
   buildIntent?: "website" | "app";
@@ -189,9 +235,25 @@ export interface InitBuildChoicesMeta {
   complexityHint?: "simple" | "medium" | "complex";
 }
 
+/** Read the exact atlas picks on either side of the create request. */
+export function readInitCompositionChoices(value: unknown): Pick<InitBuildChoicesMeta, "heroChoice" | "variantId" | "dossierIds"> {
+  if (!value || typeof value !== "object") return {};
+  const fields = value as Record<string, unknown>;
+  const heroChoice = readInitHeroChoice(fields.heroChoice);
+  const variantId = initRegistryIdSchema.safeParse(fields.variantId).data;
+  const dossierIds = initDossierIdsSchema.safeParse(fields.dossierIds).data;
+  return {
+    ...(heroChoice && { heroChoice }),
+    ...(variantId && { variantId }),
+    ...(dossierIds?.length && { dossierIds: [...new Set(dossierIds)] }),
+  };
+}
+
 /** Structured request-meta signals for the current choices ({} when all auto). */
 export function buildInitBuildChoicesMeta(choices: InitBuildChoices): InitBuildChoicesMeta {
-  const meta: InitBuildChoicesMeta = {};
+  const meta: InitBuildChoicesMeta = readInitCompositionChoices({
+    heroChoice: choices.hero, variantId: choices.variantId, dossierIds: choices.dossierIds,
+  });
   // An explicit site type that contradicts the target is dropped rather than
   // sent. The UI hides those chips, so this only fires for a choices object the
   // panel did not produce — but shipping the contradiction would put an app-only
@@ -282,21 +344,29 @@ export function buildInitBuildChoicesInstructions(choices: InitBuildChoices): st
 // värde. Det gör att valen överlever att välkomstpanelen av-/ommonteras
 // under en misslyckad skapning (panelen återfår dem vid remount), och att
 // UI och skickade signaler aldrig kan desynka — tidigare event+ref-lösning
-// hade båda felmoderna. Ingen re-render behövs utanför panelen, så en
-// modulvariabel räcker (builder-ytan är en singleton-sida).
+// hade båda felmoderna. Prenumeranter läser samma värde även efter handoff.
 // ─────────────────────────────────────────────────────────────────────────
 
 let currentInitBuildChoices: InitBuildChoices = DEFAULT_INIT_BUILD_CHOICES;
+
+const listeners = new Set<() => void>();
+
+export function subscribeInitBuildChoices(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
 
 export function getCurrentInitBuildChoices(): InitBuildChoices {
   return currentInitBuildChoices;
 }
 
 export function setCurrentInitBuildChoices(choices: InitBuildChoices): void {
+  if (currentInitBuildChoices === choices) return;
   currentInitBuildChoices = choices;
+  for (const listener of listeners) listener();
 }
 
 /** Called by useCreateChat after a successful create (choices consumed). */
 export function resetInitBuildChoices(): void {
-  currentInitBuildChoices = DEFAULT_INIT_BUILD_CHOICES;
+  setCurrentInitBuildChoices(DEFAULT_INIT_BUILD_CHOICES);
 }

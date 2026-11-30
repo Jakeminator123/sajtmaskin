@@ -4,6 +4,7 @@ import {
   buildInitBuildChoicesInstructions,
   buildInitBuildChoicesMeta,
   getCurrentInitBuildChoices,
+  readInitCompositionChoices,
   resetInitBuildChoices,
 } from "@/lib/builder/init-build-choices";
 import { applyBriefColorPalette } from "@/lib/builder/brief-build-choices";
@@ -192,6 +193,7 @@ export function useCreateChat(
           promptAssistModel,
           promptAssistDeep,
           paletteState,
+          ...readInitCompositionChoices(initChoicesMeta),
           // Byggval-hints skiljer jobb åt även när text/system är identiska.
           pageCountHint: initChoicesMeta.pageCountHint ?? null,
           styleKeywordsHint: initChoicesMeta.styleKeywordsHint ?? null,
@@ -511,6 +513,7 @@ export function useCreateChat(
         const thinkingForTier = enableThinking;
         const trimmedSystemPrompt = effectiveSystemPrompt?.trim();
         const promptMeta: Record<string, unknown> = {
+          ...readInitCompositionChoices(initChoicesMeta),
           promptOriginal: initialMessage,
           promptFormatted: formattedMessage,
           formattedChanged: formattedMessage.trim() !== initialMessage.trim(),

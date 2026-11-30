@@ -8,6 +8,7 @@
  * `@/lib/gen/build-spec`.
  */
 
+import type { InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { ScaffoldId } from "../scaffolds/types";
 
@@ -112,6 +113,8 @@ export interface BuildSpecCapabilityFlags {
 }
 
 export interface BuildSpec {
+  /** Explicit init selections retained separately from the inferred result. */
+  initBuildChoices?: InitBuildChoicesMeta;
   buildIntent: BuildIntent;
   generationMode: BuildSpecGenerationMode;
   changeScope: BuildSpecChangeScope;

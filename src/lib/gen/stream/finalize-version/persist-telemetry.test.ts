@@ -56,6 +56,25 @@ describe("persistTelemetryRecord — dossier-val (Fas 0)", () => {
     createGenerationTelemetryRecord.mockResolvedValue({ id: "tel_1" });
   });
 
+  it("attaches the requested source and composition to the saved version", async () => {
+    const { resolveOrchestrationBase } = await import("@/lib/gen/orchestrate/resolve-base");
+    const choices = {
+      heroChoice: { kind: "video", placement: "after-title", url: "https://assets.test/mira.mp4" },
+      variantId: "minimal-studio", dossierIds: ["native-video-embed"],
+    } as const;
+    const initBuildChoices = { ...choices, dossierIds: [...choices.dossierIds] };
+    const { buildSpec } = await resolveOrchestrationBase({
+      prompt: "Miras portfolio", buildIntent: "website", generationMode: "init", scaffoldMode: "off",
+      embeddingScaffoldMatch: false, initBuildChoices,
+    }, { includeRemoteUiRecipes: false });
+    await persistTelemetryRecord(makeParams({ versionId: "ver_guided", buildSpec }));
+    expect(createGenerationTelemetryRecord).toHaveBeenCalledWith(expect.objectContaining({
+      versionId: "ver_guided", meta: expect.objectContaining({
+        buildSpec: expect.objectContaining({ initBuildChoices }),
+      }),
+    }));
+  });
+
   it("skriver meta.selectedDossierIds när dossiers valdes", async () => {
     await persistTelemetryRecord(
       makeParams({ selectedDossierIds: ["stripe-checkout", "clerk-auth"] }),

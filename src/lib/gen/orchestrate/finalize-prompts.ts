@@ -145,6 +145,9 @@ export async function finalizeOrchestrationPrompts(
   // Deliberately ahead of `variantHintId`: the pre-match must never beat the
   // user's explicit choice. Follow-ups are excluded — a frozen project keeps
   // its accepted style through `persistedVariantId`.
+  const exactVariant = resolvedMode === "init" && !input.importedRepoMode && input.initBuildChoices?.variantId
+    ? getVariantById(scaffoldIdForVariant, input.initBuildChoices.variantId)
+    : null;
   const styleChoiceVariant =
     resolvedMode === "init"
       ? resolveVariantForStyleChoice(scaffoldIdForVariant, input.styleChoiceHint)
@@ -158,7 +161,7 @@ export async function finalizeOrchestrationPrompts(
   // Only Byggval Stil and follow-up-lock skip the matcher. A valid hint is
   // kept as fallback when the matcher returns nothing.
   const matched =
-    styleChoiceVariant || persistedVariant
+    exactVariant || styleChoiceVariant || persistedVariant
       ? null
       : await resolveScaffoldVariantWithReceipt(
           scaffoldIdForVariant,
@@ -175,10 +178,10 @@ export async function finalizeOrchestrationPrompts(
           input.rawPrompt ?? "",
         );
   let resolvedVariant =
-    styleChoiceVariant ?? persistedVariant ?? matched?.variant ?? hintedVariant ?? null;
+    exactVariant ?? styleChoiceVariant ?? persistedVariant ?? matched?.variant ?? hintedVariant ?? null;
   const hintId = input.variantHintId ?? null;
   const variantSelection = matched?.selection ?? {
-    source: styleChoiceVariant
+    source: exactVariant ? ("explicit" as const) : styleChoiceVariant
       ? ("style-choice" as const)
       : persistedVariant
         ? ("follow-up-lock" as const)

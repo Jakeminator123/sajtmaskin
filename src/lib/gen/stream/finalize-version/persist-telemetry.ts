@@ -175,6 +175,7 @@ export async function persistTelemetryRecord(params: {
     };
     if (buildSpec) {
       telemetryMeta.buildSpec = {
+        ...(buildSpec.initBuildChoices && { initBuildChoices: buildSpec.initBuildChoices }),
         generationMode: buildSpec.generationMode,
         changeScope: buildSpec.changeScope,
         qualityTarget: buildSpec.qualityTarget,

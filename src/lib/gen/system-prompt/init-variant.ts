@@ -50,6 +50,7 @@ export function projectInitVariant(
     themeOverride,
     lockedColorPalette,
     colorModeHint,
+    buildSpec,
   }: DynamicContextOptions,
 ): ScaffoldVariant {
   const palette = brief?.visualDirection?.colorPalette;
@@ -87,7 +88,9 @@ export function projectInitVariant(
       })
     : [];
   const keep = (line: string) =>
-    !(hasPalette && PALETTE_CUE.test(line)) && !unrequestedCues.some(({ cue }) => cue.test(line));
+    !(hasPalette && PALETTE_CUE.test(line)) &&
+    !(buildSpec?.initBuildChoices?.heroChoice && /\b(?:hero|above[- ]the[- ]fold)\b/i.test(line)) &&
+    !unrequestedCues.some(({ cue }) => cue.test(line));
   const patterns = variant.signaturePatterns;
   return {
     ...variant,

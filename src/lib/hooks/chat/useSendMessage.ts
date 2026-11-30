@@ -32,6 +32,7 @@ import {
   buildInitBuildChoicesInstructions,
   buildInitBuildChoicesMeta,
   getCurrentInitBuildChoices,
+  readInitCompositionChoices,
   resetInitBuildChoices,
 } from "@/lib/builder/init-build-choices";
 
@@ -283,6 +284,7 @@ export function useSendMessage(
         }
         const thinkingForTier = enableThinking;
         const promptMeta: Record<string, unknown> = {
+          ...readInitCompositionChoices(initChoicesMeta),
           promptOriginal: messageText,
           promptFormatted: formattedMessage,
           formattedChanged: formattedMessage.trim() !== messageText.trim(),

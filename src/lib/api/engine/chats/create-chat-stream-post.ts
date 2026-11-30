@@ -104,7 +104,7 @@ import {
   createPreviewPrewarmLeaseKey,
   prewarmPreviewSession,
 } from "@/lib/gen/preview/preview-prewarm";
-import { pickScaffoldVariant } from "@/lib/gen/scaffold-variants";
+import { getVariantById, pickScaffoldVariant } from "@/lib/gen/scaffold-variants";
 import { resolveVariantForStyleChoice } from "@/lib/gen/scaffold-variants/style-choice-variants";
 import { inferCapabilities } from "@/lib/gen/capability-inference";
 import {
@@ -418,7 +418,10 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             // the wrong scaffold. Pre-existing for the keyword pick below too —
             // closing it means making brief generation wait for the embedding
             // scaffold resolution, which costs a round-trip on every init.
-            (resolveVariantForStyleChoice(preMatchScaffold.id, parsedMeta.styleChoiceHint) ??
+            ((parsedMeta.initBuildChoices?.variantId
+              ? getVariantById(preMatchScaffold.id, parsedMeta.initBuildChoices.variantId)
+              : null) ??
+            resolveVariantForStyleChoice(preMatchScaffold.id, parsedMeta.styleChoiceHint) ??
             pickScaffoldVariant({
               prompt: message,
               scaffoldId: preMatchScaffold.id,
@@ -435,6 +438,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           : null;
         const variantHints = buildVariantHintsForBrief(preMatchScaffold, preMatchVariant);
         const variantHintsText = formatBriefBuildChoicesForPrompt({
+          ...parsedMeta.initBuildChoices,
           buildIntent: parsedMeta.buildIntentExplicit && metaBuildIntent !== "template" ? metaBuildIntent : undefined,
           scaffoldId: parsedMeta.scaffoldMode === "manual" ? parsedMeta.scaffoldId ?? undefined : undefined,
           pageCountHint: parsedMeta.pageCountHint ?? undefined,
@@ -719,6 +723,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             styleChoiceHint: parsedMeta.styleChoiceHint,
             colorModeHint: parsedMeta.colorModeHint,
             buildIntentExplicit: parsedMeta.buildIntentExplicit,
+            initBuildChoices: parsedMeta.initBuildChoices,
             complexityHint: parsedMeta.complexityHint,
             brief: effectiveBrief,
             themeColors: parsedMeta.themeColors,
@@ -936,6 +941,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             styleChoiceHint: parsedMeta.styleChoiceHint,
             colorModeHint: parsedMeta.colorModeHint,
             buildIntentExplicit: parsedMeta.buildIntentExplicit,
+            initBuildChoices: parsedMeta.initBuildChoices,
             complexityHint: parsedMeta.complexityHint,
             brief: metaBrief,
             themeColors: metaThemeColors,

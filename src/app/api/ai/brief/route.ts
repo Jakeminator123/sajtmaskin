@@ -119,6 +119,7 @@ export async function POST(req: Request) {
         source,
         buildIntent,
         scaffoldId,
+        heroChoice, variantId, dossierIds,
         pageCountHint,
         styleChoiceHint,
         styleKeywordsHint,
@@ -133,6 +134,7 @@ export async function POST(req: Request) {
       const buildChoices: BriefBuildChoicesInput = {
         buildIntent,
         scaffoldId,
+        heroChoice, variantId, dossierIds,
         pageCountHint,
         styleChoiceHint,
         styleKeywordsHint,

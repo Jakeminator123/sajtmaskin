@@ -25,6 +25,7 @@ import {
     normalizeAssistModel,
     resolvePromptAssistProvider,
 } from "@/lib/builder/prompt-assist";
+import { initHeroChoiceSchema, initRegistryIdSchema, initDossierIdsSchema } from "./init-build-choices";
 import { MAX_AI_BRIEF_PROMPT_CHARS } from "@/lib/builder/prompt-limits";
 import {
     ASSIST_MAX_OUTPUT_TOKENS,
@@ -56,6 +57,9 @@ export const briefRequestSchema = z.object({
   /** Byggval Hemsida/App — hard intent for the brief LLM. */
   buildIntent: z.enum(["website", "app"]).optional(),
   scaffoldId: z.string().trim().min(1).max(80).optional(),
+  heroChoice: initHeroChoiceSchema.optional(),
+  variantId: initRegistryIdSchema.optional(),
+  dossierIds: initDossierIdsSchema.optional(),
   pageCountHint: z.number().int().min(1).max(3).optional(),
   styleChoiceHint: z.string().trim().min(1).max(40).optional(),
   styleKeywordsHint: z.array(z.string().trim().min(1).max(40)).max(8).optional(),
