@@ -12,7 +12,12 @@
  * downstream rankings (see scaffold-variant matcher regression notes).
  */
 export function cosineSimilarity(a: number[], b: number[]): number {
-  if (a.length !== b.length) return 0;
+  return cosineSimilarityOrNull(a, b) ?? 0;
+}
+
+/** A missing similarity is distinct from a measured zero in selection receipts. */
+export function cosineSimilarityOrNull(a: number[], b: number[]): number | null {
+  if (a.length !== b.length) return null;
   let dot = 0;
   let normA = 0;
   let normB = 0;
@@ -22,7 +27,7 @@ export function cosineSimilarity(a: number[], b: number[]): number {
     normB += b[i]! * b[i]!;
   }
   const denom = Math.sqrt(normA) * Math.sqrt(normB);
-  if (!Number.isFinite(denom) || denom === 0) return 0;
+  if (!Number.isFinite(denom) || denom === 0) return null;
   const score = dot / denom;
-  return Number.isFinite(score) ? score : 0;
+  return Number.isFinite(score) ? score : null;
 }

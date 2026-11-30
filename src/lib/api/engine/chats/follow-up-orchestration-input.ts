@@ -38,7 +38,7 @@ export interface BuildFollowUpOrchestrationInputParams {
     | "complexityHint"
     | "buildIntentExplicit"
   > &
-    Partial<Pick<ParsedChatRequestMeta, "buildMethod">>;
+    Partial<Pick<ParsedChatRequestMeta, "buildMethod" | "initBuildChoices">>;
   resolvedImageGenerations: boolean;
   designReferences: OrchestrationInput["designReferences"];
   /**
@@ -187,6 +187,7 @@ export function buildFollowUpOrchestrationInput(
   const initBuildHints = params.hasFollowUpBase
     ? null
     : {
+        initBuildChoices: params.parsedMeta.initBuildChoices,
         pageCountHint: params.parsedMeta.pageCountHint,
         styleKeywordsHint: params.parsedMeta.styleKeywordsHint.length
           ? params.parsedMeta.styleKeywordsHint

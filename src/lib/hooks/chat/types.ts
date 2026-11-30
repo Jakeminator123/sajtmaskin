@@ -48,6 +48,9 @@ export type MessageOptions = {
   scaffoldIdOverride?: string | null;
   /** Override the follow-up base version instead of using current builder selection. */
   engineBaseVersionIdOverride?: string | null;
+  /** Explicit request to reapply the hero order stored for this exact base. */
+  heroCorrectionFilesRevision?: string;
+  heroCorrectionSource?: import("@/lib/builder/init-build-choices").HeroVersionRef;
   /**
    * F3 wiring: set on the auto-start that follows a successful
    * `/finalize-design` call. Forwarded as `meta.lifecycleStage` so the
@@ -313,7 +316,7 @@ export type ChatMessagingParams = {
   themeColors?: ThemeColors | null;
   paletteState?: PaletteState | null;
   pendingBriefRef?: MutableRefObject<Record<string, unknown> | null>;
-  /** Server-owned handoff; forwarded as `meta.promptHandoffId` for audit and kostnadsfri. */
+  /** Server-owned handoff; forwarded as `meta.promptHandoffId` for audit, kostnadsfri and guided orders. */
   promptHandoffId?: string | null;
   /** True only when GET /api/prompts returned payloadKind=audit. */
   isAuditHandoff?: boolean;
@@ -402,6 +405,7 @@ export type SendMessageRejectionReason =
   | "auth_required"
   | "create_chat_failed"
   | "stale_base_version"
+  | "hero_correction_unavailable"
   | "generation_in_progress"
   | "generation_lock_unavailable"
   | "tier3_env_not_ready"

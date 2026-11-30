@@ -36,7 +36,7 @@ export const portfolioManifest: ScaffoldManifest = {
     upgradeTargets: [
       "Add richer case-study detail pages with challenge, process, and outcome blocks.",
       "Add service boundaries and availability messaging that keeps the personal voice.",
-      "Add social proof blocks (selected clients, recognitions, testimonials) without turning corporate.",
+      "Use the creator's work to show their approach. Include named clients, awards or testimonials only when supplied or verified and relevant to the request.",
     ],
   },
   // Pure move of the former getScaffoldDefaultRoutes switch (route-plan

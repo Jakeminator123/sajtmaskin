@@ -45,7 +45,7 @@ export type SourceReceiptInput = {
   dossierSelection?: DossierSelectionResult | null;
   mediaCatalog?: MediaCatalogItem[];
   designReferences?: DesignReferenceAsset[];
-  pruning: Pick<DynamicContextPruning, "keptBlockKeys">;
+  pruning: Pick<DynamicContextPruning, "keptBlockKeys" | "truncatedBlockKeys">;
 };
 
 function reachedPrompt(
@@ -87,6 +87,7 @@ export function buildSourceReceipt(input: SourceReceiptInput): GenerationSource[
     const inspirationBlockKept = reachedPrompt(input.pruning, VARIANT_BLOCK_KEYS);
     const stillImageSent = input.variantTemplateImageSent === true;
     const hasExcerpt = (inspiration.structuralReferences?.length ?? 0) > 0;
+    const inspirationTruncated = input.pruning.truncatedBlockKeys?.includes(VARIANT_BLOCK_KEYS[0]);
     sources.push({
       kind: "variant-reference",
       id: inspiration.templateId,
@@ -96,7 +97,8 @@ export function buildSourceReceipt(input: SourceReceiptInput): GenerationSource[
       reachedPrompt: inspirationBlockKept || stillImageSent,
       stillImageSent,
       inspirationBlockKept,
-      addendumTextSent: inspirationBlockKept && hasExcerpt,
+      // A shortened block may end before or inside the excerpts.
+      ...(hasExcerpt && inspirationTruncated ? {} : { addendumTextSent: inspirationBlockKept && hasExcerpt }),
     });
   }
 

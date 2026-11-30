@@ -123,6 +123,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
     thinking?: string | null;
     /** Internal, trusted normal finalize only; persisted atomically with the new version. */
     finalizeBootstrap?: ServerFinalizeBootstrap;
+    confirmedHeroOrder?: import("@/lib/builder/init-build-choices").ConfirmedHeroOrder;
   } = {},
 ): Promise<{ message: Message; version: Version }> {
   const {
@@ -162,6 +163,15 @@ export async function addAssistantMessageAndCreateDraftVersion(
       editKind,
       selectedDossierEnvKeys,
     });
+    if (options.confirmedHeroOrder) {
+      if (!version.files_revision || lifecycleStage !== "design" || editKind != null) {
+        throw new Error("Cannot bind the confirmed hero order to the saved design");
+      }
+      await tx.update(engineMessages).set({ uiParts: [
+        ...(uiParts ?? []),
+        { type: "confirmed-hero-order", ...options.confirmedHeroOrder, versionId: version.id, filesRevision: version.files_revision },
+      ] }).where(eq(engineMessages.id, messageId));
+    }
     if (options.finalizeBootstrap) {
       if (editKind != null) throw new Error("Only normal finalize may bootstrap afterchecks");
       await writeServerFinalizeBootstrap(tx, chatId, version, options.finalizeBootstrap);

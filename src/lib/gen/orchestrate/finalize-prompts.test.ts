@@ -29,7 +29,7 @@ const inspirationMocks = vi.hoisted(() => {
   };
   return {
     fixture,
-    resolveVariantTemplateInspiration: vi.fn(async () => fixture),
+    resolve: vi.fn<typeof import("../scaffold-variants").resolveVariantTemplateInspirationWithDecision>(),
   };
 });
 
@@ -45,7 +45,7 @@ vi.mock("../scaffold-variants", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../scaffold-variants")>();
   return {
     ...actual,
-    resolveVariantTemplateInspiration: inspirationMocks.resolveVariantTemplateInspiration,
+    resolveVariantTemplateInspirationWithDecision: inspirationMocks.resolve,
   };
 });
 
@@ -185,8 +185,56 @@ describe("shouldResolveVariantTemplateInspiration", () => {
 
 describe("finalizeOrchestrationPrompts variant inspiration", () => {
   beforeEach(() => {
-    inspirationMocks.resolveVariantTemplateInspiration.mockClear();
-    inspirationMocks.resolveVariantTemplateInspiration.mockResolvedValue(inspirationMocks.fixture);
+    inspirationMocks.resolve.mockClear();
+    inspirationMocks.resolve.mockReturnValue({
+      inspiration: inspirationMocks.fixture,
+      decision: {
+        status: "selected",
+        templateId: inspirationMocks.fixture.templateId,
+        reason: "Testval.",
+      },
+    });
+  });
+
+  it("carries the actual abstention from init through the dump and sanitized chat snapshot", async () => {
+    const { resolveVariantTemplateInspirationWithDecision } =
+      await vi.importActual<typeof import("../scaffold-variants")>("../scaffold-variants");
+    inspirationMocks.resolve.mockImplementationOnce(resolveVariantTemplateInspirationWithDecision);
+    const input = {
+      prompt: "Undvik Task Manager.",
+      rawPrompt: "Välj stilvariant clean-utility. Undvik Task Manager.",
+      buildIntent: "app" as const,
+      generationMode: "init" as const,
+      scaffoldMode: "manual" as const,
+      scaffoldId: "app-shell",
+      embeddingScaffoldMatch: false,
+      capabilities: noCapabilities,
+    };
+    const base = await resolveOrchestrationBase(input);
+    const finalized = await finalizeOrchestrationPrompts(base, input);
+    expect(inspirationMocks.resolve).toHaveBeenCalledTimes(1);
+    expect(finalized.variantId).toBe("clean-utility");
+    expect(finalized.variantTemplateId).toBeNull();
+    expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
+    expect(finalized.sources.filter((source) => source.kind === "variant-reference")).toEqual([]);
+    const pkg = buildGenerationInputPackage(base, input, finalized);
+    const dump = serializePackageForDump(pkg);
+    expect(pkg.variantSelection.templateDecision).toEqual({
+      status: "abstained",
+      templateId: null,
+      reason: expect.stringContaining("positiv träff"),
+    });
+    expect(dump.variantSelection).toEqual(pkg.variantSelection);
+    const snapshot = sanitizeOrchestrationSnapshotForStorage({
+      variantSelection: dump.variantSelection,
+      variantTemplateId: dump.variantTemplateId,
+    });
+    expect(
+      mergePersistedOrchestrationSnapshots({ variantTemplateId: "old" }, snapshot),
+    ).toMatchObject({
+      variantTemplateId: null,
+      variantSelection: { templateDecision: pkg.variantSelection.templateDecision },
+    });
   });
 
   it("the actual finalizer uses only the raw directive, not the file-context-wrapped prompt or init hint", async () => {
@@ -277,6 +325,8 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
 
     expect(finalized.variantSelection.source).toBe("keyword");
     expect(finalized.variantSelection.hintId).toBe("nature-flow");
+    expect(finalized.variantSelection.hintScore).toBe(0);
+    expect(finalized.variantSelection.runnerUpId).toBeTruthy();
     expect(finalized.variantSelection.finalId).toBeTruthy();
     expect(finalized.variantSelection.changedFromHint).toBe(
       finalized.variantSelection.finalId !== "nature-flow",
@@ -320,6 +370,7 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     expect(first.variantId).toBe(second.variantId);
     expect(first.variantSelection.source).toBe("keyword");
     expect(first.variantSelection.changedFromHint).toBe(true);
+    expect(first.variantSelection).not.toHaveProperty("hintScore");
   });
 
   it("receipts a neutral accepted follow-up as a lock", async () => {
@@ -348,6 +399,8 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     });
 
     expect(finalized.variantId).toBe("editorial-lux");
+    expect(finalized.variantSelection).not.toHaveProperty("runnerUpId");
+    expect(finalized.variantSelection).not.toHaveProperty("hintScore");
     expect(finalized.variantSelection).toMatchObject({
       source: "follow-up-lock",
       score: null,
@@ -382,8 +435,8 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
       ignorePersistedScaffoldForMatch: true,
     });
 
-    expect(inspirationMocks.resolveVariantTemplateInspiration).toHaveBeenCalledTimes(1);
-    expect(inspirationMocks.resolveVariantTemplateInspiration).toHaveBeenCalledWith(
+    expect(inspirationMocks.resolve).toHaveBeenCalledTimes(1);
+    expect(inspirationMocks.resolve).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
         selectionContext: expect.objectContaining({
@@ -392,6 +445,9 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
       }),
     );
     expect(finalized.variantTemplateId).toBe("k3-redesign-fixture");
+    expect(finalized.variantSelection.templateDecision).toEqual({
+      status: "selected", templateId: "k3-redesign-fixture", reason: "Testval.",
+    });
     expect(finalized.variantTemplateReferenceAttachments).toEqual([
       expect.objectContaining({
         type: "system_reference",
@@ -423,7 +479,8 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     async (followUpIntent) => {
       const finalized = await finalizeFollowUp({ followUpIntent });
 
-      expect(inspirationMocks.resolveVariantTemplateInspiration).not.toHaveBeenCalled();
+      expect(inspirationMocks.resolve).not.toHaveBeenCalled();
+      expect(finalized.variantSelection.templateDecision).toMatchObject({ status: "skipped", templateId: null });
       expect(finalized.variantTemplateId).toBeNull();
       expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
       expect(finalized.dynamicContext).not.toContain("## Variant Template Inspiration");
@@ -438,7 +495,7 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
       ignorePersistedScaffoldForMatch: true,
     });
 
-    expect(inspirationMocks.resolveVariantTemplateInspiration).not.toHaveBeenCalled();
+    expect(inspirationMocks.resolve).not.toHaveBeenCalled();
     expect(finalized.variantTemplateId).toBeNull();
     expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
     expect(finalized.dynamicContext).not.toContain("## Variant Template Inspiration");
@@ -454,7 +511,7 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
       ignorePersistedScaffoldForMatch: true,
     });
 
-    expect(inspirationMocks.resolveVariantTemplateInspiration).not.toHaveBeenCalled();
+    expect(inspirationMocks.resolve).not.toHaveBeenCalled();
     expect(finalized.variantTemplateId).toBeNull();
     expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
     expect(finalized.dynamicContext).not.toContain("## Variant Template Inspiration");
@@ -471,7 +528,7 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
       ignorePersistedScaffoldForMatch: true,
     });
 
-    expect(inspirationMocks.resolveVariantTemplateInspiration).not.toHaveBeenCalled();
+    expect(inspirationMocks.resolve).not.toHaveBeenCalled();
     expect(finalized.variantTemplateId).toBeNull();
     expect(finalized.variantTemplateReferenceAttachments).toEqual([]);
     expect(finalized.dynamicContext).not.toContain("## Variant Template Inspiration");

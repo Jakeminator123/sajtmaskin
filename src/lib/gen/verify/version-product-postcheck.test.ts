@@ -3,8 +3,9 @@ const mocks = vi.hoisted(() => ({
   acquire: vi.fn(), renew: vi.fn(), release: vi.fn(), presence: vi.fn(),
   version: vi.fn(), chat: vi.fn(), session: vi.fn(), lookup: vi.fn(), claim: vi.fn(), commit: vi.fn(),
   crawl: vi.fn(), begin: vi.fn(), finish: vi.fn(), remove: vi.fn(), abandon: vi.fn(), verdict: vi.fn(),
-  policySkip: vi.fn(),
+  policySkip: vi.fn(), hero: vi.fn(),
 }));
+vi.mock("@/lib/db/services/generation-telemetry", () => ({ getVersionHeroChoice: mocks.hero }));
 vi.mock("@/lib/config", () => ({ FEATURES: { f2ProductPostcheck: true } }));
 vi.mock("@/lib/db/chat-repository-pg", () => ({
   acquireVersionLease: mocks.acquire, renewVersionLease: mocks.renew, releaseVersionLease: mocks.release,
@@ -57,10 +58,50 @@ beforeEach(() => {
   mocks.remove.mockResolvedValue(undefined); mocks.abandon.mockResolvedValue(undefined);
   mocks.verdict.mockResolvedValue({ verdict: "pending" });
   setF2ProductPostcheck(true);
+  mocks.hero.mockResolvedValue(undefined);
   mocks.policySkip.mockResolvedValue({ status: "stored", logs: [{ id: "policy1" }] });
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 describe("wrapper and held core", () => {
+  it("retries the same revision after a failed order read without acquiring a product claim or storing a clean pass", async () => {
+    const heroChoice = { kind: "none" };
+    mocks.hero.mockRejectedValueOnce(new Error("transient order read")).mockResolvedValueOnce(heroChoice);
+    expect(await runVersionProductPostcheck(input)).toEqual({ kind: "unavailable", code: "claim_unavailable" });
+    expect(mocks.claim).not.toHaveBeenCalled();
+    expect(mocks.crawl).not.toHaveBeenCalled();
+    expect(mocks.commit).not.toHaveBeenCalled();
+    expect(mocks.release).toHaveBeenCalledWith("v1", "holder1");
+
+    const heroMediaCheck = { requested: heroChoice, status: "mismatch" };
+    mocks.crawl.mockResolvedValueOnce({ ...clean, heroMediaCheck });
+    expect(await runVersionProductPostcheck(input)).toMatchObject({ kind: "result", result: {
+      heroMediaCheck, storageReceipt: { status: "stored", versionId: "v1", filesRevision: "rev1" },
+    } });
+    expect(mocks.claim).toHaveBeenCalledOnce();
+    expect(mocks.claim).toHaveBeenCalledWith(expect.objectContaining({ requireHeroReceipt: true }));
+    expect(mocks.crawl).toHaveBeenCalledWith(expect.objectContaining({ heroChoice }));
+  });
+  it("does not acquire a claim if the revision changed while reading the order", async () => {
+    mocks.hero.mockImplementationOnce(async () => {
+      mocks.version.mockResolvedValue({ ...version, files_revision: "rev2" });
+      return { kind: "none" };
+    });
+    expect(await runVersionProductPostcheck(input)).toMatchObject({ result: { skippedReason: "preview_superseded" } });
+    expect(mocks.claim).not.toHaveBeenCalled();
+    expect(mocks.commit).not.toHaveBeenCalled();
+  });
+  it("reads the order for the exact version and keeps a skipped browser unverified", async () => {
+    const heroChoice = { kind: "video", placement: "after-title", url: "https://media.example/clip.mp4" };
+    mocks.hero.mockResolvedValue(heroChoice);
+    mocks.crawl.mockResolvedValue({ ...clean, skipped: true, skippedReason: "playwright_unavailable" });
+    const result = await runVersionProductPostcheck(input);
+    expect(mocks.hero).toHaveBeenCalledWith("v1", "rev1");
+    expect(mocks.crawl).toHaveBeenCalledWith(expect.objectContaining({ heroChoice }));
+    expect(result).toMatchObject({ result: { heroMediaCheck: { status: "unverified", source: "unavailable", requested: heroChoice } } });
+    expect(mocks.commit).toHaveBeenCalledWith(expect.objectContaining({ result: expect.objectContaining({
+      heroMediaCheck: expect.objectContaining({ status: "unverified", observed: null })
+    }) }));
+  });
   it("real OFF stores a revision-bound receipt without a lease, preview, browser or LR", async () => {
     setF2ProductPostcheck(false);
     expect(await runVersionProductPostcheck(input)).toMatchObject({ kind: "result", result: {
@@ -78,7 +119,8 @@ describe("wrapper and held core", () => {
   });
   it("OFF persistence failure cannot fabricate a storage receipt", async () => {
     setF2ProductPostcheck(false);
-    mocks.policySkip.mockResolvedValue({ status: "contention", logs: [] });
+    mocks.hero.mockResolvedValue(undefined);
+  mocks.policySkip.mockResolvedValue({ status: "contention", logs: [] });
     expect(await runVersionProductPostcheck(input)).toEqual({ kind: "unavailable", code: "claim_unavailable" });
   });
   it.each(["busy", "settled"])("pure %s replay takes no lease/claim/browser/LR", async kind => {

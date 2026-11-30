@@ -162,6 +162,8 @@ redan är live; en ny send avbryter då den gamla verifieringen.
 Redis-låsfel stänger generationen med ett explicit fel. Gate/readiness använder
 föredragen version så en misslyckad F3-head inte ersätter en fungerande F2-design.
 
+Versionens `generation_telemetry.meta.dynamicContextPruning` innehåller `keptBlockKeys`, `droppedBlockKeys` och på nya körningar `truncatedBlockKeys`. Kortade nycklar ingår i behållna. För äldre kvitton utan kortningsfältet är det okänt om ett behållet block kom med i sin helhet. Uppskattade tokens kommer från packaren. Faktisk förbrukning finns i leverantörens usage. Källkvittot redovisar mallbild och textkanal var för sig. Ett gemensamt dossierblock visar inte exakt vilka filer som överlevde en kortning. Se [scaffoldkontraktet](../contracts/scaffold-system.md).
+
 ## F2/F3-regler
 
 F2 (`design`) bygger demo; F3 (`integrations`) startas genom ett explicit val.

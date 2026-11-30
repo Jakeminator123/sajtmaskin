@@ -41,6 +41,8 @@ export function filterDossierCapabilitiesForPrompt(params: {
 
 export function filterDossierCapabilitiesForPromptWithMutes(params: {
   capabilities: string[];
+  /** The user selected these registry-backed capabilities directly. */
+  explicitCapabilities?: string[];
   prompt: string;
   previewPolicy: BuildSpec["previewPolicy"];
 }): DossierCapabilityPromptFilterResult {
@@ -76,6 +78,7 @@ export function filterDossierCapabilitiesForPromptWithMutes(params: {
       mutedCapabilities.push(capability);
       return false;
     }
+    if (params.explicitCapabilities?.includes(capability)) return true;
     if (capability === "carousel" && !explicitlyRequestsCarousel(params.prompt)) {
       return false;
     }

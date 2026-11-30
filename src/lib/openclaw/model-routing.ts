@@ -8,10 +8,17 @@ export type OpenClawSurface = "chat" | "did" | "tips";
 
 export interface OpenClawModelRoute {
   lane: OpenClawModelLane;
-  agentId: "sajtagenten" | "sajtagenten-balanced" | "sajtagenten-fast";
-  model: "openclaw:sajtagenten" | "openclaw:sajtagenten-balanced" | "openclaw:sajtagenten-fast";
+  agentId: "alina-init" | "sajtagenten" | "sajtagenten-balanced" | "sajtagenten-fast";
+  model: "openclaw:alina-init" | "openclaw:sajtagenten" | "openclaw:sajtagenten-balanced" | "openclaw:sajtagenten-fast";
   reason: string;
 }
+
+export const ALINA_INIT_ROUTE: OpenClawModelRoute = {
+  lane: "strong",
+  agentId: "alina-init",
+  model: "openclaw:alina-init",
+  reason: "alina_profile",
+};
 
 export const OPENCLAW_STRONG_ROUTE: OpenClawModelRoute = {
   lane: "strong",

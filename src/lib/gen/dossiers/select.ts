@@ -36,6 +36,8 @@ import type { DossierEntry, DossierSelectionResult, SelectedDossier } from "./ty
 export interface SelectDossiersOptions {
   /** Explicit capability list (preferred). */
   requestedCapabilities?: string[];
+  /** Exact catalog picks can disambiguate siblings, within the already-scoped capabilities. */
+  pinnedDossierIds?: readonly string[];
   /** Fallback: read `requestedCapabilities` off the brief object. */
   brief?: Record<string, unknown> | null;
   /**
@@ -389,6 +391,10 @@ export function selectDossiersForRequest(
   const all = getAllDossiers();
   const rawCapabilities = normalizeCapabilities(opts);
   const pins = resolveDossierPins(rawCapabilities);
+  for (const id of opts.pinnedDossierIds ?? []) {
+    const entry = all.find((candidate) => candidate.id === id);
+    if (entry) pins.set(normalizeCapabilityId(entry.capability), entry.id);
+  }
   const capabilities = normalizeDossierCapabilityIds(rawCapabilities);
   const providerByCapability = new Map(Object.entries(opts.providerByCapability ?? {})
     .map(([capability, provider]) => [normalizeCapabilityId(capability), provider]));

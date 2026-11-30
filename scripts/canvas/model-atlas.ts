@@ -612,5 +612,13 @@ export function buildAtlas(root: string) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(__filename)) {
-  process.stdout.write(JSON.stringify(buildAtlas(process.cwd())));
+  const root = process.cwd();
+  const atlas = buildAtlas(root);
+  if (process.argv.includes("--book")) {
+    void import("./render-init-atlas").then(({ renderInitAtlas }) => {
+      process.stdout.write(JSON.stringify({ ...atlas, initSheetHtml: renderInitAtlas(root) }));
+    });
+  } else {
+    process.stdout.write(JSON.stringify(atlas));
+  }
 }

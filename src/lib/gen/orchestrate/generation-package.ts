@@ -11,6 +11,7 @@ import type { OrchestrationBase } from "./types";
 interface OrchestrationInputLike {
   prompt: string;
   materializeImages?: boolean;
+  confirmedHeroOrder?: GenerationInputPackage["confirmedHeroOrder"];
   rawPrompt?: string;
   brief?: Record<string, unknown> | null;
   scaffoldMode?: "auto" | "manual" | "off";
@@ -41,6 +42,8 @@ export function buildGenerationInputPackage(
   finalized: FinalizedOrchestrationContextLike,
 ): GenerationInputPackage {
   const effectiveBrief = finalized.effectiveBrief ?? base.effectiveBrief ?? input.brief ?? null;
+  const order = input.confirmedHeroOrder;
+  const buildSpec = order ? { ...base.buildSpec, initBuildChoices: { heroChoice: order.choice } } : base.buildSpec;
   const lineageHash = computeLineageHash({
     userPrompt: input.prompt,
     brief: effectiveBrief,
@@ -48,7 +51,7 @@ export function buildGenerationInputPackage(
     scaffoldContext: base.scaffoldContext,
     routePlan: base.routePlan,
     preGenerationContracts: base.preGenerationContracts,
-    buildSpec: base.buildSpec,
+    buildSpec,
     capabilityHints: base.capabilityHints,
     customInstructions: input.customInstructions ?? null,
     themeColors: input.themeColors ?? null,
@@ -71,6 +74,8 @@ export function buildGenerationInputPackage(
 
   return {
     ...base,
+    buildSpec,
+    ...(order && { confirmedHeroOrder: order }),
     effectiveBrief,
     materializeImages: input.materializeImages === true && input.importedRepoMode !== true,
     userPrompt: input.prompt,

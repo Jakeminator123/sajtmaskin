@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 
 const consumePromptHandoffForOwner = vi.hoisted(() => vi.fn());
 const getPromptHandoffByIdForOwner = vi.hoisted(() => vi.fn());
+const getOwnedGuidedProject = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db/services/audit-build-handoff", () => ({ getOwnedGuidedProject }));
 const getCachedPromptHandoff = vi.hoisted(() => vi.fn());
 const deletePromptHandoffCache = vi.hoisted(() => vi.fn(async () => undefined));
 const getCurrentUser = vi.hoisted(() => vi.fn(async () => ({ id: "user_1" })));
@@ -49,6 +52,51 @@ afterEach(() => {
 });
 
 describe("GET /api/prompts/[id]", () => {
+  it.each([false, true])(
+    "restores the original guided choices and matching project chat (already consumed: %s)",
+    async (alreadyConsumed) => {
+      const guided = row({
+        source: "guided-init",
+        user_id: "user_1",
+        project_id: "project_1",
+        payload: { guidedChoices: DEFAULT_INIT_BUILD_CHOICES },
+        consumed_at: new Date(),
+      });
+      consumePromptHandoffForOwner.mockResolvedValue(alreadyConsumed ? null : guided);
+      getPromptHandoffByIdForOwner.mockResolvedValue(guided);
+      getOwnedGuidedProject.mockResolvedValue({ id: "project_1", chatId: "chat_1" });
+      getCachedPromptHandoff.mockResolvedValue({ userId: "user_1", prompt: "stale" });
+      const response = await GET(request(), { params: Promise.resolve({ id: "handoff_1" }) });
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body).toMatchObject({
+        alreadyConsumed,
+        guidedChoices: DEFAULT_INIT_BUILD_CHOICES,
+        chatId: "chat_1",
+        prompt: guided.prompt,
+      });
+      expect(body).not.toHaveProperty("payload");
+      expect(getOwnedGuidedProject).toHaveBeenCalledWith("project_1", "user_1", undefined, guided.payload);
+    },
+  );
+  it("restores the build action when the saved first turn has no answer or version", async () => {
+    const guided = row({ source: "guided-init", user_id: "user_1", project_id: "project_1",
+      payload: { guidedChoices: DEFAULT_INIT_BUILD_CHOICES, guidedChatId: "chat_1" } });
+    consumePromptHandoffForOwner.mockResolvedValue(null);
+    getPromptHandoffByIdForOwner.mockResolvedValue(guided);
+    getOwnedGuidedProject.mockResolvedValue({ id: "project_1", chatId: "chat_1", pendingMessage: "Min redigerade beställning" });
+    const res = await GET(request(), { params: Promise.resolve({ id: "handoff_1" }) });
+    expect(await res.json()).toMatchObject({ chatId: null, prompt: "Min redigerade beställning", projectId: "project_1" });
+  });
+  it("returns no guided choices or chat for a foreign account", async () => {
+    consumePromptHandoffForOwner.mockResolvedValue(null);
+    getPromptHandoffByIdForOwner.mockResolvedValue(
+      row({ source: "guided-init", user_id: "other", project_id: "project_1" }),
+    );
+    const response = await GET(request(), { params: Promise.resolve({ id: "handoff_1" }) });
+    expect(response.status).toBe(404);
+    expect(getOwnedGuidedProject).not.toHaveBeenCalled();
+  });
   it("returns payloadKind and domain but never the stored payload", async () => {
     consumePromptHandoffForOwner.mockResolvedValue(
       row({ consumed_at: new Date("2026-09-15T00:00:00Z") }),

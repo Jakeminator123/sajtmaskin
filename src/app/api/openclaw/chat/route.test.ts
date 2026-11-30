@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { alinaConversation } from "@/lib/openclaw/alina-scope";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -7,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   gateway: vi.fn(),
   answerReadTask: vi.fn(),
   lookupChat: vi.fn(),
+  lookupProject: vi.fn(),
   latestVersion: vi.fn(),
   buildContext: vi.fn(),
   validateMessages: vi.fn(),
@@ -47,7 +49,7 @@ vi.mock("@/lib/openclaw/live-review-access", () => ({
   isLiveReviewEnabled: () => false,
   shouldAttachOpenClawLiveReviewContext: () => false,
 }));
-vi.mock("@/lib/db/services/live-review-grants", () => ({ readLiveReviewGrant: vi.fn() }));
+vi.mock("@/lib/db/services/live-review-grants", () => ({ readLiveReviewGrant: vi.fn().mockResolvedValue(null) }));
 vi.mock("@/lib/openclaw/edit-system-prompt", () => ({
   buildOpenClawEditSystemPrompt: (powers: { any: boolean }) => (powers.any ? "EDIT-PROMPT" : null),
   buildAgentActionConsentPrompt: (allowed: boolean) => (allowed ? "CONSENT-YES" : "CONSENT-NO"),
@@ -62,7 +64,8 @@ vi.mock("@/lib/openclaw/preview-log-context", () => ({
 vi.mock("@/lib/openclaw/gateway-client", () => ({
   postOpenClawChatCompletion: (...args: unknown[]) => mocks.gateway(...args),
 }));
-vi.mock("@/lib/openclaw/model-routing", () => ({
+vi.mock("@/lib/openclaw/model-routing", async (original) => ({
+  ...await original<typeof import("@/lib/openclaw/model-routing")>(),
   resolveOpenClawModelRoute: () => ({ lane: "primary", model: "test" }),
 }));
 vi.mock("@/lib/openclaw/message-validation", async (importOriginal) => ({
@@ -85,6 +88,7 @@ vi.mock("@/lib/openclaw/debug/owner-token", () => ({
 }));
 vi.mock("@/lib/db/services/debug-findings", () => ({ queryDebugFindings: vi.fn() }));
 vi.mock("@/lib/tenant", () => ({
+  getAppProjectByIdForRequest: mocks.lookupProject,
   getEngineChatByIdForRequest: mocks.lookupChat,
   getEngineVersionForChatByIdForRequest: vi.fn(),
   getLatestEngineVersionForChatForRequest: mocks.latestVersion,
@@ -212,11 +216,35 @@ describe("OpenAI Fast", () => {
 describe("POST /api/openclaw/chat dispatch receipt", () => {
   it.each([true, false])("adds hosted voice only for a lab administrator (admin=%s)", async ok => {
     mocks.studio.mockReturnValueOnce({ origin: "https://studio.example" });
-    mocks.admin.mockResolvedValueOnce({ ok });
+    mocks.admin.mockResolvedValueOnce(ok ? { ok, user: { id: "owner-1", name: "Eva" } } : { ok, response: new Response(null, { status: 403 }) });
     const response = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "hej" }], alinaVoice: true })));
     expect(response.headers.has("x-alina-lane")).toBe(ok);
-    expect(JSON.stringify(mocks.gateway.mock.calls[0][0].body.messages).includes("[ALINA-TAL]")).toBe(ok);
+    if (ok) {
+      expect(mocks.gateway.mock.calls[0][0].route.agentId).toBe("alina-init");
+      expect(JSON.stringify(mocks.gateway.mock.calls[0][0].body.messages)).toContain("[ALINA-TAL]");
+    } else {
+      expect(response.status).toBe(403);
+      expect(mocks.gateway).not.toHaveBeenCalled();
+    }
     await response.text();
+  });
+  it("binds Alina to the verified owner, project, chat, and saved business", async () => {
+    mocks.studio.mockReturnValue(true);
+    mocks.admin.mockResolvedValue({ ok: true, user: { id: "owner-1", name: "Eva", email: "private@example.test" } });
+    mocks.routingIntent.mockReturnValueOnce("greeting");
+    mocks.lookupChat.mockResolvedValueOnce({ id: "chat-1", project_id: "p1", orchestration_snapshot: { briefSummary: { brandName: "Ateljén" } } });
+    mocks.lookupProject.mockResolvedValueOnce({ name: "Kunduppdrag" });
+    const response = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "Hej" }], alinaVoice: true, context: { chatId: "chat-1" } })));
+    await response.text();
+    const sent = mocks.gateway.mock.calls[0][0];
+    expect(sent.body.user).toMatch(/^alina-[a-f0-9]{64}$/);
+    expect(JSON.stringify(sent.body.messages)).toContain("Ateljén");
+    expect(JSON.stringify(sent.body.messages)).toContain("Eva");
+    expect(JSON.stringify(sent.body.messages)).not.toContain("private@example.test");
+    mocks.lookupChat.mockResolvedValueOnce(null);
+    const denied = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "Hej" }], alinaVoice: true, context: { chatId: "foreign" } })));
+    expect(denied.status).toBe(403);
+    expect(mocks.gateway).toHaveBeenCalledTimes(1);
   });
   it.each([403, 429, 503])(
     "certifierar limiter-svar %s som not-started",
@@ -332,4 +360,47 @@ describe("POST /api/openclaw/chat byggmedgivande", () => {
     expect(system).not.toContain("EDIT-PROMPT");
     expect(system.some((content) => content.startsWith("CONSENT"))).toBe(false);
   });
+});
+
+it("visar deklarerade tabellfält från Alinas ägarverifierade byggarversion", async () => {
+  const messages = [
+    { role: "user", content: "Vilka databastabeller deklarerar den här versionen?" },
+  ];
+  mocks.studio.mockReturnValueOnce(true);
+  mocks.admin.mockResolvedValueOnce({ ok: true, user: { id: "owner", name: "Eva" } });
+  mocks.lookupChat.mockResolvedValue({ id: "chat", project_id: "project" });
+  mocks.lookupProject.mockResolvedValueOnce({ name: "Ateljén" });
+  mocks.routingIntent.mockReturnValueOnce("question");
+  mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+  mocks.latestVersion.mockResolvedValueOnce({
+    chat: { id: "chat", project_id: "project" },
+    version: {
+      id: "v3",
+      files_revision: "rev-3",
+      chat_id: "chat",
+      version_number: 3,
+      lifecycle_stage: "design",
+      verification_state: "pending",
+      files_json: JSON.stringify([
+        {
+          path: "lib/db/schema.ts",
+          content:
+            'import {pgTable,text} from "drizzle-orm/pg-core"; export const work=pgTable("work",{title:text("title").default("private-row")})',
+        },
+      ]),
+    },
+  });
+  const response = await POST(
+    request(JSON.stringify({ messages, alinaVoice: true, context: { chatId: "chat" } })),
+  );
+  expect(response.status).toBe(200);
+  expect(mocks.gateway.mock.calls[0][0].body.user).toBe(
+    alinaConversation("owner", "builder", "owned-project", "project", "chat", "v3", "rev-3"),
+  );
+  const prompt = mocks.gateway.mock.calls[0][0].body.messages
+    .map((m: { content: string }) => m.content)
+    .join("\n");
+  expect(prompt).toContain('"name":"work","modelFields":["title"]');
+  expect(prompt).toContain('"id":"v3"');
+  expect(prompt).not.toContain("private-row");
 });

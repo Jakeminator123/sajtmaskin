@@ -48,11 +48,12 @@ export interface GenerationSource {
   stillImageSent?: boolean;
   /** `variant-reference` only: the inspiration text block survived budgeting. */
   inspirationBlockKept?: boolean;
-  /** `variant-reference` only: block survived AND the entry carried excerpts. */
+  /** `variant-reference` only: excerpt delivery. Unknown when a shortened block carried excerpts. */
   addendumTextSent?: boolean;
 }
 
 export interface GenerationInputPackage extends OrchestrationBase {
+  confirmedHeroOrder?: import("@/lib/builder/init-build-choices").ConfirmedHeroOrder;
   /** Post-processing policy, not prompt/hash input. Legacy packages omit it (= off). */
   materializeImages?: boolean;
   /** User-turn text that shaped orchestration/system assembly for this run. */
@@ -102,6 +103,7 @@ export type GenerationFinalizeInput = Pick<
   | "resolvedScaffold"
   | "lineageHash"
   | "materializeImages"
+  | "confirmedHeroOrder"
   | "variantId"
   | "dossierSelection"
   | "preGenerationContracts"

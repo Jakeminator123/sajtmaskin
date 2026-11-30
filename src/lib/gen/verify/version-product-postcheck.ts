@@ -1,3 +1,5 @@
+import { getVersionHeroChoice } from "@/lib/db/services/generation-telemetry";
+import { evaluateHeroMedia } from "./hero-media-check";
 import { FEATURES } from "@/lib/config";
 import {
   acquireVersionLease, getChat, getVersionById, leaseTableExists,
@@ -221,15 +223,22 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
     if (!target) return await discard();
     mutationRevision = normalizeProductPostcheckMutationRevision(session?.mutationRevision ?? activeSession?.mutationRevision);
     previewUrl = session?.previewUrl?.trim() || previewUrl;
+    // A read failure must leave the tuple immediately retryable. Only a successful
+    // read returning undefined means this revision did not request a hero.
+    const heroChoice = await getVersionHeroChoice(input.versionId, target.filesRevision);
     if (!(await current())) return await discard();
     const key = claimKey(input.versionId, target, mutationRevision);
-    const claim = await claimProductPostcheckRun({ chatId: input.chatId, owner: input.userId, key });
+    const claim = await claimProductPostcheckRun({ chatId: input.chatId, owner: input.userId, key,
+      requireHeroReceipt: Boolean(heroChoice) });
     if (claim.kind === "unavailable") return unavailable("claim_unavailable");
     if (claim.kind === "busy" || claim.kind === "settled") return await replay(input.versionId, claim.runId, claim.status, previewUrl, target);
     const verificationRunId = claim.runId;
     const commit = async (result: ProductPostcheckResult): Promise<VersionProductPostcheckOutcome> => {
       if (!(await current(input.deadlineAt))) return await discard();
       result.verificationRunId = verificationRunId;
+      if (heroChoice && !result.heroMediaCheck) {
+        result.heroMediaCheck = evaluateHeroMedia(heroChoice, null, previewUrl, input.chatId);
+      }
       const stored = await commitProductPostcheckResult({ held: input.held, key, claim, result, deadlineAt: input.deadlineAt });
       if (stored.status === "superseded") return await discard();
       if (stored.status !== "stored") return unavailable("claim_unavailable");
@@ -265,7 +274,7 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
     }
     try {
       productResult = await runProductPostcheck({ previewUrl, chatId: input.chatId, versionId: input.versionId,
-        verificationRunId, timeoutMs, captureEnabled: liveReviewSession?.captureEnabled ?? false,
+        heroChoice, verificationRunId, timeoutMs, captureEnabled: liveReviewSession?.captureEnabled ?? false,
         captureUserId: input.userId === "anonymous" ? undefined : input.userId,
         filesRevision: input.held.filesRevision, previewSessionId: target.previewSessionId,
         lifecycleToken: target.lifecycleToken, versionNumber: version.version_number,

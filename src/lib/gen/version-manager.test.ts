@@ -301,6 +301,7 @@ describe("resolveFollowUpPreviousBase env keys share the resolved files row", ()
       id: "ver_old",
       chat_id: "chat_1",
       files_json: JSON.stringify(oldFiles),
+      files_revision: "content-of-old-version",
       selected_dossier_env_keys: ["RESEND_API_KEY"],
     } as never);
     getPreferredVersionMock.mockResolvedValue({
@@ -319,6 +320,7 @@ describe("resolveFollowUpPreviousBase env keys share the resolved files row", ()
     const base = await resolveFollowUpPreviousBase("chat_1", "ver_old");
 
     expect(base.versionId).toBe("ver_old");
+    expect(base.filesRevision).toBe("content-of-old-version");
     expect(base.selectedDossierEnvKeys).toEqual(["RESEND_API_KEY"]);
     expect(base.files[0]?.content).toContain("v1");
     expect(getLatestVersionMock).not.toHaveBeenCalled();

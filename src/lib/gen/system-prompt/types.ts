@@ -125,6 +125,7 @@ export interface DynamicContextOptions {
   lockedColorPalette?: ThemePalette | null;
   /** Swedish label of the chosen cluster, for the prompt block's wording. */
   lockedColorPaletteLabel?: string | null;
+  colorModeHint?: "light" | "dark" | null;
   designReferences?: DesignReferenceAsset[];
   /** User-supplied custom instructions from the builder UI */
   customInstructions?: string;
@@ -233,9 +234,12 @@ export interface DynamicContextOptions {
 /** Observability for dynamic-context token budgeting (`buildBudgetedSystemPrompt`). */
 export interface DynamicContextPruning {
   budgetTokens: number;
+  /** Heuristic estimate of the assembled dynamic text. */
   usedTokens: number;
   droppedBlockKeys: string[];
   keptBlockKeys: string[];
+  /** Subset of keptBlockKeys. Older receipts omit this and cannot distinguish partial blocks. */
+  truncatedBlockKeys?: string[];
 }
 
 export interface DynamicContextBlockTrace {

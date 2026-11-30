@@ -127,6 +127,64 @@ describe.skipIf(!target.url)("projekttaket vid första chatten mot riktig Postgr
     await pool.end().catch(() => null);
   }, 60_000);
 
+  it("binds one owner-verified guided order, first message and real chat together across retries", async () => {
+    const projectId = id("guided_project");
+    const userId = id("guided_owner");
+    const orderId = "guided_" + run;
+    const importId = id("earlier_import");
+    await project(projectId, { userId });
+    await pool.query("insert into engine_chats (id, project_id) values ($1, $2)", [importId, projectId]);
+    await pool.query(
+      "insert into prompt_handoffs (id, source, project_id, user_id, prompt, payload) values ($1, 'guided-init', $2, $3, 'Bygg min sajt', $4)",
+      [orderId, projectId, userId, { guidedChoices: {}, guidedChatId: null }],
+    );
+    try {
+      const { readGuidedChatStart, createGuidedOrderChat } = await import("@/lib/db/services/guided-chat-start");
+      const order = await readGuidedChatStart(projectId, userId, orderId);
+      expect(order?.chatId).toBeNull();
+      if (!order) throw new Error("Missing test order");
+      const insert = vi.fn(chatRepo.createChat);
+      const runStart = (rollback = false) => cap.createFirstChatWithinProjectCap({
+        projectId, owner: { userId, sessionId: null, isPaidUser: false },
+        createChat: async (tx) => {
+          const result = await createGuidedOrderChat(order, "Bygg min sajt", tx, () =>
+            insert(projectId, "test", undefined, undefined, { database: tx }));
+          if (rollback) throw new Error("Interrupted before commit");
+          return result;
+        },
+      });
+      await expect(readGuidedChatStart(projectId, userId + "_other", orderId)).rejects.toMatchObject({ status: 404 });
+      await expect(readGuidedChatStart(projectId + "_other", userId, orderId)).rejects.toMatchObject({ status: 404 });
+      expect(insert).not.toHaveBeenCalled();
+      await expect(runStart(true)).rejects.toThrow("Interrupted before commit");
+      expect((await readGuidedChatStart(projectId, userId, orderId))?.chatId).toBeNull();
+      expect(await chatCount(projectId)).toBe(1); // Only the unrelated import remains.
+      insert.mockClear();
+      const results = await Promise.all([runStart(), runStart(), runStart()]);
+      expect(results.map((entry) => entry.status === "created" && entry.chat.status).sort()).toEqual(["created", "existing", "existing"]);
+      expect(insert).toHaveBeenCalledTimes(1);
+      const canonical = await readGuidedChatStart(projectId, userId, null); // Stale tab, no handoff id.
+      expect(canonical?.chatId).toBeTruthy();
+      expect(canonical!.chatId).not.toBe(importId);
+      expect(canonical!.pendingMessage).toBe("Bygg min sajt");
+      const messages = await pool.query("select content from engine_messages where chat_id = $1", [canonical!.chatId]);
+      expect(messages.rows).toEqual([{ content: "Bygg min sajt" }]);
+      expect(await chatCount(projectId)).toBe(2);
+      const versionId = id("guided_version");
+      await pool.query("insert into engine_versions (id, chat_id, version_number, files_json) values ($1, $2, 1, '[]')",
+        [versionId, canonical!.chatId]);
+      expect((await readGuidedChatStart(projectId, userId, orderId))?.pendingMessage).toBeNull();
+      await pool.query("delete from engine_versions where id = $1", [versionId]);
+      await chatRepo.addMessage(canonical!.chatId!, "assistant", "Vilka öppettider ska stå på sajten?");
+      expect((await readGuidedChatStart(projectId, userId, orderId))?.pendingMessage).toBeNull();
+      await pool.query("delete from engine_chats where id = $1", [canonical!.chatId]);
+      await expect(readGuidedChatStart(projectId, userId, orderId)).rejects.toMatchObject({ status: 409 });
+      expect(await chatCount(projectId)).toBe(1);
+    } finally {
+      await pool.query("delete from prompt_handoffs where id = $1", [orderId]);
+    }
+  });
+
   it("7 av 8 startade plus två tomma: första bygget går igenom, andra nekas", async () => {
     const user = id("u_seq");
     await startedProjects({ userId: user }, 7);

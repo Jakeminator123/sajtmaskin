@@ -22,6 +22,8 @@ import {
   type BuildIntent,
   type BuildMethod,
 } from "@/lib/builder/build-intent";
+import { readInitCompositionChoices, type InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
+
 function metaString(meta: unknown, key: string): string | null {
   const obj = meta as Record<string, unknown> | null | undefined;
   return typeof obj?.[key] === "string" ? String(obj[key]) : null;
@@ -38,6 +40,7 @@ function metaBoolOrNull(meta: unknown, key: string): boolean | null {
 }
 
 export interface ParsedChatRequestMeta {
+  initBuildChoices?: InitBuildChoicesMeta;
   modelTier: string | null;
   buildMethod: BuildMethod | null;
   /** Effective intent for every request consumer, including early brief/prematch. */
@@ -102,7 +105,7 @@ export function parseChatRequestMeta(meta: unknown): ParsedChatRequestMeta {
   const { scaffoldMode, scaffoldId } = extractScaffoldSettingsFromMeta(meta);
   const buildMethod = normalizeBuildMethod(metaString(meta, "buildMethod"));
 
-  return {
+  const parsed: ParsedChatRequestMeta = {
     modelTier: metaString(meta, "modelTier"),
     buildMethod,
     buildIntent: resolveBuildIntentWithScaffold(
@@ -137,4 +140,17 @@ export function parseChatRequestMeta(meta: unknown): ParsedChatRequestMeta {
     parentVersionId: metaString(meta, "parentVersionId")?.trim() || null,
     promptHandoffId: metaString(meta, "promptHandoffId")?.trim() || null,
   };
+  const selections: InitBuildChoicesMeta = {
+    ...readInitCompositionChoices(meta),
+    ...(parsed.scaffoldMode === "manual" && parsed.scaffoldId && { scaffoldId: parsed.scaffoldId }),
+    ...(parsed.buildIntentExplicit && parsed.buildIntent !== "template" && { buildIntent: parsed.buildIntent, buildIntentExplicit: true }),
+    ...(parsed.pageCountHint && { pageCountHint: parsed.pageCountHint }),
+    ...(parsed.styleChoiceHint && { styleChoiceHint: parsed.styleChoiceHint }),
+    ...(parsed.styleKeywordsHint.length && { styleKeywordsHint: parsed.styleKeywordsHint }),
+    ...(parsed.toneKeywordsHint.length && { toneKeywordsHint: parsed.toneKeywordsHint }),
+    ...(parsed.colorModeHint && { colorModeHint: parsed.colorModeHint }),
+    ...(parsed.complexityHint && { complexityHint: parsed.complexityHint }),
+  };
+  if (Object.keys(selections).length) parsed.initBuildChoices = selections;
+  return parsed;
 }

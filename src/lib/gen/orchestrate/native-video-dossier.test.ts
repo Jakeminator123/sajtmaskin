@@ -41,6 +41,28 @@ const savedVideo: RequestAttachment = {
 };
 
 describe("native video dossier", () => {
+  it("resolves exact structured selections from ordinary chat metadata without text cues", async () => {
+    const { parseChatRequestMeta } = await import("@/lib/api/engine/chats/parse-chat-request-meta");
+    const { buildInitBuildChoicesMeta, DEFAULT_INIT_BUILD_CHOICES } = await import("@/lib/builder/init-build-choices");
+    const hero = { kind: "video", placement: "before-title", url: savedVideo.url } as const;
+    const meta = buildInitBuildChoicesMeta({
+      ...DEFAULT_INIT_BUILD_CHOICES, siteType: "portfolio", hero,
+      variantId: "case-study-rail", dossierIds: ["embla-carousel", "supabase-auth"],
+    });
+    const parsed = parseChatRequestMeta({ ...meta, scaffoldMode: "manual" });
+    const base = await resolveOrchestrationBase({
+      prompt: "Skapa en startsida.", generationMode: "init", buildIntent: parsed.buildIntent,
+      scaffoldMode: parsed.scaffoldMode, scaffoldId: parsed.scaffoldId,
+      initBuildChoices: parsed.initBuildChoices, embeddingScaffoldMatch: false,
+    }, { includeRemoteUiRecipes: false });
+    expect(base.buildSpec.initBuildChoices).toEqual(meta);
+    expect(base.mutedDossierIds).toContain("supabase-auth");
+    expect(base.dossierSelection?.byCapability.auth).toBeUndefined();
+    expect(base.dossierSelection?.selected.map(({ entry }) => entry.id)).toEqual(
+      expect.arrayContaining(["native-video-embed", "embla-carousel"]),
+    );
+  });
+
   it.each([
     ["init", "Bygg en startsida med en bakgrundsvideo i heron."],
     ["followUp", "Bädda in en video med kontroller på startsidan."],

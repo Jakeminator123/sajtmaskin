@@ -95,6 +95,10 @@ export type SiteContent = {
   booking: boolean;
 };
 
+export type ExampleSiteSelection =
+  | { kind: SiteKind; source: "keyword"; signal: string }
+  | { kind: SiteKind; source: "default"; signal: null };
+
 export type SiteVersion = {
   id: string;
   number: number;
@@ -106,6 +110,7 @@ export type SiteVersion = {
   theme: ThemeKey;
   content: SiteContent;
   createdAt: number;
+  exampleSiteSelection: ExampleSiteSelection;
 };
 
 const BASE_CONTENT: Record<SiteKind, Omit<SiteContent, "brand" | "city">> = {
@@ -215,11 +220,29 @@ const BASE_CONTENT: Record<SiteKind, Omit<SiteContent, "brand" | "city">> = {
 
 const CITIES = ["Göteborg", "Malmö", "Stockholm", "Uppsala", "Lund", "Umeå", "Örebro", "Västerås"];
 
-function detectKind(prompt: string): SiteKind {
-  const text = prompt.toLowerCase();
-  if (/(frisör|salong|hår|skönhet|barber)/.test(text)) return "salon";
-  if (/(snickare|bygg|hantverk|renover|rörmok|elektriker|måler)/.test(text)) return "craft";
-  return "cafe";
+const EXAMPLE_SITE_SIGNALS: readonly [SiteKind, RegExp][] = [
+  ["salon", /(?<![\p{L}\p{N}])(?:frisör|salong|skönhet|hårvård|hårstudio|hårsalong|barber)\p{L}*/iu],
+  ["craft", /(?<![\p{L}\p{N}])(?:snick(?:are|eri)|bygg(?:firma|företag|bolag|entreprenad|tjänst|bransch)|hantverk|renover|rörmok|elektriker|måler)\p{L}*/iu],
+  ["cafe", /(?<![\p{L}\p{N}])(?:kaf[ée]|caf[ée]|kaffebar|kaffestuga|bageri|fika)\p{L}*/iu],
+];
+
+export function selectExampleSite(
+  prompt: string,
+  selectionMode: "prompt" | "default" = "prompt",
+): ExampleSiteSelection {
+  if (selectionMode === "prompt") {
+    for (const [kind, pattern] of EXAMPLE_SITE_SIGNALS) {
+      const match = prompt.match(pattern);
+      if (match) return { kind, source: "keyword", signal: match[0] };
+    }
+  }
+  return { kind: "cafe", source: "default", signal: null };
+}
+
+export function describeExampleSiteSelection(selection: ExampleSiteSelection): string {
+  return selection.source === "keyword"
+    ? "Matchade ”" + selection.signal + "” i prompten."
+    : "Demots standardexempel.";
 }
 
 function detectBrand(prompt: string, kind: SiteKind): string {
@@ -245,28 +268,33 @@ export function createInitialVersion(
   prompt: string,
   preferredTheme: ThemeKey | "auto",
   createdAt = Date.now(),
+  selectionMode: "prompt" | "default" = "prompt",
 ): SiteVersion {
-  const kind = detectKind(prompt);
+  const exampleSiteSelection = selectExampleSite(prompt, selectionMode);
+  const { kind } = exampleSiteSelection;
   const city =
     CITIES.find((name) => prompt.toLowerCase().includes(name.toLowerCase())) ?? "Göteborg";
   const kindTheme: ThemeKey = kind === "salon" ? "slate" : kind === "craft" ? "forest" : "amber";
   const theme = preferredTheme === "auto" ? detectTheme(prompt, kindTheme) : preferredTheme;
   const base = BASE_CONTENT[kind];
+  const content: SiteContent = {
+    ...base,
+    brand: detectBrand(prompt, kind),
+    city,
+    contact: { ...base.contact, address: base.contact.address + ", " + city },
+  };
+  const changed = visibleSections(content);
   return {
     id: "v1",
     number: 1,
     parentId: null,
     prompt,
-    summary: "Första versionen: startsida med erbjudande, om oss, öppettider och kontakt.",
-    changed: ["hero", "offer", "highlights", "about", "hours", "contact"],
+    summary: "Första versionen med " + changed.length + " sektioner på startsidan.",
+    changed,
     theme,
-    content: {
-      ...base,
-      brand: detectBrand(prompt, kind),
-      city,
-      contact: { ...base.contact, address: `${base.contact.address}, ${city}` },
-    },
+    content,
     createdAt,
+    exampleSiteSelection,
   };
 }
 
@@ -360,6 +388,7 @@ export function applyFollowUp(
     theme,
     content,
     createdAt: Date.now(),
+    exampleSiteSelection: previous.exampleSiteSelection,
   };
 }
 
@@ -434,32 +463,33 @@ export type BuildStep = {
 export const FIRST_BUILD_STEPS: BuildStep[] = [
   {
     id: "understand",
-    label: "Tolkar din idé",
-    detail: (v) => `${v.content.hero.eyebrow} i ${v.content.city}`,
+    label: "Väljer exempelsajt",
+    detail: (version) =>
+      version.content.brand + " · " + describeExampleSiteSelection(version.exampleSiteSelection),
     ms: 1500,
   },
   {
     id: "plan",
     label: "Planerar struktur",
-    detail: (v) => `${v.content.nav.length + 1} sektioner · 1 sida`,
+    detail: (version) => "En startsida med " + visibleSections(version.content).length + " sektioner",
     ms: 1700,
   },
   {
     id: "design",
     label: "Sätter designen",
-    detail: (v) => `${SITE_THEMES[v.theme].label} · serif-rubriker + Inter`,
+    detail: (version) => SITE_THEMES[version.theme].label + " · serif-rubriker",
     ms: 1700,
   },
   {
     id: "build",
     label: "Bygger sektioner",
-    detail: () => "Startbild, erbjudande, om oss, öppettider, kontakt",
+    detail: (version) => visibleSections(version.content).map((id) => SECTION_LABELS[id]).join(", "),
     ms: 3600,
   },
   {
     id: "verify",
-    label: "Kvalitetskoll",
-    detail: () => "Mobil, kontrast och SEO godkända",
+    label: "Visar förhandsvisningen",
+    detail: (version) => "Lokalt utkast med " + visibleSections(version.content).length + " sektioner",
     ms: 1300,
   },
 ];
@@ -472,7 +502,7 @@ export const FOLLOW_UP_STEPS: BuildStep[] = [
     ms: 1100,
   },
   { id: "build", label: "Uppdaterar", detail: (v) => v.summary, ms: 1900 },
-  { id: "verify", label: "Kvalitetskoll", detail: () => "Inga fel hittade", ms: 900 },
+  { id: "verify", label: "Visar ändringen", detail: (version) => "Lokalt utkast · v" + version.number, ms: 900 },
 ];
 
 export const ALL_SECTIONS: SectionId[] = [

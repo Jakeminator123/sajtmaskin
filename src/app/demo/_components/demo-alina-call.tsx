@@ -10,16 +10,18 @@ import { alinaSpeechVersion } from "@/lib/openclaw/alina-speech";
 import { decideOpenClawRoutingIntent } from "@/lib/openclaw/chat-context-policy";
 import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "@/lib/openclaw/message-validation";
 import { currentDemoProposal, demoCallOrder, describeDemo } from "../_lib/alina-call";
+import { requestDemoAlina } from "../_lib/alina-request";
 import type { Studio } from "../_lib/use-studio";
 
 type Props = {
+  surface?: "rosa";
   studio: Studio;
   onClose: () => void;
   constraintsRef: RefObject<HTMLDivElement | null>;
   dragControls: DragControls;
 };
 
-export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }: Props) {
+export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls, surface }: Props) {
   const [draft, setDraft] = useState("");
   const [minimized, setMinimized] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -83,6 +85,7 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
       return;
     }
 
+    const run = studio.alinaRun.current;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
@@ -94,15 +97,10 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
     const intent = decideOpenClawRoutingIntent({ messages });
     setConsidering(intent === "review" || intent === "complex_build");
     try {
-      const response = await fetch("/api/demo/alina/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          workspace: describeDemo(studio),
-          messages,
-        }),
-        signal: controller.signal,
-      });
+      const response = await requestDemoAlina("/api/demo/alina/chat", {
+        workspace: describeDemo(studio), messages, surface,
+      }, run, controller.signal);
+      if (studio.alinaRun.current !== run || controller.signal.aborted) return;
       if (!response.ok) {
         const failure = await response.json().catch(() => ({}));
         if (controller.signal.aborted) return;
@@ -111,6 +109,7 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
         return;
       }
       const result = await response.json();
+      if (studio.alinaRun.current !== run || controller.signal.aborted) return;
       if (typeof result.answer !== "string" || !result.answer.trim()) throw new Error("answer");
       if (controller.signal.aborted) return;
       const suggestion = typeof result.proposal === "string" && result.proposal.trim()
@@ -163,6 +162,12 @@ export function DemoAlinaCall({ studio, onClose, constraintsRef, dragControls }:
           <ul aria-label="Källor" className="flex flex-wrap gap-x-3 px-3 text-xs">
             {sources.map((url) => <li key={url}><a className="underline" href={url} target="_blank" rel="noreferrer">{new URL(url).hostname}</a></li>)}
           </ul>
+        )}
+        {studio.activeVersion && !state.pending && !draft && !busy && !proposal && (
+          <button type="button" className="mx-3 mt-2 rounded-full border border-white/20 px-3 py-1 text-xs"
+            onClick={() => void send("Vilken liten ändring av dagens startbudskap passar min beställning? Ge mig ett konkret förslag att prova i demon.")}>
+            Föreslå en liten ändring
+          </button>
         )}
         {proposal && state.composerMode !== "ask" && !busy && (
           <button type="button" className="mx-3 mt-2 rounded-full border border-white/20 px-3 py-1 text-xs" onClick={() => void send("Bygg den")}>Bygg förslaget</button>

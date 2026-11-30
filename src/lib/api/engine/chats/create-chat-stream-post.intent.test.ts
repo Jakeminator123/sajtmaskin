@@ -24,6 +24,10 @@ vi.mock("@/lib/auth/session", () => ({
 vi.mock("@/lib/auth/auth", () => ({ getCurrentUser: vi.fn(async () => null) }));
 vi.mock("@/lib/bot-protection", () => ({ requireNotBot: () => null }));
 vi.mock("@/lib/tenant", () => ({ resolveAppProjectIdForRequest: vi.fn(async () => null) }));
+vi.mock("@/lib/db/services/guided-chat-start", () => ({
+  GuidedChatStartError: class extends Error {},
+  readGuidedChatStart: vi.fn(async () => null),
+}));
 vi.mock("@/lib/credits/generation-admission", () => ({
   prepareGenerationCredits: vi.fn(async () => ({
     ok: true,

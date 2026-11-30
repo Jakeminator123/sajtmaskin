@@ -33,6 +33,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { Studio } from "../_lib/use-studio";
 import { LabLogo } from "./lab-logo";
+import { CanvasLink } from "./canvas-link";
 import { IconButton, Kbd, Segmented } from "./ui-bits";
 
 export type LayoutMode = "panel" | "cube" | "focus";
@@ -44,6 +45,7 @@ export type LayoutMode = "panel" | "cube" | "focus";
  */
 export function TopBar({
   studio,
+  guidingInit = false,
   isDesktop,
   layoutMode,
   onLayoutModeChange,
@@ -54,6 +56,7 @@ export function TopBar({
   onExit,
 }: {
   studio: Studio;
+  guidingInit?: boolean;
   isDesktop: boolean;
   layoutMode: LayoutMode;
   onLayoutModeChange: (mode: LayoutMode) => void;
@@ -66,6 +69,7 @@ export function TopBar({
   const { state, set, activeVersion, progress, engine } = studio;
   const [editingName, setEditingName] = useState(false);
   const canPublish = Boolean(activeVersion) && !state.pending;
+  const initPaused = state.pending?.pausedAt != null;
 
   return (
     <motion.header
@@ -82,12 +86,13 @@ export function TopBar({
           className="shrink-0 rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--lab-blue)]"
         >
           <LabLogo
-            building={Boolean(state.pending)}
+            building={Boolean(state.pending) && !initPaused}
             launches={state.versions.length}
             wordmarkFrom="2xl"
           />
         </button>
-        <span className="shrink-0 text-xs text-white/65">Demo</span>
+        <CanvasLink compact prompt={state.versions.find((version) => version.parentId === null)?.prompt
+          ?? state.pending?.version.prompt ?? ""} />
         {isDesktop ? (
           <Segmented
             id="layout"
@@ -128,15 +133,17 @@ export function TopBar({
             {state.projectName}
           </button>
         )}
-        {/* Statusen läser bara motorkontraktet (`engine.ts`), så den fungerar
-            oförändrad när den riktiga buildern kopplas in. */}
-        <StatusPill
-          building={Boolean(engine.build)}
-          progress={progress}
-          queued={engine.queued}
-          versionNumber={engine.build?.versionNumber ?? activeVersion?.number ?? null}
-          onCancel={engine.cancel}
-        />
+        {!guidingInit && (
+          <StatusPill
+            building={Boolean(engine.build)}
+            paused={initPaused}
+            onShowPause={layoutMode === "panel" ? undefined : () => onLayoutModeChange("panel")}
+            progress={progress}
+            queued={engine.queued}
+            versionNumber={engine.build?.versionNumber ?? activeVersion?.number ?? null}
+            onCancel={engine.cancel}
+          />
+        )}
       </div>
 
       {isDesktop ? (
@@ -293,18 +300,22 @@ function AccountMenu() {
 
 function StatusPill({
   building,
+  paused,
+  onShowPause,
   progress,
   queued,
   versionNumber,
   onCancel,
 }: {
   building: boolean;
+  paused: boolean;
+  onShowPause?: () => void;
   progress: number;
   queued: number;
   versionNumber: number | null;
   onCancel: () => void;
 }) {
-  const state = building ? "building" : versionNumber ? "ready" : "draft";
+  const state = paused ? "paused" : building ? "building" : versionNumber ? "ready" : "draft";
   return (
     <motion.span
       layout
@@ -314,10 +325,11 @@ function StatusPill({
         state === "building" &&
           "border-[var(--lab-blue)]/40 bg-[var(--lab-blue)]/10 text-[#c7d6ff]",
         state === "ready" && "border-[var(--lab-teal)]/30 bg-[var(--lab-teal)]/10 text-[#b7f0de]",
+        state === "paused" && "border-pink-300/40 bg-pink-300/10 text-pink-200",
         state === "draft" && "border-white/10 bg-white/[0.04] text-[var(--lab-muted)]",
       )}
     >
-      {building ? (
+      {building && !paused ? (
         <motion.span
           className="absolute inset-y-0 left-0 bg-[var(--lab-blue)]/20"
           initial={false}
@@ -327,13 +339,13 @@ function StatusPill({
       ) : null}
       <span className="relative flex items-center gap-2 py-1 pr-2.5 pl-2.5">
         <span className="relative flex size-1.5">
-          {building ? (
+          {building && !paused ? (
             <span className="absolute inline-flex size-full animate-ping rounded-full bg-[var(--lab-blue)] opacity-75" />
           ) : null}
           <span
             className={cn(
               "relative inline-flex size-1.5 rounded-full",
-              building
+              paused ? "bg-pink-300" : building
                 ? "bg-[var(--lab-blue)]"
                 : versionNumber
                   ? "bg-[var(--lab-teal)]"
@@ -350,7 +362,7 @@ function StatusPill({
             transition={{ duration: 0.25 }}
             className="tabular-nums"
           >
-            {building
+            {paused ? "Paus i init" : building
               ? `Bygger v${versionNumber} · ${progress}%${queued ? ` · ${queued} i kö` : ""}`
               : versionNumber
                 ? `v${versionNumber} · klar`
@@ -358,6 +370,7 @@ function StatusPill({
           </motion.span>
         </AnimatePresence>
       </span>
+      {paused && onShowPause && <button type="button" onClick={onShowPause} className="relative px-2 underline">Visa valen</button>}
       {building ? (
         <button
           type="button"

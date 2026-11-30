@@ -10,6 +10,7 @@ export function DemoStart() {
   const router = useRouter();
   const workspace = useDemoWorkspace();
   function startProject(prompt: string, preferences: DemoPreferences) {
+    workspace.setCanvasPrompt(prompt.trim());
     workspace.startProject(prompt, preferences);
     router.push("/demo/builder");
   }
@@ -17,7 +18,12 @@ export function DemoStart() {
     <MotionConfig reducedMotion="user">
       <div className="lab-root lab-scrollbar relative h-dvh w-full overflow-y-auto">
         <AnimatePresence initial={false}>
-          <LaunchStage onBuild={startProject} />
+          <LaunchStage onBuild={startProject} onGuide={(prompt, theme) => {
+            if (prompt.trim()) {
+              workspace.sketchProject(prompt.trim(), theme);
+              workspace.setCanvasPrompt(prompt.trim());
+            }
+          }} />
         </AnimatePresence>
       </div>
     </MotionConfig>

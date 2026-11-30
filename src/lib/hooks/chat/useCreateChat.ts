@@ -4,6 +4,7 @@ import {
   buildInitBuildChoicesInstructions,
   buildInitBuildChoicesMeta,
   getCurrentInitBuildChoices,
+  readInitCompositionChoices,
   resetInitBuildChoices,
 } from "@/lib/builder/init-build-choices";
 import { applyBriefColorPalette } from "@/lib/builder/brief-build-choices";
@@ -176,7 +177,8 @@ export function useCreateChat(
         setBuildIntent?.(effectiveBuildIntent);
       }
 
-      const createKey = buildCreateChatKey(
+      const guidedHandoffId = promptHandoffId?.startsWith("guided_") ? promptHandoffId : null;
+      const createKey = guidedHandoffId ? `guided:${appProjectId}:${guidedHandoffId}` : buildCreateChatKey(
         initialMessage,
         options,
         selectedModelTier,
@@ -192,6 +194,7 @@ export function useCreateChat(
           promptAssistModel,
           promptAssistDeep,
           paletteState,
+          ...readInitCompositionChoices(initChoicesMeta),
           // Byggval-hints skiljer jobb åt även när text/system är identiska.
           pageCountHint: initChoicesMeta.pageCountHint ?? null,
           styleKeywordsHint: initChoicesMeta.styleKeywordsHint ?? null,
@@ -200,7 +203,8 @@ export function useCreateChat(
           colorModeHint: initChoicesMeta.colorModeHint ?? null,
         },
       );
-      const existingLock = getActiveCreateChatLock(createKey);
+      // A duplicated tab inherits sessionStorage. Let the server reopen the bound guided chat.
+      const existingLock = guidedHandoffId ? null : getActiveCreateChatLock(createKey);
       if (existingLock) {
         if (existingLock.chatId) {
           setChatId(existingLock.chatId);
@@ -511,6 +515,7 @@ export function useCreateChat(
         const thinkingForTier = enableThinking;
         const trimmedSystemPrompt = effectiveSystemPrompt?.trim();
         const promptMeta: Record<string, unknown> = {
+          ...readInitCompositionChoices(initChoicesMeta),
           promptOriginal: initialMessage,
           promptFormatted: formattedMessage,
           formattedChanged: formattedMessage.trim() !== initialMessage.trim(),
@@ -560,7 +565,7 @@ export function useCreateChat(
           promptMeta.brief = requestBrief;
           promptMeta.promptAssistDeep = true;
         }
-        if (promptHandoffId && (isAuditHandoff || buildMethod === "kostnadsfri")) {
+        if (promptHandoffId && (isAuditHandoff || buildMethod === "kostnadsfri" || guidedHandoffId)) {
           promptMeta.promptHandoffId = promptHandoffId;
         }
         requestIncludedBrief = Boolean(promptMeta.brief);
@@ -701,6 +706,14 @@ export function useCreateChat(
         } else {
           const data = await response.json();
           streamController.signal.throwIfAborted();
+          if (data.reusedGuidedChat === true && typeof data.id === "string" && data.id) {
+            setMessages([]);
+            setChatId(data.id);
+            const params = buildBuilderParams({ chatId: data.id, project: appProjectId ?? undefined, buildIntent: effectiveBuildIntent });
+            router.replace(`/builder?${params.toString()}`);
+            clearPendingBuilderDraft();
+            return true;
+          }
           const nonStreamResult = await handleNonStreamingCreate(data);
           streamController.signal.throwIfAborted();
           createdVersionId = nonStreamResult.versionId;

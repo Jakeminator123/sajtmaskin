@@ -29,8 +29,8 @@ export const BUILD_INTENT_GUIDANCE: Record<BuildIntent, BuildIntentGuidance> = {
     rules: [
       "Ship code that passes a real App Router build: valid `next/image`, metadata exports, and Server Components by default - not patterns that only work inside a browser-transpiled preview.",
       "Build a complete, visually polished website with navigation, content sections, and a footer. Follow the Scaffold Variant block for layout cues, visual motif, and tone - do not fall back to a generic hero-cards-footer formula.",
-      "Include realistic mock content specific to the business type - never generic placeholder copy.",
-      "Match scope: short prompt -> polished one-pager; detailed prompt -> multi-page. Add testimonials/trust only when the prompt, brief, or business type calls for it.",
+      "Write specific copy for the requested work, products or services. Use supplied business facts.",
+      "Match scope: short prompt -> polished one-pager; detailed prompt -> multi-page. Show customer endorsements and results only when supplied or verified and within the requested scope.",
     ],
     instructionLines: [
       "Focus on content structure, clear sections, and flows that fit the requested use case.",

@@ -2,8 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CodeFile } from "../parser";
 import blobManifest from "../../templates/template-blob-manifest.json";
+import boldStartup from "../../../../config/scaffold-variants/landing-page/bold-startup.json";
+import cleanUtility from "../../../../config/scaffold-variants/app-shell/clean-utility.json";
 import {
   classifyVariantTemplateCandidate,
+  decideVariantTemplateReference,
   getVariantTemplateReviewReference,
   resolveVariantTemplateInspiration,
   selectVariantTemplateReference,
@@ -66,8 +69,6 @@ describe("selectVariantTemplateReference", () => {
   });
 
   it("does not treat Deep Brief avoid values as positive match signals", () => {
-    // "stillpoint" matchar Stillpoint-templatens titel. Som `avoid`-värde får
-    // det ALDRIG bli en positiv token — då vinner källordningen (första id:t).
     const selected = selectVariantTemplateReference(
       { sourceTemplateIds: ["iBPsMqPGRTZ", "XOMN4texeRO"] },
       {
@@ -79,7 +80,78 @@ describe("selectVariantTemplateReference", () => {
       },
     );
 
-    expect(selected?.templateId).toBe("iBPsMqPGRTZ");
+    expect(selected).toBeNull();
+  });
+
+  it.each([
+    ["Undvik Task Manager.", null],
+    ["Avoid Task Manager and use Sales CRM design.", "m23KLm1bn8K"],
+    ["Välj Task Manager, men undvik Sales CRM design.", "FlR7JxdFesy"],
+    ["Avoid Shadcn Dashboard, use Simple dashboard.", "ZZFpa3jFqnO"],
+    ["Use Shadcn Dashboard", null],
+    ["Use Task Manager without charts.", "FlR7JxdFesy"],
+  ])(
+    "honours positive and negative clauses in the clean-utility catalog: %s",
+    async (prompt, id) => {
+      const options = { selectionContext: { prompt } };
+      const decision = decideVariantTemplateReference(cleanUtility, options);
+      expect(decision.reference?.templateId ?? null).toBe(id);
+      expect(decision.reason.length).toBeGreaterThan(0);
+      expect(decision.status).toBe(id ? "selected" : "abstained");
+      const inspiration = await resolveVariantTemplateInspiration(cleanUtility, options);
+      expect(inspiration?.templateId ?? null).toBe(id);
+    },
+  );
+
+  it.each([
+    ["Marsvinsskötsel för dvärguppfödare", null],
+    ["YoYo - AI Version Control", "W0v7PBF5ev4"],
+    ["Use Pointer AI landing page", "XQxxv76lK5w"],
+    ["Undvik Brillance men välj YoYo.", "W0v7PBF5ev4"],
+    ["Use Pointer, not Pointerology.", "XQxxv76lK5w"],
+    ["Create a website", "zdiN8dHwaaT"],
+  ])(
+    "uses real bold-startup alternatives, relevance and the unprompted default: %s",
+    (prompt, id) => {
+      const decision = decideVariantTemplateReference(boldStartup, {
+        selectionContext: { prompt },
+      });
+      expect(decision.reference?.templateId ?? null).toBe(id);
+      expect(decision.status).toBe(id ? "selected" : "abstained");
+    },
+  );
+
+  it("honours nested negative Brief values alongside an independently relevant reserve", () => {
+    const decision = decideVariantTemplateReference(boldStartup, {
+      selectionContext: { brief: { visualDirection: { avoid: ["Brillance"], example: "YoYo" } } },
+    });
+    expect(decision.reference).toMatchObject({ templateId: "W0v7PBF5ev4" });
+  });
+
+  it.each(["Använd inga mallar.", "Without template inspiration.", "Undvik Brillance."])(
+    "keeps a request veto even when the brief names the complete template: %s",
+    (prompt) => {
+      const decision = decideVariantTemplateReference(boldStartup, {
+        selectionContext: { prompt, brief: { projectTitle: "Brillance SaaS Landing Page" } },
+      });
+      expect(decision.status).toBe("abstained");
+      expect(decision.reference).toBeNull();
+    },
+  );
+
+  it("retains the curation and allowlist gates even for a verbatim title", () => {
+    expect(
+      decideVariantTemplateReference(cleanUtility, {
+        selectionContext: { prompt: "Shadcn" },
+        loadAddendum: (id) =>
+          id === "Pf7lw1nypu5"
+              ? { state: "disabled", structuralReferences: [] }
+            : { state: "missing", structuralReferences: null },
+      }).reference,
+    ).toBeNull();
+    expect(
+      decideVariantTemplateReference({ sourceTemplateIds: ["pCMjvDLPVe3"] }).reference,
+    ).toBeNull();
   });
 
   /**

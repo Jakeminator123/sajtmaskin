@@ -6,6 +6,7 @@ import {
   isDefaultCustomInstructions,
 } from "@/lib/builder/defaults";
 import { Button } from "@/components/ui/button";
+import { GuidedAlinaReadButton } from "./GuidedAlinaRead";
 import { ComposerModeToggle } from "@/components/builder/chat/sajtagent/ComposerModeToggle";
 import { useSajtagent } from "@/components/builder/chat/sajtagent/SajtagentProvider";
 import { OpenClawPowerChoices, useOpenClawPowerControls } from "@/components/openclaw/OpenClawPowersControl";
@@ -290,6 +291,7 @@ export function BuilderHeader(props: {
       </div>
 
       <div className={cn("flex flex-wrap items-center", compact ? "gap-1.5" : "gap-2")}>
+        <GuidedAlinaReadButton chatId={chatId} versionId={activeVersionId} />
         {compact && isBusy ? (
           <Button
             variant="outline"

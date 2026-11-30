@@ -8,6 +8,7 @@ import {
   getRoutePlanPrimarySource,
 } from "@/lib/gen/route-plan";
 import { repairGeneratedFiles } from "@/lib/gen/autofix/repair-generated-files";
+import { repairSelectedHeroPlacement } from "@/lib/gen/autofix/rules/selected-hero-placement";
 import {
   findUnreadableButtons,
   type ButtonContrastFinding,
@@ -457,6 +458,21 @@ export async function runFinalizePreflight({
           path: HOME_ROUTE_RECOVERY_PATH,
           message: homeRecovery.message ?? "unknown failure",
         });
+      }
+    }
+
+    if (!importedRepoMode && buildSpec?.initBuildChoices?.heroChoice) {
+      const placed = repairSelectedHeroPlacement(finalFiles, buildSpec.initBuildChoices.heroChoice);
+      if (placed !== finalFiles) {
+        postMergeFixes.push({
+          fixer: "selected-hero-placement",
+          category: "mechanical",
+          lane: "post_merge",
+          file: placed.find((file, index) => file !== finalFiles[index])?.path,
+          description: "Stacked the selected homepage hero media and title in the requested order.",
+        });
+        finalFiles = placed;
+        nextFilesJson = JSON.stringify(finalFiles);
       }
     }
 

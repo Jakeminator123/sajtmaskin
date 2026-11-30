@@ -17,6 +17,7 @@ import {
   pickDeterministic,
   promptIncludes,
   pushCandidate,
+  requestsPricingUi,
   type CommunitySearchPlan,
   type ShadcnUiRecipeCandidate,
 } from "./shadcn-recipe-search";
@@ -376,7 +377,7 @@ export function buildLegacyCandidates(
   if (promptIncludes(prompt, ["login", "inloggning", "signup", "registrering"])) {
     pushCandidate(candidates, "login-03", "prompt explicitly asks for auth UI", 94);
   }
-  if (promptIncludes(prompt, ["pricing", "pris", "paket", "abonnemang"])) {
+  if (requestsPricingUi(prompt)) {
     pushCandidate(candidates, "card", "prompt explicitly asks for pricing/package UI", 88);
     pushCandidate(candidates, "tabs", "pricing often benefits from billing-cycle tabs", 65);
   }

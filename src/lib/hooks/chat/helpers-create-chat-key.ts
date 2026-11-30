@@ -1,3 +1,4 @@
+import type { InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
 import type { MessageOptions } from "./types";
 
 function normalizePrompt(value: string): string {
@@ -13,7 +14,7 @@ export function hashString(value: string): string {
 }
 
 /** Extra fields so two distinct create jobs never share the same sessionStorage dedupe key. */
-export type CreateChatKeyJobFields = {
+export type CreateChatKeyJobFields = Pick<InitBuildChoicesMeta, "heroChoice" | "variantId" | "dossierIds" | "primaryDossierId"> & {
   scaffoldMode?: string | null;
   scaffoldId?: string | null;
   buildMethod?: string | null;
@@ -91,6 +92,10 @@ export function buildCreateChatKey(
     `styleChoiceHint:${job?.styleChoiceHint ?? ""}`,
     `toneKeywordsHint:${(job?.toneKeywordsHint ?? []).join("|")}`,
     `colorModeHint:${job?.colorModeHint ?? ""}`,
+    ...(job?.heroChoice ? [`hero:${JSON.stringify(job.heroChoice)}`] : []),
+    ...(job?.variantId ? [`variant:${job.variantId}`] : []),
+    ...(job?.dossierIds?.length ? [`dossiers:${job.dossierIds.join("|")}`] : []),
+    ...(job?.primaryDossierId ? ["primary-dossier:" + job.primaryDossierId] : []),
   ].join("::");
   return hashString(fingerprint);
 }

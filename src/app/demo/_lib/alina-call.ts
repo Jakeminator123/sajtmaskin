@@ -22,6 +22,7 @@ export function describeDemo(studio: Studio) {
   const { state, activeVersion } = studio;
   return {
     project: state.projectName.slice(0, 240),
+    order: (state.versions[0]?.prompt ?? state.pending?.version.prompt ?? "").slice(0, 2400),
     version: activeVersion?.number ?? null,
     heading: activeVersion?.content.hero.title.slice(0, 500) ?? "",
     theme: activeVersion ? SITE_THEMES[activeVersion.theme].label : "",

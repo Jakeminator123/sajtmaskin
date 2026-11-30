@@ -3,6 +3,8 @@
  * Not safe for client imports (pulls scaffold registry + variant JSON via fs).
  */
 
+import { describeInitHero, describeInitPrimaryAction } from "./init-build-choices";
+import { getVariantById } from "@/lib/gen/scaffold-variants/registry";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
 import {
   buildVariantHintsForBrief,
@@ -25,6 +27,11 @@ export function formatBriefBuildChoicesForPrompt(
   if (!input && !preMatchedHints) return undefined;
   input ??= {};
   const lines: string[] = [];
+  const primaryAction = describeInitPrimaryAction(input);
+  if (primaryAction) lines.push("- " + primaryAction);
+  if (input.heroChoice) lines.push(`- Homepage hero: ${describeInitHero(input.heroChoice)}`);
+  if (input.variantId) lines.push(`- Selected variant: ${input.variantId}`);
+  if (input.dossierIds?.length) lines.push(`- Requested building blocks: ${input.dossierIds.join(", ")}`);
   if (input.buildIntent === "website" || input.buildIntent === "app") {
     lines.push(`- Build intent (user choice): ${input.buildIntent}`);
   }
@@ -75,6 +82,7 @@ export function formatBriefBuildChoicesForPrompt(
   if (!hints && input.scaffoldId) {
     const scaffold = getScaffoldById(input.scaffoldId);
     const pinned =
+      (input.variantId ? getVariantById(scaffold?.id, input.variantId) : null) ??
       resolveVariantForStyleChoice(input.scaffoldId, input.styleChoiceHint) ?? null;
     hints = buildVariantHintsForBrief(scaffold, pinned);
   }

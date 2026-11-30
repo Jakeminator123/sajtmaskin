@@ -230,6 +230,20 @@ describe("creation cancellation during explicit URL navigation", () => {
 });
 
 describe("useCreateChat broken-stream handling", () => {
+  it("forwards the hydrated order on manual freeform send and opens its actual chat on replay", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { id: "canonical", reusedGuidedChat: true }));
+    const finished = vi.fn();
+    const { result, params, messagesBox } = createHarness({
+      appProjectId: "proj", buildMethod: "freeform", promptHandoffId: "guided_order", onGenerationComplete: finished,
+    });
+    expect(await create(result)).toBe(true);
+    const submitted = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(submitted.meta.promptHandoffId).toBe("guided_order");
+    expect(params.setChatId).toHaveBeenCalledWith("canonical");
+    expect(params.router.replace).toHaveBeenCalledWith(expect.stringContaining("chatId=canonical"));
+    expect(messagesBox.current).toEqual([]);
+    expect(finished).not.toHaveBeenCalled();
+  });
   it.each(["meta", "chatId"])("keeps the explicit classic UI on the first streamed %s", async (event) => {
     const actual = await vi.importActual<typeof import("./stream-handlers")>("./stream-handlers");
     handleSseStream.mockImplementationOnce(actual.handleSseStream);
@@ -248,6 +262,16 @@ describe("useCreateChat broken-stream handling", () => {
       expect(Object.fromEntries(url.searchParams)).toMatchObject({ ui: "classic", chatId: "first-site", project: "project-1" });
     }
   });
+  it("sends the exact atlas choices in a normal create", async () => {
+    const hero = { kind: "image", placement: "before-title", url: "https://assets.test/work.webp" } as const;
+    setCurrentInitBuildChoices({ ...DEFAULT_INIT_BUILD_CHOICES, hero, variantId: "showcase-bold", dossierIds: ["embla-carousel"] });
+    fetchMock.mockResolvedValue(jsonResponse(200, { chatId: "guided-create", versionId: "v1" }));
+    const { result } = createHarness();
+    await create(result);
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1].body));
+    expect(body.meta).toMatchObject({ heroChoice: hero, variantId: "showcase-bold", dossierIds: ["embla-carousel"] });
+  });
+
   it.each(["light", "dark", "auto"] as const)("shows the chosen palette in the reloaded Deep Brief blueprint with %s mode and no server visibility metadata", async (colorMode) => {
     setCurrentInitBuildChoices({ ...DEFAULT_INIT_BUILD_CHOICES, colorMode });
     const providerBrief = {

@@ -9,6 +9,7 @@
  * client-side addendum. Now they are server-side only.
  */
 
+import { hasRawPaletteDirection } from "./system-prompt/init-variant";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
 import {
@@ -114,16 +115,16 @@ const MOTION_GUIDANCE = {
 
 const QUALITY_BAR_GUIDANCE = {
   detailed: [
-    "Aim for a premium, layered look: cards with borders, soft shadows, glassy panels, depth.",
-    "Vary layouts: bento grids, split hero, stats row, logo wall, testimonial carousel, alternating sections.",
-    "Increase visual density with tasteful imagery, lucide-react icons, and decorative accents.",
-    "Avoid flat, empty sections; use section separators, background bands, or subtle gradients.",
+    "Give each section a clear focal point and keep text legible at all screen sizes.",
+    "Vary the arrangement of the requested content through spacing, alignment and image scale.",
+    "Give images and captions enough room to communicate their subject.",
+    "Choose surfaces and decoration to suit the brief and selected visual direction.",
   ],
   compact: [
-    "Aim for a premium, layered look: cards with borders, soft shadows, glassy panels.",
-    "Vary layouts: bento grids, split hero, stats row, logo wall, testimonial carousel.",
-    "Use lucide-react icons and decorative accents for visual richness.",
-    "Avoid flat, empty sections; use section separators or subtle gradients.",
+    "Keep typography, spacing and image treatment consistent.",
+    "Vary spacing, alignment and image scale across the requested sections.",
+    "Use icons when they clarify an action or a label.",
+    "Keep hierarchy readable across screen sizes.",
   ],
 };
 
@@ -305,7 +306,7 @@ export function buildDomainStructureHints(domain: DomainProfile): string[] {
       return [
         "Treat this as a venue/hospitality website, not ecommerce.",
         "Strong default pages/sections: home, venue spaces, events/packages, gallery, contact, booking inquiry, FAQ.",
-        "Focus on spaces, atmosphere, booking inquiry, logistics, and social proof.",
+        "Focus on spaces, atmosphere, booking inquiry and logistics.",
       ];
     case "ecommerce":
       return [
@@ -320,7 +321,7 @@ export function buildDomainStructureHints(domain: DomainProfile): string[] {
     case "saas":
       return [
         "Treat this as product/saas positioning or app-marketing.",
-        "Strong default pages/sections: home, features, pricing, FAQ, contact/demo CTA.",
+        "Strong default pages/sections: home, features, FAQ, contact/demo CTA. Present pricing when the request calls for offers or supplies plans.",
       ];
     case "agency":
       return [
@@ -469,7 +470,11 @@ export function resolveGuidanceBlocks(input: GuidanceBlocksInput): GuidanceBlock
 
   // Seasonal palette: brief override (Level 1) > deterministic inference (Level 3)
   const effectiveTopicSignal = topicSignal || userPrompt;
-  const seasonalPaletteGuidance =
+  const hasChosenPalette =
+    Object.values(input.briefPalette ?? {}).some(Boolean) ||
+    Object.values(input.themeOverride ?? {}).some(Boolean) ||
+    hasRawPaletteDirection(userPrompt);
+  const seasonalPaletteGuidance = hasChosenPalette ? [] :
     briefSeasonalHints && briefSeasonalHints.length > 0
       ? [
           "Use a subject-led palette instead of default SaaS blue. Seasonal/cultural themes should borrow color cues from the actual subject matter.",

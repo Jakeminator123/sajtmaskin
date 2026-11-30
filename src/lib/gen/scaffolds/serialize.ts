@@ -6,6 +6,7 @@ import type {
   ScaffoldSiteKind,
 } from "./types";
 import type { BuildSpecContextPolicy } from "../build-spec";
+import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { InferredCapabilities } from "../capability-inference";
 import type { RoutePlan } from "../route-plan";
 import { buildFileContext } from "../context/file-context-builder";
@@ -21,19 +22,27 @@ export type ScaffoldSerializeMode = "structural" | "inspirational";
 const MANUAL_INSPIRATIONAL_SCAFFOLD_IDS = new Set(["landing-page", "base-nextjs"]);
 
 /**
- * Follow-up and heavy context stay structural. An explicit builder pick is
- * structural unless it is a thin marketing starter. Auto and Scaffold: Av
- * stay inspirational unless contextPolicy is already heavy.
+ * A heavy budget can come from a form or integration on a content website.
+ * Keep its automatic starter inspirational. Follow-ups retain established structure.
  */
 export function resolveScaffoldSerializeMode(input: {
   generationMode: "init" | "followUp";
   contextPolicy: BuildSpecContextPolicy;
+  buildIntent?: BuildIntent;
   scaffoldMode?: "auto" | "manual" | "off" | null;
   scaffoldId?: string | null;
   siteKind?: ScaffoldSiteKind | null;
 }): ScaffoldSerializeMode {
-  if (input.generationMode === "followUp" || input.contextPolicy === "heavy") {
+  if (input.generationMode === "followUp") {
     return "structural";
+  }
+  if (input.contextPolicy === "heavy") {
+    const autoContentWebsite =
+      input.scaffoldMode === "auto" &&
+      input.buildIntent === "website" &&
+      input.siteKind !== "app" &&
+      input.siteKind !== "commerce";
+    return autoContentWebsite ? "inspirational" : "structural";
   }
   if (input.scaffoldMode !== "manual" || !input.scaffoldId) {
     return "inspirational";
@@ -71,9 +80,11 @@ const PLACEHOLDER_REPLACEMENT_INSTRUCTIONS = [
   "**CRITICAL — Replace ALL placeholders before shipping.**",
   "Bracket placeholders like `[Butiksnamn]`, `[Namn]`, `[Författare]`, `[Publikation]`, `[Rubrik …]`, `[Företagsnamn]`, `[Produktnamn]`, `[Pris]`, `[Kundens namn]`, `[Roll]`, `[Företag]` and other `[Title-case …]` tokens MUST be replaced with real content derived from the user's prompt.",
   "Template tokens like `{{PRODUCT_NAME}}` MUST be replaced with the actual product/brand name from the brief.",
-  "Scaffold sample data (demo person names, `example.com` emails, generic author names like \"Alex\", placeholder stats) should be rewritten to match the user's domain.",
+  "Use supplied facts for scaffold sample data. Omit unsupported claims and excluded sections.",
   "Never leave literal brackets, curly-brace tokens, or obvious scaffold boilerplate in the final output.",
 ].join(" ");
+
+const COLOR_ADAPTATION = "**Color adaptation:** Emit a complete `app/globals.css` with `@theme inline` tokens matching the locked palette or requested colors. Use variant defaults for unspecified colors.";
 
 const DEFAULT_LIGHTWEIGHT_SCAFFOLD_CHARS = 10_000;
 const INSPIRATIONAL_LAYOUT_FILE_BUDGET_CHARS = 2_400;
@@ -471,7 +482,7 @@ export function serializeScaffoldForPrompt(
     );
     const importExampleBlock = pageFile ? extractImportBlock(pageFile.content, pageFile.path) : "";
 
-    return `## Scaffold: ${scaffold.label} (inspirational mode)\n\n${scaffold.description}${roleSplit}\n\nUse the scaffold's file structure as a flexible starting point, but **create the visual design, layout, and page structure from scratch** to match the user's request. You are not bound by the scaffold's existing section order, number of sections, or layout patterns. **Invent a unique page flow** that fits the user's specific business — a restaurant site should NOT look like a SaaS landing or a consultant portfolio. Vary section types, grid layouts, visual rhythm, and content hierarchy to genuinely reflect the domain.\n\n${PLACEHOLDER_REPLACEMENT_INSTRUCTIONS}\n\nScaffold file paths (create these files with your own implementation):\n${filePaths}\n\n## Layout & Theme Files (adapt these, don't ignore)\n\n${layoutBlocks}\n\n**Page structure (app/page.tsx):** Do NOT copy a generic hero → cards → testimonials → CTA pattern. Instead, choose sections that genuinely serve this specific business. For example: a restaurant might lead with an atmosphere image + reservation CTA, then menu highlights, then location/hours. A creative studio might open with a bold project showcase grid. Let the user's domain drive the section choices.\n\n**IMPORTANT — Color adaptation:** The scaffold's \`@theme inline\` contains starter palette tokens that must be treated as placeholders. You MUST replace them with a vivid, on-theme palette derived from the user's request. Always emit a complete \`app/globals.css\` with adapted colors. If the output still looks default/neutral, you forgot to adapt the colors.${importExampleBlock}${hints}`;
+    return `## Scaffold: ${scaffold.label} (inspirational mode)\n\n${scaffold.description}${roleSplit}\n\nUse the scaffold's file structure as a flexible starting point, but **create the visual design, layout, and page structure from scratch** to match the user's request. You are not bound by the scaffold's existing section order, number of sections, or layout patterns. **Invent a unique page flow** that fits the user's specific business — a restaurant site should NOT look like a SaaS landing or a consultant portfolio. Vary section types, grid layouts, visual rhythm, and content hierarchy to genuinely reflect the domain.\n\n${PLACEHOLDER_REPLACEMENT_INSTRUCTIONS}\n\nScaffold file paths (create these files with your own implementation):\n${filePaths}\n\n## Layout & Theme Files (adapt these, don't ignore)\n\n${layoutBlocks}\n\n**Page structure (app/page.tsx):** Do NOT copy a generic hero → cards → testimonials → CTA pattern. Instead, choose sections that genuinely serve this specific business. For example: a restaurant might lead with an atmosphere image + reservation CTA, then menu highlights, then location/hours. A creative studio might open with a bold project showcase grid. Let the user's domain drive the section choices.\n\n${COLOR_ADAPTATION}${importExampleBlock}${hints}`;
   }
 
   // `FEATURES.useLightweightScaffoldSerialization` hardcoded ON 2026-04-22 —
@@ -486,7 +497,7 @@ export function serializeScaffoldForPrompt(
 
     const fileBlocks = renderScaffoldFiles(scaffold, maxChars);
 
-    return `## Scaffold: ${scaffold.label}\n\n${scaffold.description}${roleSplit}\n\nTreat these scaffold files as a flexible starting point — not a rigid template. Adapt structure, pages, and components freely to match what the user actually asked for. If the user wants two pages, create two pages even if the scaffold only has one. Rewrite scaffold placeholder copy to reflect the user's actual topic, tone, language, and visual identity. Only return files you need to CREATE or MODIFY. Files you omit are kept as-is.\n\n${PLACEHOLDER_REPLACEMENT_INSTRUCTIONS}\n\n**IMPORTANT — Color adaptation:** The scaffold's \`app/globals.css\` starter palette is a baseline, not the final brand palette. You MUST replace it with a vivid, on-theme palette that fits the user's request. Always emit \`app/globals.css\` with adapted \`@theme inline\` color tokens. Default/neutral output means you forgot.\n\n${ctx.summary}\n\n## Scaffold Files\n\n${fileBlocks}${hints}`;
+    return `## Scaffold: ${scaffold.label}\n\n${scaffold.description}${roleSplit}\n\nTreat these scaffold files as a flexible starting point — not a rigid template. Adapt structure, pages, and components freely to match what the user actually asked for. If the user wants two pages, create two pages even if the scaffold only has one. Rewrite scaffold placeholder copy to reflect the user's actual topic, tone, language, and visual identity. Only return files you need to CREATE or MODIFY. Files you omit are kept as-is.\n\n${PLACEHOLDER_REPLACEMENT_INSTRUCTIONS}\n\n${COLOR_ADAPTATION}\n\n${ctx.summary}\n\n## Scaffold Files\n\n${fileBlocks}${hints}`;
   }
 
   const contextPolicy = options.contextPolicy ?? "normal";
@@ -502,7 +513,7 @@ export function serializeScaffoldForPrompt(
     `${FILE_CONTRACT_HEADER}\n\n` +
     "Scaffold files are rendered using a per-role policy: `layout.tsx`, `globals.css`, and config files are complete code fences; `page.tsx` becomes a FileContract; shared components and route handlers become FileContracts with imports/exports/signature only.\n\n";
   const usedBeforeCritical =
-    `## Scaffold: ${scaffold.label}\n\n${scaffold.description}${roleSplit}\n\nTreat this scaffold as a structural baseline, not a rigid template. Visual design and copy stay free. If the user explicitly chose this scaffold, keep its architecture and required or Route-Plan-selected pages; do not resurrect routes omitted by the Route Plan. Do not collapse it into a generic marketing landing just because the brief is a simple company. Adapt pages to the user's domain without dropping the scaffold's character. Use the file tree and critical files below as the main scaffold context. Files you omit are kept as-is.\n\n${PLACEHOLDER_REPLACEMENT_INSTRUCTIONS}\n\n**IMPORTANT — Color adaptation:** Replace the scaffold's neutral placeholder palette with a vivid, on-theme palette that fits the user's request. Always emit \`app/globals.css\` with adapted color tokens.\n\n${ctx.summary}\n\n## Scaffold File Tree\n\n${fileTree}\n\n## Critical Scaffold Files\n\n${criticalIntro}`;
+    `## Scaffold: ${scaffold.label}\n\n${scaffold.description}${roleSplit}\n\nTreat this scaffold as a structural baseline, not a rigid template. Visual design and copy stay free. If the user explicitly chose this scaffold, keep its architecture and required or Route-Plan-selected pages; do not resurrect routes omitted by the Route Plan. Do not collapse it into a generic marketing landing just because the brief is a simple company. Adapt pages to the user's domain without dropping the scaffold's character. Use the file tree and critical files below as the main scaffold context. Files you omit are kept as-is.\n\n${PLACEHOLDER_REPLACEMENT_INSTRUCTIONS}\n\n${COLOR_ADAPTATION}\n\n${ctx.summary}\n\n## Scaffold File Tree\n\n${fileTree}\n\n## Critical Scaffold Files\n\n${criticalIntro}`;
   const requestedCriticalBudget = Math.max(
     3_000,
     maxChars - usedBeforeCritical.length - hints.length,

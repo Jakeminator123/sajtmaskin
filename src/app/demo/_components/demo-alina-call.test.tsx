@@ -39,6 +39,20 @@ function answer(text: string, proposal: string | null = null) {
 afterEach(() => { transcribe = undefined; vi.restoreAllMocks(); });
 
 describe("Alina i demobygget", () => {
+  it("lets the customer request a small change in the current project and explicitly build it", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(answer("Prova kortare starttext.", "Korta starttexten."));
+    render(<Scenario />);
+    fireEvent.click(screen.getByRole("button", { name: "Föreslå en liten ändring" }));
+    const apply = await screen.findByRole("button", { name: "Bygg förslaget" });
+    const sent = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
+    expect(sent.workspace.version).toBe(1);
+    expect(sent.workspace.order).toBeTruthy();
+    expect(screen.getByTestId("build").textContent).toBe("");
+    fireEvent.click(apply);
+    expect(screen.getByTestId("build").textContent).toMatch(/Korta starttexten/);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it("visar ett beställt uttryck på rätt tur och låter OpenClaw svara utan att skapa en version", async () => {
     const fetcher = vi.spyOn(globalThis, "fetch");
     fetcher.mockResolvedValueOnce(answer("Javisst.")).mockResolvedValueOnce(answer("Jag lyssnar."));
