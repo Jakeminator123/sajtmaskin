@@ -19,12 +19,12 @@ type BuildReceipt = { success?: boolean; projectId?: string; promptId?: string; 
 // Only an acknowledged click in this tab may submit a paid generation on arrival.
 // An ordinary URL or a reloaded tab can still review and submit the saved choices manually.
 let pendingStart: { projectId: string; promptId: string } | null = null;
-let attempt: { input: string; id: string; request?: Promise<string> } | null = null;
+let attempt: { input: string; id: string; started: boolean; request?: Promise<string> } | null = null;
 
 export function takeGuidedStart(projectId: string, promptId: string): boolean {
   if (pendingStart?.projectId !== projectId || pendingStart.promptId !== promptId) return false;
   pendingStart = null;
-  attempt = null;
+  if (attempt) attempt.started = true;
   return true;
 }
 
@@ -46,12 +46,16 @@ async function createHandoff(prompt: string, choices: InitBuildChoices, attemptI
     buildMethod: "freeform",
     buildIntent: choices.buildTarget === "app" ? "app" : "website",
   });
+  if (receipt.consumed || receipt.chatId) {
+    attempt.started = true;
+    pendingStart = null;
+  }
   if (receipt.chatId) {
     params.set("chatId", receipt.chatId);
     return "/builder?" + params.toString();
   }
   params.set("promptId", receipt.promptId);
-  if (!receipt.consumed) {
+  if (!attempt.started) {
     pendingStart = { projectId: receipt.projectId, promptId: receipt.promptId };
   }
   return toBuilderStartHref(params);
@@ -65,13 +69,12 @@ export async function startGuidedBuild(input: GuidedBuildInput): Promise<string>
   const identity = JSON.stringify([ownerId, prompt, choices]);
   if (attempt?.input !== identity) {
     pendingStart = null;
-    attempt = { input: identity, id: crypto.randomUUID() };
+    attempt = { input: identity, id: crypto.randomUUID(), started: false };
   }
   const current = attempt;
-  current.request ??= createHandoff(prompt, choices, current.id, ownerId).catch((error: unknown) => {
-    // A lost response can retry the same idempotent server transaction.
+  current.request ??= createHandoff(prompt, choices, current.id, ownerId).finally(() => {
+    // Back navigation and lost responses refresh the receipt of the same order.
     current.request = undefined;
-    throw error;
   });
   return current.request;
 }

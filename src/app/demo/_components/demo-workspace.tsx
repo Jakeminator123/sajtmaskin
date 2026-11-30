@@ -2,22 +2,22 @@
 
 import { AnimatePresence, LayoutGroup, MotionConfig, motion, useDragControls } from "framer-motion";
 import { useRouter } from "next/navigation";
-import { createPortal } from "react-dom";
-import { GuidedBuildLoginRequired, startGuidedBuild } from "@/lib/builder/guided-build-handoff";
-import { consumeGuideAfterLogin, guideOrder, saveGuideForLogin, type RosaAdviceAccess } from "../_lib/rosa-guide";
-import { RosaGuidance } from "./rosa-guidance";
-import { useGuideVideo } from "./use-guide-video";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LG_UP_MEDIA_QUERY, useMediaQuery } from "@/lib/hooks/use-media-query";
 import type { SectionId } from "../_lib/mock-data";
 import { AgentCall } from "./agent-call";
 import dynamic from "next/dynamic";
 import { BuildCube } from "./build-cube";
-import { Canvas, siteSlug } from "./canvas";
+import { Canvas } from "./canvas";
 import { ChatDock, Composer } from "./chat-dock";
 import { CommandPalette } from "./command-palette";
-import { useDemoWorkspace } from "./demo-session";
-import { PublishDialog } from "./publish-dialog";
+import { useDemoOwner, useDemoWorkspace } from "./demo-session";
+import { GuidedBuildLoginRequired, startGuidedBuild } from "@/lib/builder/guided-build-handoff";
+import { useAuthStore } from "@/lib/auth/auth-store";
+import { deliveryDraftKey, sketchOrder, studioDraftKey, studioLoginDraftKey } from "../_lib/studio-order";
+import { clearSketch, readSketch, saveSketch } from "../_lib/studio-storage";
+import { StudioPlanning } from "./studio-planning";
+import { toast } from "sonner";
 import { TopBar, type LayoutMode } from "./top-bar";
 
 function isTypingTarget(target: EventTarget | null) {
@@ -27,88 +27,72 @@ function isTypingTarget(target: EventTarget | null) {
 }
 
 const LiveAlinaCall = dynamic(() => import("./demo-alina-call").then((module) => module.DemoAlinaCall));
+const RequireAuthModal = dynamic(() => import("@/components/auth/require-auth-modal").then((m) => m.RequireAuthModal));
 
-const LoginPrompt = dynamic(() => import("@/components/auth/require-auth-modal").then((module) => module.RequireAuthModal));
-
-export function DemoWorkspace({ liveAlina = false, guided = false, adviceAccess = "offline" }: { liveAlina?: boolean; guided?: boolean; adviceAccess?: RosaAdviceAccess }) {
+export function DemoWorkspace({ liveAlina = false, liveAdvice = false }: { liveAlina?: boolean; liveAdvice?: boolean }) {
   const Call = liveAlina ? LiveAlinaCall : AgentCall;
   const router = useRouter();
   const studio = useDemoWorkspace();
+  const draftOwner = useDemoOwner();
+  const draftKey = studioDraftKey(draftOwner);
   const { state, set, activeVersion } = studio;
   const isDesktop = useMediaQuery(LG_UP_MEDIA_QUERY, true);
-  const draft = guided ? studio.guideDraft : null;
-  const first = state.versions[0] ?? state.pending?.version;
-  const [building, setBuilding] = useState(false);
-  const [buildError, setBuildError] = useState("");
-  const [loginReturn, setLoginReturn] = useState("");
-  const inFlight = useRef(false);
-  const resumeToken = useRef<string | undefined>(undefined);
-  const restored = useRef(false);
-  const rememberGuide = useCallback((prompt: string, current: NonNullable<typeof draft>) => {
-    const saved = saveGuideForLogin(prompt, current, resumeToken.current);
-    const token = new URL(saved, window.location.origin).searchParams.get("resume");
-    if (token && token !== resumeToken.current) {
-      resumeToken.current = token;
-      window.history.replaceState({ ...window.history.state, rosaGuideId: token }, "", window.location.href);
-    }
-  }, []);
-  useEffect(() => {
-    if (!guided || restored.current) return;
-    restored.current = true;
-    const address = new URL(window.location.href);
-    const token = address.searchParams.get("resume") ?? window.history.state?.rosaGuideId;
-    if (!token) {
-      if (first && draft) rememberGuide(first.prompt, draft);
-      return;
-    }
-    const cached = consumeGuideAfterLogin(token, address.origin);
-    if (cached) {
-      resumeToken.current = token;
-      saveGuideForLogin(cached.prompt, cached.draft, token);
-      studio.restoreGuide(cached.prompt, cached.draft);
-    }
-    address.searchParams.delete("resume");
-    window.history.replaceState({ ...window.history.state, rosaGuideId: cached ? token : undefined }, "", address);
-  }, [guided, studio, first, draft, rememberGuide]);
-  function changeGuide(patch: Partial<NonNullable<typeof draft>>) {
-    if (!draft || !first) return;
-    studio.patchGuide(patch);
-    rememberGuide(first.prompt, { ...draft, ...patch });
-    set({ view: "preview", compare: false, inspect: false, selectedSection: null });
-  }
-  const video = useGuideVideo(studio.alinaRun, draft, changeGuide);
-  async function buildCustomerSite() {
-    if (!first || !draft || video.blocked || inFlight.current) return;
-    inFlight.current = true; setBuilding(true); setBuildError("");
-    try {
-      router.push(await startGuidedBuild(guideOrder(first.prompt, draft)));
-    } catch (error) {
-      if (error instanceof GuidedBuildLoginRequired) setLoginReturn(saveGuideForLogin(first.prompt, draft));
-      else setBuildError(error instanceof Error ? error.message : "Det gick inte att öppna byggaren. Dina val finns kvar.");
-      inFlight.current = false;
-      setBuilding(false);
-    }
-  }
-  const guideCard = draft && first && <RosaGuidance draft={draft} prompt={first.prompt} brand={first.content.brand}
-    adviceAccess={adviceAccess} onChange={changeGuide} video={video} building={building} buildError={buildError} onBuild={() => void buildCustomerSite()} />;
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [publishOpen, setPublishOpen] = useState(false);
-  const [publishSession, setPublishSession] = useState(0);
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [sending, setSending] = useState(false);
+  const submitting = useRef(false);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("panel");
+  const [startWithCards, setStartWithCards] = useState(false);
   const [callOpen, setCallOpen] = useState(false);
   const [focusRequest, setFocusRequest] = useState<{ id: SectionId; n: number } | null>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const cubeDrag = useDragControls();
   const callDrag = useDragControls();
 
-  const canPublish = Boolean(activeVersion) && !state.pending;
-  const openPublish = useCallback(() => {
-    if (!canPublish) return;
-    setPublishSession((n) => n + 1);
-    setPublishOpen(true);
-  }, [canPublish]);
+  const restore = studio.restoreSketch;
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current) return;
+    restored.current = true;
+    if (activeVersion || state.pending || state.messages.length) return;
+    const pendingLogin = draftOwner ? readSketch(studioLoginDraftKey) : null;
+    const previous = pendingLogin ?? readSketch(draftKey);
+    if (pendingLogin) {
+      saveSketch(draftKey, pendingLogin.version, pendingLogin.target);
+      clearSketch(studioLoginDraftKey);
+      clearSketch(studioDraftKey(null));
+    }
+    if (previous) restore(previous.version, previous.target);
+  }, [activeVersion, draftKey, draftOwner, restore, state.messages.length, state.pending]);
+  useEffect(() => {
+    if (activeVersion) saveSketch(draftKey, activeVersion, state.siteType);
+  }, [activeVersion, draftKey, state.siteType]);
+  const openPublish = useCallback(async () => {
+    if (!activeVersion || state.pending || submitting.current) return;
+    submitting.current = true;
+    setSending(true);
+    try {
+      if (!useAuthStore.getState().isInitialized) await useAuthStore.getState().fetchUser();
+      const sameOwner = () => (useAuthStore.getState().user?.id ?? null) === draftOwner;
+      if (!sameOwner()) return;
+      if (!draftOwner) throw new GuidedBuildLoginRequired();
+      const href = await startGuidedBuild(sketchOrder(activeVersion, state.siteType));
+      if (!sameOwner()) return;
+      const url = new URL(href, window.location.origin);
+      const project = url.searchParams.get("project");
+      if (!project) throw new Error("Beställningen saknar ett projekt.");
+      saveSketch(deliveryDraftKey(project, draftOwner), activeVersion, state.siteType);
+      router.push("/demo/builder" + url.search);
+    } catch (error) {
+      if (error instanceof GuidedBuildLoginRequired) {
+        if (!draftOwner && !useAuthStore.getState().user) saveSketch(studioLoginDraftKey, activeVersion, state.siteType);
+        setLoginOpen(true);
+      }
+      else toast.error(error instanceof Error ? error.message : "Beställningen kunde inte sparas.");
+    } finally { submitting.current = false; setSending(false); }
+  }, [activeVersion, draftOwner, router, state.pending, state.siteType]);
   const exit = useCallback(() => {
-    setPublishOpen(false);
+    setLoginOpen(false);
     setCallOpen(false);
     router.push("/demo");
   }, [router]);
@@ -133,7 +117,7 @@ export function DemoWorkspace({ liveAlina = false, guided = false, adviceAccess 
         return;
       }
       if (isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (paletteOpen || publishOpen) return;
+      if (paletteOpen || loginOpen || sending) return;
       const key = event.key.toLowerCase();
       if (key === "e" && activeVersion && !state.pending) {
         set({ inspect: !state.inspect, view: "preview", compare: false, selectedSection: null });
@@ -158,7 +142,7 @@ export function DemoWorkspace({ liveAlina = false, guided = false, adviceAccess 
     state.pending,
     state.view,
     paletteOpen,
-    publishOpen,
+    loginOpen, sending,
     activeVersion,
     isDesktop,
     set,
@@ -169,22 +153,22 @@ export function DemoWorkspace({ liveAlina = false, guided = false, adviceAccess 
   const mode: LayoutMode = isDesktop ? layoutMode : "panel";
 
   return (
-    <MotionConfig reducedMotion="user">
-      <div className={`lab-root relative h-dvh w-full overflow-hidden${guided ? " border-2 border-[#a35679]" : ""}`}>
+    <StudioPlanning studio={studio} live={liveAdvice}><MotionConfig reducedMotion="user">
+      <div className="lab-root relative h-dvh w-full overflow-hidden">
         <LayoutGroup>
           <div className="absolute inset-0 flex flex-col overflow-hidden">
             <div className="lab-aurora pointer-events-none absolute inset-0" aria-hidden />
             <div className="lab-noise pointer-events-none absolute inset-0" aria-hidden />
             <TopBar
               studio={studio}
-              guidingInit={Boolean(draft && state.pending?.first)}
               isDesktop={isDesktop}
               layoutMode={mode}
-              onLayoutModeChange={setLayoutMode}
+              onLayoutModeChange={(next) => { setStartWithCards(false); setLayoutMode(next); }}
               callOpen={callOpen}
               onToggleCall={toggleCall}
               onOpenPalette={() => setPaletteOpen(true)}
               onPublish={openPublish}
+              sending={sending}
               onExit={exit}
             />
             <div
@@ -197,20 +181,19 @@ export function DemoWorkspace({ liveAlina = false, guided = false, adviceAccess 
                     key="dock"
                     studio={studio}
                     variant="side"
-                    guide={guideCard}
+                    onOpenCards={() => { setStartWithCards(true); setLayoutMode("cube"); }}
                     onFocusSection={focusSection}
                     onStartCall={() => setCallOpen(true)}
                   />
                 ) : null}
               </AnimatePresence>
-              <Canvas studio={studio} isDesktop={isDesktop} focusRequest={focusRequest} guide={draft ? { draft, onPlacement: (placement) => {
-                if (draft.hero.kind !== "none") changeGuide({ placementFrom: "customer", hero: { ...draft.hero, placement } });
-              } } : undefined} />
+              <Canvas studio={studio} isDesktop={isDesktop} focusRequest={focusRequest} />
 
               <AnimatePresence>
                 {mode === "cube" ? (
                   <BuildCube
                     key="cube"
+                    startWithCards={startWithCards}
                     studio={studio}
                     onExit={() => setLayoutMode("panel")}
                     onFocusSection={focusSection}
@@ -235,7 +218,6 @@ export function DemoWorkspace({ liveAlina = false, guided = false, adviceAccess 
                 ) : null}
                 {callOpen ? (
                   <Call
-                    {...(guided && liveAlina ? { surface: "rosa" as const } : {})}
                     key={liveAlina ? (state.versions[0]?.createdAt ?? state.pending?.version.createdAt ?? "empty") : "call"}
                     studio={studio}
                     onClose={() => setCallOpen(false)}
@@ -249,7 +231,6 @@ export function DemoWorkspace({ liveAlina = false, guided = false, adviceAccess 
               <ChatDock
                 studio={studio}
                 variant="sheet"
-                guide={guideCard}
                 onFocusSection={focusSection}
                 onStartCall={() => setCallOpen(true)}
               />
@@ -269,15 +250,11 @@ export function DemoWorkspace({ liveAlina = false, guided = false, adviceAccess 
           onToggleCall={toggleCall}
           isDesktop={isDesktop}
         />
-        {loginReturn && createPortal(<LoginPrompt isOpen reason="generation" returnTo={loginReturn} onClose={() => setLoginReturn("")} />, document.body)}
-        <PublishDialog
-          key={publishSession}
-          open={publishOpen}
-          onOpenChange={setPublishOpen}
-          version={activeVersion}
-          slug={siteSlug(activeVersion?.content.brand ?? state.projectName)}
-        />
+          {loginOpen && <RequireAuthModal isOpen reason="builder" returnTo="/demo/builder" onClose={() => {
+            if (!useAuthStore.getState().user) clearSketch(studioLoginDraftKey);
+            setLoginOpen(false);
+          }} />}
       </div>
-    </MotionConfig>
+    </MotionConfig></StudioPlanning>
   );
 }

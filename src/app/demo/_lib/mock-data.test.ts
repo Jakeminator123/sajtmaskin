@@ -39,19 +39,23 @@ describe("builder-lab mock-data", () => {
     expect(v1.content.booking).toBe(false);
   });
 
-  it("riktad ändring utan nyckelord rör bara den valda sektionen", () => {
+  it("visar angiven text i rätt sektion och sparar öppna önskemål med deras mål", () => {
     const v1 = createInitialVersion("Ett kafé", "auto");
-    const v2 = applyFollowUp(v1, "Gör den lite bättre", "about");
+    const v2 = applyFollowUp(v1, "Skriv ”Vi rostar vårt eget kaffe.”", "about");
     expect(v2.changed).toEqual(["about"]);
-    expect(v2.content.about.text).not.toBe(v1.content.about.text);
+    expect(v2.content.about.text).toBe("Vi rostar vårt eget kaffe.");
+    const request = applyFollowUp(v2, "Gör den lite bättre", "about");
+    expect(request.content).toEqual(v2.content);
+    expect(request.sketchChoices?.requests.at(-1)).toMatch(/Gör den lite bättre$/);
   });
 
-  it("markerar Kaffekoppen som demots standard vid en prompt utan branschsignal", () => {
-    for (const prompt of ["ugyi", "Bygg en snygg sajt"]) {
+  it("visar kundens egen idé när en bransch saknas", () => {
+    for (const prompt of ["En sida om att rejta banker", "Bygg en snygg sajt"]) {
       const version = createInitialVersion(prompt, "auto");
-      expect(version.content.brand).toBe("Kaffekoppen");
-      expect(version.exampleSiteSelection).toEqual({ kind: "cafe", source: "default", signal: null });
-      expect(describeExampleSiteSelection(version.exampleSiteSelection)).toBe("Demots standardexempel.");
+      expect(version.content.hero.lead).toBe(prompt);
+      expect(version.content.brand).not.toBe("Kaffekoppen");
+      expect(version.exampleSiteSelection.source).toBe("idea");
+      expect(visibleSections(version.content)).toEqual(["hero"]);
     }
   });
 
@@ -75,9 +79,9 @@ describe("builder-lab mock-data", () => {
     for (const version of [v1, v2]) {
       const sections = visibleSections(version.content);
       const details = Object.fromEntries(FIRST_BUILD_STEPS.map(({ id, detail }) => [id, detail(version)]));
-      expect(details.plan).toBe("En startsida med " + sections.length + " sektioner");
+      expect(details.plan).toBe("En startsida med " + sections.length + " avsnitt");
       expect(details.build).toBe(sections.map((id) => SECTION_LABELS[id]).join(", "));
-      expect(details.verify).toBe("Lokalt utkast med " + sections.length + " sektioner");
+      expect(details.verify).toBe("Lokalt utkast med " + sections.length + " avsnitt");
     }
     expect(FOLLOW_UP_STEPS.find(({ id }) => id === "verify")?.detail(v2)).toBe("Lokalt utkast · v2");
   });

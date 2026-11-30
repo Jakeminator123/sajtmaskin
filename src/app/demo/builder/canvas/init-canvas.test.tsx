@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DemoSession } from "../../_components/demo-session";
+const router = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 import { InitCanvas } from "./init-canvas";
 import type { PageSketch } from "./plan-detail";
 import { stages, type StageId } from "./stages";
@@ -62,11 +63,7 @@ function planResponse(input: PlanRequest) {
 }
 
 function openCanvas(liveAlina = false) {
-  render(
-    <DemoSession>
-      <InitCanvas liveAlina={liveAlina} />
-    </DemoSession>,
-  );
+  render(<InitCanvas liveAlina={liveAlina} />);
 }
 
 function editPrompt(prompt: string) {

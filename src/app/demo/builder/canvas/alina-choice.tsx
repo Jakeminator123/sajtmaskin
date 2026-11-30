@@ -1,20 +1,20 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type { AdviceCard, AdviceStage } from "@/lib/openclaw/alina-advice";
-import { useDemoWorkspace } from "../../_components/demo-session";
-import { requestDemoAlina } from "../../_lib/alina-request";
+import { requestDemoAlina, type DemoAlinaRun } from "../../_lib/alina-request";
 import type { CanvasRequest } from "./session-types";
 
 export function AlinaChoice({
   stage,
   input,
+  alinaRun,
   onApply,
 }: {
   stage: AdviceStage;
   input: CanvasRequest;
+  alinaRun: RefObject<DemoAlinaRun>;
   onApply: (id: string) => void;
 }) {
-  const { alinaRun } = useDemoWorkspace();
   const [cards, setCards] = useState<AdviceCard[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

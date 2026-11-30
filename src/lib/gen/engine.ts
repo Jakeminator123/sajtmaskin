@@ -1,4 +1,4 @@
-import { stepCountIs, streamText, type ModelMessage, type ToolSet } from "ai";
+import { stepCountIs, streamText, type ModelMessage, type SystemModelMessage, type ToolSet } from "ai";
 
 import { resolveOwnEngineModelId } from "@/lib/models/catalog";
 import {
@@ -9,6 +9,7 @@ import { ENGINE_MAX_OUTPUT_TOKENS } from "./defaults";
 import { getDefaultThinkingEnabled } from "./default-thinking";
 import { getOpenAIModel, DEFAULT_MODEL, isAnthropicModel } from "./models";
 import { buildUserPromptContent, type RequestAttachment } from "./request-metadata";
+import { splitCacheableSystemPrompt } from "./system-prompt/compose";
 import { createCodeGenSSEStream, type StreamMeta } from "./stream/stream-format";
 import {
   assertSystemPromptShape,
@@ -198,9 +199,14 @@ export function generateCode(
   });
 
   // Public `maxSteps` is the tool budget. AI SDK 6 reads it from `stopWhen`.
+  const parts = anthropic ? splitCacheableSystemPrompt(systemPrompt) : null;
+  const system: string | SystemModelMessage[] = parts ? [
+    { role: "system", content: parts.core, providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } },
+    { role: "system", content: parts.request },
+  ] : systemPrompt;
   const result = streamText({
     model,
-    system: systemPrompt,
+    system,
     messages: messages as ModelMessage[],
     maxOutputTokens: maxTokens ?? ENGINE_MAX_OUTPUT_TOKENS,
     abortSignal: resolvedAbortSignal,

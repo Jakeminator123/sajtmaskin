@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FIRST_BUILD_STEPS } from "./mock-data";
 import {
   createExampleWorkspace,
-  getBuildElapsedMs,
   INITIAL_STUDIO_STATE,
   studioReducer,
   useStudio,
@@ -13,13 +12,11 @@ import {
 function advanceBuild(state: StudioState): StudioState {
   const pending = state.pending;
   if (!pending) return state;
-  const { runId, stepIndex, stepStartedAt, pausedAt } = pending;
-  const type = pausedAt === null ? "advance" : "continueInit";
-  const at = pausedAt ?? stepStartedAt + pending.steps[stepIndex].ms;
-  return studioReducer(state, { type, runId, stepIndex, at });
+  const { runId, stepIndex, stepStartedAt } = pending;
+  return studioReducer(state, { type: "advance", runId, stepIndex, at: stepStartedAt + pending.steps[stepIndex].ms });
 }
 
-/** Kör bygget till slut. Välj att fortsätta vid varje paus. */
+/** Kör bygget till dess sista steg. */
 function finishBuild(state: StudioState): StudioState {
   let next = state;
   let guard = 0;
@@ -184,89 +181,23 @@ describe("demons byggsimulator", () => {
   });
 });
 
-describe("demons init-pauser", () => {
+describe("demons första bygge", () => {
   afterEach(() => vi.useRealTimers());
 
-  function tick(ms: number) {
-    act(() => vi.advanceTimersByTime(ms));
-  }
-
-  it("väntar i plan och design, fryser klocka/progress och bygger sedan klart", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(1000);
-    const { result } = renderHook(useStudio);
-    const [understand, , , ...remaining] = FIRST_BUILD_STEPS;
-
-    act(() => result.current.startProject("En salong som heter Studio Lugn", {
-      preferredTheme: "auto",
-      siteType: "site",
-    }));
-    expect(result.current.state.pending?.pausedAt).toBeNull();
-    tick(understand.ms);
-
-    const plan = result.current.state.pending!;
-    const planProgress = result.current.progress;
-    expect(plan.steps[plan.stepIndex].id).toBe("plan");
-    expect(plan.pausedAt).toBe(Date.now());
-    act(() => result.current.setInitTheme("night"));
-    tick(60_000);
-    expect(result.current.state.pending).toBe(plan);
-    expect(result.current.progress).toBe(planProgress);
-    expect(result.current.state.revealed).toBe(0);
-    expect(getBuildElapsedMs(plan, Date.now())).toBe(understand.ms);
-
-    const continuePlan = result.current.continueInit;
-    act(() => {
-      continuePlan();
-      continuePlan();
-    });
-    const design = result.current.state.pending!;
-    const designProgress = result.current.progress;
-    expect(design.steps[design.stepIndex].id).toBe("design");
-    expect(design.pausedAt).toBe(Date.now());
-    act(() => result.current.setInitTheme("night"));
-    expect(result.current.state.pending?.version).toEqual({ ...design.version, theme: "night" });
-    tick(60_000);
-    expect(result.current.progress).toBe(designProgress);
-    expect(getBuildElapsedMs(result.current.state.pending!, Date.now())).toBe(understand.ms);
-
-    act(() => result.current.continueInit());
-    for (const step of remaining) {
-      expect(result.current.state.pending?.pausedAt).toBeNull();
-      tick(step.ms);
-    }
-    expect(result.current.state.pending).toBeNull();
-    expect(result.current.activeVersion?.theme).toBe("night");
-    expect(result.current.state.lastBuildMs.v1).toBe(
-      understand.ms + remaining.reduce((sum, step) => sum + step.ms, 0),
-    );
-  });
-
-  it("avbryter en paus, markerar kön och ignorerar ett Fortsätt från ett gammalt bygge", () => {
+  it("ritar idén automatiskt och sätter kundens svar som rubrik i v2", () => {
     vi.useFakeTimers();
     const { result } = renderHook(useStudio);
-    const understandMs = FIRST_BUILD_STEPS[0].ms;
-
-    act(() => result.current.reset());
-    act(() => result.current.submit("Bygg en sida för Gamla butiken"));
-    tick(understandMs);
-    const oldContinue = result.current.continueInit;
-    act(() => result.current.submit("Lägg till bokning"));
-    expect(result.current.state.queue).toHaveLength(1);
-    act(() => result.current.cancel());
-    expect(result.current.state.pending).toBeNull();
-    expect(result.current.state.queue).toHaveLength(0);
-    expect(result.current.state.messages).toContainEqual(
-      expect.objectContaining({ role: "user", status: "dropped" }),
-    );
-
-    act(() => result.current.submit("Bygg en sida för Nya butiken"));
-    tick(understandMs);
-    const nextPlan = result.current.state.pending!;
-    expect(nextPlan.steps[nextPlan.stepIndex].id).toBe("plan");
-    act(() => oldContinue());
-    tick(60_000);
-    expect(result.current.state.pending).toBe(nextPlan);
-    expect(nextPlan.version.prompt).toBe("Bygg en sida för Nya butiken");
+    act(() => result.current.startProject("En sida som heter Bankkollen för bankbetyg", { preferredTheme: "auto", siteType: "site" }));
+    for (const step of FIRST_BUILD_STEPS) act(() => vi.advanceTimersByTime(step.ms));
+    expect(result.current.state.answeringHeadline).toBe(false);
+    const v1 = result.current.activeVersion!;
+    expect(v1.content.brand).toBe("Bankkollen");
+    expect(v1.content.kind).toBe("custom");
+    act(() => result.current.set({ answeringHeadline: true }));
+    act(() => result.current.answerHeadline("Vilken bank passar dig?"));
+    for (const step of result.current.state.pending!.steps) act(() => vi.advanceTimersByTime(step.ms));
+    expect(result.current.activeVersion?.content.hero.title).toBe("Vilken bank passar dig?");
+    expect(result.current.activeVersion?.parentId).toBe("v1");
+    expect(result.current.previousVersion?.content.hero.title).toBe(v1.content.hero.title);
   });
 });
