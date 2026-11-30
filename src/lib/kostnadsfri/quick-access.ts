@@ -4,6 +4,7 @@ import { isPageAccessible } from "@/lib/kostnadsfri";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
 import { unsubscribedAtFromExtra } from "./unsubscribe";
 import { isQuickSite, type QuickSite } from "./quick-site";
+import { quickMailTraceForToken, type QuickMailTrace } from "./quick-mail-link";
 
 export const QUICK_EDIT_LIMIT = 3;
 export const QUICK_ATTEMPT_LIMIT = QUICK_EDIT_LIMIT * 2;
@@ -17,6 +18,7 @@ export interface QuickDemo {
   nonce: string;
   expiresAt: number;
   site: QuickSite;
+  mailTraces?: Record<string, QuickMailTrace>;
   completed: string[];
   attempts?: number;
   demoUserId: string | null;
@@ -62,6 +64,9 @@ function sign(page: KostnadsfriPage, draft: QuickDemo, scope: Scope, sessionId =
 }
 
 export function acceptsQuickKey(page: KostnadsfriPage, draft: QuickDemo, key: unknown, scope: Scope, sessionId = ""): boolean {
+  if (scope === "view" && typeof key === "string" && key.length === 27) {
+    return quickMailTraceForToken(key, page, draft, "view") !== null;
+  }
   if (typeof key !== "string" || !tokenPattern.test(key)) return false;
   return timingSafeEqual(Buffer.from(key), Buffer.from(sign(page, draft, scope, sessionId)));
 }

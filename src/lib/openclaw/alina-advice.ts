@@ -11,6 +11,8 @@ import type { AlinaProjectFacts } from "./alina-project-context";
 
 export const guidanceSchema = z
   .object({
+    buildTarget: z.enum(["website", "app", "auto"]).optional(),
+    excludedDossierIds: z.array(z.enum(ROSA_ADVICE_OPTIONS.dossiers)).max(ROSA_ADVICE_OPTIONS.dossiers.length).optional(),
     heroMedia: z.enum(["image", "video", "none"]).optional(),
     heroPlacement: z.enum(["left", "right", "background", "above", "below"]).optional(),
     lockedPages: z.array(z.string().trim().min(1).max(120)).max(16).optional(),
@@ -19,30 +21,32 @@ export const guidanceSchema = z
 export const adviceStages = ["scaffold", "dossiers", "variant"] as const;
 export type AdviceStage = (typeof adviceStages)[number];
 type Candidate = { id: string; label: string; detail: string; status: string };
+function rosaVariantScaffold(chosen: unknown, target?: string) {
+  if (target === "app" || chosen === "app-shell") return "app-shell";
+  return chosen === "base-nextjs" ? "base-nextjs" : "landing-page";
+}
 export function adviceCandidates(
   plan: InitPlan,
   stage: AdviceStage,
   surface?: "rosa",
   chosenScaffold?: unknown,
+  guidance?: z.infer<typeof guidanceSchema>,
 ): Candidate[] {
   const rosa = surface === "rosa";
-  const scaffold = rosa
-    ? chosenScaffold === "base-nextjs"
-      ? "base-nextjs"
-      : "landing-page"
-    : plan.scaffold?.id;
+  const rosaScaffold = rosaVariantScaffold(chosenScaffold, guidance?.buildTarget);
+  const scaffold = rosa ? rosaScaffold : plan.scaffold?.id;
   if (stage === "scaffold")
     return getAllScaffolds()
       .filter(
         (s) =>
           s.id !== SCAFFOLD_OFF_BASELINE_ID &&
-          (!rosa || ROSA_ADVICE_OPTIONS.scaffold.some((id) => id === s.id)) &&
+          (!rosa || (guidance?.buildTarget === "app" ? s.id === "app-shell" : ROSA_ADVICE_OPTIONS.scaffold.some((id) => id === s.id))) &&
           (rosa || s.allowedBuildIntents.includes(plan.buildSpec.buildIntent)),
       )
       .map((s) => ({
         id: s.id,
         label: s.label,
-        detail: rosa
+        detail: rosa && s.id !== "app-shell"
           ? s.id === "landing-page"
             ? "En sammanhängande startsida med sektioner och länkar inom sidan."
             : "Tre separata sidor med meny. Föreslå sidnamn utifrån verksamheten."
@@ -54,9 +58,7 @@ export function adviceCandidates(
       .filter(
         (v) =>
           !rosa ||
-          ROSA_ADVICE_OPTIONS.variant[
-            chosenScaffold === "base-nextjs" ? "base-nextjs" : "landing-page"
-          ].some((id) => id === v.id),
+          ROSA_ADVICE_OPTIONS.variant[rosaScaffold].some((id) => id === v.id),
       )
       .map((v) => ({
         id: v.id,
@@ -75,7 +77,7 @@ export function adviceCandidates(
     .filter(
       (d) =>
         !chosen.has(d.capability) &&
-        (!rosa || ROSA_ADVICE_OPTIONS.dossiers.some((id) => id === d.id)),
+        (!rosa || (ROSA_ADVICE_OPTIONS.dossiers.some((id) => id === d.id) && !guidance?.excludedDossierIds?.some((id) => id === d.id))),
     )
     .map((d) => ({
       id: d.id,
@@ -128,9 +130,7 @@ export function buildAdviceMessages(
     ownedProject: options?.project,
     scaffold:
       options?.surface === "rosa" && stage === "variant"
-        ? options.manualScaffold === "base-nextjs"
-          ? "base-nextjs"
-          : "landing-page"
+        ? rosaVariantScaffold(options.manualScaffold, options.guidance?.buildTarget)
         : plan.scaffold?.id,
     candidates,
   };
@@ -149,7 +149,7 @@ export function buildAdviceMessages(
           variant:
             "Stilkortet påverkar typografi och färg. Jämför korten på mobil och dator. Beskriv en konkret hero med rubrik och CTA. Följ heroMedia och heroPlacement från låsta val. Vid öppet val kan du föreslå ett foto eller en video och dess placering. Beskriv bara medier som visade när de faktiskt har bifogats.",
         }[stage],
-        options?.surface === "rosa" && stage === "variant"
+        options?.surface === "rosa" && stage === "variant" && options.guidance?.heroMedia !== "none"
           ? 'För det första stilkortet är även ett separat bildråd möjligt. När kunden har lämnat medium eller placering öppet, lägg till "heroSuggestion":{"kind":"image" eller "video","placement":"above" eller "below","reason":"..."} i samma JSON-objekt. Ange fotots motiv eller videons innehåll och skälet till placeringen i förhållande till introduktionstexten, högst 240 tecken. Återge en eventuell enskild låst dimension exakt. Utelämna heroSuggestion när båda redan är låsta eller underlag saknas.'
           : "",
       ].join("\n"),

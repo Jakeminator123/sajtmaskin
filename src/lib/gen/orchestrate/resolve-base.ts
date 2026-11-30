@@ -4,6 +4,9 @@
  * from `src/lib/gen/orchestrate.ts` (structural split, no behavior change).
  */
 import { detectCapabilityRemoval } from "@/lib/builder/follow-up-capability-removal";
+import { getExcludedFeatureRoutePaths } from "../route-plan/route-patterns";
+import { scopeExcludedFeaturePages } from "../route-plan/planning-helpers";
+import { resolveInitDossierExclusions } from "../dossiers/init-exclusions";
 import { isCapabilityNegated } from "@/lib/builder/prompt-negation";
 import {
   resolveBuildIntentForMethod,
@@ -37,7 +40,7 @@ import {
   suppressRemovedInferredCapabilities,
 } from "../capability-removal";
 import { resolveDossierCapabilitiesFromInferredCapabilities } from "../capability-dossier-bridge";
-import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
+import { detectFollowUpCapabilities, excludesImageGallery } from "@/lib/builder/follow-up-capability-detection";
 import { buildRoutePlan, collectExplicitRouteRemovals, normalizeRoutePath } from "../route-plan";
 import type { PlannedRoute } from "../route-plan";
 import {
@@ -172,6 +175,7 @@ export async function resolveOrchestrationBase(
   const resolvedMode: "init" | "followUp" =
     generationMode ?? (isOrchestrationFollowUp ? "followUp" : "init");
   const initBuildChoices = resolvedMode === "init" && !input.importedRepoMode ? input.initBuildChoices : undefined;
+  const excluded = resolveInitDossierExclusions(input.lifecycleStage === "integrations" ? undefined : initBuildChoices);
   const capabilityRemovalPrompt =
     input.rawPrompt ?? input.capabilitiesPrompt ?? input.prompt ?? "";
   const capabilityRemoval =
@@ -191,11 +195,20 @@ export async function resolveOrchestrationBase(
   ).filter((capability) => !readdedCapabilities.includes(capability));
   const capabilities = suppressRemovedInferredCapabilities(
     inferredCapabilities,
-    removedCapabilities,
+    [...removedCapabilities, ...excluded.capabilities],
   );
-  const brief = filterRemovedCapabilitiesFromBriefSummary(
+  // A speculative init brief can contradict the original request. Apply the
+  // exclusion before route planning, dossier fallback and prompt composition.
+  const excludeBriefGallery = resolvedMode === "init" && input.lifecycleStage !== "integrations" &&
+    !initBuildChoices?.dossierIds?.includes("gallery-lightbox") &&
+    excludesImageGallery(capabilityRemovalPrompt);
+  const excludedFeatures = excludeBriefGallery ? [...excluded.capabilities, "gallery-lightbox"] : excluded.capabilities;
+  const scopedBrief = filterRemovedCapabilitiesFromBriefSummary(
     inputBrief as Record<string, unknown> | null,
-    removedCapabilities,
+    [...removedCapabilities, ...(excludeBriefGallery ? ["gallery-lightbox"] : []), ...excluded.signals],
+  );
+  const { brief, excludedRoutePaths: excludedFeatureRoutePaths } = scopeExcludedFeaturePages(
+    scopedBrief, getExcludedFeatureRoutePaths(excludedFeatures), excludedFeatures,
   );
   const removedDossiers = resolveDossiersPresentInVersion(
     (input.previousFilePaths ?? []).map((path) => ({ path })),
@@ -539,6 +552,7 @@ export async function resolveOrchestrationBase(
 
   const routePlan = buildRoutePlan({
     prompt: routePlanPrompt ?? prompt,
+    excludedFeatureRoutePaths,
     buildIntent: effectiveBuildIntent,
     brief,
     resolvedScaffold,
@@ -660,6 +674,7 @@ export async function resolveOrchestrationBase(
       projectProviderEvidence,
     }),
     capabilityRemoval.removedCapabilities,
+    excluded.ids.size ? excluded.excludesIntegration : undefined,
   );
   const deriveCurrentBuildSpec = () =>
     inheritQualityTargetFromPriorVersion(
@@ -753,7 +768,7 @@ export async function resolveOrchestrationBase(
         ]),
       );
       const promptFilter = filterDossierCapabilitiesForPromptWithMutes({
-        capabilities: mergedCapsRaw,
+        capabilities: mergedCapsRaw.filter((id) => !excluded.signals.has(id) && !excluded.capabilities.includes(normalizeCapabilityId(id))),
         explicitCapabilities: pickedCapabilities,
         prompt: rawDossierPrompt,
         previewPolicy: buildSpec.previewPolicy,
@@ -777,6 +792,7 @@ export async function resolveOrchestrationBase(
         mutedDossierIds = selectDossiersForRequest({
           requestedCapabilities: mutedCapabilities,
           pinnedDossierIds,
+          excludedDossierIds: excluded.ids,
           disableBriefFallback: true,
           promptText: input.rawPrompt ?? input.capabilitiesPrompt ?? input.prompt,
           configuredEnvKeys: input.configuredEnvKeys,
@@ -887,6 +903,7 @@ export async function resolveOrchestrationBase(
         // the floor set on F2/design rounds.
         requestedCapabilities: dossierRequestedCapabilities,
         pinnedDossierIds,
+        excludedDossierIds: excluded.ids,
         // Authoritative empty list — select.ts's brief fallback must not
         // resurrect caps we already dropped:
         // - F3 scope (integrations): scoped [] + brief with N caps → N dossiers
@@ -897,6 +914,7 @@ export async function resolveOrchestrationBase(
         disableBriefFallback:
           input.lifecycleStage === "integrations" ||
           removedCapabilities.length > 0 ||
+          excluded.ids.size > 0 ||
           mutedCapabilities.length > 0,
         // Lets sibling dossiers under one capability resolve on explicit
         // provider intent via manifest relevanceKeywords (e.g. "logga in med

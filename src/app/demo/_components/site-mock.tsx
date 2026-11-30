@@ -40,7 +40,8 @@ export function SiteMock({
   selectable = false,
 }: SiteMockProps) {
   const [page, setPage] = useState<GuidePage>("home");
-  const themeKey = guide ? (guide.draft.look === "warm" ? "amber" : "slate") : version.theme;
+  const look = guide?.draft.look;
+  const themeKey = look === "warm" ? "amber" : look === "minimal" ? "slate" : version.theme;
   const theme = SITE_THEMES[themeKey];
   const { content } = version;
   const multi = guide?.draft.structure === "base-nextjs";

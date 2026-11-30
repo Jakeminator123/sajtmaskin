@@ -1,4 +1,5 @@
 import type { KostnadsfriAnalyticsEvent, KostnadsfriQuickStats, QuickMailCorrelation, QuickMailStatus } from "@/lib/kostnadsfri/analytics-paths";
+import type { KostnadsfriQuickBuilderStats } from "@/lib/kostnadsfri/mail-register-contract";
 
 /**
  * Shared payload types for the admin console.
@@ -77,6 +78,7 @@ export interface KostnadsfriAdminPayload {
     /** Who registered the send, e.g. `python-utskick`. */
     source: string | null;
     mailType: "text" | "animated" | "unregistered";
+    quickBuilder: KostnadsfriQuickBuilderStats | null;
     generation: {
       state: "unknown" | "not-started" | "in-progress" | "succeeded" | "failed";
       completedAt: string | null;

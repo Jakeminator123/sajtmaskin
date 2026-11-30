@@ -12,6 +12,7 @@ import {
   collectScaffoldRequiredPaths,
   detectExplicitPageCount,
   extractExplicitNamedPages,
+  getEffectiveFeatureRouteExclusions,
   hasExplicitAddRouteIntent,
   neutralizeExplicitPageNameLiterals,
   type ExplicitNamedPage,
@@ -207,6 +208,7 @@ export function buildRoutePlan(params: {
   resolvedScaffold: ScaffoldManifest | null;
   generationMode?: "init" | "followUp";
   existingRoutePaths?: string[];
+  excludedFeatureRoutePaths?: ReadonlySet<string>;
   /**
    * Project locale used to dedupe locale-alternate route pairs (e.g. /blogg vs
    * /blog, /kontakt vs /contact). Defaults to "sv" because Sajtmaskin's
@@ -244,6 +246,7 @@ export function buildRoutePlan(params: {
     ),
   );
   const useFollowUpFreeze = generationMode === "followUp" && normalizedExistingPaths.length > 0;
+  const excludedFeatureRoutePaths = getEffectiveFeatureRouteExclusions(brief, params.excludedFeatureRoutePaths);
   const explicitRouteRemovals = useFollowUpFreeze
     ? collectExplicitRouteRemovals(prompt, buildIntent, normalizedExistingPaths)
     : new Set<string>();
@@ -378,10 +381,10 @@ export function buildRoutePlan(params: {
     });
   }
 
-  if (useFollowUpFreeze && explicitRouteRemovals.size > 0) {
+  if (explicitRouteRemovals.size || excludedFeatureRoutePaths?.size) {
     for (let i = routes.length - 1; i >= 0; i -= 1) {
       const normalizedPath = normalizeRoutePath(routes[i]!.path);
-      if (normalizedPath !== "/" && explicitRouteRemovals.has(normalizedPath)) {
+      if (normalizedPath !== "/" && (explicitRouteRemovals.has(normalizedPath) || excludedFeatureRoutePaths?.has(normalizedPath))) {
         routes.splice(i, 1);
       }
     }
@@ -414,7 +417,7 @@ export function buildRoutePlan(params: {
     earlyExplicitPageCount !== null &&
     countCeilingRoutes(routes) >= earlyExplicitPageCount;
   if (!useFollowUpFreeze && !skipScaffoldDefaults) {
-    applyScaffoldDefaults(buildIntent, resolvedScaffold, routes);
+    applyScaffoldDefaults(buildIntent, resolvedScaffold, routes, excludedFeatureRoutePaths);
   }
   const scaffoldAddedPaths = new Set(
     routes

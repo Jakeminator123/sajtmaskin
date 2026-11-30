@@ -292,7 +292,7 @@ export function InitCanvas({
           )}
           <Link href="/demo/builder?guide=rosa" className="init-return" onNavigate={() => {
             const currentPrompt = state.versions[0]?.prompt ?? state.pending?.version.prompt;
-            if (prompt.trim() && prompt.trim() !== currentPrompt) sketchProject(prompt.trim());
+            if (prompt.trim() && prompt.trim() !== currentPrompt) sketchProject(prompt.trim(), state.preferredTheme, state.siteType);
           }}>Rosa guidning</Link>
           <Link href="/demo/builder" className="init-return">
             <ArrowLeft size={15} />{" "}

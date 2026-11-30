@@ -6,6 +6,7 @@
  * Grouped during OMTAG-03 style refactor — no behavior change.
  */
 
+import { describeInitDossierExclusions } from "../../dossiers/init-exclusions";
 import { describeInitHero, describeInitPrimaryAction } from "@/lib/builder/init-build-choices";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import { renderTier3F2DenyBlockLines } from "@/lib/integrations/tier3-sdk-deny";
@@ -244,9 +245,12 @@ export function renderGenerationProfileBlock(buildSpec: BuildSpec | null | undef
     ? `${buildSpec.stylePack} (with hints of ${buildSpec.stylePackSecondary})`
     : buildSpec.stylePack;
   const primaryAction = describeInitPrimaryAction(buildSpec.initBuildChoices);
+  const exclusions = buildSpec.generationMode === "init" && buildSpec.previewPolicy !== "fidelity3"
+    ? describeInitDossierExclusions(buildSpec.initBuildChoices) : "";
   const profileLines: string[] = [
     "## Generation Profile",
     "",
+    ...(exclusions ? ["- " + exclusions] : []),
     ...(primaryAction ? ["- " + primaryAction] : []),
     ...(buildSpec.initBuildChoices?.heroChoice ? [`- **User-selected homepage hero:** ${describeInitHero(buildSpec.initBuildChoices.heroChoice)}`] : []),
     `- **Style direction:** ${styleDirection}`,
