@@ -7,6 +7,7 @@ export const initCustomerStudy = {
     ["Runa Signal", "Veckoknappen nådde sju dagar. Alt-texten beskrev en kör med dirigent, men besökaren såg en konsertpublik och ordet JESUS."],
     ["Tallkorn", "Brödknappen nådde tabellen. Alla fyra bröd saknade namn och belopp i beställningen och i de sparade filerna."],
     ["Omloppsverkstan", "Filtret gav två pågående reparationer och detaljvyn öppnades. På previewadressen återställde knappen Tillbaka ingen synlig lista."],
+    ["Strandlinjens ateljé", "Tre verk fanns i galleriet. Det första kunde öppnas, bläddras till nästa och stängas på dator och mobil. Formuläret förklarade att mottagare saknas och gjorde ingen skrivbegäran."],
   ],
 } as const;
 

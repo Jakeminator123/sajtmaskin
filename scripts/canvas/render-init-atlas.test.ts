@@ -24,6 +24,7 @@ describe("init-bladets export", () => {
     const { scaffolds, dossiers, componentModules, policies } = buildInitSheet();
     expect(html).toContain("Samband och täckning");
     expect(html).toContain("Vad fick besökaren i de provade kundbyggena?");
+    expect(html).toContain("Strandlinjens ateljé");
     expect(html).toContain("2026-11-30-initgenerering/prov/resultat.md");
     expect(html).toContain('href="/demo/builder?guide=rosa"');
     expect(html).toContain("Från kundens tre val till versionskontroll");

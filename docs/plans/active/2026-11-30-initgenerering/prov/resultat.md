@@ -2,7 +2,7 @@
 
 ## Leverans den 30 november 2026
 
-Fem av sex beställningar har en bekräftad första designversion. Nedan följer respektive beställning, urval, kod och besökarprov. Strandlinjen väntar på körkvitto. [Beställningar och bedömningsskala](./provprotokoll.md).
+Alla sex beställningarna gav en bekräftad första designversion. Nedan följer deras urval, filer och besökarprov på dator och mobil. [Beställningar och bedömningsskala](./provprotokoll.md).
 
 ### 01 · Mira Sand, automatiskt scaffoldval
 
@@ -73,10 +73,39 @@ Den lokala rättningen skiljer ett prisfält på en vara från en begäran om en
 | Led | Belagt i designversion `7fae41f0-2d63-4a92-8094-2f8cade6a861`, filrevision `d75fc000459efd73a0dd6cb08846310d` |
 | --- | --- |
 | Beställning | Sex fiktiva reparationer i tre statuslägen, statusfilter, detaljvisning, återgång och en mobilvy med ordernamn och status. |
-| Motor och material | Mellan, `gpt-6.2-sol`, `dashboard`, tung kontext och `structural`. Versionstelemetrin registrerade metoden `manual` för Dashboard. `calm-ops` återkom som hint och slutval via embedding. Mall `JfGEPnqVAVL` fick skickad stillbild, bevarat block och skickat utdrag. |
+| Motor och material | Mellan, `gpt-6.2-sol`, `dashboard`, tung kontext och `structural`. Versionstelemetrin registrerade metoden `manual` för Dashboard. `calm-ops` återkom som hint och slutval via embedding. Crypto Dashboard (`JfGEPnqVAVL`) fick skickad stillbild, bevarat block och skickat utdrag. 19 801 indatatokens och 21 981 utdatatokens. |
 | Sparad kod | 43 filer. `lib/workshop-orders.ts` innehåller två väntande, två pågående och två färdiga reparationer. `components/order-overview.tsx` har statusfilter och knappar för att öppna och återvända. Versionsbunden produktkontroll registrerade tre kontrollerade rutter och noll blockering. |
 | Besökarprov | Edge vid 1280 × 900 och 390 × 844 visade sex ordrar. ”Pågår” lämnade två. Den första raden öppnade ”Felsökning av kaffebryggare” (OV-103). Dokumentet var 1280 respektive 390 CSS-pixlar brett. Återknappen tog bort orderparametern ur URL:en. Efter tre sekunder stod kaffebryggarens rubrik kvar och antalet synliga orderrader var noll i båda bredderna. [Mobilens filtrerade lista](./05-omlopp-mobil.jpg). |
+
+Cursor valde även statusen Väntar, fick två av sex och öppnade OV-101. Återknappen lämnade också det provet i detaljvyn. Cursor rapporterade oförändrad adress. Det separata Edge-provet ovan observerade borttagen orderparameter. Båda visar samma synliga fel.
 
 **Repro för återgången.** Öppna versionens preview, välj Pågår, öppna OV-103 och tryck ”Tillbaka till orderöversikten”. Godkänt utfall är att de två filtrerade raderna åter syns med samma statusval. I `components/order-overview.tsx:124` anropar återknappen `history.back()`. Händelsehanteraren på rad 70–85 avslutas direkt när `window.location.pathname !== "/"`. Previewadressen innehöll ett chattprefix. Det finns inget motsvarande besökarprov på en publicerad rotdomän.
 
 Produktkontrollen provar bland annat trasiga ankare och mobilmeny. Den saknar ordningens specifika förväntan om filter, detalj och återgång. Ett nästa acceptansprov hör hemma vid den begärda orderinteraktionen med samma flöde på rot och på previewprefix. [Produktkontrollens befintliga regler](../../../../../src/lib/gen/verify/product-postcheck.ts).
+
+### 06 · Strandlinjens ateljé, galleri och kontakt
+
+| Led | Belagt i designversion `c10769e4-3c36-46a1-828f-3c6523b1ed70`, filrevision `9e5337999e618175dcc2c65dae26dec9` |
+| --- | --- |
+| Beställning | Cursor skrev 285 tecken i startsidans fritext och klickade ”Skapa första utkastet”. Scaffoldmenyn stod på Auto och profilen var Mellan. Sajtagentens textruta var tom och användes inte till byggordern. Tre öppningsbara keramikverk, en berättelse, sandfärg och havsblått samt ett formulär som berättar vad som hänt när en mottagartjänst saknas. |
+| Motor och material | `gpt-6.2-sol`, `landing-page` via embedding, tung kontext och `structural` enligt strukturinstruktionen i systemtexten. Hinten var `warm-editorial`. Slutvarianten blev `futuristic-investment-landing` via hash. För Skal Ventures Template (`tnZGzubtsTc`) bekräftades skickad bild, bevarat block och skickade utdrag. Även `gallery-lightbox` och formulärrecept skickades. 20 219 indatatokens och 20 750 utdatatokens. |
+| Sparad kod | 33 filer. Startsidan och `app/bilder/page.tsx` monterade `GalleryLightbox` med Låg skål, Hög vas och Liten bägare. De tre illustrationerna finns i versionens `public/keramik/`. `components/contact-form.tsx` avbryter före `fetch` om mottagarens endpoint saknas. |
+| Besökarprov | I Edge vid både 1280 × 900 och 390 × 844 öppnades Låg skål. Nästa visade ”Bild 2 av 3: Hög vas”. Stängknappen stängde bildvisningen. Sidans rullbredd matchade fönstret i båda lägena. |
+| Formulärutfall | Efter giltiga lokala testvärden såg besökaren ”Formuläret saknar en mottagare. Inget meddelande skickades.” Antal försök till utgående skrivbegäran under inskick var noll i båda bredderna. Separat varnade produktkontrollen för `fake_form` och angav `productBlocked=false`. [Beskedet på mobil](./06-strandlinjen-formular.jpg). |
+
+Cursor provade dessutom tomma fält och felaktig e-postadress och fick fältspecifika valideringsfel. I mobilmenyn syntes Verken, Om ateljén och Kontakt. Versionskvittot visade godkänd verifiering och tillgänglig preview. Den exakta deployment-revisionen för studien är okänd.
+
+**Varför kunde en annan variant vinna?** `warm-editorial` tillhör `landing-page`. Beställaren angav färger och funktioner och gav ingen variantorder. I kodrevisionen som granskats får ett preliminärt variantförslag företräde först om den nya matchningen saknar vinnare. Vid jämn rangordning väljer matcharen ett närliggande alternativ med hash. Kvittot ger den valda varianten 0,469976, bästa övriga kandidat 0,470444 och marginalen −0,000468. Dominansgränsen i koden är 0,05. Kvittot namnger inte den bästa övriga kandidaten. Siffrorna avser matchningen och säger inget om kvaliteten på keramikmotiven. [Variantregistret](../../../../../config/scaffold-variants/landing-page/warm-editorial.json) · [Hanteringen av hint och slutval](../../../../../src/lib/gen/orchestrate/finalize-prompts.ts) · [Matcharen](../../../../../src/lib/gen/scaffold-variants/matcher.ts).
+
+**Cursors poäng från de sex körkvittona.** Varje område fick 0–2 poäng enligt [provprotokollet](./provprotokoll.md). Tabellen återger Cursors bedömning vid provtillfället. De separata Chromium-proven av båda Mira-versionerna bekräftade länkarna efter Cursors första bedömning.
+
+| Fall | Briefträff | Hierarki | Läsbarhet | Mobil | Huvudinteraktion | Totalt |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 01 Mira Auto | 2 | 1 | 2 | 1 | 1 | 7/10 |
+| 02 Mira manuell Portfolio | 2 | 2 | 2 | 1 | 1 | 8/10 |
+| 03 Runa | 1 | 2 | 2 | 1 | 2 | 8/10 |
+| 04 Tallkorn | 1 | 2 | 2 | 1 | 2 | 8/10 |
+| 05 Omloppsverkstan | 2 | 2 | 2 | 2 | 1 | 9/10 |
+| 06 Strandlinjen | 2 | 2 | 2 | 2 | 2 | 10/10 |
+
+**Seriens räckvidd.** Sex första designversioner gav fyra strukturella och två fria scaffoldlägen. Fem versioner fick mallbild och utdrag. Samma mall återkom i de två Mira-versionerna och en annan mall återkom för både kören och keramikateljén. De två identiska Mira-beställningarna hade samma läge. Serien ger konkreta interaktions- och innehållsprov men inget kontrollerat mått på vilket läge som ger bäst sajt.
