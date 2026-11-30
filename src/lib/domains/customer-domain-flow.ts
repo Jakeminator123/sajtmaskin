@@ -373,6 +373,7 @@ function applyHostResults(
 export async function linkCustomerDomain(params: {
   hosting: ResolvedHosting;
   domain: string;
+  requireStoredCandidate?: boolean;
 }): Promise<FlowResult> {
   if (!customerDomainWritesEnabled()) return writesClosed();
   const normalized = normalizeObservedDomain(params.domain);
@@ -380,6 +381,9 @@ export async function linkCustomerDomain(params: {
     return { ok: false, status: 400, error: normalized.error };
   }
 
+  if (params.requireStoredCandidate && (await getProjectById(params.hosting.appProjectId))?.custom_domain !== normalized.domain) {
+    return { ok: false, status: 409, error: "Projektets domän har ändrats." };
+  }
   const pair = customerHostPair(normalized.domain);
   const hosts = [pair.entered, pair.www && pair.www !== pair.entered ? pair.www : null].filter(
     (value): value is string => Boolean(value),
@@ -415,7 +419,7 @@ export async function linkCustomerDomain(params: {
   }
 
   const project = await getProjectById(params.hosting.appProjectId);
-  if (project && !project.custom_domain_verified_at) {
+  if (!params.requireStoredCandidate && project && !project.custom_domain_verified_at) {
     try {
       await setProjectCustomDomainCandidate(params.hosting.appProjectId, pair.entered);
     } catch (error) {
@@ -442,6 +446,7 @@ export async function linkCustomerDomain(params: {
 export async function verifyCustomerDomain(params: {
   hosting: ResolvedHosting;
   domain: string;
+  requireStoredCandidate?: boolean;
 }): Promise<FlowResult> {
   if (!customerDomainWritesEnabled()) return writesClosed();
   const normalized = normalizeObservedDomain(params.domain);
@@ -494,12 +499,15 @@ export async function verifyCustomerDomain(params: {
   });
 
   const project = await getProjectById(params.hosting.appProjectId);
+  if (params.requireStoredCandidate && project?.custom_domain !== normalized.domain) {
+    return { ok: false, status: 409, error: "Projektets domän har ändrats." };
+  }
   const alreadyLive =
     Boolean(project?.custom_domain_verified_at) &&
     project?.custom_domain?.trim() === normalized.domain;
 
   if (snapshot.primary && isFullyReady(snapshot.primary) && !alreadyLive && !project?.custom_domain_verified_at) {
-    const activated = await activateFromSnapshot(params.hosting, snapshot, normalized.domain);
+    const activated = await activateFromSnapshot(params.hosting, snapshot, normalized.domain, params.requireStoredCandidate);
     if (activated.ok) return activated;
   }
 
@@ -545,6 +553,7 @@ async function activateFromSnapshot(
   hosting: ResolvedHosting,
   snapshot: CustomerDomainSnapshot,
   domain: string,
+  requireStoredCandidate = false,
 ): Promise<FlowResult> {
   if (!snapshot.primary || !isFullyReady(snapshot.primary) || snapshot.primary.domain !== domain) {
     return {
@@ -560,7 +569,9 @@ async function activateFromSnapshot(
   const previousVerified = Boolean(project?.custom_domain_verified_at);
 
   try {
-    const saved = await setProjectVerifiedCustomDomain(hosting.appProjectId, domain);
+    const saved = requireStoredCandidate
+      ? await setProjectVerifiedCustomDomain(hosting.appProjectId, domain, true)
+      : await setProjectVerifiedCustomDomain(hosting.appProjectId, domain);
     if (!saved) {
       return {
         ok: false,

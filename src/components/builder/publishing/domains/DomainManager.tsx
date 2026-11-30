@@ -27,6 +27,8 @@ import {
 } from "lucide-react";
 import type { DomainSearchResult } from "@/lib/builder/domain-types";
 import { DomainPriceLabel } from "./domain-price-label";
+import { RegistrantForm } from "./RegistrantForm";
+import type { Registrant } from "@/lib/domains/registrant";
 
 type DnsRecord = {
   type: string;
@@ -40,6 +42,7 @@ type LinkResult = {
   linked?: boolean;
   domain: string;
   verified: boolean;
+  domainConnectUrl?: string | null;
   dnsSetup: { success: boolean; method: string; error?: string } | null;
   dnsInstructions: {
     message: string;
@@ -66,7 +69,9 @@ type DomainOrderStatus = {
   priceSek: number | null;
   currency: string | null;
   linkedToProject: boolean;
-  failureReason: string | null;
+  needsReview?: boolean;
+  refundPending?: boolean;
+  renewalSek?: number | null;
 };
 
 /**
@@ -81,14 +86,18 @@ function describeOrderStatus(order: DomainOrderStatus): {
   title: string;
   detail: string;
 } {
+  if (order.refundPending) return { tone: "pending", title: "Återbetalningen behandlas",
+    detail: "Beställningen kunde inte slutföras. Här kan du följa återbetalningen för order " + order.id + "." };
+  if (order.needsReview) return { tone: "pending", title: "Vi följer upp köpet hos Loopia",
+    detail: "Din betalning är mottagen. Ange ordernummer " + order.id + " om du kontaktar oss." };
   switch (order.status) {
     case "registered":
       return {
         tone: "success",
         title: `${order.domain} är din`,
         detail: order.linkedToProject
-          ? "Domänen är registrerad och kopplad till din sajt. DNS kan ta någon timme att slå igenom."
-          : "Domänen är registrerad. Koppla den till din sajt när den är publicerad.",
+          ? "Din domän är registrerad och din sajt är tillgänglig via HTTPS."
+          : "Domänen är registrerad. Vi kontrollerar DNS och HTTPS när sajten är publicerad.",
       };
     case "refunded":
       return {
@@ -286,9 +295,14 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
           `/api/domains/purchase?orderId=${encodeURIComponent(orderId)}`,
         );
         const data = await res.json().catch(() => null);
-        if (!res.ok || !data?.order) return;
+        if (!res.ok || !data?.order) {
+          setPurchaseError(data?.error ?? "Kunde inte läsa ordern just nu.");
+          if ([401, 404].includes(res.status) && orderIntervalRef.current) clearInterval(orderIntervalRef.current);
+          return;
+        }
+        setPurchaseError(null);
         setOrderStatus(data.order as DomainOrderStatus);
-        if (!IN_FLIGHT_ORDER_STATUSES.has(data.order.status) && orderIntervalRef.current) {
+        if (((!IN_FLIGHT_ORDER_STATUSES.has(data.order.status) && !data.order.refundPending) || data.order.needsReview) && orderIntervalRef.current) {
           clearInterval(orderIntervalRef.current);
           orderIntervalRef.current = null;
         }
@@ -298,7 +312,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
     };
 
     void poll();
-    orderIntervalRef.current = setInterval(poll, 4000);
+    orderIntervalRef.current = setInterval(poll, 12_000);
   }, []);
 
   // Coming back from Stripe: the redirect carries the order id, so the dialog
@@ -306,14 +320,19 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
   // search with no trace of the payment they just made.
   useEffect(() => {
     if (!open || typeof window === "undefined") return;
-    const orderId = new URLSearchParams(window.location.search).get("domainOrder");
+    const params = new URLSearchParams(window.location.search);
+    const orderId = params.get("domainOrder");
     if (!orderId) return;
+    if (params.get("domainPurchase") === "canceled") {
+      setStep("search");
+      return;
+    }
     setStep("purchase");
     startOrderPolling(orderId);
   }, [open, startOrderPolling]);
 
   const handlePurchase = useCallback(
-    async (domain: string) => {
+    async (selected: DomainSearchResult, registrant: Registrant) => {
       if (!chatId) {
         setPurchaseError("Chatten saknas — kan inte köpa domän härifrån.");
         return;
@@ -324,7 +343,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
         const res = await fetch("/api/domains/purchase", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ domain, chatId }),
+          body: JSON.stringify({ domain: selected.domain, chatId, registrant, priceSek: selected.price, renewalSek: selected.renewalSek }),
         });
         const data = await res.json().catch(() => null);
         if (!res.ok || !data?.url) {
@@ -513,7 +532,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
 
   return (
     <Dialog open={open} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Globe className="h-5 w-5" />
@@ -536,6 +555,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
           {/* Purchase status (returning from Stripe) */}
           {step === "purchase" && (
             <div className="border-border rounded-lg border p-4">
+              {purchaseError && <p role="alert" className="text-sm text-red-600">{purchaseError}</p>}
               {orderStatus ? (
                 (() => {
                   const described = describeOrderStatus(orderStatus);
@@ -561,7 +581,8 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
                       {orderStatus.priceSek != null && (
                         <p className="text-muted-foreground mt-3 text-xs">
                           {orderStatus.domain} · {orderStatus.priceSek}{" "}
-                          {orderStatus.currency ?? "SEK"}/år
+                          {orderStatus.currency ?? "SEK"} första året
+                          {orderStatus.renewalSek != null && ` · Förnyelse ${orderStatus.renewalSek} kr/år`}
                         </p>
                       )}
                     </>
@@ -574,7 +595,14 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
                 </div>
               )}
               <Separator className="my-3" />
-              <Button variant="outline" className="w-full" onClick={() => setStep("search")}>
+              <Button variant="outline" className="w-full" onClick={() => {
+                if (orderIntervalRef.current) clearInterval(orderIntervalRef.current);
+                const url = new URL(window.location.href);
+                url.searchParams.delete("domainOrder");
+                url.searchParams.delete("domainPurchase");
+                window.history.replaceState(window.history.state, "", url);
+                setStep("search");
+              }}>
                 <ArrowLeft className="mr-1 h-3.5 w-3.5" />
                 Tillbaka till domänsök
               </Button>
@@ -641,7 +669,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
                             {r.purchasable && (
                               <Button
                                 size="sm"
-                                onClick={() => handlePurchase(r.domain)}
+                                onClick={() => handleSelectDomain(r)}
                                 disabled={isPurchasing || !chatId}
                                 className="h-7 text-xs"
                               >
@@ -782,31 +810,17 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
                   )}
                 </div>
 
-                {selectedDomain.available === true && selectedDomain.purchasable && (
+                {selectedDomain.available === true && selectedDomain.purchasable && selectedDomain.price != null && selectedDomain.renewalSek != null && (
                   <>
                     <Separator className="my-3" />
-                    <p className="text-muted-foreground text-xs">
-                      Domänen är ledig och behöver köpas först. Du betalar med kort och vi
-                      registrerar den åt dig.
-                    </p>
+                    <RegistrantForm key={selectedDomain.domain} domain={selectedDomain.domain} price={selectedDomain.price}
+                      renewal={selectedDomain.renewalSek} busy={isPurchasing || !chatId}
+                      submit={(holder) => void handlePurchase(selectedDomain, holder)} />
                     {purchaseError && (
                       <div className="mt-2 rounded-md border border-red-200 bg-red-50 p-2.5 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-400">
                         {purchaseError}
                       </div>
                     )}
-                    <Button
-                      onClick={() => handlePurchase(selectedDomain.domain)}
-                      disabled={isPurchasing || !chatId}
-                      className="mt-2 w-full"
-                    >
-                      {isPurchasing ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      ) : (
-                        <ShoppingCart className="mr-2 h-4 w-4" />
-                      )}
-                      Köp {selectedDomain.domain}
-                      {selectedDomain.price != null ? ` — ${selectedDomain.price} kr/år` : ""}
-                    </Button>
                   </>
                 )}
 
@@ -835,8 +849,7 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
                 <Separator className="my-3" />
 
                 <p className="text-muted-foreground mb-3 text-sm">
-                  Kopplar domänen till din publicerade sajt och konfigurerar DNS automatiskt
-                  {selectedDomain.provider === "loopia" && " via Loopia"}.
+                  För en domän du redan äger visar vi de DNS-poster din publicerade sajt behöver.
                 </p>
 
                 {linkError && (
@@ -927,6 +940,12 @@ export function DomainManager({ open, onClose, chatId, deploymentId }: DomainMan
                     ? " Konfigurera DNS manuellt enligt instruktionerna nedan."
                     : ""}
                 </div>
+              )}
+
+              {linkResult?.domainConnectUrl && (
+                <a href={linkResult.domainConnectUrl} target="_blank" rel="noopener noreferrer" className="inline-flex text-sm font-medium underline">
+                  Godkänn DNS-kopplingen hos din leverantör
+                </a>
               )}
 
               {linkResult?.dnsInstructions && (

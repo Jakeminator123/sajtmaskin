@@ -49,6 +49,31 @@ describe("DomainManager error/status surfacing", () => {
     });
   });
 
+  it("opens the holder form with both prices and waits for consent before checkout", async () => {
+    const checkout = vi.fn();
+    mockFetch((url, init) => {
+      if (url.includes("/api/domains/check")) return json({ results: [{ ...AVAILABLE_RESULT, purchasable: true, renewalSek: 159 }] });
+      checkout(JSON.parse(String(init?.body)));
+      return json({ error: "Testkvittot" }, 409);
+    });
+    render(<DomainManager open onClose={() => {}} chatId="chat_1" />);
+    fireEvent.change(screen.getByPlaceholderText(/mittforetag\.se/i), { target: { value: "mittforetag.se" } });
+    fireEvent.click(screen.getByRole("button", { name: /Sök/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Köp" }));
+    expect(screen.getByText(/Första året kostar 99 kr.*159 kr/)).toBeTruthy();
+    expect(checkout).not.toHaveBeenCalled();
+    const pay = screen.getByRole("button", { name: /Till betalning/ });
+    const form = pay.closest("form")!;
+    fireEvent.submit(form);
+    expect(checkout).not.toHaveBeenCalled();
+    const fields = { firstname: "Test", lastname: "Person", orgno: "000000-0000", street: "Testgatan 1", zip: "12345", city: "Teststad", phone: "070-0000000", email: "test@example.test" };
+    for (const [name, value] of Object.entries(fields)) fireEvent.change(form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!, { target: { value } });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.submit(form);
+    await screen.findByText("Testkvittot");
+    expect(checkout).toHaveBeenCalledWith(expect.objectContaining({ priceSek: 99, renewalSek: 159, registrant: expect.objectContaining({ acceptedTerms: true }) }));
+  });
+
   it("shows a search error banner instead of 'Inga resultat hittades'", async () => {
     mockFetch((url) => {
       if (url.includes("/api/domains/check")) {

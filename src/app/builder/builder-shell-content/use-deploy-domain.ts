@@ -22,7 +22,8 @@ export function useShellDeployDomain(vm: BuilderViewModel) {
   const setDomainManagerOpen = vm.setDomainManagerOpen;
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (new URLSearchParams(window.location.search).has("domainOrder")) {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("domainOrder") || params.get("panel") === "domains") {
       setDomainManagerOpen(true);
     }
   }, [setDomainManagerOpen]);

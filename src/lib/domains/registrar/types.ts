@@ -1,21 +1,4 @@
-/**
- * Registrar abstraction
- * =====================
- *
- * Two capabilities that are routinely conflated and must not be:
- *
- *   - **pricing/availability** — "is this name free, and roughly what does it
- *     cost?" Cheap, read-only, safe to call on every keystroke-ish search.
- *   - **registration** — "buy it." Spends real money at a third party and
- *     cannot be undone by us.
- *
- * A provider can have the first without the second (Loopia today: its
- * XML-RPC surface here answers availability and writes DNS, but nothing in
- * this repo can place a domain order through it). Modelling that as one
- * boolean would let the purchase path assume a capability that does not
- * exist, so `canQuote()` and `canRegister()` stay separate.
- */
-
+import type { Registrant } from "@/lib/domains/registrant";
 import type { DomainPricingSettings, DomainPriceQuote } from "@/lib/domains/pricing";
 
 export type RegistrarId = "vercel" | "loopia";
@@ -32,6 +15,7 @@ export interface RegistrarQuote {
 export interface RegisterResult {
   /** Provider-side order/reference id, when the API returns one. */
   registrarOrderId: string | null;
+  pending?: boolean;
 }
 
 export interface RegistrarProvider {
@@ -59,9 +43,10 @@ export interface RegistrarProvider {
    * Preserve the original registrar currency/amount in the binding quote;
    * rounded display prices are never a source for expectedPrice.
    */
-  register(
+  register?(
     domain: string,
     binding: DomainPriceQuote,
     settings?: DomainPricingSettings,
+    holder?: Registrant,
   ): Promise<RegisterResult>;
 }

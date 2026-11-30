@@ -19,6 +19,9 @@
     "GOOGLE_REDIRECT_URI",
     "LOOPIA_API_PASSWORD",
     "LOOPIA_API_USER",
+    "LOOPIA_SE_RESELLER_TARIFF",
+    "DOMAIN_CONNECT_PRIVATE_KEY",
+    "DOMAIN_CONNECT_TRUSTED_ORIGINS",
     "NEXT_PUBLIC_GOOGLE_ADS_ACCOUNT_CREATED_LABEL",
     "NEXT_PUBLIC_GOOGLE_ADS_BUILDER_START_LABEL",
     "NEXT_PUBLIC_GOOGLE_ADS_ENABLED",
@@ -159,6 +162,9 @@
     "LOG_PROMPTS",
     "LOOPIA_API_PASSWORD",
     "LOOPIA_API_USER",
+    "LOOPIA_SE_RESELLER_TARIFF",
+    "DOMAIN_CONNECT_PRIVATE_KEY",
+    "DOMAIN_CONNECT_TRUSTED_ORIGINS",
     "MAX_GEN_LOGS",
     "MEILISEARCH_API_KEY",
     "MEILISEARCH_HOST",
@@ -494,7 +500,7 @@
       "key": "SAJTMASKIN_DOMAIN_PURCHASE",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview"],
-      "notes": "Opt-in, default off. DO NOT ENABLE YET — the final hop is an unfinished skeleton (owner decision 2026-08-01): buyDomain posts to the retired /v5/domains/buy, and the current POST /v1/registrar/domains/{domain}/buy also requires a contactInformation object (registrant name, address, country) the app never collects, so a paid purchase would fail at the registrar. Search, pricing, Stripe Checkout, the order table and the compensation path ARE finished. When enabled, POST /api/domains/purchase may create a Stripe Checkout session and a paid order may place a REAL order at the registrar on the owner's account. Off = search still works and prices are still shown, but every offer reports purchaseBlockedReason 'purchase_disabled' and the purchase route answers 503. Deliberately separate from VERCEL_TOKEN: a token that exists so deploys work must not by itself authorise spending money at the registrar. Note that development/preview here is a RECOMMENDATION only — the code checks the flag and a Stripe key, never NODE_ENV, so setting it in production would take effect. Source: src/lib/config.ts (FEATURES.useDomainPurchase), src/lib/domains/registrar/vercel-registrar.ts."
+      "notes": "Default off. Enables a one-year Swedish .se registration via a contracted Loopia reseller with an unexpired tariff, encrypted holder details, a live Stripe account and a signed webhook. DNS writes have their own gate. Apply the database migration and verify the pilot before opening purchases. See docs/runbooks/domanpilot.md."
     },
     {
       "key": "SAJTMASKIN_DISABLE_QUALITY_GATE",
@@ -1077,6 +1083,24 @@
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "CSP enforce-mode toggle."
+    },
+    {
+      "key": "LOOPIA_SE_RESELLER_TARIFF",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Time-limited agreed Loopia reseller tariff, in integer SEK öre. See docs/runbooks/domanpilot.md."
+    },
+    {
+      "key": "DOMAIN_CONNECT_PRIVATE_KEY",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Server-only RSA private key for signed DNS provider consent links. Configure only after publishing the matching public key and template."
+    },
+    {
+      "key": "DOMAIN_CONNECT_TRUSTED_ORIGINS",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Comma-separated exact HTTPS origins approved for Domain Connect discovery, API and consent pages."
     },
     {
       "key": "LOOPIA_API_USER",

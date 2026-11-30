@@ -412,6 +412,14 @@ export async function POST(req: NextRequest) {
           "Rapportera endast vad underlaget visar, med filnamn. JSON-data:\n" +
           JSON.stringify(alinaVersionFacts(scopedVersion.version)) });
       }
+      if (navigateOwned && reviewChatId) {
+        const { domainAdvice, isDomainQuestion } = await import("@/lib/domains/alina-domain-advice");
+        const question = clientMessages.findLast((message) => message.role === "user")?.content;
+        if (question && isDomainQuestion(question)) {
+          const user = alinaUser ?? await import("@/lib/auth/auth").then(({ getCurrentUser }) => getCurrentUser(req));
+          if (user) messages.push({ role: "system", content: await domainAdvice(question, reviewChatId, user.id) });
+        }
+      }
       if (navigateOwned) {
         messages.push({ role: "system", content: buildOpenClawNavigationSystemPrompt() });
         messages.push({ role: "system", content: OPENCLAW_VIDEO_PROPOSAL_PROMPT });

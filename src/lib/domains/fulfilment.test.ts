@@ -1,289 +1,175 @@
-/**
- * Fulfilment: what happens to the customer's money when the registrar step
- * does not go to plan.
- *
- * Every test here is about an outcome that must NOT be possible — two
- * registrar orders for one payment, a charge with nothing delivered, a
- * purchase completed at a price the customer never approved.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { DomainOrder } from "@/lib/db/services/domain-orders";
+import { LoopiaOrderRejected } from "@/lib/loopia/loopia-client";
+import { encryptValue } from "@/lib/crypto/env-var-cipher";
+import { fulfilDomainOrder, reconcileRegistration, refundDomainOrder } from "./fulfilment";
 
-const dbState = {
-  claimSucceeds: true,
-  claimThrows: false,
-};
-
-const calls = {
+const mock = vi.hoisted(() => ({
+  claim: vi.fn(),
+  quote: vi.fn(),
   register: vi.fn(),
-  refundCreate: vi.fn(),
-  addDomainToProject: vi.fn(),
-  markRegistered: vi.fn(),
-  markRefunded: vi.fn(),
-  markFailed: vi.fn(),
-  setLinked: vi.fn(),
-};
-
-const providerState = {
-  id: "vercel" as string,
-  canRegister: true,
-  available: true as boolean | null,
-  binding: true,
-  wholesaleSek: 110 as number | null,
-};
-
-vi.mock("@/lib/db/services/domain-orders", () => ({
-  claimDomainOrderForRegistration: async () => {
-    if (dbState.claimThrows) throw new Error("db down");
-    return dbState.claimSucceeds;
-  },
-  markDomainOrderRegistered: (...args: unknown[]) => {
-    calls.markRegistered(...args);
-    return Promise.resolve();
-  },
-  markDomainOrderRefunded: (...args: unknown[]) => {
-    calls.markRefunded(...args);
-    return Promise.resolve();
-  },
-  markDomainOrderRegistrationFailed: (...args: unknown[]) => {
-    calls.markFailed(...args);
-    return Promise.resolve();
-  },
-  setDomainAddedToProject: (...args: unknown[]) => {
-    calls.setLinked(...args);
-    return Promise.resolve();
-  },
+  save: vi.fn(),
+  observe: vi.fn(),
+  registered: vi.fn(),
+  failed: vi.fn(),
+  refunded: vi.fn(),
+  refund: vi.fn(),
+  retrieve: vi.fn(),
 }));
-
 vi.mock("@/lib/config", () => ({
-  SECRETS: { stripeSecretKey: "sk_test_x" },
+  SECRETS: { envVarEncryptionKey: "fixture", stripeSecretKey: "fixture" },
 }));
-
-vi.mock("@/lib/vercel/vercel-client", () => ({
-  isVercelConfigured: () => true,
-  addDomainToProject: (...args: unknown[]) => {
-    calls.addDomainToProject(...args);
-    return Promise.resolve({ name: "x", apexName: "x", verified: false });
-  },
+vi.mock("@/lib/db/services/pricing-settings", () => ({
+  resolvePricingSettings: async () => ({ domain: { markup: 2, usdToSek: 11 } }),
 }));
-
-vi.mock("@/lib/domains/registrar", () => ({
-  tldOf: (domain: string) => domain.split(".").pop() ?? "",
+vi.mock("@/lib/db/services/domain-orders", () => ({
+  claimDomainOrderForRegistration: mock.claim,
+  saveRegistrarReference: mock.save,
+  markDomainOrderRegistered: mock.registered,
+  markDomainOrderRegistrationFailed: mock.failed,
+  markDomainOrderRefunded: mock.refunded,
+}));
+vi.mock("@/lib/loopia/loopia-client", () => ({
+  LoopiaOrderRejected: class extends Error {},
+  observeLoopiaOrder: mock.observe,
+}));
+vi.mock("./registrar", () => ({
+  tldOf: () => "se",
   providersForTld: () => [
-    {
-      id: providerState.id,
-      canRegister: () => providerState.canRegister,
-      getQuote: async () => ({
-        registrar: providerState.id,
-        available: providerState.available,
-        quote: {
-          customerSek:
-            providerState.wholesaleSek === null ? null : providerState.wholesaleSek * 5,
-          wholesaleSek: providerState.wholesaleSek,
-          currency: "SEK" as const,
-          source: providerState.binding ? ("registrar" as const) : ("reference" as const),
-          binding: providerState.binding,
-          periodYears: 1,
-          registrarPrice: { amount: 12.99, currency: "USD" },
-        },
-        error: null,
-      }),
-      register: (...args: unknown[]) => {
-        calls.register(...args);
-        return Promise.resolve({ registrarOrderId: "reg_1" });
-      },
-    },
+    { id: "loopia", canRegister: () => true, register: mock.register, getQuote: mock.quote },
   ],
 }));
-
-vi.mock("@/lib/db/services/pricing-settings", () => ({
-  resolvePricingSettings: async () => ({ domain: { markup: 5, usdToSek: 11 } }),
-}));
-
 vi.mock("stripe", () => ({
-  default: class FakeStripe {
-    refunds = {
-      create: (...args: unknown[]) => {
-        calls.refundCreate(...args);
-        return Promise.resolve({ id: "re_1" });
-      },
-    };
+  default: class {
+    refunds = { create: mock.refund, retrieve: mock.retrieve };
   },
 }));
 
-const { fulfilDomainOrder } = await import("./fulfilment");
-
-type TestOrder = Parameters<typeof fulfilDomainOrder>[0];
-
-function orderFixture(overrides: Partial<TestOrder> = {}): TestOrder {
-  return {
-    id: "ord_1",
-    domain: "mitt-bygge.com",
-    registrar: "vercel",
-    stripe_payment_intent: "pi_1",
-    // Customer paid 5x the 110 kr wholesale.
-    price_ore: 55_000,
-    vercel_project_id: "prj_1",
-    ...overrides,
-  } as TestOrder;
-}
-
+const holder = {
+  firstname: "Test",
+  lastname: "Test",
+  company: "",
+  orgno: "000000-0000",
+  street: "Testgatan 1",
+  zip: "12345",
+  city: "Teststad",
+  email: "holder@example.test",
+  phone: "070-0000000",
+  acceptedTerms: true,
+};
+const order = {
+  id: "order1",
+  registrar: "loopia",
+  domain: "exempel.se",
+  stripe_payment_intent: "pi_1",
+  price_ore: 20000,
+  wholesale_ore: 10000,
+  renewal_price_ore: 30000,
+  terms_accepted_at: new Date(),
+  registrant_encrypted: encryptValue(JSON.stringify(holder)),
+  status: "paid",
+} as DomainOrder;
+const quote = {
+  binding: true,
+  registrarPrice: { amount: 100, currency: "SEK" },
+  periodYears: 1,
+  renewalSek: 300,
+};
 beforeEach(() => {
-  vi.clearAllMocks();
-  dbState.claimSucceeds = true;
-  dbState.claimThrows = false;
-  providerState.id = "vercel";
-  providerState.canRegister = true;
-  providerState.available = true;
-  providerState.binding = true;
-  providerState.wholesaleSek = 110;
+  vi.resetAllMocks();
+  mock.claim.mockResolvedValue(true);
+  mock.quote.mockResolvedValue({ available: true, quote });
+  mock.register.mockResolvedValue({ registrarOrderId: "L1", pending: true });
+  mock.refund.mockResolvedValue({ id: "re1", status: "succeeded" });
 });
 
-describe("fulfilDomainOrder", () => {
-  it("refunds unknown registrar availability before any purchase", async () => {
-    providerState.available = null;
-    const outcome = await fulfilDomainOrder(orderFixture());
-    expect(outcome).toEqual({ status: "refunded", reason: "unknown_availability_at_fulfilment" });
-    expect(calls.register).not.toHaveBeenCalled();
+describe("domain registration and financial recovery", () => {
+  it("persists an accepted reference and waits for independent registry confirmation", async () => {
+    expect((await fulfilDomainOrder(order)).status).toBe("registering");
+    expect(mock.register).toHaveBeenCalledWith(order.domain, quote, expect.anything(), holder);
+    expect(mock.save).toHaveBeenCalledWith("order1", "L1");
+    expect(mock.registered).not.toHaveBeenCalled();
+    mock.observe
+      .mockResolvedValueOnce({ status: "pending" })
+      .mockResolvedValueOnce({ status: "registered", customer: "customer-1" });
+    const submitted = { ...order, order_id: "L1" };
+    expect((await reconcileRegistration(submitted)).status).toBe("registering");
+    expect((await reconcileRegistration(submitted)).status).toBe("registered");
+    expect(mock.registered).toHaveBeenCalledWith("order1", "L1", "customer-1");
+    expect(mock.register).toHaveBeenCalledTimes(1);
   });
 
-  it("preserves the fresh registrar currency for an older stored order", async () => {
-    await fulfilDomainOrder(orderFixture({ wholesale_ore: 14300 }));
-    expect(calls.register).toHaveBeenCalledWith("mitt-bygge.com",
-      expect.objectContaining({ registrarPrice: { amount: 12.99, currency: "USD" } }), expect.any(Object));
+  it("only the worker winning the paid-to-registering transition can submit", async () => {
+    mock.claim.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const outcomes = await Promise.all([fulfilDomainOrder(order), fulfilDomainOrder(order)]);
+    expect(outcomes.map((r) => r.status).sort()).toEqual(["already_handled", "registering"]);
+    expect(mock.register).toHaveBeenCalledOnce();
+    expect(mock.refund).not.toHaveBeenCalled();
   });
-  it("registers, records and links on the happy path", async () => {
-    const outcome = await fulfilDomainOrder(orderFixture());
-    expect(outcome).toEqual({
-      status: "registered",
-      registrarOrderId: "reg_1",
-      linkedToProject: true,
+
+  it.each([
+    { available: null, quote },
+    { available: false, quote },
+    { available: true, quote: { ...quote, binding: false } },
+    { available: true, quote: { ...quote, registrarPrice: { amount: 201, currency: "SEK" } } },
+    { available: true, quote: { ...quote, renewalSek: 301 } },
+  ])("returns the payment if fresh terms cannot be honoured", async (result) => {
+    mock.quote.mockResolvedValue(result);
+    expect((await fulfilDomainOrder(order)).status).toBe("refunded");
+    expect(mock.register).not.toHaveBeenCalled();
+    expect(mock.refund).toHaveBeenCalledWith(expect.objectContaining({ payment_intent: "pi_1" }), {
+      idempotencyKey: "domain-refund:pi_1",
     });
-    expect(calls.register).toHaveBeenCalledTimes(1);
-    expect(calls.markRegistered).toHaveBeenCalledWith("ord_1", "reg_1");
-    expect(calls.refundCreate).not.toHaveBeenCalled();
+    expect(mock.refunded).toHaveBeenCalledOnce();
   });
 
-  it("does nothing when another delivery already claimed the order", async () => {
-    // The whole point of the claim: a redelivered webhook must not place a
-    // second registrar order against one payment.
-    dbState.claimSucceeds = false;
-    const outcome = await fulfilDomainOrder(orderFixture());
-    expect(outcome).toEqual({ status: "already_handled" });
-    expect(calls.register).not.toHaveBeenCalled();
-    expect(calls.refundCreate).not.toHaveBeenCalled();
+  it("refunds a paid legacy order with no available registrar or holder", async () => {
+    expect(
+      (await fulfilDomainOrder({ ...order, registrar: "vercel", registrant_encrypted: null }))
+        .status,
+    ).toBe("refunded");
+    expect(mock.register).not.toHaveBeenCalled();
   });
 
-  it("refunds when registration throws", async () => {
-    calls.register.mockImplementationOnce(() => {
-      throw new Error("registrar exploded");
-    });
-    const outcome = await fulfilDomainOrder(orderFixture());
-    expect(outcome.status).toBe("refunded");
-    expect(calls.refundCreate).toHaveBeenCalledWith(
-      expect.objectContaining({ payment_intent: "pi_1" }),
-      { idempotencyKey: "domain-refund:pi_1" },
+  it("returns a captured payment if the encrypted holder cannot be recovered before dispatch", async () => {
+    expect((await fulfilDomainOrder({ ...order, registrant_encrypted: "enc:corrupt" })).status).toBe("refunded");
+    expect(mock.register).not.toHaveBeenCalled();
+  });
+
+  it("refunds an explicit registrar rejection", async () => {
+    mock.register.mockRejectedValueOnce(new LoopiaOrderRejected("DOMAIN_OCCUPIED"));
+    expect((await fulfilDomainOrder(order)).status).toBe("refunded");
+  });
+  it.each(["submit", "save"])(
+    "reserves an uncertain order for investigation after %s",
+    async (step) => {
+      (step === "submit" ? mock.register : mock.save).mockRejectedValueOnce(
+        new Error("connection lost"),
+      );
+      expect((await fulfilDomainOrder(order)).status).toBe("needs_manual_handling");
+      expect((await reconcileRegistration({ ...order, status: "registering" })).status).toBe(
+        "needs_manual_handling",
+      );
+      expect(mock.register).toHaveBeenCalledTimes(1);
+      expect(mock.refund).not.toHaveBeenCalled();
+    },
+  );
+  it("can safely retry a temporary lookup failure before dispatch", async () => {
+    mock.quote.mockRejectedValueOnce(new Error("timeout"));
+    await expect(fulfilDomainOrder(order)).rejects.toThrow("timeout");
+    expect(mock.claim).not.toHaveBeenCalled();
+    expect((await fulfilDomainOrder(order)).status).toBe("registering");
+  });
+  it("retries an incomplete Stripe refund by reference and only reports confirmed money back", async () => {
+    mock.observe.mockResolvedValue({ status: "deleted" });
+    mock.refund.mockResolvedValueOnce({ id: "re1", status: "pending" });
+    expect((await reconcileRegistration({ ...order, order_id: "L1" })).status).toBe(
+      "refund_pending",
     );
-    expect(calls.markRefunded).toHaveBeenCalled();
-    expect(calls.markRegistered).not.toHaveBeenCalled();
-  });
-
-  it("refunds instead of buying when the name was taken during checkout", async () => {
-    providerState.available = false;
-    const outcome = await fulfilDomainOrder(orderFixture());
-    expect(outcome).toEqual({
-      status: "refunded",
-      reason: "domain_taken_before_fulfilment",
-    });
-    expect(calls.register).not.toHaveBeenCalled();
-  });
-
-  it("refunds instead of buying when the registrar can no longer quote", async () => {
-    providerState.binding = false;
-    const outcome = await fulfilDomainOrder(orderFixture());
-    expect(outcome.status).toBe("refunded");
-    expect(calls.register).not.toHaveBeenCalled();
-  });
-
-  it("refunds instead of buying at a loss when wholesale exceeded the charge", async () => {
-    // Customer paid 550 kr; wholesale is now 600 kr. Completing the purchase
-    // would spend more than they approved on their behalf.
-    providerState.wholesaleSek = 600;
-    const outcome = await fulfilDomainOrder(orderFixture({ price_ore: 55_000 }));
-    expect(outcome).toEqual({
-      status: "refunded",
-      reason: "wholesale_price_exceeded_charge",
-    });
-    expect(calls.register).not.toHaveBeenCalled();
-  });
-
-  it("absorbs a normal wholesale increase rather than refunding a good sale", async () => {
-    providerState.wholesaleSek = 140;
-    const outcome = await fulfilDomainOrder(orderFixture({ price_ore: 55_000 }));
-    expect(outcome.status).toBe("registered");
-    expect(calls.register).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps a failed refund retryable without registering again", async () => {
-    calls.register.mockImplementationOnce(() => {
-      throw new Error("registrar exploded");
-    });
-    calls.refundCreate.mockImplementationOnce(() => {
-      throw new Error("stripe down");
-    });
-    const outcome = await fulfilDomainOrder(orderFixture());
-    expect(outcome.status).toBe("refund_pending");
-    // The row has to carry why, or a stuck charge is invisible.
-    expect(calls.markFailed).toHaveBeenCalledWith(
-      "ord_1",
-      expect.stringContaining("refund failed"),
-    );
-  });
-
-  it("keeps a registered domain registered when project linking fails", async () => {
-    calls.addDomainToProject.mockImplementationOnce(() => {
-      throw new Error("vercel down");
-    });
-    const outcome = await fulfilDomainOrder(orderFixture());
-    expect(outcome).toEqual({
-      status: "registered",
-      registrarOrderId: "reg_1",
-      linkedToProject: false,
-    });
-    expect(calls.markRegistered).toHaveBeenCalled();
-    expect(calls.refundCreate).not.toHaveBeenCalled();
-  });
-
-  it("refunds when an unexpected error hits before the registrar is called", async () => {
-    // The webhook cannot compensate for this — it has no way to know whether
-    // the registrar ran. Nothing was bought here, so the money goes back.
-    dbState.claimThrows = true;
-    const outcome = await fulfilDomainOrder(orderFixture());
-    expect(outcome.status).toBe("refunded");
-    expect(calls.register).not.toHaveBeenCalled();
-    expect(calls.refundCreate).toHaveBeenCalled();
-  });
-
-  it("never refunds after the registrar call, even on an unexpected error", async () => {
-    // The domain may already be bought. Refunding would hand it over for free,
-    // so this is the one path that deliberately keeps the money and escalates.
-    calls.markRegistered.mockImplementationOnce(() => {
-      throw new Error("db down after purchase");
-    });
-    const outcome = await fulfilDomainOrder(orderFixture());
-    expect(outcome.status).toBe("needs_manual_handling");
-    expect(calls.register).toHaveBeenCalledTimes(1);
-    expect(calls.refundCreate).not.toHaveBeenCalled();
-    expect(calls.markFailed).toHaveBeenCalledWith(
-      "ord_1",
-      expect.stringContaining("post_registration_failure"),
-    );
-  });
-
-  it("refunds when no configured provider can fulfil the order", async () => {
-    providerState.canRegister = false;
-    const outcome = await fulfilDomainOrder(orderFixture());
-    expect(outcome).toEqual({ status: "refunded", reason: "registrar_unavailable" });
-    expect(calls.register).not.toHaveBeenCalled();
+    expect(mock.refunded).not.toHaveBeenCalled();
+    mock.retrieve.mockResolvedValue({ id: "re1", status: "succeeded" });
+    expect(await refundDomainOrder({ ...order, stripe_refund_id: "re1" }, "retry")).toBe(true);
+    expect(mock.refund).toHaveBeenCalledTimes(1);
+    expect(mock.refunded).toHaveBeenCalledWith("order1", "re1", "retry");
   });
 });

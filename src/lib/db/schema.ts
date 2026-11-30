@@ -1451,6 +1451,12 @@ export const domainOrders = pgTable(
     price_ore: integer("price_ore"),
     /** Registrar wholesale in öre at quote time, for margin reporting. */
     wholesale_ore: integer("wholesale_ore"),
+    renewal_price_ore: integer("renewal_price_ore"),
+    registrant_encrypted: text("registrant_encrypted"),
+    terms_accepted_at: timestamptz("terms_accepted_at"),
+    loopia_customer_number: text("loopia_customer_number"),
+    reconcile_after: timestamptz("reconcile_after"),
+    connection_started_at: timestamptz("connection_started_at"),
     paid_at: timestamptz("paid_at"),
     registered_at: timestamptz("registered_at"),
     refunded_at: timestamptz("refunded_at"),
@@ -1462,6 +1468,7 @@ export const domainOrders = pgTable(
     orderIdx: index("idx_domain_orders_order").on(table.order_id),
     userIdx: index("idx_domain_orders_user").on(table.user_id, table.created_at),
     statusIdx: index("idx_domain_orders_status").on(table.status),
+    reconcileIdx: index("idx_domain_orders_reconcile").on(table.reconcile_after).where(sql`${table.reconcile_after} IS NOT NULL`),
   }),
 );
 

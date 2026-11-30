@@ -360,7 +360,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
         onDomainSearch={() => {
           // A publication exists if there is a live deployment or a known
           // hosting project — from the current session OR hydrated on reload.
-          if (hasPublication) {
+          if (hasPublication || vm.chatId) {
             vm.setDomainManagerOpen(true);
           } else {
             vm.setDomainSearchOpen(true);
