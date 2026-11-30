@@ -25,7 +25,7 @@ import {
     normalizeAssistModel,
     resolvePromptAssistProvider,
 } from "@/lib/builder/prompt-assist";
-import { initHeroChoiceSchema, initRegistryIdSchema, initDossierIdsSchema } from "./init-build-choices";
+import { normalizeInitDossierExclusions, initHeroChoiceSchema, initRegistryIdSchema, initDossierIdsSchema } from "./init-build-choices";
 import { MAX_AI_BRIEF_PROMPT_CHARS } from "@/lib/builder/prompt-limits";
 import {
     ASSIST_MAX_OUTPUT_TOKENS,
@@ -60,6 +60,7 @@ export const briefRequestSchema = z.object({
   heroChoice: initHeroChoiceSchema.optional(),
   variantId: initRegistryIdSchema.optional(),
   dossierIds: initDossierIdsSchema.optional(),
+  excludedDossierIds: initDossierIdsSchema.optional(),
   primaryDossierId: initRegistryIdSchema.optional(),
   pageCountHint: z.number().int().min(1).max(3).optional(),
   styleChoiceHint: z.string().trim().min(1).max(40).optional(),
@@ -73,7 +74,7 @@ export const briefRequestSchema = z.object({
     secondary: z.string().max(200),
     accent: z.string().max(200),
   }).nullable().optional(),
-});
+}).transform(normalizeInitDossierExclusions);
 
 function resolveMaxTokens(requested: number | undefined): number {
   const base = typeof requested === "number" ? requested : ASSIST_MAX_OUTPUT_TOKENS;

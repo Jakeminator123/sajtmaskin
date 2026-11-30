@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { load } from "cheerio";
 import { describe, expect, it } from "vitest";
 import { isStageId, stages, type StageId } from "../../src/app/demo/builder/canvas/stages";
 import { stageEvidence } from "../../src/components/atlas/init-evidence";
@@ -29,6 +30,18 @@ describe("init-bladets export", () => {
     expect(html).toContain("2026-11-30-initgenerering/prov/resultat.md");
     expect(html).toContain('href="/demo/builder?guide=rosa"');
     expect(html).toContain("Från kundens tre val till versionskontroll");
+    const orderJson = load(html)('pre[aria-label="Exempel på byggval för tidsbokning"]').text();
+    const choices = JSON.parse(orderJson);
+    expect(choices).toMatchObject({
+      buildTarget: "app",
+      primaryDossierId: "calcom-booking",
+      dossierIds: ["calcom-booking"],
+      hero: { kind: "none" },
+      style: "auto",
+      tone: "auto",
+    });
+    expect(choices.excludedDossierIds).toContain("gallery-lightbox");
+    expect(choices.variantId).toBeUndefined();
     expect(html).toContain(`/blob/${atlasSourceRevision(process.cwd())}/docs/plans/active/2026-11-30-initgenerering/prov/rosa-guiden.md`);
     expect(html).toContain("Ditt heroval");
     const { templateExamples, budgetExample } = buildInitSheet();

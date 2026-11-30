@@ -21,15 +21,16 @@ export function DemoSession({ children }: { children: ReactNode }) {
   const workspace = useStudio();
   const [savedGuide, setSavedGuide] = useState<{ scope: string; draft: GuideDraft } | null>(null);
   const first = workspace.state.versions[0] ?? workspace.state.pending?.version;
-  const scope = first ? JSON.stringify([first.createdAt, first.prompt]) : "";
-  const guideDraft = first ? (savedGuide?.scope === scope ? savedGuide.draft : initialGuide(first)) : null;
+  const siteType = workspace.state.siteType;
+  const scope = first ? JSON.stringify([first.createdAt, first.prompt, siteType]) : "";
+  const guideDraft = first ? (savedGuide?.scope === scope ? savedGuide.draft : initialGuide(first, siteType)) : null;
   function restoreGuide(prompt: string, draft: GuideDraft) {
-    const version = first?.prompt === prompt ? first : workspace.sketchProject(prompt);
+    const version = first?.prompt === prompt && siteType === draft.target ? first : workspace.sketchProject(prompt, "auto", draft.target);
     setCanvasPrompt(prompt);
-    setSavedGuide({ scope: JSON.stringify([version.createdAt, version.prompt]), draft });
+    setSavedGuide({ scope: JSON.stringify([version.createdAt, version.prompt, draft.target]), draft });
   }
   function patchGuide(patch: Partial<GuideDraft>) {
-    if (first) setSavedGuide((current) => ({ scope, draft: { ...(current?.scope === scope ? current.draft : initialGuide(first)), ...patch } }));
+    if (first) setSavedGuide((current) => ({ scope, draft: { ...(current?.scope === scope ? current.draft : initialGuide(first, siteType)), ...patch } }));
   }
   const [inspection, setInspection] = useState<DemoWorkspace["inspection"]>(null);
   const [canvasPrompt, setCanvasPrompt] = useState<string | null>(null);

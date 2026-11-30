@@ -1,7 +1,14 @@
+import { createInitialVersion } from "@/app/demo/_lib/mock-data";
+import { guideOrder, initialGuide } from "@/app/demo/_lib/rosa-guide";
+import { prepareGuidedChoices } from "@/lib/builder/guided-build-choices";
 import { SourceLink } from "./source-link";
+
+const bookingPrompt = "En textsida utan bilder eller galleri. Besökaren ska boka en tid.";
 
 /** Shared by the technical canvas, Backoffice and the standalone atlas export. */
 export function CustomerGuideEvidence() {
+  const example = createInitialVersion(bookingPrompt, "auto", 0);
+  const choices = prepareGuidedChoices(guideOrder(bookingPrompt, initialGuide(example, "app")));
   return (
     <section className="sf-policy" aria-label="Kundens tre val och versionskontrollen">
       <h4>Från kundens tre val till versionskontroll</h4>
@@ -12,8 +19,8 @@ export function CustomerGuideEvidence() {
       </p>
       <ol>
         <li>
-          <strong>Sidstruktur.</strong> Kunden väljer en sammanhängande sida eller tre sidor med
-          meny.
+          <strong>Sidstruktur.</strong> Valet App eller Hemsida från demostarten följer med.
+          För en hemsida kan kunden prova en sammanhängande sida eller tre sidor med meny.
         </li>
         <li>
           <strong>Besökarfunktion.</strong> Kunden väljer startknappens mål och kan lägga till
@@ -22,18 +29,25 @@ export function CustomerGuideEvidence() {
           Både briefen och kodmodellen får instruktionen om vart knappen ska leda.
         </li>
         <li>
-          <strong>Utseende.</strong> Kunden väljer stil, bild eller video och placering före eller
-          efter rubriken på startsidan.
+          <strong>Utseende.</strong> Öppningen kan bestå av enbart text. Väljer kunden bild eller
+          video går mediet att flytta före eller efter rubriken. När huvudmotivet lämnas öppet
+          visar skissen en exempelbild och byggaren får välja kundsajtens motiv.
         </li>
       </ol>
       <p>
         Skissen visar valen direkt. I sista steget samlar <strong>Din beställning</strong>
-        {" "}idén, sidstrukturen, funktionerna, stilen och startbildens eller filmens placering.
+        {" "}idén, projekttypen, sidstrukturen, funktionerna och hur öppningen ska se ut.
         Vid formulär och bokning ser kunden även vilken anslutning som behövs.
         En egen film kan flyttas i skissen medan den laddas upp. När filmen är klar skickar
         <strong> Bygg kundsajten</strong> de bekräftade valen till Sajtmaskins byggmotor.
         Motorn genererar och sparar kundprojektets filer.
       </p>
+      <details>
+        <summary>Vilken byggorder får en app för tidsbokning?</summary>
+        <p>På demostarten valdes App. Beställningen lyder ”{bookingPrompt}”</p>
+        <p>Här räknar guiden fram valen före byggstart. I versionshistoriken finns kvittot från ett genomfört bygge.</p>
+        <pre aria-label="Exempel på byggval för tidsbokning">{JSON.stringify(choices, null, 2)}</pre>
+      </details>
       <p>
         Öppna projektets versionshistorik och välj diagnostik för en version. Under{" "}
         <strong>Ditt heroval</strong> visas beställningen och kontrollen på dator och mobil.
