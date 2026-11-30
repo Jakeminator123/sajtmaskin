@@ -11,11 +11,11 @@ import { BuildCube } from "./build-cube";
 import { Canvas } from "./canvas";
 import { ChatDock, Composer } from "./chat-dock";
 import { CommandPalette } from "./command-palette";
-import { useDemoWorkspace } from "./demo-session";
+import { useDemoOwner, useDemoWorkspace } from "./demo-session";
 import { GuidedBuildLoginRequired, startGuidedBuild } from "@/lib/builder/guided-build-handoff";
 import { useAuthStore } from "@/lib/auth/auth-store";
-import { deliveryDraftKey, sketchOrder, studioDraftKey } from "../_lib/studio-order";
-import { readSketch, saveSketch } from "../_lib/studio-storage";
+import { deliveryDraftKey, sketchOrder, studioDraftKey, studioLoginDraftKey } from "../_lib/studio-order";
+import { clearSketch, readSketch, saveSketch } from "../_lib/studio-storage";
 import { StudioPlanning } from "./studio-planning";
 import { toast } from "sonner";
 import { TopBar, type LayoutMode } from "./top-bar";
@@ -33,6 +33,8 @@ export function DemoWorkspace({ liveAlina = false, liveAdvice = false }: { liveA
   const Call = liveAlina ? LiveAlinaCall : AgentCall;
   const router = useRouter();
   const studio = useDemoWorkspace();
+  const draftOwner = useDemoOwner();
+  const draftKey = studioDraftKey(draftOwner);
   const { state, set, activeVersion } = studio;
   const isDesktop = useMediaQuery(LG_UP_MEDIA_QUERY, true);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -53,12 +55,18 @@ export function DemoWorkspace({ liveAlina = false, liveAdvice = false }: { liveA
     if (restored.current) return;
     restored.current = true;
     if (activeVersion || state.pending || state.messages.length) return;
-    const previous = readSketch(studioDraftKey);
+    const pendingLogin = draftOwner ? readSketch(studioLoginDraftKey) : null;
+    const previous = pendingLogin ?? readSketch(draftKey);
+    if (pendingLogin) {
+      saveSketch(draftKey, pendingLogin.version, pendingLogin.target);
+      clearSketch(studioLoginDraftKey);
+      clearSketch(studioDraftKey(null));
+    }
     if (previous) restore(previous.version, previous.target);
-  }, [activeVersion, restore, state.messages.length, state.pending]);
+  }, [activeVersion, draftKey, draftOwner, restore, state.messages.length, state.pending]);
   useEffect(() => {
-    if (activeVersion) saveSketch(studioDraftKey, activeVersion, state.siteType);
-  }, [activeVersion, state.siteType]);
+    if (activeVersion) saveSketch(draftKey, activeVersion, state.siteType);
+  }, [activeVersion, draftKey, state.siteType]);
   const openPublish = useCallback(async () => {
     if (!activeVersion || state.pending || submitting.current) return;
     submitting.current = true;
@@ -73,10 +81,13 @@ export function DemoWorkspace({ liveAlina = false, liveAdvice = false }: { liveA
       if (ownerId) saveSketch(deliveryDraftKey(project, ownerId), activeVersion, state.siteType);
       router.push("/demo/builder" + url.search);
     } catch (error) {
-      if (error instanceof GuidedBuildLoginRequired) setLoginOpen(true);
+      if (error instanceof GuidedBuildLoginRequired) {
+        if (!draftOwner) saveSketch(studioLoginDraftKey, activeVersion, state.siteType);
+        setLoginOpen(true);
+      }
       else toast.error(error instanceof Error ? error.message : "Beställningen kunde inte sparas.");
     } finally { submitting.current = false; setSending(false); }
-  }, [activeVersion, router, state.pending, state.siteType]);
+  }, [activeVersion, draftOwner, router, state.pending, state.siteType]);
   const exit = useCallback(() => {
     setLoginOpen(false);
     setCallOpen(false);
@@ -236,7 +247,10 @@ export function DemoWorkspace({ liveAlina = false, liveAdvice = false }: { liveA
           onToggleCall={toggleCall}
           isDesktop={isDesktop}
         />
-        {loginOpen && <RequireAuthModal isOpen reason="builder" returnTo="/demo/builder" onClose={() => setLoginOpen(false)} />}
+          {loginOpen && <RequireAuthModal isOpen reason="builder" returnTo="/demo/builder" onClose={() => {
+            if (!useAuthStore.getState().user) clearSketch(studioLoginDraftKey);
+            setLoginOpen(false);
+          }} />}
       </div>
     </MotionConfig></StudioPlanning>
   );

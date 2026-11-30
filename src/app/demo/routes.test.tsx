@@ -17,6 +17,7 @@ const access = vi.hoisted(() => ({ hosted: vi.fn(), admin: vi.fn(), text: vi.fn(
 vi.mock("@/lib/openclaw/alina-rosa-availability", () => ({ isRosaAlinaTextAvailable: access.text }));
 vi.mock("@/lib/avatar/alina-hosted", () => ({ hostedAlina: access.hosted }));
 vi.mock("@/lib/auth/admin", () => ({ getAdminUserForPage: access.admin }));
+vi.mock("@/lib/auth/auth", () => ({ getCurrentUserFromCookies: async () => null }));
 vi.mock("next/navigation", () => ({
   notFound() { throw new Error("404"); },
   redirect(url: string) { throw new Error(url); },
@@ -54,7 +55,7 @@ describe("ingångar till byggaren och demon", () => {
     expect(DemoPage().type).toBe(DemoStart);
     const workspace = await DemoBuilderPage();
     expect(workspace.type).toBe(DemoWorkspace);
-    expect(DemoLayout({ children: workspace }).type).toBe(DemoSession);
+    expect((await DemoLayout({ children: workspace })).type).toBe(DemoSession);
     const page = await BuilderPage({ searchParams: Promise.resolve({ project: "min-sajt" }) });
     expect(page.type).toBe(BuilderPageClient);
   });
@@ -80,11 +81,11 @@ describe("ingångar till byggaren och demon", () => {
 
   it("håller demon och den gamla labbadressen stängda i produktion", async () => {
     vi.stubEnv("VERCEL_ENV", "production");
-    expect(() => DemoLayout({ children: DemoPage() })).toThrow("404");
+    await expect(DemoLayout({ children: DemoPage() })).rejects.toThrow("404");
     expect(() => AtlasLayout({ children: "Mall" })).toThrow("404");
     await expect(DemoBuilderPage({ searchParams: Promise.resolve({ guide: "rosa" }) })).rejects.toThrow("404");
     const workspace = await DemoBuilderPage();
-    expect(() => DemoLayout({ children: workspace })).toThrow("404");
+    await expect(DemoLayout({ children: workspace })).rejects.toThrow("404");
     expect(oldLabRedirect(new NextRequest("https://example.com/builder-lab?demo=1")).status).toBe(404);
     expect((await BuilderPage({ searchParams: Promise.resolve({ ui: "classic" }) })).type).toBe(BuilderPageClient);
   });

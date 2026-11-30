@@ -116,5 +116,7 @@ export function sketchOrder(version: SiteVersion, target: "site" | "app" | "auto
   return { prompt: instructions.join("\n\n"), choices };
 }
 
-export const studioDraftKey = "sajtmaskin:demo:sketch:v1";
+export const studioDraftKey = (ownerId: string | null) => ownerId
+  ? `sajtmaskin:demo:sketch:v2:user:${encodeURIComponent(ownerId)}` : "sajtmaskin:demo:sketch:v2:guest";
+export const studioLoginDraftKey = "sajtmaskin:demo:sketch:v2:login";
 export const deliveryDraftKey = (projectId: string, ownerId: string) => `sajtmaskin:demo:init:${encodeURIComponent(ownerId)}:${encodeURIComponent(projectId)}`;

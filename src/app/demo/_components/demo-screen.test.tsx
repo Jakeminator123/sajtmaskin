@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyFollowUp, createInitialVersion } from "../_lib/mock-data";
-import { deliveryDraftKey, studioDraftKey } from "../_lib/studio-order";
+import { deliveryDraftKey, studioDraftKey, studioLoginDraftKey } from "../_lib/studio-order";
+import { useAuthStore } from "@/lib/auth/auth-store";
 import { readSketch, saveSketch } from "../_lib/studio-storage";
 import { takeGuidedStart } from "@/lib/builder/guided-build-handoff";
 import { DemoStart } from "./demo-start";
@@ -42,7 +43,7 @@ function SeedVersions() {
   );
 }
 
-afterEach(() => { sessionStorage.clear(); vi.restoreAllMocks(); });
+afterEach(() => { sessionStorage.clear(); useAuthStore.setState({ user: null, isInitialized: false }); vi.restoreAllMocks(); });
 
 function start() {
   const view = render(<DemoSession><SeedVersions /><DemoWorkspace /></DemoSession>);
@@ -53,7 +54,7 @@ function start() {
 describe("demons start och arbetsyta", () => {
   it("överlämnar det klickade kontovalet en gång och visar samma skiss för kvittots projekt", async () => {
     const idea = "En sajt som heter Bankkollen där besökare kan betygsätta banker.";
-    saveSketch(studioDraftKey, createInitialVersion(idea, "auto"), "site");
+    saveSketch(studioDraftKey("owner"), createInitialVersion(idea, "auto"), "site");
     const requests: Array<{ prompt: string; guidedBuild: { choices: { dossierIds: string[] } } }> = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
       if (url === "/api/auth/me") return Response.json({ success: true, authenticated: true, user: { id: "owner" } });
@@ -63,7 +64,7 @@ describe("demons start och arbetsyta", () => {
       }
       return Response.json({ designs: [], dossierLabels: [], deferred: [], routes: ["/"] });
     });
-    render(<DemoSession><DemoWorkspace /></DemoSession>);
+    render(<DemoSession ownerId="owner"><DemoWorkspace /></DemoSession>);
     fireEvent.click(await screen.findByRole("button", { name: "Den som loggar in" }));
     const submit = screen.getByRole("button", { name: "Bygg sajten" });
     fireEvent.click(submit);
@@ -75,6 +76,27 @@ describe("demons start och arbetsyta", () => {
     expect(readSketch(deliveryDraftKey("bank", "owner"))?.version.sketchChoices?.access).toBe("account");
     expect(takeGuidedStart("bank", "bestallning")).toBe(true);
     expect(takeGuidedStart("bank", "bestallning")).toBe(false);
+  });
+  it("byter även den öppna arbetsytan när kontot ändras i samma flik", async () => {
+    saveSketch(studioDraftKey("first"), createInitialVersion("En sajt som heter Bankkollen", "auto"), "site");
+    const tab = render(<DemoSession ownerId="first"><DemoWorkspace /></DemoSession>);
+    await screen.findByRole("heading", { name: "Bankkollen" });
+    tab.rerender(<DemoSession ownerId="other"><DemoWorkspace /></DemoSession>);
+    expect(screen.queryByRole("heading", { name: "Bankkollen" })).toBeNull();
+    expect(readSketch(studioDraftKey("other"))).toBeNull();
+    tab.rerender(<DemoSession><DemoWorkspace /></DemoSession>);
+    expect(screen.queryByRole("heading", { name: "Bankkollen" })).toBeNull();
+    expect(readSketch(studioDraftKey("first"))?.version.content.brand).toBe("Bankkollen");
+  });
+  it("återupptar den anonyma skissen efter en begärd inloggning", async () => {
+    const draft = createInitialVersion("En sajt som heter Bankkollen", "auto");
+    saveSketch(studioDraftKey(null), draft, "site");
+    saveSketch(studioLoginDraftKey, draft, "site");
+    render(<DemoSession ownerId="owner"><DemoWorkspace /></DemoSession>);
+    await screen.findByRole("heading", { name: "Bankkollen" });
+    expect(readSketch(studioDraftKey("owner"))?.version.content.brand).toBe("Bankkollen");
+    expect(readSketch(studioDraftKey(null))).toBeNull();
+    expect(readSketch(studioLoginDraftKey)).toBeNull();
   });
   it("tar emot kundens egen idé när en tom arbetsyta öppnas direkt", () => {
     render(<DemoSession><DemoWorkspace /></DemoSession>);

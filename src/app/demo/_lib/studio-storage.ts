@@ -46,6 +46,11 @@ export function readSketch(key: string) {
   return decodeSketch(sketchSnapshot(key));
 }
 
+export function clearSketch(key: string) {
+  unavailableStorage.delete(key);
+  try { sessionStorage.removeItem(key); } catch { /* Storage can be disabled. */ }
+}
+
 export function sketchSnapshot(key: string) {
   try { return unavailableStorage.get(key) ?? sessionStorage.getItem(key); } catch { return null; }
 }
