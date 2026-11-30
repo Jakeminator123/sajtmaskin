@@ -1142,8 +1142,8 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     const orderedHero = { kind: "video", url: "https://media.example.se/order-7.mp4", placement: "after-title" };
     const dossiers = ["native-video-embed", "resend-contact-form"];
     async function answer(meta: Record<string, unknown> = {}, built = false) {
-      getVersionsByChat.mockResolvedValueOnce(built ? [{ id: "version_1" }] : []);
-      if (!built) resolveFollowUpPreviousFiles.mockResolvedValue([]);
+      if (built) getVersionsByChat.mockResolvedValueOnce([{ id: "version_1" }]);
+      else resolveFollowUpPreviousFiles.mockResolvedValue([]);
       getEngineChatByIdForRequest.mockResolvedValueOnce({
         id: "chat_1", project_id: "saved-project", scaffold_id: "landing-page",
         messages: [
@@ -1178,6 +1178,41 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
         scaffoldMode: "manual", scaffoldId: "landing-page", colorModeHint: "dark", pageCountHint: 2,
       });
       expect(input.customInstructions).toContain("mörkt färgtema");
+    });
+
+    it("recovers the order when the first version lookup failed and a retry confirms an empty chat", async () => {
+      getVersionsByChat.mockRejectedValueOnce(new Error("temporary version lookup failure"));
+      const input = await answer();
+      expect(input.initBuildChoices).toMatchObject({ heroChoice: orderedHero, variantId: "bold-startup", dossierIds: dossiers });
+      expect(getVersionsByChat).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps an existing version with unreadable files out of guided initialization", async () => {
+      getVersionsByChat.mockRejectedValueOnce(new Error("temporary version lookup failure"))
+        .mockResolvedValueOnce([{ id: "version_without_files" }]);
+      const input = await answer();
+      expect(input.initBuildChoices).toBeUndefined();
+      expect(getVersionsByChat).toHaveBeenCalledTimes(2);
+    });
+
+    it("continues without another version lookup when the project has no guided order", async () => {
+      getVersionsByChat.mockRejectedValueOnce(new Error("temporary version lookup failure"));
+      getGuidedChoicesForFirstChat.mockResolvedValueOnce(null);
+      const input = await answer();
+      expect(input.initBuildChoices).toBeUndefined();
+      expect(getVersionsByChat).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(["order", "version retry"])("stops before charging or generating when the %s lookup fails", async (lookup) => {
+      if (lookup === "order") {
+        getGuidedChoicesForFirstChat.mockRejectedValueOnce(new Error("order unavailable"));
+      } else {
+        getVersionsByChat.mockRejectedValueOnce(new Error("versions unavailable"))
+          .mockRejectedValueOnce(new Error("versions still unavailable"));
+      }
+      await expect(answer()).rejects.toThrow(/Stream returned 503:.*guided_order_unavailable/);
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
     });
 
     it("honors new explicit choices while preserving unedited fields", async () => {

@@ -319,10 +319,24 @@ export async function handleMessageStreamRequest(
         const previousFiles = previousBase.files;
         if (
           !requestedProjectChange && engineChat.project_id &&
-          versionsQuerySucceeded && existingVersionsForChat.length === 0 &&
+          existingVersionsForChat.length === 0 &&
           !previousBase.versionId && previousFiles.length === 0
         ) {
-          const order = await getGuidedChoicesForFirstChat(engineChat.project_id, engineChat.id, usageOwnerId);
+          let order: Awaited<ReturnType<typeof getGuidedChoicesForFirstChat>>;
+          try {
+            order = await getGuidedChoicesForFirstChat(engineChat.project_id, engineChat.id, usageOwnerId);
+            if (order && !versionsQuerySucceeded) {
+              // An empty base can also mean an existing version has unreadable files.
+              const versions = await chatRepo.getVersionsByChat(engineChat.id);
+              if (versions.length > 0) order = null;
+            }
+          } catch {
+            return attachSessionCookie(NextResponse.json({
+              error: "guided_order_unavailable",
+              message: "Det gick inte att kontrollera dina sparade byggval. Försök igen.",
+              retryable: true,
+            }, { status: 503 }));
+          }
           if (order) {
             ({ parsedMeta, system } = restoreGuidedInit(order, meta, parsedMeta, system));
           }
