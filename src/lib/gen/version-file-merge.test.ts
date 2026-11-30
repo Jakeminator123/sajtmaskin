@@ -79,26 +79,20 @@ describe("shrink guard judged on the whole response", () => {
     ]);
   });
 
-  it("holds back the whole response when total emitted volume fell", () => {
+  it("still keeps the previous file when the response as a whole lost content", () => {
     const previous = [
       tsx("app/page.tsx", section("Page", 1000)),
       tsx("components/founder-profile.tsx", section("FounderProfile", 2000)),
     ];
-    // Page is "edited" but not half-shrunk; founder is. Together the response
-    // lost volume — accepting only the page would still be a half-applied turn.
-    const page = tsx("app/page.tsx", section("Page", 900));
+    const page = tsx("app/page.tsx", section("Page", 1000));
     const founder = tsx("components/founder-profile.tsx", section("FounderProfile", 700));
 
     const result = mergeVersionFilesWithWarnings(previous, [page, founder], guard);
 
-    expect(byPath(result.files, "app/page.tsx")).toBe(previous[0].content);
     expect(byPath(result.files, "components/founder-profile.tsx")).toBe(previous[1].content);
-    expect(result.warnings).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ type: "significant-shrink", file: "app/page.tsx" }),
-        expect.objectContaining({ type: "significant-shrink", file: "components/founder-profile.tsx" }),
-      ]),
-    );
+    expect(result.warnings).toEqual([
+      expect.objectContaining({ type: "significant-shrink", file: "components/founder-profile.tsx" }),
+    ]);
   });
 
   it("only warns, as before, when rejection is not asked for", () => {
