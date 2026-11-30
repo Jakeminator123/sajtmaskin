@@ -13,6 +13,12 @@ export function CustomerRunEvidence() {
       </dl>
       <p>Öppna rapporten för beställning, filrevision, skickat material och besökarprov.</p>
       <SourceLink path={initCustomerStudy.report} />
+      <p>
+        Byggmotorns historiska expertbetyg var 7,1 av 10. I sex kundprov gick det även att
+        mäta enskilda besökarhandlingar. Omloppsverkstan fick exempelvis 9 av 10 i Cursors
+        bedömning trots att besökaren fastnade i orderdetaljen.{" "}
+        <SourceLink path="docs/plans/active/2026-11-30-initgenerering/prov/granskning-av-byggmotorn.md" />
+      </p>
     </details>
   );
 }
@@ -68,6 +74,11 @@ export function TemplateDecisionExamples({
         ))}
       </ul>
       <SourceLink path="src/lib/gen/scaffold-variants/template-inspiration.ts" />
+      <p>
+        Följ vilka val som använder ord, semantisk likhet eller en modell och var en
+        modell kan jämföras med dagens väljare.{" "}
+        <SourceLink path="docs/plans/active/2026-11-30-initgenerering/prov/ordmatchning-och-modellval.md" />
+      </p>
     </details>
   );
 }
