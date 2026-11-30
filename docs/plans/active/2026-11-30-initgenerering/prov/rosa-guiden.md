@@ -16,6 +16,10 @@ På preview kan en inloggad administratör skriva en egen fråga om sidstruktur,
 
 ## Rättningar efter granskningen
 
+**Ateljé Ljunndal.** Ett prov från den lokala demostarten på `6b334fdbe` använde DEV-inloggning och en riktig byggorder. Alina gav råd om en sammanhängande sida och om galleri med kontaktformulär. Två stilfrågor gav 503 efter att gatewayen hade svarat 200. Ett isolerat omprov med samma fråga gav två giltiga stilkort, med bildrådet inuti det första kortet. Parsern avvisade då båda. Rättningen läser ett sådant bildråd separat och behåller de giltiga stilkorten även om bildrådet strider mot kundens val. [Omprov av svar, främmande id och låst video](../../../../../src/lib/openclaw/alina-advice.test.ts).
+
+Byggmotorn sparade version `48704ced-748b-43e7-887d-6a379562f0db`. Den färdiga Fly-sidan visade namnet och lördagstiden 11–15. Besökaren öppnade **Förstora Havre** och samma vasbild växte från 368 × 316 till 710 × 610 px. **Stäng bilden** återställde galleriet. Provet omfattade ingen mejlleverans. [Kundsajt](https://p-70f3d7fe4dc63aa85569.vm.sajtmaskin.com/d74a6ccb-ca57-437f-9ab3-1065c80213b4).
+
 Den externa granskaren följde App-valet från landningen med beställningen ”En textsida utan bilder eller galleri. Besökaren ska boka en tid.” På samma demokod som den gemensamma previewn visade sammanfattningen galleri och bild före rubriken. Den utgående ordern innehöll också `buildTarget: website`. [Ursprungligt orderinnehåll och revision](./granskning-av-byggmotorn.md#extern-granskning-den-30-november-kl-0850).
 
 Efter rättningen följde Chrome samma beställning med 1360 respektive 390 px bredd. På båda skärmarna visade sammanfattningen **App**, **Boka en tid** och **Enbart text**. Skissen hade varken galleri eller medieyta vid rubriken. Besökaren kunde öppna bokningen och prova en tid. Skissen upplyste om att ingen tid reserverats och att kundens Cal.com-kalender behövs för riktiga bokningar. [Bokningsappens beställning och skiss](./rosa-bokningsapp.png).

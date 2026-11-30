@@ -67,6 +67,8 @@ export function CustomerGuideEvidence() {
         under rubriken. I den första versionen låg filmen under rubriken på mobilen och bredvid
         den på datorn. I version 3 bekräftade byggarens webbläsare att rätt fil syntes och
         gick att spela under rubriken på både dator och mobil.
+        I provet med Ateljé Ljunndal öppnade och stängde besökaren vasbilden Havre
+        i den byggda kundsajtens galleri.
         {" "}<SourceLink path="docs/plans/active/2026-11-30-initgenerering/prov/rosa-guiden.md" />
       </p>
       <p>
