@@ -218,6 +218,42 @@ describe("detectDroppedElements", () => {
     ];
     expect(detectDroppedElements(prev, next)).toHaveLength(0);
   });
+
+  // A class name or an identifier is a hint for the prompt inventory, not
+  // evidence that something was removed.
+  it("never reports a kind that is only inferred from a name", () => {
+    const prev = [
+      makeFile("app/page.tsx", `<section className="hero-grid"><button className="play-button">Start</button></section>`),
+    ];
+    const next = [makeFile("app/page.tsx", `<section aria-labelledby="hero-title"><button>Start</button></section>`)];
+    expect(extractStructuralElements(prev[0].content).map((e) => e.kind)).toEqual(
+      expect.arrayContaining(["section-hero", "play-button-ui"]),
+    );
+    expect(detectDroppedElements(prev, next)).toHaveLength(0);
+  });
+
+  it("treats an element that arrives in another emitted file as moved, not dropped", () => {
+    const prev = [makeFile("app/page.tsx", `<main><form><input /></form></main>`)];
+    const next = [
+      makeFile("app/page.tsx", `<main><ContactForm /></main>`),
+      makeFile("components/contact-form.tsx", `<form><input /></form>`),
+    ];
+    expect(detectDroppedElements(prev, next)).toHaveLength(0);
+  });
+
+  it("reports the drop when fewer emitted files hold the element than before", () => {
+    const prev = [
+      makeFile("app/page.tsx", `<main><form><input /></form></main>`),
+      makeFile("app/kontakt/page.tsx", `<main><form><input /></form></main>`),
+    ];
+    const next = [
+      makeFile("app/page.tsx", `<main><p>Ring oss.</p></main>`),
+      makeFile("app/kontakt/page.tsx", `<main><form><input /></form></main>`),
+    ];
+    const warnings = detectDroppedElements(prev, next);
+    expect(warnings.map((warning) => warning.file)).toEqual(["app/page.tsx"]);
+    expect(warnings[0].droppedElements.map((e) => e.kind)).toEqual(["form"]);
+  });
 });
 
 describe("buildFileStructuralInventory", () => {

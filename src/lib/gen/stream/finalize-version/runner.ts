@@ -43,7 +43,10 @@ import { hasBuildBreakingVerifierFindings } from "@/lib/gen/preview/should-start
 import { runFinalizeFastPath } from "./fast-path";
 import { getDossierById } from "@/lib/gen/dossiers/registry";
 import { selectDossiersForRequest } from "@/lib/gen/dossiers/select";
-import { resolveDossiersPresentInVersion } from "@/lib/gen/dossiers/version-presence";
+import {
+  resolveDossierIdsPresentInVersion,
+  resolveDossiersPresentInVersion,
+} from "@/lib/gen/dossiers/version-presence";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import type { GenerationFinalizeInput } from "@/lib/gen/generation-input-package";
 import { readProviderContractsFromSnapshot } from "@/lib/gen/orchestration-snapshot";
@@ -287,6 +290,37 @@ export function resolveExistingDossierCoreFromStreamMeta(
     ),
   });
   return { ...corePlan, removedDossiers };
+}
+
+/**
+ * Building blocks the chat receipt may name for this turn.
+ *
+ * A selection is not a change. Capabilities can only grow across follow-ups,
+ * so a block selected once stays selected on every later turn — and the
+ * receipt used to say "Jag lade till byggblocket …" each time, also for a
+ * block the site never contained (prod chat 92c84c88, five turns in a row).
+ *
+ * On a follow-up the receipt therefore names a block only when its files are
+ * in this version and were not in the previous one. The first build still
+ * names what was selected: there the sentence is "Den använder …".
+ */
+export function resolveTurnSummaryDossierLabels(input: {
+  isFollowUp: boolean;
+  selectedDossiers: ReadonlyArray<{ id: string; label: string }>;
+  files: ReadonlyArray<{ path: string }>;
+  previousFiles: ReadonlyArray<{ path?: unknown }> | null;
+}): string[] {
+  const previousPaths = (input.previousFiles ?? []).flatMap((file) =>
+    typeof file.path === "string" ? [file.path] : [],
+  );
+  if (!input.isFollowUp || previousPaths.length === 0) {
+    return input.selectedDossiers.map((dossier) => dossier.label);
+  }
+  const presentBefore = new Set(resolveDossierIdsPresentInVersion(previousPaths));
+  const presentNow = new Set(resolveDossierIdsPresentInVersion(input.files.map((file) => file.path)));
+  return input.selectedDossiers
+    .filter((dossier) => presentNow.has(dossier.id) && !presentBefore.has(dossier.id))
+    .map((dossier) => dossier.label);
 }
 
 export async function finalizeAndSaveVersion(
@@ -544,6 +578,7 @@ export async function finalizeAndSaveVersion(
   // the rebuilt text; otherwise recover an adequate explanation from the raw
   // stream. Append the deterministic summary only when neither explains, and
   // keep a trailing stream warning once (Bugbot on #1292).
+  const turnSummaryFiles = parseTurnSummaryFiles(filesJson);
   const { content: contentForMessage, turnSummary } = composePersistedAssistantContent({
     rawContent: accumulatedContent,
     rebuiltContent: contentForVersion,
@@ -551,10 +586,15 @@ export async function finalizeAndSaveVersion(
       generationMode: buildSpec?.generationMode === "followUp" ? "followUp" : "init",
       repairPassIndex,
       userPrompt: originalPrompt ?? null,
-      files: parseTurnSummaryFiles(filesJson),
+      files: turnSummaryFiles,
       previousFiles: previousFiles ?? null,
       routeNames: routePlan?.routes?.map((route) => route.name) ?? null,
-      dossierLabels: selectedDossiers.map((dossier) => dossier.label),
+      dossierLabels: resolveTurnSummaryDossierLabels({
+        isFollowUp: buildSpec?.generationMode === "followUp",
+        selectedDossiers,
+        files: turnSummaryFiles,
+        previousFiles: previousFiles ?? null,
+      }),
       autofixFixCount: autoFixFixCount,
       rejectedShrinks,
       rejectedStructural,
@@ -859,6 +899,8 @@ export async function finalizeAndSaveVersion(
     autoFixRisk,
     autoFixFixers: allAutoFixFixers,
     buttonContrastFindings: preflightResult.buttonContrastFindings ?? [],
+    rejectedShrinks,
+    rejectedStructural,
     verifierBlocked,
     verifierBlockingFindings: effectiveVerifierBlockingFindings,
     preflightIssueCount: preflightIssues.length,

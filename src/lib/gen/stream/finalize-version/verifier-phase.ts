@@ -440,9 +440,22 @@ export async function runVerifierPhase(params: {
           ledger: repairLedger,
         });
         const repaired = repairGate.result;
+        // `requiredFiles` is every path a finding's sentence mentions, so it
+        // also holds files that are only cited as context ("… the prop
+        // declared in components/business-navigator.tsx"). The fixer prompt
+        // says "return only changed files", so a correct repair leaves those
+        // out and comes back `partial`. Requiring `success` here discarded
+        // 13 of 13 repairs in prod chat 92c84c88 without ever testing them.
+        // Complete files are a repair; the confirmation rerun below decides
+        // whether it helped. A response with truncated files stays unused.
+        const repairUsable =
+          repaired.success ||
+          (repaired.partial &&
+            repaired.fixedFiles.length > 0 &&
+            repaired.incompleteFiles.length === 0);
         let rerunBlockingCount: number | null = null;
         let rerunDurationMs: number | null = null;
-        if (repaired.success && repaired.fixedContent) {
+        if (repairUsable && repaired.fixedContent) {
           const reFixed = await runAutoFix(repaired.fixedContent);
           contentForVersion = await prepareCandidate(reFixed.fixedContent, "llm");
 
@@ -533,7 +546,7 @@ export async function runVerifierPhase(params: {
         // `fixerImproved`) on the rerun count instead so telemetry matches
         // observable reality.
         const fixerOutcomeSuccess =
-          repaired.success &&
+          repairUsable &&
           rerunBlockingCount !== null &&
           rerunBlockingCount < findings.blocking.length;
         fixerImproved = fixerOutcomeSuccess;
@@ -547,6 +560,8 @@ export async function runVerifierPhase(params: {
           success: fixerOutcomeSuccess,
           partial: repaired.partial,
           repairGateSuccess: repaired.success,
+          repairUsed: repairUsable,
+          omittedRequiredFiles: repaired.missingFiles,
           scaffoldId: resolvedScaffold?.id ?? null,
         });
         // Phase 3.1 producer — emit a "fixed" / "still-failing" row per

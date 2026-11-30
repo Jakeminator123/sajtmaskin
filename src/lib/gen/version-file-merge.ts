@@ -1,5 +1,5 @@
 import type { CodeFile } from "./parser";
-import { extractStructuralElements } from "./context/structural-elements";
+import { detectDroppedElements } from "./context/structural-elements";
 
 export interface MergeWarning {
   type: "significant-shrink" | "scaffold-file-dropped" | "structural-elements-dropped";
@@ -108,9 +108,27 @@ export function mergeVersionFilesWithWarnings(
   for (const f of previousFiles) {
     merged.set(f.path, f);
   }
+  const isSignificantlyShrunk = (f: CodeFile): boolean => {
+    const prev = merged.get(f.path);
+    return !!prev && f.content.length < prev.content.length * 0.5;
+  };
+
+  // Structural element guard: keep the previous file when a response really
+  // removes a high-value element (video, canvas, form, 3D, media component).
+  // The response is judged as a whole, on real markup only — see
+  // `detectDroppedElements`. Shrunk files and package.json have their own
+  // rules below and take no part.
+  const droppedByPath = new Map<string, Array<{ kind: string; label: string }>>();
+  if (rejectDroppedElements) {
+    const guarded = newFiles.filter((f) => f.path !== "package.json" && !isSignificantlyShrunk(f));
+    for (const warning of detectDroppedElements(previousFiles, guarded)) {
+      droppedByPath.set(warning.file, warning.droppedElements);
+    }
+  }
+
   for (const f of newFiles) {
     const prev = merged.get(f.path);
-    const isShrunk = !!prev && f.content.length < prev.content.length * 0.5;
+    const isShrunk = isSignificantlyShrunk(f);
     if (isShrunk) {
       warnings.push({
         type: "significant-shrink",
@@ -130,27 +148,16 @@ export function mergeVersionFilesWithWarnings(
       continue;
     }
 
-    // Structural element guard: detect when high-value UI elements
-    // (video, canvas, forms, 3D, media components, play buttons, etc.)
-    // disappear between versions. When `rejectDroppedStructuralElements`
-    // is true, keep the previous file to prevent accidental loss.
-    if (prev && rejectDroppedElements && !isShrunk) {
-      const prevElements = extractStructuralElements(prev.content);
-      if (prevElements.length > 0) {
-        const nextElements = extractStructuralElements(f.content);
-        const nextKinds = new Set(nextElements.map((e) => e.kind));
-        const dropped = prevElements.filter((e) => !nextKinds.has(e.kind));
-        if (dropped.length > 0) {
-          warnings.push({
-            type: "structural-elements-dropped",
-            file: f.path,
-            previousSize: prev.content.length,
-            newSize: f.content.length,
-            droppedElements: dropped,
-          });
-          continue;
-        }
-      }
+    const dropped = droppedByPath.get(f.path);
+    if (prev && dropped) {
+      warnings.push({
+        type: "structural-elements-dropped",
+        file: f.path,
+        previousSize: prev.content.length,
+        newSize: f.content.length,
+        droppedElements: dropped,
+      });
+      continue;
     }
 
     merged.set(f.path, f);
