@@ -2,7 +2,7 @@
 
 ## Leverans den 30 november 2026
 
-Två av sex planerade fall har sparade designversioner, ett återläst källkvitto och kontroller i dator- och mobilbredd. De fyra övriga beställningarna gäller Runa, Tallkorn, Omlopp och Strandlinjen. [Beställningar och bedömningsskala](./provprotokoll.md).
+Fem av sex beställningar har en bekräftad första designversion. Nedan följer respektive beställning, urval, kod och besökarprov. Strandlinjen väntar på körkvitto. [Beställningar och bedömningsskala](./provprotokoll.md).
 
 ### 01 · Mira Sand, automatiskt scaffoldval
 
@@ -43,3 +43,40 @@ Cursor startade ett nytt kundprojekt med samma prompt och profilen Mellan. Den f
 **Vad besökaren såg.** En ren Chromium-flik öppnade varje sparad preview på 1280 × 900 och 390 × 844 CSS-pixlar. Dokumentets rullbredd matchade fönstret i alla fyra vyer. Projektlänken på dator öppnade ”Där havet tar vid”. Kontaktlänken på mobil öppnade ”Kontakt”. Fotot laddade i båda versionerna. [Auto dator](./01-auto-1280.png) · [Auto mobil](./01-auto-390.png) · [Manuell dator](./02-manuell-1280.png) · [Manuell mobil](./02-manuell-390.png).
 
 Bildplaceringen varierade med samma sparade mall, variant och läge. Det här paret kan användas för att pröva ett konkret val med kunden, exempelvis om fotot eller rubriken ska komma först på mobilen. En jämförelse mellan `structural` och `inspirational` kräver ett bygge med belagt annat läge.
+
+**Kontaktens innehåll.** När beställaren bad att få hitta kontaktuppgifter via menyn nådde båda länkarna kontaktsidan. I Automodellen syntes ett formulär med okonfigurerad e-post. Manuella versionens `app/kontakt/page.tsx` visade ”Miras e-postadress har ännu inte publicerats” och saknade formulär och mottagaradress. Att navigeringen fungerar räcker alltså för länkprovet. Kontaktuppgifterna och en verklig e-postleverans har separata acceptansprov.
+
+### 03 · Runa Signal, manuellt vald Landing Page
+
+| Led | Belagt i designversion `212d70c3-1801-4167-ac94-e437067b5199`, filrevision `d9dd66984a166c48e2216c0231e95bdb` |
+| --- | --- |
+| Beställning | Små körer, repetitionsrum, tre funktioner, veckovy och en knapp. Kunden skrev ”Välj stilvariant bold-startup” i fritext och valde Landing Page i menyn. |
+| Motor och material | Mellan, `gpt-6.2-sol`, normal kontext och `inspirational`. `bold-startup` registrerades som hint. Slutvalet via `hash` blev `futuristic-investment-landing` med Skal Ventures Template (`tnZGzubtsTc`). Källkvittot anger skickad stillbild, bevarat inspirationsblock och skickade utdrag. 18 361 indatatokens och 14 201 utdatatokens. |
+| Sparad kod | 23 filer. `app/page.tsx` länkar till `#veckovyn`. `components/rehearsal-week.tsx` innehåller måndag–söndag. Bildens alt-text beskriver körsångare med noter och dirigent. |
+| Besökarprov | Cursor klickade ”Se veckovyn” och såg veckotabellen. På den sparade datorbilden syns i stället en konsertpublik framför ordet JESUS. Ett skickat mallfoto belägger inte varifrån besökarens foto kom. [Datorbilden](./03-runa-dator.png). |
+
+Den senare källkoden i studien har ett lokalt integrationsprov där just Runas fria beställning ger `bold-startup`. Provet kontrollerar urvalet inför generering. Kundversionen ovan visade ett annat slutval. [Integrationsprovet](../../../../../src/lib/gen/orchestrate/init-design-context.integration.test.ts).
+
+### 04 · Tallkorn, Scaffold Av
+
+| Led | Belagt i designversion `adf4606b-61b2-48c0-b1f5-745830cde8ec`, filrevision `7e1b4cc6b76c458ff1c7357f9b719bfe` |
+| --- | --- |
+| Beställning | Fyra bröd med pris, Provgränd 4 och öppet tisdag–lördag 07–15. Kunden angav inga brödnamn eller belopp och bad uttryckligen att undvika påhittade siffror. |
+| Motor och material | Menyvalet Av gav den tekniska basen `projekt-bas-app`. Mellan, `gpt-6.2-sol`, normal kontext och `inspirational`. Motorn valde `warm-tool` via embedding med samma hint. Källkvittot har ingen referensmall. Det listar recepten `card`, `card-demo` och `@shadcnblocks/pricing3`. 14 136 indatatokens och 13 527 utdatatokens. |
+| Sparad kod | 23 filer. `components/weekly-bread-list.tsx` innehöll fyra `null` i stället för namn och belopp. `app/pricing/page.tsx` återanvände samma lista. `components/site-frame.tsx` hade länkar till både brödankaret och prissidan. |
+| Besökarprov | Cursor klickade sig till `#veckans-brod`. Tabellen visade ”Namn ej publicerat” och streck i priskolumnen. Rätt adress och öppettider syntes. En fungerande meny och godkänd produktkontroll gav fortfarande noll publicerade brödpriser. [Mobilbilden](./04-tallkorn-mobil.png). |
+
+Den lokala rättningen skiljer ett prisfält på en vara från en begäran om en hel pris- eller abonnemangssektion. Motproven behåller en uttrycklig prissektion, uppgivna belopp och abonnemang. För en publicerbar meny behöver ägaren tillhandahålla fyra namn och belopp. [Regressionstest för recepturvalet](../../../../../src/lib/gen/data/shadcn-recipe-search.test.ts).
+
+### 05 · Omloppsverkstan, orderöversikt
+
+| Led | Belagt i designversion `7fae41f0-2d63-4a92-8094-2f8cade6a861`, filrevision `d75fc000459efd73a0dd6cb08846310d` |
+| --- | --- |
+| Beställning | Sex fiktiva reparationer i tre statuslägen, statusfilter, detaljvisning, återgång och en mobilvy med ordernamn och status. |
+| Motor och material | Mellan, `gpt-6.2-sol`, `dashboard`, tung kontext och `structural`. `calm-ops` återkom som hint och slutval via embedding. Mall `JfGEPnqVAVL` fick skickad stillbild, bevarat block och skickat utdrag. |
+| Sparad kod | 43 filer. `lib/workshop-orders.ts` innehåller två väntande, två pågående och två färdiga reparationer. `components/order-overview.tsx` har statusfilter och knappar för att öppna och återvända. Versionsbunden produktkontroll registrerade tre kontrollerade rutter och noll blockering. |
+| Besökarprov | Edge vid 1280 × 900 och 390 × 844 visade sex ordrar. ”Pågår” lämnade två. Den första raden öppnade ”Felsökning av kaffebryggare” (OV-103). Dokumentet var 1280 respektive 390 CSS-pixlar brett. Återknappen tog bort orderparametern ur URL:en. Efter tre sekunder stod kaffebryggarens rubrik kvar och antalet synliga orderrader var noll i båda bredderna. [Mobilens filtrerade lista](./05-omlopp-mobil.jpg). |
+
+**Repro för återgången.** Öppna versionens preview, välj Pågår, öppna OV-103 och tryck ”Tillbaka till orderöversikten”. Godkänt utfall är att de två filtrerade raderna åter syns med samma statusval. I `components/order-overview.tsx:124` anropar återknappen `history.back()`. Händelsehanteraren på rad 70–85 avslutas direkt när `window.location.pathname !== "/"`. Previewadressen innehöll ett chattprefix. Det finns inget motsvarande besökarprov på en publicerad rotdomän.
+
+Produktkontrollen provar bland annat trasiga ankare och mobilmeny. Den saknar ordningens specifika förväntan om filter, detalj och återgång. Ett nästa acceptansprov hör hemma vid den begärda orderinteraktionen med samma flöde på rot och på previewprefix. [Produktkontrollens befintliga regler](../../../../../src/lib/gen/verify/product-postcheck.ts).

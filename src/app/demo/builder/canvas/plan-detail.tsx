@@ -10,6 +10,7 @@ import { stageEvidence } from "@/components/atlas/init-evidence";
 import {
   BriefPaths,
   BudgetEvidence,
+  CustomerRunEvidence,
   TemplateDecisionExamples,
   VariantPromptPreview,
 } from "@/components/atlas/init-decision-evidence";
@@ -173,6 +174,7 @@ export function PlanDetail({
         </ol>
         <p className="init-note">Beskrivet steg. Provläget stannar vid byggunderlaget.</p>
         {id === "verify" && catalog && <PolicyGuide sheet={catalog} />}
+        {id === "preview" && <CustomerRunEvidence />}
       </Group>
     );
   }

@@ -1,5 +1,15 @@
 import type { StageId } from "../../app/demo/builder/canvas/stages";
 
+export const initCustomerStudy = {
+  report: "docs/plans/active/2026-11-30-initgenerering/prov/resultat.md",
+  observations: [
+    ["Mira Sand, två versioner", "Samma variant, mall och strukturella läge gav olika bildordning på mobil. Kontaktlänken fungerade i båda. En version visade ett formulär, den andra en sida utan mottagaradress."],
+    ["Runa Signal", "Veckoknappen nådde sju dagar. Alt-texten beskrev en kör med dirigent, men besökaren såg en konsertpublik och ordet JESUS."],
+    ["Tallkorn", "Brödknappen nådde tabellen. Alla fyra bröd saknade namn och belopp i beställningen och i de sparade filerna."],
+    ["Omloppsverkstan", "Filtret gav två pågående reparationer och detaljvyn öppnades. På previewadressen återställde knappen Tillbaka ingen synlig lista."],
+  ],
+} as const;
+
 export const stageEvidence: Record<StageId, { test: string; inspect: string; question?: string }> =
   {
     prompt: {

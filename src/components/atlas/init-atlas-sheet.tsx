@@ -15,6 +15,7 @@ import { stageEvidence } from "./init-evidence";
 import {
   BriefPaths,
   BudgetEvidence,
+  CustomerRunEvidence,
   TemplateDecisionExamples,
   VariantPromptPreview,
 } from "./init-decision-evidence";
@@ -115,6 +116,7 @@ export function InitAtlasSheet({
                 <h2>{stage.title}</h2>
                 <p>{stage.detail}</p>
                 <p>{item.inspect}</p>
+                {id === "preview" && <CustomerRunEvidence />}
                 {demo && demoLabel && (
                   <p className="ia-demo-word">
                     <strong>I byggdemon · {demoLabel}</strong>

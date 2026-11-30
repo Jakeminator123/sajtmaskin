@@ -1,5 +1,21 @@
 import type { InitSheet } from "../../lib/atlas/init-sheet";
+import { initCustomerStudy } from "./init-evidence";
 import { SourceLink } from "./source-link";
+
+export function CustomerRunEvidence() {
+  return (
+    <details className="sf-policy">
+      <summary>Vad fick besökaren i de provade kundbyggena?</summary>
+      <dl>
+        {initCustomerStudy.observations.map(([name, outcome]) => (
+          <div key={name}><dt>{name}</dt><dd>{outcome}</dd></div>
+        ))}
+      </dl>
+      <p>Öppna rapporten för beställning, filrevision, skickat material och besökarprov.</p>
+      <SourceLink path={initCustomerStudy.report} />
+    </details>
+  );
+}
 
 export function BriefPaths() {
   return (

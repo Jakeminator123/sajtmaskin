@@ -23,6 +23,8 @@ describe("init-bladets export", () => {
     const html = renderInitAtlas(process.cwd());
     const { scaffolds, dossiers, componentModules, policies } = buildInitSheet();
     expect(html).toContain("Samband och täckning");
+    expect(html).toContain("Vad fick besökaren i de provade kundbyggena?");
+    expect(html).toContain("2026-11-30-initgenerering/prov/resultat.md");
     const { templateExamples, budgetExample } = buildInitSheet();
     expect(templateExamples[0].title).toMatch(/YoYo/i);
     expect(templateExamples[1].title).not.toBe("Task Manager");

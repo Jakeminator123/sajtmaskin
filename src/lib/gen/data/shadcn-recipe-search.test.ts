@@ -6,6 +6,7 @@ import {
   setRegistryMemoryCache,
 } from "@/lib/shadcn/registry-memory-cache";
 import type { RegistryIndexItem } from "@/lib/shadcn/registry-service";
+import { buildLegacyCandidates } from "./shadcn-ui-recipes";
 import type { InferredCapabilities } from "../capability-inference";
 import {
   _clearShadcnRecipeSearchStateForTests,
@@ -98,6 +99,20 @@ describe("buildRecipeSearchIntents", () => {
     const intents = buildRecipeSearchIntents(caps(), "bygg en kontrollpanel för admin");
     const dashboard = intents.find((intent) => intent.query === "dashboard");
     expect(dashboard?.priority).toBe(98);
+  });
+
+  it("keeps item prices out of billing UI in search and legacy recipe selection", () => {
+    const order = "Skapa en liten svensk webbplats åt Tallkorn, ett kvartersbageri. Visa veckans fyra bröd med pris, öppettider tisdag–lördag 07–15 och adressen Provgränd 4. Använd benvit bakgrund och mörkgröna rubriker. Låt en tydlig menyknapp hoppa till bröden på samma sida. Undvik omdömen och påhittade siffror.";
+    const withAmount = "Visa varje produkt med pris och namn. Rågbröd 58 kr.";
+    for (const prompt of [order, withAmount]) {
+      expect(detectSectionTypes(prompt)).not.toContain("pricing");
+      expect(buildRecipeSearchIntents(caps(), prompt).map((intent) => intent.query)).not.toContain("tabs");
+      expect(buildLegacyCandidates(caps(), prompt).map((candidate) => candidate.name)).not.toContain("tabs");
+    }
+    const both = withAmount + " Lägg också till en prissektion för våra abonnemang.";
+    expect(detectSectionTypes(both)).toContain("pricing");
+    expect(buildRecipeSearchIntents(caps(), both).map((intent) => intent.query)).toContain("tabs");
+    expect(buildLegacyCandidates(caps(), both).map((candidate) => candidate.name)).toContain("tabs");
   });
 
   it("adds marketing section queries from the prompt", () => {
