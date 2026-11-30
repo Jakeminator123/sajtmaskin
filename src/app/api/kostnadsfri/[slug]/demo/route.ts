@@ -7,6 +7,7 @@ import { recordPageView } from "@/lib/db/services/analytics";
 import { getKostnadsfriPageBySlug } from "@/lib/db/services/kostnadsfri";
 import { findOrCreateKostnadsfriCampaignUser } from "@/lib/db/services/kostnadsfri-account";
 import { withQuickDemo } from "@/lib/db/services/kostnadsfri-quick";
+import { getUserByEmail } from "@/lib/db/services/users";
 import { isInviteSlug, kostnadsfriEventPath, quickMailCorrelationReferrer, type KostnadsfriAnalyticsEvent } from "@/lib/kostnadsfri/analytics-paths";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
@@ -18,9 +19,11 @@ import { withRateLimit } from "@/lib/rate-limit";
 export const maxDuration = 60;
 const cookieName = "sajtmaskin_quick_demo";
 const privateHeaders = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow" };
+const editKeySchema = z.string().regex(/^[\w-]{43}$/);
 const action = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("view") }), z.object({ kind: z.literal("state") }), z.object({ kind: z.literal("download") }),
-  z.object({ kind: z.literal("start"), editKey: z.string().regex(/^[\w-]{43}$/) }),
+  z.object({ kind: z.literal("view"), editKey: editKeySchema.optional() }),
+  z.object({ kind: z.literal("state"), editKey: editKeySchema.optional() }), z.object({ kind: z.literal("download") }),
+  z.object({ kind: z.literal("start"), editKey: editKeySchema }),
   z.object({ kind: z.literal("edit"), id: z.uuid(), wish: z.string().trim().min(2).max(800) }),
 ]);
 
@@ -48,15 +51,25 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!page || !draft || !acceptsQuickKey(page, draft, viewKey, "view")) return denied();
     const session = ensureSessionIdFromRequest(request);
     const cookie = request.cookies.get(cookieName)?.value;
-    const canEdit = acceptsQuickKey(page, draft, cookie, "session", session.sessionId);
+    const hasSessionKey = acceptsQuickKey(page, draft, cookie, "session", session.sessionId);
     const correlation = quickMailCorrelationReferrer(request.headers.get("x-mail-id"), request.headers.get("x-mail-variant"));
     const userAgent = request.headers.get("user-agent") ?? undefined;
     const metric = (kind: Exclude<KostnadsfriAnalyticsEvent, "besok">, userId?: string | null) =>
       ({ kind, sessionId: session.sessionId, userId: userId ?? undefined, userAgent, correlation });
-    const track = (event: Exclude<KostnadsfriAnalyticsEvent, "besok">, userId?: string | null) => {
+    const track = (event: "snabbvisning" | "nedladdning") => {
       after(async () => {
         try {
-          await recordPageView(kostnadsfriEventPath(slug, event), session.sessionId, userId ?? undefined,
+          if (event === "nedladdning" && hasSessionKey && draft.demoUserId) {
+            const ownerId = draft.demoUserId;
+            const recorded = await withQuickDemo(slug, (lockedPage, current) => {
+              if (current.demoUserId !== ownerId || !acceptsQuickKey(lockedPage, current, cookie, "session", session.sessionId)) {
+                return { result: false };
+              }
+              return { result: true, event: metric(event, ownerId) };
+            }, ownerId);
+            if (recorded) return;
+          }
+          await recordPageView(kostnadsfriEventPath(slug, event), session.sessionId, undefined,
             undefined, userAgent, correlation);
         } catch { console.error("[kostnadsfri/demo] Kunde inte registrera händelsen", event); }
       });
@@ -67,11 +80,22 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     };
 
     if (command.kind === "view" || command.kind === "state") {
+      const hasEditKey = acceptsQuickKey(page, draft, command.editKey, "edit");
+      let canEdit = false;
+      let canStart = false;
+      if (hasEditKey || (hasSessionKey && draft.demoUserId)) {
+        const owner = await getUserByEmail(kostnadsfriCampaignEmail(slug));
+        const available = owner
+          ? isUnclaimedCampaignAccount(owner) && (!draft.demoUserId || draft.demoUserId === owner.id)
+          : !draft.demoUserId;
+        canEdit = Boolean(draft.demoUserId) && hasSessionKey && available;
+        canStart = hasEditKey && available;
+      }
       if (command.kind === "view") track("snabbvisning");
-      return withSession(reply({ remaining: QUICK_EDIT_LIMIT - draft.completed.length, canEdit, paused: quickEditingPaused(draft) }));
+      return withSession(reply({ remaining: QUICK_EDIT_LIMIT - draft.completed.length, canEdit, canStart, paused: quickEditingPaused(draft) }));
     }
     if (command.kind === "download") {
-      track("nedladdning", canEdit ? draft.demoUserId : null);
+      track("nedladdning");
       return withSession(new NextResponse(renderQuickSiteHtml(draft.site), { headers: { ...privateHeaders,
         "Content-Type": "text/html; charset=utf-8", "Content-Disposition": `attachment; filename="${slug}.html"` } }));
     }
@@ -93,7 +117,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       });
       return withSession(response);
     }
-    if (!canEdit || !draft.demoUserId) return denied();
+    if (!hasSessionKey || !draft.demoUserId) return denied();
     const lease = randomUUID();
     type Reservation = { state: "denied" | "busy" | "empty" | "unavailable" | "complete" | "reserved"; draft: QuickDemo };
     const reserved = await withQuickDemo<Reservation>(slug, (row, current) => {
@@ -114,7 +138,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const next = settleQuickEdit(current, lease, copy);
       return { result: next, next: next ?? undefined,
         event: next ? metric(copy ? "demoandring" : "demofel", current.demoUserId) : undefined };
-    }, draft.demoUserId);
+    }, draft.demoUserId, lease);
     if (!updated || !copy) {
       return reply({ paused: updated ? quickEditingPaused(updated) : false, error: "Ändringen kunde inte sparas. Ditt önskemål har inte förbrukat en tur." }, 503);
     }

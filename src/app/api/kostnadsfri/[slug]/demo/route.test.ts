@@ -14,6 +14,7 @@ vi.mock("@/lib/auth/session", () => ({ ensureSessionIdFromRequest: () => ({ sess
 vi.mock("@/lib/db/services/kostnadsfri", () => ({ getKostnadsfriPageBySlug: api.get }));
 vi.mock("@/lib/db/services/kostnadsfri-quick", () => ({ withQuickDemo: api.tx }));
 vi.mock("@/lib/db/services/analytics", () => ({ recordPageView: api.metric }));
+vi.mock("@/lib/db/services/users", () => ({ getUserByEmail: api.lookup }));
 vi.mock("@/lib/db/services/kostnadsfri-account", () => ({ findOrCreateKostnadsfriCampaignUser: api.user }));
 vi.mock("@/lib/kostnadsfri/quick-edit", async original => ({ ...await original<typeof import("@/lib/kostnadsfri/quick-edit")>(), rewriteQuickSite: api.rewrite }));
 
@@ -42,9 +43,12 @@ beforeEach(() => {
   const user = { id: "synthetic", provider: "kostnadsfri" };
   api.user.mockResolvedValue(user); api.lookup.mockResolvedValue(user);
   api.tx.mockImplementation(async (_slug, change, ownerId) => {
-    if (ownerId && (await api.lookup(ownerId))?.provider !== "kostnadsfri") return null;
+    if (ownerId) {
+      const current = await api.lookup(ownerId);
+      if (current?.id !== ownerId || current?.provider !== "kostnadsfri") return null;
+    }
     const output = change(row, draft);
-    if (output.event) api.committedMetric(output.event.kind);
+    if (output.event) api.committedMetric(output.event.kind, output.event.userId);
     if (output.next) { draft = output.next; row.extra_data = { quickDemo: draft }; }
     return output.result;
   });
@@ -85,10 +89,40 @@ describe("private demo endpoint", () => {
     await send({ ...command, id: crypto.randomUUID() }, { cookie });
     await send({ ...command, id: crypto.randomUUID() }, { cookie });
     expect((await send({ ...command, id: crypto.randomUUID() }, { cookie })).status).toBe(409);
-    expect(api.committedMetric.mock.calls.flat()).toEqual(["demokonto", "demoonskemal", "demofel",
+    expect(api.committedMetric.mock.calls.map(([kind]) => kind)).toEqual(["demokonto", "demoonskemal", "demofel",
       "demoonskemal", "demoandring", "demoonskemal", "demoandring", "demoonskemal", "demoandring"]);
     api.lookup.mockResolvedValueOnce({ id: "synthetic", provider: "claimed" });
     expect((await send(command, { cookie })).status).toBe(403);
+  });
+  it("keeps downloads anonymous after a claim and attributes the active owner's download once", async () => {
+    expect(await (await send({ kind: "state", editKey })).json()).toMatchObject({ canStart: true, canEdit: false });
+    await send({ kind: "start", editKey });
+    const cookie = quickSessionKey(row, draft, "sid");
+    expect(await (await send({ kind: "state" }, { cookie })).json()).toMatchObject({ canStart: false, canEdit: true });
+    expect((await send({ kind: "download" }, { cookie })).status).toBe(200);
+    await vi.waitFor(() => expect(api.committedMetric).toHaveBeenCalledWith("nedladdning", "synthetic"));
+    expect(api.metric).not.toHaveBeenCalled();
+
+    api.lookup.mockResolvedValue({ id: "synthetic", provider: "kostnadsfri_claimed" });
+    expect(await (await send({ kind: "view", editKey }, { cookie })).json()).toMatchObject({ canStart: false, canEdit: false });
+    expect(await (await send({ kind: "state" }, { cookie })).json()).toMatchObject({ canEdit: false });
+    const download = await send({ kind: "download" }, { cookie });
+    expect(await download.text()).toContain("Fika AB");
+    expect((await send({ kind: "download" })).status).toBe(200);
+    await vi.waitFor(() => {
+      const downloads = api.metric.mock.calls.filter(([path]) => path.endsWith("/nedladdning"));
+      expect(downloads.map(call => call[2])).toEqual([undefined, undefined]);
+    });
+    expect(api.committedMetric.mock.calls.filter(([name]) => name === "nedladdning")).toHaveLength(1);
+    expect(api.rewrite).not.toHaveBeenCalled();
+  });
+  it("requires the invite's current campaign account for the edit controls", async () => {
+    await send({ kind: "start", editKey });
+    const cookie = quickSessionKey(row, draft, "sid");
+    api.lookup.mockResolvedValue({ id: "other-user", provider: "kostnadsfri" });
+    expect(await (await send({ kind: "state", editKey }, { cookie })).json()).toMatchObject({ canEdit: false, canStart: false });
+    api.lookup.mockResolvedValue(null);
+    expect(await (await send({ kind: "state", editKey }, { cookie })).json()).toMatchObject({ canEdit: false, canStart: false });
   });
   it("does not apply a pending rewrite once the demo owner has been transferred", async () => {
     await send({ kind: "start", editKey });

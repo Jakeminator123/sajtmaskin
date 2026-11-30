@@ -20,6 +20,7 @@ export function QuickDemoPage({ slug, companyName, viewKey, mailId, variant, ini
   const [remaining, setRemaining] = useState(initialRemaining);
   const [paused, setPaused] = useState(initialPaused);
   const [canEdit, setCanEdit] = useState(false);
+  const [canStart, setCanStart] = useState(false);
   const [ready, setReady] = useState(false);
   const [editKey, setEditKey] = useState("");
   const [open, setOpen] = useState(false);
@@ -38,6 +39,7 @@ export function QuickDemoPage({ slug, companyName, viewKey, mailId, variant, ini
     });
     if (!response.ok) {
       const error = await response.json().catch(() => null);
+      if (response.status === 403) { setCanEdit(false); setCanStart(false); setOpen(false); }
       if (error?.paused) { setPaused(true); setOpen(false); }
       throw new Error(error?.error || "Sajtmaskin kunde inte slutföra begäran.");
     }
@@ -46,16 +48,18 @@ export function QuickDemoPage({ slug, companyName, viewKey, mailId, variant, ini
 
   useEffect(() => {
     const hash = new URLSearchParams(window.location.hash.slice(1));
-    const key = hash.get("demo");
-    if (key && /^[\w-]{43}$/.test(key)) setEditKey(key);
+    const fragment = hash.get("demo");
+    const key = fragment && /^[\w-]{43}$/.test(fragment) ? fragment : undefined;
+    if (key) setEditKey(key);
     function visible() {
       if (document.visibilityState !== "visible") return;
       const measured = hasAcceptedCookieConsent() && !viewed.current;
       if (initialized.current && !measured) return;
       initialized.current = true;
       if (measured) viewed.current = true;
-      void action({ kind: measured ? "view" : "state" }).then(res => res.json()).then(state => {
+      void action({ kind: measured ? "view" : "state", editKey: key }).then(res => res.json()).then(state => {
         setCanEdit(state.canEdit);
+        setCanStart(state.canStart);
         setRemaining(state.remaining);
         setPaused(state.paused);
       }).catch(() => {}).finally(() => setReady(true));
@@ -77,7 +81,7 @@ export function QuickDemoPage({ slug, companyName, viewKey, mailId, variant, ini
     if (canEdit) { setOpen(!open); return; }
     await run(async () => {
       const state = await (await action({ kind: "start", editKey })).json();
-      setCanEdit(true); setRemaining(state.remaining); setPaused(state.paused); setOpen(!state.paused);
+      setCanEdit(true); setCanStart(false); setRemaining(state.remaining); setPaused(state.paused); setOpen(!state.paused);
       const url = new URL(window.location.href);
       url.hash = "";
       window.history.replaceState(window.history.state, "", url);
@@ -110,7 +114,7 @@ export function QuickDemoPage({ slug, companyName, viewKey, mailId, variant, ini
       <div><p className="text-xs text-zinc-400">Privat sajtförslag från Sajtmaskin</p><strong>{companyName}</strong></div>
       <div className="flex flex-wrap gap-2">
         <button className={button} type="button" onClick={download} disabled={busy}>Ladda ned sajt</button>
-        {(editKey || canEdit) && <button type="button" className={button} onClick={edit} disabled={busy || !ready || paused || !remaining} aria-expanded={open}>
+        {(canStart || canEdit) && <button type="button" className={button} onClick={edit} disabled={busy || !ready || paused || !remaining} aria-expanded={open}>
           {paused ? "Textredigering pausad" : `Redigera text · ${remaining} kvar`}</button>}
       </div>
     </header>
