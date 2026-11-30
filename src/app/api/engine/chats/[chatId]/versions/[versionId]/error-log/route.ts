@@ -7,7 +7,6 @@ import {
 } from "@/lib/db/services/version-errors";
 import { buildErrorLogSummary } from "./summary";
 import { buildVersionHeroReceipt } from "@/lib/builder/version-hero-receipt";
-import { getVersionHeroChoice } from "@/lib/db/services/generation-telemetry";
 import { getActivePreviewSessionAsync } from "@/lib/gen/preview/session-store";
 import {
   isProductPostcheckAttestation,
@@ -272,7 +271,11 @@ export async function GET(request: Request, ctx: RouteParams) {
     const includeHero = new URL(request.url).searchParams.get("includeHero") === "1";
     const [logs, order] = await Promise.all([
       getEngineVersionErrorLogs(version.id),
-      includeHero && revision ? getVersionHeroChoice(version.id, revision).catch(() => undefined) : undefined,
+      includeHero && revision
+        ? import("@/lib/db/services/generation-telemetry")
+            .then(({ getVersionHeroChoice }) => getVersionHeroChoice(version.id, revision))
+            .catch(() => undefined)
+        : undefined,
     ]);
     const summary = {
       ...buildErrorLogSummary(logs),
