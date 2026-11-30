@@ -102,6 +102,10 @@ export function describeInitHero(choice: InitHeroChoice): string {
   return [
     "Mark the homepage hero wrapper with data-sajtmaskin-hero and its chosen media element with data-sajtmaskin-hero-media.",
     `Place the chosen ${element} ${position} the main heading within the homepage hero, in both visible and document order.`,
+    "Keep the title block and the media block as siblings in one vertical column at every breakpoint, including wide desktop.",
+    choice.placement === "before-title"
+      ? "The bottom edge of the media must be above the top edge of the H1."
+      : "The top edge of the media must be below the bottom edge of the H1.",
     ...(choice.kind === "video" ? ["Show native controls so the visitor can play the selected video."] : []),
     `Use this exact media URL: ${choice.url}`,
   ].join(" ");
