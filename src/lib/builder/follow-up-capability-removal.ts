@@ -154,6 +154,16 @@ const REMOVAL_CAPABILITY_TERMS: RemovalCapabilityEntry[] = [
       /(?<![\p{L}\p{N}_])(?:kontaktform(?:ulär(?:et)?)?|contact[-\s]?form|resend)(?![\p{L}\p{N}_])/iu,
     ],
   },
+  {
+    // Soft/playable capability: can-only-grow still re-injects it unless the
+    // owner can tombstone it. "Ta bort spelet" must clear a false sports
+    // "game"-lock the same way Stripe removals clear payments.
+    capability: "interactive-game",
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:spelet|spel(?:motor(?:n)?)?|mini-?game|mini-?spel|game(?:-?loop)?|arcade|pac-?man|snake|tetris)(?![\p{L}\p{N}_])/iu,
+      /(?<![\p{L}\p{N}_])(?:playable|spelbar(?:t)?|interactive\s+game|interaktivt\s+spel)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
 ];
 
 export interface CapabilityRemovalDetection {

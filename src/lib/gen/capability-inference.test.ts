@@ -171,6 +171,13 @@ describe("inferCapabilities", () => {
     expect(caps.needsThemeToggle).toBe(true);
   });
 
+  it("does not treat sports 'game day' copy as a playable game ask", () => {
+    const caps = inferCapabilities(
+      "Bygg en sports management-sajt med game day-schema, spelare och matcher",
+    );
+    expect(caps.needsGame).toBe(false);
+  });
+
   it("detects playable game intent without forcing 3D for ordinary 2D games", () => {
     const caps = inferCapabilities("Bygg ett litet spel där man styr en orm och samlar poäng");
     expect(caps.needsGame).toBe(true);
