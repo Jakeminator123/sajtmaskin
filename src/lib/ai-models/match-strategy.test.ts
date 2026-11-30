@@ -46,7 +46,7 @@ describe("getMatchStrategy (manifest matching block)", () => {
     }
   });
 
-  it.each(["", "   ", "smal-llm", "embedding", "true"])(
+  it.each(["", "   ", "smal-llm", "embedding", "true", '"small-llm"'])(
     "leaves the manifest in charge for the unusable value %j",
     (value) => {
       // A typo must not silently pick a strategy; `embedding` has no wired

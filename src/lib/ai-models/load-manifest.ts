@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { sanitizeEnvString } from "@/lib/env-affirmative";
 import rawManifest from "../../../config/ai_models/manifest.json";
 
 const docLinkSchema = z.object({
@@ -571,9 +570,14 @@ const FOLLOW_UP_INTENT_ENV_STRATEGIES: readonly MatchStrategy[] = ["keyword", "s
  * warm serverless instance and tests can set it per case. Unset, empty or
  * unrecognised values return `null`: a typo must leave the manifest in charge
  * rather than silently pick a strategy nobody asked for.
+ *
+ * Parsed inline on purpose. This module is part of the dossier materializer's
+ * import closure, which the acceptance workflow watches file by file
+ * (`dossier-acceptance-workflow.test.ts`); pulling in a shared env helper for
+ * one trim would widen that contract.
  */
 function readFollowUpIntentStrategyOverride(): MatchStrategy | null {
-  const raw = sanitizeEnvString(process.env[MATCH_FOLLOW_UP_INTENT_ENV_KEY])?.toLowerCase();
+  const raw = process.env[MATCH_FOLLOW_UP_INTENT_ENV_KEY]?.trim().toLowerCase();
   return FOLLOW_UP_INTENT_ENV_STRATEGIES.find((strategy) => strategy === raw) ?? null;
 }
 
