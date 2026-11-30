@@ -92,6 +92,12 @@ describe("content subjects from Byggval through brief and generation", () => {
     { prompt: noGallery, detectedIds: ["booking"], pickGallery: true, expectGallery: true },
     { prompt: noImages, detectedIds: ["booking"], pickGallery: false, expectGallery: false },
     { prompt: noImages, detectedIds: ["booking"], pickGallery: true, expectGallery: true },
+    { prompt: "En sida utan bilder eller video.", detectedIds: [], pickGallery: false, expectGallery: false },
+    { prompt: "En sida utan bilder eller video.", detectedIds: [], pickGallery: true, expectGallery: true },
+    {
+      prompt: "En sida utan video eller bilder. Visa ett galleri med klickbara bilder längre ned.",
+      detectedIds: ["gallery-lightbox"], pickGallery: false, expectGallery: true,
+    },
     { prompt: "Endast text.", detectedIds: [], pickGallery: false, expectGallery: false },
     { prompt: "Create a website without any photos.", detectedIds: [], pickGallery: false, expectGallery: false },
     { prompt: "Endast text, inget bildgalleri.", detectedIds: [], pickGallery: false, expectGallery: false },

@@ -141,7 +141,16 @@ export function negatedWindowRanges(prompt: string): Array<{ start: number; end:
 // exclusion. A header, section, subject or image type can have its own rules.
 const TEXT_ONLY_PAGE = /^(?:endast text|bara text|enbart text|text only|only text)$/iu;
 const PAGE_SUBJECT = /^(?:(?:bygg|skapa|gör|build|create|make)\s+)?(?:(?:en|ett|hela|a|the|the entire)\s+)?(?:(?:text|hem)?sida(?:n)?|(?:sajt|webbplats)(?:en)?|page|website|site)$/iu;
-const ALL_PAGE_IMAGES = /^(?:(?:några|any)\s+)?(?:bilder|foton|images|photos|pictures)(?:\s+(?:alls|anywhere))?$/iu;
+const IMAGE_NOUN = /^(?:bild(?:er)?|foto(?:n)?|images?|photos?|pictures?)$/iu;
+const VIDEO_NOUN = /^(?:video(?:r|s)?|film(?:er|s)?)$/iu;
+const MEDIA_LIST_SEPARATOR = /\s*,\s*(?:(?:och|eller|and|or)\s+)?|\s+(?:och|eller|and|or)\s+/iu;
+
+function excludesUnqualifiedImages(object: string): boolean {
+  const items = object.replace(/\s+(?:alls|anywhere)$/iu, "").split(MEDIA_LIST_SEPARATOR)
+    .map((item) => item.replace(/^(?:några|någon|något|en|ett|any|an?)\s+/iu, ""));
+  return items.some((item) => IMAGE_NOUN.test(item)) &&
+    items.every((item) => IMAGE_NOUN.test(item) || VIDEO_NOUN.test(item));
+}
 
 export function excludesPageImages(prompt: string): boolean {
   return prompt.split(CLAUSE_BOUNDARY_RE).some((clause) => {
@@ -150,7 +159,7 @@ export function excludesPageImages(prompt: string): boolean {
     for (const match of text.matchAll(NEGATION_TERM_RE)) {
       const subject = text.slice(0, match.index).trim();
       const object = text.slice(match.index + match[0].length).trim();
-      if ((!subject || PAGE_SUBJECT.test(subject)) && ALL_PAGE_IMAGES.test(object)) return true;
+      if ((!subject || PAGE_SUBJECT.test(subject)) && excludesUnqualifiedImages(object)) return true;
     }
     return false;
   });

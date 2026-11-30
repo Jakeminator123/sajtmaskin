@@ -1,6 +1,23 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { hasNegatedTerms, isTermFullyNegated } from "./prompt-negation";
+import { excludesPageImages, hasNegatedTerms, isTermFullyNegated } from "./prompt-negation";
+
+describe("page-wide image exclusion", () => {
+  it.each([
+    ["En sida utan bilder eller video.", true],
+    ["En sida utan video och foton.", true],
+    ["En webbplats utan foton, videor och bilder.", true],
+    ["A website without any pictures or video.", true],
+    ["No videos, films, or photos anywhere.", true],
+    ["En sida utan filmer eller videor.", false],
+    ["Ingen bild eller video i sidhuvudet.", false],
+    ["Sidfoten utan video eller bilder.", false],
+    ["No photos or videos in the footer.", false],
+    ["En sida utan bilder eller video på produkter.", false],
+  ] as const)("%s", (prompt, expected) => {
+    assert.equal(excludesPageImages(prompt), expected);
+  });
+});
 
 const WEBGL = /WebGL/iu;
 
