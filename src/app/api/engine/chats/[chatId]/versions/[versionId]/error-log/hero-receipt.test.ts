@@ -43,11 +43,11 @@ function result(revision: string, status = "verified", category = "product_postc
       attestedFilesRevision: revision,
       heroMediaCheck: {
         requested: { ...order, url: "https://example.test/film.mp4" },
-        observed: { viewportWidth: 1280, hero: "marked", media: [{ kind: "video", controls: true, playbackAdvanced: true }] },
+        observed: { viewportWidth: 1280, hero: "marked", media: [{ kind: "video", controls: true, playbackAdvanced: true, visibleWidth: 320, visibleHeight: 180 }] },
         source: "responsive-browser",
         viewports: {
           desktop: { status },
-          mobile: { status: "verified", observed: { viewportWidth: 375, hero: "semantic", media: [{ kind: "video", controls: true, playbackAdvanced: true }] } },
+          mobile: { status: "verified", observed: { viewportWidth: 375, hero: "semantic", media: [{ kind: "video", controls: true, playbackAdvanced: true, visibleWidth: 320, visibleHeight: 180 }] } },
         },
         status,
       },

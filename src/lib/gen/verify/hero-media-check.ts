@@ -9,6 +9,8 @@ type Media = {
   width: number;
   height: number;
   duration: number | null;
+  visibleWidth?: number;
+  visibleHeight?: number;
   ready: boolean;
   failed: boolean;
   /** Video observations only. Older receipts have neither field. */
@@ -20,6 +22,7 @@ export const HERO_VIEWPORT_WIDTHS = { desktop: 1280, mobile: 375 } as const;
 
 type Observation = {
   viewportWidth?: number;
+  visibleHeading?: { width: number; height: number };
   hero: "marked" | "semantic" | null;
   media: Media[];
   otherMedia: boolean;
@@ -56,19 +59,64 @@ export async function observeHomepageHero(
   const probeVideoPlayback = typeof probe === "boolean" ? probe : probe.video;
   const waitBudget =
     typeof probe === "boolean" ? 1800 : Math.min(1800, Math.max(0, probe.timeoutMs));
-  const visible = (el: Element) => {
+  const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+  const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+  const pageTop = -window.scrollY;
+  const pageBottom =
+    pageTop + Math.max(viewportHeight, document.scrollingElement?.scrollHeight ?? 0);
+  const rootStyle = getComputedStyle(document.documentElement);
+  const bodyOverflowAppliesToViewport =
+    rootStyle.overflowX === "visible" && rootStyle.overflowY === "visible";
+  const clips = (overflow: string) => /^(auto|scroll|hidden|clip|overlay)$/.test(overflow);
+  const visibleBox = (el: Element) => {
     const rect = el.getBoundingClientRect();
-    if (!rect.width || !rect.height) return false;
+    let left = Math.max(0, rect.left);
+    let right = Math.min(viewportWidth, rect.right);
+    // Scrolling the document can reveal content below the fold. A clipped
+    // section or a fixed layer cannot be exposed by that same scroll.
+    let top = Math.max(pageTop, rect.top);
+    let bottom = Math.min(pageBottom, rect.bottom);
     for (let ancestor: Element | null = el; ancestor; ancestor = ancestor.parentElement) {
       const style = getComputedStyle(ancestor);
       if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0")
-        return false;
+        return null;
+      const overflowX = style.overflowX || style.overflow;
+      const overflowY = style.overflowY || style.overflow;
+      const isRoot =
+        ancestor === document.scrollingElement ||
+        ancestor === document.documentElement ||
+        (ancestor === document.body && bodyOverflowAppliesToViewport);
+      if (style.position === "fixed" || (isRoot && /^(hidden|clip)$/.test(overflowY))) {
+        top = Math.max(0, top);
+        bottom = Math.min(viewportHeight, bottom);
+      }
+      if (ancestor === el || isRoot) continue;
+      const paintContained = /(?:^|\s)(?:paint|content|strict)(?:$|\s)/.test(style.contain);
+      const clipX = clips(overflowX) || paintContained;
+      const clipY = clips(overflowY) || paintContained;
+      if (!clipX && !clipY) continue;
+      const box = ancestor.getBoundingClientRect();
+      // Overflow clips at the scrollport inside its borders and scrollbars.
+      const html = ancestor instanceof HTMLElement ? ancestor : null;
+      if (clipX) {
+        const scale = html?.offsetWidth ? box.width / html.offsetWidth : 0;
+        const start = scale && html ? box.left + html.clientLeft * scale : box.left;
+        left = Math.max(left, start);
+        right = Math.min(right, scale && html ? start + html.clientWidth * scale : box.right);
+      }
+      if (clipY) {
+        const scale = html?.offsetHeight ? box.height / html.offsetHeight : 0;
+        const start = scale && html ? box.top + html.clientTop * scale : box.top;
+        top = Math.max(top, start);
+        bottom = Math.min(bottom, scale && html ? start + html.clientHeight * scale : box.bottom);
+      }
     }
-    return true;
+    return right > left && bottom > top ? { width: right - left, height: bottom - top } : null;
   };
+  const visible = (el: Element) => visibleBox(el) !== null;
   const main = document.querySelector("main, [role=main]") ?? document.body;
   const heading = [...main.querySelectorAll("h1")].find(
-    (el) => visible(el) && el.textContent?.trim(),
+    (el) => el.textContent?.trim() && visible(el),
   );
   const marker = heading?.closest("[data-sajtmaskin-hero]");
   const semantic = heading?.closest("section, header, #hero, .hero");
@@ -93,12 +141,14 @@ export async function observeHomepageHero(
   )
     return result;
   result.hero = marker ? "marked" : "semantic";
-  const visibleMedia = [...hero.querySelectorAll("img, video")].filter(visible);
-  const marked = visibleMedia.filter((el) => {
+  result.visibleHeading = visibleBox(heading) ?? undefined;
+  const allMedia = [...hero.querySelectorAll("img, video")];
+  const visibleMedia = allMedia.filter(visible);
+  const marked = (el: Element) => {
     const owner = el.closest("[data-sajtmaskin-hero-media]");
-    return owner && hero.contains(owner);
-  });
-  const candidates = marked.length ? marked : visibleMedia;
+    return owner !== null && hero.contains(owner);
+  };
+  const candidates = allMedia.some(marked) ? visibleMedia.filter(marked) : visibleMedia;
   const video = candidates.find((el): el is HTMLVideoElement => el instanceof HTMLVideoElement);
   let playedSource: string | null = null;
   if (probeVideoPlayback && candidates.length === 1 && video?.controls && !video.error) {
@@ -166,51 +216,61 @@ export async function observeHomepageHero(
     });
   }
   const headingRect = heading.getBoundingClientRect();
-  result.media = candidates.slice(0, 2).map((el) => {
-    const rect = el.getBoundingClientRect();
-    const documentOrder =
-      el.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING
-        ? "before-title"
-        : "after-title";
-    const visualOrder =
-      rect.bottom <= headingRect.top + 1
-        ? "before-title"
-        : rect.top >= headingRect.bottom - 1
-          ? "after-title"
-          : null;
-    if (el instanceof HTMLVideoElement) {
+  result.media = candidates
+    .slice(0, 2)
+    .flatMap((el) => {
+      const clipped = visibleBox(el);
+      return clipped ? [{ el, clipped }] : [];
+    })
+    .map(({ el, clipped }) => {
+      const rect = el.getBoundingClientRect();
+      const documentOrder =
+        el.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING
+          ? "before-title"
+          : "after-title";
+      const visualOrder =
+        rect.bottom <= headingRect.top + 1
+          ? "before-title"
+          : rect.top >= headingRect.bottom - 1
+            ? "after-title"
+            : null;
+      if (el instanceof HTMLVideoElement) {
+        return {
+          kind: "video",
+          visibleWidth: clipped.width,
+          visibleHeight: clipped.height,
+          url: el.currentSrc || null,
+          documentOrder,
+          visualOrder,
+          width: el.videoWidth,
+          height: el.videoHeight,
+          duration: Number.isFinite(el.duration) ? el.duration : null,
+          ready:
+            el.readyState >= 1 &&
+            el.videoWidth > 0 &&
+            el.videoHeight > 0 &&
+            Number.isFinite(el.duration) &&
+            el.duration > 0,
+          failed: !!el.error,
+          controls: el.controls,
+          playbackAdvanced: playedSource !== null && playedSource === el.currentSrc,
+        };
+      }
+      const img = el as HTMLImageElement;
       return {
-        kind: "video",
-        url: el.currentSrc || null,
+        kind: "image",
+        visibleWidth: clipped.width,
+        visibleHeight: clipped.height,
+        url: img.currentSrc || null,
         documentOrder,
         visualOrder,
-        width: el.videoWidth,
-        height: el.videoHeight,
-        duration: Number.isFinite(el.duration) ? el.duration : null,
-        ready:
-          el.readyState >= 1 &&
-          el.videoWidth > 0 &&
-          el.videoHeight > 0 &&
-          Number.isFinite(el.duration) &&
-          el.duration > 0,
-        failed: !!el.error,
-        controls: el.controls,
-        playbackAdvanced: playedSource !== null && playedSource === el.currentSrc,
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        duration: null,
+        ready: img.complete && img.naturalWidth > 0 && img.naturalHeight > 0,
+        failed: img.complete && !img.naturalWidth && !!img.currentSrc,
       };
-    }
-    const img = el as HTMLImageElement;
-    return {
-      kind: "image",
-      url: img.currentSrc || null,
-      documentOrder,
-      visualOrder,
-      width: img.naturalWidth,
-      height: img.naturalHeight,
-      duration: null,
-      ready: img.complete && img.naturalWidth > 0 && img.naturalHeight > 0,
-      failed: img.complete && !img.naturalWidth && !!img.currentSrc,
-    };
-  });
+    });
   result.otherMedia =
     visibleMedia.length > candidates.length ||
     [hero, ...hero.querySelectorAll("*")].some(
@@ -229,6 +289,17 @@ export async function observeHomepageHero(
           })),
     );
   return result;
+}
+
+function hasArea(width: unknown, height: unknown): boolean {
+  return (
+    typeof width === "number" &&
+    Number.isFinite(width) &&
+    width > 0 &&
+    typeof height === "number" &&
+    Number.isFinite(height) &&
+    height > 0
+  );
 }
 
 function assetUrl(raw: string | null, preview: URL, chatId: string): URL | null {
@@ -289,15 +360,18 @@ export function evaluateHeroMedia(
   const { hero, otherMedia, media } = observation;
   result.observed = {
     viewportWidth: observation.viewportWidth,
+    visibleHeading: observation.visibleHeading,
     hero,
     otherMedia,
     media: media.map((el) => ({ ...el, url: display(assetUrl(el.url, preview, chatId)) })),
   };
   if (!hero) return { ...result, reason: "hero_not_identified" };
   if (choice.kind === "none") {
-    return media.length || otherMedia
-      ? { ...result, status: "mismatch", reason: "unexpected_media" }
-      : { ...result, status: "verified", reason: "text_only" };
+    if (media.length || otherMedia)
+      return { ...result, status: "mismatch", reason: "unexpected_media" };
+    return hasArea(observation.visibleHeading?.width, observation.visibleHeading?.height)
+      ? { ...result, status: "verified", reason: "text_only" }
+      : { ...result, reason: "hero_not_identified" };
   }
   if (!media.length || media.length > 1) {
     return {
@@ -324,6 +398,8 @@ export function evaluateHeroMedia(
   if (item.kind === "video" && (item.controls !== true || item.playbackAdvanced !== true)) {
     return { ...result, reason: "playback_unverified" };
   }
+  if (!hasArea(item.visibleWidth, item.visibleHeight))
+    return { ...result, reason: "visibility_unconfirmed" };
   return { ...result, status: "verified", reason: "matched" };
 }
 
@@ -371,10 +447,17 @@ function readViewport(
   if (expectedWidth !== undefined && view.viewportWidth !== expectedWidth) return "unverified";
   if (status === "mismatch") return "mismatch";
   if (status !== "verified" || !Array.isArray(view.media)) return "unverified";
-  if (kind === "none")
-    return !view.media.length && view.otherMedia === false ? "verified" : "unverified";
+  if (kind === "none") {
+    const heading = record(view.visibleHeading);
+    return !view.media.length &&
+      view.otherMedia === false &&
+      hasArea(heading?.width, heading?.height)
+      ? "verified"
+      : "unverified";
+  }
   const media = view.media.length === 1 ? record(view.media[0]) : null;
-  if (!media || media.kind !== kind) return "unverified";
+  if (!media || media.kind !== kind || !hasArea(media.visibleWidth, media.visibleHeight))
+    return "unverified";
   if (kind === "image") return "verified";
   return kind === "video" && media.controls === true && media.playbackAdvanced === true
     ? "verified"

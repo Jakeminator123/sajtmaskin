@@ -1222,7 +1222,7 @@ describe("runProductPostcheck browser-startpunkt", () => {
 
   it("measures the home hero on both existing pages and retains desktop evidence if mobile navigation fails", async () => {
     const previewUrl = previewSession.previewUrl;
-    const textOnly = { hero: "marked", media: [], otherMedia: false, pageUrl: previewUrl, viewportWidth: 1280 };
+    const textOnly = { hero: "marked", visibleHeading: { width: 300, height: 40 }, media: [], otherMedia: false, pageUrl: previewUrl, viewportWidth: 1280 };
     const hasMedia = { ...textOnly, otherMedia: true };
     for (const failsNavigation of [false, true]) {
       const desktop = fakePage([liveBootProbe, { anchors: [], images: [], ctas: [], forms: [] }, failsNavigation ? hasMedia : textOnly, false]);

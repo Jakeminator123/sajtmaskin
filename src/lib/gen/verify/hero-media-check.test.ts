@@ -18,7 +18,10 @@ const markup = (hero: string) =>
 beforeEach(() => {
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
     const top = Number(this.getAttribute("data-top") || 0);
-    return { top, bottom: top + 40, width: 320, height: 40 } as DOMRect;
+    const left = Number(this.getAttribute("data-left") || 0);
+    const width = Number(this.getAttribute("data-width") || 320);
+    const height = Number(this.getAttribute("data-height") || 40);
+    return { left, right: left + width, top, bottom: top + height, width, height } as DOMRect;
   });
   const original = window.getComputedStyle.bind(window);
   vi.stubGlobal("getComputedStyle", (el: Element, pseudo?: string) =>
@@ -239,6 +242,74 @@ describe("homepage hero receipt", () => {
       evaluateHeroMedia({ kind: "none" }, await observeHomepageHero(), preview, "chat-1").reason,
     ).toBe("unexpected_media");
   });
+  it("clips to the viewport and every clipping ancestor but allows document scrolling below the fold", async () => {
+    vi.stubGlobal("innerWidth", 375);
+    vi.stubGlobal("innerHeight", 667);
+    Object.defineProperty(document, "scrollingElement", {
+      configurable: true,
+      value: document.documentElement,
+    });
+    Object.defineProperty(document.documentElement, "scrollHeight", {
+      configurable: true,
+      value: 1600,
+    });
+    try {
+      const url = "https://files.example/chosen.png";
+      const choice = { kind: "image", placement: "after-title", url } as const;
+      const check = async (imageRect: string, parentStyle: string, parentRect: string) => {
+        document.body.innerHTML =
+          '<main><section data-sajtmaskin-hero><h1>Kaf�</h1><div style="' +
+          parentStyle +
+          '" ' +
+          parentRect +
+          "><img data-sajtmaskin-hero-media " +
+          imageRect +
+          "></div></section></main>";
+        mediaFacts(document.querySelector("img")!, {
+          currentSrc: url,
+          naturalWidth: 320,
+          naturalHeight: 40,
+          complete: true,
+        });
+        return evaluateHeroMedia(choice, await observeHomepageHero(), preview, "chat-1");
+      };
+      expect(
+        (
+          await check(
+            'data-left="608" data-top="80"',
+            "overflow:hidden",
+            'data-left="8" data-width="359" data-height="150"',
+          )
+        ).reason,
+      ).toBe("missing_media");
+      expect((await check('data-left="608" data-top="80"', "", "")).reason).toBe("missing_media");
+      expect((await check('data-top="130"', "overflow-y:hidden", 'data-height="100"')).reason).toBe(
+        "missing_media",
+      );
+      expect(
+        (
+          await check(
+            'data-left="210" data-top="80"',
+            "overflow-x:hidden",
+            'data-left="100" data-width="100"',
+          )
+        ).reason,
+      ).toBe("missing_media");
+      expect(
+        await check(
+          'data-left="180" data-top="900"',
+          "overflow:hidden",
+          'data-left="100" data-width="100" data-top="900" data-height="100"',
+        ),
+      ).toMatchObject({
+        status: "verified",
+        observed: { media: [{ visibleWidth: 20, visibleHeight: 40 }] },
+      });
+    } finally {
+      Reflect.deleteProperty(document, "scrollingElement");
+      Reflect.deleteProperty(document.documentElement, "scrollHeight");
+    }
+  });
   it("recognizes a loaded Next Image URL through the Fly base path", async () => {
     const image = "https://files.example/a.png";
     document.body.innerHTML = markup('<img alt="Kund"><h1 data-top="90">Start</h1>');
@@ -276,7 +347,7 @@ describe("homepage hero receipt", () => {
     const legacy = row({ controls: true, playbackAdvanced: true });
     expect(readHeroMediaStatus(legacy, "rev")).toBe("unverified");
     expect(readHeroMediaViewports(legacy, "rev")).toEqual({
-      desktop: "verified",
+      desktop: "unverified",
       mobile: "unverified",
     });
   });
@@ -331,6 +402,25 @@ describe("homepage hero receipt", () => {
     }
     const checked = combineHeroViewports(sized(desktop, 1280), sized(desktop, 375));
     const mobile = checked.viewports!.mobile;
+    const olderMobile = {
+      ...mobile.observed,
+      media: mobile.observed!.media.map(
+        ({ visibleWidth: _width, visibleHeight: _height, ...rest }) => rest,
+      ),
+    };
+    const previous = {
+      ...checked,
+      viewports: { ...checked.viewports, mobile: { ...mobile, observed: olderMobile } },
+    };
+    expect(
+      readHeroMediaStatus(
+        {
+          category: "product_postcheck.summary",
+          meta: { attestedFilesRevision: "rev", heroMediaCheck: previous },
+        },
+        "rev",
+      ),
+    ).toBe("unverified");
     const tampered = {
       ...checked,
       viewports: { ...checked.viewports, mobile: { ...mobile, observed: null } },
