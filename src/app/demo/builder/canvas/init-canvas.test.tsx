@@ -61,10 +61,10 @@ function planResponse(input: PlanRequest) {
   });
 }
 
-function openCanvas() {
+function openCanvas(liveAlina = false) {
   render(
     <DemoSession>
-      <InitCanvas />
+      <InitCanvas liveAlina={liveAlina} />
     </DemoSession>,
   );
 }
@@ -102,6 +102,39 @@ describe("init-canvasens plan och utkast", () => {
   });
 
   afterEach(() => vi.unstubAllGlobals());
+
+  it.each([["scaffold", "portfolio", "scaffoldId"], ["dossiers", "resend-contact-form", "dossierIds"], ["variant", "vald-variant", "variantId"]] as const)(
+    "applies optional %s advice through the existing plan controls only on click", async (stage, id, field) => {
+      fetchPlan.mockImplementation(async (url, init) => url.includes("/alina/advice") ? Response.json({ choices: [
+        { id, label: "Katalogval", title: "För din ateljé", reason: "Beställningen nämner konst.", effect: "Bilderna syns först.", status: "Lokal plan" },
+      ] }) : planResponse(planRequest(init)));
+      openCanvas(true);
+      await start();
+      chooseStep(stage);
+      const count = () => fetchPlan.mock.calls.filter(([url]) => url.endsWith("/plan")).length;
+      const before = count();
+      fireEvent.click(screen.getByRole("button", { name: /Fråga Alina/ }));
+      const apply = await screen.findByRole("button", { name: "Prova i sidplanen" });
+      expect(count()).toBe(before);
+      fireEvent.click(apply);
+      expect(JSON.parse(String(fetchPlan.mock.calls.at(-1)?.[1].body))[field]).toEqual(field === "dossierIds" ? [id] : id);
+      await screen.findByRole("button", { current: "step", name: new RegExp(stages[stage].title) });
+    }
+  );
+
+  it("discards a late reply after the customer navigates to another decision", async () => {
+    let answer!: (r: Response) => void;
+    fetchPlan.mockImplementation(async (url, init) => url.includes("/alina/advice")
+      ? new Promise<Response>(resolve => { answer = resolve; }) : planResponse(planRequest(init)));
+    openCanvas(true);
+    await start();
+    chooseStep("scaffold");
+    fireEvent.click(screen.getByRole("button", { name: /Fråga Alina/ }));
+    chooseStep("variant");
+    await act(async () => answer(Response.json({ choices: [{ id: "old", title: "Föråldrat råd" }] })));
+    expect(screen.queryByText("Föråldrat råd")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Prova i sidplanen" })).toBeNull();
+  });
 
   it("döljer gammal plan, visar API-fel och räknar om via nästa steg vid återförsök", async () => {
     openCanvas();

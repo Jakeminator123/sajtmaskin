@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Metadata } from "next";
+import { getAdminUserForPage } from "@/lib/auth/admin";
+import { hostedAlina } from "@/lib/avatar/alina-hosted";
 import { buildInitSheet } from "@/lib/atlas/init-sheet";
 import { CatalogProvider } from "./catalog-context";
 import { InitCanvas } from "./init-canvas";
@@ -16,6 +18,7 @@ export default async function CanvasPage({
   searchParams: Promise<{ steg?: string | string[] }>;
 }) {
   const { steg } = await searchParams;
+  const liveAlina = process.env.VERCEL_ENV !== "production" && Boolean(hostedAlina()) && (await getAdminUserForPage()).ok;
   const initialStage = isStageId(steg) ? steg : undefined;
   const localAtlas =
     process.env.NODE_ENV === "development" &&
@@ -24,6 +27,7 @@ export default async function CanvasPage({
     <CatalogProvider sheet={buildInitSheet()}>
       <InitCanvas
         key={initialStage ?? "prompt"}
+        liveAlina={liveAlina}
         localAtlas={localAtlas}
         initialStage={initialStage}
       />

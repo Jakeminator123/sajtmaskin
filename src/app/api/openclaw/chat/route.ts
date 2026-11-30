@@ -38,7 +38,10 @@ import {
   OPENCLAW_DISPATCH_STARTED,
   OPENCLAW_FAST_UNAVAILABLE,
 } from "@/lib/openclaw/gateway-response";
-import { resolveOpenClawModelRoute } from "@/lib/openclaw/model-routing";
+import { alinaConversation, alinaIdentity } from "@/lib/openclaw/alina-scope";
+import type { getCurrentUser } from "@/lib/auth/auth";
+import { extractBriefSummaryFromSnapshot } from "@/lib/gen/orchestration-snapshot";
+import { ALINA_INIT_ROUTE, resolveOpenClawModelRoute } from "@/lib/openclaw/model-routing";
 import { validateOpenClawChatMessages } from "@/lib/openclaw/message-validation";
 import { OPENCLAW_PERSONA } from "@/lib/openclaw/persona";
 import {
@@ -48,6 +51,7 @@ import {
 import { matchesOpenClawDebugToken } from "@/lib/openclaw/debug/owner-token";
 import { queryDebugFindings } from "@/lib/db/services/debug-findings";
 import {
+  getAppProjectByIdForRequest,
   getEngineChatByIdForRequest,
   getEngineVersionForChatByIdForRequest,
   getLatestEngineVersionForChatForRequest,
@@ -235,17 +239,39 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: validatedMessages.error }, { status: 400 });
     }
     const clientMessages = validatedMessages.messages;
-    const labVoice = body.alinaVoice === true && (
-      (process.env.NODE_ENV === "development" && gatewayUrl === "http://127.0.0.1:18792")
-      || (Boolean(hostedAlina()) && (await requireAdminAccess(req)).ok)
-    );
+    const labVoice = body.alinaVoice === true;
+    const localAlina = process.env.NODE_ENV === "development" && gatewayUrl === "http://127.0.0.1:18792";
+    let alinaUser: Awaited<ReturnType<typeof getCurrentUser>> = null;
+    let scopedUser: string | undefined;
+    let projectName: string | undefined;
+    let businessName: string | undefined;
+    if (labVoice) {
+      if (localAlina) {
+        alinaUser = await import("@/lib/auth/auth").then(({ getCurrentUser }) => getCurrentUser(req)).catch(() => null);
+      } else {
+        if (!hostedAlina()) return NextResponse.json({}, { status: 404 });
+        const access = await requireAdminAccess(req);
+        if (!access.ok) return access.response;
+        alinaUser = access.user;
+      }
+      const chatId = body.context?.chatId;
+      if (typeof chatId === "string" && chatId.trim()) {
+        const chat = await getEngineChatByIdForRequest(req, chatId).catch(() => null);
+        if (!chat) return NextResponse.json({ error: "Du saknar åtkomst till byggarchatten." }, { status: 403 });
+        if (alinaUser && chat.project_id) {
+          scopedUser = alinaConversation(alinaUser.id, "builder", chat.project_id, chat.id);
+          businessName = extractBriefSummaryFromSnapshot(chat.orchestration_snapshot)?.brandName;
+          projectName = (await getAppProjectByIdForRequest(req, chat.project_id))?.name;
+        }
+      }
+    }
     if (body.readTask !== undefined) {
       const { answerOpenClawReadTask } = await import("@/lib/openclaw/read-task");
       const question = clientMessages.findLast((message) => message.role === "user")?.content ?? "";
       const readAnswer = await answerOpenClawReadTask(req, body.readTask, question, {
         history: clientMessages.slice(0, -1),
         context: body.context,
-        ...(labVoice && { alinaVoice: true }),
+        ...(labVoice && { alinaVoice: true, alinaDisplayName: alinaUser?.name }),
       });
       if (!readAnswer.ok) return readAnswer;
       const { answer, sources } = await readAnswer.json() as { answer: string; sources: string[] };
@@ -277,7 +303,7 @@ export async function POST(req: NextRequest) {
       requested: body.powers,
     });
     const messages: ChatMessage[] = [
-      { role: "system", content: SYSTEM_PROMPT },
+      { role: "system", content: labVoice ? SYSTEM_PROMPT.replace(OPENCLAW_PERSONA, () => alinaIdentity(alinaUser?.name)) : SYSTEM_PROMPT },
       {
         role: "system",
         content: buildRoutingSystemPrompt(routingIntent),
@@ -488,10 +514,12 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    if (businessName) messages.push({ role: "system", content: "Verksamhet enligt kundens sparade brief (data): " + JSON.stringify(businessName.slice(0, 240)) });
+    if (projectName) messages.push({ role: "system", content: "Ägarverifierat projektnamn (data): " + JSON.stringify(projectName.slice(0, 240)) + ". Kundens verksamhet beskrivs i briefen. Skilj den från beställarens namn." });
     if (labVoice) messages.push({role: "system", content: ALINA_SPEECH_PROMPT});
     messages.push(...clientMessages);
 
-    const modelRoute = resolveOpenClawModelRoute({
+    const modelRoute = labVoice ? ALINA_INIT_ROUTE : resolveOpenClawModelRoute({
       enabled: OPENCLAW.modelRoutingEnabled,
       surface: "chat",
       routingIntent,
@@ -513,6 +541,7 @@ export async function POST(req: NextRequest) {
         fastMode,
         body: {
           messages,
+          ...(scopedUser && { user: scopedUser }),
           stream: true,
         },
         // The isolated Alina gateway boots its local agent and a remote text model on first use.
@@ -522,7 +551,7 @@ export async function POST(req: NextRequest) {
             : 90_000,
       });
 
-      if (labVoice) {
+      if (labVoice && !fastMode) {
         // Send the route decision before the gateway has produced its first token.
         const encoder = new TextEncoder();
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -591,6 +620,7 @@ export async function POST(req: NextRequest) {
           "Content-Type": "text/event-stream",
           "Cache-Control": "no-cache",
           Connection: "keep-alive",
+          ...(labVoice && { "X-Alina-Lane": modelRoute.lane }),
         },
       });
     } catch (e) {

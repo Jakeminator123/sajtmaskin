@@ -12,6 +12,13 @@
   background: radial-gradient(ellipse at 16% 0%, #34232d 0%, transparent 49%), var(--init-bg);
   font-family: var(--font-geist-sans, Inter), system-ui, sans-serif;
 }
+.alina-option {
+  display: grid;
+  gap: .4rem;
+  padding: .75rem 0;
+}
+.alina-option + .alina-option { border-top: 1px solid var(--init-line); }
+.alina-option .sf-action { justify-self: start; }
 .init-bridge {
   display: grid;
   gap: 0.25rem;

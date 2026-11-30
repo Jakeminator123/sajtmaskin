@@ -24,18 +24,29 @@ använder `wss://`.
 
 ## Modellrouting och säker utrullning
 
-Sajtagenten är en publik yta men gatewayn har tre interna agentmål:
+Gatewayen har tre agentmål för Sajtagenten och en avgränsad Alina-profil.
 
 | Spår | Agent-id | Render-modell | Thinking | Användning |
 | --- | --- | --- | --- | --- |
 | Snabb | `sajtagenten-fast` | `openai/gpt-6.2-sol` | `low` | Tips och enkla frågor |
 | Normal | `sajtagenten-balanced` | `openai/gpt-6.2-sol` | `medium` | Begränsad kod-/filkontext |
 | Stark | `sajtagenten` | `openai/gpt-6.2-astra` | `high` | Review, debug, full kontext och aktiva befogenheter |
+| Alina | `alina-init` | Samma modellpolicy som stark | `high` | Behöriga studiosamtal, råd i förhandsmiljön |
 
 Appen väljer bara agent-id. Provider/modell, fallbackkedjor och thinking ägs av
 Render-konfigurationen. Om ett gammalt gatewaybygge saknar snabb-/normalagenten
 gör appen en enda kompatibilitetsretry mot `sajtagenten`; 401, 429 och generella
 fel retryas inte.
+
+### Alinas samtal och råd
+
+- Servern skickar `openclaw:alina-init` för Alinas byggarsamtal och admin-demot. En saknad profil ger fel i den ytan. Den vanliga Sajtagenten behåller sin modellrouting. Betald Fast använder sin separata endpoint och kräver gatewayens kvittens.
+- `infra/openclaw/config/alina-init/` äger identitet och byggvägledning. Starten lägger vägledningen i profilens egen workspace. Kundminnet lagras i OpenClaws samtalstranskript på gatewaydisken enligt den befintliga sessionsretentionen.
+- Byggarsessionen använder gatewayens OpenAI-fält `user` med en hash av verifierat användar-ID, projekt och byggarchatt. Utan verifierat projekt och inloggad användare skickas ingen beständig nyckel. Endast visningsnamnet förs in som personuppgift i identitetstexten. Kundens varumärke hämtas ur sparad brief och projektets namn ur den ägarverifierade projektposten. [OpenClaws HTTP-API](https://docs.openclaw.ai/gateway/openai-http-api)
+- I byggaren använder Alina samma tenantkontroller för versioner och `read_files` som Sajtagenten. Arbetsytan kan även skicka märkt pågående kod. Bilagor och webbsökning använder byggarens källverktyg. Text eller alt-text räcker inte för att bedöma ett fotos faktiska motiv.
+- Demot skickar uppdraget och den lokala versionens siddata. Ett serversignerat körnings-ID är bundet till adminanvändaren. En ny körning eller återställning börjar ett nytt minne. Frivilliga katalogfrågor har egna deltrådar i denna körning. Den lilla ändringen i samtalskortet går via demons befintliga förslag, byggknapp och versionshistorik.
+- Init-canvasen erbjuder råd i de befintliga stegen för struktur, funktion och stil när preview och adminåtkomst är aktiva. Servern räknar om sidplanen, kontrollerar modellens två olika katalog-ID:n och visar motiveringar. Ett klick provar valet i den lokala planen. Externa funktioner får status från katalogens F3-krav. Kunden kan välja manuellt även vid ett gatewayfel.
+- Verifiera `/health` och autentiserat `/v1/models`. Modellkatalogen använder `openclaw/alina-init`. För ett minnesprov, ge session A ett slumpord, fråga en ny session B om ordet och kontrollera sedan A. Kör seriellt på befintlig Standard-instans om 2 GiB. Bevara tjänstens branch, autosättning och övriga tre agentprofiler vid separat pinning.
 
 ### Uppgradera en befintlig gateway
 

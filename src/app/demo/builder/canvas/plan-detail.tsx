@@ -154,7 +154,7 @@ export function PlanDetail({
           <li>Godkänd byggorder → prompt, etikett och motivering till byggmotorn.</li>
           <li>Snabbändring av en befintlig version → separat filändring.</li>
         </ul>
-        <p className="init-note">OpenClaw är vilande i canvasen.</p>
+        <p className="init-note">På stegen för upplägg, funktioner och stil kan en behörig testare be Alina om råd. Ett kort ändrar sidplanen först när du väljer det.</p>
       </Group>
     );
   if (id === "code" || id === "verify" || id === "preview") {

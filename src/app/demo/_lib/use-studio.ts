@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useReducer } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { classifyComposerIntent } from "@/lib/builder/composer-route";
 import { demoCallOrder, demoProposalIntent, type DemoProposal } from "./alina-call";
 import {
@@ -15,6 +15,7 @@ import {
   type SiteVersion,
   type ThemeKey,
 } from "./mock-data";
+import type { DemoAlinaRun } from "./alina-request";
 import type { StudioEngine } from "./engine";
 
 export type Device = "desktop" | "tablet" | "mobile";
@@ -402,6 +403,7 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
 
 export function useStudio() {
   const [state, dispatch] = useReducer(studioReducer, undefined, createExampleWorkspace);
+  const alinaRun = useRef<DemoAlinaRun>({});
   const { pending } = state;
 
   const { runId, stepIndex, stepStartedAt, pausedAt } = pending ?? {};
@@ -460,7 +462,7 @@ export function useStudio() {
   }, []);
   const set = useCallback((patch: Partial<StudioState>) => dispatch({ type: "set", patch }), []);
   const selectVersion = useCallback((id: string) => dispatch({ type: "selectVersion", id }), []);
-  const reset = useCallback(() => dispatch({ type: "reset" }), []);
+  const reset = useCallback(() => { alinaRun.current = {}; dispatch({ type: "reset" }); }, []);
   const cancel = useCallback(() => dispatch({ type: "cancel" }), []);
   const continueInit = useCallback(() => {
     if (!runId || stepIndex === undefined || pausedAt == null) return;
@@ -473,6 +475,7 @@ export function useStudio() {
   const startProject = useCallback((prompt: string, preferences: DemoPreferences) => {
     const trimmed = prompt.trim();
     if (!trimmed) return;
+    alinaRun.current = {};
     dispatch({ type: "start", prompt: trimmed, preferences, at: Date.now() });
   }, []);
 
@@ -532,6 +535,7 @@ export function useStudio() {
 
   return {
     engine,
+    alinaRun,
     startProject,
     continueInit,
     setInitTheme,

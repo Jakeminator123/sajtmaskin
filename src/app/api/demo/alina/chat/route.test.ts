@@ -8,7 +8,7 @@ vi.mock("@/lib/openclaw/read-task", () => ({ answerOpenClawReadTask: readers.sea
 vi.mock("@/lib/webscraper", () => ({ readPublicSourcePage: readers.page }));
 vi.mock("@/lib/auth/admin", () => ({ requireAdminAccess: access.admin }));
 vi.mock("@/lib/avatar/alina-hosted", () => ({ hostedAlina: access.hosted }));
-vi.mock("@/lib/config", () => ({ OPENCLAW: { gatewayUrl: "https://gateway.example", gatewayToken: "", modelRoutingEnabled: true } }));
+vi.mock("@/lib/config", () => ({ OPENCLAW: { gatewayUrl: "https://gateway.example", gatewayToken: "test-signature", modelRoutingEnabled: true } }));
 vi.mock("@/lib/openclaw/status", () => ({ getOpenClawSurfaceStatus: access.status }));
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_request: Request, _key: string, call: () => Promise<Response>) => call(),
@@ -25,7 +25,7 @@ function request(data: unknown = payload, contentType = "application/json") {
 }
 beforeEach(() => {
   vi.stubEnv("VERCEL_ENV", "preview");
-  access.admin.mockResolvedValue({ ok: true });
+  access.admin.mockResolvedValue({ ok: true, user: { id: "admin", name: "Eva" } });
   access.hosted.mockReturnValue(true);
   access.status.mockReturnValue({ surfaceEnabled: true });
 });
@@ -57,7 +57,7 @@ describe("demons samtal med Alina", () => {
     ]) expect((await POST(request(data))).status).toBe(400);
     expect(fetcher).not.toHaveBeenCalled();
   });
-  it("routar småprat till den snabba agenten och lämnar ett konkret förslag som text", async () => {
+  it("routar småprat till Alinas profil och lämnar ett konkret förslag som text", async () => {
     const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
       choices: [{ message: { content: "En bokningssektion passar här.\n[DEMOFÖRSLAG]\nLägg till en bokningssektion." } }],
     }));
@@ -65,10 +65,12 @@ describe("demons samtal med Alina", () => {
     expect(result.status).toBe(200);
     expect(await result.json()).toEqual({ answer: "En bokningssektion passar här.", proposal: "Lägg till en bokningssektion." });
     const sent = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
-    expect(sent.model).toBe("openclaw:sajtagenten-fast");
+    expect(sent.model).toBe("openclaw:alina-init");
     expect(sent.messages[1].content).toContain("Kaffekoppen");
     expect(sent.messages.at(-1)).toEqual(payload.messages[0]);
-    expect(sent).not.toHaveProperty("user");
+    expect(sent.user).toMatch(/^alina-[a-f0-9]{64}$/);
+    expect(sent.messages[0].content).toContain("Eva");
+    expect(result.headers.get("X-Alina-Demo-Run")).toBeTruthy();
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(result.headers.get("cache-control")).toContain("no-store");
   });

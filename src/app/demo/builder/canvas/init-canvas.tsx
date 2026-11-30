@@ -15,6 +15,7 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useDemoWorkspace } from "../../_components/demo-session";
+import { AlinaChoice } from "./alina-choice";
 import { EXAMPLE_PROMPT } from "./example";
 import { FlowMap, stageIcons } from "./flow-map";
 import type { InitPlan } from "./inspect-init";
@@ -59,9 +60,11 @@ function retainSketch(previous: CanvasResult | null, plan: InitPlan): PageSketch
 
 export function InitCanvas({
   localAtlas = false,
+  liveAlina = false,
   initialStage,
 }: {
   localAtlas?: boolean;
+  liveAlina?: boolean;
   initialStage?: StageId;
 } = {}) {
   const { canvasPrompt, setCanvasPrompt, state, inspection, setInspection } = useDemoWorkspace();
@@ -468,12 +471,19 @@ export function InitCanvas({
                         {busy ? "Beräknar…" : "Starta genomgång"} <ArrowRight size={16} />
                       </button>
                       <p className="init-note">
-                        Lokala urvalsregler och register. Modeller, embeddings och kodgenerering är
-                        avstängda i provet.
+                        Planen räknas ut lokalt med byggmotorns urvalsregler. Ingen kundsajt genereras här.
                       </p>
                     </form>
                   ) : (
                     <>
+                      {liveAlina && !busy && current && (active === "scaffold" || active === "dossiers" || active === "variant") && (
+                        <AlinaChoice key={JSON.stringify([active, current.input])} stage={active} input={current.input}
+                          onApply={(id) => {
+                            if (active === "dossiers") start(active, { dossierIds: [...new Set([...(applied?.dossierIds ?? []), id])] });
+                            else if (active === "variant") start(active, { scaffoldId: applied?.scaffoldId, variantId: id });
+                            else start(active, { scaffoldId: id, variantId: "" });
+                          }} />
+                      )}
                       <PlanDetail
                         id={active}
                         plan={plan}

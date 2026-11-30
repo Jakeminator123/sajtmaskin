@@ -83,6 +83,13 @@ for (const id of ["sajtagenten", "sajtagenten-balanced", "sajtagenten-fast"]) {
     path.join(dir, "IDENTITY.md"),
   );
 }
+const alinaWorkspace = path.join(state, "workspace-alina-init");
+const alinaDir = path.join(state, "agents/alina-init/agent");
+cpSync(path.join(infra, "config/alina-init"), alinaWorkspace, { recursive: true });
+mkdirSync(alinaDir, { recursive: true });
+cpSync(path.join(alinaWorkspace, "IDENTITY.md"), path.join(alinaDir, "IDENTITY.md"));
+const skill = readFileSync(path.join(alinaWorkspace, "skills/guida-sajtbygge/SKILL.md"), "utf8");
+writeFileSync(path.join(alinaWorkspace, "AGENTS.md"), skill.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ""));
 const generated = spawnSync(
   process.execPath,
   [path.join(infra, "generate-config.mjs"), env.OPENCLAW_CONFIG_PATH, state],
@@ -118,7 +125,7 @@ if (fastAvailable) {
       input: ["text"], contextWindow: 16384, maxTokens: 650}],
   };
 }
-for (const agent of config.agents.list) agent.thinkingDefault = "off";
+for (const agent of Object.values(config.agents.entries)) agent.thinkingDefault = "off";
 writeFileSync(env.OPENCLAW_CONFIG_PATH, JSON.stringify(config, null, 2), { mode: 0o600 });
 const children = new Set();
 function start(args, childEnv) {
