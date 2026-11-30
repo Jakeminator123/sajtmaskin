@@ -1,9 +1,7 @@
 import { redirect } from "next/navigation";
 import { GuidedAlinaProjectProvider } from "@/components/builder/shell/GuidedAlinaRead";
-import { getAdminUserForPage } from "@/lib/auth/admin";
 import { GUIDED_BUILD_SOURCE } from "@/lib/builder/guided-build-choices";
 import { classicBuilderHref, type BuilderSearchParams } from "@/lib/builder/studio-ui";
-import { getProjectByIdForOwner } from "@/lib/db/services/projects";
 import { isRosaAlinaTextAvailable } from "@/lib/openclaw/alina-rosa-availability";
 import { BuilderPageClient } from "./BuilderPageClient";
 
@@ -20,8 +18,10 @@ export default async function BuilderPage({
     params.project &&
     isRosaAlinaTextAvailable()
   ) {
+    const { getAdminUserForPage } = await import("@/lib/auth/admin");
     const admin = await getAdminUserForPage();
     if (admin.ok) {
+      const { getProjectByIdForOwner } = await import("@/lib/db/services/projects");
       const project = await getProjectByIdForOwner(params.project, { userId: admin.user.id }).catch(
         (error) => {
           console.error("[builder] Could not verify guided Alina project", error);

@@ -43,7 +43,7 @@ function result(revision: string, status = "verified", category = "product_postc
       attestedFilesRevision: revision,
       heroMediaCheck: {
         requested: { ...order, url: "https://example.test/film.mp4" },
-        observed: { hero: "marked" },
+        observed: { hero: "marked", media: [{ kind: "video", controls: true, playbackAdvanced: true }] },
         source: "desktop-browser",
         status,
       },
@@ -62,7 +62,10 @@ describe("scoped hero receipt", () => {
   it("shows the current checked order and omits the customer's signed URL", async () => {
     const data = await (await read()).json();
     expect(readChoice).toHaveBeenCalledWith("version", "current");
-    expect(data.summary.heroReceipt).toEqual({ requested: order, status: "verified" });
+    expect(data.summary.heroReceipt).toEqual({
+      requested: order, status: "verified",
+      detail: "Webbläsaren spelade upp den valda videon före rubriken med inbyggda kontroller.",
+    });
     expect(JSON.stringify(data)).not.toContain("token=private");
   });
 
@@ -96,6 +99,15 @@ describe("scoped hero receipt", () => {
       requested: null,
       status: "unverified",
     });
+  });
+
+  it("explains a missing playback control only on the matching revision", async () => {
+    const failed = result("current", "mismatch");
+    const check = { ...failed.meta.heroMediaCheck, reason: "controls_missing" };
+    readLogs.mockResolvedValue([{ ...failed, meta: { ...failed.meta, heroMediaCheck: check } }]);
+    expect((await (await read()).json()).summary.heroReceipt.detail).toContain("uppspelningskontroller");
+    readLogs.mockResolvedValue([{ ...failed, meta: { attestedFilesRevision: "older", heroMediaCheck: check } }]);
+    expect((await (await read()).json()).summary.heroReceipt.detail).toBeUndefined();
   });
 
   it("preserves the existing lightweight read and refuses a foreign chat/version before any lookup", async () => {
