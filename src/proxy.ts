@@ -321,6 +321,9 @@ export async function proxy(request: NextRequest) {
   const enforceCsp = process.env.CSP_ENFORCE?.trim().toLowerCase() === "true";
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-csp-nonce", nonce);
+  const privateInvite = pathname.startsWith("/kostnadsfri/") && request.nextUrl.searchParams.has("visa");
+  requestHeaders.delete("x-kostnadsfri-quick");
+  if (privateInvite) requestHeaders.set("x-kostnadsfri-quick", "1");
 
   // ---- Collapse the historical production Vercel alias ----
   // Only `sajtmaskin.vercel.app` (not git/preview hosts, not localhost).
@@ -411,6 +414,11 @@ export async function proxy(request: NextRequest) {
 
   // ---- Security headers on all responses ----
   addSecurityHeaders(response, pathname, nonce, enforceCsp, hostname);
+  if (privateInvite) {
+    response.headers.set("Referrer-Policy", "no-referrer");
+    response.headers.set("Cache-Control", "private, no-store");
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  }
 
   return response;
 }

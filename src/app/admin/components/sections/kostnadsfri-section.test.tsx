@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAdminResource } from "../../lib/use-admin-resource";
 import type { KostnadsfriAdminPayload } from "../types";
+import { EMPTY_QUICK_STATS } from "@/lib/kostnadsfri/analytics-paths";
 import { KostnadsfriSection } from "./kostnadsfri-section";
 
 vi.mock("../../lib/use-admin-resource", () => ({ useAdminResource: vi.fn() }));
@@ -50,6 +51,12 @@ function payload(): KostnadsfriAdminPayload {
         wizardDone: 1,
         authShown: 1,
         started: 1,
+        quick: { views: 2, accounts: 1, downloads: 0, requests: 1, edits: 1, errors: 0 },
+        quickByMail: {
+          confirmed: { ...EMPTY_QUICK_STATS },
+          reported: { ...EMPTY_QUICK_STATS, views: 1 },
+          unattributed: { views: 1, accounts: 1, downloads: 0, requests: 1, edits: 1, errors: 0 },
+        },
         firstSeen: checkedAt,
         lastSeen: checkedAt,
       },
@@ -101,6 +108,7 @@ describe("KostnadsfriSection data-quality regressions", () => {
       recent: (["wizard", "konto", "skapad"] as const).map((event) => ({
         slug: "nytt-ab",
         event,
+        mail: null,
         at: checkedAt,
         userEmail: null,
         userId: null,
@@ -123,6 +131,45 @@ describe("KostnadsfriSection data-quality regressions", () => {
     expect(recent.getByText("Klar med wizarden")).toBeTruthy();
     expect(recent.getByText("Fick inloggningsrutan")).toBeTruthy();
     expect(recent.getByText("Skickades till buildern")).toBeTruthy();
+  });
+
+  it("shows quick activity per company and keeps older invitations at zero", () => {
+    data.stats[0].visits = 0;
+    render(<KostnadsfriSection />);
+    const table = within(screen.getAllByRole("table")[0]);
+    expect(table.getByRole("columnheader", { name: "Snabbspår" })).toBeTruthy();
+    expect(within(table.getByRole("row", { name: /Historik AB/ })).getByText("Händelser (0)")).toBeTruthy();
+    const current = within(table.getByRole("row", { name: /Nytt AB/ }));
+    expect(current.getByText("Händelser (5)")).toBeTruthy();
+    expect(current.getByText("Visningar").nextElementSibling?.textContent).toBe("2");
+    expect(current.getByText("Sparade ändringar").nextElementSibling?.textContent).toBe("1");
+    expect(screen.getByText("Länkar med besök").parentElement?.nextElementSibling?.textContent).toBe("0");
+  });
+
+  it("shows queued activity separately from registered sends and reconciled SMTP events", () => {
+    const id = "c".repeat(32);
+    data.pages[1].sentAt = null;
+    const common = { slug: "nytt-ab", at: checkedAt, event: "snabbvisning" as const, userEmail: null, userId: null, sessionId: null, ipAddress: null, userAgent: null };
+    data.recent = [
+      { ...common, mail: { messageId: id, status: "reported", variant: null } },
+      { ...common, mail: { messageId: id, status: "confirmed", variant: "animated" } },
+      { ...common, mail: null },
+    ];
+    render(<KostnadsfriSection />);
+    expect(screen.getByText("Företag med skickatdatum").parentElement?.nextElementSibling?.textContent).toBe("1");
+    expect(screen.getByText("Länkar med besök").parentElement?.nextElementSibling?.textContent).toBe("0");
+    const sourceGroup = screen.getByRole("group", { name: "Mejlkoppling i snabbspåret" });
+    const summary = within(sourceGroup.parentElement!);
+    expect(summary.getByText("Visningar").nextElementSibling?.textContent).toBe("0");
+    fireEvent.click(within(sourceGroup).getByRole("button", { name: "Rapporterat mejl-id" }));
+    expect(summary.getByText("Visningar").nextElementSibling?.textContent).toBe("1");
+    fireEvent.click(within(sourceGroup).getByRole("button", { name: "Utan mejl-id" }));
+    expect(summary.getByText("Kontokopplingar").nextElementSibling?.textContent).toBe("1");
+    const recent = within(screen.getAllByRole("table")[1]);
+    expect(recent.getByText("Matchat SMTP-kvitto · Animerat")).toBeTruthy();
+    expect(recent.getByText("Rapporterat mejl-id · Okänd variant")).toBeTruthy();
+    expect(recent.getByText("Utan mejl-id · okänd källa")).toBeTruthy();
+    expect(recent.getAllByText(id)).toHaveLength(2);
   });
 
   it.each([

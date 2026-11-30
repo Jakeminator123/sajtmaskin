@@ -6,7 +6,7 @@
 
 import { requireAdminAccess } from "@/lib/auth/admin";
 import { getCurrentUser } from "@/lib/auth/auth";
-import { getAnalyticsStats, recordPageView } from "@/lib/db/services/analytics";
+import { getAnalyticsStats, normalizeAnalyticsPath, recordPageView } from "@/lib/db/services/analytics";
 import { getSessionIdFromRequest } from "@/lib/auth/session";
 import { isServerOnlyKostnadsfriPath } from "@/lib/kostnadsfri/analytics-paths";
 import { readRequestTextWithLimit } from "@/lib/api/read-limited-body";
@@ -53,10 +53,9 @@ async function handlePOST(req: NextRequest) {
     ) {
       return NextResponse.json({ success: false, error: "Invalid referrer" }, { status: 400 });
     }
-    // Server-authored funnel events (kostnadsfri "verifierad"/"skapad") may not
-    // be planted from the browser — also not by the page-view tracker on a 404
-    // at that URL; they would forge the admin console's counts.
-    if (isServerOnlyKostnadsfriPath(path)) {
+    // Authorize the exact path that gets persisted and read by the register.
+    const storedPath = normalizeAnalyticsPath(path);
+    if (!storedPath || isServerOnlyKostnadsfriPath(storedPath)) {
       return NextResponse.json({ success: false, error: "Path not allowed" }, { status: 400 });
     }
 
@@ -68,7 +67,7 @@ async function handlePOST(req: NextRequest) {
       try {
         const user = await getCurrentUser(req);
         await recordPageView(
-          path,
+          storedPath,
           sessionId || undefined,
           user?.id,
           ipAddress,

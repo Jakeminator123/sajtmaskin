@@ -81,6 +81,7 @@ export default async function RootLayout({
   // ~0.2–0.5 s; caching HTML would require hash-CSP or PPR first.
   const requestHeaders = await headers();
   const nonce = requestHeaders.get("x-csp-nonce") ?? undefined;
+  const privateInvite = requestHeaders.get("x-kostnadsfri-quick") === "1";
 
   return (
     <html
@@ -106,14 +107,14 @@ export default async function RootLayout({
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} nonce={nonce}>
           <SkipToContentLink />
           <OrganizationJsonLd />
-          <AnalyticsTracker />
-          <Suspense fallback={null}>
+          <AnalyticsTracker firstPartyOnly={privateInvite} />
+          {!privateInvite && <Suspense fallback={null}>
             <GoogleAdsTag nonce={nonce} />
-          </Suspense>
-          <OpenAiAdsTag nonce={nonce} />
+          </Suspense>}
+          {!privateInvite && <OpenAiAdsTag nonce={nonce} />}
           {children}
           <Toaster position="top-right" />
-          {openclawSurfaceEnabled && <OpenClawChatLazy />}
+          {openclawSurfaceEnabled && !privateInvite && <OpenClawChatLazy />}
           <CookieBanner />
         </ThemeProvider>
       </body>

@@ -123,6 +123,7 @@ export const serverSchema = z.object({
   TEST_USER_PASSWORD: z.string().optional(),
   LEGACY_EMAIL_AUTO_VERIFY_BEFORE: z.string().optional(),
   KOSTNADSFRI_API_KEY: z.string().optional(),
+  QUICK_KOSTNADSFRI: z.string().optional(),
   KOSTNADSFRI_PASSWORD_SEED: z.string().optional(),
   /** Profilfallback mot utskicksverktyget — av när secret saknas. */
   KOSTNADSFRI_LOOKUP_SECRET: z.string().optional(),

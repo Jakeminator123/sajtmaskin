@@ -1,3 +1,5 @@
+import type { KostnadsfriAnalyticsEvent, KostnadsfriQuickStats, QuickMailCorrelation, QuickMailStatus } from "@/lib/kostnadsfri/analytics-paths";
+
 /**
  * Shared payload types for the admin console.
  *
@@ -89,12 +91,15 @@ export interface KostnadsfriAdminPayload {
     wizardDone: number;
     authShown: number;
     started: number;
+    quick: KostnadsfriQuickStats;
+    quickByMail: Record<QuickMailStatus, KostnadsfriQuickStats>;
     firstSeen: string;
     lastSeen: string;
   }[];
   recent: {
     slug: string;
-    event: "besok" | "verifierad" | "wizard" | "konto" | "skapad";
+    event: KostnadsfriAnalyticsEvent;
+    mail: QuickMailCorrelation | null;
     at: string;
     userEmail: string | null;
     userId: string | null;

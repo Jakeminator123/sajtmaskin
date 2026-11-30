@@ -18,7 +18,7 @@ const getServerConsent = () => false;
  * Records page views when the user navigates to different pages.
  * Include this component in your root layout to track all page visits.
  */
-export function AnalyticsTracker() {
+export function AnalyticsTracker({ firstPartyOnly = false }: { firstPartyOnly?: boolean } = {}) {
   const pathname = usePathname();
   const consentAccepted = useSyncExternalStore(
     subscribeConsent,
@@ -41,7 +41,7 @@ export function AnalyticsTracker() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             path: pathname,
-            referrer: document.referrer || null,
+            referrer: firstPartyOnly ? null : document.referrer || null,
           }),
         });
       } catch {
@@ -50,9 +50,9 @@ export function AnalyticsTracker() {
     };
 
     trackPageView();
-  }, [pathname, canTrack]);
+  }, [pathname, canTrack, firstPartyOnly]);
 
-  if (!canTrack) return null;
+  if (!canTrack || firstPartyOnly) return null;
   return (
     <>
       <Analytics beforeSend={(event) => hasAcceptedCookieConsent() ? event : null} />

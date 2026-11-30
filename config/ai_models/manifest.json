@@ -1264,6 +1264,18 @@
       "reasoningEffort": "medium"
     },
     {
+      "id": "kostnadsfri_demo_copy",
+      "title": "Textändring i kostnadsfri demo",
+      "description": "Skriver om företagets rubrik och ingress på en förberedd demosajt efter ett uttryckligt önskemål.",
+      "invocation": "ai_generateObject",
+      "provider": "openai_direct",
+      "codeEntry": ["src/lib/kostnadsfri/quick-edit.ts"],
+      "authEnv": ["OPENAI_API_KEY"],
+      "defaultModel": "openai/gpt-6.2-sol",
+      "reasoningEffort": "low",
+      "notes": "Tre slutförda textändringar per inbjudan. Öppning och nedladdning är modellfria."
+    },
+    {
       "id": "seo_publish_copy",
       "title": "SEO copy pass vid publicering",
       "description": "generateObject som skriver om sidtitel och metabeskrivning nar publiceringens SEO-granskning hittat att de saknas eller ar for korta/langa. Deterministiska SEO-fixar (robots, sitemap, metadataBase, canonical, Open Graph, html lang) kraver ingen modell och kors alltid; den har workloaden ar bara for de tva textfalten. Faller tillbaka pa oforandrad text vid saknad nyckel eller providerfel.",

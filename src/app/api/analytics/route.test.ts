@@ -21,7 +21,9 @@ vi.mock("@/lib/auth/session", () => ({
   getSessionIdFromRequest: () => "sess_1",
 }));
 
-vi.mock("@/lib/db/services/analytics", () => ({
+vi.mock("@/lib/db/client", () => ({ db: {} }));
+vi.mock("@/lib/db/services/analytics", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/db/services/analytics")>(),
   getAnalyticsStats: vi.fn(),
   recordPageView: vi.fn(),
 }));
@@ -100,12 +102,14 @@ describe("POST /api/analytics", () => {
 
   it("refuses the server-only kostnadsfri funnel events from the browser", async () => {
     const { recordPageView } = await import("@/lib/db/services/analytics");
-    for (const path of ["/kostnadsfri/ikea-ab/verifierad", "/kostnadsfri/ikea-ab/skapad"]) {
+    for (const event of [
+      "verifierad", "skapad", "snabbvisning", "demokonto", "nedladdning", "demoonskemal", "demoandring", "demofel",
+    ]) {
       const res = await POST(
         new NextRequest("http://localhost/api/analytics", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ path }),
+          body: JSON.stringify({ path: `/kostnadsfri/ikea-ab/${event}` }),
         }),
       );
       expect(res.status).toBe(400);
@@ -134,6 +138,19 @@ describe("POST /api/analytics", () => {
         undefined,
       ),
     );
+  });
+
+  it("checks reserved events against their persisted path", async () => {
+    const { recordPageView } = await import("@/lib/db/services/analytics");
+    const path = "/kostnadsfri/ikea-ab/demokonto";
+    for (const value of [` ${path} `, path.padEnd(512, "/") + "unused", path.padEnd(512, " ") + "unused"]) {
+      const res = await POST(new NextRequest("http://localhost/api/analytics", {
+        method: "POST",
+        body: JSON.stringify({ path: value }),
+      }));
+      expect(res.status).toBe(400);
+    }
+    expect(recordPageView).not.toHaveBeenCalled();
   });
 
   it("returns 429 when the pageview bucket is exhausted", async () => {

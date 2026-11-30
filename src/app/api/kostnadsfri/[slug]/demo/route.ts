@@ -1,0 +1,147 @@
+import { randomUUID } from "node:crypto";
+import { after, NextRequest, NextResponse } from "next/server";
+import { z } from "zod/v4";
+import { readRequestTextWithLimit } from "@/lib/api/read-limited-body";
+import { ensureSessionIdFromRequest } from "@/lib/auth/session";
+import { recordPageView } from "@/lib/db/services/analytics";
+import { getKostnadsfriPageBySlug } from "@/lib/db/services/kostnadsfri";
+import { findOrCreateKostnadsfriCampaignUser } from "@/lib/db/services/kostnadsfri-account";
+import { withQuickDemo } from "@/lib/db/services/kostnadsfri-quick";
+import { getUserByEmail } from "@/lib/db/services/users";
+import { isInviteSlug, kostnadsfriEventPath, quickMailCorrelationReferrer, type KostnadsfriAnalyticsEvent } from "@/lib/kostnadsfri/analytics-paths";
+import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
+import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
+import { acceptsQuickKey, QUICK_EDIT_LIMIT, quickEditingPaused, quickEnabled, quickSessionKey, readQuickDemo, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { reserveQuickEdit, rewriteQuickSite, settleQuickEdit } from "@/lib/kostnadsfri/quick-edit";
+import { renderQuickSiteHtml, type QuickSite } from "@/lib/kostnadsfri/quick-site";
+import { withRateLimit } from "@/lib/rate-limit";
+
+export const maxDuration = 60;
+const cookieName = "sajtmaskin_quick_demo";
+const privateHeaders = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow" };
+const editKeySchema = z.string().regex(/^[\w-]{43}$/);
+const action = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("view"), editKey: editKeySchema.optional() }),
+  z.object({ kind: z.literal("state"), editKey: editKeySchema.optional() }), z.object({ kind: z.literal("download") }),
+  z.object({ kind: z.literal("start"), editKey: editKeySchema }),
+  z.object({ kind: z.literal("edit"), id: z.uuid(), wish: z.string().trim().min(2).max(800) }),
+]);
+
+function reply(data: object, status = 200) { return NextResponse.json(data, { status, headers: privateHeaders }); }
+const denied = () => reply({ error: "Den privata länken är inte tillgänglig." }, 403);
+function snapshot(draft: QuickDemo) {
+  return { remaining: QUICK_EDIT_LIMIT - draft.completed.length, html: renderQuickSiteHtml(draft.site), paused: quickEditingPaused(draft) };
+}
+
+export async function POST(request: NextRequest, { params }: { params: Promise<{ slug: string }> }) {
+  if (!quickEnabled()) return denied();
+  const { slug } = await params;
+  if (!isInviteSlug(slug) || request.headers.get("origin") !== request.nextUrl.origin) return denied();
+  return withRateLimit(request, "kostnadsfri:demo", async () => {
+    const body = await readRequestTextWithLimit(request, 3_072);
+    if (!body.ok) return reply({ error: "För stort önskemål." }, 413);
+    let json: unknown;
+    try { json = JSON.parse(body.text); } catch { return reply({ error: "Ogiltig begäran." }, 400); }
+    const parsed = action.safeParse(json);
+    if (!parsed.success) return reply({ error: "Ogiltig demoåtgärd." }, 400);
+    const command = parsed.data;
+    const page = await getKostnadsfriPageBySlug(slug);
+    const draft = page && readQuickDemo(page);
+    const viewKey = request.headers.get("x-quick-view");
+    if (!page || !draft || !acceptsQuickKey(page, draft, viewKey, "view")) return denied();
+    const session = ensureSessionIdFromRequest(request);
+    const cookie = request.cookies.get(cookieName)?.value;
+    const hasSessionKey = acceptsQuickKey(page, draft, cookie, "session", session.sessionId);
+    const correlation = quickMailCorrelationReferrer(request.headers.get("x-mail-id"), request.headers.get("x-mail-variant"));
+    const userAgent = request.headers.get("user-agent") ?? undefined;
+    const metric = (kind: Exclude<KostnadsfriAnalyticsEvent, "besok">, userId?: string | null) =>
+      ({ kind, sessionId: session.sessionId, userId: userId ?? undefined, userAgent, correlation });
+    const track = (event: "snabbvisning" | "nedladdning") => {
+      after(async () => {
+        try {
+          if (event === "nedladdning" && hasSessionKey && draft.demoUserId) {
+            const ownerId = draft.demoUserId;
+            const recorded = await withQuickDemo(slug, (lockedPage, current) => {
+              if (current.demoUserId !== ownerId || !acceptsQuickKey(lockedPage, current, cookie, "session", session.sessionId)) {
+                return { result: false };
+              }
+              return { result: true, event: metric(event, ownerId) };
+            }, ownerId);
+            if (recorded) return;
+          }
+          await recordPageView(kostnadsfriEventPath(slug, event), session.sessionId, undefined,
+            undefined, userAgent, correlation);
+        } catch { console.error("[kostnadsfri/demo] Kunde inte registrera händelsen", event); }
+      });
+    };
+    const withSession = (response: NextResponse) => {
+      for (const value of session.setCookies) response.headers.append("Set-Cookie", value);
+      return response;
+    };
+
+    if (command.kind === "view" || command.kind === "state") {
+      const hasEditKey = acceptsQuickKey(page, draft, command.editKey, "edit");
+      let canEdit = false;
+      let canStart = false;
+      if (hasEditKey || (hasSessionKey && draft.demoUserId)) {
+        const owner = await getUserByEmail(kostnadsfriCampaignEmail(slug));
+        const available = owner
+          ? isUnclaimedCampaignAccount(owner) && (!draft.demoUserId || draft.demoUserId === owner.id)
+          : !draft.demoUserId;
+        canEdit = Boolean(draft.demoUserId) && hasSessionKey && available;
+        canStart = hasEditKey && available;
+      }
+      if (command.kind === "view") track("snabbvisning");
+      return withSession(reply({ remaining: QUICK_EDIT_LIMIT - draft.completed.length, canEdit, canStart, paused: quickEditingPaused(draft) }));
+    }
+    if (command.kind === "download") {
+      track("nedladdning");
+      return withSession(new NextResponse(renderQuickSiteHtml(draft.site), { headers: { ...privateHeaders,
+        "Content-Type": "text/html; charset=utf-8", "Content-Disposition": `attachment; filename="${slug}.html"` } }));
+    }
+    if (command.kind === "start") {
+      if (!acceptsQuickKey(page, draft, command.editKey, "edit")) return denied();
+      const user = await findOrCreateKostnadsfriCampaignUser({ email: kostnadsfriCampaignEmail(slug), companyName: page.company_name });
+      if (!isUnclaimedCampaignAccount(user)) return denied();
+      const start = await withQuickDemo(slug, (row, current) => {
+        if (!acceptsQuickKey(row, current, command.editKey, "edit") || (current.demoUserId && current.demoUserId !== user.id)) return { result: null };
+        const first = !current.demoUserId;
+        return { result: { draft: current }, next: first ? { ...current, demoUserId: user.id } : undefined,
+          event: first ? metric("demokonto", user.id) : undefined };
+      }, user.id);
+      if (!start) return denied();
+      const response = reply({ remaining: QUICK_EDIT_LIMIT - start.draft.completed.length, canEdit: true, paused: quickEditingPaused(start.draft) });
+      response.cookies.set(cookieName, quickSessionKey(page, start.draft, session.sessionId), {
+        httpOnly: true, secure: request.nextUrl.protocol === "https:", sameSite: "strict",
+        path: `/api/kostnadsfri/${slug}/demo`, maxAge: Math.floor((start.draft.expiresAt - Date.now()) / 1000),
+      });
+      return withSession(response);
+    }
+    if (!hasSessionKey || !draft.demoUserId) return denied();
+    const lease = randomUUID();
+    type Reservation = { state: "denied" | "busy" | "empty" | "unavailable" | "complete" | "reserved"; draft: QuickDemo };
+    const reserved = await withQuickDemo<Reservation>(slug, (row, current) => {
+      if (!acceptsQuickKey(row, current, cookie, "session", session.sessionId)) return { result: { state: "denied", draft: current } };
+      const { next, result } = reserveQuickEdit(current, command.id, lease);
+      return { result: { state: result, draft: current }, next,
+        event: next ? metric("demoonskemal", current.demoUserId) : undefined };
+    }, draft.demoUserId);
+    if (!reserved || reserved.state === "denied") return denied();
+    if (reserved.state === "complete") return reply(snapshot(reserved.draft));
+    if (reserved.state === "empty") return reply({ error: "Alla tre textändringar är använda." }, 409);
+    if (reserved.state === "unavailable") return reply({ paused: true, error: "Textredigeringen har pausats efter upprepade försök. Du kan fortfarande öppna och ladda ned sajten." }, 429);
+    if (reserved.state === "busy") return reply({ error: "En textändring pågår. Prova igen om en stund." }, 409);
+    let copy: Pick<QuickSite, "heading" | "introduction"> | undefined;
+    try { copy = await rewriteQuickSite(reserved.draft.site, command.wish, draft.demoUserId, session.sessionId); }
+    catch { /* Release below. A failed or unchanged answer costs no prompt. */ }
+    const updated = await withQuickDemo(slug, (_row, current) => {
+      const next = settleQuickEdit(current, lease, copy);
+      return { result: next, next: next ?? undefined,
+        event: next ? metric(copy ? "demoandring" : "demofel", current.demoUserId) : undefined };
+    }, draft.demoUserId, lease);
+    if (!updated || !copy) {
+      return reply({ paused: updated ? quickEditingPaused(updated) : false, error: "Ändringen kunde inte sparas. Ditt önskemål har inte förbrukat en tur." }, 503);
+    }
+    return reply(snapshot(updated));
+  });
+}
