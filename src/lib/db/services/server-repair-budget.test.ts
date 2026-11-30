@@ -64,11 +64,15 @@ vi.mock("@/lib/db/client", () => ({
                 if (params[0] !== state.version.id) return [];
                 if (!projection?.revision) return [state.version];
                 return [{ number: 2, revision: state.version.filesRevision, createdAt: state.version.createdAt,
+                  lifecycleStage: state.version.lifecycleStage,
                   release: state.version.releaseState, verification: state.version.verificationState,
                   editKind: state.version.editKind, newer: false }];
               }
-              if (name === "engine_version_jobs") return params[0] === state.version.id && params[1] === state.lease.runId &&
-                state.lease.status === "running" && state.lease.expiresAt > Date.now() ? [state.lease] : [];
+              if (name === "engine_version_jobs") {
+                if (params[0] !== state.version.id || state.lease.status !== "running") return [];
+                if (projection?.live) return params[1] === "running" ? [{ live: state.lease.expiresAt > Date.now() }] : [];
+                return params[1] === state.lease.runId && state.lease.expiresAt > Date.now() ? [state.lease] : [];
+              }
               return state.logs.filter((row) => row.version_id === params[0] &&
                 (row.category === "server-repair:budget" || row.id.startsWith("server-repair-budget:")));
             };
@@ -151,6 +155,13 @@ describe("durable non-paid resume control", () => {
   const snapshot = (result: ServerResumeControlResult) => {
     if (!result.snapshot) throw new Error(`Expected control snapshot, received ${result.status}`);
     return result.snapshot;
+  };
+  const openQuickReservation = () => {
+    state.billing = { id: "marker", version_id: "v1", chat_id: "c1", user_id: "owner",
+      status: "campaign_verification_pending", campaign_entitlement_id: "ent", campaign_phase: "quick_followup_1",
+      llm_calls: 0, credits_charged: 0, provider_cost_microusd: 0, markup_basis_points: 10_000,
+      usd_to_sek_ore: 1_000, sek_per_credit_ore: 100, campaign_free_applied: false,
+      free_generation_applied: false, price_breakdown: null };
   };
   beforeEach(() => {
     vi.spyOn(Date, "now").mockReturnValue(NOW);
@@ -334,11 +345,7 @@ describe("durable non-paid resume control", () => {
     ["policy_stop", false], ["policy_stop", true],
   ] as const)("reconciles a lost billing write from %s only for the settled revision (changed=%s)", async (reason, changed) => {
     await initialize();
-    state.billing = { id: "marker", version_id: "v1", chat_id: "c1", user_id: "owner",
-      status: "campaign_verification_pending", campaign_entitlement_id: "ent", campaign_phase: "quick_followup_1",
-      llm_calls: 0, credits_charged: 0, provider_cost_microusd: 0, markup_basis_points: 10_000,
-      usd_to_sek_ore: 1_000, sek_per_credit_ore: 100, campaign_free_applied: false,
-      free_generation_applied: false, price_breakdown: null };
+    openQuickReservation();
     const billingTarget = { chatId: "c1", versionId: "v1", userId: "owner" };
     if (reason === "attempts_exhausted") {
       for (let attemptId = 1; attemptId <= 3; attemptId++) {
@@ -380,6 +387,31 @@ describe("durable non-paid resume control", () => {
     expect(await settleGenerationBilling({ ...billingTarget, quickVerificationTerminal: true, quickVerificationRevision: verificationRevision }))
       .toMatchObject({ status: changed ? "campaign_verification_pending" : "campaign_verification_unapproved", campaignFreeApplied: false, creditsCharged: 0 });
     expect(JSON.stringify(control())).toBe(terminalReceipt);
+  });
+
+  it.each([
+    ["overdue and idle", true], ["live lease", false], ["within seven days", false],
+    ["unobserved new revision", false], ["observed same revision after an edit", true], ["missing finalize receipt", false],
+  ] as const)("reconciliation applies the version's seven-day deadline for %s (released=%s)", async (scenario, released) => {
+    if (scenario !== "missing finalize receipt") await initialize();
+    openQuickReservation();
+    if (scenario === "unobserved new revision" || scenario === "observed same revision after an edit") {
+      state.version.filesRevision = "edited-revision";
+    }
+    if (scenario === "observed same revision after an edit") {
+      expect(await recordServerResumeHold({ ...target, filesRevision: state.version.filesRevision }, "runtime_hold"))
+        .toMatchObject({ status: "resume_held" });
+    }
+    vi.mocked(Date.now).mockReturnValue(state.version.createdAt.getTime() + 7 * DAY + (scenario === "within seven days" ? -1 : 1));
+    state.lease.expiresAt = Date.now() + (scenario === "live lease" ? 60_000 : -1);
+    state.locks = [];
+
+    expect(await reconcilePendingGenerationBillings()).toEqual({ attempted: 1, settled: 1, failed: 0 });
+    expect(state.billing).toMatchObject({ status: released ? "campaign_verification_unapproved" : "campaign_verification_pending",
+      campaign_phase: released ? null : "quick_followup_1", campaign_free_applied: false, credits_charged: 0 });
+    if (released || scenario === "live lease") expect(state.locks).toEqual([
+      "generation_billings:update", "engine_versions:share", "engine_version_jobs:share",
+    ]);
   });
 
   it("honors default/server Retry-After, dedupes a hold before due and exposes eligibility", async () => {

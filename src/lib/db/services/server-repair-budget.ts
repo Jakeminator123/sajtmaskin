@@ -363,30 +363,54 @@ function resumeStateFromRows(rows: Receipt[], target: ServerResumeTarget, versio
     nextEligibleAt: originalCreatedAt + resumeMinAge({ authority }), terminal: null };
 }
 
-/** Read a settled, revision-bound failure receipt while the caller holds the version lock. */
+/** Count only the revision at the final settled attempt or bounded hold. */
+export function isTerminalServerResumeFailureForRevision(
+  state: Pick<ResumeState, "attempts" | "boundedHolds" | "terminal" | "lastHold">,
+  filesRevision: string,
+): boolean {
+  if (state.terminal === "policy_stop") {
+    const last = state.attempts.at(-1);
+    return last?.outcome === "terminal" && last.settledFilesRevision === filesRevision;
+  }
+  if (state.terminal === "attempts_exhausted") {
+    const last = state.attempts.at(-1);
+    return resumeUsed(state) === RESUME_MAX_ATTEMPTS && last?.outcome === "retryable_failure" &&
+      last.settledFilesRevision === filesRevision;
+  }
+  return state.terminal === "holds_exhausted" && state.boundedHolds === RESUME_MAX_HOLDS &&
+    (state.lastHold?.reason === "runtime_hold" || state.lastHold?.reason === "claim_busy") &&
+    state.lastHold.filesRevision === filesRevision;
+}
+
+/** Read a revision-bound failure or expiry while the caller holds the version lock. */
 export async function hasTerminalServerResumeFailure(database: Pick<BudgetTx, "select">,
-  version: Pick<BudgetVersion, "id" | "chatId" | "filesRevision" | "createdAt">): Promise<boolean> {
-  if (!text(version.filesRevision)) return false;
+  version: Pick<BudgetVersion, "id" | "chatId" | "filesRevision" | "createdAt" | "lifecycleStage">): Promise<boolean> {
+  const createdAt = version.createdAt?.getTime();
+  if (version.lifecycleStage !== "design" || !integer(createdAt) || !text(version.filesRevision)) return false;
   const target = { chatId: version.chatId, versionId: version.id, filesRevision: version.filesRevision, runId: "" };
   const rows = await database.select({ id: engineVersionErrorLogs.id, category: engineVersionErrorLogs.category, meta: engineVersionErrorLogs.meta })
     .from(engineVersionErrorLogs).where(and(eq(engineVersionErrorLogs.version_id, version.id),
       eq(engineVersionErrorLogs.chat_id, version.chatId),
       or(eq(engineVersionErrorLogs.category, SERVER_REPAIR_BUDGET_LOG_CATEGORY), like(engineVersionErrorLogs.id, `${RECEIPT_PREFIX}%`))));
   const receipt = rows.find(row => row.id === resumeId(version.id));
-  if (!receipt || !validResumeReceipt(receipt, target) || receipt.meta.originalCreatedAt !== version.createdAt?.getTime() ||
-      readBudget(rows, { ...target, scopeId: "read" })?.init.scopeId !== receipt.meta.scopeId) return false;
-  const state = receipt.meta;
-  const last = state.attempts.at(-1);
-  if (state.terminal === "policy_stop") {
-    return last?.outcome === "terminal" && last.settledFilesRevision === target.filesRevision;
+  const init = readBudget(rows, { ...target, scopeId: "read" })?.init;
+  if (!init) return false;
+  let resume: ResumeControl | undefined;
+  if (receipt) {
+    if (!validResumeReceipt(receipt, target) || receipt.meta.originalCreatedAt !== createdAt ||
+        receipt.meta.scopeId !== init.scopeId) return false;
+    resume = receipt.meta;
   }
-  if (state.terminal === "attempts_exhausted") {
-    return resumeUsed(state) === RESUME_MAX_ATTEMPTS && last?.outcome === "retryable_failure" &&
-      last.settledFilesRevision === target.filesRevision;
-  }
-  return state.terminal === "holds_exhausted" && state.boundedHolds === RESUME_MAX_HOLDS &&
-    (state.lastHold?.reason === "runtime_hold" || state.lastHold?.reason === "claim_busy") &&
-    state.lastHold.filesRevision === target.filesRevision;
+  if (resume && isTerminalServerResumeFailureForRevision(resume, target.filesRevision)) return true;
+  if (Date.now() < createdAt + RESUME_MAX_AGE_MS || (init.filesRevision !== target.filesRevision &&
+      resume?.attempts.at(-1)?.settledFilesRevision !== target.filesRevision &&
+      resume?.lastHold?.filesRevision !== target.filesRevision)) return false;
+
+  // The caller holds the version row, which also fences lease acquisition.
+  // Lock the running job row so a concurrent heartbeat cannot move the deadline.
+  const [job] = await database.select({ live: sql<boolean>`${engineVersionJobs.leaseExpiresAt} > clock_timestamp()` })
+    .from(engineVersionJobs).where(and(eq(engineVersionJobs.versionId, version.id), eq(engineVersionJobs.status, "running"))).for("share");
+  return !job || job.live === false;
 }
 /** Selection hint only. The versions owner supplies DB rows; execution revalidates under lease. */
 export function isServerPostcheckResumeDue(version: BudgetVersion, rows: Receipt[], imported: boolean, now: number): boolean {

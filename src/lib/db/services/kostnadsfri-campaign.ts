@@ -320,6 +320,7 @@ export async function settleQuickBuilderCampaignSlot(tx: CampaignTransaction, in
   const [version] = await tx.select({ number: engineVersions.versionNumber, files: engineVersions.filesJson,
     revision: engineVersions.filesRevision,
     createdAt: engineVersions.createdAt,
+    lifecycleStage: engineVersions.lifecycleStage,
     release: engineVersions.releaseState, verification: engineVersions.verificationState,
     editKind: engineVersions.editKind, projectId: engineChats.projectId,
     newer: sql<boolean>`exists (select 1 from engine_versions newer where newer.chat_id = ${engineVersions.chatId}
@@ -331,7 +332,7 @@ export async function settleQuickBuilderCampaignSlot(tx: CampaignTransaction, in
     if ((input.verificationTerminal && input.verificationRevision === version.revision) || version.newer ||
         ["failed", "superseded"].includes(version.verification)) return unapproved;
     if (input.reservedPhase && await hasTerminalServerResumeFailure(tx, { id: input.versionId, chatId: input.chatId,
-      filesRevision: version.revision, createdAt: version.createdAt })) return unapproved;
+      filesRevision: version.revision, createdAt: version.createdAt, lifecycleStage: version.lifecycleStage })) return unapproved;
     return input.reservedPhase ? { phase: input.reservedPhase, outcome: "pending" } : unapproved;
   }
   const [entitlement] = await tx.select().from(kostnadsfriCampaignEntitlements)

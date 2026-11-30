@@ -11,7 +11,7 @@ import {
   getServerPostcheckTarget,
   renewVersionLease,
 } from "@/lib/db/chat-repository-pg";
-import { completeServerPostchecks, readServerRepairBudget, readServerResumeControl, recordServerResumeHold,
+import { completeServerPostchecks, isTerminalServerResumeFailureForRevision, readServerRepairBudget, readServerResumeControl, recordServerResumeHold,
   reserveServerResumeAttempt, settleServerResumeAttempt, type ServerResumeControlSnapshot, type ServerResumeHold,
   type ServerRepairBudgetSnapshot } from "@/lib/db/services/server-repair-budget";
 import { settleExistingGenerationBillingIfPresent } from "@/lib/db/services/generation-billing";
@@ -236,14 +236,14 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
   const runId = lease.runId;
   let attemptId: number | undefined;
   let quickBillingOwner: string | undefined;
-  let quickVerificationTerminal = false;
+  const quickVerification: { terminalRevision?: string } = {};
   let failedProductClaim: Parameters<typeof reopenFailedProductPostcheckRun>[0] | null = null;
   let revision: string | null = null;
   const budgetTarget = () => ({ chatId: input.chatId, versionId: input.versionId, runId, filesRevision: revision! });
   const observeResumeBudget = (snapshot?: ServerResumeControlSnapshot) => {
-    // An in-progress verification may look version_closed until takeover resets it to pending.
-    if (snapshot?.disposition === "terminal" && snapshot.terminal &&
-        snapshot.terminal !== "version_closed" && snapshot.terminal !== "completed") quickVerificationTerminal = true;
+    if (revision && snapshot?.disposition === "terminal" && isTerminalServerResumeFailureForRevision(snapshot, revision)) {
+      quickVerification.terminalRevision = revision;
+    }
   };
   const notify = <T>(callback: ((value: T) => void) | undefined, value: T) => {
     try { callback?.(value); } catch (error) { warnLog("engine", "Postcheck notification failed", { error: String(error) }); }
@@ -494,8 +494,10 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
           const result = await completeServerPostchecks(budgetTarget());
           if (result.status !== "resume_settled") return stop("resume_receipt_unavailable");
         }
-        quickVerificationTerminal ||= (outcome.kind === "stop" && !outcome.retryable) ||
-          (outcome.kind === "superseded" && outcome.cause === "newer_version");
+        if (revision && ((outcome.kind === "stop" && !outcome.retryable) ||
+          (outcome.kind === "superseded" && outcome.cause === "newer_version"))) {
+          quickVerification.terminalRevision = revision;
+        }
         return outcome;
       } finally {
         await flushPendingUsageWrites();
@@ -514,8 +516,9 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
     } finally {
       inflight.delete(input.versionId);
       if (quickBillingOwner) await settleExistingGenerationBillingIfPresent({ chatId: input.chatId,
-        versionId: input.versionId, userId: quickBillingOwner, quickVerificationTerminal,
-        ...(quickVerificationTerminal && revision && { quickVerificationRevision: revision }) }).catch(error => {
+        versionId: input.versionId, userId: quickBillingOwner,
+        quickVerificationTerminal: quickVerification.terminalRevision !== undefined,
+        quickVerificationRevision: quickVerification.terminalRevision }).catch(error => {
         warnLog("engine", "Quick verification billing settlement deferred", { error: String(error) });
       });
     }
