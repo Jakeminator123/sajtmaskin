@@ -28,10 +28,19 @@ it("överlämnar samma typsnitt, rubrik och kontokrav som kunden valde i skissen
   expect(order.prompt).toContain(idea);
   expect(order.prompt).toContain(design.headingFont);
   expect(order.prompt).toContain(edited.content.hero.title);
-  saveSketch(deliveryDraftKey("bank"), chosen, "site");
-  expect(readSketch(deliveryDraftKey("bank"))?.version.sketchChoices).toEqual(chosen.sketchChoices);
-  expect(readSketch(deliveryDraftKey("annan"))).toBeNull();
+  saveSketch(deliveryDraftKey("bank", "owner"), chosen, "site");
+  expect(readSketch(deliveryDraftKey("bank", "owner"))?.version.sketchChoices).toEqual(chosen.sketchChoices);
+  expect(readSketch(deliveryDraftKey("annan", "owner"))).toBeNull();
   const open = sketchOrder(applyFollowUp(chosen, "Jag vill att alla ska kunna lämna omdömen utan konto.", null), "site");
   expect(prepareGuidedChoices(open).excludedDossierIds).toEqual(["clerk-auth", "supabase-auth"]);
   expect(prepareGuidedChoices(open).dossierIds).toBeUndefined();
+});
+
+it("överför uttryckliga kontoval även när kunden skriver dem utan att klicka på ett kort", () => {
+  const first = createInitialVersion(idea + " Låt besökare lämna omdömen utan konto.", "auto");
+  expect(prepareGuidedChoices(sketchOrder(first)).excludedDossierIds).toEqual(["clerk-auth", "supabase-auth"]);
+  const account = applyFollowUp(first, "Besökarna ska logga in för att lämna omdömen.", null);
+  expect(prepareGuidedChoices(sketchOrder(account)).dossierIds).toContain("supabase-auth");
+  const open = applyFollowUp(createInitialVersion(idea, "auto"), "Låt besökarna delta utan konto.", null);
+  expect(prepareGuidedChoices(sketchOrder(open)).excludedDossierIds).toContain("clerk-auth");
 });

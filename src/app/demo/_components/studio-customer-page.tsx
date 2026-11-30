@@ -5,25 +5,6 @@ import { ArrowLeftRight, ArrowRight, Check, ChevronDown, MessageSquare, Star } f
 import type { StudioPageOutline } from "@/lib/builder/studio-page-outline";
 import type { VisitorAccess } from "../_lib/studio-order";
 
-/** An immediate, clearly illustrative comparison until the live planner supplies the customer's copy. */
-export function comparisonDraft(idea: string): StudioPageOutline | undefined {
-  if (!/jämför|compar(?:e|ison)|betygsätt|betygssätt|rejta/iu.test(idea)) return undefined;
-  const banks = /\bbank(?:e|en|er|erna)?\b/iu.test(idea);
-  return {
-    mode: "comparison", headline: banks ? "Vilken bank passar dig?" : "Jämför alternativen",
-    intro: banks ? "Utforska bankerna sida vid sida och dela din egen erfarenhet." : "Utforska skillnaderna sida vid sida.",
-    collectionTitle: banks ? "Jämför banker" : "Jämför alternativen",
-    items: banks ? [
-      { name: "Bank A", detail: "Vardagsärenden och betalkort" },
-      { name: "Bank B", detail: "Sparande och digital service" },
-      { name: "Bank C", detail: "Rådgivning och personliga möten" },
-    ] : [
-      { name: "Alternativ A", detail: "Det första exemplet i din jämförelse." },
-      { name: "Alternativ B", detail: "Det andra exemplet i din jämförelse." },
-    ],
-  };
-}
-
 export function StudioCustomerPage({ outline, brand, title, headingFont, goal, access }: {
   outline: StudioPageOutline; brand: string; title: string; headingFont: string;
   goal: string | null; access?: VisitorAccess;

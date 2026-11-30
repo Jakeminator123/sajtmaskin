@@ -1,8 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { comparisonDraft, StudioCustomerPage } from "./studio-customer-page";
-import { createInitialVersion } from "../_lib/mock-data";
-import { sketchOrder } from "../_lib/studio-order";
+import { StudioCustomerPage } from "./studio-customer-page";
+import { applyFollowUp, createInitialVersion } from "../_lib/mock-data";
+import { comparisonDraft, sketchOrder } from "../_lib/studio-order";
 import { decodeSketch, saveSketch, sketchSnapshot } from "../_lib/studio-storage";
 import { readAdviceReply } from "@/lib/openclaw/alina-advice";
 
@@ -47,4 +47,7 @@ it("validerar Alinas visuella svar och bevarar den klickade skissen i den sparad
   expect(order.prompt).toContain("Min egen rubrik");
   expect(order.choices.excludedDossierIds).toContain("supabase-auth");
   expect(sketchOrder(stored, "site", false).prompt).not.toContain("Bank B –");
+  const shorter = applyFollowUp(stored, "Kortare text", "hero");
+  expect(shorter.sketchChoices?.pageOutline?.intro).toBe("Utforska bankerna sida vid sida.");
+  expect(sketchOrder(shorter).prompt).toContain("Utforska bankerna sida vid sida.");
 });

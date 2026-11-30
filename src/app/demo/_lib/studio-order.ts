@@ -40,7 +40,33 @@ export type StudioProposal = {
 export type SketchDecision = { design: StudioDesign } | { access: VisitorAccess } | { feature: StudioFeature } | { scaffold: { id: string; label: string } };
 
 export function choicesFor(version: SiteVersion): SketchChoices {
-  return version.sketchChoices ?? { idea: version.prompt, requests: [] };
+  const saved = version.sketchChoices ?? { idea: version.prompt, requests: [] };
+  if (saved.access) return saved;
+  const access = [...saved.requests].reverse().map(explicitVisitorAccess).find(Boolean) ?? explicitVisitorAccess(saved.idea);
+  return access ? { ...saved, access } : saved;
+}
+
+/** An immediate, clearly illustrative comparison until the live planner supplies the customer's copy. */
+export function comparisonDraft(idea: string): StudioPageOutline | undefined {
+  if (!/jämför|compar(?:e|ison)|betygsätt|betygssätt|rejta/iu.test(idea)) return undefined;
+  const banks = /\bbank(?:e|en|er|erna)?\b/iu.test(idea);
+  return {
+    mode: "comparison", headline: banks ? "Vilken bank passar dig?" : "Jämför alternativen",
+    intro: banks ? "Utforska bankerna sida vid sida och dela din egen erfarenhet." : "Utforska skillnaderna sida vid sida.",
+    collectionTitle: banks ? "Jämför banker" : "Jämför alternativen",
+    items: banks ? [
+      { name: "Bank A", detail: "Vardagsärenden och betalkort" },
+      { name: "Bank B", detail: "Sparande och digital service" },
+      { name: "Bank C", detail: "Rådgivning och personliga möten" },
+    ] : [
+      { name: "Alternativ A", detail: "Det första exemplet i din jämförelse." },
+      { name: "Alternativ B", detail: "Det andra exemplet i din jämförelse." },
+    ],
+  };
+}
+
+export function outlineFor(version: SiteVersion, sketch = choicesFor(version)): StudioPageOutline | undefined {
+  return sketch.pageOutline ?? (version.content.kind === "custom" ? comparisonDraft([sketch.idea, ...sketch.requests].join(" ")) : undefined);
 }
 
 export function visitorContribution(text: string): string | null {
@@ -71,7 +97,7 @@ export function sketchOrder(version: SiteVersion, target: "site" | "app" | "auto
     ...(sketch.access === "open" && { excludedDossierIds: ["supabase-auth", "clerk-auth"] }),
   };
   const visitorAction = visitorContribution([sketch.idea, ...sketch.requests].join(" ")) ?? "delta";
-  const outline = includeOutline ? sketch.pageOutline : undefined;
+  const outline = includeOutline ? outlineFor(version, sketch) : undefined;
   const instructions = [
     sketch.idea,
     ...(outline ? [
@@ -91,4 +117,4 @@ export function sketchOrder(version: SiteVersion, target: "site" | "app" | "auto
 }
 
 export const studioDraftKey = "sajtmaskin:demo:sketch:v1";
-export const deliveryDraftKey = (projectId: string) => `sajtmaskin:demo:init:${projectId}`;
+export const deliveryDraftKey = (projectId: string, ownerId: string) => `sajtmaskin:demo:init:${encodeURIComponent(ownerId)}:${encodeURIComponent(projectId)}`;

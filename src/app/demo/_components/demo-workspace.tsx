@@ -13,6 +13,7 @@ import { ChatDock, Composer } from "./chat-dock";
 import { CommandPalette } from "./command-palette";
 import { useDemoWorkspace } from "./demo-session";
 import { GuidedBuildLoginRequired, startGuidedBuild } from "@/lib/builder/guided-build-handoff";
+import { useAuthStore } from "@/lib/auth/auth-store";
 import { deliveryDraftKey, sketchOrder, studioDraftKey } from "../_lib/studio-order";
 import { readSketch, saveSketch } from "../_lib/studio-storage";
 import { StudioPlanning } from "./studio-planning";
@@ -63,11 +64,13 @@ export function DemoWorkspace({ liveAlina = false, liveAdvice = false }: { liveA
     submitting.current = true;
     setSending(true);
     try {
+      if (!useAuthStore.getState().isInitialized) await useAuthStore.getState().fetchUser();
+      const ownerId = useAuthStore.getState().user?.id;
       const href = await startGuidedBuild(sketchOrder(activeVersion, state.siteType));
       const url = new URL(href, window.location.origin);
       const project = url.searchParams.get("project");
       if (!project) throw new Error("Beställningen saknar ett projekt.");
-      saveSketch(deliveryDraftKey(project), activeVersion, state.siteType);
+      if (ownerId) saveSketch(deliveryDraftKey(project, ownerId), activeVersion, state.siteType);
       router.push("/demo/builder" + url.search);
     } catch (error) {
       if (error instanceof GuidedBuildLoginRequired) setLoginOpen(true);

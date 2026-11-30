@@ -4,9 +4,9 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Clock, Coffee, Globe, Hammer, MapPin, Phone, Scissors, Star } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { choicesFor, explicitVisitorAccess, visitorContribution } from "../_lib/studio-order";
+import { choicesFor, outlineFor, visitorContribution } from "../_lib/studio-order";
 import { useState } from "react";
-import { StudioCustomerPage, comparisonDraft } from "./studio-customer-page";
+import { StudioCustomerPage } from "./studio-customer-page";
 import {
   SECTION_LABELS,
   SITE_THEMES,
@@ -45,10 +45,10 @@ export function SiteMock({
   const headingFont = design ? `"${design.headingFont}", ${/serif|display|garamond|playfair|cormorant|georgia/i.test(design.headingFont) ? SERIF : "system-ui, sans-serif"}` : SERIF;
   const instructions = [sketch.idea, ...sketch.requests].join(" ");
   const goal = visitorContribution(instructions);
-  const access = sketch.access ?? explicitVisitorAccess(instructions);
+  const access = sketch.access;
   const [tryingAccess, setTryingAccess] = useState(false);
   const { content } = version;
-  const outline = sketch.pageOutline ?? (content.kind === "custom" ? comparisonDraft(instructions) : undefined);
+  const outline = outlineFor(version, sketch);
   const sections = visibleSections(content);
   const Icon = KIND_ICON[content.kind];
 

@@ -2,7 +2,7 @@
  * Exempelsajter för demon. Simulatorn körs i webbläsaren.
  */
 
-import { choicesFor, explicitVisitorAccess, type SketchChoices } from "./studio-order";
+import { choicesFor, explicitVisitorAccess, outlineFor, type SketchChoices } from "./studio-order";
 
 export type SiteKind = "cafe" | "salon" | "craft" | "custom";
 export type ThemeKey = "amber" | "forest" | "slate" | "night";
@@ -351,6 +351,8 @@ export function applyFollowUp(
   let theme = previous.theme;
   const changed = new Set<SectionId>();
   const notes: string[] = [];
+  let pageOutline = prior.pageOutline;
+  let changedHeadline: string | undefined;
 
   const nextTheme = detectTheme(prompt, theme);
   if (nextTheme !== theme) {
@@ -365,9 +367,16 @@ export function applyFollowUp(
     notes.push("lade till en bokningssektion");
   }
   if (/(kort|kortare|enklare)/.test(text)) {
-    content.hero.lead = content.hero.lead.split(/[,.]/)[0] + ".";
-    changed.add(target ?? "hero");
-    notes.push("kortade texterna");
+    const visible = outlineFor(previous, prior);
+    const lead = visible?.intro ?? content.hero.lead;
+    const firstPhrase = lead.split(/[,.;!?]|\s+och\s+/iu)[0]?.trim();
+    const short = firstPhrase ? firstPhrase.split(/\s+/u).slice(0, 10).join(" ") + "." : lead;
+    if (short !== lead) {
+      content.hero.lead = short;
+      if (visible) pageOutline = { ...visible, intro: short };
+      changed.add("hero");
+      notes.push("kortade inledningen");
+    }
   }
   if (/(pris|meny|fler|lägg till)/.test(text) && !/(bok)/.test(text)) {
     const extra =
@@ -386,10 +395,13 @@ export function applyFollowUp(
   }
   if (
     /(rubrik|titel|slogan|hero|rubriken)/.test(text) ||
-    (target === "hero" && notes.length === 0)
+    (target === "hero" && notes.length === 0 && !/(kort|enklare)/.test(text))
   ) {
-    const alternatives = content.kind === "custom" ? [content.brand, previous.prompt] : HERO_ALTERNATIVES[content.kind];
-    content.hero.title = alternatives.find((alt) => alt !== content.hero.title) ?? alternatives[0];
+    const visible = pageOutline ?? outlineFor(previous, prior);
+    const alternatives = content.kind === "custom" ? [content.brand, visible?.headline ?? previous.prompt] : HERO_ALTERNATIVES[content.kind];
+    const currentTitle = prior.headline ?? visible?.headline ?? content.hero.title;
+    content.hero.title = /[“”"]([^“”"]+)[“”"]/u.exec(prompt)?.[1] ?? alternatives.find((alt) => alt !== currentTitle) ?? alternatives[0];
+    changedHeadline = content.hero.title;
     changed.add("hero");
     notes.push("skrev en ny rubrik");
   }
@@ -404,11 +416,13 @@ export function applyFollowUp(
   if (notes.length === 0) notes.push("sparade ditt önskemål till bygget");
 
   const summary = notes.join(", ");
-  const accessChange = prior.access ? explicitVisitorAccess(prompt) : undefined;
+  const accessChange = explicitVisitorAccess(prompt);
   return {
     id: `v${number}`,
     sketchChoices: {
       ...prior, requests: [...prior.requests, target ? SECTION_LABELS[target] + " – " + prompt : prompt],
+      ...(pageOutline && { pageOutline }),
+      ...(changedHeadline && { headline: changedHeadline }),
       ...(accessChange && { access: accessChange }),
       ...(accessChange === "open" && { features: prior.features?.filter((f) => f.id !== "supabase-auth" && f.id !== "clerk-auth") }),
       ...(nextTheme !== previous.theme && { design: undefined }),

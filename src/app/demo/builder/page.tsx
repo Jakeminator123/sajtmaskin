@@ -18,7 +18,9 @@ export default async function DemoBuilderPage({ searchParams }: {
     redirect("/atlas/mall" + query);
   }
   if (params?.source === GUIDED_BUILD_SOURCE && params.project && (params.promptId || params.chatId)) {
-    return <StudioInit key={params.project} project={params.project} />;
+    const { getCurrentUserFromCookies } = await import("@/lib/auth/auth");
+    const owner = await getCurrentUserFromCookies();
+    return <StudioInit key={params.project} project={params.project} ownerId={owner?.id ?? null} />;
   }
   const access = await demoAlinaAccess();
   return <DemoWorkspace liveAlina={access.voice} liveAdvice={access.text} />;

@@ -56,6 +56,7 @@ describe("demons start och arbetsyta", () => {
     saveSketch(studioDraftKey, createInitialVersion(idea, "auto"), "site");
     const requests: Array<{ prompt: string; guidedBuild: { choices: { dossierIds: string[] } } }> = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (url === "/api/auth/me") return Response.json({ success: true, authenticated: true, user: { id: "owner" } });
       if (url === "/api/prompts") {
         requests.push(JSON.parse(String(init?.body)));
         return Response.json({ success: true, projectId: "bank", promptId: "bestallning" });
@@ -71,7 +72,7 @@ describe("demons start och arbetsyta", () => {
     expect(requests).toHaveLength(1);
     expect(requests[0].prompt).toContain(idea);
     expect(requests[0].guidedBuild.choices.dossierIds).toContain("supabase-auth");
-    expect(readSketch(deliveryDraftKey("bank"))?.version.sketchChoices?.access).toBe("account");
+    expect(readSketch(deliveryDraftKey("bank", "owner"))?.version.sketchChoices?.access).toBe("account");
     expect(takeGuidedStart("bank", "bestallning")).toBe(true);
     expect(takeGuidedStart("bank", "bestallning")).toBe(false);
   });

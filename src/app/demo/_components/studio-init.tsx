@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useBuilderPageController } from "@/app/builder/useBuilderPageController";
+import { useAuthStore } from "@/lib/auth/auth-store";
 import { deliveryDraftKey } from "../_lib/studio-order";
 import { decodeSketch, sketchSnapshot } from "../_lib/studio-storage";
 import { LabLogo } from "./lab-logo";
@@ -19,7 +20,7 @@ function subscribeToStorage(update: () => void) {
   return () => window.removeEventListener("storage", update);
 }
 
-export function StudioInit({ project }: { project: string }) {
+export function StudioInit({ project, ownerId }: { project: string; ownerId: string | null }) {
   const router = useRouter();
   const params = useSearchParams();
   // The normal controller writes the accepted chat id during its stream. Keep that
@@ -31,7 +32,9 @@ export function StudioInit({ project }: { project: string }) {
     },
   }), [router]);
   const vm = useBuilderPageController(workspaceRouter);
-  const snapshot = useSyncExternalStore(subscribeToStorage, () => sketchSnapshot(deliveryDraftKey(project)), () => null);
+  const currentOwner = useAuthStore((auth) => auth.isInitialized ? auth.user?.id ?? null : ownerId);
+  const snapshot = useSyncExternalStore(subscribeToStorage, () => ownerId && currentOwner === ownerId
+    ? sketchSnapshot(deliveryDraftKey(project, ownerId)) : null, () => null);
   const sketch = useMemo(() => decodeSketch(snapshot)?.version, [snapshot]);
   const chatId = vm.chatId ?? params.get("chatId");
   const selected = vm.activeVersionId
@@ -51,6 +54,7 @@ export function StudioInit({ project }: { project: string }) {
 
   const paused = vm.isAwaitingInput || vm.isAwaitingPlanApproval;
   const failed = vm.previewLifecycle === "failed" || vm.versionlessAborted || vm.authModalReason || selected?.verificationState === "failed";
+  const canLeave = !vm.isAnyStreaming && !vm.isCreatingChat && (paused || failed || (!chatId && vm.initialPrompt));
   const status = paused ? "Byggmotorn behöver ditt svar" : failed ? "Bygget behöver din hjälp"
     : ready ? "Öppnar din färdiga sajt" : vm.isAnyStreaming || vm.isCreatingChat ? "Bygger första versionen"
       : vm.previewPending || selected ? "Kontrollerar förhandsvisningen" : vm.initialPrompt ? "Din beställning är sparad" : "Öppnar din beställning";
@@ -67,9 +71,9 @@ export function StudioInit({ project }: { project: string }) {
     </section>
     <div className="relative flex flex-wrap items-center justify-between gap-2 px-5 pb-4 text-xs text-[var(--lab-muted)]">
       <span>{vm.previewBuildError?.message || "Din skiss ligger kvar här tills första versionen är klar."}</span>
-      <Link href={href} className="inline-flex items-center gap-1.5 text-white/85 underline-offset-4 hover:underline">
+      {canLeave && <Link href={href} className="inline-flex items-center gap-1.5 text-white/85 underline-offset-4 hover:underline">
         {paused ? "Svara på byggmotorns fråga" : "Öppna beställningen i byggaren"} <ArrowUpRight className="size-3" />
-      </Link>
+      </Link>}
     </div>
   </main>;
 }
