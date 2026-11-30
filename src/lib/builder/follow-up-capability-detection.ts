@@ -33,7 +33,7 @@ import {
   type CapabilityVocabularyEntry,
 } from "./follow-up-capability-vocabulary";
 import { outsidePageSubject } from "./page-subject";
-import { isCapabilityNegated, isTermFullyNegated } from "./prompt-negation";
+import { excludesPageImages, isCapabilityNegated, isTermFullyNegated } from "./prompt-negation";
 
 export type CapabilitySpecificityTier = "generic" | "specific" | "beyond-dossier";
 
@@ -364,9 +364,10 @@ const galleryMentions = [
   ...GALLERY_LIGHTBOX_PATTERNS,
 ];
 
-export function isGalleryFullyNegated(prompt: string): boolean {
+export function excludesImageGallery(prompt: string): boolean {
   const mentioned = galleryMentions.filter((term) => term.test(prompt));
-  return mentioned.length > 0 && mentioned.every((term) => isTermFullyNegated(prompt, term));
+  if (mentioned.length) return mentioned.every((term) => isTermFullyNegated(prompt, term));
+  return excludesPageImages(prompt);
 }
 
 /**

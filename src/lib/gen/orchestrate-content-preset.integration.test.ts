@@ -85,21 +85,36 @@ describe("content subjects from Byggval through brief and generation", () => {
     ]);
   });
 
+  const noGallery = "En textsida utan bilder eller galleri. Besökaren ska boka en tid.";
+  const noImages = "En textsida utan bilder. Besökaren ska boka en tid.";
   it.each([
-    { extra: "", pickGallery: false, expectGallery: false },
-    { extra: "", pickGallery: true, expectGallery: true },
-    { extra: " Visa klickbara bilder i en egen sektion.", pickGallery: false, expectGallery: true },
-  ])("keeps the booking order and resolves a conflicting gallery brief ($pickGallery, '$extra')", async ({
-    extra, pickGallery, expectGallery,
+    { prompt: noGallery, detectedIds: ["booking"], pickGallery: false, expectGallery: false },
+    { prompt: noGallery, detectedIds: ["booking"], pickGallery: true, expectGallery: true },
+    { prompt: noImages, detectedIds: ["booking"], pickGallery: false, expectGallery: false },
+    { prompt: noImages, detectedIds: ["booking"], pickGallery: true, expectGallery: true },
+    { prompt: "Endast text.", detectedIds: [], pickGallery: false, expectGallery: false },
+    { prompt: "Create a website without any photos.", detectedIds: [], pickGallery: false, expectGallery: false },
+    { prompt: "Endast text, inget bildgalleri.", detectedIds: [], pickGallery: false, expectGallery: false },
+    { prompt: "Ingen bild i sidhuvudet.", detectedIds: [], pickGallery: false, expectGallery: true },
+    { prompt: "En textsida utan bilder i sidhuvudet.", detectedIds: [], pickGallery: false, expectGallery: true },
+    {
+      prompt: "Ingen bild i sidhuvudet. Visa ett galleri med klickbara bilder längre ned.",
+      detectedIds: ["gallery-lightbox"], pickGallery: false, expectGallery: true,
+    },
+    {
+      prompt: noGallery + " Visa klickbara bilder i en egen sektion.",
+      detectedIds: ["booking", "gallery-lightbox"], pickGallery: false, expectGallery: true,
+    },
+  ])("resolves a conflicting gallery brief for '$prompt' (gallery picked: $pickGallery)", async ({
+    prompt, detectedIds, pickGallery, expectGallery,
   }) => {
-    const prompt = "En textsida utan bilder eller galleri. Besökaren ska boka en tid." + extra;
     const dossierIds = pickGallery ? ["calcom-booking", "gallery-lightbox"] : ["calcom-booking"];
     const meta = buildInitBuildChoicesMeta({
       ...DEFAULT_INIT_BUILD_CHOICES, buildTarget: "app", siteType: "appshell", hero: { kind: "none" },
       primaryDossierId: "calcom-booking", dossierIds,
     });
     const detected = detectFollowUpCapabilities(prompt, { mode: "init" });
-    expect(detected.capabilityIds).toEqual(extra ? ["booking", "gallery-lightbox"] : ["booking"]);
+    expect(detected.capabilityIds).toEqual(detectedIds);
     const input = generationInput(prompt, {
       ...meta, initBuildChoices: meta, scaffoldMode: "manual",
       brief: { requestedCapabilities: ["booking", "gallery-lightbox"] },

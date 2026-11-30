@@ -137,6 +137,25 @@ export function negatedWindowRanges(prompt: string): Array<{ start: number; end:
   }));
 }
 
+// Limit a page-wide media veto to a text-only page or an unqualified image
+// exclusion. A header, section, subject or image type can have its own rules.
+const TEXT_ONLY_PAGE = /^(?:endast text|bara text|enbart text|text only|only text)$/iu;
+const PAGE_SUBJECT = /^(?:(?:bygg|skapa|gör|build|create|make)\s+)?(?:(?:en|ett|hela|a|the|the entire)\s+)?(?:(?:text|hem)?sida(?:n)?|(?:sajt|webbplats)(?:en)?|page|website|site)$/iu;
+const ALL_PAGE_IMAGES = /^(?:(?:några|any)\s+)?(?:bilder|foton|images|photos|pictures)(?:\s+(?:alls|anywhere))?$/iu;
+
+export function excludesPageImages(prompt: string): boolean {
+  return prompt.split(CLAUSE_BOUNDARY_RE).some((clause) => {
+    const text = clause.trim();
+    if (TEXT_ONLY_PAGE.test(text)) return true;
+    for (const match of text.matchAll(NEGATION_TERM_RE)) {
+      const subject = text.slice(0, match.index).trim();
+      const object = text.slice(match.index + match[0].length).trim();
+      if ((!subject || PAGE_SUBJECT.test(subject)) && ALL_PAGE_IMAGES.test(object)) return true;
+    }
+    return false;
+  });
+}
+
 function negatedWindows(prompt: string): string[] {
   const text = String(prompt ?? "");
   return negatedWindowRanges(text)
