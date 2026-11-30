@@ -147,7 +147,10 @@ Dossier-scopade `env.example` och pipeline-`.env.local` beskrivs i
 bevarande, redesign-upplåsning och F3-capability-scope. Scaffold och variant
 fryses normalt, routes är ett golv och capabilities bevaras. Explicit
 borttagning vinner över promptinferens, tidigare brief, filbevis och
-godkännanden; delade dossierpaths behålls för kvarvarande ägare.
+godkännanden; delade dossierpaths behålls för kvarvarande ägare. En capability
+vars alla dossiers bara är instruktioner (inga filer, env-nycklar eller
+beroenden) återställs inte av golvet: den har inget eget att tappa, och
+instruktionerna hör bara hemma i den runda som ber om saken.
 
 I F3 begränsas capability-golvet till aktuell beställning, durabla
 godkännanden och basversionens filbevis, även när resultatet är tomt.

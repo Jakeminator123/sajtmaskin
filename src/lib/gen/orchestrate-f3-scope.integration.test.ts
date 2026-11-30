@@ -319,3 +319,59 @@ describe("resolveOrchestrationBase — explicit capability removal", () => {
     expect(base.dossierSelection?.selected ?? []).toEqual([]);
   });
 });
+
+// Prod chat 92c84c88 (2026-11-28..30): a pasted slogan containing "game" set
+// `interactive-game` once, and the can-only-grow floor then re-selected the
+// instruction-only game dossier on five unrelated follow-ups.
+describe("resolveOrchestrationBase — instruction-only capabilities and the floor", () => {
+  const selectedIds = (base: Awaited<ReturnType<typeof resolveOrchestrationBase>>) =>
+    (base.dossierSelection?.selected ?? []).map((selected) => selected.entry.id);
+
+  it("does not re-select the game dossier on a follow-up that is not about a game", async () => {
+    // The owner's actual next message in that chat.
+    const prompt =
+      "lägg en sportsnavigator knapp på första sidan längst upp lägg den bredvid business navigator knappen. flytta språk till längst ut till höger";
+    const base = await resolveOrchestrationBase(
+      baseInput({
+        prompt,
+        rawPrompt: prompt,
+        routePlanPrompt: prompt,
+        buildSpecPrompt: prompt,
+        contractsPrompt: prompt,
+        capabilitiesPrompt: prompt,
+        scaffoldMatchPrompt: prompt,
+        lifecycleStage: "design",
+        followUpContract: followUpContract(["interactive-game", "gallery-lightbox"]),
+        previousFilePaths: ["app/page.tsx", "components/site-header.tsx"],
+      }),
+    );
+
+    // Out of the floor that is persisted for the next round, so the chat heals.
+    expect(base.dossierRequestedCapabilities).toEqual(["gallery-lightbox"]);
+    expect(selectedIds(base)).not.toContain("interactive-game-loop");
+    // An established capability with a file of its own is still protected.
+    expect(selectedIds(base)).toContain("gallery-lightbox");
+  });
+
+  it("still selects the game dossier on a follow-up that asks for a game", async () => {
+    const prompt = "Lägg till ett litet spel där man fångar bollar och samlar poäng.";
+    const base = await resolveOrchestrationBase(
+      baseInput({
+        prompt,
+        rawPrompt: prompt,
+        routePlanPrompt: prompt,
+        buildSpecPrompt: prompt,
+        contractsPrompt: prompt,
+        capabilitiesPrompt: prompt,
+        scaffoldMatchPrompt: prompt,
+        lifecycleStage: "design",
+        capabilities: { ...noCapabilities, needsGame: true },
+        followUpContract: followUpContract([]),
+        previousFilePaths: ["app/page.tsx"],
+      }),
+    );
+
+    expect(base.dossierRequestedCapabilities).toContain("interactive-game");
+    expect(selectedIds(base)).toContain("interactive-game-loop");
+  });
+});
