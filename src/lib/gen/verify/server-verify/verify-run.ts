@@ -234,6 +234,8 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
   if (!lease.proceed) { inflight.delete(input.versionId); return stop(lease.reason); }
   const runId = lease.runId;
   let attemptId: number | undefined;
+  let quickBillingOwner: string | undefined;
+  let quickVerificationTerminal = false;
   let failedProductClaim: Parameters<typeof reopenFailedProductPostcheckRun>[0] | null = null;
   let revision: string | null = null;
   const budgetTarget = () => ({ chatId: input.chatId, versionId: input.versionId, runId, filesRevision: revision! });
@@ -253,6 +255,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
     const target = await getServerPostcheckTarget(input.chatId, input.versionId);
     if (expired()) return stop("postchecks_deadline");
     if (!target) return stop("stored_owner_unavailable", false);
+    if (target.quickCampaign) quickBillingOwner = target.userId;
     if (!target.latest) return stop("newer_version", false);
     if (!target.imported && !target.hasBilling) return stop("billing_marker_missing", false);
     if (target.version.edit_kind !== null && target.version.edit_kind !== "imported_repo") return stop("edit_provenance", false);
@@ -279,12 +282,16 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
     if (!target.imported && paid.status !== "ready") return stop("history_unknown", true);
     // Import has a separate, non-paid, non-mutating F2 control contract.
     if (target.imported && snapshot.lifecycleStage !== "design") return stop("import_stage", false);
-    const policy = target.imported ? {
+    const storedPolicy = target.imported ? {
       previewPolicy: "fidelity2" as const, verificationPolicy: "strict" as const,
       preview: { canStartPreview: true, hasBuildBreakingFindings: false },
       postChecks: { materializeImages: false, willRunQualityGate: true, qualityGatePlanned: true },
       serverVerify: { run: false, reason: "import_postchecks_resume", diagnosticOnly: false },
     } : paid.status === "ready" ? paid.snapshot.startPolicy : null;
+    const policy = target.quickCampaign && storedPolicy ? {
+      ...storedPolicy,
+      postChecks: { ...storedPolicy.postChecks, willRunQualityGate: true, qualityGatePlanned: true },
+    } : storedPolicy;
     if (!policy) return stop("history_unknown", true);
     const savedPreviewBlocks = !policy.preview.canStartPreview || policy.preview.hasBuildBreakingFindings;
     if (savedPreviewBlocks && (target.imported || (paid.status === "ready" && paid.snapshot.filesRevision === revision))) {
@@ -477,10 +484,12 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
           const result = await completeServerPostchecks(budgetTarget());
           if (result.status !== "resume_settled") return stop("resume_receipt_unavailable");
         }
+        quickVerificationTerminal = (outcome.kind === "stop" && !outcome.retryable) ||
+          (outcome.kind === "superseded" && outcome.cause === "newer_version");
         return outcome;
       } finally {
         await flushPendingUsageWrites();
-        if (target.hasBilling) await settleExistingGenerationBillingIfPresent({ chatId: input.chatId, versionId: input.versionId, userId: target.userId }).catch(error => {
+        if (target.hasBilling && !target.quickCampaign) await settleExistingGenerationBillingIfPresent({ chatId: input.chatId, versionId: input.versionId, userId: target.userId }).catch(error => {
           warnLog("engine", "Postchecks billing settlement deferred", { error: String(error) });
         });
       }
@@ -490,8 +499,15 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
     // Unknown crashes never refund the durable reservation.
     return stop("postchecks_unavailable");
   } finally {
-    await releaseVerifyLease(input.versionId, runId);
-    inflight.delete(input.versionId);
+    try {
+      await releaseVerifyLease(input.versionId, runId);
+    } finally {
+      inflight.delete(input.versionId);
+      if (quickBillingOwner) await settleExistingGenerationBillingIfPresent({ chatId: input.chatId,
+        versionId: input.versionId, userId: quickBillingOwner, quickVerificationTerminal }).catch(error => {
+        warnLog("engine", "Quick verification billing settlement deferred", { error: String(error) });
+      });
+    }
   }
 }
 

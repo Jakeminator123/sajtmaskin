@@ -253,13 +253,14 @@ describe("late SMTP sync for quick builder activation", () => {
     version: 1, projectId: "project_1", chatId: "chat_1", initialVersionId: "version_1",
     priorTextEdits: 0, expiresAt: 1, activationMailId: mailEvent.messageId,
   };
-  it("binds the exact accepted message to the same initial project under the invitation lock", async () => {
+  it.each([1, "1"])("binds the accepted message under the invitation lock with page id %j", async (pageId) => {
+    state.lockedPage.id = pageId as number;
     state.lockedPage.slug = "acme-ab";
     state.lockedPageExtra = { quickBuilder: marker };
     const input = { ...mailEvent, pageId: 1, slug: "acme-ab" };
     expect((await recordKostnadsfriMailEventForSubscribedPage(input)).status).toBe("created");
     const [attempt] = state.activationBinds;
-    expect(attempt.params).toEqual(["acme-ab", 1, "project_1", "chat_1", "version_1"]);
+    expect(attempt.params).toEqual(["acme-ab", pageId, "project_1", "chat_1", "version_1"]);
     expect(attempt.sql).toMatch(/"invitation_slug" = .*"kostnadsfri_page_id" = .*"project_id" = .*"initial_chat_id" = .*"initial_version_id" = .*"mail_message_id" is null/);
     expect(attempt.messageId).toBe(mailEvent.messageId);
     expect((await recordKostnadsfriMailEventForSubscribedPage(input)).status).toBe("duplicate");

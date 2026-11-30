@@ -148,6 +148,18 @@ afterEach(() => {
 });
 
 describe("openQuickBuilder transaction", () => {
+  it.each([
+    { pageId: 17, acceptedAt: "2026-11-01T09:00:00Z", shouldBind: true },
+    { pageId: 18, acceptedAt: "2026-11-01T09:00:00Z", shouldBind: false },
+    { pageId: 17, acceptedAt: null, shouldBind: false },
+  ])("validates the exact page and SMTP acceptance at activation ($pageId, $acceptedAt)", async ({ pageId, acceptedAt, shouldBind }) => {
+    const mailId = "a".repeat(32);
+    fixture.db.prepare("INSERT INTO kostnadsfri_mail_events (message_id, slug, kostnadsfri_page_id, outcome, smtp_accepted_at) VALUES (?, ?, ?, 'accepted', ?)")
+      .run(mailId, slug, pageId, acceptedAt);
+    await openQuickBuilder({ ...input, correlation: `kostnadsfri-klick/rent/${mailId}` });
+    expect(persistedRows().entitlements[0].mail_message_id).toBe(shouldBind ? mailId : null);
+  });
+
   it("publishes one ordinary project, editable v1 and baseline across concurrent opens and replays", async () => {
     const [first, second] = await Promise.all([openQuickBuilder(input), openQuickBuilder({ ...input, sessionId: "second-session" })]);
     const replay = await openQuickBuilder(input);

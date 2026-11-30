@@ -4,6 +4,7 @@ import type { QuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { newQuickDemo, acceptsQuickKey, readQuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { quickMailCorrelationFromView } from "@/lib/kostnadsfri/quick-mail-link";
+import { sameKostnadsfriPageId } from "@/lib/kostnadsfri/page-id";
 
 const state = vi.hoisted(() => ({ page: null as KostnadsfriPage | null, reads: 0, writes: 0 }));
 vi.mock("@/lib/db/client", () => ({
@@ -43,6 +44,22 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("short first-party mail links", () => {
+  it("joins only the same positive integer across the hosted and freshly migrated schemas", () => {
+    expect(sameKostnadsfriPageId("13", 13)).toBe(true);
+    for (const malformed of [null, "", "013", "13.0", "13e0", -13, 13.1, 2 ** 31]) {
+      expect(sameKostnadsfriPageId(malformed, malformed)).toBe(false);
+      expect(sameKostnadsfriPageId(malformed, 13)).toBe(false);
+    }
+    expect(sameKostnadsfriPageId("13", 14)).toBe(false);
+  });
+  it("opens both original capabilities when pg returns the bigint page id as text", async () => {
+    state.page = { ...state.page!, id: "13" } as unknown as KostnadsfriPage;
+    const { view, image } = (await registerQuickMailLink(slug, company, trace))!;
+    expect((await resolveQuickReadToken(view))?.page.id).toBe("13");
+    expect((await resolveQuickImageToken(image))?.page.id).toBe("13");
+    expect(await resolveQuickReadToken(image)).toBeNull();
+    expect((await registerQuickMailLink(slug, company, trace))?.view).toBe(view);
+  });
   it("recovers the same tokens on retry, separates messages and image scope, and resolves the trace only on the server", async () => {
     const one = (await registerQuickMailLink(slug, company, trace))!;
     const again = (await registerQuickMailLink(slug, company, trace))!;

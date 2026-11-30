@@ -31,6 +31,7 @@ export function QuickDemoPage({
   initialRemaining,
 }: Props) {
   const [remaining, setRemaining] = useState(initialRemaining);
+  const [verifying, setVerifying] = useState(0);
   const [canBuild, setCanBuild] = useState(false);
   const [inBuilder, setInBuilder] = useState(false);
   const [switchAccount, setSwitchAccount] = useState(false);
@@ -72,6 +73,7 @@ export function QuickDemoPage({
           setCanBuild(Boolean(state.canEdit || state.canStart));
           setInBuilder(Boolean(state.inBuilder));
           setRemaining(state.remaining);
+            setVerifying(state.verifying ?? 0);
         })
         .catch(() => {});
     }
@@ -146,6 +148,7 @@ export function QuickDemoPage({
           {canBuild && (
             <span className="text-xs text-zinc-300">
               {remaining === 1 ? "1 fri kodändring kvar" : `${remaining} fria kodändringar kvar`}
+              {verifying > 0 && ` · ${verifying} verifieras`}
             </span>
           )}
           <button className={secondary} type="button" onClick={download} disabled={Boolean(busy)}>

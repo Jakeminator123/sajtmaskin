@@ -391,6 +391,22 @@ describe("ONE generation/cron postchecks core", () => {
     expect(repo.promoteVersion).toHaveBeenCalledWith("v", "Automatic verification passed.", "holder");
     expect(budget.completeServerPostchecks).toHaveBeenCalledTimes(1);
   });
+  it.each([true, false])("runs the final gate for quick builder follow-up even with skip policy (pass=%s)", async passed => {
+    target.quickCampaign = true;
+    const check = { check: "build", passed, exitCode: passed ? 0 : 1, output: "", durationMs: 1 };
+    vi.mocked(gate.runQualityGateOnExportable).mockResolvedValue({ results: [check], verifyLaneDurationMs: 1,
+      firstFailureCheck: passed ? null : "build", jobStartedAt: null, jobFinishedAt: null });
+    vi.mocked(promoteGuard.assertPromoteAllowed).mockResolvedValue({ allowed: true });
+    vi.mocked(repo.promoteVersion).mockResolvedValue(target.version);
+    const outcome = await runVersionPostchecks(input);
+    expect(gate.runQualityGateOnExportable).toHaveBeenCalledTimes(1);
+    expect(outcome).toMatchObject(passed ? { kind: "continue", promoted: true } : { kind: "stop", reason: "quality_gate_failed" });
+    expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+      chatId: "c", versionId: "v", userId: "u", quickVerificationTerminal: !passed,
+    });
+    expect(vi.mocked(lease.releaseVerifyLease).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(billing.settleExistingGenerationBillingIfPresent).mock.invocationCallOrder[0]!);
+  });
   it.each(["image", "preview", "persist", "product", "renew"])("original deadline exhausted during %s stops before another phase/model/gate", async phase => {
     const expire = () => vi.mocked(Date.now).mockReturnValue(deadline);
     if (phase === "image") vi.mocked(images.prepareVersionImages).mockImplementationOnce(async () => { expire(); return { kind: "stopped", persisted: false } as never; });

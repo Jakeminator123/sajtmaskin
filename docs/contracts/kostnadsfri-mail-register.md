@@ -7,6 +7,19 @@ klassas inte om.
 
 ## Snabbspårets byggprojekt i företagsregistret
 
+Inför sändning kan JakobScrape anropa `POST /api/kostnadsfri` med `x-api-key`,
+företagsprofilen, `quickPreview: true` och
+`quickMailTrace: { mailId, variant }`. `mailId` är utskickets 32 gemena
+hextecken och `variant` är `rent` eller `animated`. Samma förberedelse för
+samma inbjudan och mejl återanvänder länkarna. Ett uppföljningsmejl får ett eget id.
+
+- `quickMailUrl` är knappens och textdelens färdiga adress under `/q/`. Bevara
+  dess ägarfragment när det finns. Mottagaren ser förslaget direkt och väljer själv att öppna byggaren.
+- `quickPreviewImageUrl` finns när en faktisk skärmbild är redo. Den har en
+  separat nyckel under `/q-image/`. Bildhämtning skapar varken klick, demokonto eller projekt.
+- `quickPreviewUrl` är den längre reservadressen för samma förslag.
+  Spara utskickets utfärdade adresser före SMTP så att ett återförsök använder samma innehåll.
+
 `GET /api/kostnadsfri` returnerar `pages[].quickBuilder` per företag.
 Fältet kan saknas hos en äldre API-version. Värdet `null` betyder att
 bygguppgifterna saknas eller att projektets bindning inte kan verifieras.
@@ -14,7 +27,7 @@ bygguppgifterna saknas eller att projektets bindning inte kan verifieras.
 | Fält | Betydelse |
 |---|---|
 | `activated` | Grundversionen finns i den chatt och det projekt som bundits till inbjudan. |
-| `completedEdits` | Antalet distinkta slutförda `quick_followup_1`–`quick_followup_3` med sparad motorversion i samma chatt, även medan kostnadsavstämningen pågår. |
+| `completedEdits` | Antalet distinkta `quick_followup_1`–`quick_followup_3` som har förbrukat en fri ändring (`campaign_free_applied`) med revisionskvitto för en godkänd, befordrad motorversion i samma chatt. En pågående verifiering ger noll. En senare redigering av versionsraden bevarar kvittot för den redan förbrukade ändringen. |
 | `mailMessageId` | Kampanjbindningens mejl-id med matchande SMTP-acceptans för företaget, annars `null`. |
 
 En inbjudan utan aktiverat byggprojekt ger `{ "activated": false, "completedEdits": 0, "mailMessageId": null }`.

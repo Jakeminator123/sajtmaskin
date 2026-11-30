@@ -26,6 +26,7 @@ import {
 import { buildKostnadsfriProfileFallback } from "@/lib/kostnadsfri/company-profile";
 import { unsubscribedAtFromExtra } from "@/lib/kostnadsfri/unsubscribe";
 import { readQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
+import { sameKostnadsfriPageId } from "@/lib/kostnadsfri/page-id";
 import { assertDbConfigured } from "./shared";
 import type { KostnadsfriPage } from "./shared";
 import { isAdminEmail } from "./users";
@@ -476,7 +477,7 @@ export async function recordKostnadsfriMailEventForSubscribedPage(
     // Seed and receipt both lock the invitation. Only its original activation can fill the binding.
     const event = record.event;
     const marker = event.outcome === "accepted" && event.smtp_accepted_at &&
-      event.slug === page.slug && event.kostnadsfri_page_id === page.id
+      event.slug === page.slug && sameKostnadsfriPageId(event.kostnadsfri_page_id, page.id)
       ? readQuickBuilderCampaignMarker(page.extra_data) : null;
     if (marker && marker.activationMailId === event.message_id) {
       await tx.update(kostnadsfriCampaignEntitlements)

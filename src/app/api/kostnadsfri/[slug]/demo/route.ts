@@ -101,12 +101,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       }
       const marker = readQuickBuilderCampaignMarker(page.extra_data);
       let remaining = QUICK_EDIT_LIMIT - draft.completed.length;
+      let verifying = 0;
       if (marker && (canEdit || canStart) && draft.demoUserId) {
         const policy = await getKostnadsfriCampaignPolicy({ projectId: marker.projectId, chatId: marker.chatId, userId: draft.demoUserId, phase: "continuation" });
         remaining = policy?.quickRemaining ?? 0;
+        verifying = policy?.quickVerifying ?? 0;
       }
       if (command.kind === "view") track("snabbvisning");
-      return withSession(reply({ remaining, canEdit, canStart, inBuilder: Boolean(marker && (canEdit || canStart)), paused: quickEditingPaused(draft) }));
+      return withSession(reply({ remaining, verifying, canEdit, canStart, inBuilder: Boolean(marker && (canEdit || canStart)), paused: quickEditingPaused(draft) }));
     }
     if (command.kind === "download") {
       track("nedladdning");

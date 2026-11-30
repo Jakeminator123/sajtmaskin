@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, ne } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import {
@@ -13,10 +13,13 @@ import {
 } from "@/lib/db/schema";
 import { isPageAccessible } from "@/lib/kostnadsfri";
 import { readVerifiedKostnadsfriCampaignReceipt } from "@/lib/kostnadsfri/campaign-receipt";
+import { sameKostnadsfriPageId } from "@/lib/kostnadsfri/page-id";
+import { parseStoredCodeFilesJson } from "@/lib/gen/stored-code-files";
 import {
   hasQuickBuilderCampaignMarker,
   isQuickBuilderCampaignPhase,
   quickBuilderCampaignSlots,
+  readQuickBuilderBillingEntitlementId,
   readQuickBuilderCampaignMarker,
   type KostnadsfriCampaignPhase,
   type QuickBuilderCampaignMarker,
@@ -37,6 +40,7 @@ export type KostnadsfriCampaignPolicy = {
   entitlementId: string;
   benefit: KostnadsfriCampaignBenefit | null;
   quickRemaining?: number;
+  quickVerifying?: number;
 };
 
 export function resolveKostnadsfriCampaignPhase(input: {
@@ -70,6 +74,7 @@ export type KostnadsfriCampaignReservedSlot = {
   phase: KostnadsfriCampaignPhase;
   versionId: string;
   chatId: string;
+  approved?: boolean;
 };
 
 export type KostnadsfriCampaignRestoredSlots = {
@@ -199,7 +204,7 @@ export function activeQuickBuilderCampaignMarker(page: KostnadsfriPage, entitlem
   const marker = readQuickBuilderCampaignMarker(page.extra_data);
   if (process.env.QUICK_KOSTNADSFRI !== "1" || !marker || marker.expiresAt <= Date.now() ||
       !isPageAccessible(page).accessible || unsubscribedAtFromExtra(page.extra_data) ||
-      entitlement.kostnadsfri_page_id !== page.id || entitlement.invitation_slug !== page.slug ||
+      !sameKostnadsfriPageId(entitlement.kostnadsfri_page_id, page.id) || entitlement.invitation_slug !== page.slug ||
       entitlement.project_id !== marker.projectId || entitlement.initial_chat_id !== marker.chatId ||
       entitlement.initial_version_id !== marker.initialVersionId) return null;
   return marker;
@@ -231,11 +236,12 @@ export async function shouldWriteQuickBuilderCampaignMarker(tx: CampaignTransact
   const unavailable = () => new Error("Quick builder campaign benefit is no longer available");
   if (!input.userId) throw unavailable();
   const [existing] = await tx.select({ chatId: generationBillings.chat_id, userId: generationBillings.user_id,
-    entitlementId: generationBillings.campaign_entitlement_id, phase: generationBillings.campaign_phase })
+    campaignEntitlementId: generationBillings.campaign_entitlement_id, campaignPhase: generationBillings.campaign_phase,
+    priceBreakdown: generationBillings.price_breakdown })
     .from(generationBillings).where(eq(generationBillings.version_id, input.versionId)).for("update");
   if (existing) {
-    if (existing.entitlementId === input.entitlementId && existing.phase === input.phase &&
-        existing.chatId === input.chatId && existing.userId === input.userId) return true;
+    if (readQuickBuilderBillingEntitlementId(existing) === input.entitlementId && existing.chatId === input.chatId &&
+        existing.userId === input.userId) return existing.campaignPhase === input.phase;
     throw unavailable();
   }
   const [knownEntitlement] = await tx.select({ pageId: kostnadsfriCampaignEntitlements.kostnadsfri_page_id })
@@ -273,9 +279,75 @@ export async function shouldWriteQuickBuilderCampaignMarker(tx: CampaignTransact
 
 async function readCampaignSlots(tx: CampaignTransaction, entitlementId: string): Promise<KostnadsfriCampaignReservedSlot[]> {
   const rows = await tx.select({ phase: generationBillings.campaign_phase,
-    versionId: generationBillings.version_id, chatId: generationBillings.chat_id })
-    .from(generationBillings).where(eq(generationBillings.campaign_entitlement_id, entitlementId));
-  return rows.filter((row): row is KostnadsfriCampaignReservedSlot => row.phase !== null);
+    versionId: generationBillings.version_id, chatId: generationBillings.chat_id,
+    approved: sql<boolean>`coalesce(${generationBillings.campaign_free_applied}
+      and (${generationBillings.price_breakdown} ->> 'quickBuilderVerifiedRevision') is not null, false)` })
+    .from(generationBillings)
+    .where(eq(generationBillings.campaign_entitlement_id, entitlementId));
+  return rows.flatMap((row) => row.phase ? [{ ...row, phase: row.phase }] : []);
+}
+
+export function hasChangedQuickBuilderFiles(previous: string, candidate: string): boolean {
+  const toFileMap = (source: string) => {
+    const files = parseStoredCodeFilesJson(source);
+    if (!files?.length) return null;
+    const fileMap = new Map(files.map(({ path, content }) => [
+      path.replaceAll("\\", "/").replace(/^(?:\.\/)+/, ""), content.replaceAll("\r\n", "\n"),
+    ]));
+    return fileMap.size === files.length ? fileMap : null;
+  };
+  const before = toFileMap(previous);
+  const after = toFileMap(candidate);
+  return Boolean(before && after && (before.size !== after.size || [...after].some(([path, content]) => before.get(path) !== content)));
+}
+
+/** A slot is provisional until a revision is promoted, passed and different from the customer's prior source. */
+export async function settleQuickBuilderCampaignSlot(tx: CampaignTransaction, input: {
+  entitlementId: string;
+  chatId: string;
+  versionId: string;
+  reservedPhase: QuickBuilderCampaignPhase | null;
+  approvedRevision?: string;
+  verificationTerminal?: boolean;
+}): Promise<{ phase: QuickBuilderCampaignPhase | null; outcome: "pending" | "approved" | "unapproved"; revision?: string }> {
+  if (input.approvedRevision && input.reservedPhase) {
+    return { phase: input.reservedPhase, outcome: "approved", revision: input.approvedRevision };
+  }
+  const unapproved = { phase: null, outcome: "unapproved" } as const;
+  const [version] = await tx.select({ number: engineVersions.versionNumber, files: engineVersions.filesJson,
+    revision: engineVersions.filesRevision,
+    release: engineVersions.releaseState, verification: engineVersions.verificationState,
+    editKind: engineVersions.editKind, projectId: engineChats.projectId,
+    newer: sql<boolean>`exists (select 1 from engine_versions newer where newer.chat_id = ${engineVersions.chatId}
+      and newer.version_number > ${engineVersions.versionNumber})`,
+  }).from(engineVersions).innerJoin(engineChats, eq(engineChats.id, engineVersions.chatId))
+    .where(and(eq(engineVersions.id, input.versionId), eq(engineVersions.chatId, input.chatId))).for("share");
+  if (!version?.revision || version.editKind !== null || version.number <= 1) return unapproved;
+  if (version.release !== "promoted" || version.verification !== "passed") {
+    if (input.verificationTerminal || version.newer || ["failed", "superseded"].includes(version.verification)) return unapproved;
+    return input.reservedPhase ? { phase: input.reservedPhase, outcome: "pending" } : unapproved;
+  }
+  const [entitlement] = await tx.select().from(kostnadsfriCampaignEntitlements)
+    .where(eq(kostnadsfriCampaignEntitlements.id, input.entitlementId)).for("update");
+  if (!entitlement?.initial_version_id || entitlement.initial_version_id === input.versionId ||
+      entitlement.initial_chat_id !== input.chatId || entitlement.project_id !== version.projectId) return unapproved;
+  const [prior] = await tx.select({ files: engineVersions.filesJson }).from(engineVersions)
+    .where(and(eq(engineVersions.chatId, input.chatId), lt(engineVersions.versionNumber, version.number),
+      or(eq(engineVersions.id, entitlement.initial_version_id), and(eq(engineVersions.releaseState, "promoted"),
+        eq(engineVersions.verificationState, "passed")))))
+    .orderBy(desc(engineVersions.versionNumber)).limit(1);
+  if (!prior || !hasChangedQuickBuilderFiles(prior.files, version.files)) return unapproved;
+  if (input.reservedPhase) return { phase: input.reservedPhase, outcome: "approved", revision: version.revision };
+
+  // A previously rejected attempt may pass on a real retry. Reserve again
+  // under the same entitlement lock used by new generations.
+  if (!entitlement.kostnadsfri_page_id) return unapproved;
+  const [page] = await tx.select().from(kostnadsfriPages).where(eq(kostnadsfriPages.id, entitlement.kostnadsfri_page_id));
+  const marker = page && activeQuickBuilderCampaignMarker(page, entitlement);
+  if (!marker) return unapproved;
+  const [phase] = getQuickBuilderAvailableSlots({ marker, requestedPhase: "continuation", chatId: input.chatId,
+    followupVersionId: entitlement.followup_version_id, reservedSlots: await readCampaignSlots(tx, entitlement.id) });
+  return phase ? { phase, outcome: "approved", revision: version.revision } : unapproved;
 }
 
 function canReuseBinding(
@@ -491,7 +563,9 @@ export async function getKostnadsfriCampaignPolicy(input: {
       const marker = activeQuickBuilderCampaignMarker(page, entitlement);
       const slots = marker ? getQuickBuilderAvailableSlots({ marker, requestedPhase: input.phase,
         chatId: input.chatId, followupVersionId: entitlement.followup_version_id, reservedSlots }) : [];
-      return { entitlementId: entitlement.id, quickRemaining: slots.length,
+      const quickVerifying = marker && input.phase === "continuation" && input.chatId === marker.chatId
+        ? reservedSlots.filter((slot) => isQuickBuilderCampaignPhase(slot.phase) && !slot.approved).length : 0;
+      return { entitlementId: entitlement.id, quickRemaining: slots.length + quickVerifying, quickVerifying,
         benefit: slots[0] ? { entitlementId: entitlement.id, phase: slots[0] } : null };
     }
     if ((entitlement.kostnadsfri_page_id && !page) || reservedSlots.some((slot) => isQuickBuilderCampaignPhase(slot.phase))) {

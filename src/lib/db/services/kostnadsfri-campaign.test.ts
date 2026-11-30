@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { engineVersions, generationBillings, kostnadsfriCampaignEntitlements, kostnadsfriPages } from "@/lib/db/schema";
 
 vi.mock("@/lib/db/client", () => ({ db: {}, dbConfigured: false }));
 
@@ -6,7 +7,9 @@ const {
   activeQuickBuilderCampaignMarker,
   decideKostnadsfriCampaignBenefit,
   getQuickBuilderAvailableSlots,
+  hasChangedQuickBuilderFiles,
   resolveKostnadsfriCampaignPhase,
+  settleQuickBuilderCampaignSlot,
 } = await import("./kostnadsfri-campaign");
 
 describe("resolveKostnadsfriCampaignPhase", () => {
@@ -151,6 +154,9 @@ describe("quick builder campaign", () => {
     vi.stubEnv("QUICK_KOSTNADSFRI", "1");
     try {
       expect(activeQuickBuilderCampaignMarker(realPage, entitlement)).toEqual(marker);
+      const pgPage = { ...realPage, id: "7" } as unknown as typeof realPage;
+      expect(activeQuickBuilderCampaignMarker(pgPage, entitlement)).toEqual(marker);
+      expect(activeQuickBuilderCampaignMarker({ ...pgPage, id: "8" } as unknown as typeof realPage, entitlement)).toBeNull();
       for (const invalid of [
         { ...realPage, status: "expired" },
         { ...realPage, expires_at: new Date(0) },
@@ -186,5 +192,69 @@ describe("quick builder campaign", () => {
     expect(getQuickBuilderAvailableSlots({ ...input, reservedSlots: [{ phase: "followup", versionId: "legacy", chatId: marker.chatId }] }))
       .toEqual(["quick_followup_1"]);
     expect(getQuickBuilderAvailableSlots({ ...input, marker: { ...marker, priorTextEdits: 3 } })).toEqual([]);
+  });
+
+  const encode = (files: Array<[string, string]>) => JSON.stringify(files.map(([path, content]) => ({ path, content })));
+  const seedFiles = encode([["app/page.tsx", "baseline\n"], ["public/old.svg", "old"]]);
+  const changedFiles = encode([["app/page.tsx", "baseline\n"]]);
+
+  it("compares actual final files independently of order, path spelling and CRLF, but counts removed files", () => {
+    expect(hasChangedQuickBuilderFiles(seedFiles, encode([["public\\old.svg", "old"], ["./app/page.tsx", "baseline\r\n"]]))).toBe(false);
+    expect(hasChangedQuickBuilderFiles(seedFiles, changedFiles)).toBe(true);
+    expect(hasChangedQuickBuilderFiles(seedFiles, "invalid")).toBe(false);
+  });
+
+  function settlementFixture(options: { verification: string; files?: string; occupied?: string[]; newer?: boolean }) {
+    const version = { number: 2, revision: "verified-revision", files: options.files ?? changedFiles,
+      release: options.verification === "passed" ? "promoted" : "draft", verification: options.verification,
+      editKind: null, projectId: marker.projectId, newer: options.newer ?? false };
+    const currentReads: unknown[] = [];
+    const chain = (rows: unknown[]) => ({
+      innerJoin: () => chain(rows), where: () => chain(rows), orderBy: () => chain(rows), limit: async () => rows,
+      for: async () => rows, then: (onFulfilled: (result: unknown[]) => unknown) => Promise.resolve(rows).then(onFulfilled),
+    });
+    const tx = { select: () => ({ from: (table: unknown) => {
+      const readCount = currentReads.filter((value) => value === table).length;
+      currentReads.push(table);
+      if (table === engineVersions) return chain(readCount === 0 ? [version] : [{ files: seedFiles }]);
+      if (table === kostnadsfriCampaignEntitlements) return chain([{ ...entitlement, id: "ent" }]);
+      if (table === kostnadsfriPages) return chain([realPage]);
+      if (table === generationBillings) return chain((options.occupied ?? []).map(phase => ({ phase, approved: true, versionId: phase, chatId: marker.chatId })));
+      throw new Error("Unexpected quick settlement table");
+    } }) } as unknown as Parameters<typeof settleQuickBuilderCampaignSlot>[0];
+    return { tx, currentReads };
+  }
+
+  it("holds the slot while verification is pending, releases on failure or supersession, and approves a later changed pass", async () => {
+    const input = { entitlementId: "ent", chatId: marker.chatId, versionId: "new-version", reservedPhase: "quick_followup_1" as const };
+    expect(await settleQuickBuilderCampaignSlot(settlementFixture({ verification: "pending" }).tx, input))
+      .toEqual({ phase: "quick_followup_1", outcome: "pending" });
+    for (const verification of ["failed", "superseded"]) {
+      expect(await settleQuickBuilderCampaignSlot(settlementFixture({ verification }).tx, input)).toEqual({ phase: null, outcome: "unapproved" });
+    }
+    expect(await settleQuickBuilderCampaignSlot(settlementFixture({ verification: "pending", newer: true }).tx, input))
+      .toEqual({ phase: null, outcome: "unapproved" });
+    expect(await settleQuickBuilderCampaignSlot(settlementFixture({ verification: "passed", files: seedFiles }).tx, input))
+      .toEqual({ phase: null, outcome: "unapproved" });
+    expect(await settleQuickBuilderCampaignSlot(settlementFixture({ verification: "passed" }).tx, input))
+      .toEqual({ phase: "quick_followup_1", outcome: "approved", revision: "verified-revision" });
+    const replay = settlementFixture({ verification: "failed" });
+    expect(await settleQuickBuilderCampaignSlot(replay.tx, { ...input, approvedRevision: "verified-revision" }))
+      .toEqual({ phase: "quick_followup_1", outcome: "approved", revision: "verified-revision" });
+    expect(replay.currentReads).toHaveLength(0);
+  });
+
+  it("reclaims a free slot after a previous failure without taking a held or fourth slot", async () => {
+    vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+    try {
+      const input = { entitlementId: "ent", chatId: marker.chatId, versionId: "recovered-version", reservedPhase: null };
+      const occupied = ["quick_followup_1", "quick_followup_2"];
+      expect(await settleQuickBuilderCampaignSlot(settlementFixture({ verification: "passed", occupied }).tx, input))
+        .toEqual({ phase: "quick_followup_3", outcome: "approved", revision: "verified-revision" });
+      expect(await settleQuickBuilderCampaignSlot(settlementFixture({ verification: "passed", occupied: [...occupied, "quick_followup_3"] }).tx, input))
+        .toEqual({ phase: null, outcome: "unapproved" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

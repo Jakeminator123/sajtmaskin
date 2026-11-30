@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
@@ -205,8 +205,10 @@ export async function openQuickBuilder(input: Input) {
           .where(
             and(
               eq(kostnadsfriMailEvents.slug, input.slug),
+              eq(kostnadsfriMailEvents.kostnadsfri_page_id, page.id),
               eq(kostnadsfriMailEvents.message_id, reportedId),
               eq(kostnadsfriMailEvents.outcome, "accepted"),
+              isNotNull(kostnadsfriMailEvents.smtp_accepted_at),
             ),
           )
       : [];

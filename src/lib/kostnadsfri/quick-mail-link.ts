@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
 import { quickMailCorrelationReferrer } from "./analytics-paths";
+import { sameKostnadsfriPageId } from "./page-id";
 import type { QuickDemo } from "./quick-access";
 
 export type QuickMailTrace = { mailId: string; variant: "rent" | "animated" };
@@ -42,7 +43,7 @@ export function prepareQuickMailTokens(page: KostnadsfriPage, draft: QuickDemo, 
 }
 
 export function quickMailTraceForToken(key: unknown, page: KostnadsfriPage, draft: QuickDemo, scope: MailScope): QuickMailTrace | null {
-  if (typeof key !== "string" || quickMailPageId(key) !== page.id) return null;
+  if (typeof key !== "string" || !sameKostnadsfriPageId(quickMailPageId(key), page.id)) return null;
   const trace = draft.mailTraces?.[tokenDigest(key)];
   if (!trace || typeof trace.mailId !== "string" || !/^[a-f0-9]{32}$/.test(trace.mailId) ||
       (trace.variant !== "rent" && trace.variant !== "animated")) return null;

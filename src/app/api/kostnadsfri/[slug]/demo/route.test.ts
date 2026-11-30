@@ -62,6 +62,17 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("private demo endpoint", () => {
+  it("shows the owner's confirmed remaining turns and the subset still being verified", async () => {
+    draft.demoUserId = "synthetic";
+    row.extra_data = { quickDemo: draft, quickBuilder: {
+      version: 1, projectId: "demo-project", chatId: "demo-chat", initialVersionId: "v1",
+      priorTextEdits: 0, expiresAt: draft.expiresAt,
+    } };
+    api.policy.mockResolvedValue({ quickRemaining: 2, quickVerifying: 1 });
+    expect(await (await send({ kind: "state", editKey })).json()).toMatchObject({ remaining: 2, verifying: 1, inBuilder: true });
+    expect(await (await send({ kind: "state" })).json()).toMatchObject({ verifying: 0, inBuilder: false });
+  });
+
   it("opens a seeded ordinary builder only after the owner acts and preserves a different login until confirmed", async () => {
     expect((await send({ kind: "builder" })).status).toBe(403);
     expect(api.builder).not.toHaveBeenCalled();

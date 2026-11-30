@@ -11,7 +11,7 @@ vi.mock("@/lib/db/client", async () => {
     read();
     const statement = sqlite.prepare(query);
     statement.setReturnArrays(true);
-    const bindings = Object.fromEntries(params.map((value, index) => [`$${index + 1}`, value]));
+    const bindings = Object.fromEntries(params.map((value, index) => [`$${index + 1}`, typeof value === "boolean" ? Number(value) : value]));
     return { rows: statement.all(bindings) };
   }) };
 });
@@ -21,6 +21,7 @@ const marker = { version: 1, projectId: "project", chatId: "chat", initialVersio
 const active = { id: 7, slug: "bolag", extra_data: { quickBuilder: marker } };
 const legacy = { id: 8, slug: "tidigare", extra_data: null };
 const inactive = { activated: false, completedEdits: 0, mailMessageId: null };
+const insertBilling = "insert into generation_billings (id, campaign_entitlement_id, campaign_phase, version_id, chat_id, campaign_free_applied) values";
 
 beforeEach(() => {
   read.mockReset();
@@ -34,24 +35,25 @@ beforeEach(() => {
       id text, invitation_slug text, kostnadsfri_page_id integer, project_id text,
       initial_chat_id text, initial_version_id text, mail_message_id text);
     create table engine_chats (id text, project_id text);
-    create table engine_versions (id text, chat_id text);
+    create table engine_versions (id text, chat_id text, release_state text, verification_state text, files_revision text default '${id}');
     create table generation_billings (
       id text, campaign_entitlement_id text, campaign_phase text, version_id text, chat_id text,
-      campaign_free_applied integer);
+      campaign_free_applied integer, price_breakdown text default '{"quickBuilderVerifiedRevision":"${id}"}');
     create table kostnadsfri_mail_events (
       message_id text, slug text, kostnadsfri_page_id integer, outcome text, smtp_accepted_at text);
     insert into kostnadsfri_campaign_entitlements values ('ent', 'bolag', 7, 'project', 'chat', 'seed', '${id}');
     insert into engine_chats values ('chat', 'project');
-    insert into engine_versions values ('seed', 'chat'), ('v1', 'chat'), ('v2', 'chat'), ('v3', 'chat');
+    insert into engine_versions (id, chat_id, release_state, verification_state) values ('seed', 'chat', 'draft', 'pending'), ('v1', 'chat', 'promoted', 'passed'),
+      ('v2', 'chat', 'promoted', 'passed'), ('v3', 'chat', 'promoted', 'passed');
     insert into kostnadsfri_mail_events values ('${id}', 'bolag', 7, 'accepted', '2026-11-30T12:00:00Z');
   `);
 });
 afterAll(() => sqlite.close());
 
 describe("quick builder register projection", () => {
-  it("uses one query for marked invitations and counts distinct completed normal-engine phases before settlement", async () => {
+  it("uses one query for marked invitations and counts only distinct approved normal-engine phases", async () => {
     sqlite.exec(`
-      insert into generation_billings values
+      ${insertBilling}
         ('a', 'ent', 'quick_followup_1', 'v1', 'chat', 0),
         ('b', 'ent', 'quick_followup_1', 'v2', 'chat', 1),
         ('c', 'ent', 'quick_followup_2', 'v3', 'chat', 1),
@@ -66,6 +68,34 @@ describe("quick builder register projection", () => {
     expect(rows.get("inga-bevis")).toBeNull();
   });
 
+  it("matches the DEV text page id against its integer foreign key and rejects a different or malformed id", async () => {
+    const get = async (pageId: string) => (await getKostnadsfriQuickBuilderBySlug([{ ...active, id: pageId }])).get("bolag");
+    expect(await get("7")).toEqual({ activated: true, completedEdits: 0, mailMessageId: id });
+    expect(await get("8")).toBeNull();
+    expect(await get("7x")).toBeNull();
+  });
+
+  it.each([
+    ["draft", "pending", 0], ["promoted", "passed", 0],
+    ["draft", "passed", 1], ["promoted", "failed", 1],
+  ])("keeps reserved, unpromoted and failed versions at zero: %s %s %s", async (release, verification, applied) => {
+    sqlite.prepare("update engine_versions set release_state = ?, verification_state = ? where id = 'v1'")
+      .run(release, verification);
+    sqlite.prepare(insertBilling + " ('billing','ent','quick_followup_1','v1','chat',?)")
+      .run(applied);
+    expect((await getKostnadsfriQuickBuilderBySlug([active])).get("bolag")?.completedEdits).toBe(0);
+  });
+
+  it("requires a durable revision receipt for historical approved rows and retains it after later manual source edits", async () => {
+    sqlite.exec(insertBilling + " ('billing','ent','quick_followup_1','v1','chat',1)");
+    sqlite.exec("update generation_billings set price_breakdown = null");
+    expect((await getKostnadsfriQuickBuilderBySlug([active])).get("bolag")?.completedEdits).toBe(0);
+    sqlite.prepare("update generation_billings set price_breakdown = ?").run(JSON.stringify({ quickBuilderVerifiedRevision: id }));
+    sqlite.prepare("update engine_versions set release_state = 'draft', verification_state = 'pending', files_revision = ? where id = 'v1'")
+      .run("b".repeat(32));
+    expect((await getKostnadsfriQuickBuilderBySlug([active])).get("bolag")?.completedEdits).toBe(1);
+  });
+
   it("does not turn old text edits or a seed into a completed builder edit", async () => {
     const row = { ...active, extra_data: { quickBuilder: { ...marker, priorTextEdits: 2 }, quickDemo: { completed: ["a", "b"] } } };
     expect((await getKostnadsfriQuickBuilderBySlug([row])).get("bolag")).toEqual({
@@ -78,10 +108,10 @@ describe("quick builder register projection", () => {
     "update engine_chats set project_id = 'other'",
     "update kostnadsfri_campaign_entitlements set initial_version_id = 'v1'",
     "delete from engine_versions where id = 'seed'",
-    "insert into generation_billings values ('a','ent','quick_followup_1','seed','chat',1)",
-    "insert into generation_billings values ('a','ent','quick_followup_1','missing','chat',1)",
-    "insert into generation_billings values ('a','ent','quick_followup_1','v1','foreign',1)",
-    "update engine_versions set chat_id='foreign' where id='v1'; insert into generation_billings values ('a','ent','quick_followup_1','v1','chat',1)",
+    insertBilling + " ('a','ent','quick_followup_1','seed','chat',1)",
+    insertBilling + " ('a','ent','quick_followup_1','missing','chat',1)",
+    insertBilling + " ('a','ent','quick_followup_1','v1','foreign',1)",
+    "update engine_versions set chat_id='foreign' where id='v1'; " + insertBilling + " ('a','ent','quick_followup_1','v1','chat',1)",
   ])("preserves unknown for an incomplete or mismatched binding: %s", async (sql) => {
     sqlite.exec(sql);
     expect((await getKostnadsfriQuickBuilderBySlug([active])).get("bolag")).toBeNull();

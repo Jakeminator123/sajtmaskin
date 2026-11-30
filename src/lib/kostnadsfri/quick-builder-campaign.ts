@@ -22,6 +22,19 @@ export function isQuickBuilderCampaignPhase(phase: unknown): phase is QuickBuild
   return QUICK_BUILDER_CAMPAIGN_PHASES.some((slot) => slot === phase);
 }
 
+/** A failed attempt keeps its admission identity after releasing its unique slot. */
+export function readQuickBuilderBillingEntitlementId(input: {
+  campaignPhase: unknown;
+  campaignEntitlementId: string | null;
+  priceBreakdown: unknown;
+}): string | null {
+  if (isQuickBuilderCampaignPhase(input.campaignPhase)) return input.campaignEntitlementId;
+  if (input.campaignPhase !== null || input.campaignEntitlementId !== null || !input.priceBreakdown ||
+      typeof input.priceBreakdown !== "object" || Array.isArray(input.priceBreakdown)) return null;
+  const id = (input.priceBreakdown as { quickBuilderEntitlementId?: unknown }).quickBuilderEntitlementId;
+  return typeof id === "string" && id.length > 0 ? id : null;
+}
+
 export function hasQuickBuilderCampaignMarker(extra: unknown): boolean {
   return Boolean(extra && typeof extra === "object" && Object.hasOwn(extra, "quickBuilder"));
 }
