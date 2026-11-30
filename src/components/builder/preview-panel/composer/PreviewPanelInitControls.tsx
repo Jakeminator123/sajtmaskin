@@ -8,8 +8,8 @@ import {
   useContext,
   useId,
   useMemo,
-  useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   ArrowRight,
@@ -29,10 +29,12 @@ import {
 } from "lucide-react";
 
 import {
+  DEFAULT_INIT_BUILD_CHOICES,
   MAX_PAGE_COUNT_CHOICE,
   getCurrentInitBuildChoices,
   isSiteTypeAllowedForTarget,
   setCurrentInitBuildChoices,
+  subscribeInitBuildChoices,
   type BuildTargetChoice,
   type ColorModeChoice,
   type ComplexityChoice,
@@ -470,13 +472,11 @@ export function PreviewPanelInitControls({
   description = "",
   onStart = null,
 }: PreviewPanelInitControlsProps) {
-  // State initieras från den delade storen: panelen av-/ommonteras när
-  // välkomstläget döljs under en skapning, och vid en MISSLYCKAD skapning
-  // ska den ommonterade panelen visa användarens tidigare val.
-  const [choices, setChoices] = useState<InitBuildChoices>(() => getCurrentInitBuildChoices());
-  // Senaste valen i en ref: två snabba ändringar i samma render-batch kan inte
-  // skriva över varandra via en stale render-scoped `choices`.
-  const latestChoicesRef = useRef<InitBuildChoices>(choices);
+  const choices = useSyncExternalStore(
+    subscribeInitBuildChoices,
+    getCurrentInitBuildChoices,
+    () => DEFAULT_INIT_BUILD_CHOICES,
+  );
   const [showAllColors, setShowAllColors] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const lookTitleId = useId();
@@ -484,9 +484,9 @@ export function PreviewPanelInitControls({
   const allColorsId = useId();
 
   const applyChoices = (partial: Partial<InitBuildChoices>) => {
-    const next = { ...latestChoicesRef.current, ...partial };
-    latestChoicesRef.current = next;
-    setChoices(next);
+    const current = getCurrentInitBuildChoices();
+    const next = { ...current, ...partial };
+    if (next.siteType !== current.siteType || next.style !== current.style) delete next.variantId;
     setCurrentInitBuildChoices(next);
   };
 

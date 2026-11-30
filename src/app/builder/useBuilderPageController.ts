@@ -1,6 +1,7 @@
 "use client";
 
 import type { ChatMessage } from "@/lib/builder/types";
+import { GUIDED_BUILD_SOURCE } from "@/lib/builder/guided-build-choices";
 import { explicitBuilderUi } from "@/lib/builder/studio-ui";
 import { useChat } from "@/lib/hooks/useChat";
 import { useCssValidation } from "@/lib/hooks/useCssValidation";
@@ -879,6 +880,8 @@ export function useBuilderPageController() {
     chatId,
     promptId,
     promptParam,
+    guidedProjectId: entry.source === GUIDED_BUILD_SOURCE ? projectParam : null,
+    hydratedPromptId: state.promptHandoffId,
     setSelectedModelTier,
     promptActions,
   });

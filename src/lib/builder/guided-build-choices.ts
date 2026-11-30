@@ -1,0 +1,36 @@
+import { z } from "zod/v4";
+import {
+  initDossierIdsSchema,
+  initHeroChoiceSchema,
+  initRegistryIdSchema,
+  MAX_PAGE_COUNT_CHOICE,
+  SITE_TYPE_SCAFFOLD_IDS,
+  type InitBuildChoices,
+  type SiteTypeChoice,
+} from "./init-build-choices";
+
+export const GUIDED_BUILD_SOURCE = "guided-init";
+
+/** Persist the same choices that the regular builder can edit before generation. */
+export const guidedBuildChoicesSchema = z.strictObject({
+  buildTarget: z.enum(["auto", "website", "app"]),
+  siteType: z.custom<SiteTypeChoice>(
+    (value) => value === "auto" || (typeof value === "string" && Object.hasOwn(SITE_TYPE_SCAFFOLD_IDS, value)),
+  ),
+  pageCount: z.number().int().min(0).max(MAX_PAGE_COUNT_CHOICE),
+  complexity: z.enum(["auto", "simple", "medium", "complex"]),
+  style: z.enum(["auto", "warm", "corporate", "bold", "editorial", "minimal"]),
+  colorMode: z.enum(["auto", "light", "dark"]),
+  tone: z.enum(["auto", "professional", "warm", "playful"]),
+  hero: initHeroChoiceSchema.optional(),
+  variantId: initRegistryIdSchema.optional(),
+  dossierIds: initDossierIdsSchema.optional(),
+}) satisfies z.ZodType<InitBuildChoices>;
+
+export function readGuidedChoices(source: unknown, payload: unknown): InitBuildChoices | null {
+  if (source !== GUIDED_BUILD_SOURCE || !payload || typeof payload !== "object" || !("guidedChoices" in payload)) {
+    return null;
+  }
+  const result = guidedBuildChoicesSchema.safeParse(payload.guidedChoices);
+  return result.success ? result.data : null;
+}
