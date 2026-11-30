@@ -358,20 +358,11 @@ const RULES: CapabilityRule[] = [
     ],
   },
   {
-    // Align with `follow-up-capability-vocabulary.ts`: bare "spel"/"game"
-    // over-trigger on sports sites ("game day", "after the game") and then
-    // the can-only-grow floor permanently locks `interactive-game` (Johan
-    // chat 92c84c88). Require an explicit playable/mechanic ask.
     key: "needsGame",
     patterns: [
-      /(?:^|[^\p{L}\p{N}])(?:tv-?spel|minigame|mini-?game|playable|arcade|pacman|pac-man|platformer|snake|tetris|quiz.?game|interactive.?game)(?=[^\p{L}\p{N}]|$)/iu,
+      /(?:^|[^\p{L}\p{N}])(?:spel|tv-?spel|minigame|mini-?game|game|playable|arcade|pacman|pac-man|platformer|snake|tetris|quiz.?game|interactive.?game)(?=[^\p{L}\p{N}]|$)/iu,
       uWordRegex("platformer-?spel|pac-?man-?spel|pacmanspel|snake-?spel|tetris-?spel|quiz-?spel|arkadspel|minispel", "iu"),
-      /(?:^|[^\p{L}\p{N}])(?:spelbar|interaktivt\s+spel|interaktivt\s+canvas\s+game|interactive\s+canvas\s+game|playable\s+canvas)(?=[^\p{L}\p{N}]|$)/iu,
-      // Allow a few adjectives between the article and "spel"/"game"
-      // ("bygg ett litet spel") without accepting bare sports "game day".
-      /(?:^|[^\p{L}\p{N}])(?:bygg(?:a)?|skapa(?:r)?)\s+(?:(?:ett|en|mitt|a|me|my)\s+)?(?:(?:\p{L}+)\s+){0,3}spel(?=[^\p{L}\p{N}]|$)/iu,
-      /(?:^|[^\p{L}\p{N}])(?:build|create)\s+(?:(?:a|me|my)\s+)?(?:(?:\p{L}+)\s+){0,3}game(?=[^\p{L}\p{N}]|$)/iu,
-      /(?:^|[^\p{L}\p{N}])(?:no\s+3d,?\s+but\s+build\s+a\s+playable\s+game|playable\s+game)(?=[^\p{L}\p{N}]|$)/iu,
+      /(?:^|[^\p{L}\p{N}])(?:spelbar|interaktivt spel|interactive canvas game|playable canvas)(?=[^\p{L}\p{N}]|$)/iu,
     ],
   },
   {

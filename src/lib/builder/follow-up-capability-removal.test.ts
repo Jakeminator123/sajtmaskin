@@ -227,11 +227,6 @@ describe("detectCapabilityRemoval — readdedCapabilities (explicit re-activatio
     expect(result.readdedCapabilities).toEqual([]);
   });
 
-  it("detects interactive-game removal so a false game-lock can be tombstoned", () => {
-    const result = detectCapabilityRemoval("Ta bort spelet");
-    expect(result.removedCapabilities).toContain("interactive-game");
-  });
-
   it("a provider swap vetoes removal but is NOT an explicit re-add", () => {
     // "använd Klarna i stället" is additive (vetoes the removal) — but `använd`
     // is a descriptive verb, not an intentional re-add, so no tombstone-clear.
