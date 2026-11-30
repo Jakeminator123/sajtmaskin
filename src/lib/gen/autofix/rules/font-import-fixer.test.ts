@@ -93,33 +93,29 @@ describe("fixFontImport — variant font materialization", () => {
     expect(result.code).not.toMatch(/\binter\.variable\b/);
   });
 
-  it("respects preview-host Geist workaround (Geist heading => Inter substitute)", () => {
-    const baselineWithVariantContext = `import type { Metadata } from "next";
-import { Inter } from "next/font/google";
-
-const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
-
-export default function RootLayout({ children }: { children: React.ReactNode }) {
-  return (
-    <html lang="sv">
-      <body className={inter.variable}>{children}</body>
-    </html>
-  );
-}
-`;
-    // We don't have a fixture variant with Geist-only fontPairings checked
-    // in, so we exercise the workaround directly through the legacy path:
-    // a layout that already mentions Geist must be rewritten to Inter even
-    // when no variant context is provided. This is the contract the
-    // preview-host depends on (see TODO #4 in font-import-fixer.ts).
-    const layoutWithGeist = baselineWithVariantContext.replace(
-      /Inter/g,
-      "Geist",
-    );
-    const result = fixFontImport(layoutWithGeist, "app/layout.tsx");
+  it("materializes the registered starter-neutral Geist pair in the baseline layout", () => {
+    const result = fixFontImport(BASELINE_LAYOUT, "app/layout.tsx", {
+      scaffoldId: "base-nextjs",
+      variantId: "starter-neutral",
+    });
     expect(result.fixed).toBe(true);
-    expect(result.code).not.toMatch(/\bGeist\b/);
-    expect(result.code).toMatch(/\bInter\b/);
+    expect(result.code).toContain('import { Geist } from "next/font/google";');
+    expect(result.code).toContain('const fontSans = Geist(');
+    expect(result.code).toContain('${fontSans.variable} antialiased');
+  });
+
+  it("preserves Geist already used by a generated layout", () => {
+    const layout = BASELINE_LAYOUT.replaceAll("Inter", "Geist").replaceAll("inter", "geist");
+    const result = fixFontImport(layout, "app/layout.tsx");
+    expect(result.fixed).toBe(false);
+    expect(result.code).toBe(layout);
+  });
+
+  it("continues to apply the preview fallback for Geist Mono", () => {
+    const layout = BASELINE_LAYOUT.replaceAll("Inter", "Geist_Mono");
+    const result = fixFontImport(layout, "app/layout.tsx");
+    expect(result.code).toContain('import { JetBrains_Mono } from "next/font/google";');
+    expect(result.code).toContain('const inter = JetBrains_Mono(');
   });
 
   it("is a no-op when variantId is unknown", () => {
