@@ -1,21 +1,17 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FIRST_BUILD_STEPS, applyFollowUp, createInitialVersion } from "../_lib/mock-data";
+import { applyFollowUp, createInitialVersion } from "../_lib/mock-data";
+import { deliveryDraftKey, studioDraftKey, studioLoginDraftKey } from "../_lib/studio-order";
+import { useAuthStore } from "@/lib/auth/auth-store";
+import { readSketch, saveSketch } from "../_lib/studio-storage";
+import { takeGuidedStart } from "@/lib/builder/guided-build-handoff";
 import { DemoStart } from "./demo-start";
 import { DemoWorkspace } from "./demo-workspace";
 import { DemoSession, useDemoWorkspace } from "./demo-session";
-import * as mediaQuery from "@/lib/hooks/use-media-query";
-import * as handoff from "@/lib/builder/guided-build-handoff";
 
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
-vi.mock("next/link", () => ({
-  default: ({ href, children, onNavigate, prefetch: _prefetch, scroll: _scroll, ...props }: ComponentProps<"a"> & {
-    onNavigate?: () => void; prefetch?: boolean; scroll?: boolean;
-  }) => <a {...props} href={href} onClick={(event) => { event.preventDefault(); onNavigate?.(); }}>{children}</a>,
-}));
 
 // JSDOM verifierar vyernas montering och beteende, utan överlappande exit-animationer.
 vi.mock("framer-motion", async (importOriginal) => ({
@@ -47,7 +43,7 @@ function SeedVersions() {
   );
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { sessionStorage.clear(); useAuthStore.setState({ user: null, isInitialized: false }); vi.restoreAllMocks(); });
 
 function start() {
   const view = render(<DemoSession><SeedVersions /><DemoWorkspace /></DemoSession>);
@@ -55,230 +51,70 @@ function start() {
   return view;
 }
 
-const uploadedUrl = "https://demo.public.blob.vercel-storage.com/kundfilm.mp4";
-function openAppearance() {
-  const steps = within(screen.getByRole("navigation", { name: "Val i skissen" }));
-  fireEvent.click(steps.getByRole("button", { name: "Utseende" }));
-}
-function pickVideo(file = new File(["film"], "min-film.mp4", { type: "video/mp4" })) {
-  fireEvent.change(screen.getByLabelText(/Ladda upp till ditt mediebibliotek/), { target: { files: [file] } });
-}
-function deferredUpload() {
-  let finish!: (response: Response) => void;
-  const fetch = vi.spyOn(globalThis, "fetch").mockImplementationOnce(
-    () => new Promise<Response>((resolve) => { finish = resolve; }),
-  );
-  return { fetch, complete: () => act(async () => finish(Response.json({ media: { url: uploadedUrl } }))) };
-}
-function buildButton() {
-  return screen.getByRole<HTMLButtonElement>("button", { name: "Bygg kundsajten" });
-}
-
-const textBooking = "En textsida utan bilder eller galleri. Besökaren ska boka en tid.";
-describe("startvalet följer den rosa beställningen", () => {
-  afterEach(() => window.history.replaceState(null, "", "/"));
-
-  it.each(["direkt", "paus"])("tar med App, bokning och enbart text via %s och efter omladdning", async (path) => {
-    window.history.replaceState(null, "", "/demo");
-    const build = vi.spyOn(handoff, "startGuidedBuild").mockResolvedValue("/builder?promptId=test");
-    const view = render(<DemoSession><DemoStart /></DemoSession>);
-    fireEvent.click(screen.getByRole("radio", { name: "App" }));
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: textBooking } });
-    if (path === "direkt") fireEvent.click(screen.getByRole("link", { name: "Bygg steg för steg" }));
-    else {
-      vi.useFakeTimers();
-      try {
-        fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
-        view.rerender(<DemoSession><DemoWorkspace /></DemoSession>);
-        act(() => { vi.advanceTimersByTime(FIRST_BUILD_STEPS[0].ms); });
-        fireEvent.click(screen.getByRole("link", { name: "Bygg steg för steg" }));
-      } finally { vi.useRealTimers(); }
-    }
-    view.rerender(<DemoSession><DemoWorkspace guided /></DemoSession>);
-    expect(screen.getByRole("button", { name: /En appvy med en arbetsyta/ }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.queryByRole("button", { name: /Tre sidor med meny/ })).toBeNull();
-    view.unmount();
-    render(<DemoSession><DemoWorkspace guided /></DemoSession>);
-    const preview = within(screen.getByRole("region", { name: "Förhandsvisning" }));
-    expect(preview.getByRole("button", { name: "Boka en tid" })).toBeTruthy();
-    expect(preview.queryByRole("region", { name: "Bläddra bland bilder" })).toBeNull();
-    expect(preview.queryByRole("img")).toBeNull();
-    expect(preview.queryByLabelText("Startsidans video")).toBeNull();
-    openAppearance();
-    const summary = within(screen.getByRole("region", { name: "Din beställning" }));
-    expect(summary.getByText("Enbart text")).toBeTruthy();
-    expect(summary.getByText("Låt byggaren välja stil")).toBeTruthy();
-    fireEvent.click(buildButton());
-    expect(build).toHaveBeenCalledOnce();
-    const [order] = build.mock.calls[0];
-    expect(order).toMatchObject({
-      prompt: textBooking, dossierIds: ["calcom-booking"],
-      choices: { buildTarget: "app", siteType: "appshell", hero: { kind: "none" }, primaryDossierId: "calcom-booking",
-        excludedDossierIds: ["gallery-lightbox"], style: "auto", tone: "auto" },
-    });
-    expect(order.variantId).toBeUndefined();
-  });
-
-  it("bevarar uttrycklig hemsida, bildgalleri och kundens egna stilval", () => {
-    const build = vi.spyOn(handoff, "startGuidedBuild").mockResolvedValue("/builder?promptId=test");
-    const view = render(<DemoSession><DemoStart /></DemoSession>);
-    fireEvent.click(screen.getByRole("radio", { name: "Hemsida" }));
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "En hemsida med galleri och bilder, utan bokning." } });
-    fireEvent.click(screen.getByRole("link", { name: "Bygg steg för steg" }));
-    view.rerender(<DemoSession><DemoWorkspace guided /></DemoSession>);
-    expect(screen.getByRole("img", { name: "Miljöbild för startsidan" })).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Boka en tid" })).toBeNull();
-    const nav = within(screen.getByRole("navigation", { name: "Val i skissen" }));
-    fireEvent.click(nav.getByRole("button", { name: "Besökarfunktion" }));
-    fireEvent.click(screen.getByRole("button", { name: /Ingen av dessa funktioner/ }));
-    expect(screen.queryByRole("region", { name: "Bläddra bland bilder" })).toBeNull();
-    fireEvent.click(within(screen.getByRole("group", { name: "Besökarfunktion" })).getByRole("button", { name: /Bläddra bland bilder/ }));
-    expect(screen.getByRole("region", { name: "Bläddra bland bilder" })).toBeTruthy();
-    openAppearance();
-    fireEvent.click(screen.getByRole("button", { name: "Enbart text" }));
-    expect(screen.queryByRole("img", { name: "Miljöbild för startsidan" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Bild" }));
-    fireEvent.click(screen.getByRole("button", { name: /Ljus och avskalad/ }));
-    fireEvent.click(buildButton());
-    expect(build.mock.calls[0][0]).toMatchObject({
-      dossierIds: ["gallery-lightbox"], variantId: "minimalist-mag",
-      choices: { buildTarget: "website", siteType: "landing", hero: { kind: "image" }, style: "minimal",
-        excludedDossierIds: expect.arrayContaining(["resend-contact-form", "calcom-booking"]) },
-    });
-    expect(build.mock.calls[0][0].choices).toHaveProperty("excludedDossierIds", expect.not.arrayContaining(["gallery-lightbox"]));
-  });
-
-  it("skickar kundens bortval även om den tidigare beställningen bad om galleri", () => {
-    const build = vi.spyOn(handoff, "startGuidedBuild").mockResolvedValue("/builder?promptId=test");
-    const view = render(<DemoSession><DemoStart /></DemoSession>);
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "En hemsida med galleri." } });
-    fireEvent.click(screen.getByRole("link", { name: "Bygg steg för steg" }));
-    view.rerender(<DemoSession><DemoWorkspace guided /></DemoSession>);
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Val i skissen" })).getByRole("button", { name: "Besökarfunktion" }));
-    fireEvent.click(screen.getByRole("button", { name: /Ingen av dessa funktioner/ }));
-    openAppearance();
-    fireEvent.click(buildButton());
-    expect(build.mock.calls[0][0]).toMatchObject({ dossierIds: [], choices: {
-      excludedDossierIds: expect.arrayContaining(["gallery-lightbox"]),
-    } });
-  });
-
-  it.each([
-    { prompt: "En sida med kontaktformulär och bokning.", change: false },
-    { prompt: "Kontaktformulär och bokning som huvudknapp, utan galleri.", change: true },
-  ])("behåller båda beställda funktionerna och respekterar omval: $prompt", ({ prompt, change }) => {
-    const build = vi.spyOn(handoff, "startGuidedBuild").mockResolvedValue("/builder?promptId=test");
-    const view = render(<DemoSession><DemoStart /></DemoSession>);
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: prompt } });
-    fireEvent.click(screen.getByRole("link", { name: "Bygg steg för steg" }));
-    view.rerender(<DemoSession><DemoWorkspace guided /></DemoSession>);
-    const preview = within(screen.getByRole("region", { name: "Förhandsvisning" }));
-    expect(preview.getByRole("region", { name: "Skicka en förfrågan" })).toBeTruthy();
-    expect(preview.getByRole("region", { name: "Boka en tid" })).toBeTruthy();
-    expect(preview.queryByRole("region", { name: "Bläddra bland bilder" })).toBeNull();
-    const guide = within(screen.getByRole("region", { name: "Rosa guidning" }));
-    fireEvent.click(within(guide.getByRole("navigation")).getByRole("button", { name: "Besökarfunktion" }));
-    const choices = within(guide.getByRole("group", { name: "Besökarfunktion" }));
-    const main = choices.getByRole("button", { name: change ? /Boka en tid/ : /Skicka en förfrågan/ });
-    expect(main.getAttribute("aria-pressed")).toBe("true");
-    if (change) {
-      fireEvent.click(choices.getByRole("button", { name: /Skicka en förfrågan/ }));
-      const booking = guide.getByRole<HTMLInputElement>("checkbox", { name: "Boka en tid" });
-      expect(booking.checked).toBe(true);
-      fireEvent.click(booking);
-      expect(preview.queryByRole("region", { name: "Boka en tid" })).toBeNull();
-    }
-    openAppearance();
-    fireEvent.click(buildButton());
-    const [order] = build.mock.calls[0];
-    expect(order.dossierIds).toEqual(change ? ["resend-contact-form"] : ["resend-contact-form", "calcom-booking"]);
-    expect(order.choices.primaryDossierId).toBe("resend-contact-form");
-    if (change) expect(order.choices).toHaveProperty("excludedDossierIds", expect.arrayContaining(["gallery-lightbox", "calcom-booking"]));
-  });
-});
-
-describe("egen video i den guidade arbetsytan", () => {
-  afterEach(() => window.history.replaceState(null, "", "/"));
-
-  function renderGuide(children?: ReactNode) {
-    window.history.replaceState(null, "", "/demo/builder?guide=rosa");
-    const build = vi.spyOn(handoff, "startGuidedBuild").mockResolvedValue("/builder?promptId=test");
-    render(<DemoSession>{children}<DemoWorkspace guided /></DemoSession>);
-    openAppearance();
-    return build;
-  }
-
-  it("väntar även efter stegbyte och stängd mobilchatt och beställer filmen på kundens senaste plats", async () => {
-    vi.spyOn(mediaQuery, "useMediaQuery").mockReturnValue(false);
-    const build = renderGuide();
-    const upload = deferredUpload();
-    pickVideo();
-    expect(upload.fetch).toHaveBeenCalledWith("/api/media/upload", expect.objectContaining({ method: "POST", body: expect.any(FormData) }));
-    expect(buildButton().disabled).toBe(true);
-    fireEvent.click(buildButton());
-    expect(build).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Tillbaka" }));
-    openAppearance();
-    const sheet = screen.getByRole("button", { name: /visa eller dölj valen/ });
-    fireEvent.click(sheet);
-    expect(screen.queryByRole("region", { name: "Rosa guidning" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Flytta bild/ }));
-    fireEvent.click(sheet);
-    expect(buildButton().disabled).toBe(true);
-    await upload.complete();
-    expect(screen.getByLabelText("Startsidans video").getAttribute("src")).toBe(uploadedUrl);
-    fireEvent.click(buildButton());
-    expect(build).toHaveBeenCalledWith(expect.objectContaining({
-      choices: expect.objectContaining({ hero: { kind: "video", placement: "after-title", url: uploadedUrl } }),
-    }));
-  });
-
-  it("låter kunden försöka igen eller behålla föregående video och placering efter ett fel", async () => {
-    const build = renderGuide();
-    fireEvent.change(screen.getByLabelText("Videolänk"), { target: { value: uploadedUrl } });
-    fireEvent.click(screen.getByRole("button", { name: "Visa min video" }));
-    fireEvent.click(screen.getByRole("button", { name: /Flytta video/ }));
-    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(Response.json({ error: "Försök igen" }, { status: 503 })));
-    const file = new File(["film"], "ersattning.mp4", { type: "video/mp4" });
-    pickVideo(file);
-    await screen.findByText("Försök igen");
-    expect(buildButton().disabled).toBe(true);
-    pickVideo(file);
-    await screen.findByText("Försök igen");
-    expect(fetch).toHaveBeenCalledTimes(2);
-    fireEvent.click(screen.getByRole("button", { name: "Behåll videon som visas" }));
-    fireEvent.click(buildButton());
-    expect(build).toHaveBeenCalledWith(expect.objectContaining({
-      choices: expect.objectContaining({ hero: { kind: "video", placement: "after-title", url: uploadedUrl } }),
-    }));
-  });
-
-  it("avbryter uppladdningen vid ny skiss och ignorerar ett sent svar från föregående skiss", async () => {
-    function NextSketch() {
-      const { sketchProject } = useDemoWorkspace();
-      return <button onClick={() => sketchProject("En ny frisörsalong")}>Byt kundskiss</button>;
-    }
-    const build = renderGuide(<NextSketch />);
-    const upload = deferredUpload();
-    pickVideo();
-    const signal = upload.fetch.mock.calls[0][1]?.signal;
-    fireEvent.click(screen.getByRole("button", { name: "Byt kundskiss" }));
-    expect(signal?.aborted).toBe(true);
-    openAppearance();
-    await upload.complete();
-    expect(screen.queryByLabelText("Startsidans video")).toBeNull();
-    fireEvent.click(buildButton());
-    expect(build).toHaveBeenCalledWith(expect.objectContaining({
-      prompt: "En ny frisörsalong", choices: expect.not.objectContaining({ hero: expect.anything() }),
-    }));
-  });
-});
-
 describe("demons start och arbetsyta", () => {
-  it("visar ett färdigt exempel när arbetsytan öppnas direkt", () => {
+  it("överlämnar det klickade kontovalet en gång och visar samma skiss för kvittots projekt", async () => {
+    const idea = "En sajt som heter Bankkollen där besökare kan betygsätta banker.";
+    saveSketch(studioDraftKey("owner"), createInitialVersion(idea, "auto"), "site");
+    const requests: Array<{ prompt: string; guidedBuild: { choices: { dossierIds: string[] } } }> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (url === "/api/auth/me") return Response.json({ success: true, authenticated: true, user: { id: "owner" } });
+      if (url === "/api/prompts") {
+        requests.push(JSON.parse(String(init?.body)));
+        return Response.json({ success: true, projectId: "bank", promptId: "bestallning" });
+      }
+      return Response.json({ designs: [], dossierLabels: [], deferred: [], routes: ["/"] });
+    });
+    render(<DemoSession ownerId="owner"><DemoWorkspace /></DemoSession>);
+    fireEvent.click(await screen.findByRole("button", { name: "Den som loggar in" }));
+    const submit = screen.getByRole("button", { name: "Bygg sajten" });
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/demo\/builder\?/)));
+    expect(requests).toHaveLength(1);
+    expect(requests[0].prompt).toContain(idea);
+    expect(requests[0].guidedBuild.choices.dossierIds).toContain("supabase-auth");
+    expect(readSketch(deliveryDraftKey("bank", "owner"))?.version.sketchChoices?.access).toBe("account");
+    expect(takeGuidedStart("bank", "bestallning")).toBe(true);
+    expect(takeGuidedStart("bank", "bestallning")).toBe(false);
+  });
+  it("byter även den öppna arbetsytan när kontot ändras i samma flik", async () => {
+    saveSketch(studioDraftKey("first"), createInitialVersion("En sajt som heter Bankkollen", "auto"), "site");
+    const tab = render(<DemoSession ownerId="first"><DemoWorkspace /></DemoSession>);
+    await screen.findByRole("heading", { name: "Bankkollen" });
+    tab.rerender(<DemoSession ownerId="other"><DemoWorkspace /></DemoSession>);
+    expect(screen.queryByRole("heading", { name: "Bankkollen" })).toBeNull();
+    expect(readSketch(studioDraftKey("other"))).toBeNull();
+    tab.rerender(<DemoSession><DemoWorkspace /></DemoSession>);
+    expect(screen.queryByRole("heading", { name: "Bankkollen" })).toBeNull();
+    expect(readSketch(studioDraftKey("first"))?.version.content.brand).toBe("Bankkollen");
+  });
+  it("återupptar den anonyma skissen efter en begärd inloggning", async () => {
+    const draft = createInitialVersion("En sajt som heter Bankkollen", "auto");
+    saveSketch(studioDraftKey(null), draft, "site");
+    saveSketch(studioLoginDraftKey, draft, "site");
+    render(<DemoSession ownerId="owner"><DemoWorkspace /></DemoSession>);
+    await screen.findByRole("heading", { name: "Bankkollen" });
+    expect(readSketch(studioDraftKey("owner"))?.version.content.brand).toBe("Bankkollen");
+    expect(readSketch(studioDraftKey(null))).toBeNull();
+    expect(readSketch(studioLoginDraftKey)).toBeNull();
+  });
+  it("beställer aldrig en tidigare ägares skiss när inloggningen har ändrats före byggklicket", async () => {
+    saveSketch(studioDraftKey("first"), createInitialVersion("En sajt som heter Bankkollen", "auto"), "site");
+    const calls = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => url === "/api/auth/me"
+      ? Response.json({ success: true, authenticated: true, user: { id: "other" } })
+      : Response.json({ designs: [], routes: [], dossierLabels: [], deferred: [] }));
+    render(<DemoSession ownerId="first"><DemoWorkspace /></DemoSession>);
+    await screen.findByRole("heading", { name: "Bankkollen" });
+    fireEvent.click(screen.getByRole("button", { name: "Bygg sajten" }));
+    await waitFor(() => expect(useAuthStore.getState().user?.id).toBe("other"));
+    expect(calls.mock.calls.some(([url]) => url === "/api/prompts")).toBe(false);
+    expect(readSketch(studioDraftKey("other"))).toBeNull();
+  });
+  it("tar emot kundens egen idé när en tom arbetsyta öppnas direkt", () => {
     render(<DemoSession><DemoWorkspace /></DemoSession>);
     expect(screen.getByRole("region", { name: "Förhandsvisning" })).toBeTruthy();
-    expect(screen.getByText(/Här är exempelsajten Kaffekoppen/)).toBeTruthy();
+    expect(screen.getByText("Din skiss börjar här")).toBeTruthy();
+    expect(screen.getByText("Vad vill du att besökaren ska kunna göra på din sajt?")).toBeTruthy();
     expect(screen.queryByText("Vad ska vi bygga idag?")).toBeNull();
     fireEvent.click(screen.getByTitle("Till demostarten"));
     expect(router.push).toHaveBeenCalledWith("/demo");
@@ -298,32 +134,6 @@ describe("demons start och arbetsyta", () => {
     expect(screen.getByTitle("Byt namn").textContent).toBe("Studio Lugn");
     expect(screen.queryByText(/Här är exempelsajten Kaffekoppen/)).toBeNull();
     expect(screen.getByRole("button", { name: "Avbryt bygget" })).toBeTruthy();
-  });
-  it("kan gå från en paus via de rosa valen och tillbaka till samma exempelbygge", () => {
-    vi.useFakeTimers();
-    try {
-      const view = render(<DemoSession><DemoStart /></DemoSession>);
-      fireEvent.click(screen.getByRole("button", { name: /^Frisör/ }));
-      const input = screen.getByRole<HTMLTextAreaElement>("textbox");
-      const prompt = input.value;
-      fireEvent.keyDown(input, { key: "Enter" });
-      view.rerender(<DemoSession><DemoWorkspace key="demo" /></DemoSession>);
-      act(() => vi.advanceTimersByTime(FIRST_BUILD_STEPS[0].ms));
-      expect(screen.getByRole("link", { name: "Bygg steg för steg" }).getAttribute("href")).toBe("/demo/builder?guide=rosa");
-      expect(screen.getByRole("button", { name: "Fortsätt till design" })).toBeTruthy();
-
-      view.rerender(<DemoSession><DemoWorkspace key="guide" guided /></DemoSession>);
-      expect(screen.getByRole("heading", { name: "Hur ska besökaren hitta runt?" })).toBeTruthy();
-      expect(screen.queryByRole("button", { name: "Fortsätt till design" })).toBeNull();
-      expect(screen.getByText(prompt)).toBeTruthy();
-      expect(screen.getByRole("link", { name: "Tillbaka till demon" }).getAttribute("href")).toBe("/demo/builder");
-
-      view.rerender(<DemoSession><DemoWorkspace key="demo" /></DemoSession>);
-      expect(screen.getByRole("button", { name: "Fortsätt till design" })).toBeTruthy();
-      expect(screen.getByTitle("Byt namn").textContent).toBe("Studio Lugn");
-    } finally {
-      vi.useRealTimers();
-    }
   });
   it("behåller samma chattutkast mellan panel, kub och fokus och tömmer det efter skickat", async () => {
     start();

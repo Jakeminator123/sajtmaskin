@@ -18,11 +18,7 @@ export function agentLine(studio: Studio): Line {
   if (pending) {
     const step = pending.steps[pending.stepIndex];
     const description = step.detail(pending.version);
-    const text = pending.pausedAt != null
-      ? step.id === "plan"
-        ? `Sidplanen för ${pending.version.content.brand} är öppen. ${description}. Du väljer när vi fortsätter till designen.`
-        : `Designen är pausad vid ${description}. Du kan prova ett annat färgtema innan exempelsajten byggs.`
-      : `${step.label}. ${description}.`;
+    const text = `${step.label}. ${description}.`;
     return { key: `p-${pending.version.id}-${step.id}-${pending.version.theme}`, text };
   }
   if (activeVersion) {
@@ -30,7 +26,7 @@ export function agentLine(studio: Studio): Line {
     if (last?.role === "assistant" && last.versionId === activeVersion.id) {
       return {
         key: `done-${activeVersion.id}`,
-        text: `Klart! ${last.text} Vill du att jag gör något mer?`,
+        text: state.answeringHeadline ? last.text : `Klart! ${last.text} Vill du att jag gör något mer?`,
       };
     }
     return {

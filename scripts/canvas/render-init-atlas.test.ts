@@ -28,7 +28,7 @@ describe("init-bladets export", () => {
     expect(html).toContain("Vad fick besökaren i de provade kundbyggena?");
     expect(html).toContain("Strandlinjens ateljé");
     expect(html).toContain("2026-11-30-initgenerering/prov/resultat.md");
-    expect(html).toContain('href="/demo/builder?guide=rosa"');
+    expect(html).toContain('href="/atlas/mall"');
     expect(html).toContain("Från kundens tre val till versionskontroll");
     const orderJson = load(html)('pre[aria-label="Exempel på byggval för tidsbokning"]').text();
     const choices = JSON.parse(orderJson);

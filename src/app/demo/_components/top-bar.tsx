@@ -33,7 +33,6 @@ import {
 import { cn } from "@/lib/utils";
 import type { Studio } from "../_lib/use-studio";
 import { LabLogo } from "./lab-logo";
-import { CanvasLink } from "./canvas-link";
 import { IconButton, Kbd, Segmented } from "./ui-bits";
 
 export type LayoutMode = "panel" | "cube" | "focus";
@@ -45,7 +44,6 @@ export type LayoutMode = "panel" | "cube" | "focus";
  */
 export function TopBar({
   studio,
-  guidingInit = false,
   isDesktop,
   layoutMode,
   onLayoutModeChange,
@@ -53,10 +51,10 @@ export function TopBar({
   onToggleCall,
   onOpenPalette,
   onPublish,
+  sending = false,
   onExit,
 }: {
   studio: Studio;
-  guidingInit?: boolean;
   isDesktop: boolean;
   layoutMode: LayoutMode;
   onLayoutModeChange: (mode: LayoutMode) => void;
@@ -64,12 +62,12 @@ export function TopBar({
   onToggleCall: () => void;
   onOpenPalette: () => void;
   onPublish: () => void;
+  sending?: boolean;
   onExit: () => void;
 }) {
   const { state, set, activeVersion, progress, engine } = studio;
   const [editingName, setEditingName] = useState(false);
-  const canPublish = Boolean(activeVersion) && !state.pending;
-  const initPaused = state.pending?.pausedAt != null;
+  const canPublish = Boolean(activeVersion) && !state.pending && !sending;
 
   return (
     <motion.header
@@ -86,13 +84,12 @@ export function TopBar({
           className="shrink-0 rounded-lg focus-visible:outline-2 focus-visible:outline-[var(--lab-blue)]"
         >
           <LabLogo
-            building={Boolean(state.pending) && !initPaused}
+            building={Boolean(state.pending)}
             launches={state.versions.length}
             wordmarkFrom="2xl"
           />
         </button>
-        <CanvasLink compact prompt={state.versions.find((version) => version.parentId === null)?.prompt
-          ?? state.pending?.version.prompt ?? ""} />
+        <span className="shrink-0 text-xs text-white/65">Demo</span>
         {isDesktop ? (
           <Segmented
             id="layout"
@@ -133,17 +130,15 @@ export function TopBar({
             {state.projectName}
           </button>
         )}
-        {!guidingInit && (
-          <StatusPill
-            building={Boolean(engine.build)}
-            paused={initPaused}
-            onShowPause={layoutMode === "panel" ? undefined : () => onLayoutModeChange("panel")}
-            progress={progress}
-            queued={engine.queued}
-            versionNumber={engine.build?.versionNumber ?? activeVersion?.number ?? null}
-            onCancel={engine.cancel}
-          />
-        )}
+        {/* Statusen läser bara motorkontraktet (`engine.ts`), så den fungerar
+            oförändrad när den riktiga buildern kopplas in. */}
+        <StatusPill
+          building={Boolean(engine.build)}
+          progress={progress}
+          queued={engine.queued}
+          versionNumber={engine.build?.versionNumber ?? activeVersion?.number ?? null}
+          onCancel={engine.cancel}
+        />
       </div>
 
       {isDesktop ? (
@@ -226,11 +221,12 @@ export function TopBar({
           type="button"
           onClick={onPublish}
           disabled={!canPublish}
-          title={canPublish ? "Publicera (P)" : "Bygg en första version innan du publicerar"}
+          title="Bygg kundsajten från din skiss och dina val"
+          aria-label={sending ? "Sparar beställningen" : "Bygg sajten"}
           className="relative inline-flex h-9 items-center gap-2 overflow-hidden rounded-full bg-white px-3.5 text-[13px] font-semibold text-[#0b0f18] shadow-[0_6px_30px_-8px_rgba(255,255,255,0.6)] transition-all hover:shadow-[0_6px_36px_-6px_rgba(255,255,255,0.8)] disabled:bg-white/10 disabled:text-white/40 disabled:shadow-none"
         >
           <Rocket className="size-3.5" />
-          <span className="hidden sm:inline">Publicera</span>
+          <span className="hidden sm:inline">{sending ? "Sparar…" : "Bygg sajten"}</span>
         </button>
         <AccountMenu />
       </div>
@@ -300,22 +296,18 @@ function AccountMenu() {
 
 function StatusPill({
   building,
-  paused,
-  onShowPause,
   progress,
   queued,
   versionNumber,
   onCancel,
 }: {
   building: boolean;
-  paused: boolean;
-  onShowPause?: () => void;
   progress: number;
   queued: number;
   versionNumber: number | null;
   onCancel: () => void;
 }) {
-  const state = paused ? "paused" : building ? "building" : versionNumber ? "ready" : "draft";
+  const state = building ? "building" : versionNumber ? "ready" : "draft";
   return (
     <motion.span
       layout
@@ -325,11 +317,10 @@ function StatusPill({
         state === "building" &&
           "border-[var(--lab-blue)]/40 bg-[var(--lab-blue)]/10 text-[#c7d6ff]",
         state === "ready" && "border-[var(--lab-teal)]/30 bg-[var(--lab-teal)]/10 text-[#b7f0de]",
-        state === "paused" && "border-pink-300/40 bg-pink-300/10 text-pink-200",
         state === "draft" && "border-white/10 bg-white/[0.04] text-[var(--lab-muted)]",
       )}
     >
-      {building && !paused ? (
+      {building ? (
         <motion.span
           className="absolute inset-y-0 left-0 bg-[var(--lab-blue)]/20"
           initial={false}
@@ -339,13 +330,13 @@ function StatusPill({
       ) : null}
       <span className="relative flex items-center gap-2 py-1 pr-2.5 pl-2.5">
         <span className="relative flex size-1.5">
-          {building && !paused ? (
+          {building ? (
             <span className="absolute inline-flex size-full animate-ping rounded-full bg-[var(--lab-blue)] opacity-75" />
           ) : null}
           <span
             className={cn(
               "relative inline-flex size-1.5 rounded-full",
-              paused ? "bg-pink-300" : building
+              building
                 ? "bg-[var(--lab-blue)]"
                 : versionNumber
                   ? "bg-[var(--lab-teal)]"
@@ -362,15 +353,14 @@ function StatusPill({
             transition={{ duration: 0.25 }}
             className="tabular-nums"
           >
-            {paused ? "Paus i init" : building
-              ? `Bygger v${versionNumber} · ${progress}%${queued ? ` · ${queued} i kö` : ""}`
+            {building
+              ? `Skiss ${versionNumber} · ${progress}%${queued ? ` · ${queued} i kö` : ""}`
               : versionNumber
-                ? `v${versionNumber} · klar`
+                ? `Skiss ${versionNumber}`
                 : "Utkast"}
           </motion.span>
         </AnimatePresence>
       </span>
-      {paused && onShowPause && <button type="button" onClick={onShowPause} className="relative px-2 underline">Visa valen</button>}
       {building ? (
         <button
           type="button"
