@@ -17,6 +17,13 @@ function fitPresenter(canvas, source, maxHeight) {
   }
   return presenterRect(width, height, aspect);
 }
+// Use the same 8-bit green excess in both renderers. Keep opacity and colour
+// independent so even a nearly opaque strand of hair can lose its green fringe.
+const matteStart = 12;
+const matteEnd = 88;
+const edgeTintRange = 32;
+const edgeBlueWeight = 0.35;
+
 export function createKeyer(canvas) {
   const gl = canvas.getContext("webgl", {
     alpha: true,
@@ -38,13 +45,16 @@ export function createKeyer(canvas) {
         uniform float atSill;
         void main() {
           vec3 c = texture2D(source, uv).rgb;
-          float spill = c.g - max(c.r, c.b);
-          float alpha = 1. - smoothstep(.07, .44, spill);
+          float peak = max(c.r, c.b);
+          float spill = (c.g - peak) * 255.;
+          float alpha = 1. - smoothstep(${matteStart}.0, ${matteEnd}.0, spill);
           // The wrists first clear the ledge, then the fingers can hang over its front.
           float inFront = smoothstep(.01, .065, c.r - c.b);
           float belowEdge = step(0., atSill) * smoothstep(.7995, .8005, uv.y);
           alpha *= mix(1., max(0., atSill) * inFront, belowEdge);
-          c.g = mix(c.g, min(c.g, max(c.r, c.b) + .035), smoothstep(.02, .26, spill));
+          float edgeTint = clamp(spill / ${edgeTintRange}.0, 0., 1.);
+          float neutral = mix(c.r, c.b, ${edgeBlueWeight});
+          c.g = min(c.g, mix(peak, neutral, edgeTint));
           gl_FragColor = vec4(c, alpha);
         }`,
       ],
@@ -95,12 +105,17 @@ export function createKeyer(canvas) {
       p = img.data;
     const ledge = Math.round(h * 0.8) * w * 4;
     for (let i = 0; i < p.length; i += 4) {
-      const rb = Math.max(p[i], p[i + 2]),
-        excess = p[i + 1] - rb;
-      if (excess > 18) {
-        const t = Math.min(1, (excess - 18) / 94);
-        p[i + 3] = 255 * (1 - t * t * (3 - 2 * t));
-        p[i + 1] = Math.min(p[i + 1], rb + 10);
+      const r = p[i], b = p[i + 2];
+      const peak = Math.max(r, b);
+      const spill = p[i + 1] - peak;
+      if (spill > 0) {
+        const edgeTint = Math.min(1, spill / edgeTintRange);
+        const neutral = r + (b - r) * edgeBlueWeight;
+        p[i + 1] = peak + (neutral - peak) * edgeTint;
+        if (spill > matteStart) {
+          const t = Math.min(1, (spill - matteStart) / (matteEnd - matteStart));
+          p[i + 3] = 255 * (1 - t * t * (3 - 2 * t));
+        }
       }
       if (ledgeHands !== null && i >= ledge) {
         const skin = Math.min(1, Math.max(0, (p[i] - p[i + 2] - 2.55) / 14.025));
