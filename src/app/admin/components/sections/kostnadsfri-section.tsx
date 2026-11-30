@@ -97,7 +97,7 @@ const EVENT_TONE: Record<
 
 const QUICK_METRICS = [
   ["views", "Visningar"], ["accounts", "Kontokopplingar"], ["downloads", "Nedladdningar"],
-  ["requests", "Ändringsönskemål"], ["edits", "Sparade ändringar"], ["errors", "Ändringsfel"],
+  ["requests", "Ändringsönskemål"], ["edits", "Sparade textändringar"], ["errors", "Ändringsfel"],
 ] as const satisfies ReadonlyArray<readonly [keyof KostnadsfriQuickStats, string]>;
 
 const MAIL_STATUS_LABELS = {
@@ -143,6 +143,7 @@ type KostnadsfriRow = {
   source: string | null;
   mailType: KostnadsfriAdminPayload["pages"][number]["mailType"];
   generation: KostnadsfriAdminPayload["pages"][number]["generation"];
+  quickBuilder: KostnadsfriAdminPayload["pages"][number]["quickBuilder"];
   stats: KostnadsfriAdminPayload["stats"][number] | null;
 };
 
@@ -327,6 +328,7 @@ export function KostnadsfriSection() {
         source: page.source,
         mailType: page.mailType,
         generation: page.generation,
+        quickBuilder: page.quickBuilder,
         stats: null,
       });
     }
@@ -347,6 +349,7 @@ export function KostnadsfriSection() {
           source: null,
           mailType: "unregistered",
           generation: { state: "unknown", completedAt: null, siteId: null },
+          quickBuilder: null,
           stats: stat,
         });
       }
@@ -418,11 +421,21 @@ export function KostnadsfriSection() {
     const sentSlugs = new Set((data?.pages ?? []).filter((page) => page.sentAt).map((page) => page.slug));
     const inviteStats = registeredStats.filter((stat) => sentSlugs.has(stat.slug));
     const quick = { ...EMPTY_QUICK_STATS };
+    const builder = { activated: 0, completedEdits: 0, unknown: 0 };
+    for (const page of data?.pages ?? []) {
+      if (!page.quickBuilder) {
+        builder.unknown++;
+      } else if (page.quickBuilder.activated) {
+        builder.activated++;
+        builder.completedEdits += page.quickBuilder.completedEdits;
+      }
+    }
     for (const stat of registeredStats) {
       for (const [key] of QUICK_METRICS) quick[key] += stat.quickByMail[quickMailStatus][key];
     }
     return {
       quick,
+      builder,
       slugs: inviteStats.filter((stat) => stat.visits > 0).length,
       visits: inviteStats.reduce((sum, s) => sum + s.visits, 0),
       verified: inviteStats.reduce((sum, s) => sum + s.verified, 0),
@@ -441,6 +454,7 @@ export function KostnadsfriSection() {
   }, [data, registeredSlugs, quickMailStatus]);
 
   const periodLabel = PERIODS.find((p) => p.value === days)?.label.toLowerCase() ?? "";
+  const builderCountsKnown = totals.builder.unknown === 0 || totals.builder.unknown < (data?.pages.length ?? 0);
   const textMailStats = data?.mailStats.byVariant.find((row) => row.variant === "text");
   const animatedMailStats = data?.mailStats.byVariant.find((row) => row.variant === "animated");
 
@@ -689,6 +703,7 @@ export function KostnadsfriSection() {
             </div>
             <p className="text-muted-foreground text-sm">
               Genereringarna gäller visat företagsregister, inklusive historik utan mailEvent.
+              {" "}För snabbspåret ingår den förberedda grundversionen från aktiveringen.
               {data.mailStats.available
                 ? ` Eventregistret har ${textMailStats?.firstAccepted ?? 0} textföretag och ${animatedMailStats?.firstAccepted ?? 0} animerade företag med accepterat första mejl.`
                 : " Eventregistret är inte tillgängligt."}
@@ -704,6 +719,14 @@ export function KostnadsfriSection() {
                 ))}
               </div>
               <QuickCounts stats={data.analytics.available ? totals.quick : null} />
+            </SectionCard>
+
+            <SectionCard title="Snabbspårets byggprojekt" description="Sedan start för företagen med kända bygguppgifter." icon={Rocket}>
+              <dl className="flex gap-6 text-sm">
+                <div><dt>Aktiverade projekt</dt><dd>{builderCountsKnown ? totals.builder.activated : "—"}</dd></div>
+                <div><dt>Sparade kodändringar</dt><dd>{builderCountsKnown ? totals.builder.completedEdits : "—"}</dd></div>
+              </dl>
+              {totals.builder.unknown > 0 && <p className="mt-2 text-sm">Uppgifter saknas för {totals.builder.unknown} företag.</p>}
             </SectionCard>
 
             <SectionCard
@@ -837,6 +860,7 @@ export function KostnadsfriSection() {
                       </TableHead>
                       <TableHead>Senast</TableHead>
                       <TableHead>Snabbspår</TableHead>
+                      <TableHead>Byggprojekt</TableHead>
                       <TableHead className="text-right">Status</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -882,7 +906,7 @@ export function KostnadsfriSection() {
                             }
                           >
                             {row.generation.state === "succeeded"
-                              ? "Genererad"
+                              ? (row.quickBuilder?.activated ? "Grundversion sparad" : "Genererad")
                               : row.generation.state === "in-progress"
                                 ? "Pågår"
                                 : row.generation.state === "failed"
@@ -934,6 +958,16 @@ export function KostnadsfriSection() {
                               <QuickCounts stats={row.stats?.quick ?? EMPTY_QUICK_STATS} />
                             </details>
                           ) : "—"}
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          {row.quickBuilder?.activated ? (
+                            <>
+                              <p>Aktiverat · {row.quickBuilder.completedEdits} {row.quickBuilder.completedEdits === 1 ? "kodändring" : "kodändringar"}</p>
+                              {row.quickBuilder.mailMessageId && (
+                                <p className="font-mono">Mejlkvitto {row.quickBuilder.mailMessageId}</p>
+                              )}
+                            </>
+                          ) : row.quickBuilder ? "Ej aktiverat" : "Uppgift saknas"}
                         </TableCell>
                         <TableCell className="text-right">
                           {row.saved ? (

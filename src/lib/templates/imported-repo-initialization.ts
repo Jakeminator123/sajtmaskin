@@ -73,6 +73,41 @@ function baselineTelemetryMeta(baseline: ImportedRepoBaselineSnapshot): Record<s
   };
 }
 
+export function buildImportedInitializationSnapshot(input: PersistImportedRepoInitializationInput) {
+  return sanitizeOrchestrationSnapshotForStorage({
+    importedRepoMode: true,
+    projectOrigin: input.origin.kind,
+    scaffoldId: null,
+    lastVersionId: input.versionId,
+    lastChatId: input.chatId,
+    filesRevision: nonEmpty(input.filesRevision),
+    buildIntent: input.buildIntent ?? null,
+    ...(input.modelTier ? { modelTier: input.modelTier } : {}),
+    capturedAt: new Date().toISOString(),
+    importedRepoBaseline: { ...input.baseline },
+  });
+}
+
+export function buildImportedInitializationTelemetry(input: PersistImportedRepoInitializationInput) {
+  return {
+    chatId: input.chatId,
+    versionId: input.versionId,
+    scaffoldId: null,
+    scaffoldSelectionMethod: "imported_repo",
+    model: input.model,
+    buildIntent: input.buildIntent ?? null,
+    buildMethod: input.origin.kind === "v0_template" ? "template_import" : "repo_import",
+    promptClassification: "imported_repo_init",
+    previewSuccess: null,
+    fileCount: input.files.length,
+    meta: {
+      projectOrigin: input.origin.kind,
+      ...baselineTelemetryMeta(input.baseline),
+      ...importedPackageTreeTelemetry(input.files),
+    },
+  };
+}
+
 /**
  * Persist the import baseline and the pending telemetry row before preview.
  *
@@ -87,21 +122,8 @@ export async function persistImportedRepoInitialization(
     snapshotPersisted: false,
     telemetryPersisted: false,
   };
-  const filesRevision = nonEmpty(input.filesRevision);
-
   try {
-    const snapshot = sanitizeOrchestrationSnapshotForStorage({
-      importedRepoMode: true,
-      projectOrigin: input.origin.kind,
-      scaffoldId: null,
-      lastVersionId: input.versionId,
-      lastChatId: input.chatId,
-      filesRevision,
-      buildIntent: input.buildIntent ?? null,
-      ...(input.modelTier ? { modelTier: input.modelTier } : {}),
-      capturedAt: new Date().toISOString(),
-      importedRepoBaseline: { ...input.baseline },
-    });
+    const snapshot = buildImportedInitializationSnapshot(input);
     result.snapshotPersisted = await updateChatOrchestrationSnapshot(input.chatId, snapshot);
   } catch (error) {
     console.warn(
@@ -111,23 +133,7 @@ export async function persistImportedRepoInitialization(
   }
 
   try {
-    await createGenerationTelemetryRecord({
-      chatId: input.chatId,
-      versionId: input.versionId,
-      scaffoldId: null,
-      scaffoldSelectionMethod: "imported_repo",
-      model: input.model,
-      buildIntent: input.buildIntent ?? null,
-      buildMethod: input.origin.kind === "v0_template" ? "template_import" : "repo_import",
-      promptClassification: "imported_repo_init",
-      previewSuccess: null,
-      fileCount: input.files.length,
-      meta: {
-        projectOrigin: input.origin.kind,
-        ...baselineTelemetryMeta(input.baseline),
-        ...importedPackageTreeTelemetry(input.files),
-      },
-    });
+    await createGenerationTelemetryRecord(buildImportedInitializationTelemetry(input));
     result.telemetryPersisted = true;
   } catch (error) {
     console.warn(

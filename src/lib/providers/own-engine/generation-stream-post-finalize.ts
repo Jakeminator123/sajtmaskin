@@ -120,7 +120,7 @@ export async function runOwnEngineStreamPostFinalize(params: {
   engineStartedAt: number;
   /** Original request deadline; servercore consumes it, never a fresh finalize budget. */
   requestDeadlineEpochMs: number;
-  commitCredits: (target?: { chatId: string; versionId: string }) => Promise<void>;
+  commitCredits: (target?: { chatId: string; versionId: string; campaignGenerationEligible?: boolean }) => Promise<void>;
   buildSpec: BuildSpec;
   /** Called immediately after the persisted-version `done` SSE is enqueued. */
   onDoneEmitted?: () => void;
@@ -148,7 +148,9 @@ export async function runOwnEngineStreamPostFinalize(params: {
   // billing work marker exists. Attribution/settlement failures remain
   // recoverable from that marker, while marker failure itself propagates and
   // prevents a misleading `done` event.
-  await commitCredits({ chatId, versionId: finalized.version.id });
+  const previewBlockedState = resolvePostFinalizePreviewBlockedState({ finalized });
+  await commitCredits({ chatId, versionId: finalized.version.id,
+    campaignGenerationEligible: !recoveredAfterStreamAbort && !previewBlockedState.previewBlocked });
 
   const requestedCapabilities = normalizeRequestedCapabilities(
     (finalized as FinalizeResult & { requestedCapabilities?: unknown }).requestedCapabilities,
@@ -216,7 +218,6 @@ export async function runOwnEngineStreamPostFinalize(params: {
   // ORs that signal on top of the existing preflight `previewBlocked` so
   // the SSE `done` envelope, devLog, and downstream UI status all see one
   // coherent decision (and the same `previewBlockingReason` string).
-  const previewBlockedState = resolvePostFinalizePreviewBlockedState({ finalized });
   const previewBlocked = previewBlockedState.previewBlocked;
   const previewWillRun = shouldTriggerPostFinalizePreview({
     finalized,
