@@ -63,6 +63,7 @@ import { persistTelemetryRecord } from "./persist-telemetry";
 import {
   buildTurnSummary,
   composePersistedAssistantContent,
+  selectUnresolvedFindingsForReceipt,
   parseTurnSummaryFiles,
 } from "../turn-summary";
 import { attachVersionToPendingUsage, setLlmUsageContext } from "@/lib/observability/llm-usage";
@@ -559,6 +560,10 @@ export async function finalizeAndSaveVersion(
       rejectedShrinks,
       rejectedStructural,
       previewBlocked: Boolean(previewBlockingReason),
+      unresolvedFindings: selectUnresolvedFindingsForReceipt(
+        effectiveVerifierBlockingFindings,
+        buildSpec?.previewPolicy,
+      ),
     }),
   });
   const { message: assistantMsg, version: initialVersion } = targetVersionId
