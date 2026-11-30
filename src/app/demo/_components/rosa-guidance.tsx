@@ -381,7 +381,11 @@ function HeroControls({
     <fieldset className="mt-4 border-t border-white/15 pt-2">
       <legend className="pr-2 text-sm font-semibold">Startsidans huvudmotiv</legend>
       <p className="mb-2 text-xs text-white/70">
-        {draft.mediaFrom === "catalog" ? "Katalogens startbild är en miljöbild." : draft.mediaFrom === "alina" ? "Du använder Alinas förslag för huvudmotivet." : "Du har valt huvudmotivet själv."} {draft.placementFrom === "customer" ? "Din placering är sparad." : draft.placementFrom === "alina" ? "Placeringen följer Alinas råd." : "Du kan placera mediet före eller efter rubriken."}
+        {draft.mediaFrom === "catalog" && "Katalogens startbild är en miljöbild. "}
+        {draft.mediaFrom === "alina" && "Du använder Alinas förslag. "}
+        {draft.hero.kind === "video" ? "Videon" : "Bilden"}{" "}
+        ligger {draft.hero.placement === "before-title" ? "före" : "efter"} rubriken.
+        {draft.placementFrom === "alina" && " Placeringen följer Alinas råd."}
       </p>
       <div className="flex flex-wrap gap-2">
         {(["image", "video"] as const).map((kind) => (
@@ -413,7 +417,7 @@ function HeroControls({
       </div>
       <p className="mt-2 text-xs text-white/70">
         {draft.hero.kind === "video" && draft.videoUrl === DEMO_FILM
-          ? "Exempelfilm med abstrakt rörelse. "
+          ? "Sajtmaskins demofilm är vald och följer med till kundsajten. "
           : ""}
         Flytta mediet direkt i skissen.
       </p>

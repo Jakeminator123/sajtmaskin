@@ -30,6 +30,12 @@ export function CustomerGuideEvidence() {
         <strong>Kan ej verifieras</strong>.
       </p>
       <p>
+        I kundprovet med Kafé Linnea bytte kunden Alinas bildförslag mot en film och drog den
+        under rubriken. I den första versionen låg filmen under rubriken på mobilen och bredvid
+        den på datorn. Provet följer den valda filen, dess placering och besökarens uppspelning.
+        {" "}<SourceLink path="docs/plans/active/2026-11-30-initgenerering/prov/rosa-guiden.md" />
+      </p>
+      <p>
         <a
           data-customer-guide-link=""
           href="/demo/builder?guide=rosa"
