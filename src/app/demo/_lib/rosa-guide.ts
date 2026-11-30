@@ -55,14 +55,15 @@ export const DEMO_FILM = PREVIEW_BACKDROP_VIDEO_SOURCES.find(
   (item) => item.type === "video/mp4",
 )!.src;
 
-const PHOTO_IDS: Record<SiteKind, [string, string]> = {
+const PHOTO_IDS: Record<Exclude<SiteKind, "custom">, [string, string]> = {
   cafe: ["photo-1442512595331-e89e73853f31", "photo-1509042239860-f550ce710b93"],
   salon: ["photo-1560066984-138dadb4c035", "photo-1521590832167-7bcbfaa6381f"],
   craft: ["photo-1504148455328-c376907d081c", "photo-1455390582262-044cdead277a"],
 };
 
 export function demoPhotos(kind: SiteKind) {
-  return PHOTO_IDS[kind].map(
+  // Older saved orders used the café catalog for ideas outside the three examples.
+  return PHOTO_IDS[kind === "custom" ? "cafe" : kind].map(
     (id) => "https://images.unsplash.com/" + id + "?auto=format&fit=crop&w=1100&q=80",
   );
 }
@@ -218,9 +219,9 @@ export function saveGuideForLogin(
   try {
     window.sessionStorage.setItem(key, JSON.stringify({ prompt, draft, at: Date.now() }));
   } catch {
-    return "/demo/builder?guide=rosa";
+    return "/atlas/mall";
   }
-  return "/demo/builder?guide=rosa&resume=" + token;
+  return "/atlas/mall?resume=" + token;
 }
 
 // Match the original, negation-blind default only when migrating drafts that
@@ -232,7 +233,7 @@ function legacyDefaultFeature(prompt: string): Feature {
   return "gallery-lightbox";
 }
 
-export function consumeGuideAfterLogin(
+export function readSavedGuide(
   token: string,
   origin: string,
 ): { prompt: string; draft: GuideDraft } | null {
@@ -240,7 +241,6 @@ export function consumeGuideAfterLogin(
   const key = "rosa-login:" + token;
   try {
     const raw = window.sessionStorage.getItem(key);
-    window.sessionStorage.removeItem(key);
     if (!raw) return null;
     const { at, prompt, draft } = JSON.parse(raw);
     if (

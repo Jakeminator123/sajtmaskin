@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+// @vitest-environment node
+import { register } from "tsx/cjs/api";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const streamTextMock = vi.fn();
 const getOpenAIModelMock = vi.fn();
@@ -52,6 +54,26 @@ afterEach(() => {
 });
 
 describe("generateCode providerOptions", () => {
+  it("markerar endast det oförändrade kodregelblocket för Anthropic-cachen", async () => {
+    // Next loads the server's TypeScript core loader with a lazy CommonJS require.
+    const unregister = register();
+    onTestFinished(unregister);
+    const { generateCode } = await loadEngineModule();
+    const { composeEngineSystemPrompt, SYSTEM_PROMPT_SEPARATOR } = await import("./system-prompt/compose");
+    const prompt = composeEngineSystemPrompt("Kundens privata sidval");
+    const options = { prompt: "Bygg en sida", systemPrompt: prompt, model: "claude-opus-4.8" };
+    generateCode(options);
+    const core = prompt.slice(0, prompt.indexOf(SYSTEM_PROMPT_SEPARATOR));
+    expect(streamTextMock.mock.calls[0][0].system).toEqual([
+      { role: "system", content: core, providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } },
+      { role: "system", content: SYSTEM_PROMPT_SEPARATOR + "Kundens privata sidval" },
+    ]);
+    const custom = "Projektspecifik inledning\n" + prompt;
+    generateCode({ ...options, systemPrompt: custom });
+    expect(streamTextMock.mock.calls[1][0].system).toBe(custom);
+    generateCode({ ...options, model: "gpt-6-astra" });
+    expect(streamTextMock.mock.calls[2][0].system).toBe(prompt);
+  });
   it("passes adaptive Anthropic thinking options when thinking is enabled", async () => {
     const { generateCode } = await loadEngineModule();
 

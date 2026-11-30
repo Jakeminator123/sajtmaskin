@@ -1,6 +1,8 @@
 import { alinaIdentity } from "./alina-scope";
 import { z } from "zod";
 import type { InitPlan } from "@/app/demo/builder/canvas/inspect-init";
+import { SITE_TYPE_SCAFFOLD_IDS } from "@/lib/builder/init-build-choices";
+import { studioPageOutlineSchema, type StudioPageOutline } from "@/lib/builder/studio-page-outline";
 import { getAllScaffolds } from "@/lib/gen/scaffolds/registry";
 import { SCAFFOLD_OFF_BASELINE_ID } from "@/lib/gen/scaffolds/types";
 import { getVariantsForScaffold } from "@/lib/gen/scaffold-variants/registry";
@@ -20,7 +22,7 @@ export const guidanceSchema = z
   .strict();
 export const adviceStages = ["scaffold", "dossiers", "variant"] as const;
 export type AdviceStage = (typeof adviceStages)[number];
-type Candidate = { id: string; label: string; detail: string; status: string };
+type Candidate = { id: string; label: string; detail: string; status: string; kind?: AdviceStage; registryId?: string };
 function rosaVariantScaffold(chosen: unknown, target?: string) {
   if (target === "app" || chosen === "app-shell") return "app-shell";
   return chosen === "base-nextjs" ? "base-nextjs" : "landing-page";
@@ -28,7 +30,7 @@ function rosaVariantScaffold(chosen: unknown, target?: string) {
 export function adviceCandidates(
   plan: InitPlan,
   stage: AdviceStage,
-  surface?: "rosa",
+  surface?: "rosa" | "studio",
   chosenScaffold?: unknown,
   guidance?: z.infer<typeof guidanceSchema>,
 ): Candidate[] {
@@ -63,7 +65,9 @@ export function adviceCandidates(
       .map((v) => ({
         id: v.id,
         label: v.label,
-        detail: [v.signatureMotif, v.colorMode, ...(v.signaturePatterns?.layouts ?? [])]
+        detail: [v.signatureMotif, v.colorMode,
+          ...(surface === "studio" ? v.fontPairings.slice(0, 1).map((pair) => "Rubrik " + pair.heading + ", brödtext " + pair.body) : []),
+          ...(v.signaturePatterns?.layouts ?? [])]
           .join(" · ")
           .slice(0, 400),
         status: "Stil i den lokala sidplanen",
@@ -87,18 +91,30 @@ export function adviceCandidates(
         ? "Kräver senare integration. Ingen tjänst är ansluten i demon."
         : rosa
           ? "Funktionen kan provas i den rosa skissen."
-          : "Funktion i utkastets plan. Ingen kod körs i canvasen.",
+          : surface === "studio" ? "Funktionen tas med i beställningen och verifieras vid bygget."
+            : "Funktion i utkastets plan. Ingen kod körs i canvasen.",
     }));
+}
+
+export function studioPlanCandidates(plan: InitPlan, input: { scaffoldId?: unknown; variantId?: unknown; excludedDossierIds?: unknown }) {
+  const exclusions = new Set(Array.isArray(input.excludedDossierIds) ? input.excludedDossierIds : []);
+  return adviceStages.flatMap((kind) => {
+    if ((kind === "scaffold" && input.scaffoldId) || (kind === "variant" && input.variantId)) return [];
+    return adviceCandidates(plan, kind, "studio")
+      .filter(({ id }) => (kind !== "scaffold" || Object.values(SITE_TYPE_SCAFFOLD_IDS).includes(id))
+        && (kind !== "dossiers" || !exclusions.has(id)))
+      .map((option) => ({ ...option, kind, registryId: option.id, id: kind + ":" + option.id }));
+  });
 }
 
 export function buildAdviceMessages(
   plan: InitPlan,
-  stage: AdviceStage,
+  stage: AdviceStage | "plan",
   candidates: Candidate[],
   displayName?: string | null,
   options?: {
     project?: AlinaProjectFacts;
-    surface?: "rosa";
+    surface?: "rosa" | "studio";
     question?: string;
     selectedInSketch?: string[];
     manualScaffold?: unknown;
@@ -111,6 +127,8 @@ export function buildAdviceMessages(
   const context = {
     stage,
     surface: options?.surface ?? "canvas",
+    // A repeated question can reuse the same registry prefix. Customer data follows it.
+    ...(stage === "plan" && { candidates }),
     order: plan.prompt,
     customerQuestion: options?.question,
     selectedInSketch: options?.selectedInSketch,
@@ -132,21 +150,33 @@ export function buildAdviceMessages(
       ...options?.guidance,
     },
     ownedProject: options?.project,
+    ...(stage === "plan" && {
+      customerDisplayName: displayName?.replace(/\s+/g, " ").trim().slice(0, 100),
+      suggestedDesign: plan.variant && { label: plan.variant.label, fonts: plan.variant.fontPairings, motif: plan.variant.motif },
+      templateReference: plan.reference && { title: plan.reference.title, reason: plan.reference.reason },
+      plannedFeatures: plan.dossiers.selected.map(({ id, label, capability }) => ({ id, label, capability })),
+      deferredIntegrations: plan.dossiers.deferred,
+    }),
     scaffold:
       options?.surface === "rosa" && stage === "variant"
         ? rosaVariantScaffold(options.manualScaffold, options.guidance?.buildTarget)
         : plan.scaffold?.id,
-    candidates,
+    ...(stage !== "plan" && { candidates }),
   };
   return [
     {
       role: "system",
       content: [
-        alinaIdentity(displayName),
+        alinaIdentity(stage === "plan" ? undefined : displayName),
         instructions,
+        ...(stage === "plan" && options?.surface === "studio" ? [
+          'Ge även kundens egen startsida konkret innehåll i JSON-fältet "pageOutline": {"headline":"...","intro":"...","collectionTitle":"...","mode":"comparison eller collection","items":[{"name":"...","detail":"..."}]}. Välj comparison när besökaren ska jämföra. Skriv 2–4 olika konkreta exempel på det besökaren jämför eller utforskar. Utgå från idén. Håll rubrik och intro under 90 respektive 240 tecken, listans rubrik under 65, namn under 55 och beskrivning under 150. Använd illustrativa exempel och avstå från faktapåståenden om verkliga aktörer, kundbetyg, räntor och priser. Lägg fältet på rotnivå bredvid choices. Kundens uttryckliga rubrik och övriga val har företräde.',
+        ] : []),
+        ...(options?.surface === "studio" ? ["Du planerar kundens riktiga första bygge. Läs kundens idé och senare besked tillsammans. Visa högst två val som ger en synlig skillnad och motivera förstahandsvalet. När kunden ställer en fråga, besvara den i skälet. Om inget förslag passar, returnera en tom lista. Beskriv anslutningar som behövs senare i klartext."] : []),
         ...(options?.surface === "rosa" ? ["Besvara kundens eventuella fråga i kortens skäl och följder. selectedInSketch visar aktuellt huvudval och sedan eventuella tillval. auto lämnar valet till byggaren och none betyder ingen vald funktion. Utgå från markeringen när kunden frågar om sitt val. Kunden kan prova ett annat kort."] : []),
         "Följ alla låsta val. Utgå från beställarens verksamhet, målgrupp och erbjudande. Presentera branschpraxis som förslag. Ägarkontrollerade projektuppgifter kommer under ownedProject. Skilj sparad kod och deklarerat schema från levande kunddata. Ange läst fil vid kodobservation.",
         {
+          plan: "Välj det beslut som mest påverkar den här beställningen. Svara på kundens egen fråga när den finns. Jämför två alternativ av samma slag. Använd kandidaternas id exakt. Förklara konkret vad kundens val ändrar på sajten. Låt rutinval stå kvar i planen.",
           scaffold:
             "Föreslå namngivna sidor eller sektioner och deras roll för besökaren. Förklara när meny respektive ankarlänk behövs.",
           dossiers:
@@ -180,18 +210,19 @@ const heroSuggestionSchema = z
   })
   .strict();
 export type AlinaHeroSuggestion = z.infer<typeof heroSuggestionSchema>;
-export type AdviceCard = z.infer<typeof card> & { label: string; status: string };
+export type AdviceCard = z.infer<typeof card> & { label: string; status: string; kind?: AdviceStage };
 
 /** IDs and status come from the same registry as the existing controls. The model can abstain. */
 export function readAdviceReply(
   text: string,
   candidates: Candidate[],
-  options?: { allowHero: boolean; guidance?: z.infer<typeof guidanceSchema> },
-): { choices: AdviceCard[]; heroSuggestion?: AlinaHeroSuggestion } | null {
+  options?: { allowHero: boolean; allowOutline?: boolean; guidance?: z.infer<typeof guidanceSchema> },
+): { choices: AdviceCard[]; heroSuggestion?: AlinaHeroSuggestion; pageOutline?: StudioPageOutline } | null {
   try {
     const raw = JSON.parse(text.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g, ""));
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    const { heroSuggestion: rootHero, ...cardBody } = raw;
+    const { heroSuggestion: rootHero, pageOutline, ...cardBody } = raw;
+    if (pageOutline !== undefined && !options?.allowOutline) return null;
     let heroSuggestion = rootHero;
     const first = Array.isArray(cardBody.choices) ? cardBody.choices[0] : null;
     if (options?.allowHero && first && typeof first === "object" && Object.hasOwn(first, "heroSuggestion")) {
@@ -210,8 +241,10 @@ export function readAdviceReply(
     for (const choice of choices) {
       const candidate = candidates.find((c) => c.id === choice.id);
       if (!candidate) return null;
-      cards.push({ ...choice, label: candidate.label, status: candidate.status });
+      cards.push({ ...choice, id: candidate.registryId ?? candidate.id, label: candidate.label, status: candidate.status,
+        ...(candidate.kind && { kind: candidate.kind }) });
     }
+    if (cards.some((entry) => entry.kind !== cards[0].kind)) return null;
     const suggestion = heroSuggestionSchema.safeParse(heroSuggestion);
     const locked = options?.guidance;
     if (
@@ -224,7 +257,8 @@ export function readAdviceReply(
     ) {
       return { choices: cards, heroSuggestion: suggestion.data };
     }
-    return { choices: cards };
+    const outline = options?.allowOutline && studioPageOutlineSchema.safeParse(pageOutline);
+    return outline && outline.success ? { choices: cards, pageOutline: outline.data } : { choices: cards };
   } catch {
     return null;
   }

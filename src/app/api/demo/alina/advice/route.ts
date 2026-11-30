@@ -11,6 +11,7 @@ import { alinaConversation, demoAlinaScope } from "@/lib/openclaw/alina-scope";
 import {
   adviceCandidates,
   adviceStages,
+  studioPlanCandidates,
   guidanceSchema,
   buildAdviceMessages,
   readAdviceReply,
@@ -26,16 +27,17 @@ export const maxDuration = 120;
 const requestSchema = z
   .object({
     input: z.object({}).passthrough(),
-    stage: z.enum(adviceStages),
+    stage: z.enum([...adviceStages, "plan"]),
     run: z.string().max(110).optional(),
-    surface: z.literal("rosa").optional(),
+    surface: z.enum(["rosa", "studio"]).optional(),
     question: z.string().trim().min(1).max(ROSA_ADVICE_QUESTION_MAX).optional(),
     selectedInSketch: z.array(z.string().min(1).max(80)).min(1).max(ROSA_ADVICE_OPTIONS.dossiers.length).optional(),
     project: alinaProjectBinding.optional(),
     guidance: guidanceSchema.optional(),
   })
   .strict()
-  .refine(({ surface, question, selectedInSketch }) => surface === "rosa" || (!question && !selectedInSketch));
+  .refine(({ surface, stage }) => stage !== "plan" || surface === "studio")
+  .refine(({ surface, question, selectedInSketch }) => surface === "rosa" || (!selectedInSketch && (surface === "studio" || !question)));
 
 export async function POST(req: NextRequest) {
   const studioAvailable = Boolean(hostedAlina());
@@ -55,7 +57,7 @@ export async function POST(req: NextRequest) {
     if (!body.ok) return new Response(null, { status: body.reason === "too_large" ? 413 : 400 });
     const parsed = requestSchema.safeParse(body.value);
     if (!parsed.success) return new Response(null, { status: 400 });
-    if (parsed.data.surface === "rosa" ? !rosaAvailable : !studioAvailable)
+    if (parsed.data.surface ? !rosaAvailable : !studioAvailable)
       return new Response(null, { status: 404 });
     const { input, stage, run, surface, question, selectedInSketch, project, guidance } = parsed.data;
     const scope = demoAlinaScope(access.user.id, run, OPENCLAW.gatewayToken);
@@ -72,8 +74,9 @@ export async function POST(req: NextRequest) {
     try {
       const owned = project ? await readAlinaProject(req, access.user.id, project) : null;
       if (project && !owned) return new Response(null, { status: 404 });
-      const plan = await inspectInit(input);
-      const candidates = adviceCandidates(plan, stage, surface, input.scaffoldId, guidance);
+      const plan = await inspectInit(input, { confirmedBuildChoices: surface === "studio" });
+      const candidates = stage === "plan" ? studioPlanCandidates(plan, input)
+        : adviceCandidates(plan, stage, surface, input.scaffoldId, guidance);
       if (selectedInSketch) {
         const visible = new Set(candidates.map(({ id }) => id));
         if (stage === "dossiers") visible.add("none");
@@ -116,7 +119,7 @@ export async function POST(req: NextRequest) {
       const advice = readAdviceReply(
         extractGatewayAssistantText(await response.json()).text,
         candidates,
-        { allowHero: surface === "rosa" && stage === "variant", guidance },
+        { allowHero: surface === "rosa" && stage === "variant", allowOutline: surface === "studio" && stage === "plan", guidance },
       );
       if (!advice) return unavailable();
       return NextResponse.json(advice, { headers });
