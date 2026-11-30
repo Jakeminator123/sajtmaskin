@@ -11,12 +11,14 @@ interface Props {
   variant?: "rent" | "animated";
   initialHtml: string;
   initialRemaining: number;
+  initialPaused: boolean;
 }
 const button = "rounded-md border border-zinc-600 px-3 py-2 text-sm font-medium hover:bg-zinc-800 disabled:opacity-50";
 
-export function QuickDemoPage({ slug, companyName, viewKey, mailId, variant, initialHtml, initialRemaining }: Props) {
+export function QuickDemoPage({ slug, companyName, viewKey, mailId, variant, initialHtml, initialRemaining, initialPaused }: Props) {
   const [html, setHtml] = useState(initialHtml);
   const [remaining, setRemaining] = useState(initialRemaining);
+  const [paused, setPaused] = useState(initialPaused);
   const [canEdit, setCanEdit] = useState(false);
   const [ready, setReady] = useState(false);
   const [editKey, setEditKey] = useState("");
@@ -36,6 +38,7 @@ export function QuickDemoPage({ slug, companyName, viewKey, mailId, variant, ini
     });
     if (!response.ok) {
       const error = await response.json().catch(() => null);
+      if (error?.paused) { setPaused(true); setOpen(false); }
       throw new Error(error?.error || "Sajtmaskin kunde inte slutföra begäran.");
     }
     return response;
@@ -54,6 +57,7 @@ export function QuickDemoPage({ slug, companyName, viewKey, mailId, variant, ini
       void action({ kind: measured ? "view" : "state" }).then(res => res.json()).then(state => {
         setCanEdit(state.canEdit);
         setRemaining(state.remaining);
+        setPaused(state.paused);
       }).catch(() => {}).finally(() => setReady(true));
     }
     visible();
@@ -73,7 +77,7 @@ export function QuickDemoPage({ slug, companyName, viewKey, mailId, variant, ini
     if (canEdit) { setOpen(!open); return; }
     await run(async () => {
       const state = await (await action({ kind: "start", editKey })).json();
-      setCanEdit(true); setRemaining(state.remaining); setOpen(true);
+      setCanEdit(true); setRemaining(state.remaining); setPaused(state.paused); setOpen(!state.paused);
       const url = new URL(window.location.href);
       url.hash = "";
       window.history.replaceState(window.history.state, "", url);
@@ -106,7 +110,8 @@ export function QuickDemoPage({ slug, companyName, viewKey, mailId, variant, ini
       <div><p className="text-xs text-zinc-400">Privat sajtförslag från Sajtmaskin</p><strong>{companyName}</strong></div>
       <div className="flex flex-wrap gap-2">
         <button className={button} type="button" onClick={download} disabled={busy}>Ladda ned sajt</button>
-        {(editKey || canEdit) && <button type="button" className={button} onClick={edit} disabled={busy || !ready} aria-expanded={open}>Redigera text · {remaining} kvar</button>}
+        {(editKey || canEdit) && <button type="button" className={button} onClick={edit} disabled={busy || !ready || paused || !remaining} aria-expanded={open}>
+          {paused ? "Textredigering pausad" : `Redigera text · ${remaining} kvar`}</button>}
       </div>
     </header>
     {open && <form className="flex flex-wrap items-end gap-3 border-b border-zinc-700 px-4 py-3"

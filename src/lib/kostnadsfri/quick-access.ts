@@ -6,6 +6,7 @@ import { unsubscribedAtFromExtra } from "./unsubscribe";
 import { isQuickSite, type QuickSite } from "./quick-site";
 
 export const QUICK_EDIT_LIMIT = 3;
+export const QUICK_ATTEMPT_LIMIT = QUICK_EDIT_LIMIT * 2;
 export const QUICK_EDIT_LEASE_MS = 90_000;
 const INVITE_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const tokenPattern = /^[\w-]{43}$/;
@@ -20,6 +21,10 @@ export interface QuickDemo {
   attempts?: number;
   demoUserId: string | null;
   pending: { id: string; since: number; lease: string } | null;
+}
+
+export function quickEditingPaused(draft: QuickDemo): boolean {
+  return draft.completed.length < QUICK_EDIT_LIMIT && (draft.attempts ?? 0) >= QUICK_ATTEMPT_LIMIT && !draft.pending;
 }
 
 export function quickEnabled(): boolean {

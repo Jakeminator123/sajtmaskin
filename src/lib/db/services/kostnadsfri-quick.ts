@@ -1,7 +1,8 @@
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { kostnadsfriPages } from "@/lib/db/schema";
+import { kostnadsfriPages, users } from "@/lib/db/schema";
 import { readQuickDemo, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriEventPath, type KostnadsfriAnalyticsEvent } from "@/lib/kostnadsfri/analytics-paths";
 import { recordPageView } from "./analytics";
 import { assertDbConfigured, type KostnadsfriPage } from "./shared";
@@ -13,13 +14,21 @@ export async function withQuickDemo<T>(
     result: T; next?: QuickDemo; event?: { kind: Exclude<KostnadsfriAnalyticsEvent, "besok">;
       sessionId: string; userId?: string; userAgent?: string; correlation?: string };
   },
+  ownerId?: string,
 ): Promise<T | null> {
   assertDbConfigured();
   return db.transaction(async tx => {
     const [page] = await tx.select().from(kostnadsfriPages).where(eq(kostnadsfriPages.slug, slug)).for("update");
     const draft = page && readQuickDemo(page);
     if (!draft) return null;
-    const { result, next, event } = change(page, draft);
+    // The transfer path takes FOR UPDATE on this same user. A model response
+    // returning after ownership transfer must never overwrite the saved draft.
+    const [owner] = ownerId ? await tx.select({ provider: users.provider }).from(users)
+      .where(eq(users.id, ownerId)).for("share") : [];
+    const unavailable = Boolean(ownerId) && !isUnclaimedCampaignAccount(owner);
+    const { result, next, event } = unavailable
+      ? { result: null, next: draft.pending && draft.demoUserId === ownerId ? { ...draft, pending: null } : undefined, event: undefined }
+      : change(page, draft);
     if (next) {
       await tx.update(kostnadsfriPages).set({
         extra_data: sql`jsonb_set(coalesce(${kostnadsfriPages.extra_data}, '{}'::jsonb), '{quickDemo}', ${JSON.stringify(next)}::jsonb)`,

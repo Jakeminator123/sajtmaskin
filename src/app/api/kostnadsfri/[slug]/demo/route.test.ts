@@ -13,7 +13,6 @@ vi.mock("@/lib/rate-limit", () => ({ withRateLimit: (_req: unknown, _bucket: str
 vi.mock("@/lib/auth/session", () => ({ ensureSessionIdFromRequest: () => ({ sessionId: "sid", setCookies: [] }) }));
 vi.mock("@/lib/db/services/kostnadsfri", () => ({ getKostnadsfriPageBySlug: api.get }));
 vi.mock("@/lib/db/services/kostnadsfri-quick", () => ({ withQuickDemo: api.tx }));
-vi.mock("@/lib/db/services/users", () => ({ getUserById: api.lookup }));
 vi.mock("@/lib/db/services/analytics", () => ({ recordPageView: api.metric }));
 vi.mock("@/lib/db/services/kostnadsfri-account", () => ({ findOrCreateKostnadsfriCampaignUser: api.user }));
 vi.mock("@/lib/kostnadsfri/quick-edit", async original => ({ ...await original<typeof import("@/lib/kostnadsfri/quick-edit")>(), rewriteQuickSite: api.rewrite }));
@@ -42,7 +41,8 @@ beforeEach(() => {
   api.get.mockResolvedValue(row);
   const user = { id: "synthetic", provider: "kostnadsfri" };
   api.user.mockResolvedValue(user); api.lookup.mockResolvedValue(user);
-  api.tx.mockImplementation(async (_slug, change) => {
+  api.tx.mockImplementation(async (_slug, change, ownerId) => {
+    if (ownerId && (await api.lookup(ownerId))?.provider !== "kostnadsfri") return null;
     const output = change(row, draft);
     if (output.event) api.committedMetric(output.event.kind);
     if (output.next) { draft = output.next; row.extra_data = { quickDemo: draft }; }
@@ -89,5 +89,17 @@ describe("private demo endpoint", () => {
       "demoonskemal", "demoandring", "demoonskemal", "demoandring", "demoonskemal", "demoandring"]);
     api.lookup.mockResolvedValueOnce({ id: "synthetic", provider: "claimed" });
     expect((await send(command, { cookie })).status).toBe(403);
+  });
+  it("does not apply a pending rewrite once the demo owner has been transferred", async () => {
+    await send({ kind: "start", editKey });
+    const cookie = quickSessionKey(row, draft, "sid");
+    api.rewrite.mockImplementationOnce(async () => {
+      api.lookup.mockResolvedValue({ provider: "claimed" });
+      return { heading: "Text från föregående ägare", introduction: "Ska aldrig sparas." };
+    });
+    const res = await send({ kind: "edit", id: crypto.randomUUID(), wish: "Kortare text" }, { cookie });
+    expect(res.status).not.toBe(200);
+    expect(draft.site.heading).not.toContain("föregående");
+    expect(draft.completed).toHaveLength(0);
   });
 });

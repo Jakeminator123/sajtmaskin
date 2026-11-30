@@ -7,11 +7,10 @@ import { recordPageView } from "@/lib/db/services/analytics";
 import { getKostnadsfriPageBySlug } from "@/lib/db/services/kostnadsfri";
 import { findOrCreateKostnadsfriCampaignUser } from "@/lib/db/services/kostnadsfri-account";
 import { withQuickDemo } from "@/lib/db/services/kostnadsfri-quick";
-import { getUserById } from "@/lib/db/services/users";
 import { isInviteSlug, kostnadsfriEventPath, quickMailCorrelationReferrer, type KostnadsfriAnalyticsEvent } from "@/lib/kostnadsfri/analytics-paths";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
-import { acceptsQuickKey, QUICK_EDIT_LIMIT, quickEnabled, quickSessionKey, readQuickDemo, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { acceptsQuickKey, QUICK_EDIT_LIMIT, quickEditingPaused, quickEnabled, quickSessionKey, readQuickDemo, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { reserveQuickEdit, rewriteQuickSite, settleQuickEdit } from "@/lib/kostnadsfri/quick-edit";
 import { renderQuickSiteHtml, type QuickSite } from "@/lib/kostnadsfri/quick-site";
 import { withRateLimit } from "@/lib/rate-limit";
@@ -69,7 +68,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     if (command.kind === "view" || command.kind === "state") {
       if (command.kind === "view") track("snabbvisning");
-      return withSession(reply({ remaining: QUICK_EDIT_LIMIT - draft.completed.length, canEdit }));
+      return withSession(reply({ remaining: QUICK_EDIT_LIMIT - draft.completed.length, canEdit, paused: quickEditingPaused(draft) }));
     }
     if (command.kind === "download") {
       track("nedladdning", canEdit ? draft.demoUserId : null);
@@ -85,9 +84,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         const first = !current.demoUserId;
         return { result: { draft: current }, next: first ? { ...current, demoUserId: user.id } : undefined,
           event: first ? metric("demokonto", user.id) : undefined };
-      });
+      }, user.id);
       if (!start) return denied();
-      const response = reply({ remaining: QUICK_EDIT_LIMIT - start.draft.completed.length, canEdit: true });
+      const response = reply({ remaining: QUICK_EDIT_LIMIT - start.draft.completed.length, canEdit: true, paused: quickEditingPaused(start.draft) });
       response.cookies.set(cookieName, quickSessionKey(page, start.draft, session.sessionId), {
         httpOnly: true, secure: request.nextUrl.protocol === "https:", sameSite: "strict",
         path: `/api/kostnadsfri/${slug}/demo`, maxAge: Math.floor((start.draft.expiresAt - Date.now()) / 1000),
@@ -95,7 +94,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       return withSession(response);
     }
     if (!canEdit || !draft.demoUserId) return denied();
-    if (!isUnclaimedCampaignAccount(await getUserById(draft.demoUserId))) return denied();
     const lease = randomUUID();
     type Reservation = { state: "denied" | "busy" | "empty" | "unavailable" | "complete" | "reserved"; draft: QuickDemo };
     const reserved = await withQuickDemo<Reservation>(slug, (row, current) => {
@@ -103,11 +101,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const { next, result } = reserveQuickEdit(current, command.id, lease);
       return { result: { state: result, draft: current }, next,
         event: next ? metric("demoonskemal", current.demoUserId) : undefined };
-    });
+    }, draft.demoUserId);
     if (!reserved || reserved.state === "denied") return denied();
     if (reserved.state === "complete") return reply(snapshot(reserved.draft));
     if (reserved.state === "empty") return reply({ error: "Alla tre textändringar är använda." }, 409);
-    if (reserved.state === "unavailable") return reply({ error: "Textredigeringen har pausats efter upprepade försök. Du kan fortfarande öppna och ladda ned sajten." }, 429);
+    if (reserved.state === "unavailable") return reply({ paused: true, error: "Textredigeringen har pausats efter upprepade försök. Du kan fortfarande öppna och ladda ned sajten." }, 429);
     if (reserved.state === "busy") return reply({ error: "En textändring pågår. Prova igen om en stund." }, 409);
     let copy: Pick<QuickSite, "heading" | "introduction"> | undefined;
     try { copy = await rewriteQuickSite(reserved.draft.site, command.wish, draft.demoUserId, session.sessionId); }
@@ -116,9 +114,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const next = settleQuickEdit(current, lease, copy);
       return { result: next, next: next ?? undefined,
         event: next ? metric(copy ? "demoandring" : "demofel", current.demoUserId) : undefined };
-    });
+    }, draft.demoUserId);
     if (!updated || !copy) {
-      return reply({ error: "Ändringen kunde inte sparas. Ditt önskemål har inte förbrukat en tur." }, 503);
+      return reply({ paused: updated ? quickEditingPaused(updated) : false, error: "Ändringen kunde inte sparas. Ditt önskemål har inte förbrukat en tur." }, 503);
     }
     return reply(snapshot(updated));
   });

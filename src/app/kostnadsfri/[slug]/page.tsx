@@ -7,7 +7,7 @@ import {
 } from "@/lib/kostnadsfri/openclaw-config";
 import { KostnadsfriPage } from "@/components/kostnadsfri/kostnadsfri-page";
 import { QuickDemoPage } from "@/components/kostnadsfri/quick-demo-page";
-import { acceptsQuickKey, QUICK_EDIT_LIMIT, readQuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { acceptsQuickKey, QUICK_EDIT_LIMIT, quickEditingPaused, readQuickDemo } from "@/lib/kostnadsfri/quick-access";
 import { renderQuickSiteHtml } from "@/lib/kostnadsfri/quick-site";
 
 /**
@@ -66,7 +66,8 @@ export default async function KostnadsfriSlugPage({ params, searchParams }: Page
           const mailId = typeof query.mail_id === "string" && /^[a-f0-9]{32}$/.test(query.mail_id) ? query.mail_id : undefined;
           return <QuickDemoPage slug={slug} companyName={quick.site.companyName} viewKey={query.visa}
             mailId={mailId} variant={query.variant === "rent" || query.variant === "animated" ? query.variant : undefined}
-            initialHtml={renderQuickSiteHtml(quick.site)} initialRemaining={QUICK_EDIT_LIMIT - quick.completed.length} />;
+            initialHtml={renderQuickSiteHtml(quick.site)} initialRemaining={QUICK_EDIT_LIMIT - quick.completed.length}
+            initialPaused={quickEditingPaused(quick)} />;
         }
       }
       // Check if DB page is still accessible (expiry etc.)
