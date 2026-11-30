@@ -373,7 +373,7 @@ function LiveAdvice({
         const hero = payload.heroSuggestion;
         if (draft.stage === "variant" && draft.hero.kind !== "none" && allowed.includes(payload.choices[0]?.id) &&
             (draft.mediaFrom === "catalog" || draft.placementFrom === "catalog") &&
-            (!heroMedia || heroMedia === hero?.kind) &&
+            (draft.mediaFrom !== "catalog" || !heroMedia || heroMedia === hero?.kind) &&
             (hero?.kind === "image" || hero?.kind === "video") && ["above", "below"].includes(hero.placement) && typeof hero.reason === "string" && hero.reason.trim())
           setHeroAdvice(hero);
         setState("done");

@@ -123,13 +123,21 @@ describe("content subjects from Byggval through brief and generation", () => {
     expect(detected.capabilityIds).toEqual(detectedIds);
     const input = generationInput(prompt, {
       ...meta, initBuildChoices: meta, scaffoldMode: "manual",
-      brief: { requestedCapabilities: ["booking", "gallery-lightbox"] },
+      brief: {
+        requestedCapabilities: ["booking", "gallery-lightbox"],
+        pages: [
+          { name: "Start", path: "/", sections: [{ type: "hero" }, { type: "gallery" }] },
+          { name: "Galleri", path: "/galleri", sections: [{ type: "gallery" }] },
+        ],
+      },
       requestedDossierCapabilities: detected.capabilityIds,
     });
     const base = await resolveOrchestrationBase(input);
     const final = await finalizeOrchestrationPrompts(base, input);
     const expected = expectGallery ? ["booking", "gallery-lightbox"] : ["booking"];
     expect(base.effectiveBrief?.requestedCapabilities).toEqual(expected);
+    expect(base.routePlan.routes.some((route) => route.path === "/galleri")).toBe(expectGallery);
+    expect((base.effectiveBrief?.pages as { sections: { type: string }[] }[])[0].sections.some((section) => section.type === "gallery")).toBe(expectGallery);
     expect(base.dossierRequestedCapabilities).toEqual(expected);
     expect(base.dossierSelection?.selected.map(({ entry }) => entry.id)).toEqual(
       expectGallery ? ["calcom-booking", "gallery-lightbox"] : ["calcom-booking"],

@@ -199,15 +199,16 @@ export async function resolveOrchestrationBase(
   );
   // A speculative init brief can contradict the original request. Apply the
   // exclusion before route planning, dossier fallback and prompt composition.
-  const excludeBriefGallery = resolvedMode === "init" && Array.isArray(inputBrief?.requestedCapabilities) &&
+  const excludeBriefGallery = resolvedMode === "init" && input.lifecycleStage !== "integrations" &&
     !initBuildChoices?.dossierIds?.includes("gallery-lightbox") &&
     excludesImageGallery(capabilityRemovalPrompt);
-  const excludedFeatureRoutePaths = getExcludedFeatureRoutePaths(excluded.capabilities);
+  const excludedFeatures = excludeBriefGallery ? [...excluded.capabilities, "gallery-lightbox"] : excluded.capabilities;
+  const excludedFeatureRoutePaths = getExcludedFeatureRoutePaths(excludedFeatures);
   const scopedBrief = filterRemovedCapabilitiesFromBriefSummary(
     inputBrief as Record<string, unknown> | null,
     [...removedCapabilities, ...(excludeBriefGallery ? ["gallery-lightbox"] : []), ...excluded.signals],
   );
-  const brief = filterExcludedFeaturePages(scopedBrief, excludedFeatureRoutePaths, excluded.capabilities);
+  const brief = filterExcludedFeaturePages(scopedBrief, excludedFeatureRoutePaths, excludedFeatures);
   const removedDossiers = resolveDossiersPresentInVersion(
     (input.previousFilePaths ?? []).map((path) => ({ path })),
     input.configuredEnvKeys,
