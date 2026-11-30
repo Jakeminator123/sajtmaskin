@@ -29,3 +29,5 @@ I båda vyerna spelades den valda 24 sekunder långa exempelfilmen. Filmen visar
 I den sparade filen `app/page.tsx` delade rubriken och filmen en behållare med `lg:grid-cols-[0.88fr_1.12fr]`. Filmen följde rubriken i HTML även när bägge syntes i samma rad. Den första automatiska kontrollen saknade en installerad Chromium-version och registrerade `playwright_unavailable`. Versionsdiagnostiken visade **Kan ej verifieras**. Mätningarna i tabellen kommer från separata kundprov i Chrome.
 
 Efter bygget besvarade **Fråga Alina** en fråga om denna version via OpenClaw. Hon hänvisade till `app/page.tsx`, som även hämtades från den sparade versionens filer.
+
+När utvecklingsserverns Chromium hade installerats startades förhandsvisningen om från byggaren. Vid omprovet 04.58 UTC returnerade ordinarie Product Postcheck **Avviker** med `wrong_placement` för samma version och filrevision. Den hittade rätt film med spelarkontroller och uppspelning. Filmen följde rubriken i DOM men låg bredvid den i datorvyn.

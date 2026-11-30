@@ -2,6 +2,7 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowDown, ArrowRight, ArrowUp, GripVertical, ImagePlus, Play, X } from "lucide-react";
+import Image from "next/image";
 import { useRef, useState } from "react";
 import type { SiteContent } from "../_lib/mock-data";
 import {
@@ -192,9 +193,13 @@ function HeroMedia({ hero }: { hero: Hero }) {
       onError={() => setFailed(true)}
     />
   ) : (
-    <img
+    <Image
       className={frame}
       src={hero.url}
+      width={1100}
+      height={430}
+      loading="eager"
+      unoptimized
       alt="Miljöbild för startsidan"
       draggable={false}
       onError={() => setFailed(true)}
@@ -237,9 +242,12 @@ export function RosaFeature({
                 }}
                 className="group relative overflow-hidden rounded-xl text-left"
               >
-                <img
+                <Image
                   alt=""
                   src={src}
+                  width={550}
+                  height={306}
+                  unoptimized
                   loading="lazy"
                   className="aspect-[1.8] w-full object-cover motion-safe:transition-transform motion-safe:group-hover:scale-105"
                 />
@@ -269,8 +277,11 @@ export function RosaFeature({
                 <X size={18} />
               </button>
             </div>
-            <img
+            <Image
               src={images[slide]}
+              width={1100}
+              height={733}
+              unoptimized
               alt={caption[slide]}
               className="max-h-[65dvh] w-full object-contain"
             />
