@@ -88,6 +88,11 @@ const BOOKING_APPOINTMENT_ACTION_PATTERN = new RegExp(
   "iu",
 );
 
+export const GALLERY_LIGHTBOX_PATTERNS = [
+  /(?<![\p{L}\p{N}_])(?:lightbox|bild[-\s]?galleri|bildgalleri|foto[-\s]?galleri|fotogalleri|photo[-\s]?(?:wall|gallery)|image[-\s]?gallery|product[-\s]?gallery)(?![\p{L}\p{N}_])/iu,
+  /(?<![\p{L}\p{N}_])(?:förstora\s+bilder(?:na)?|zooma\s+(?:in\s+)?(?:på\s+)?bilder(?:na)?|klickbara\s+bilder|klicka\s+för\s+att\s+förstora)(?![\p{L}\p{N}_])/iu,
+];
+
 export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
   {
     capability: "visual-3d",
@@ -477,10 +482,7 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
     // tokens that used to live on `carousel`, so "ett bildgalleri där man kan
     // förstora bilder" reaches the lightbox dossier instead of a swipe slider.
     capability: "gallery-lightbox",
-    patterns: [
-      /(?<![\p{L}\p{N}_])(?:lightbox|bild[-\s]?galleri|bildgalleri|foto[-\s]?galleri|fotogalleri|photo[-\s]?(?:wall|gallery)|image[-\s]?gallery|product[-\s]?gallery)(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])(?:förstora\s+bilder(?:na)?|zooma\s+(?:in\s+)?(?:på\s+)?bilder(?:na)?|klickbara\s+bilder|klicka\s+för\s+att\s+förstora)(?![\p{L}\p{N}_])/iu,
-    ],
+    patterns: GALLERY_LIGHTBOX_PATTERNS,
     // Codex P2: a gallery with a carousel/slider/swipe cue should route to
     // `carousel`, not the click-to-enlarge lightbox. Suppress on slider cues.
     vetoes: [

@@ -77,6 +77,14 @@ export function resolveKostnadsfriGenerationProjection(input: {
 }
 
 const quickCount = z.number().int().nonnegative();
+const quickBuilderStatsSchema = z.object({
+  activated: z.boolean(),
+  completedEdits: quickCount.max(3),
+  mailMessageId: z.string().regex(/^[a-f0-9]{32}$/).nullable(),
+}).refine((stats) => stats.activated || (stats.completedEdits === 0 && stats.mailMessageId === null));
+
+export type KostnadsfriQuickBuilderStats = z.infer<typeof quickBuilderStatsSchema>;
+
 const registerPageSchema = z.object({
   slug: z.string(),
   companyName: z.string(),
@@ -99,6 +107,7 @@ const registerPageSchema = z.object({
     edits: quickCount,
     errors: quickCount,
   }).nullable().optional(),
+  quickBuilder: quickBuilderStatsSchema.nullable().optional(),
   generation: z.unknown().optional(),
 });
 

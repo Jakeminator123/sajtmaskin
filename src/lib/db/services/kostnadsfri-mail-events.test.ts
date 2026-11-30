@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   pageUpdates: [] as unknown[],
   pageUpdateValues: [] as Record<string, unknown>[],
   locks: 0,
+  activationBinds: [] as { sql: string; params: unknown[]; messageId: unknown }[],
 }));
 
 vi.mock("./shared", () => ({ assertDbConfigured: vi.fn() }));
@@ -42,9 +43,14 @@ vi.mock("@/lib/db/client", async () => {
         try {
           return await run({
             insert: insertInto,
-            update: () => ({
+            update: (table: PgTable) => ({
               set: (values: Record<string, unknown>) => ({
-                where: (clause: SQL) => ({
+                where: (clause: SQL) => {
+                  if (table === schema.kostnadsfriCampaignEntitlements) {
+                    state.activationBinds.push({ ...new PgDialect().sqlToQuery(clause), messageId: values.mail_message_id });
+                    return Promise.resolve([]);
+                  }
+                  return {
                   returning: async () => {
                     const query = new PgDialect().sqlToQuery(clause).sql;
                     state.pageUpdates.push(query);
@@ -56,7 +62,8 @@ vi.mock("@/lib/db/client", async () => {
                     state.lockedPage = { ...state.lockedPage, ...values };
                     return [state.lockedPage];
                   },
-                }),
+                  };
+                },
               }),
             }),
             select: () => ({
@@ -137,6 +144,7 @@ beforeEach(() => {
   state.pageUpdates = [];
   state.pageUpdateValues = [];
   state.locks = 0;
+  state.activationBinds = [];
 });
 
 describe("createKostnadsfriPageWithMailEvent (mock transaction, never live DB)", () => {
@@ -237,6 +245,41 @@ describe("recordKostnadsfriMailEventForSubscribedPage (registration vs unsubscri
     });
     expect(subscribed.status).toBe("created");
     expect(state.events).toHaveLength(1);
+  });
+});
+
+describe("late SMTP sync for quick builder activation", () => {
+  const marker = {
+    version: 1, projectId: "project_1", chatId: "chat_1", initialVersionId: "version_1",
+    priorTextEdits: 0, expiresAt: 1, activationMailId: mailEvent.messageId,
+  };
+  it.each([1, "1"])("binds the accepted message under the invitation lock with page id %j", async (pageId) => {
+    state.lockedPage.id = pageId as number;
+    state.lockedPage.slug = "acme-ab";
+    state.lockedPageExtra = { quickBuilder: marker };
+    const input = { ...mailEvent, pageId: 1, slug: "acme-ab" };
+    expect((await recordKostnadsfriMailEventForSubscribedPage(input)).status).toBe("created");
+    const [attempt] = state.activationBinds;
+    expect(attempt.params).toEqual(["acme-ab", pageId, "project_1", "chat_1", "version_1"]);
+    expect(attempt.sql).toMatch(/"invitation_slug" = .*"kostnadsfri_page_id" = .*"project_id" = .*"initial_chat_id" = .*"initial_version_id" = .*"mail_message_id" is null/);
+    expect(attempt.messageId).toBe(mailEvent.messageId);
+    expect((await recordKostnadsfriMailEventForSubscribedPage(input)).status).toBe("duplicate");
+    expect(state.activationBinds[1]).toEqual(attempt); // conditional UPDATE cannot replace an existing id
+  });
+
+  it("leaves legacy, synthetic, unaccepted and differently attributed projects alone", async () => {
+    state.lockedPage.slug = "acme-ab";
+    const input = { ...mailEvent, pageId: 1, slug: "acme-ab" };
+    for (const quickBuilder of [null, { ...marker, activationMailId: undefined }, { ...marker, activationMailId: "bad" }, { ...marker, activationMailId: "d".repeat(32) }]) {
+      state.lockedPageExtra = { quickBuilder };
+      await recordKostnadsfriMailEventForSubscribedPage(input);
+    }
+    state.lockedPageExtra = { quickBuilder: marker };
+    state.events = [];
+    await recordKostnadsfriMailEventForSubscribedPage({ ...input, outcome: "scheduled", smtpAcceptedAt: null });
+    state.events = [];
+    await recordKostnadsfriMailEventForSubscribedPage({ ...input, slug: "annat-ab" });
+    expect(state.activationBinds).toEqual([]);
   });
 });
 

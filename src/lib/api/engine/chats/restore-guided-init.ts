@@ -1,6 +1,7 @@
 import {
   buildInitBuildChoicesInstructions,
   buildInitBuildChoicesMeta,
+  initDossierIdsSchema,
   type InitBuildChoices,
 } from "@/lib/builder/init-build-choices";
 import { parseChatRequestMeta, type ParsedChatRequestMeta } from "./parse-chat-request-meta";
@@ -21,12 +22,18 @@ export function restoreGuidedInit(
   });
   const raw = (requestMeta ?? {}) as Record<string, unknown>;
   const clearDossiers = Array.isArray(raw.dossierIds) && raw.dossierIds.length === 0;
+  const currentExclusions = initDossierIdsSchema.safeParse(raw.excludedDossierIds).data;
+  // Current deselections can override an older positive pick even when the
+  // client has no remaining picks to send. Explicit picks on this turn win.
+  const inheritedPicks = currentExclusions && inherited.dossierIds?.filter((id) => !currentExclusions.includes(id));
   const useOrderedScaffold = parsed.scaffoldMode === "auto" && !parsed.scaffoldId && inherited.scaffoldId;
   const parsedMeta = parseChatRequestMeta({
     ...raw,
     ...inherited,
+    ...(inheritedPicks && { dossierIds: inheritedPicks }),
     ...explicit,
     ...(clearDossiers && { dossierIds: [] }),
+    ...(currentExclusions && { excludedDossierIds: currentExclusions }),
     scaffoldMode: useOrderedScaffold ? "manual" : parsed.scaffoldMode,
     scaffoldId: useOrderedScaffold || parsed.scaffoldId,
   });

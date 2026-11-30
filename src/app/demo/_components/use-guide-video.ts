@@ -49,7 +49,7 @@ export function useGuideVideo(
     current.onChange({
       mediaFrom: "customer",
       videoUrl: url,
-      hero: { ...current.draft.hero, kind: "video", url },
+      hero: { kind: "video", placement: current.draft.hero.kind === "none" ? "before-title" : current.draft.hero.placement, url },
     });
     setSelection({ scope, status: "ready", message: "Ditt videoval visas i skissen." });
   }

@@ -1048,7 +1048,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(1);
     expect(events.filter((event) => event.event === "done")).toHaveLength(1);
     expect(commitCredits).toHaveBeenCalledTimes(1);
-    expect(commitCredits).toHaveBeenCalledWith({ chatId, versionId: "ver_golden_1" });
+    expect(commitCredits).toHaveBeenCalledWith({ chatId, versionId: "ver_golden_1", campaignGenerationEligible: true });
   });
 
   it("a provider fault (revoked key) charges no credits and leaves a failed generation row", async () => {
@@ -1290,6 +1290,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     expect(commitCreditsWithMarker).toHaveBeenCalledWith({
       chatId: "chat_marker_failure",
       versionId: "ver_golden_1",
+      campaignGenerationEligible: false,
     });
     expect(failVersionVerificationMock).toHaveBeenCalledWith(
       "ver_golden_1",
@@ -1436,6 +1437,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       expect(commitCredits).toHaveBeenCalledWith({
         chatId,
         versionId: "ver_stale_promoted",
+        campaignGenerationEligible: false,
       });
       expect(runOwnEngineStreamPostFinalize).not.toHaveBeenCalled();
       const logged = vi

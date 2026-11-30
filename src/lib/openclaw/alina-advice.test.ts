@@ -54,6 +54,10 @@ describe("rosa råd", () => {
         .sort(),
     ).toEqual(["calcom-booking", "gallery-lightbox", "resend-contact-form"]);
     const cards = adviceCandidates(plan, "variant", "rosa", "base-nextjs");
+    const app = { buildTarget: "app" as const, excludedDossierIds: ["gallery-lightbox" as const] };
+    expect(adviceCandidates(plan, "scaffold", "rosa", undefined, app).map((c) => c.id)).toEqual(["app-shell"]);
+    expect(adviceCandidates(plan, "variant", "rosa", "app-shell", app).map((c) => c.id).sort()).toEqual(["clean-utility", "soft-workspace"]);
+    expect(adviceCandidates(plan, "dossiers", "rosa", undefined, app).map((c) => c.id)).not.toContain("gallery-lightbox");
     expect(cards.map((c) => c.id).sort()).toEqual(["starter-neutral", "studio-soft"]);
     expect(
       adviceCandidates(plan, "variant", "rosa")
