@@ -7,23 +7,32 @@
  * Sedan 2026-11-11 (C2) är Verktyg-raden hopfälld bakom knappen «Verktyg»;
  * testerna fäller ut den först. Ett påslaget läge fäller ut raden själv.
  */
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SajtagentContextValue } from "./sajtagent/SajtagentProvider";
+
+const composer = vi.hoisted(() => ({
+  agent: null as SajtagentContextValue | null,
+  voiceRecorder: vi.fn<(props: { onRecordingChange?: (on: boolean) => void }) => React.ReactNode>(
+    () => null,
+  ),
+  fileUploadZone: vi.fn<() => React.ReactNode>(() => null),
+}));
+
+vi.mock("./sajtagent/SajtagentProvider", () => ({
+  useSajtagent: () => composer.agent,
+}));
 
 vi.mock("sonner", () => ({
-  toast: {
-    success: vi.fn(),
-    error: vi.fn(),
-    warning: vi.fn(),
-  },
+  toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn() }),
 }));
 
 vi.mock("@/components/forms/voice-recorder", () => ({
-  VoiceRecorder: () => null,
+  VoiceRecorder: composer.voiceRecorder,
 }));
 
 vi.mock("@/components/media/file-upload-zone", () => ({
-  FileUploadZone: () => null,
+  FileUploadZone: composer.fileUploadZone,
   filesToAttachments: () => [],
   filesToPromptText: () => "",
 }));
@@ -40,6 +49,10 @@ vi.mock("@/lib/hooks/useIntegrationStatus", () => ({
   useIntegrationStatus: () => ({ integrationStatus: null, integrationError: null }),
 }));
 
+vi.mock("@/components/openclaw/OpenClawPowersControl", () => ({
+  OpenClawPowersControl: () => null,
+}));
+
 import { ChatInterface } from "./ChatInterface";
 import { PreviewPanel } from "../preview-panel/PreviewPanel";
 
@@ -53,6 +66,20 @@ function buildPreviewModes(
     inspectOpen: false,
     onToggleInspect: vi.fn(),
     ...overrides,
+  };
+}
+
+function makeAgent(): SajtagentContextValue {
+  return {
+    available: true,
+    configured: true,
+    messages: [],
+    isStreaming: false,
+    send: vi.fn(),
+    stop: vi.fn(),
+    clearConversation: vi.fn(),
+    armedMandate: null,
+    campaignScript: null,
   };
 }
 
@@ -142,5 +169,106 @@ describe("ChatInterface — previewlägen i Verktyg-raden", () => {
     expect(screen.queryByRole("button", { name: /^Öppna$/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /Byggblock/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /Bygg integrationer/i })).toBeNull();
+  });
+});
+
+describe("ChatInterface — lugnare inmatning", () => {
+  beforeEach(() => {
+    composer.voiceRecorder.mockImplementation(({ onRecordingChange }) => (
+      <button type="button" onClick={() => onRecordingChange?.(true)}>
+        Röstinspelning
+      </button>
+    ));
+    composer.fileUploadZone.mockImplementation(() => <button type="button">Lägg till media</button>);
+  });
+
+  afterEach(() => {
+    composer.agent = null;
+    composer.voiceRecorder.mockReset();
+    composer.fileUploadZone.mockReset();
+    vi.clearAllMocks();
+  });
+
+  it("visar bara textfält, bilaga, läge, mottagare och Skicka tills Verktyg fälls ut", () => {
+    composer.agent = makeAgent();
+    render(
+      <ChatInterface
+        chatId="chat_1"
+        mediaEnabled
+        previewModes={buildPreviewModes()}
+        selectedModelTier="pro"
+        onSelectedModelTierChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("textbox", { name: "Skriv en uppdatering" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Lägg till media" })).toBeTruthy();
+    expect(screen.queryByRole("radiogroup", { name: "Mottagare för nästa meddelande" })).toBeNull();
+    expect(screen.getByTestId("composer-route-hint")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Markera element" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Skicka" })).toBeTruthy();
+
+    for (const name of ["Plan", "Förbättra texten", "Lägg till block", "Media", "Text/PDF", "Röstinspelning"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(screen.queryByRole("slider")).toBeNull();
+  });
+
+  it("fäller ut och ihop alla sekundära verktyg utan att ta bort någon funktion", () => {
+    render(
+      <ChatInterface
+        chatId="chat_1"
+        mediaEnabled
+        previewModes={buildPreviewModes()}
+        selectedModelTier="pro"
+        onSelectedModelTierChange={vi.fn()}
+      />,
+    );
+    const toggle = screen.getByRole("button", { name: "Verktyg" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const rowId = toggle.getAttribute("aria-controls");
+    expect(rowId).toBeTruthy();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const row = screen.getByRole("group", { name: "Fler verktyg" });
+    expect(row.id).toBe(rowId);
+    for (const name of ["Plan", "Förbättra texten", "Lägg till block", "Media", "Text/PDF", "Röstinspelning"]) {
+      expect(within(row).getByRole("button", { name })).toBeTruthy();
+    }
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("group", { name: "Fler verktyg" })).toBeNull();
+  });
+
+  it("nås med tangentbordet: Verktyg är en vanlig knapp i tabbordningen", () => {
+    render(<ChatInterface chatId="chat_1" previewModes={buildPreviewModes()} />);
+    const toggle = screen.getByRole("button", { name: "Verktyg" });
+    act(() => toggle.focus());
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute("type")).toBe("button");
+    expect(toggle.hasAttribute("tabindex")).toBe(false);
+  });
+
+  it("visar att en röstinspelning pågår när raden fälls ihop", () => {
+    render(<ChatInterface chatId="chat_1" previewModes={buildPreviewModes()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Verktyg" }));
+    fireEvent.click(screen.getByRole("button", { name: "Röstinspelning" }));
+    fireEvent.click(screen.getByRole("button", { name: "Verktyg" }));
+    expect(screen.getByTestId("composer-tools-active-dot")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Röstinspelning pågår/ })).toBeTruthy();
+  });
+
+  it("fäller ut raden när ett previewläge slås på, och markerar det när raden fälls ihop", () => {
+    const { rerender } = render(<ChatInterface chatId="chat_1" previewModes={buildPreviewModes()} />);
+    expect(screen.queryByTestId("composer-tools-active-dot")).toBeNull();
+
+    rerender(<ChatInterface chatId="chat_1" previewModes={buildPreviewModes({ composerOpen: true })} />);
+    const toggle = screen.getByRole("button", { name: "Verktyg" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "Stäng block" })).toBeTruthy();
+
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("composer-tools-active-dot")).toBeTruthy();
   });
 });
