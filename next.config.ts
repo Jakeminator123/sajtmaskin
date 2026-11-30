@@ -36,6 +36,10 @@ const nextConfig: NextConfig = {
         "./node_modules/playwright-core/browsers.json",
         "./node_modules/@sparticuz/chromium/bin/**",
       ],
+      "/api/kostnadsfri": [
+        "./node_modules/playwright-core/browsers.json",
+        "./node_modules/@sparticuz/chromium/bin/**",
+      ],
       // Inspector-capture och inspector-element-map startar samma Chromium som
       // miniatyrerna och är EGNA serverless-funktioner — de behöver därför
       // varsin spårningspost.

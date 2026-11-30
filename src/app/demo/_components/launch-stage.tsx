@@ -82,7 +82,7 @@ function useTypewriter(lines: string[], enabled: boolean) {
 }
 
 export function LaunchStage({ onBuild, onGuide }: {
-  onGuide?: (prompt: string, theme: DemoPreferences["preferredTheme"]) => void;
+  onGuide?: (prompt: string, preferences: DemoPreferences) => void;
   onBuild: (prompt: string, preferences: DemoPreferences) => void;
 }) {
   const [preferredTheme, setPreferredTheme] = useState<DemoPreferences["preferredTheme"]>("auto");
@@ -129,7 +129,7 @@ export function LaunchStage({ onBuild, onGuide }: {
           </span>
         </div>
         <nav aria-label="Demovyer" className="flex items-center gap-2">
-          <CanvasLink prompt={prompt} />
+          <CanvasLink prompt={prompt} preferences={{ siteType, preferredTheme }} />
           <Link
             href="/demo/builder"
             className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs text-[var(--lab-muted)] backdrop-blur transition-colors hover:text-white"
@@ -217,7 +217,7 @@ export function LaunchStage({ onBuild, onGuide }: {
                 { value: "app", label: "App", icon: AppWindow },
               ]}
             />
-            <Link href="/demo/builder?guide=rosa" prefetch={false} onNavigate={() => onGuide?.(prompt, preferredTheme)}
+            <Link href="/demo/builder?guide=rosa" prefetch={false} onNavigate={() => onGuide?.(prompt, { preferredTheme, siteType })}
               className="rounded-full border border-pink-300/40 bg-pink-300/10 px-3 py-2 text-xs font-semibold text-pink-200 hover:bg-pink-300/20">
               Bygg steg för steg
             </Link>

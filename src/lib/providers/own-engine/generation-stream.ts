@@ -155,7 +155,7 @@ export interface GenerationStreamParams {
   orchestrationContract?: OrchestrationContract | null;
   resolvedScaffold: ScaffoldManifest | null;
   urlMap: UrlMap;
-  commitCredits: (target?: { chatId: string; versionId: string }) => Promise<void>;
+  commitCredits: (target?: { chatId: string; versionId: string; campaignGenerationEligible?: boolean }) => Promise<void>;
   previousFiles?: CodeFile[];
   previousVersionId?: string | null;
   previousSelectedDossierEnvKeys?: string[];
@@ -1046,6 +1046,7 @@ export function createOwnEngineGenerationStream(
                     await commitCredits({
                       chatId,
                       versionId: fallbackFinalized.version.id,
+                      campaignGenerationEligible: false,
                     });
                   } catch (markerError) {
                     postFinalizeError = markerError;

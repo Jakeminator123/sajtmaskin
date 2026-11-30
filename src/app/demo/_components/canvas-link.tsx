@@ -2,16 +2,19 @@
 
 import { ArrowRight, Workflow } from "lucide-react";
 import Link from "next/link";
-import type { Studio } from "../_lib/use-studio";
+import type { DemoPreferences, Studio } from "../_lib/use-studio";
 import { useDemoWorkspace } from "./demo-session";
 
-export function CanvasLink({ prompt, compact = false }: { prompt: string; compact?: boolean }) {
-  const { setCanvasPrompt } = useDemoWorkspace();
+export function CanvasLink({ prompt, compact = false, preferences }: { prompt: string; compact?: boolean; preferences?: DemoPreferences }) {
+  const { setCanvasPrompt, set } = useDemoWorkspace();
   return (
     <Link
       href="/demo/builder/canvas"
       prefetch={false}
-      onNavigate={() => setCanvasPrompt(prompt.trim() || null)}
+      onNavigate={() => {
+        setCanvasPrompt(prompt.trim() || null);
+        if (preferences) set(preferences);
+      }}
       aria-label="Öppna genereringscanvas"
       title="Öppna genereringscanvas"
       className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-pink-300/35 bg-pink-300/[0.07] px-2.5 py-1.5 text-xs text-pink-200 hover:bg-pink-300/15"

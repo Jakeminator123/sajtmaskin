@@ -414,4 +414,24 @@ describe.skipIf(!target.url)("kostnadsfri campaign-migration mot riktig Postgres
       "kostnadsfri_campaign_project_unique",
     ]);
   });
+
+  it("upgrades the existing check and reserves three independent quick-builder slots", async () => {
+    const path = join(process.cwd(), "src", "lib", "db", "migrations", "add-kostnadsfri-quick-builder-billing.sql");
+    const migration = (await readFile(path, "utf8")).replaceAll("public.", `${quotedSchema}.`);
+    await client.query(migration);
+    await client.query(migration);
+    const entitlementId = `ent_quick_builder_${runTag}`;
+    await insertEntitlement({ id: entitlementId, invitationSlug: `invite_quick_${runTag}`, projectId: `project_quick_${runTag}` });
+    for (const phase of ["quick_followup_1", "quick_followup_2", "quick_followup_3"]) {
+      await insertCampaignBilling({ id: `billing_${phase}_${runTag}`, entitlementId, phase });
+      await expectPgRejection(
+        () => insertCampaignBilling({ id: `billing_duplicate_${phase}_${runTag}`, entitlementId, phase }),
+        { code: UNIQUE_VIOLATION, constraint: "generation_billings_campaign_slot_unique" },
+      );
+    }
+    await expectPgRejection(
+      () => insertCampaignBilling({ id: `billing_quick_followup_4_${runTag}`, entitlementId, phase: "quick_followup_4" }),
+      { code: CHECK_VIOLATION, constraint: "generation_billings_campaign_phase_check" },
+    );
+  });
 });

@@ -72,6 +72,7 @@ export const MIGRATION_ORDER = [
   // Verified invitation pilot: one free init and one free follow-up, settled
   // on successful version markers without consuming the account entitlement.
   "add-kostnadsfri-campaign-entitlements.sql",
+  "add-kostnadsfri-quick-builder-billing.sql",
   "add-app-projects-vercel-project.sql",
   "add-branded-site-domains.sql",
   "drop-deployments-legacy-fks.sql",

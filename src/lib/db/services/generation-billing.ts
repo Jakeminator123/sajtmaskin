@@ -22,6 +22,8 @@ import {
   transactions,
   users,
 } from "@/lib/db/schema";
+import { isQuickBuilderCampaignPhase, readQuickBuilderBillingEntitlementId, type KostnadsfriCampaignPhase } from "@/lib/kostnadsfri/quick-builder-campaign";
+import { settleQuickBuilderCampaignSlot, shouldWriteQuickBuilderCampaignMarker } from "./kostnadsfri-campaign";
 import { isTestUser } from "./users";
 import { assertDbConfigured } from "./shared";
 import { InsufficientCreditsError } from "./transactions";
@@ -135,7 +137,10 @@ export type GenerationBillingTarget = {
    */
   usageStartsAtNow?: boolean;
   campaignEntitlementId?: string | null;
-  campaignPhase?: "initial" | "followup" | null;
+  campaignPhase?: KostnadsfriCampaignPhase | null;
+  /** Only the version's authoritative verification owner may signal an exhausted retry path. */
+  quickVerificationTerminal?: boolean;
+  quickVerificationRevision?: string | null;
 };
 
 export function normalizeGenerationBillingClaimKeys(value: unknown): string[] {
@@ -173,9 +178,10 @@ export async function establishGenerationBilling(input: GenerationBillingTarget)
   if (campaignEntitlementId && !campaignPhase) {
     throw new Error("Campaign billing phase missing");
   }
+  const quickCampaignPhase = isQuickBuilderCampaignPhase(campaignPhase) ? campaignPhase : null;
   const now = new Date();
 
-  await db
+  const writeMarker = (writer: Pick<typeof db, "insert">) => writer
     .insert(generationBillings)
     .values({
       id: nanoid(),
@@ -183,7 +189,7 @@ export async function establishGenerationBilling(input: GenerationBillingTarget)
       chat_id: input.chatId,
       user_id: input.userId ?? null,
       status: "pending",
-      free_generation_eligible: input.freeGenerationEligible ?? true,
+      free_generation_eligible: quickCampaignPhase ? false : (input.freeGenerationEligible ?? true),
       campaign_entitlement_id: campaignEntitlementId,
       campaign_phase: campaignPhase,
       claim_keys: claimKeys,
@@ -213,6 +219,15 @@ export async function establishGenerationBilling(input: GenerationBillingTarget)
         updated_at: now,
       },
     });
+  if (campaignEntitlementId && quickCampaignPhase) {
+    await db.transaction(async (tx) => {
+      const shouldWrite = await shouldWriteQuickBuilderCampaignMarker(tx, { entitlementId: campaignEntitlementId, phase: quickCampaignPhase,
+        chatId: input.chatId, versionId: input.versionId, userId: input.userId });
+      if (shouldWrite) await writeMarker(tx);
+    });
+  } else {
+    await writeMarker(db);
+  }
 }
 
 /**
@@ -538,7 +553,19 @@ export async function settleGenerationBilling(
     } | null = null;
     let campaignEntitlement: typeof kostnadsfriCampaignEntitlements.$inferSelect | null = null;
     let campaignFreeEligible = false;
-    if (locked.campaign_entitlement_id && locked.campaign_phase && owner && !ownerIsTest) {
+    const quickEntitlementId = readQuickBuilderBillingEntitlementId({ campaignPhase: locked.campaign_phase,
+      campaignEntitlementId: locked.campaign_entitlement_id, priceBreakdown: locked.price_breakdown });
+    const priceBreakdown = locked.price_breakdown as { quickBuilderVerifiedRevision?: unknown } | null;
+    if (quickEntitlementId && locked.chat_id !== input.chatId) throw new Error("Quick builder billing chat mismatch");
+    const quick = quickEntitlementId ? await settleQuickBuilderCampaignSlot(tx, {
+      entitlementId: quickEntitlementId, chatId: input.chatId, versionId: input.versionId,
+      reservedPhase: isQuickBuilderCampaignPhase(locked.campaign_phase) ? locked.campaign_phase : null,
+      ...(locked.campaign_free_applied && typeof priceBreakdown?.quickBuilderVerifiedRevision === "string"
+        ? { approvedRevision: priceBreakdown.quickBuilderVerifiedRevision } : {}),
+      verificationTerminal: input.quickVerificationTerminal,
+      verificationRevision: input.quickVerificationRevision,
+    }) : null;
+    if (!quick && locked.campaign_entitlement_id && locked.campaign_phase && owner && !ownerIsTest) {
       const entitlementRows = await tx
         .select()
         .from(kostnadsfriCampaignEntitlements)
@@ -566,7 +593,7 @@ export async function settleGenerationBilling(
             (!campaignEntitlement!.followup_version_id ||
               campaignEntitlement!.followup_version_id === input.versionId));
     }
-    if (owner && !ownerIsTest) {
+    if (owner && !ownerIsTest && (!quick || locked.credits_charged > 0)) {
       const lockedUsers = await tx
         .select({
           diamonds: users.diamonds,
@@ -579,7 +606,15 @@ export async function settleGenerationBilling(
       lockedUser = lockedUsers[0];
     }
 
-    const decision = resolveGenerationChargeDecision({
+    const approvedQuickStatus = hasCompletePrice ? "campaign_free_generation" : quote.llmCalls === 0
+      ? "no_usage" : quote.incompleteUsageIds.length ? "usage_incomplete" : "unpriced";
+    const decision = quick ? {
+      desiredCredits: 0,
+      status: quick.outcome === "approved" ? approvedQuickStatus
+        : quick.outcome === "pending" ? "campaign_verification_pending" : "campaign_verification_unapproved",
+      freeGenerationApplied: false, shouldClaimFreeGeneration: false,
+      campaignFreeApplied: quick.outcome === "approved", shouldClaimCampaignFree: false,
+    } : resolveGenerationChargeDecision({
       hasOwner: Boolean(owner),
       ownerIsTest,
       hasCompletePrice,
@@ -688,6 +723,7 @@ export async function settleGenerationBilling(
         credits_charged: totalCredits,
         free_generation_applied: freeGenerationApplied,
         campaign_free_applied: campaignFreeApplied,
+        ...(quick && { campaign_entitlement_id: quick.phase ? quickEntitlementId : null, campaign_phase: quick.phase }),
         llm_calls: quote.llmCalls,
         input_tokens: quote.inputTokens,
         cached_input_tokens: quote.cachedInputTokens,
@@ -701,6 +737,8 @@ export async function settleGenerationBilling(
           unpricedModels: quote.unpricedModels,
           estimatedModels: quote.estimatedModels,
           incompleteUsageIds: quote.incompleteUsageIds,
+          ...(quickEntitlementId && { quickBuilderEntitlementId: quickEntitlementId }),
+          ...(quick?.revision && { quickBuilderVerifiedRevision: quick.revision }),
         },
         transaction_ids: transactionIds,
         first_usage_at: quote.firstUsageAt,
@@ -727,7 +765,8 @@ export type GenerationBillingMarkerPolicy = {
   freeGenerationApplied: boolean;
   campaignFreeApplied: boolean;
   campaignEntitlementId: string | null;
-  campaignPhase: "initial" | "followup" | null;
+  campaignPhase: KostnadsfriCampaignPhase | null;
+  quickVerificationAttempt?: boolean;
 };
 
 /**
@@ -742,6 +781,7 @@ export function isGenerationBillingMarkerFreeForRepair(
   return (
     marker.freeGenerationApplied ||
     marker.campaignFreeApplied ||
+    marker.quickVerificationAttempt === true ||
     Boolean(marker.campaignEntitlementId && marker.campaignPhase)
   );
 }
@@ -761,11 +801,15 @@ export async function getGenerationBillingMarkerPolicy(
       campaignFreeApplied: generationBillings.campaign_free_applied,
       campaignEntitlementId: generationBillings.campaign_entitlement_id,
       campaignPhase: generationBillings.campaign_phase,
+      priceBreakdown: generationBillings.price_breakdown,
     })
     .from(generationBillings)
     .where(eq(generationBillings.version_id, versionId))
     .limit(1);
-  return rows[0] ?? null;
+  if (!rows[0]) return null;
+  const { priceBreakdown, ...marker } = rows[0];
+  const quickVerificationAttempt = Boolean(readQuickBuilderBillingEntitlementId({ ...marker, priceBreakdown }));
+  return { ...marker, ...(quickVerificationAttempt && { quickVerificationAttempt }) };
 }
 
 /**
@@ -784,6 +828,12 @@ export async function settleExistingGenerationBillingIfPresent(
     .limit(1);
   if (!rows[0]) return null;
   return settleGenerationBilling(input);
+}
+
+/** The direct quality-gate route also handles retries after a reservation was released. */
+export async function settleQuickBuilderBillingAfterVerification(input: GenerationBillingTarget): Promise<void> {
+  const marker = await getGenerationBillingMarkerPolicy(input.versionId);
+  if (marker?.quickVerificationAttempt) await settleGenerationBilling(input);
 }
 
 export type GenerationBillingReconciliationResult = {
@@ -864,7 +914,8 @@ export async function reconcilePendingGenerationBillings(
         'no_usage',
         'usage_incomplete',
         'unpriced',
-        'needs_reconciliation'
+        'needs_reconciliation',
+        'campaign_verification_pending'
       )
       OR gb.llm_calls <> (
         SELECT COUNT(*)::integer
