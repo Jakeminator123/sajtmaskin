@@ -45,3 +45,19 @@ Klockan 05.15 UTC valde kunden **Tillämpa mitt heroval** i v1:s versionsdiagnos
 [Korrigerad kundsajt på dator](./rosa-v2-dator.png) · [Korrigerad kundsajt på mobil](./rosa-v2-mobil.png).
 
 V2:s första automatiska kvitto visade **Kan ej verifieras**. En läsning begränsad till provchatten visade en telemetrirad för vardera versionens aktuella revision. Källan och placeringen fanns i v1:s byggorder. V2:s rad innehöll en BuildSpec men saknade det strukturerade herovalet. Därför kan Chrome-provet ovan belägga besökarens upplevelse även när den automatiska jämförelsen saknar underlag.
+
+## Slutversion med verifierbar order
+
+På `094fdbdf5` öppnade kunden v2:s diagnostik och klickade en gång på **Tillämpa herovalet från v1**. Den ordinarie uppföljningen skickade v2:s id och filrevision som byggbas och v1:s id och filrevision som uttryckligen vald orderkälla. Klockan 05.40 UTC kontrollerade byggaren automatiskt den nya versionen `e87c2962-d1c8-4f31-9f6b-97005808c8a7` på filrevision `67fd5a7e9f41ab023fa8d8d1035df8ea`.
+
+| Ordinarie versionskontroll | Dator, 1280 px | Mobil, 375 px |
+|---|---|---|
+| Källa och placering | Rätt videofil. Under rubriken i HTML och på skärmen. | Samma fil och placering. |
+| Spelare | Synlig yta 874 × 492 px, inbyggda kontroller och uppspelning. | Synlig yta 317 × 178 px, inbyggda kontroller och uppspelning. |
+| Utfall | **Verifierad** | **Verifierad** |
+
+Den nya versionens order är sparad tillsammans med versionens eget assistentmeddelande och filrevision. Där framgår även vilken beställning och byggbas kunden valde. V1 och v2 behöll sina filrevisioner. V2:s historiska automatkvitto visar fortfarande **Kan ej verifieras**. [Utdrag ur den ordinarie kontrollen](./rosa-v3-kvitto.json) · [Kundsajtens tredje version på dator](./rosa-v3-dator.png).
+
+I besökarprovet vid 1600 och 390 px tog **Meny**, **Galleri** och **Besök** besökaren till rätt synliga rubrik på samma sida. `app/page.tsx` var den enda sparade sidrutten. Galleriets öppna, nästa och stäng fungerade i båda bredderna. När besökaren tryckte på spelarens vanliga knapp spelades hela den valda filmen från 0 till 24 sekunder på båda skärmarna. [Versionsdiagnostikens herokvitto](./rosa-v3-diagnostik.png).
+
+Hela byggversionen visas som **Klar med anmärkning**. Den separata kvalitetsgrinden var avstängd i den här utvecklingsmiljön (`quality_gate_disabled_by_env`, `verifier_skipped_by_policy`). Versionen är sparad som utkast. Det gröna herokvittot avser den genomförda webbläsarkontrollen.

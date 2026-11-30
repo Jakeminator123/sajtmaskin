@@ -48,7 +48,9 @@ Arbetsgrenen synkades med `preview` vid `69043b4d`. Efter sammanfogningen gick t
 
 ## Separat produktverifiering
 
-- [ ] **Rosa guidens tre kundval.** Följ valen genom den riktiga byggordern till sidans innehåll och besökarens handling i samma sparade filrevision. Versionskvittot för guiden ska ange vad varje val förändrade och vilka steg som saknade observerbar effekt.
+- [x] **Granska byggmotorns tio omdömen.** [Den oberoende matrisen](./prov/granskning-av-byggmotorn.md) jämför den äldre revisionens påståenden med kod och besökarprov. [Tekniknoten](./prov/ordmatchning-och-modellval.md) redovisar exakt när ord, semantisk likhet och hash påverkade valet och hur en modell kan jämföras med den nuvarande inspirationsväljaren.
+
+- [x] **Rosa guidens tre kundval.** Kafé Linneas slutversion har en kundrutt med tre fungerande menylänkar och ett galleri som går att öppna, bläddra i och stänga. Kunden bytte Alinas bildförslag mot video och drog filmen under rubriken. Den spelades från början till slut på mobil och dator. V1:s placeringsfel, v2:s saknade orderbelägg och v3:s verifierade filrevision finns i [protokollet och versionskvittot](./prov/rosa-guiden.md).
 
 - [x] **Sex manuella kundbyggen i Cursor.** [Provprotokollet](./prov/provprotokoll.md) innehåller beställningarna och interaktionerna. [Körresultaten](./prov/resultat.md) knyter varje bedömning till en sparad version. Den [oberoende GitHub-granskningen](./prov/prompt-till-github-granskare.md) beskriver vad som går att belägga i kod.
 - [ ] **Effekten av stilreferenser.** Samma brief och samma modellkörningsinställningar med ingen referens, enbart bild, enbart kod och båda. Sex olika sajter kan visa felmönster. En jämförelse med fasta förutsättningar behövs för att uppskatta effekten av en enskild kanal.
