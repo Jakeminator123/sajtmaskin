@@ -100,7 +100,8 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       try {
         const { settleQuickBuilderBillingAfterVerification } = await import("@/lib/db/services/generation-billing");
         await settleQuickBuilderBillingAfterVerification({ chatId, versionId: internalVersionId, userId: usageOwnerId,
-          quickVerificationTerminal: ["failed", "promotion_blocked", "superseded"].includes(outcome.kind) });
+          quickVerificationTerminal: ["failed", "promotion_blocked", "superseded"].includes(outcome.kind),
+          quickVerificationRevision: snapshot.filesRevision });
       } catch (error) {
         console.warn("[quality-gate] Quick builder billing settlement deferred:", error instanceof Error ? error.message : String(error));
       }

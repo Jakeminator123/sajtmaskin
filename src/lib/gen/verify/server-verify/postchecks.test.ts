@@ -360,6 +360,7 @@ describe("ONE generation/cron postchecks core", () => {
       expect(budget.settleServerResumeAttempt).toHaveBeenCalledWith(expect.anything(), 1, "retryable_failure");
       expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
         chatId: "c", versionId: "v", userId: "u", quickVerificationTerminal: terminal,
+        ...(terminal && { quickVerificationRevision: "r2" }),
       });
     },
   );
@@ -374,6 +375,7 @@ describe("ONE generation/cron postchecks core", () => {
     expect(budget.recordServerResumeHold).toHaveBeenCalledWith(expect.anything(), "runtime_hold");
     expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
       chatId: "c", versionId: "v", userId: "u", quickVerificationTerminal: terminal,
+      ...(terminal && { quickVerificationRevision: "r1" }),
     });
   });
   it("import control is non-paid/non-mutating, disables LR and preserves literal project files", async () => {
@@ -430,6 +432,7 @@ describe("ONE generation/cron postchecks core", () => {
     expect(outcome).toMatchObject(passed ? { kind: "continue", promoted: true } : { kind: "stop", reason: "quality_gate_failed" });
     expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
       chatId: "c", versionId: "v", userId: "u", quickVerificationTerminal: !passed,
+      ...(!passed && { quickVerificationRevision: "r2" }),
     });
     expect(vi.mocked(lease.releaseVerifyLease).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(billing.settleExistingGenerationBillingIfPresent).mock.invocationCallOrder[0]!);

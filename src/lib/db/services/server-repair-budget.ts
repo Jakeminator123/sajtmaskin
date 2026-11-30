@@ -362,6 +362,32 @@ function resumeStateFromRows(rows: Receipt[], target: ServerResumeTarget, versio
   return { authority, scopeId, originalCreatedAt, attempts: [], boundedHolds: 0,
     nextEligibleAt: originalCreatedAt + resumeMinAge({ authority }), terminal: null };
 }
+
+/** Read a settled, revision-bound failure receipt while the caller holds the version lock. */
+export async function hasTerminalServerResumeFailure(database: Pick<BudgetTx, "select">,
+  version: Pick<BudgetVersion, "id" | "chatId" | "filesRevision" | "createdAt">): Promise<boolean> {
+  if (!text(version.filesRevision)) return false;
+  const target = { chatId: version.chatId, versionId: version.id, filesRevision: version.filesRevision, runId: "" };
+  const rows = await database.select({ id: engineVersionErrorLogs.id, category: engineVersionErrorLogs.category, meta: engineVersionErrorLogs.meta })
+    .from(engineVersionErrorLogs).where(and(eq(engineVersionErrorLogs.version_id, version.id),
+      eq(engineVersionErrorLogs.chat_id, version.chatId),
+      or(eq(engineVersionErrorLogs.category, SERVER_REPAIR_BUDGET_LOG_CATEGORY), like(engineVersionErrorLogs.id, `${RECEIPT_PREFIX}%`))));
+  const receipt = rows.find(row => row.id === resumeId(version.id));
+  if (!receipt || !validResumeReceipt(receipt, target) || receipt.meta.originalCreatedAt !== version.createdAt?.getTime() ||
+      readBudget(rows, { ...target, scopeId: "read" })?.init.scopeId !== receipt.meta.scopeId) return false;
+  const state = receipt.meta;
+  const last = state.attempts.at(-1);
+  if (state.terminal === "policy_stop") {
+    return last?.outcome === "terminal" && last.settledFilesRevision === target.filesRevision;
+  }
+  if (state.terminal === "attempts_exhausted") {
+    return resumeUsed(state) === RESUME_MAX_ATTEMPTS && last?.outcome === "retryable_failure" &&
+      last.settledFilesRevision === target.filesRevision;
+  }
+  return state.terminal === "holds_exhausted" && state.boundedHolds === RESUME_MAX_HOLDS &&
+    (state.lastHold?.reason === "runtime_hold" || state.lastHold?.reason === "claim_busy") &&
+    state.lastHold.filesRevision === target.filesRevision;
+}
 /** Selection hint only. The versions owner supplies DB rows; execution revalidates under lease. */
 export function isServerPostcheckResumeDue(version: BudgetVersion, rows: Receipt[], imported: boolean, now: number): boolean {
   if (version.lifecycleStage !== "design" || (version.editKind !== null && version.editKind !== "imported_repo") ||

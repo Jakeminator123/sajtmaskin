@@ -140,6 +140,7 @@ export type GenerationBillingTarget = {
   campaignPhase?: KostnadsfriCampaignPhase | null;
   /** Only the version's authoritative verification owner may signal an exhausted retry path. */
   quickVerificationTerminal?: boolean;
+  quickVerificationRevision?: string | null;
 };
 
 export function normalizeGenerationBillingClaimKeys(value: unknown): string[] {
@@ -562,6 +563,7 @@ export async function settleGenerationBilling(
       ...(locked.campaign_free_applied && typeof priceBreakdown?.quickBuilderVerifiedRevision === "string"
         ? { approvedRevision: priceBreakdown.quickBuilderVerifiedRevision } : {}),
       verificationTerminal: input.quickVerificationTerminal,
+      verificationRevision: input.quickVerificationRevision,
     }) : null;
     if (!quick && locked.campaign_entitlement_id && locked.campaign_phase && owner && !ownerIsTest) {
       const entitlementRows = await tx

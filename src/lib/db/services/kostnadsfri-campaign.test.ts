@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { sql, type SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { engineVersions, generationBillings, kostnadsfriCampaignEntitlements, kostnadsfriPages } from "@/lib/db/schema";
+import { engineVersionErrorLogs, engineVersions, generationBillings, kostnadsfriCampaignEntitlements, kostnadsfriPages } from "@/lib/db/schema";
 
 vi.mock("@/lib/db/client", () => ({ db: {}, dbConfigured: false }));
 
@@ -225,6 +225,7 @@ describe("quick builder campaign", () => {
         return { where: (where: SQL) => ({ orderBy: (order: SQL) => ({ limit: async () => readPrior(where, order) }) }) };
       }
       if (table === engineVersions) return chain(readCount === 0 ? [version] : [{ files: seedFiles }]);
+      if (table === engineVersionErrorLogs) return chain([]);
       if (table === kostnadsfriCampaignEntitlements) return chain([{ ...entitlement, id: "ent" }]);
       if (table === kostnadsfriPages) return chain([realPage]);
       if (table === generationBillings) return chain((options.occupied ?? []).map(phase => ({ phase, approved: true, versionId: phase, chatId: marker.chatId })));

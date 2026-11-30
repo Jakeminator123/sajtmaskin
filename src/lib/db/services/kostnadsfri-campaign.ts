@@ -27,6 +27,7 @@ import {
   type QuickBuilderCampaignPhase,
 } from "@/lib/kostnadsfri/quick-builder-campaign";
 import { unsubscribedAtFromExtra } from "@/lib/kostnadsfri/unsubscribe";
+import { hasTerminalServerResumeFailure } from "./server-repair-budget";
 import { assertDbConfigured, type KostnadsfriPage } from "./shared";
 
 export type { KostnadsfriCampaignPhase } from "@/lib/kostnadsfri/quick-builder-campaign";
@@ -310,6 +311,7 @@ export async function settleQuickBuilderCampaignSlot(tx: CampaignTransaction, in
   reservedPhase: QuickBuilderCampaignPhase | null;
   approvedRevision?: string;
   verificationTerminal?: boolean;
+  verificationRevision?: string | null;
 }): Promise<{ phase: QuickBuilderCampaignPhase | null; outcome: "pending" | "approved" | "unapproved"; revision?: string }> {
   if (input.approvedRevision && input.reservedPhase) {
     return { phase: input.reservedPhase, outcome: "approved", revision: input.approvedRevision };
@@ -317,6 +319,7 @@ export async function settleQuickBuilderCampaignSlot(tx: CampaignTransaction, in
   const unapproved = { phase: null, outcome: "unapproved" } as const;
   const [version] = await tx.select({ number: engineVersions.versionNumber, files: engineVersions.filesJson,
     revision: engineVersions.filesRevision,
+    createdAt: engineVersions.createdAt,
     release: engineVersions.releaseState, verification: engineVersions.verificationState,
     editKind: engineVersions.editKind, projectId: engineChats.projectId,
     newer: sql<boolean>`exists (select 1 from engine_versions newer where newer.chat_id = ${engineVersions.chatId}
@@ -325,7 +328,10 @@ export async function settleQuickBuilderCampaignSlot(tx: CampaignTransaction, in
     .where(and(eq(engineVersions.id, input.versionId), eq(engineVersions.chatId, input.chatId))).for("share");
   if (!version?.revision || version.editKind !== null || version.number <= 1) return unapproved;
   if (version.release !== "promoted" || version.verification !== "passed") {
-    if (input.verificationTerminal || version.newer || ["failed", "superseded"].includes(version.verification)) return unapproved;
+    if ((input.verificationTerminal && input.verificationRevision === version.revision) || version.newer ||
+        ["failed", "superseded"].includes(version.verification)) return unapproved;
+    if (input.reservedPhase && await hasTerminalServerResumeFailure(tx, { id: input.versionId, chatId: input.chatId,
+      filesRevision: version.revision, createdAt: version.createdAt })) return unapproved;
     return input.reservedPhase ? { phase: input.reservedPhase, outcome: "pending" } : unapproved;
   }
   const [entitlement] = await tx.select().from(kostnadsfriCampaignEntitlements)

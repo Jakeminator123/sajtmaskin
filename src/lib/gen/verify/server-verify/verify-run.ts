@@ -514,7 +514,8 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
     } finally {
       inflight.delete(input.versionId);
       if (quickBillingOwner) await settleExistingGenerationBillingIfPresent({ chatId: input.chatId,
-        versionId: input.versionId, userId: quickBillingOwner, quickVerificationTerminal }).catch(error => {
+        versionId: input.versionId, userId: quickBillingOwner, quickVerificationTerminal,
+        ...(quickVerificationTerminal && revision && { quickVerificationRevision: revision }) }).catch(error => {
         warnLog("engine", "Quick verification billing settlement deferred", { error: String(error) });
       });
     }
