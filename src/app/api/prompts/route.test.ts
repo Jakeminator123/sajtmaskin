@@ -97,7 +97,7 @@ describe("POST /api/prompts — kostnadsfri funnel", () => {
     const guidedBuild = {
       attemptId: auditBody.auditBuildAttemptId,
       ownerId: "user_1",
-      choices: DEFAULT_INIT_BUILD_CHOICES,
+      choices: { ...DEFAULT_INIT_BUILD_CHOICES, dossierIds: ["calcom-booking"], excludedDossierIds: ["gallery-lightbox"] },
     };
     const order = { source: "guided-init", prompt: "  Bageri  ", guidedBuild };
     expect((await POST(promptRequest(order))).status).toBe(401);

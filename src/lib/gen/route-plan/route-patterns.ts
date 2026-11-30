@@ -20,6 +20,9 @@ export type RoutePatternEntry = {
   path: string;
   name: string;
   intent: string;
+  /** Dedicated feature pages whose automatic plans depend on this capability. */
+  requiresCapability?: string;
+  equivalentPaths?: string[];
 };
 
 export const WEBSITE_ROUTE_PATTERNS: RoutePatternEntry[] = [
@@ -38,6 +41,8 @@ export const WEBSITE_ROUTE_PATTERNS: RoutePatternEntry[] = [
   {
     match: /\b(booking\s+page|bookings?\s+page|bokningssida|bokningssidan|bookings?|booking|boka|reservation|reserve)\b/i,
     path: "/booking",
+    requiresCapability: "booking",
+    equivalentPaths: ["/bokning", "/boka", "/boka-tid"],
     name: "Booking",
     intent: "Provide a dedicated booking/reservation flow.",
   },
@@ -51,12 +56,15 @@ export const WEBSITE_ROUTE_PATTERNS: RoutePatternEntry[] = [
   {
     match: uWordRegex("bilder|galleri", "iu"),
     path: "/bilder",
+    requiresCapability: "gallery-lightbox",
+    equivalentPaths: ["/galleri", "/bildgalleri"],
     name: "Bilder",
     intent: "Show a photo gallery or image collection page.",
   },
   {
     match: uWordRegex("gallery|images", "iu"),
     path: "/gallery",
+    requiresCapability: "gallery-lightbox",
     name: "Gallery",
     intent: "Show a photo gallery or image collection page.",
   },
@@ -77,3 +85,9 @@ export const APP_ROUTE_PATTERNS: RoutePatternEntry[] = [
   { match: /\b(forgot.?password|reset.?password|glömt lösenord|återställ)\b/i, path: "/forgot-password", name: "Forgot Password", intent: "Provide password recovery in the authentication flow." },
   { match: uWordRegex("login|inlogg(?:ning)?|auth|sign.?in|logga in", "iu"), path: "/login", name: "Login", intent: "Provide authentication entry for the application." },
 ];
+
+export function getExcludedFeatureRoutePaths(capabilities: readonly string[]): Set<string> {
+  return new Set(WEBSITE_ROUTE_PATTERNS
+    .filter((pattern) => pattern.requiresCapability && capabilities.includes(pattern.requiresCapability))
+    .flatMap((pattern) => [pattern.path, ...(pattern.equivalentPaths ?? [])]));
+}

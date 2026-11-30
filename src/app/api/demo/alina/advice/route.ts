@@ -69,7 +69,7 @@ export async function POST(req: NextRequest) {
       const owned = project ? await readAlinaProject(req, access.user.id, project) : null;
       if (project && !owned) return new Response(null, { status: 404 });
       const plan = await inspectInit(input);
-      const candidates = adviceCandidates(plan, stage, surface, input.scaffoldId);
+      const candidates = adviceCandidates(plan, stage, surface, input.scaffoldId, guidance);
       const headers = { "Cache-Control": "private, no-store", "X-Alina-Demo-Run": scope.ticket };
       if (!candidates.length) return NextResponse.json({ choices: [] }, { headers });
       const { response } = await postOpenClawChatCompletion({

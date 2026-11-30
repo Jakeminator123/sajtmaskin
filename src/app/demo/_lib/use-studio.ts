@@ -475,10 +475,10 @@ export function useStudio() {
     if (!runId || stepIndex === undefined || pausedAt == null) return;
     dispatch({ type: "setInitTheme", runId, stepIndex, theme });
   }, [runId, stepIndex, pausedAt]);
-  const sketchProject = useCallback((prompt: string, theme: ThemeKey | "auto" = "auto") => {
+  const sketchProject = useCallback((prompt: string, theme: ThemeKey | "auto" = "auto", siteType: SiteType = "auto") => {
     alinaRun.current = {};
     const version = createInitialVersion(prompt, theme);
-    dispatch({ type: "set", patch: workspaceForSketch(version) });
+    dispatch({ type: "set", patch: { ...workspaceForSketch(version), preferredTheme: theme, siteType } });
     return version;
   }, []);
   const startProject = useCallback((prompt: string, preferences: DemoPreferences) => {

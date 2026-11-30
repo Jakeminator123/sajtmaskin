@@ -86,9 +86,10 @@ export function suppressRemovedInferredCapabilities(
 export function filterRemovedCapabilitiesFromContracts(
   context: PreGenerationContractContext,
   removedCapabilities: readonly string[],
+  excludedAtInit?: (capability: string | null, provider?: string) => boolean,
 ): PreGenerationContractContext {
   const removed = normalizeCapabilitySet(removedCapabilities);
-  if (removed.size === 0) return context;
+  if (removed.size === 0 && !excludedAtInit) return context;
   // (The former `retainedCapabilities` parameter and its subscriptions→
   // payments residue-sweep left 2026-08-06 with the parked paddle-billing
   // dossier — `subscriptions` is no longer a detectable capability.)
@@ -99,6 +100,7 @@ export function filterRemovedCapabilitiesFromContracts(
         ? null
         : capabilityForIntegrationKind(integration.kind);
       return (
+        excludedAtInit?.(integration.dossierCapability ?? methodCapability, integration.providerKey) ||
         (integration.dossierCapability
           ? removed.has(integration.dossierCapability.toLowerCase())
           : false) ||
@@ -119,25 +121,34 @@ export function filterRemovedCapabilitiesFromContracts(
       .filter((key) => !retainedEnvKeys.has(key)),
   );
 
+  // Top-level provider fields may be display names; match them to the typed
+  // integration that was actually removed, within the same capability.
+  function excludedProvider(capability: string, value?: string) {
+    if (!excludedAtInit || !value) return false;
+    return removedIntegrations.some((integration) =>
+      (integration.dossierCapability ?? capabilityForIntegrationKind(integration.kind)) === capability &&
+      [integration.providerKey, integration.provider, integration.name].includes(value) &&
+      excludedAtInit(capability, integration.providerKey));
+  }
   const contracts = {
     ...context.contracts,
     integrations: retainedIntegrations,
     envVars: context.contracts.envVars.filter(
       (envVar) => !removedOnlyEnvKeys.has(envVar.key),
     ),
-    databaseProvider: removed.has("database") || providerMatchesRemovedCapability(
+    databaseProvider: excludedProvider("database", context.contracts.databaseProvider) || removed.has("database") || providerMatchesRemovedCapability(
       context.contracts.databaseProvider,
       removed,
     )
       ? undefined
       : context.contracts.databaseProvider,
-    authProvider: removed.has("auth") || removed.has("supabase-auth") || providerMatchesRemovedCapability(
+    authProvider: excludedProvider("auth", context.contracts.authProvider) || removed.has("auth") || removed.has("supabase-auth") || providerMatchesRemovedCapability(
       context.contracts.authProvider,
       removed,
     )
       ? undefined
       : context.contracts.authProvider,
-    paymentProvider: removed.has("payments") || providerMatchesRemovedCapability(
+    paymentProvider: excludedProvider("payments", context.contracts.paymentProvider) || removed.has("payments") || providerMatchesRemovedCapability(
       context.contracts.paymentProvider,
       removed,
     )
@@ -146,10 +157,10 @@ export function filterRemovedCapabilitiesFromContracts(
   };
 
   const removedDecisionKinds = new Set<string>();
-  if (removed.has("payments")) {
+  if (removed.has("payments") || excludedAtInit?.("payments")) {
     removedDecisionKinds.add("payment");
   }
-  if (removed.has("auth") || removed.has("supabase-auth")) {
+  if (removed.has("auth") || removed.has("supabase-auth") || excludedAtInit?.("auth")) {
     removedDecisionKinds.add("auth");
   }
   return {
