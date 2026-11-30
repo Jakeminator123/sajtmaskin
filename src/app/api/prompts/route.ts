@@ -10,6 +10,7 @@ import { bindVerifiedKostnadsfriCampaign } from "@/lib/db/services/kostnadsfri-c
 import { cachePromptHandoff, deleteCache } from "@/lib/data/redis";
 import { MAX_PROMPT_HANDOFF_CHARS } from "@/lib/builder/prompt-limits";
 import { auditHandoffPayloadSchema } from "@/lib/builder/audit-handoff";
+import { GUIDED_BUILD_SOURCE, guidedBuildChoicesSchema } from "@/lib/builder/guided-build-choices";
 import { kostnadsfriEventPath } from "@/lib/kostnadsfri/analytics-paths";
 import { readKostnadsfriCampaignReceipt } from "@/lib/kostnadsfri/campaign-receipt";
 import { sanitizeKostnadsfriWizardSnapshot } from "@/lib/kostnadsfri/wizard-snapshot";
@@ -25,6 +26,9 @@ const createPromptSchema = z.object({
   payload: auditHandoffPayloadSchema.optional(),
   auditBuildAttemptId: z.string().uuid().optional(),
   auditBuildOwnerId: z.string().min(1).max(256).optional(),
+  guidedBuild: z.strictObject({
+    attemptId: z.uuid(), ownerId: z.string().min(1).max(256).optional(), choices: guidedBuildChoicesSchema,
+  }).optional(),
   /** Fail-closed MiniWizard receipt; stored on the existing handoff payload. */
   wizardSnapshot: z
     .record(z.string(), z.unknown())
@@ -91,7 +95,7 @@ export async function POST(request: NextRequest) {
       }
 
       const {
-        prompt, source, projectId, kostnadsfriSlug, payload, wizardSnapshot, auditBuildAttemptId, auditBuildOwnerId,
+        prompt, source, projectId, kostnadsfriSlug, payload, wizardSnapshot, auditBuildAttemptId, auditBuildOwnerId, guidedBuild,
       } = validation.data;
       const trimmedPrompt = prompt.trim();
       if (!trimmedPrompt) {
@@ -100,43 +104,101 @@ export async function POST(request: NextRequest) {
 
       const user = await getCurrentUser(request);
       const sessionId = session.sessionId;
-      if (auditBuildAttemptId) {
-        if (source !== "audit" || !payload || projectId) {
-          return attachSessionCookie(NextResponse.json(
-            { success: false, error: "Ogiltig analys-handoff." }, { status: 400 },
-          ));
+      if (source === GUIDED_BUILD_SOURCE || guidedBuild || auditBuildAttemptId) {
+        if (
+          (source === GUIDED_BUILD_SOURCE || guidedBuild) &&
+          (source !== GUIDED_BUILD_SOURCE ||
+            !guidedBuild ||
+            projectId !== undefined ||
+            payload ||
+            auditBuildAttemptId ||
+            auditBuildOwnerId ||
+            wizardSnapshot ||
+            kostnadsfriSlug)
+        ) {
+          return attachSessionCookie(
+            NextResponse.json(
+              { success: false, error: "Ogiltig guidad beställning." },
+              { status: 400 },
+            ),
+          );
+        }
+        if (auditBuildAttemptId && (source !== "audit" || !payload || projectId)) {
+          return attachSessionCookie(
+            NextResponse.json(
+              { success: false, error: "Ogiltig analys-handoff." },
+              { status: 400 },
+            ),
+          );
         }
         if (!user?.id) {
-          return attachSessionCookie(NextResponse.json(
-            { success: false, error: "Logga in för att bygga hemsidan." }, { status: 401 },
-          ));
+          return attachSessionCookie(
+            NextResponse.json(
+              { success: false, error: "Logga in för att bygga hemsidan." },
+              { status: 401 },
+            ),
+          );
         }
         if (auditBuildOwnerId && auditBuildOwnerId !== user.id) {
-          return attachSessionCookie(NextResponse.json(
-            { success: false, error: "Inloggningen har ändrats. Ladda om analysen och försök igen." }, { status: 409 },
-          ));
+          return attachSessionCookie(
+            NextResponse.json(
+              {
+                success: false,
+                error: "Inloggningen har ändrats. Ladda om analysen och försök igen.",
+              },
+              { status: 409 },
+            ),
+          );
         }
-        const { createAuditProjectHandoff, AuditBuildHandoffError } = await import(
-          "@/lib/db/services/audit-build-handoff"
-        );
+        if (guidedBuild?.ownerId && guidedBuild.ownerId !== user.id) {
+          return attachSessionCookie(
+            NextResponse.json(
+              {
+                success: false,
+                code: "GUIDED_OWNER_CHANGED",
+                error: "Inloggningen har ändrats. Ladda om sidan.",
+              },
+              { status: 409 },
+            ),
+          );
+        }
+        const { createAuditProjectHandoff, createGuidedProjectHandoff, AuditBuildHandoffError } =
+          await import("@/lib/db/services/audit-build-handoff");
         try {
-          const handoff = await createAuditProjectHandoff({
-            attemptId: auditBuildAttemptId, userId: user.id,
-            isPaidUser: isPaidProjectTier(user), payload,
-          });
+          const owner = { userId: user.id, isPaidUser: isPaidProjectTier(user) };
+          const handoff = guidedBuild
+            ? await createGuidedProjectHandoff({
+                ...owner,
+                attemptId: guidedBuild.attemptId,
+                choices: guidedBuild.choices,
+                prompt: trimmedPrompt,
+              })
+            : await createAuditProjectHandoff({
+                ...owner,
+                attemptId: auditBuildAttemptId!,
+                payload: payload!,
+              });
           // Cache is an acceleration, never part of the transaction's success ACK.
           await Promise.all([
-            deleteCache("projects:list"), deleteCache(`projects:list:user:${user.id}`),
+            deleteCache("projects:list"),
+            deleteCache(`projects:list:user:${user.id}`),
             deleteCache(`projects:list:user:${user.id}:session:${sessionId}`),
           ]).catch((error) => {
-            console.warn("[API/prompts] Audit project-list cache invalidation failed", error);
+            console.warn("[API/prompts] Project-list cache invalidation failed", error);
           });
           return attachSessionCookie(NextResponse.json({ success: true, ...handoff }));
         } catch (error) {
           if (error instanceof AuditBuildHandoffError) {
-            return attachSessionCookie(NextResponse.json(
-              { success: false, error: error.message, ...(error.code ? { code: error.code } : {}) }, { status: error.status },
-            ));
+            return attachSessionCookie(
+              NextResponse.json(
+                {
+                  success: false,
+                  error: error.message,
+                  ...(error.code ? { code: error.code } : {}),
+                },
+                { status: error.status },
+              ),
+            );
           }
           throw error;
         }
