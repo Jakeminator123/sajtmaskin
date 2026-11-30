@@ -47,7 +47,9 @@ import {
   formatCount,
 } from "../ui-bits";
 import {
+  EMPTY_QUICK_STATS,
   classifyKostnadsfriSlug,
+  type KostnadsfriQuickStats,
   type KostnadsfriSlugKind,
 } from "@/lib/kostnadsfri/analytics-paths";
 import { cn } from "@/lib/utils";
@@ -66,6 +68,12 @@ const EVENT_LABEL: Record<KostnadsfriAdminPayload["recent"][number]["event"], st
   wizard: "Klar med wizarden",
   konto: "Fick inloggningsrutan",
   skapad: "Skickades till buildern",
+  snabbvisning: "Öppnade snabbdemon",
+  demokonto: "Kopplade konto till demon",
+  nedladdning: "Hämtade demosidan",
+  demoonskemal: "Begärde demoändring",
+  demoandring: "Sparade demoändring",
+  demofel: "Demoändringen misslyckades",
 };
 
 const EVENT_TONE: Record<
@@ -77,7 +85,31 @@ const EVENT_TONE: Record<
   wizard: "warn",
   konto: "warn",
   skapad: "ok",
+  snabbvisning: "off",
+  demokonto: "ok",
+  nedladdning: "ok",
+  demoonskemal: "off",
+  demoandring: "ok",
+  demofel: "warn",
 };
+
+const QUICK_METRICS = [
+  ["views", "Visningar"], ["accounts", "Kontokopplingar"], ["downloads", "Nedladdningar"],
+  ["requests", "Ändringsönskemål"], ["edits", "Sparade ändringar"], ["errors", "Ändringsfel"],
+] as const satisfies ReadonlyArray<readonly [keyof KostnadsfriQuickStats, string]>;
+
+function QuickCounts({ stats }: { stats: KostnadsfriQuickStats | null }) {
+  return (
+    <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
+      {QUICK_METRICS.map(([key, label]) => (
+        <div key={key}>
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd className="font-medium tabular-nums">{formatCount(stats?.[key] ?? null)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 const KIND_LABEL: Record<KostnadsfriSlugKind, string> = {
   utskick: "Utskick",
@@ -374,8 +406,13 @@ export function KostnadsfriSection() {
     const inviteStats = (data?.stats ?? []).filter(
       (stat) => classifyKostnadsfriSlug(stat.slug, registeredSlugs.has(stat.slug)) === "utskick",
     );
+    const quick = { ...EMPTY_QUICK_STATS };
+    for (const stat of inviteStats) {
+      for (const [key] of QUICK_METRICS) quick[key] += stat.quick[key];
+    }
     return {
-      slugs: inviteStats.length,
+      quick,
+      slugs: inviteStats.filter((stat) => stat.visits > 0).length,
       visits: inviteStats.reduce((sum, s) => sum + s.visits, 0),
       verified: inviteStats.reduce((sum, s) => sum + s.verified, 0),
       wizardDone: inviteStats.reduce((sum, s) => sum + s.wizardDone, 0),
@@ -647,6 +684,10 @@ export function KostnadsfriSection() {
               {" "}Underlagen ska inte divideras till en konverteringsgrad.
             </p>
 
+            <SectionCard title="Snabbspåret" description={`Registrerade händelser för utskick, ${periodLabel}.`} icon={Eye}>
+              <QuickCounts stats={data.analytics.available ? totals.quick : null} />
+            </SectionCard>
+
             <SectionCard
               title="Per företag"
               description={`Bara utskick som standard — skräpsluggar och osparade pathar räknas inte i talen ovan. "Skickat" är utskicksdatumet på den sparade raden och påverkas inte av perioden.`}
@@ -777,6 +818,7 @@ export function KostnadsfriSection() {
                         Till buildern
                       </TableHead>
                       <TableHead>Senast</TableHead>
+                      <TableHead>Snabbspår</TableHead>
                       <TableHead className="text-right">Status</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -864,6 +906,16 @@ export function KostnadsfriSection() {
                         </TableCell>
                         <TableCell className="text-muted-foreground text-xs">
                           {formatTime(row.stats?.lastSeen)}
+                        </TableCell>
+                        <TableCell>
+                          {data.analytics.available ? (
+                            <details>
+                              <summary className="cursor-pointer whitespace-nowrap">
+                                Händelser ({Object.values(row.stats?.quick ?? EMPTY_QUICK_STATS).reduce((sum, n) => sum + n, 0)})
+                              </summary>
+                              <QuickCounts stats={row.stats?.quick ?? EMPTY_QUICK_STATS} />
+                            </details>
+                          ) : "—"}
                         </TableCell>
                         <TableCell className="text-right">
                           {row.saved ? (

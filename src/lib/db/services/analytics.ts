@@ -16,6 +16,10 @@ export function clipAnalyticsField(value: string | undefined | null, max: number
   return trimmed.length <= max ? trimmed : trimmed.slice(0, max);
 }
 
+export function normalizeAnalyticsPath(path: string): string | null {
+  return clipAnalyticsField(path, PATH_MAX)?.trimEnd() || null;
+}
+
 export async function recordPageView(
   path: string,
   sessionId?: string,
@@ -25,7 +29,7 @@ export async function recordPageView(
   referrer?: string,
 ): Promise<void> {
   assertDbConfigured();
-  const clippedPath = clipAnalyticsField(path, PATH_MAX);
+  const clippedPath = normalizeAnalyticsPath(path);
   if (!clippedPath) return;
   await db.insert(pageViews).values({
     path: clippedPath,

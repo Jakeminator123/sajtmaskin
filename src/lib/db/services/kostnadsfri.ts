@@ -12,9 +12,12 @@ import {
   users,
 } from "@/lib/db/schema";
 import {
+  EMPTY_QUICK_STATS,
   KOSTNADSFRI_PATH_PREFIX,
+  QUICK_EVENT_METRIC,
   parseKostnadsfriAnalyticsPath,
   type KostnadsfriAnalyticsEvent,
+  type KostnadsfriQuickStats,
 } from "@/lib/kostnadsfri/analytics-paths";
 import { buildKostnadsfriProfileFallback } from "@/lib/kostnadsfri/company-profile";
 import { unsubscribedAtFromExtra } from "@/lib/kostnadsfri/unsubscribe";
@@ -68,6 +71,13 @@ export async function createKostnadsfriPage(
   assertDbConfigured();
   const rows = await db.insert(kostnadsfriPages).values(kostnadsfriPageInsertValues(data)).returning();
   return rows[0];
+}
+
+export async function insertQuickInvitation(data: CreateKostnadsfriPageInput): Promise<KostnadsfriPage | null> {
+  assertDbConfigured();
+  const [inserted] = await db.insert(kostnadsfriPages).values(kostnadsfriPageInsertValues(data))
+    .onConflictDoNothing({ target: kostnadsfriPages.slug }).returning();
+  return inserted ?? null;
 }
 
 class KostnadsfriMailEventCreateConflict extends Error {}
@@ -942,6 +952,7 @@ export interface KostnadsfriSlugStats {
   authShown: number;
   /** Prompt handoff created after login, before the builder. */
   started: number;
+  quick: KostnadsfriQuickStats;
   firstSeen: string;
   lastSeen: string;
 }
@@ -1014,6 +1025,7 @@ export async function getKostnadsfriVisitStats(
         wizardDone: 0,
         authShown: 0,
         started: 0,
+        quick: { ...EMPTY_QUICK_STATS },
         firstSeen: at,
         lastSeen: at,
         visitorKeys: new Set(),
@@ -1035,6 +1047,8 @@ export async function getKostnadsfriVisitStats(
       entry.authShown += 1;
     } else if (parsed.event === "skapad") {
       entry.started += 1;
+    } else {
+      entry.quick[QUICK_EVENT_METRIC[parsed.event]] += 1;
     }
 
     if (recent.length < recentLimit) {

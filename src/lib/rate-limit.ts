@@ -39,6 +39,7 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   // The invitation password logs into the page's campaign account, so it is a
   // credential: durable per-IP bucket across instances.
   "kostnadsfri:verify": { maxRequests: 10, windowMs: 15 * 60 * 1000 },
+  "kostnadsfri:demo": { maxRequests: 45, windowMs: 60 * 1000 },
   "kostnadsfri:claim": { maxRequests: 10, windowMs: 15 * 60 * 1000 },
   "contact:submit": { maxRequests: 10, windowMs: 10 * 60 * 1000 },
   "audit:create": { maxRequests: 4, windowMs: 10 * 60 * 1000 },

@@ -45,6 +45,15 @@ describe("kostnadsfri mail register contract", () => {
     ).toBe("unknown");
   });
 
+  it("preserves quick counters when present and accepts legacy records without them", () => {
+    const snapshot = structuredClone(fixture) as { pages: Record<string, unknown>[] };
+    const quick = { views: 4, accounts: 1, downloads: 2, requests: 2, edits: 1, errors: 1 };
+    snapshot.pages[0].quick = quick;
+    const pages = parseKostnadsfriRegisterResponse(snapshot);
+    expect(pages[0].quick).toEqual(quick);
+    expect(pages[1].quick).toBeUndefined();
+  });
+
   it("does not infer an accepted mail or generation from URL correlation fields", () => {
     const pages = parseKostnadsfriRegisterResponse({
       ...(fixture as Record<string, unknown>),

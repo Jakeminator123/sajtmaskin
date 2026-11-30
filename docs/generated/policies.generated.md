@@ -8,7 +8,7 @@
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
 <!-- source-fingerprint: config/ai_models/manifest.json#qualityGateTiers sha256:35ec9a07b2bbf971 -->
-<!-- source-fingerprint: config/env-policy.json sha256:d7b045425bc9605c -->
+<!-- source-fingerprint: config/env-policy.json sha256:ba7ffd32a60c6812 -->
 <!-- source-fingerprint: data/dossiers/{hard,soft}/*/manifest.json#env-policy sha256:906768b4c309ab32 -->
 <!-- source-fingerprint: config/control-plane/*-registry.json sha256:ed83b142db793efe -->
 
@@ -116,6 +116,7 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `POSTGRES_POOL_MAX`                                  | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `POSTGRES_URL`                                       | `shared_runtime`       | `development`, `preview`, `production` | No            | No           |
 | `POSTGRES_URL_NON_POOLING`                           | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
+| `QUICK_KOSTNADSFRI`                                  | `optional_runtime`     | `preview`, `production`                | No            | No           |
 | `REDIS_URL`                                          | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `RENDER`                                             | `local_only`           | —                                      | No            | Yes          |
 | `RESEND_API_KEY`                                     | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |

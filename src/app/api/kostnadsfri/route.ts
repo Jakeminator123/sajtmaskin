@@ -4,6 +4,7 @@ import { hashPassword } from "@/lib/auth/auth";
 import {
   createKostnadsfriPage,
   createKostnadsfriPageWithMailEvent,
+  insertQuickInvitation,
   getKostnadsfriGenerationBySlug,
   getKostnadsfriPageBySlug,
   getKostnadsfriVisitStats,
@@ -15,7 +16,7 @@ import {
 import { unsubscribedAtFromExtra } from "@/lib/kostnadsfri/unsubscribe";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
 import { getAppBaseUrl } from "@/lib/app-url";
-import { kostnadsfriVisitPath } from "@/lib/kostnadsfri/analytics-paths";
+import { EMPTY_QUICK_STATS, kostnadsfriVisitPath, type KostnadsfriQuickStats } from "@/lib/kostnadsfri/analytics-paths";
 import {
   findPersonalIdentityViolations,
   hasInvalidOrgNumber,
@@ -23,6 +24,8 @@ import {
   sanitizeProfileViolationFields,
 } from "@/lib/kostnadsfri/company-profile";
 import { generateSlug } from "@/lib/kostnadsfri/index";
+import { newQuickDemo, quickEnabled, quickInviteUrl, readQuickDemo, sameQuickCompany } from "@/lib/kostnadsfri/quick-access";
+import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 import { buildKostnadsfriInvite, KostnadsfriInviteError } from "@/lib/kostnadsfri/invite";
 import { normalizeKostnadsfriOpenClawConfig } from "@/lib/kostnadsfri/openclaw-config";
 import {
@@ -46,6 +49,7 @@ import {
  */
 
 const createSchema = z.object({
+  quickPreview: z.boolean().optional(),
   companyName: z.string().trim().min(1, "Company name is required").max(200),
   industry: z.string().trim().max(200).optional(),
   website: z.string().max(2_048).optional(),
@@ -143,7 +147,7 @@ function toIso(value: Date | string | null): string | null {
  */
 function serializePage(
   page: KostnadsfriPage,
-  visits?: { visits: number; verified: number; started: number },
+  visits?: { visits: number; verified: number; started: number; quick: KostnadsfriQuickStats },
   options: {
     analyticsAvailable?: boolean;
     generation?: KostnadsfriGeneration;
@@ -164,6 +168,9 @@ function serializePage(
     visits: analyticsAvailable ? (visits?.visits ?? 0) : null,
     verified: analyticsAvailable ? (visits?.verified ?? 0) : null,
     started: analyticsAvailable ? (visits?.started ?? 0) : null,
+    ...(options.analyticsAvailable !== undefined && {
+      quick: analyticsAvailable ? (visits?.quick ?? EMPTY_QUICK_STATS) : null,
+    }),
     generation: options.generation ?? { ...UNKNOWN_KOSTNADSFRI_GENERATION },
   };
 }
@@ -269,7 +276,19 @@ export async function POST(request: NextRequest) {
     }
 
     const existing = await getKostnadsfriPageBySlug(slug);
+    const preparingQuick = validation.data.quickPreview === true && !sentAt && !mailEvent && quickEnabled();
+    const quickRetry = (row: KostnadsfriPage) => {
+      const draft = readQuickDemo(row);
+      if (!draft || !sameQuickCompany(row, companyName, companyProfile?.orgNumber, contactEmail)) return null;
+      return NextResponse.json({ success: true, updated: true, quickPreviewUrl: quickInviteUrl(row, draft),
+        page: { id: row.id, ...serializePage(row), url: getAppBaseUrl() + kostnadsfriVisitPath(slug) } },
+        { headers: { "Cache-Control": "private, no-store" } });
+    };
     if (existing) {
+      if (preparingQuick) {
+        const retry = quickRetry(existing);
+        if (retry) return retry;
+      }
       // Without `sentAt` this route stays create-only, so a known slug is a
       // conflict exactly like before.
       if (!sentAt && !mailEvent) {
@@ -419,6 +438,11 @@ export async function POST(request: NextRequest) {
     const extraData: Record<string, unknown> = {};
     if (openclawConfig) extraData.openclaw = openclawConfig;
     if (companyProfile) extraData.profile = companyProfile;
+    const quickSite = preparingQuick ? prepareQuickSite({
+      companyName, industry, businessDescription: companyProfile?.businessDescription,
+    }) : null;
+    const quick = quickSite ? newQuickDemo(quickSite, expiresAt) : null;
+    if (quick) extraData.quickDemo = quick;
 
     const pageInput = {
       slug,
@@ -461,6 +485,13 @@ export async function POST(request: NextRequest) {
       }
       page = created.page;
       mailReceipt = { status: created.status, event: created.event };
+    } else if (quick) {
+      const inserted = await insertQuickInvitation(pageInput);
+      if (!inserted) {
+        const winner = await getKostnadsfriPageBySlug(slug);
+        return (winner && quickRetry(winner)) || NextResponse.json({ success: false, error: "Inbjudan finns redan." }, { status: 409 });
+      }
+      page = inserted;
     } else {
       page = await createKostnadsfriPage(pageInput);
     }
@@ -468,6 +499,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       updated: false,
+      ...(quick ? { quickPreviewUrl: quickInviteUrl(page, quick) } : {}),
       ...(mailReceipt
         ? { mailEvent: { messageId: mailReceipt.event.message_id, status: mailReceipt.status } }
         : {}),
@@ -479,7 +511,7 @@ export async function POST(request: NextRequest) {
         openclaw: openclawConfig,
         profile: companyProfile,
       },
-    });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error: unknown) {
     // Aldrig `error.message` ut, och aldrig hela felobjektet i loggen: ett
     // Drizzle-fel bär SQL:ens parametrar, och de innehåller här profil,
@@ -524,12 +556,7 @@ export async function GET(request: NextRequest) {
     const generations = await getKostnadsfriGenerationBySlug(rows.map((row) => row.slug)).catch(
       () => null,
     );
-    const visitsBySlug = new Map(
-      (visitStats?.perSlug ?? []).map((stat) => [
-        stat.slug,
-        { visits: stat.visits, verified: stat.verified, started: stat.started },
-      ]),
-    );
+    const visitsBySlug = new Map((visitStats?.perSlug ?? []).map((stat) => [stat.slug, stat]));
     return NextResponse.json({
       success: true,
       pages: rows.map((row) =>

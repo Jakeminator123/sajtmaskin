@@ -50,6 +50,7 @@ function payload(): KostnadsfriAdminPayload {
         wizardDone: 1,
         authShown: 1,
         started: 1,
+        quick: { views: 2, accounts: 1, downloads: 0, requests: 1, edits: 1, errors: 0 },
         firstSeen: checkedAt,
         lastSeen: checkedAt,
       },
@@ -123,6 +124,19 @@ describe("KostnadsfriSection data-quality regressions", () => {
     expect(recent.getByText("Klar med wizarden")).toBeTruthy();
     expect(recent.getByText("Fick inloggningsrutan")).toBeTruthy();
     expect(recent.getByText("Skickades till buildern")).toBeTruthy();
+  });
+
+  it("shows quick activity per company and keeps older invitations at zero", () => {
+    data.stats[0].visits = 0;
+    render(<KostnadsfriSection />);
+    const table = within(screen.getAllByRole("table")[0]);
+    expect(table.getByRole("columnheader", { name: "Snabbspår" })).toBeTruthy();
+    expect(within(table.getByRole("row", { name: /Historik AB/ })).getByText("Händelser (0)")).toBeTruthy();
+    const current = within(table.getByRole("row", { name: /Nytt AB/ }));
+    expect(current.getByText("Händelser (5)")).toBeTruthy();
+    expect(current.getByText("Visningar").nextElementSibling?.textContent).toBe("2");
+    expect(current.getByText("Sparade ändringar").nextElementSibling?.textContent).toBe("1");
+    expect(screen.getByText("Länkar med besök").parentElement?.nextElementSibling?.textContent).toBe("0");
   });
 
   it.each([

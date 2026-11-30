@@ -317,6 +317,12 @@
   ],
   "rules": [
     {
+      "key": "QUICK_KOSTNADSFRI",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["preview", "production"],
+      "notes": "Value 1 accepts explicitly requested quick campaign invitations. Existing and unsupported invitations use the regular flow."
+    },
+    {
       "key": "NODE_ENV",
       "classification": "vercel_managed",
       "recommendedVercelTargets": [],

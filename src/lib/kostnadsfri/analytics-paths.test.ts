@@ -41,6 +41,14 @@ describe("kostnadsfri analytics paths", () => {
     });
   });
 
+  it.each([
+    "snabbvisning", "demokonto", "nedladdning", "demoonskemal", "demoandring", "demofel",
+  ] as const)("round-trips the server-authored quick event %s", (event) => {
+    const path = kostnadsfriEventPath("kafe-ab", event);
+    expect(parseKostnadsfriAnalyticsPath(path)).toEqual({ slug: "kafe-ab", event });
+    expect(isServerOnlyKostnadsfriPath(path + "/")).toBe(true);
+  });
+
   it("marks the server-authored funnel events as server-only, client diagnostics not", () => {
     expect(isServerOnlyKostnadsfriPath(kostnadsfriEventPath("ikea-ab", "verifierad"))).toBe(true);
     expect(isServerOnlyKostnadsfriPath("/kostnadsfri/ikea-ab/verifierad/")).toBe(true);
@@ -76,6 +84,7 @@ describe("kostnadsfri analytics paths", () => {
     expect(parseKostnadsfriAnalyticsPath("/kostnadsfri")).toBeNull();
     expect(parseKostnadsfriAnalyticsPath("/kostnadsfri/")).toBeNull();
     expect(parseKostnadsfriAnalyticsPath("/kostnadsfri/ikea-ab/okand")).toBeNull();
+    expect(parseKostnadsfriAnalyticsPath("/kostnadsfri/ikea-ab/constructor")).toBeNull();
     expect(parseKostnadsfriAnalyticsPath("/kostnadsfri/ikea-ab/skapad/mer")).toBeNull();
     expect(parseKostnadsfriAnalyticsPath("/kostnadsfri/ikea-ab/wizard/mer")).toBeNull();
     expect(parseKostnadsfriAnalyticsPath(KOSTNADSFRI_INFORMATION_PATH)).toBeNull();

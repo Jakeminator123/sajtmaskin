@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 
 const getKostnadsfriPageBySlug = vi.hoisted(() => vi.fn());
 const createKostnadsfriPage = vi.hoisted(() => vi.fn());
+const insertQuickInvitation = vi.hoisted(() => vi.fn());
 const markKostnadsfriPageSent = vi.hoisted(() => vi.fn());
 const listKostnadsfriPages = vi.hoisted(() => vi.fn());
 const listKostnadsfriPagesAfterId = vi.hoisted(() => vi.fn());
@@ -14,6 +15,7 @@ const createKostnadsfriPageWithMailEvent = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db/services/kostnadsfri", () => ({
   getKostnadsfriPageBySlug,
   createKostnadsfriPage,
+  insertQuickInvitation,
   markKostnadsfriPageSent,
   listKostnadsfriPages,
   listKostnadsfriPagesAfterId,
@@ -88,6 +90,28 @@ afterEach(() => {
 });
 
 describe("POST /api/kostnadsfri", () => {
+  it("prepares once, restores the signed link after a retry and exposes no key in the register", async () => {
+    vi.stubEnv("QUICK_KOSTNADSFRI", "1");
+    vi.stubEnv("KOSTNADSFRI_PASSWORD_SEED", "quick-test");
+    try {
+      const input = { quickPreview: true, companyName: "A&M Café AB", industry: "Restaurang/Café", profile: { businessDescription: "Kafé med kaffe och bakverk." } };
+      const saved = (data: { slug: string; extraData: Record<string, unknown> }) => pageRow({
+        slug: data.slug, company_name: input.companyName, extra_data: data.extraData,
+      });
+      insertQuickInvitation.mockImplementationOnce(async data => saved(data));
+      const first = await (await POST(postRequest(input))).json();
+      expect(first.quickPreviewUrl).toMatch(/\?visa=[\w-]{43}#demo=[\w-]{43}$/);
+      const row = saved(insertQuickInvitation.mock.calls[0][0]);
+      getKostnadsfriPageBySlug.mockResolvedValueOnce(row);
+      const repeat = await (await POST(postRequest(input))).json();
+      expect(repeat.quickPreviewUrl).toBe(first.quickPreviewUrl);
+      expect(repeat.page.password).toBeUndefined();
+      getKostnadsfriPageBySlug.mockResolvedValueOnce(row);
+      const legacy = await POST(postRequest({ companyName: input.companyName }));
+      expect(legacy.status).toBe(409);
+      expect(JSON.stringify(first.page)).not.toContain("quickDemo");
+    } finally { vi.unstubAllEnvs(); }
+  });
   it("rejects a missing or wrong api key", async () => {
     for (const key of [null, "fel-nyckel"]) {
       const res = await POST(postRequest({ companyName: "Acme AB" }, key));
@@ -981,6 +1005,7 @@ describe("GET /api/kostnadsfri", () => {
         visits: 0,
         verified: 0,
         started: 0,
+        quick: { views: 0, accounts: 0, downloads: 0, requests: 0, edits: 0, errors: 0 },
         generation: { state: "not-started", completedAt: null, siteId: null },
       },
       {
@@ -997,6 +1022,7 @@ describe("GET /api/kostnadsfri", () => {
         visits: 0,
         verified: 0,
         started: 0,
+        quick: { views: 0, accounts: 0, downloads: 0, requests: 0, edits: 0, errors: 0 },
         generation: { state: "not-started", completedAt: null, siteId: null },
       },
     ]);
@@ -1010,8 +1036,9 @@ describe("GET /api/kostnadsfri", () => {
         extra_data: { unsubscribedAt: "2026-09-16T12:00:00.000Z", openclaw: { roleLabel: "hemligt" } },
       }),
     ]);
+    const quick = { views: 3, accounts: 1, downloads: 2, requests: 2, edits: 1, errors: 1 };
     getKostnadsfriVisitStats.mockResolvedValueOnce({
-      perSlug: [{ slug: "acme-ab", visits: 3, uniqueVisitors: 2, verified: 1, started: 0 }],
+      perSlug: [{ slug: "acme-ab", visits: 3, uniqueVisitors: 2, verified: 1, started: 0, quick }],
       recent: [],
       truncated: false,
     });
@@ -1026,6 +1053,7 @@ describe("GET /api/kostnadsfri", () => {
       visits: 3,
       verified: 1,
       started: 0,
+      quick,
     });
     expect(JSON.stringify(body)).not.toContain("hemligt");
   });
@@ -1039,7 +1067,7 @@ describe("GET /api/kostnadsfri", () => {
 
     expect(res.status).toBe(200);
     expect(body.analytics).toMatchObject({ available: false, complete: false, windowDays: 90 });
-    expect(body.pages[0]).toMatchObject({ visits: null, verified: null, started: null });
+    expect(body.pages[0]).toMatchObject({ visits: null, verified: null, started: null, quick: null });
   });
 
   it("exposes truncation and a stable id cursor instead of treating a capped register as complete", async () => {
