@@ -221,7 +221,9 @@ describe.skipIf(!shell)("docker-entrypoint.sh config generation", { timeout: 30_
     expect(config.gateway.auth.token).toBe("test-token");
     const workspace = path.join(home, "workspace-alina-init");
     const skill = readFileSync(path.join(workspace, "skills/guida-sajtbygge/SKILL.md"), "utf8");
-    expect(readFileSync(path.join(workspace, "AGENTS.md"), "utf8").trim()).toEqual(skill.slice(skill.indexOf("# Guida")).trim());
+    const instructions = readFileSync(path.join(workspace, "AGENTS.md"), "utf8");
+    const skillBody = skill.slice(skill.indexOf("# Guida"));
+    expect(instructions.replace(/\r\n/g, "\n").trim()).toEqual(skillBody.replace(/\r\n/g, "\n").trim());
     expect(readFileSync(path.join(workspace, "IDENTITY.md"), "utf8")).toContain("Alina");
   });
 

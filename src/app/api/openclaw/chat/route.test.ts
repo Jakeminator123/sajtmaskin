@@ -48,7 +48,7 @@ vi.mock("@/lib/openclaw/live-review-access", () => ({
   isLiveReviewEnabled: () => false,
   shouldAttachOpenClawLiveReviewContext: () => false,
 }));
-vi.mock("@/lib/db/services/live-review-grants", () => ({ readLiveReviewGrant: vi.fn() }));
+vi.mock("@/lib/db/services/live-review-grants", () => ({ readLiveReviewGrant: vi.fn().mockResolvedValue(null) }));
 vi.mock("@/lib/openclaw/edit-system-prompt", () => ({
   buildOpenClawEditSystemPrompt: (powers: { any: boolean }) => (powers.any ? "EDIT-PROMPT" : null),
   buildAgentActionConsentPrompt: (allowed: boolean) => (allowed ? "CONSENT-YES" : "CONSENT-NO"),
@@ -359,4 +359,43 @@ describe("POST /api/openclaw/chat byggmedgivande", () => {
     expect(system).not.toContain("EDIT-PROMPT");
     expect(system.some((content) => content.startsWith("CONSENT"))).toBe(false);
   });
+});
+
+it("visar deklarerade tabellfält från Alinas ägarverifierade byggarversion", async () => {
+  const messages = [
+    { role: "user", content: "Vilka databastabeller deklarerar den här versionen?" },
+  ];
+  mocks.studio.mockReturnValueOnce(true);
+  mocks.admin.mockResolvedValueOnce({ ok: true, user: { id: "owner", name: "Eva" } });
+  mocks.lookupChat.mockResolvedValue({ id: "chat", project_id: "project" });
+  mocks.lookupProject.mockResolvedValueOnce({ name: "Ateljén" });
+  mocks.routingIntent.mockReturnValueOnce("question");
+  mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+  mocks.latestVersion.mockResolvedValueOnce({
+    chat: { id: "chat", project_id: "project" },
+    version: {
+      id: "v3",
+      chat_id: "chat",
+      version_number: 3,
+      lifecycle_stage: "design",
+      verification_state: "pending",
+      files_json: JSON.stringify([
+        {
+          path: "lib/db/schema.ts",
+          content:
+            'import {pgTable,text} from "drizzle-orm/pg-core"; export const work=pgTable("work",{title:text("title").default("private-row")})',
+        },
+      ]),
+    },
+  });
+  const response = await POST(
+    request(JSON.stringify({ messages, alinaVoice: true, context: { chatId: "chat" } })),
+  );
+  expect(response.status).toBe(200);
+  const prompt = mocks.gateway.mock.calls[0][0].body.messages
+    .map((m: { content: string }) => m.content)
+    .join("\n");
+  expect(prompt).toContain('"name":"work","modelFields":["title"]');
+  expect(prompt).toContain('"id":"v3"');
+  expect(prompt).not.toContain("private-row");
 });

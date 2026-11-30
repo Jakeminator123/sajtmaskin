@@ -8,7 +8,7 @@ vi.mock("@/lib/openclaw/read-task", () => ({ answerOpenClawReadTask: readers.sea
 vi.mock("@/lib/webscraper", () => ({ readPublicSourcePage: readers.page }));
 vi.mock("@/lib/auth/admin", () => ({ requireAdminAccess: access.admin }));
 vi.mock("@/lib/avatar/alina-hosted", () => ({ hostedAlina: access.hosted }));
-vi.mock("@/lib/config", () => ({ OPENCLAW: { gatewayUrl: "https://gateway.example", gatewayToken: "test-signature", modelRoutingEnabled: true } }));
+vi.mock("@/lib/config", () => ({ getRuntimeEnvironment: () => process.env.VERCEL_ENV ?? "development", OPENCLAW: { gatewayUrl: "https://gateway.example", gatewayToken: "test-signature", modelRoutingEnabled: true } }));
 vi.mock("@/lib/openclaw/status", () => ({ getOpenClawSurfaceStatus: access.status }));
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_request: Request, _key: string, call: () => Promise<Response>) => call(),
@@ -41,10 +41,10 @@ describe("demons samtal med Alina", () => {
   it("stänger rutten i produktion och när talservern saknas", async () => {
     vi.stubEnv("VERCEL_ENV", "production");
     expect((await POST(request())).status).toBe(404);
+    expect(access.admin).not.toHaveBeenCalled();
     vi.stubEnv("VERCEL_ENV", "preview");
     access.hosted.mockReturnValue(null);
     expect((await POST(request())).status).toBe(404);
-    expect(access.admin).not.toHaveBeenCalled();
   });
   it("låter bara demodata och användarens samtal passera", async () => {
     const fetcher = vi.spyOn(globalThis, "fetch");
@@ -135,4 +135,21 @@ describe("demons samtal med Alina", () => {
     expect(result.status).toBe(502);
     expect(await result.text()).not.toContain("internals");
   });
+});
+
+it("öppnar rosa textchatt för admin med aktiv gateway även när röststudion saknas", async () => {
+  access.hosted.mockReturnValue(null);
+  const send = () => POST(request({ ...payload, surface: "rosa" }));
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
+    choices: [{ message: { content: "Hej från Alina." } }],
+  }));
+  expect((await send()).status).toBe(200);
+  access.admin.mockResolvedValueOnce({ ok: false, response: new Response(null, { status: 403 }) });
+  expect((await send()).status).toBe(403);
+  access.status.mockReturnValue({ surfaceEnabled: false });
+  expect((await send()).status).toBe(404);
+  access.status.mockReturnValue({ surfaceEnabled: true });
+  vi.stubEnv("VERCEL_ENV", "production");
+  expect((await send()).status).toBe(404);
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });

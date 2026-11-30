@@ -396,6 +396,18 @@ export async function POST(req: NextRequest) {
       // manifestet och instruktionen för read_files — läsning är ofarlig och
       // gör agenten användbar oavsett vilka agera-befogenheter som är på.
       const navigateOwned = Boolean(scopedVersion);
+      // The builder already owns its read_files flow. For Alina's data questions,
+      // describe the selected stored version without querying a customer's live database.
+      if (labVoice && scopedUser && scopedVersion &&
+          /databas|database|schema|tabell|table|kolumn|column/i.test(
+            clientMessages.findLast((message) => message.role === "user")?.content ?? "",
+          )) {
+        const { alinaVersionFacts } = await import("@/lib/openclaw/alina-project-context");
+        messages.push({ role: "user", content:
+          "Ägarverifierad version. Databastabeller nedan är deklarationer i projektkoden. " +
+          "Rapportera endast vad underlaget visar, med filnamn. JSON-data:\n" +
+          JSON.stringify(alinaVersionFacts(scopedVersion.version)) });
+      }
       if (navigateOwned) {
         messages.push({ role: "system", content: buildOpenClawNavigationSystemPrompt() });
         messages.push({ role: "system", content: OPENCLAW_VIDEO_PROPOSAL_PROMPT });

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdminAccess } from "@/lib/auth/admin";
+import { isRosaAlinaTextAvailable } from "@/lib/openclaw/alina-rosa-availability";
 import { hostedAlina } from "@/lib/avatar/alina-hosted";
 import { OPENCLAW } from "@/lib/config";
 import { withRateLimit } from "@/lib/rate-limit";
@@ -9,9 +10,11 @@ import { alinaConversation, demoAlinaScope } from "@/lib/openclaw/alina-scope";
 import {
   adviceCandidates,
   adviceStages,
+  guidanceSchema,
   buildAdviceMessages,
-  readAdvice,
+  readAdviceReply,
 } from "@/lib/openclaw/alina-advice";
+import { alinaProjectBinding, readAlinaProject } from "@/lib/openclaw/alina-project-context";
 import { postOpenClawChatCompletion } from "@/lib/openclaw/gateway-client";
 import { extractGatewayAssistantText } from "@/lib/openclaw/gateway-response";
 import { ALINA_INIT_ROUTE } from "@/lib/openclaw/model-routing";
@@ -24,11 +27,16 @@ const requestSchema = z
     input: z.object({}).passthrough(),
     stage: z.enum(adviceStages),
     run: z.string().max(110).optional(),
+    surface: z.literal("rosa").optional(),
+    project: alinaProjectBinding.optional(),
+    guidance: guidanceSchema.optional(),
   })
   .strict();
 
 export async function POST(req: NextRequest) {
-  if (process.env.VERCEL_ENV === "production" || !hostedAlina())
+  const studioAvailable = Boolean(hostedAlina());
+  const rosaAvailable = isRosaAlinaTextAvailable();
+  if (process.env.VERCEL_ENV === "production" || (!studioAvailable && !rosaAvailable))
     return new Response(null, { status: 404 });
   const access = await requireAdminAccess(req);
   if (!access.ok) return access.response;
@@ -43,14 +51,25 @@ export async function POST(req: NextRequest) {
     if (!body.ok) return new Response(null, { status: body.reason === "too_large" ? 413 : 400 });
     const parsed = requestSchema.safeParse(body.value);
     if (!parsed.success) return new Response(null, { status: 400 });
-    const { input, stage, run } = parsed.data;
+    if (parsed.data.surface === "rosa" ? !rosaAvailable : !studioAvailable)
+      return new Response(null, { status: 404 });
+    const { input, stage, run, surface, project, guidance } = parsed.data;
     const scope = demoAlinaScope(access.user.id, run, OPENCLAW.gatewayToken);
     if (!scope) return run ? new Response(null, { status: 403 }) : unavailable();
-    if ((stage === "scaffold" && input.scaffoldId) || (stage === "variant" && input.variantId))
+    if (
+      (stage === "scaffold" && input.scaffoldId) ||
+      (stage === "variant" && input.variantId) ||
+      (surface === "rosa" &&
+        stage === "dossiers" &&
+        Array.isArray(input.dossierIds) &&
+        input.dossierIds.length)
+    )
       return NextResponse.json({ error: "Ditt manuella val är redan sparat." }, { status: 409 });
     try {
+      const owned = project ? await readAlinaProject(req, access.user.id, project) : null;
+      if (project && !owned) return new Response(null, { status: 404 });
       const plan = await inspectInit(input);
-      const candidates = adviceCandidates(plan, stage);
+      const candidates = adviceCandidates(plan, stage, surface, input.scaffoldId);
       const headers = { "Cache-Control": "private, no-store", "X-Alina-Demo-Run": scope.ticket };
       if (!candidates.length) return NextResponse.json({ choices: [] }, { headers });
       const { response } = await postOpenClawChatCompletion({
@@ -61,20 +80,31 @@ export async function POST(req: NextRequest) {
         signal: req.signal,
         body: {
           stream: false,
-          user: alinaConversation(access.user.id, "demo", scope.user, stage),
-          messages: buildAdviceMessages(plan, stage, candidates, access.user.name),
+          user:
+            owned?.conversation ??
+            (surface === "rosa"
+              ? scope.user
+              : alinaConversation(access.user.id, "demo", scope.user, stage)),
+          messages: buildAdviceMessages(plan, stage, candidates, access.user.name, {
+            project: owned?.facts,
+            surface,
+            manualScaffold: input.scaffoldId,
+            manualVariant: input.variantId,
+            guidance,
+          }),
         },
       });
       if (!response.ok) {
         await response.body?.cancel();
         return unavailable();
       }
-      const choices = readAdvice(
+      const advice = readAdviceReply(
         extractGatewayAssistantText(await response.json()).text,
         candidates,
+        { allowHero: surface === "rosa" && stage === "variant", guidance },
       );
-      if (!choices) return unavailable();
-      return NextResponse.json({ choices }, { headers });
+      if (!advice) return unavailable();
+      return NextResponse.json(advice, { headers });
     } catch (error) {
       if (error instanceof CanvasInputError)
         return NextResponse.json({ error: error.message }, { status: 400 });

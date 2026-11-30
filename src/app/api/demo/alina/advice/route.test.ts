@@ -1,11 +1,21 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ admin: vi.fn(), hosted: vi.fn(), post: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  admin: vi.fn(),
+  hosted: vi.fn(),
+  status: vi.fn(),
+  post: vi.fn(),
+  project: vi.fn(),
+}));
+vi.mock("@/lib/openclaw/alina-project-context", async (original) => ({
+  ...(await original<typeof import("@/lib/openclaw/alina-project-context")>()),
+  readAlinaProject: mocks.project,
+}));
 vi.mock("@/lib/auth/admin", () => ({ requireAdminAccess: mocks.admin }));
 vi.mock("@/lib/avatar/alina-hosted", () => ({ hostedAlina: mocks.hosted }));
 vi.mock("@/lib/openclaw/status", () => ({
-  getOpenClawSurfaceStatus: () => ({ surfaceEnabled: true }),
+  getOpenClawSurfaceStatus: mocks.status,
 }));
 vi.mock("@/lib/config", async (original) => ({
   ...(await original<typeof import("@/lib/config")>()),
@@ -27,6 +37,7 @@ function request(input: unknown = { prompt: "En enkel ateljé för keramik" }, r
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.hosted.mockReturnValue(true);
+  mocks.status.mockReturnValue({ surfaceEnabled: true });
   mocks.admin.mockResolvedValue({ ok: true, user: { id: "one", name: "Eva" } });
 });
 describe("Alina recommendation gate", () => {
@@ -47,4 +58,48 @@ describe("Alina recommendation gate", () => {
     expect(mocks.post.mock.calls[0][0].route.model).toBe("openclaw:alina-init");
     expect(mocks.post).toHaveBeenCalledOnce();
   });
+});
+
+it("validates the version's project and a locked pink choice before advice", async () => {
+  const send = (extra: object) =>
+    POST(
+      new NextRequest("https://preview.example/api/demo/alina/advice", {
+        method: "POST",
+        body: JSON.stringify({
+          stage: "dossiers",
+          surface: "rosa",
+          input: { prompt: "En fotoateljé" },
+          ...extra,
+        }),
+      }),
+    );
+  mocks.project.mockResolvedValue(null);
+  expect((await send({ project: { projectId: "other", chatId: "other" } })).status).toBe(404);
+  expect((await send({ project: { projectId: "one", versionId: "v1" } })).status).toBe(400);
+  expect(
+    (await send({ input: { prompt: "En fotoateljé", dossierIds: ["gallery-lightbox"] } })).status,
+  ).toBe(409);
+  expect(mocks.post).not.toHaveBeenCalled();
+});
+
+it("går via rosa textgateway utan talstudio och nekar avstängd gateway och produktion", async () => {
+  mocks.hosted.mockReturnValue(null);
+  const send = () => POST(new NextRequest("https://preview.example/api/demo/alina/advice", {
+    method: "POST",
+    body: JSON.stringify({ surface: "rosa", stage: "scaffold", input: { prompt: "En fotoateljé" } }),
+  }));
+  mocks.post.mockResolvedValueOnce({ response: new Response(null, { status: 503 }) });
+  expect((await send()).status).toBe(503);
+  expect(mocks.post).toHaveBeenCalledOnce();
+  expect((await POST(request())).status).toBe(404);
+  mocks.status.mockReturnValue({ surfaceEnabled: false });
+  expect((await send()).status).toBe(404);
+  mocks.status.mockReturnValue({ surfaceEnabled: true });
+  vi.stubEnv("VERCEL_ENV", "production");
+  try {
+    expect((await send()).status).toBe(404);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(mocks.post).toHaveBeenCalledOnce();
 });
