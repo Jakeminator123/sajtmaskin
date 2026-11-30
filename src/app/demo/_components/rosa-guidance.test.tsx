@@ -283,4 +283,33 @@ describe("Rosa guidning på kundens exempelsajt", () => {
       expect(restored.draft.hero.kind).toBe(mediaFrom === "customer" ? "image" : "none");
     }
   });
+
+  it.each([
+    { prompt: "Ingen bokning. Besökaren ska skicka en förfrågan.", saved: "calcom-booking", expected: "resend-contact-form", excluded: ["calcom-booking"] },
+    { prompt: "Inget kontaktformulär. Visa öppettider.", saved: "resend-contact-form", expected: "none", excluded: ["resend-contact-form"] },
+    { prompt: "Galleri, utan bokning.", saved: "calcom-booking", expected: "calcom-booking", excluded: [] },
+  ])("rättar enbart ett negerat förval från äldre guider: $prompt", ({ prompt, saved, expected, excluded }) => {
+    const token = crypto.randomUUID();
+    saveGuideForLogin(prompt, initialGuide(createInitialVersion(prompt, "auto"), "site"), token);
+    const key = "rosa-login:" + token;
+    const record = JSON.parse(sessionStorage.getItem(key)!);
+    delete record.draft.target;
+    delete record.draft.excludedFeatures;
+    record.draft.feature = saved;
+    sessionStorage.setItem(key, JSON.stringify(record));
+    const draft = consumeGuideAfterLogin(token, "https://demo.se")!.draft;
+    expect(draft.feature).toBe(expected);
+    expect(draft.excludedFeatures).toEqual(excluded);
+  });
+
+  it("återställer ett nutida uttryckligt återval även när ursprungsprompten avböjde det", () => {
+    const prompt = "Ingen bokning. Besökaren ska skicka en förfrågan.";
+    const draft = initialGuide(createInitialVersion(prompt, "auto"), "site");
+    const token = crypto.randomUUID();
+    saveGuideForLogin(prompt, { ...draft, feature: "calcom-booking", excludedFeatures: ["resend-contact-form"] }, token);
+    const restored = consumeGuideAfterLogin(token, "https://demo.se")!.draft;
+    expect(guideOrder(prompt, restored)).toMatchObject({ dossierIds: ["calcom-booking"], choices: {
+      primaryDossierId: "calcom-booking", excludedDossierIds: ["resend-contact-form"],
+    } });
+  });
 });

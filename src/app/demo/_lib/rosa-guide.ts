@@ -77,6 +77,23 @@ const videos = /\b(?:video(?:s|n)?|film(?:en|er)?)\b/i;
 const textOnly = /\b(?:textsida|textbaserad|text[- ]only|(?:enbart|endast|bara) text)\b/i;
 const requested = (prompt: string, term: RegExp) => term.test(prompt) && !isTermFullyNegated(prompt, term);
 const header = /sidhuvud|huvudmotiv|herobild|\bhero\b|(?:före|efter|ovanför|under|vid|above|below|before|after)\s+(?:huvud)?(?:rubrik|titel|the heading)/i;
+const primaryAction = /huvud[- ]?(?:CTA|knapp(?:en)?|funktion(?:en)?)|(?:primär(?:a)?|primary|main)[- ]*(?:CTA|knapp(?:en)?|action|button)/i;
+
+function explicitPrimaryFeature(clauses: string[], features: Feature[]) {
+  for (const clause of clauses) {
+    const cue = primaryAction.exec(clause);
+    if (!cue || isTermFullyNegated(clause, primaryAction)) continue;
+    const before = clause.slice(0, cue.index);
+    const after = clause.slice(cue.index + cue[0].length);
+    // "Bokning som huvudknapp" and "Huvudknappen ska boka en tid" name
+    // the action on opposite sides of the cue.
+    const named = /(?:^|\s)(?:som|vara|är|as|is)(?:\s+(?:den|vår|the))?\s*$/iu.test(before)
+      ? before.split(/\s+(?:och|samt|and)\s+/iu).at(-1)
+      : after.split(/\s+(?:och|samt|and)\s+/iu)[0];
+    const matches = features.filter((id) => requested(named ?? "", featureTerms[id]));
+    if (matches.length === 1) return matches[0];
+  }
+}
 
 function guideIntent(prompt: string) {
   const clauses = prompt.split(/[.!?;\n]+|\s+(?:men|but)\s+|,\s*/i);
@@ -105,15 +122,17 @@ function guideIntent(prompt: string) {
     return id === "gallery-lightbox" ? excludesImageGallery(prompt) : isTermFullyNegated(prompt, featureTerms[id]);
   });
   const allowed = ROSA_ADVICE_OPTIONS.dossiers.filter((id) => !excludedFeatures.includes(id));
-  const feature: GuideDraft["feature"] = allowed.find((id) => requested(prompt, featureTerms[id]))
+  const requestedFeatures = allowed.filter((id) => requested(prompt, featureTerms[id]));
+  const feature: GuideDraft["feature"] = explicitPrimaryFeature(clauses, requestedFeatures) ?? requestedFeatures.at(0)
     ?? (allowed.includes("gallery-lightbox") && requested(elsewhere, /\bbilder\b|\bphotos\b/i) ? "gallery-lightbox" : "none");
-  return { video, image, withoutImages, placement, excludedFeatures, feature };
+  const extraFeatures = requestedFeatures.filter((id) => id !== feature);
+  return { video, image, withoutImages, placement, excludedFeatures, feature, extraFeatures };
 }
 
 export function initialGuide(version: SiteVersion, target: SiteType = "auto"): GuideDraft {
   const { prompt } = version;
   const imageUrl = demoPhotos(version.content.kind)[0];
-  const { video, image, withoutImages, placement, excludedFeatures, feature } = guideIntent(prompt);
+  const { video, image, withoutImages, placement, excludedFeatures, feature, extraFeatures } = guideIntent(prompt);
   const position = placement ?? "before-title";
   const hero: InitHeroChoice = video ? { kind: "video", url: DEMO_FILM, placement: position }
     : withoutImages ? { kind: "none" } : { kind: "image", url: imageUrl, placement: position };
@@ -122,7 +141,7 @@ export function initialGuide(version: SiteVersion, target: SiteType = "auto"): G
     stage: "scaffold",
     structure: target === "app" ? "app-shell" : requested(prompt, /undersidor|flera sidor|tre sidor/i) ? "base-nextjs" : target === "site" ? "landing-page" : "auto",
     feature,
-    extraFeatures: [],
+    extraFeatures,
     excludedFeatures,
     look: requested(prompt, /minimal|avskal|stilren/i) ? "minimal" : requested(prompt, /\bvarm|personlig|mjuka färger/i) ? "warm" : "auto",
     hero,
@@ -204,6 +223,15 @@ export function saveGuideForLogin(
   return "/demo/builder?guide=rosa&resume=" + token;
 }
 
+// Match the original, negation-blind default only when migrating drafts that
+// predate target and exclusion tracking. A different saved choice was manual.
+function legacyDefaultFeature(prompt: string): Feature {
+  if (/galleri|bilder|portfolio|arbetsprover/i.test(prompt)) return "gallery-lightbox";
+  if (/boka|bokning/i.test(prompt)) return "calcom-booking";
+  if (/kontakt|förfrågan|offert/i.test(prompt)) return "resend-contact-form";
+  return "gallery-lightbox";
+}
+
 export function consumeGuideAfterLogin(
   token: string,
   origin: string,
@@ -263,9 +291,8 @@ export function consumeGuideAfterLogin(
         draft.hero = intent.video ? { kind: "video", url: draft.videoUrl, placement: "before-title" } : { kind: "none" };
         draft.mediaFrom = "customer";
       }
-      // Older versions could preselect a gallery from a negated word. Additional
-      // functions were always checked by the customer.
-      if (draft.feature === "gallery-lightbox" && intent.excludedFeatures.includes(draft.feature)) {
+      // Additional functions in these legacy drafts were always checked by the customer.
+      if (draft.feature === legacyDefaultFeature(prompt) && intent.excludedFeatures.includes(draft.feature)) {
         draft.feature = intent.feature === "none" ? extras[0] ?? "none" : intent.feature;
       }
       return { prompt, draft: {

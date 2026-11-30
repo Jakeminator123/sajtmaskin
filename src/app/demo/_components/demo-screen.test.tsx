@@ -162,6 +162,39 @@ describe("startvalet följer den rosa beställningen", () => {
       excludedDossierIds: expect.arrayContaining(["gallery-lightbox"]),
     } });
   });
+
+  it.each([
+    { prompt: "En sida med kontaktformulär och bokning.", change: false },
+    { prompt: "Kontaktformulär och bokning som huvudknapp, utan galleri.", change: true },
+  ])("behåller båda beställda funktionerna och respekterar omval: $prompt", ({ prompt, change }) => {
+    const build = vi.spyOn(handoff, "startGuidedBuild").mockResolvedValue("/builder?promptId=test");
+    const view = render(<DemoSession><DemoStart /></DemoSession>);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: prompt } });
+    fireEvent.click(screen.getByRole("link", { name: "Bygg steg för steg" }));
+    view.rerender(<DemoSession><DemoWorkspace guided /></DemoSession>);
+    const preview = within(screen.getByRole("region", { name: "Förhandsvisning" }));
+    expect(preview.getByRole("region", { name: "Skicka en förfrågan" })).toBeTruthy();
+    expect(preview.getByRole("region", { name: "Boka en tid" })).toBeTruthy();
+    expect(preview.queryByRole("region", { name: "Bläddra bland bilder" })).toBeNull();
+    const guide = within(screen.getByRole("region", { name: "Rosa guidning" }));
+    fireEvent.click(within(guide.getByRole("navigation")).getByRole("button", { name: "Besökarfunktion" }));
+    const choices = within(guide.getByRole("group", { name: "Besökarfunktion" }));
+    const main = choices.getByRole("button", { name: change ? /Boka en tid/ : /Skicka en förfrågan/ });
+    expect(main.getAttribute("aria-pressed")).toBe("true");
+    if (change) {
+      fireEvent.click(choices.getByRole("button", { name: /Skicka en förfrågan/ }));
+      const booking = guide.getByRole<HTMLInputElement>("checkbox", { name: "Boka en tid" });
+      expect(booking.checked).toBe(true);
+      fireEvent.click(booking);
+      expect(preview.queryByRole("region", { name: "Boka en tid" })).toBeNull();
+    }
+    openAppearance();
+    fireEvent.click(buildButton());
+    const [order] = build.mock.calls[0];
+    expect(order.dossierIds).toEqual(change ? ["resend-contact-form"] : ["resend-contact-form", "calcom-booking"]);
+    expect(order.choices.primaryDossierId).toBe("resend-contact-form");
+    if (change) expect(order.choices).toHaveProperty("excludedDossierIds", expect.arrayContaining(["gallery-lightbox", "calcom-booking"]));
+  });
 });
 
 describe("egen video i den guidade arbetsytan", () => {
