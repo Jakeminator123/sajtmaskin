@@ -9,6 +9,8 @@ import { DemoWorkspace } from "./_components/demo-workspace";
 import { DemoSession } from "./_components/demo-session";
 import DemoBuilderPage from "./builder/page";
 import DemoLayout from "./layout";
+import AtlasLayout from "../atlas/layout";
+import CanvasBookmark from "./builder/canvas/page";
 import DemoPage from "./page";
 
 const access = vi.hoisted(() => ({ hosted: vi.fn(), admin: vi.fn(), text: vi.fn() }));
@@ -25,24 +27,15 @@ vi.mock("./_components/demo-workspace", () => ({ DemoWorkspace: () => null }));
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
 
 describe("ingångar till byggaren och demon", () => {
-  it.each([
-    [true, true, "available"], [true, false, "guest"], [false, true, "offline"],
-  ] as const)("väljer rosa textråd oberoende av talstudio: gateway=%s admin=%s", async (configured, admin, expected) => {
+  it("öppnar den fristående atlasen från gamla länkar och bevarar ett inloggningskvitto", async () => {
     vi.stubEnv("VERCEL_ENV", "preview");
-    access.hosted.mockReturnValue(null);
-    access.text.mockReturnValue(configured);
-    access.admin.mockResolvedValue({ ok: admin });
-    const page = await DemoBuilderPage({ searchParams: Promise.resolve({ guide: "rosa" }) });
-    expect(page.props.liveAlina).toBe(false);
-    expect(page.props.adviceAccess).toBe(expected);
-    expect(access.admin).toHaveBeenCalledTimes(configured ? 1 : 0);
-  });
-  it("öppnar rosa guidning i samma byggare endast för guide=rosa", async () => {
-    for (const [guide, expected] of [["rosa", true], ["annan", false], [undefined, false]] as const) {
-      const page = await DemoBuilderPage({ searchParams: Promise.resolve({ guide }) });
-      expect(page.type).toBe(DemoWorkspace);
-      expect(page.props.guided).toBe(expected);
-    }
+    await expect(DemoBuilderPage({ searchParams: Promise.resolve({ guide: "rosa" }) }))
+      .rejects.toThrow("/atlas/mall");
+    await expect(DemoBuilderPage({ searchParams: Promise.resolve({ guide: "rosa", resume: "a&b" }) }))
+      .rejects.toThrow("/atlas/mall?resume=a%26b");
+    await expect(CanvasBookmark({ searchParams: Promise.resolve({ steg: "dossiers" }) })).rejects.toThrow("/atlas?steg=dossiers");
+    expect((await DemoBuilderPage({ searchParams: Promise.resolve({ guide: "annan" }) })).type).toBe(DemoWorkspace);
+    expect(access.admin).not.toHaveBeenCalled();
   });
   it.each([
     ["preview", true, true, true],
@@ -88,6 +81,8 @@ describe("ingångar till byggaren och demon", () => {
   it("håller demon och den gamla labbadressen stängda i produktion", async () => {
     vi.stubEnv("VERCEL_ENV", "production");
     expect(() => DemoLayout({ children: DemoPage() })).toThrow("404");
+    expect(() => AtlasLayout({ children: "Mall" })).toThrow("404");
+    await expect(DemoBuilderPage({ searchParams: Promise.resolve({ guide: "rosa" }) })).rejects.toThrow("404");
     const workspace = await DemoBuilderPage();
     expect(() => DemoLayout({ children: workspace })).toThrow("404");
     expect(oldLabRedirect(new NextRequest("https://example.com/builder-lab?demo=1")).status).toBe(404);

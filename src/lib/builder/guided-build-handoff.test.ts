@@ -55,10 +55,30 @@ describe("guided build handoff", () => {
   });
 
   it("reopens an existing chat without authorizing another build", async () => {
-    fetchMock.mockResolvedValue(Response.json({...receipt, consumed:true, chatId:"chat-3"}));
-    const url = new URL(await startGuidedBuild({...input, prompt:"Läs min sajt"}), "https://example.org");
+    const order = { ...input, prompt: "Läs min sajt" };
+    fetchMock.mockResolvedValueOnce(Response.json(receipt))
+      .mockResolvedValueOnce(Response.json({ ...receipt, consumed: true, chatId: "chat-3" }));
+    await startGuidedBuild(order);
+    const url = new URL(await startGuidedBuild(order), "https://example.org");
     expect(url.searchParams.get("chatId")).toBe("chat-3");
     expect(url.searchParams.has("promptId")).toBe(false);
     expect(takeGuidedStart(receipt.projectId, receipt.promptId)).toBe(false);
+  });
+
+  it("reuses the order after Back without authorizing another init while the chat is being created", async () => {
+    const order = { ...input, prompt: "Bankkollen med omdömen" };
+    fetchMock.mockResolvedValueOnce(Response.json(receipt))
+      .mockResolvedValueOnce(Response.json(receipt))
+      .mockResolvedValueOnce(Response.json({ ...receipt, consumed: true, chatId: "bank-chat" }));
+
+    await startGuidedBuild(order);
+    expect(takeGuidedStart(receipt.projectId, receipt.promptId)).toBe(true);
+    await startGuidedBuild(order);
+    expect(takeGuidedStart(receipt.projectId, receipt.promptId)).toBe(false);
+    const reopened = new URL(await startGuidedBuild(order), "https://example.org");
+    expect(reopened.searchParams.get("chatId")).toBe("bank-chat");
+    expect(takeGuidedStart(receipt.projectId, receipt.promptId)).toBe(false);
+    const ids = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).guidedBuild.attemptId);
+    expect(new Set(ids).size).toBe(1);
   });
 });

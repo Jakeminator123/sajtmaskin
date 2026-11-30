@@ -55,8 +55,9 @@ import type { ImportInitSuccess } from "@/lib/import/import-init-contract";
  * the view model handed to `BuilderShellContent`; the per-responsibility
  * effects live in `./page-controller/*` and are composed here in a fixed order.
  */
-export function useBuilderPageController() {
-  const router = useRouter();
+export function useBuilderPageController(workspaceRouter?: ReturnType<typeof useRouter>) {
+  const appRouter = useRouter();
+  const router = workspaceRouter ?? appRouter;
   const searchParams = useSearchParams();
   const [, startUiTransition] = useTransition();
   // V-07 (2026-11-11): «Ny chatt» frågar i en vanlig dialog, inte i

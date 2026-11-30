@@ -26,12 +26,14 @@ import { projectRouteFiles } from "./route-files";
 const briefFields = siteBriefSchema.partial();
 const requestSchema = z.object({
   prompt: z.string().trim().min(4).max(8000),
+  buildIntent: z.enum(["website", "app"]).default("website"),
   brief: z.unknown().nullish(),
   example: z.boolean().optional(),
   scaffoldId: z.string().max(80).nullish(),
   variantId: z.string().max(160).nullish(),
   paletteModules: z.array(z.string().min(1).max(100)).max(128).optional(),
   dossierIds: z.array(z.string().min(1).max(128)).max(64).optional(),
+  excludedDossierIds: z.array(z.string().min(1).max(128)).max(64).optional(),
 });
 
 export class CanvasInputError extends Error {}
@@ -45,7 +47,7 @@ function readBrief(value: unknown) {
   throw new CanvasInputError("Kontrollera briefens JSON vid " + ["brief", ...path].join(".") + ".");
 }
 
-export async function inspectInit(input: unknown) {
+export async function inspectInit(input: unknown, options: { confirmedBuildChoices?: boolean } = {}) {
   const parsed = requestSchema.safeParse(input);
   if (!parsed.success) {
     throw new CanvasInputError("Ange en prompt på 4–8 000 tecken och giltiga byggval.");
@@ -59,13 +61,16 @@ export async function inspectInit(input: unknown) {
   if (parsed.data.paletteModules?.some((id) => !isKnownPaletteModule(id)))
     throw new CanvasInputError("Okänd UI-modul i provpaletten.");
   const requestedIds = Array.from(new Set(parsed.data.dossierIds));
+  const excludedIds = parsed.data.excludedDossierIds ?? [];
+  if (excludedIds.some((id) => !getDossierById(id) || requestedIds.includes(id)))
+    throw new CanvasInputError("Välj giltiga byggblock. Ett valt block kan bara ha ett läge.");
   const blockMessages = requestedIds.map((id) => {
     const entry = getDossierById(id);
     if (!entry) throw new CanvasInputError("Okänt byggblock: " + id);
     return buildAddDossierMessage(entry);
   });
   const requestText = [prompt, ...blockMessages].join("\n");
-  const hintScaffold = matchScaffold(requestText, "website");
+  const hintScaffold = matchScaffold(requestText, parsed.data.buildIntent);
   const hintVariant = pickScaffoldVariantWithReceipt({
     prompt: requestText,
     scaffoldId: hintScaffold?.id,
@@ -85,9 +90,10 @@ export async function inspectInit(input: unknown) {
     scaffoldMatchPrompt: requestText,
     capabilitiesPrompt: requestText,
     brief,
-    buildIntent: "website",
+    buildIntent: parsed.data.buildIntent,
     generationMode: "init",
     embeddingScaffoldMatch: false,
+    ...(options.confirmedBuildChoices && { initBuildChoices: { dossierIds: requestedIds, excludedDossierIds: excludedIds } }),
     lifecycleStage: "design",
     requestedDossierCapabilities: detection.capabilityIds,
     requestedCapabilityTiers: detection.tierByCapability,

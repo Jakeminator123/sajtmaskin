@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  ArrowLeft,
   ArrowRight,
   Braces,
   ChevronLeft,
@@ -14,8 +13,10 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useDemoWorkspace } from "../../_components/demo-session";
+import { useRouter } from "next/navigation";
+import { templateFromPlan, storeNewTemplate } from "@/app/atlas/mall/site-template";
 import { AlinaChoice } from "./alina-choice";
+import type { DemoAlinaRun } from "../../_lib/alina-request";
 import { EXAMPLE_PROMPT } from "./example";
 import { FlowMap, stageIcons } from "./flow-map";
 import type { InitPlan } from "./inspect-init";
@@ -67,26 +68,11 @@ export function InitCanvas({
   liveAlina?: boolean;
   initialStage?: StageId;
 } = {}) {
-  const { canvasPrompt, setCanvasPrompt, state, inspection, setInspection, sketchProject } = useDemoWorkspace();
-  const pausedBuild = state.pending?.first && state.pending.pausedAt != null ? state.pending : null;
-  const [entry] = useState(() =>
-    initialStage
-      ? {
-          stage: initialStage,
-          startedAt: pausedBuild?.startedAt,
-          saved:
-            pausedBuild &&
-            inspection?.startedAt === pausedBuild.startedAt &&
-            inspection.result.input.prompt === pausedBuild.version.prompt
-              ? inspection.result
-              : null,
-          prompt: pausedBuild?.version.prompt ?? canvasPrompt ?? EXAMPLE_PROMPT,
-        }
-      : null,
-  );
-  const prompt = canvasPrompt ?? entry?.prompt ?? EXAMPLE_PROMPT;
-  const [briefText, setBriefText] = useState(entry?.saved?.briefText ?? "");
-  const [result, setResult] = useState<CanvasResult | null>(entry?.saved ?? null);
+  const router = useRouter();
+  const alinaRun = useRef<DemoAlinaRun>({});
+  const [prompt, setPrompt] = useState(EXAMPLE_PROMPT);
+  const [briefText, setBriefText] = useState("");
+  const [result, setResult] = useState<CanvasResult | null>(null);
   const [active, setActive] = useState<StageId>(initialStage ?? "prompt");
   const [playing, setPlaying] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -131,6 +117,7 @@ export function InitCanvas({
   }, []);
 
   function editDraft() {
+    alinaRun.current = {};
     request.current?.abort();
     request.current = null;
     setBusy(false);
@@ -148,7 +135,7 @@ export function InitCanvas({
       setError("");
       setPlaying(false);
       try {
-        const response = await fetch("/demo/builder/canvas/plan", {
+        const response = await fetch("/atlas/plan", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(input),
@@ -186,24 +173,20 @@ export function InitCanvas({
   );
 
   useEffect(() => {
-    if (!entry) return;
-    setCanvasPrompt(entry.prompt);
-    if (entry.saved) return;
-    void calculate(
-      {
-        prompt: entry.prompt,
-        brief: null,
-        example: entry.prompt === EXAMPLE_PROMPT,
-      },
-      entry.stage,
-      "",
-    );
-  }, [entry, calculate, setCanvasPrompt]);
+    if (initialStage) {
+      void calculate({ prompt: EXAMPLE_PROMPT, brief: null, example: true }, initialStage, "");
+    }
+  }, [initialStage, calculate]);
 
-  useEffect(() => {
-    if (entry?.startedAt === undefined || !result || result.input.prompt !== entry.prompt) return;
-    setInspection({ startedAt: entry.startedAt, result });
-  }, [entry, result, setInspection]);
+  function openTemplate() {
+    if (!current) return;
+    try {
+      const id = storeNewTemplate(templateFromPlan(current));
+      router.push("/atlas/mall?utkast=" + id);
+    } catch {
+      setError("Mallen kunde inte sparas i den här fliken.");
+    }
+  }
 
   function start(destination: StageId, choice?: BuildChoice) {
     const trimmedPrompt = prompt.trim();
@@ -278,26 +261,19 @@ export function InitCanvas({
   return (
     <main className="init-shell">
       <header className="init-bar">
-        <Link className="init-brand" href="/demo">
+        <Link className="init-brand" href="/atlas">
           <span className="init-mark">
             <Workflow size={19} />
           </span>
-          Sajtmaskin <i>/</i> <span>Byggdemo</span>
+          Sajtmaskin <i>/</i> <span>Atlas</span>
         </Link>
-        <nav className="init-return-links" aria-label="Demovyer">
+        <nav className="init-return-links" aria-label="Atlasvyer">
           {localAtlas && (
             <a className="init-return" href="/demo/atlas-lokalt.html#init-generering">
               Atlasbladet
             </a>
           )}
-          <Link href="/demo/builder?guide=rosa" className="init-return" onNavigate={() => {
-            const currentPrompt = state.versions[0]?.prompt ?? state.pending?.version.prompt;
-            if (prompt.trim() && prompt.trim() !== currentPrompt) sketchProject(prompt.trim(), state.preferredTheme, state.siteType);
-          }}>Rosa guidning</Link>
-          <Link href="/demo/builder" className="init-return">
-            <ArrowLeft size={15} />{" "}
-            <span>{pausedBuild ? "Tillbaka till init-pausen" : "Till byggaren"}</span>
-          </Link>
+          <Link href="/atlas/mall" className="init-return">Skapa egen mall</Link>
         </nav>
       </header>
       <div className="init-body">
@@ -312,15 +288,6 @@ export function InitCanvas({
             Följ det första bygget. Stanna vid ett val och se vad som följer med till nästa steg.
           </p>
         </div>
-        {pausedBuild && (
-          <aside className="init-bridge" aria-label="Pågående kunddemo">
-            <strong>{pausedBuild.version.content.brand} · paus i byggdemon</strong>
-            <span>
-              Här provar du byggmotorns lokala urval för samma beställning. Kundens exempelsajt
-              väntar i byggaren, där du väljer tema och spelar vidare.
-            </span>
-          </aside>
-        )}
         <div className="init-workbench">
           <section className="init-graphpane" aria-label="Flödeskarta" id="init-map">
             <div className="init-panehead">
@@ -462,7 +429,7 @@ export function InitCanvas({
                           required
                           onChange={(e) => {
                             editDraft();
-                            setCanvasPrompt(e.target.value);
+                            setPrompt(e.target.value);
                           }}
                         />
                       </label>
@@ -481,7 +448,7 @@ export function InitCanvas({
                   ) : (
                     <>
                       {liveAlina && !busy && current && (active === "scaffold" || active === "dossiers" || active === "variant") && (
-                        <AlinaChoice key={JSON.stringify([active, current.input])} stage={active} input={current.input}
+                        <AlinaChoice key={JSON.stringify([active, current.input])} stage={active} input={current.input} alinaRun={alinaRun}
                           onApply={(id) => {
                             if (active === "dossiers") start(active, { dossierIds: [...new Set([...(applied?.dossierIds ?? []), id])] });
                             else if (active === "variant") start(active, { scaffoldId: applied?.scaffoldId, variantId: id });
@@ -519,6 +486,11 @@ export function InitCanvas({
                           )
                         }
                       />
+                      {current && (active === "pages" || active === "preview") && (
+                        <button type="button" className="init-primary" onClick={openTemplate}>
+                          Redigera startsidan som mall <ArrowRight size={16} />
+                        </button>
+                      )}
                       {active === "brief" && (
                         <>
                           {plan?.brief && (

@@ -1,0 +1,94 @@
+import {
+  DEFAULT_INIT_BUILD_CHOICES,
+  SITE_TYPE_SCAFFOLD_IDS,
+  type InitBuildChoices,
+  type SiteTypeChoice,
+} from "@/lib/builder/init-build-choices";
+import type { GuidedBuildInput } from "@/lib/builder/guided-build-choices";
+import type { StudioPageOutline } from "@/lib/builder/studio-page-outline";
+import type { SiteVersion } from "./mock-data";
+
+export type StudioDesign = {
+  id: string;
+  label: string;
+  scaffoldId: string;
+  headingFont: string;
+  bodyFont: string;
+  dark: boolean;
+  colors: { background?: string; foreground?: string; primary?: string; primaryForeground?: string; card?: string; mutedForeground?: string; border?: string };
+};
+export type VisitorAccess = "open" | "account";
+export type StudioFeature = { id: string; label: string; status: string };
+export type SketchChoices = {
+  idea: string;
+  requests: string[];
+  headline?: string;
+  access?: VisitorAccess;
+  design?: StudioDesign;
+  scaffold?: { id: string; label: string };
+  features?: StudioFeature[];
+  pageOutline?: StudioPageOutline;
+};
+export type StudioProposal = {
+  designs: StudioDesign[];
+  suggestedId: string | null;
+  alternativeId: string | null;
+  dossierLabels: string[];
+  deferred: string[];
+  routes: string[];
+};
+export type SketchDecision = { design: StudioDesign } | { access: VisitorAccess } | { feature: StudioFeature } | { scaffold: { id: string; label: string } };
+
+export function choicesFor(version: SiteVersion): SketchChoices {
+  return version.sketchChoices ?? { idea: version.prompt, requests: [] };
+}
+
+export function visitorContribution(text: string): string | null {
+  if (/omdömen?|betygsätt|betygssätt|bankbetyg|rejta|recensera|reviews?|ratings?/iu.test(text)) return "lämna omdömen";
+  if (/kommentera|skriva kommentarer|post comments/iu.test(text)) return "kommentera";
+  return null;
+}
+
+export function explicitVisitorAccess(text: string): VisitorAccess | undefined {
+  if (/(?:utan|inget|ingen|inte (?:ha|kräva)|behöver inte|slippa)\s+(?:att\s+)?(?:ett\s+)?(?:konto|inloggning|logga in)|anonymt|utan att behöva logga in/iu.test(text)) return "open";
+  if (/inloggade|logga in|kräv(?:a|er)? (?:konto|inloggning)|med (?:ett )?konto/iu.test(text)) return "account";
+  return undefined;
+}
+
+export function sketchOrder(version: SiteVersion, target: "site" | "app" | "auto" = "auto", includeOutline = true): GuidedBuildInput {
+  const sketch = choicesFor(version);
+  const scaffoldId = sketch.scaffold?.id ?? sketch.design?.scaffoldId;
+  const siteType = Object.entries(SITE_TYPE_SCAFFOLD_IDS).find(([, id]) => id === scaffoldId)?.[0] as SiteTypeChoice | undefined;
+  const included = new Set(sketch.features?.map((feature) => feature.id));
+  if (sketch.access === "account" && !included.has("clerk-auth")) included.add("supabase-auth");
+  if (sketch.access === "open") { included.delete("supabase-auth"); included.delete("clerk-auth"); }
+  const choices: InitBuildChoices = {
+    ...DEFAULT_INIT_BUILD_CHOICES,
+    buildTarget: target === "site" ? "website" : target,
+    siteType: siteType ?? "auto",
+    ...(sketch.design && { variantId: sketch.design.id }),
+    ...(included.size && { dossierIds: [...included] }),
+    ...(sketch.access === "open" && { excludedDossierIds: ["supabase-auth", "clerk-auth"] }),
+  };
+  const visitorAction = visitorContribution([sketch.idea, ...sketch.requests].join(" ")) ?? "delta";
+  const outline = includeOutline ? sketch.pageOutline : undefined;
+  const instructions = [
+    sketch.idea,
+    ...(outline ? [
+      "Startsidan som kunden har sett i skissen: " + (sketch.headline ?? outline.headline) + ". " + outline.intro,
+      outline.collectionTitle + ". " + (outline.mode === "comparison" ? "Låt besökaren välja två alternativ och jämföra dem." : "Låt besökaren utforska alternativen.") +
+        " Dessa är illustrativa exempel: " + outline.items.map((item) => item.name + " – " + item.detail).join(" / ") +
+        ". Märk exempeldata tydligt. Hitta inte på kundbetyg eller finansiella uppgifter.",
+    ] : []),
+    ...sketch.requests,
+    ...(sketch.design ? [`Använd ${sketch.design.headingFont} för rubriker och ${sketch.design.bodyFont} för brödtext.`] : []),
+    ...(sketch.headline ? [`Startsidan ska ha exakt rubriken ”${sketch.headline}”.`] : []),
+    ...(sketch.access ? [sketch.access === "open"
+      ? `Besökare får ${visitorAction} utan konto.`
+      : `Besökare behöver logga in för att ${visitorAction}.`] : []),
+  ];
+  return { prompt: instructions.join("\n\n"), choices };
+}
+
+export const studioDraftKey = "sajtmaskin:demo:sketch:v1";
+export const deliveryDraftKey = (projectId: string) => `sajtmaskin:demo:init:${projectId}`;

@@ -78,6 +78,7 @@ export function InitAtlasSheet({
         <nav className="ia-entry-links" aria-label="Prova genereringen" hidden>
           <a data-start-link="">Spela byggdemon ↗</a>
           <a data-demo-link="">Öppna den rosa canvasen ↗</a>
+          <a data-template-link="">Skapa egen mall ↗</a>
         </nav>
       </header>
       <div className="ia-spread">

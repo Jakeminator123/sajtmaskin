@@ -2,7 +2,9 @@
  * Exempelsajter för demon. Simulatorn körs i webbläsaren.
  */
 
-export type SiteKind = "cafe" | "salon" | "craft";
+import { choicesFor, explicitVisitorAccess, type SketchChoices } from "./studio-order";
+
+export type SiteKind = "cafe" | "salon" | "craft" | "custom";
 export type ThemeKey = "amber" | "forest" | "slate" | "night";
 export type SectionId = "hero" | "offer" | "highlights" | "booking" | "about" | "hours" | "contact";
 
@@ -97,9 +99,10 @@ export type SiteContent = {
 
 export type ExampleSiteSelection =
   | { kind: SiteKind; source: "keyword"; signal: string }
-  | { kind: SiteKind; source: "default"; signal: null };
+  | { kind: SiteKind; source: "default" | "idea"; signal: null };
 
 export type SiteVersion = {
+  sketchChoices?: SketchChoices;
   id: string;
   number: number;
   /** Versionen den byggdes från (null för den första). */
@@ -113,7 +116,7 @@ export type SiteVersion = {
   exampleSiteSelection: ExampleSiteSelection;
 };
 
-const BASE_CONTENT: Record<SiteKind, Omit<SiteContent, "brand" | "city">> = {
+const BASE_CONTENT: Record<Exclude<SiteKind, "custom">, Omit<SiteContent, "brand" | "city">> = {
   cafe: {
     kind: "cafe",
     nav: ["Meny", "Om oss", "Öppettider", "Kontakt"],
@@ -236,10 +239,13 @@ export function selectExampleSite(
       if (match) return { kind, source: "keyword", signal: match[0] };
     }
   }
-  return { kind: "cafe", source: "default", signal: null };
+  return selectionMode === "default"
+    ? { kind: "cafe", source: "default", signal: null }
+    : { kind: "custom", source: "idea", signal: null };
 }
 
 export function describeExampleSiteSelection(selection: ExampleSiteSelection): string {
+  if (selection.source === "idea") return "Skiss från din idé.";
   return selection.source === "keyword"
     ? "Matchade ”" + selection.signal + "” i prompten."
     : "Demots standardexempel.";
@@ -252,6 +258,10 @@ function detectBrand(prompt: string, kind: SiteKind): string {
   if (named?.[1]) return named[1];
   const quoted = prompt.match(/["“]([^"”]{2,32})["”]/);
   if (quoted?.[1]) return quoted[1];
+  if (kind === "custom") {
+    const topic = prompt.match(/(?:handlar om|(?:sajt|hemsida|sida) (?:om|för))\s+(?:att\s+)?([^.!?\n]+)/iu)?.[1]?.trim();
+    return topic && topic.length <= 55 ? topic[0].toLocaleUpperCase("sv") + topic.slice(1) : "Min sajt";
+  }
   return kind === "salon" ? "Studio Lugn" : kind === "craft" ? "Byggbröderna" : "Kaffekoppen";
 }
 
@@ -273,23 +283,30 @@ export function createInitialVersion(
   const exampleSiteSelection = selectExampleSite(prompt, selectionMode);
   const { kind } = exampleSiteSelection;
   const city =
-    CITIES.find((name) => prompt.toLowerCase().includes(name.toLowerCase())) ?? "Göteborg";
-  const kindTheme: ThemeKey = kind === "salon" ? "slate" : kind === "craft" ? "forest" : "amber";
+    CITIES.find((name) => prompt.toLowerCase().includes(name.toLowerCase())) ?? (kind === "custom" ? "" : "Göteborg");
+  const kindTheme: ThemeKey = kind === "salon" || kind === "custom" ? "slate" : kind === "craft" ? "forest" : "amber";
   const theme = preferredTheme === "auto" ? detectTheme(prompt, kindTheme) : preferredTheme;
-  const base = BASE_CONTENT[kind];
+  const brand = detectBrand(prompt, kind);
+  const visitorGoal = kind === "custom" && /\bdär\s+(?:besökare(?:n|rna)?|kunder(?:na)?|användare(?:n|rna)?)\s+(?:kan|ska kunna)\s+([^.!?\n]+)/iu.exec(prompt);
+  const base = kind === "custom" ? {
+    kind, nav: [], hero: { eyebrow: "", title: brand, lead: visitorGoal ? "Här kan du " + visitorGoal[1].trim() + "." : prompt, cta: "", secondary: "" },
+    offerTitle: "Innehåll", offers: [], highlights: [], about: { title: "", text: "" },
+    hours: [], contact: { address: "", phone: "", email: "" }, booking: false,
+  } : BASE_CONTENT[kind];
   const content: SiteContent = {
     ...base,
-    brand: detectBrand(prompt, kind),
+    brand,
     city,
-    contact: { ...base.contact, address: base.contact.address + ", " + city },
+    contact: { ...base.contact, address: base.contact.address ? base.contact.address + ", " + city : "" },
   };
   const changed = visibleSections(content);
   return {
     id: "v1",
+    sketchChoices: { idea: prompt, requests: [] },
     number: 1,
     parentId: null,
     prompt,
-    summary: "Första versionen med " + changed.length + " sektioner på startsidan.",
+    summary: "Första skissen med " + changed.length + " avsnitt på startsidan.",
     changed,
     theme,
     content,
@@ -299,6 +316,7 @@ export function createInitialVersion(
 }
 
 const HERO_ALTERNATIVES: Record<SiteKind, string[]> = {
+  custom: [],
   cafe: [
     "Kvarterets vardagsrum, med Göteborgs bästa bulle.",
     "Gott kaffe tar tid. Vi har gott om den.",
@@ -316,7 +334,18 @@ export function applyFollowUp(
   prompt: string,
   target: SectionId | null,
   number = previous.number + 1,
+  headline = false,
 ): SiteVersion {
+  const prior = choicesFor(previous);
+  if (headline) {
+    return {
+      // A headline is one editable field. The latest answer owns it.
+      ...previous, id: `v${number}`, number, parentId: previous.id, prompt, createdAt: Date.now(),
+      sketchChoices: { ...prior, headline: prompt },
+      summary: "Din rubrik visas på startsidan.", changed: ["hero"],
+      content: { ...previous.content, hero: { ...previous.content.hero, title: prompt } },
+    };
+  }
   const text = prompt.toLowerCase();
   const content: SiteContent = structuredClone(previous.content);
   let theme = previous.theme;
@@ -327,9 +356,7 @@ export function applyFollowUp(
   if (nextTheme !== theme) {
     theme = nextTheme;
     notes.push(`bytte till paletten «${SITE_THEMES[theme].label}»`);
-    for (const id of ["hero", "offer", "highlights", "about", "hours", "contact"] as const)
-      changed.add(id);
-    if (content.booking) changed.add("booking");
+    for (const id of visibleSections(content)) changed.add(id);
   }
   if (/(bok|reserv|tidsbok)/.test(text) && !content.booking) {
     content.booking = true;
@@ -348,7 +375,9 @@ export function applyFollowUp(
         ? { name: "Chokladboll", desc: "Med kokos, rullad för hand", price: "28 kr" }
         : content.kind === "salon"
           ? { name: "Inpackning", desc: "Djupverkande hårkur", price: "450 kr" }
-          : { name: "Fönsterbyte", desc: "Energiklassade fönster", price: "Offert" };
+          : content.kind === "craft"
+            ? { name: "Fönsterbyte", desc: "Energiklassade fönster", price: "Offert" }
+            : { name: prompt.replace(/^lägg till\s+/iu, ""), desc: "", price: "" };
     if (!content.offers.some((offer) => offer.name === extra.name)) {
       content.offers = [...content.offers, extra];
       changed.add("offer");
@@ -359,27 +388,31 @@ export function applyFollowUp(
     /(rubrik|titel|slogan|hero|rubriken)/.test(text) ||
     (target === "hero" && notes.length === 0)
   ) {
-    const alternatives = HERO_ALTERNATIVES[content.kind];
+    const alternatives = content.kind === "custom" ? [content.brand, previous.prompt] : HERO_ALTERNATIVES[content.kind];
     content.hero.title = alternatives.find((alt) => alt !== content.hero.title) ?? alternatives[0];
     changed.add("hero");
     notes.push("skrev en ny rubrik");
   }
-  if (notes.length === 0) {
-    const section = target ?? "hero";
-    if (section === "about") {
-      content.about.text = `${content.about.text} Välkommen in!`;
-    } else if (section === "hero") {
-      content.hero.title =
-        HERO_ALTERNATIVES[content.kind].find((alt) => alt !== content.hero.title) ??
-        content.hero.title;
+  if (notes.length === 0 && target === "about") {
+    const copy = /[“”"]([^“”"]+)[“”"]/u.exec(prompt)?.[1];
+    if (copy) {
+      content.about.text = copy;
+      changed.add("about");
+      notes.push("ändrade texten under " + content.about.title);
     }
-    changed.add(section);
-    notes.push("finslipade text och rytm");
   }
+  if (notes.length === 0) notes.push("sparade ditt önskemål till bygget");
 
   const summary = notes.join(", ");
+  const accessChange = prior.access ? explicitVisitorAccess(prompt) : undefined;
   return {
     id: `v${number}`,
+    sketchChoices: {
+      ...prior, requests: [...prior.requests, target ? SECTION_LABELS[target] + " – " + prompt : prompt],
+      ...(accessChange && { access: accessChange }),
+      ...(accessChange === "open" && { features: prior.features?.filter((f) => f.id !== "supabase-auth" && f.id !== "clerk-auth") }),
+      ...(nextTheme !== previous.theme && { design: undefined }),
+    },
     number,
     parentId: previous.id,
     prompt,
@@ -463,7 +496,7 @@ export type BuildStep = {
 export const FIRST_BUILD_STEPS: BuildStep[] = [
   {
     id: "understand",
-    label: "Väljer exempelsajt",
+    label: "Läser din idé",
     detail: (version) =>
       version.content.brand + " · " + describeExampleSiteSelection(version.exampleSiteSelection),
     ms: 1500,
@@ -471,7 +504,7 @@ export const FIRST_BUILD_STEPS: BuildStep[] = [
   {
     id: "plan",
     label: "Planerar struktur",
-    detail: (version) => "En startsida med " + visibleSections(version.content).length + " sektioner",
+    detail: (version) => "En startsida med " + visibleSections(version.content).length + " avsnitt",
     ms: 1700,
   },
   {
@@ -482,14 +515,14 @@ export const FIRST_BUILD_STEPS: BuildStep[] = [
   },
   {
     id: "build",
-    label: "Bygger sektioner",
+    label: "Ritar sidans avsnitt",
     detail: (version) => visibleSections(version.content).map((id) => SECTION_LABELS[id]).join(", "),
     ms: 3600,
   },
   {
     id: "verify",
     label: "Visar förhandsvisningen",
-    detail: (version) => "Lokalt utkast med " + visibleSections(version.content).length + " sektioner",
+    detail: (version) => "Lokalt utkast med " + visibleSections(version.content).length + " avsnitt",
     ms: 1300,
   },
 ];
@@ -516,5 +549,8 @@ export const ALL_SECTIONS: SectionId[] = [
 ];
 
 export function visibleSections(content: SiteContent): SectionId[] {
+  if (content.kind === "custom") {
+    return ALL_SECTIONS.filter((id) => id === "hero" || (id === "offer" && content.offers.length > 0) || (id === "booking" && content.booking));
+  }
   return ALL_SECTIONS.filter((id) => id !== "booking" || content.booking);
 }
