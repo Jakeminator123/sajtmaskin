@@ -36,7 +36,10 @@ vi.mock("@/lib/db/services/projects", () => ({
   clearProjectCustomDomainVerification,
 }));
 vi.mock("@/lib/deployment", () => ({ setLatestDeploymentLiveUrlForChat }));
-vi.mock("@/lib/vercel", () => ({ getVercelToken }));
+vi.mock("@/lib/vercel", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/vercel")>(),
+  getVercelToken,
+}));
 
 const {
   activateCustomerDomain,
