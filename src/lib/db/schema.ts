@@ -16,6 +16,7 @@ import {
   check,
 } from "drizzle-orm/pg-core";
 import type { CreditPriceOverrides } from "@/lib/credits/pricing";
+import type { KostnadsfriCampaignPhase } from "@/lib/kostnadsfri/quick-builder-campaign";
 import type { VideoGenerationStatus } from "@/lib/media/video-generation-contract";
 
 // Re-export timestamptz helper so call-sites use the correct Drizzle type.
@@ -1366,7 +1367,7 @@ export const generationBillings = pgTable(
     free_generation_eligible: boolean("free_generation_eligible").default(true).notNull(),
     free_generation_applied: boolean("free_generation_applied").default(false).notNull(),
     campaign_entitlement_id: text("campaign_entitlement_id"),
-    campaign_phase: text("campaign_phase").$type<"initial" | "followup" | null>(),
+    campaign_phase: text("campaign_phase").$type<KostnadsfriCampaignPhase>(),
     campaign_free_applied: boolean("campaign_free_applied").default(false).notNull(),
     claim_keys: jsonb("claim_keys")
       .$type<string[]>()

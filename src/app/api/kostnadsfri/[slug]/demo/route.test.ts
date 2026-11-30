@@ -7,10 +7,14 @@ import { POST } from "./route";
 
 const api = vi.hoisted(() => ({
   get: vi.fn(), user: vi.fn(), lookup: vi.fn(), tx: vi.fn(), rewrite: vi.fn(), metric: vi.fn(), committedMetric: vi.fn(),
+  current: vi.fn(), setAuth: vi.fn(), builder: vi.fn(), policy: vi.fn(),
 }));
 vi.mock("next/server", async original => ({ ...await original<typeof import("next/server")>(), after: (fn: () => void) => fn() }));
 vi.mock("@/lib/rate-limit", () => ({ withRateLimit: (_req: unknown, _bucket: string, fn: () => unknown) => fn() }));
 vi.mock("@/lib/auth/session", () => ({ ensureSessionIdFromRequest: () => ({ sessionId: "sid", setCookies: [] }) }));
+vi.mock("@/lib/auth/auth", () => ({ getCurrentUser: api.current, createToken: () => "test-login", setAuthCookie: api.setAuth }));
+vi.mock("@/lib/db/services/kostnadsfri-builder", () => ({ openQuickBuilder: api.builder, QuickBuilderUnavailable: class extends Error {} }));
+vi.mock("@/lib/db/services/kostnadsfri-campaign", () => ({ getKostnadsfriCampaignPolicy: api.policy }));
 vi.mock("@/lib/db/services/kostnadsfri", () => ({ getKostnadsfriPageBySlug: api.get }));
 vi.mock("@/lib/db/services/kostnadsfri-quick", () => ({ withQuickDemo: api.tx }));
 vi.mock("@/lib/db/services/analytics", () => ({ recordPageView: api.metric }));
@@ -40,7 +44,9 @@ beforeEach(() => {
   const url = new URL(quickInviteUrl(row, draft));
   key = url.searchParams.get("visa")!; editKey = new URLSearchParams(url.hash.slice(1)).get("demo")!;
   api.get.mockResolvedValue(row);
-  const user = { id: "synthetic", provider: "kostnadsfri" };
+  const user = { id: "synthetic", provider: "kostnadsfri", email: "fika-ab@kampanj.sajtmaskin.invalid" };
+  api.current.mockResolvedValue(null);
+  api.builder.mockImplementation(async () => ({ marker: { projectId: "demo-project", chatId: "demo-chat" }, draft }));
   api.user.mockResolvedValue(user); api.lookup.mockResolvedValue(user);
   api.tx.mockImplementation(async (_slug, change, ownerId) => {
     if (ownerId) {
@@ -56,6 +62,18 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("private demo endpoint", () => {
+  it("opens a seeded ordinary builder only after the owner acts and preserves a different login until confirmed", async () => {
+    expect((await send({ kind: "builder" })).status).toBe(403);
+    expect(api.builder).not.toHaveBeenCalled();
+    api.current.mockResolvedValue({ id: "ordinary-user", email: "member@example.test" });
+    expect(await (await send({ kind: "builder", editKey })).json()).toMatchObject({ requiresAccountSwitch: true });
+    expect(api.setAuth).not.toHaveBeenCalled();
+    const result = await send({ kind: "builder", editKey, switchAccount: true });
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ url: "/builder?project=demo-project&chatId=demo-chat" });
+    expect(api.setAuth).toHaveBeenCalledTimes(1);
+    expect(api.builder).toHaveBeenCalledWith(expect.objectContaining({ userId: "synthetic", sessionId: "sid", editKey }));
+  });
   it("separates passive view, download and edit, and excludes credentials from the HTML", async () => {
     const state = await send({ kind: "state" });
     expect(await state.json()).toMatchObject({ remaining: 3, canEdit: false });

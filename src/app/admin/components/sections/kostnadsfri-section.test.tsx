@@ -40,6 +40,8 @@ function payload(): KostnadsfriAdminPayload {
       sentAt: checkedAt,
       source: "render-mail-flow:text",
       mailType: "text",
+      quickBuilder: index ? { activated: true, completedEdits: 2, mailMessageId: "a".repeat(32) }
+        : { activated: false, completedEdits: 0, mailMessageId: null },
       generation: { state: "succeeded", completedAt: checkedAt, siteId: `site_${index}` },
     })),
     stats: [
@@ -142,8 +144,28 @@ describe("KostnadsfriSection data-quality regressions", () => {
     const current = within(table.getByRole("row", { name: /Nytt AB/ }));
     expect(current.getByText("Händelser (5)")).toBeTruthy();
     expect(current.getByText("Visningar").nextElementSibling?.textContent).toBe("2");
-    expect(current.getByText("Sparade ändringar").nextElementSibling?.textContent).toBe("1");
+    expect(current.getByText("Sparade textändringar").nextElementSibling?.textContent).toBe("1");
     expect(screen.getByText("Länkar med besök").parentElement?.nextElementSibling?.textContent).toBe("0");
+  });
+
+  it("distinguishes completed builder versions from text edits, earlier companies and unknown data", () => {
+    data.pages.push({ ...data.pages[0], slug: "okant-ab", companyName: "Okänt AB", quickBuilder: null });
+    render(<KostnadsfriSection />);
+    const table = within(screen.getAllByRole("table")[0]);
+    const current = within(table.getByRole("row", { name: /Nytt AB/ }));
+    expect(current.getByText("Aktiverat · 2 kodändringar")).toBeTruthy();
+    expect(current.getByText("Grundversion sparad")).toBeTruthy();
+    expect(current.getByText(`Mejlkvitto ${"a".repeat(32)}`)).toBeTruthy();
+    expect(within(table.getByRole("row", { name: /Historik AB/ })).getByText("Ej aktiverat")).toBeTruthy();
+    expect(within(table.getByRole("row", { name: /Okänt AB/ })).getByText("Uppgift saknas")).toBeTruthy();
+    expect(screen.getByText(/Uppgifter saknas för 1 företag/)).toBeTruthy();
+  });
+
+  it("marks lifetime totals as unknown when every builder binding is unreadable", () => {
+    for (const page of data.pages) page.quickBuilder = null;
+    render(<KostnadsfriSection />);
+    expect(screen.getByText("Sparade kodändringar").nextElementSibling?.textContent).toBe("—");
+    expect(screen.getByText("Aktiverade projekt").nextElementSibling?.textContent).toBe("—");
   });
 
   it("shows queued activity separately from registered sends and reconciled SMTP events", () => {

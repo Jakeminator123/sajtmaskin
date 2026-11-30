@@ -22,6 +22,8 @@ import {
   transactions,
   users,
 } from "@/lib/db/schema";
+import { isQuickBuilderCampaignPhase, type KostnadsfriCampaignPhase } from "@/lib/kostnadsfri/quick-builder-campaign";
+import { shouldWriteQuickBuilderCampaignMarker } from "./kostnadsfri-campaign";
 import { isTestUser } from "./users";
 import { assertDbConfigured } from "./shared";
 import { InsufficientCreditsError } from "./transactions";
@@ -135,7 +137,7 @@ export type GenerationBillingTarget = {
    */
   usageStartsAtNow?: boolean;
   campaignEntitlementId?: string | null;
-  campaignPhase?: "initial" | "followup" | null;
+  campaignPhase?: KostnadsfriCampaignPhase | null;
 };
 
 export function normalizeGenerationBillingClaimKeys(value: unknown): string[] {
@@ -173,9 +175,10 @@ export async function establishGenerationBilling(input: GenerationBillingTarget)
   if (campaignEntitlementId && !campaignPhase) {
     throw new Error("Campaign billing phase missing");
   }
+  const quickCampaignPhase = isQuickBuilderCampaignPhase(campaignPhase) ? campaignPhase : null;
   const now = new Date();
 
-  await db
+  const writeMarker = (writer: Pick<typeof db, "insert">) => writer
     .insert(generationBillings)
     .values({
       id: nanoid(),
@@ -183,7 +186,7 @@ export async function establishGenerationBilling(input: GenerationBillingTarget)
       chat_id: input.chatId,
       user_id: input.userId ?? null,
       status: "pending",
-      free_generation_eligible: input.freeGenerationEligible ?? true,
+      free_generation_eligible: quickCampaignPhase ? false : (input.freeGenerationEligible ?? true),
       campaign_entitlement_id: campaignEntitlementId,
       campaign_phase: campaignPhase,
       claim_keys: claimKeys,
@@ -213,6 +216,15 @@ export async function establishGenerationBilling(input: GenerationBillingTarget)
         updated_at: now,
       },
     });
+  if (campaignEntitlementId && quickCampaignPhase) {
+    await db.transaction(async (tx) => {
+      const shouldWrite = await shouldWriteQuickBuilderCampaignMarker(tx, { entitlementId: campaignEntitlementId, phase: quickCampaignPhase,
+        chatId: input.chatId, versionId: input.versionId, userId: input.userId });
+      if (shouldWrite) await writeMarker(tx);
+    });
+  } else {
+    await writeMarker(db);
+  }
 }
 
 /**
@@ -538,13 +550,16 @@ export async function settleGenerationBilling(
     } | null = null;
     let campaignEntitlement: typeof kostnadsfriCampaignEntitlements.$inferSelect | null = null;
     let campaignFreeEligible = false;
+    const quickCampaign = isQuickBuilderCampaignPhase(locked.campaign_phase);
     if (locked.campaign_entitlement_id && locked.campaign_phase && owner && !ownerIsTest) {
-      const entitlementRows = await tx
+      const entitlementQuery = tx
         .select()
         .from(kostnadsfriCampaignEntitlements)
         .where(eq(kostnadsfriCampaignEntitlements.id, locked.campaign_entitlement_id))
-        .limit(1)
-        .for("update");
+        .limit(1);
+      // The quick completion marker is the slot claim. Its creation already
+      // validated the live invitation under lock, and settlement may run late.
+      const entitlementRows = await (quickCampaign ? entitlementQuery : entitlementQuery.for("update"));
       campaignEntitlement = entitlementRows[0] ?? null;
       const chatRows = await tx
         .select({ projectId: engineChats.projectId })
@@ -552,11 +567,14 @@ export async function settleGenerationBilling(
         .where(eq(engineChats.id, input.chatId))
         .limit(1);
       const bindingMatches =
-        campaignEntitlement?.user_id === owner.id &&
+        campaignEntitlement && (campaignEntitlement.user_id === owner.id || (quickCampaign && locked.user_id === owner.id)) &&
         campaignEntitlement.project_id === chatRows[0]?.projectId;
       campaignFreeEligible =
         Boolean(bindingMatches) &&
-        (locked.campaign_phase === "initial"
+        (quickCampaign
+          ? locked.chat_id === input.chatId && campaignEntitlement!.initial_chat_id === input.chatId &&
+            Boolean(campaignEntitlement!.initial_version_id) && campaignEntitlement!.initial_version_id !== input.versionId
+          : locked.campaign_phase === "initial"
           ? (!campaignEntitlement!.initial_chat_id ||
               campaignEntitlement!.initial_chat_id === input.chatId) &&
             (!campaignEntitlement!.initial_version_id ||
@@ -595,7 +613,7 @@ export async function settleGenerationBilling(
       campaignFreeEligible,
     });
     const { desiredCredits, status, freeGenerationApplied, campaignFreeApplied } = decision;
-    if (decision.shouldClaimCampaignFree && campaignEntitlement) {
+    if (decision.shouldClaimCampaignFree && campaignEntitlement && !quickCampaign) {
       await tx
         .update(kostnadsfriCampaignEntitlements)
         .set(
@@ -727,7 +745,7 @@ export type GenerationBillingMarkerPolicy = {
   freeGenerationApplied: boolean;
   campaignFreeApplied: boolean;
   campaignEntitlementId: string | null;
-  campaignPhase: "initial" | "followup" | null;
+  campaignPhase: KostnadsfriCampaignPhase | null;
 };
 
 /**

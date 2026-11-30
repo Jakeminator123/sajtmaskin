@@ -25,6 +25,7 @@ import {
 } from "@/lib/kostnadsfri/analytics-paths";
 import { buildKostnadsfriProfileFallback } from "@/lib/kostnadsfri/company-profile";
 import { unsubscribedAtFromExtra } from "@/lib/kostnadsfri/unsubscribe";
+import { readQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
 import { assertDbConfigured } from "./shared";
 import type { KostnadsfriPage } from "./shared";
 import { isAdminEmail } from "./users";
@@ -470,6 +471,24 @@ export async function recordKostnadsfriMailEventForSubscribedPage(
     const record = await recordMailEventWith(tx, input);
     if (record.status === "conflict") {
       return { ...record, page };
+    }
+    // The click may have seeded a real project before Render registered SMTP acceptance.
+    // Seed and receipt both lock the invitation. Only its original activation can fill the binding.
+    const event = record.event;
+    const marker = event.outcome === "accepted" && event.smtp_accepted_at &&
+      event.slug === page.slug && event.kostnadsfri_page_id === page.id
+      ? readQuickBuilderCampaignMarker(page.extra_data) : null;
+    if (marker && marker.activationMailId === event.message_id) {
+      await tx.update(kostnadsfriCampaignEntitlements)
+        .set({ mail_message_id: event.message_id, updated_at: new Date() })
+        .where(and(
+          eq(kostnadsfriCampaignEntitlements.invitation_slug, page.slug),
+          eq(kostnadsfriCampaignEntitlements.kostnadsfri_page_id, page.id),
+          eq(kostnadsfriCampaignEntitlements.project_id, marker.projectId),
+          eq(kostnadsfriCampaignEntitlements.initial_chat_id, marker.chatId),
+          eq(kostnadsfriCampaignEntitlements.initial_version_id, marker.initialVersionId),
+          isNull(kostnadsfriCampaignEntitlements.mail_message_id),
+        ));
     }
     let current = page;
     if (options.firstSend && !current.sent_at) {

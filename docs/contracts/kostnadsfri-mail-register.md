@@ -5,6 +5,22 @@ bakåtkompatibla företagsregistret; `kostnadsfri_mail_events` är den additiva
 historiken med en rad per mejl. Historiska `post-scrape` och `render-mail-flow`
 klassas inte om.
 
+## Snabbspårets byggprojekt i företagsregistret
+
+`GET /api/kostnadsfri` returnerar `pages[].quickBuilder` per företag.
+Fältet kan saknas hos en äldre API-version. Värdet `null` betyder att
+bygguppgifterna saknas eller att projektets bindning inte kan verifieras.
+
+| Fält | Betydelse |
+|---|---|
+| `activated` | Grundversionen finns i den chatt och det projekt som bundits till inbjudan. |
+| `completedEdits` | Antalet distinkta slutförda `quick_followup_1`–`quick_followup_3` med sparad motorversion i samma chatt, även medan kostnadsavstämningen pågår. |
+| `mailMessageId` | Kampanjbindningens mejl-id med matchande SMTP-acceptans för företaget, annars `null`. |
+
+En inbjudan utan aktiverat byggprojekt ger `{ "activated": false, "completedEdits": 0, "mailMessageId": null }`.
+Själva aktiveringen sparar en grundversion och ger noll kodändringar.
+Det äldre textverktygets sparade ändringar redovisas i `quick.edits`.
+
 ## Registrera ett accepterat mejl
 
 `POST /api/kostnadsfri` kräver `x-api-key`. Det befintliga underlaget behålls.

@@ -125,6 +125,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
     finalizeBootstrap?: ServerFinalizeBootstrap;
     confirmedHeroOrder?: import("@/lib/builder/init-build-choices").ConfirmedHeroOrder;
   } = {},
+  database: Pick<typeof db, "transaction"> = db,
 ): Promise<{ message: Message; version: Version }> {
   const {
     tokenCount,
@@ -136,7 +137,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
     selectedDossierEnvKeys,
     thinking,
   } = options;
-  return db.transaction(async (tx) => {
+  return database.transaction(async (tx) => {
     const messageId = uuid();
     await tx.insert(engineMessages).values({
       id: messageId,
