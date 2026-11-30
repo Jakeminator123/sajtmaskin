@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { isStageId, stages, type StageId } from "../../src/app/demo/builder/canvas/stages";
 import { stageEvidence } from "../../src/components/atlas/init-evidence";
 import { buildInitSheet } from "../../src/lib/atlas/init-sheet";
+import { atlasSourceRevision } from "../../src/lib/atlas/source-revision";
 import { renderInitAtlas } from "./render-init-atlas";
 
 describe("init-bladets export", () => {
@@ -28,6 +29,7 @@ describe("init-bladets export", () => {
     expect(html).toContain("2026-11-30-initgenerering/prov/resultat.md");
     expect(html).toContain('href="/demo/builder?guide=rosa"');
     expect(html).toContain("Från kundens tre val till versionskontroll");
+    expect(html).toContain(`/blob/${atlasSourceRevision(process.cwd())}/docs/plans/active/2026-11-30-initgenerering/prov/rosa-guiden.md`);
     expect(html).toContain("Ditt heroval");
     const { templateExamples, budgetExample } = buildInitSheet();
     expect(templateExamples[0].title).toMatch(/YoYo/i);

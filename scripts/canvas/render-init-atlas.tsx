@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { InitAtlasSheet } from "../../src/components/atlas/init-atlas-sheet";
+import { AtlasSourceProvider } from "../../src/components/atlas/source-link";
+import { atlasSourceRevision } from "../../src/lib/atlas/source-revision";
 import { EXAMPLE_BRIEF, EXAMPLE_PROMPT } from "../../src/app/demo/builder/canvas/example";
 import { buildScaffoldModeComparison } from "../../src/lib/atlas/scaffold-mode-comparison";
 import { inferCapabilities } from "../../src/lib/gen/capability-inference";
@@ -41,5 +43,9 @@ export function renderInitAtlas(root: string) {
       }),
       comparisonBudgetChars: 10_000,
     });
-  return renderToStaticMarkup(<InitAtlasSheet sheet={sheet} exampleModes={exampleModes} />);
+  return renderToStaticMarkup(
+    <AtlasSourceProvider revision={atlasSourceRevision(root)}>
+      <InitAtlasSheet sheet={sheet} exampleModes={exampleModes} />
+    </AtlasSourceProvider>,
+  );
 }
