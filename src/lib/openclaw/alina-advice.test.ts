@@ -115,3 +115,22 @@ it("validerar bildrådet separat och behåller kundens manuella val", () => {
     })?.heroSuggestion,
   ).toBeUndefined();
 });
+
+it("läser det valfria bildrådet på första stilkortet i Alinas verkliga svarsform", () => {
+  const candidates = ["warm-local", "minimalist-mag"].map((id) => ({ id, label: id, detail: "", status: "" }));
+  const first = card("warm-local");
+  const second = card("minimalist-mag");
+  const hero = { kind: "image", placement: "below", reason: "Låt vasens yta synas efter introduktionen." };
+  const body = (extra: object, last = second) => JSON.stringify({ choices: [{ ...first, ...extra }, last] });
+  const nested = body({ heroSuggestion: hero });
+  const parsed = readAdviceReply(nested, candidates, { allowHero: true });
+  expect(parsed?.choices.map(({ id }) => id)).toEqual(["warm-local", "minimalist-mag"]);
+  expect(parsed?.heroSuggestion).toEqual(hero);
+  expect(readAdviceReply(nested, candidates, { allowHero: true, guidance: { heroMedia: "video" } })).toEqual({ choices: parsed!.choices });
+  expect(readAdviceReply(body({ heroSuggestion: { kind: "poster" } }), candidates, { allowHero: true })).toEqual({ choices: parsed!.choices });
+  const duplicate = JSON.stringify({ ...JSON.parse(nested), heroSuggestion: { ...hero, placement: "above" } });
+  expect(readAdviceReply(duplicate, candidates, { allowHero: true })).toEqual({ choices: parsed!.choices });
+  expect(readAdviceReply(body({ heroSuggestion: hero, other: true }), candidates, { allowHero: true })).toBeNull();
+  expect(readAdviceReply(body({ heroSuggestion: hero }, card("foreign")), candidates, { allowHero: true })).toBeNull();
+  expect(readAdvice(nested, candidates)).toBeNull();
+});

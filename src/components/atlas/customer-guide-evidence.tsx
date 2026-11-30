@@ -35,6 +35,12 @@ export function CustomerGuideEvidence() {
         </li>
       </ol>
       <p>
+        I preview kan en inloggad administratör ställa en egen fråga till Alina vid varje stopp.
+        Agenten ser ursprungsidén, vad som är markerat i skissen, stegets alternativ och kundens låsta önskemål.
+        Rådet visar vad valet innebär för besökaren. Kunden kan fråga igen eller prova valet i
+        skissen. <SourceLink path="src/app/api/demo/alina/advice/route.ts" />
+      </p>
+      <p>
         Skissen visar valen direkt. I sista steget samlar <strong>Din beställning</strong>
         {" "}idén, projekttypen, sidstrukturen, funktionerna och hur öppningen ska se ut.
         Vid formulär och bokning ser kunden även vilken anslutning som behövs.
@@ -61,6 +67,8 @@ export function CustomerGuideEvidence() {
         under rubriken. I den första versionen låg filmen under rubriken på mobilen och bredvid
         den på datorn. I version 3 bekräftade byggarens webbläsare att rätt fil syntes och
         gick att spela under rubriken på både dator och mobil.
+        I provet med Ateljé Ljunndal öppnade och stängde besökaren vasbilden Havre
+        i den byggda kundsajtens galleri.
         {" "}<SourceLink path="docs/plans/active/2026-11-30-initgenerering/prov/rosa-guiden.md" />
       </p>
       <p>

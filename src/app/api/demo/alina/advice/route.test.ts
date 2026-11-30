@@ -27,6 +27,7 @@ vi.mock("@/lib/rate-limit", () => ({
 vi.mock("@/lib/openclaw/gateway-client", () => ({ postOpenClawChatCompletion: mocks.post }));
 
 import { POST } from "./route";
+import { ROSA_ADVICE_QUESTION_MAX } from "@/lib/openclaw/alina-rosa-options";
 function request(input: unknown = { prompt: "En enkel ateljé för keramik" }, run?: string) {
   return new NextRequest("https://preview.example/api/demo/alina/advice", {
     method: "POST",
@@ -41,6 +42,46 @@ beforeEach(() => {
   mocks.admin.mockResolvedValue({ ok: true, user: { id: "one", name: "Eva" } });
 });
 describe("Alina recommendation gate", () => {
+  it("skickar stegets fråga som kunddata till Alina endast från den rosa guiden", async () => {
+    const send = (question: string, surface?: "rosa", selectedInSketch?: string[]) => POST(new NextRequest("https://preview.example/api/demo/alina/advice", {
+      method: "POST",
+      body: JSON.stringify({ stage: "scaffold", surface, question, selectedInSketch, input: { prompt: "En enkel ateljé för keramik" } }),
+    }));
+    expect((await send("Behöver kurserna en sida var?")).status).toBe(400);
+    expect((await send("x".repeat(ROSA_ADVICE_QUESTION_MAX + 1), "rosa")).status).toBe(400);
+    expect((await send("Mitt val?", "rosa", ["warm-local"])).status).toBe(400);
+    expect((await send("Mitt val?", "rosa", ["base-nextjs", "landing-page"])).status).toBe(400);
+    expect(mocks.post).not.toHaveBeenCalled();
+    mocks.post.mockResolvedValueOnce({ response: Response.json({ choices: [{ message: { content: '{"choices":[]}' } }] }) });
+    const response = await send("  Behöver kurserna en sida var?  ", "rosa", ["base-nextjs"]);
+    expect(response.status).toBe(200);
+    const { route, body } = mocks.post.mock.calls[0][0];
+    expect(route.model).toBe("openclaw:alina-init");
+    expect(JSON.parse(body.messages[1].content)).toMatchObject({
+      stage: "scaffold", order: "En enkel ateljé för keramik", customerQuestion: "Behöver kurserna en sida var?",
+      selectedInSketch: ["base-nextjs"], locked: { scaffold: null },
+    });
+    expect(body.messages[0].content).not.toContain("Behöver kurserna en sida var?");
+    expect(await response.json()).toEqual({ choices: [] });
+  });
+  it("validerar funktioner och öppna markeringar mot just det synliga steget", async () => {
+    const send = (stage: string, selectedInSketch: string[], guidance = {}) => POST(new NextRequest("https://preview.example/api/demo/alina/advice", {
+      method: "POST",
+      body: JSON.stringify({ stage, surface: "rosa", selectedInSketch, guidance, input: { prompt: "En fotoateljé" } }),
+    }));
+    expect((await send("dossiers", ["none", "gallery-lightbox"])).status).toBe(400);
+    expect((await send("dossiers", ["gallery-lightbox"], { excludedDossierIds: ["gallery-lightbox"] })).status).toBe(400);
+    expect((await send("scaffold", ["auto"], { buildTarget: "app" })).status).toBe(400);
+    expect(mocks.post).not.toHaveBeenCalled();
+    for (const [stage, selected] of [
+      ["dossiers", ["resend-contact-form", "gallery-lightbox"]], ["dossiers", ["none"]],
+      ["variant", ["auto"]], ["variant", ["warm-local"]], ["scaffold", ["auto"]],
+    ] as [string, string[]][]) {
+      mocks.post.mockResolvedValueOnce({ response: Response.json({ choices: [{ message: { content: '{"choices":[]}' } }] }) });
+      expect((await send(stage, selected)).status).toBe(200);
+      expect(JSON.parse(mocks.post.mock.lastCall![0].body.messages[1].content).selectedInSketch).toEqual(selected);
+    }
+  });
   it("stops before gateway dispatch on denied access, forged run, or an explicit scaffold", async () => {
     mocks.admin.mockResolvedValueOnce({ ok: false, response: new Response(null, { status: 403 }) });
     expect((await POST(request())).status).toBe(403);

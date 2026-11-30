@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdminAccess } from "@/lib/auth/admin";
 import { isRosaAlinaTextAvailable } from "@/lib/openclaw/alina-rosa-availability";
+import { ROSA_ADVICE_OPTIONS, ROSA_ADVICE_QUESTION_MAX } from "@/lib/openclaw/alina-rosa-options";
 import { hostedAlina } from "@/lib/avatar/alina-hosted";
 import { OPENCLAW } from "@/lib/config";
 import { withRateLimit } from "@/lib/rate-limit";
@@ -28,10 +29,13 @@ const requestSchema = z
     stage: z.enum(adviceStages),
     run: z.string().max(110).optional(),
     surface: z.literal("rosa").optional(),
+    question: z.string().trim().min(1).max(ROSA_ADVICE_QUESTION_MAX).optional(),
+    selectedInSketch: z.array(z.string().min(1).max(80)).min(1).max(ROSA_ADVICE_OPTIONS.dossiers.length).optional(),
     project: alinaProjectBinding.optional(),
     guidance: guidanceSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine(({ surface, question, selectedInSketch }) => surface === "rosa" || (!question && !selectedInSketch));
 
 export async function POST(req: NextRequest) {
   const studioAvailable = Boolean(hostedAlina());
@@ -53,7 +57,7 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) return new Response(null, { status: 400 });
     if (parsed.data.surface === "rosa" ? !rosaAvailable : !studioAvailable)
       return new Response(null, { status: 404 });
-    const { input, stage, run, surface, project, guidance } = parsed.data;
+    const { input, stage, run, surface, question, selectedInSketch, project, guidance } = parsed.data;
     const scope = demoAlinaScope(access.user.id, run, OPENCLAW.gatewayToken);
     if (!scope) return run ? new Response(null, { status: 403 }) : unavailable();
     if (
@@ -70,6 +74,15 @@ export async function POST(req: NextRequest) {
       if (project && !owned) return new Response(null, { status: 404 });
       const plan = await inspectInit(input);
       const candidates = adviceCandidates(plan, stage, surface, input.scaffoldId, guidance);
+      if (selectedInSketch) {
+        const visible = new Set(candidates.map(({ id }) => id));
+        if (stage === "dossiers") visible.add("none");
+        if (stage === "variant" || (stage === "scaffold" && (guidance?.buildTarget ?? "auto") === "auto")) visible.add("auto");
+        const multiple = selectedInSketch.length > 1;
+        if (selectedInSketch.some((id) => !visible.has(id)) ||
+            (multiple && (stage !== "dossiers" || selectedInSketch.includes("none") || new Set(selectedInSketch).size !== selectedInSketch.length)))
+          return new Response(null, { status: 400 });
+      }
       const headers = { "Cache-Control": "private, no-store", "X-Alina-Demo-Run": scope.ticket };
       if (!candidates.length) return NextResponse.json({ choices: [] }, { headers });
       const { response } = await postOpenClawChatCompletion({
@@ -88,6 +101,8 @@ export async function POST(req: NextRequest) {
           messages: buildAdviceMessages(plan, stage, candidates, access.user.name, {
             project: owned?.facts,
             surface,
+            question,
+            selectedInSketch,
             manualScaffold: input.scaffoldId,
             manualVariant: input.variantId,
             guidance,

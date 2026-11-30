@@ -99,6 +99,8 @@ export function buildAdviceMessages(
   options?: {
     project?: AlinaProjectFacts;
     surface?: "rosa";
+    question?: string;
+    selectedInSketch?: string[];
     manualScaffold?: unknown;
     manualVariant?: unknown;
     guidance?: z.infer<typeof guidanceSchema>;
@@ -110,6 +112,8 @@ export function buildAdviceMessages(
     stage,
     surface: options?.surface ?? "canvas",
     order: plan.prompt,
+    customerQuestion: options?.question,
+    selectedInSketch: options?.selectedInSketch,
     customerBrief: plan.brief && {
       brand: plan.brief.brandName?.slice(0, 160),
       offer: plan.brief.oneSentencePitch?.slice(0, 480),
@@ -140,6 +144,7 @@ export function buildAdviceMessages(
       content: [
         alinaIdentity(displayName),
         instructions,
+        ...(options?.surface === "rosa" ? ["Besvara kundens eventuella fråga i kortens skäl och följder. selectedInSketch visar aktuellt huvudval och sedan eventuella tillval. auto lämnar valet till byggaren och none betyder ingen vald funktion. Utgå från markeringen när kunden frågar om sitt val. Kunden kan prova ett annat kort."] : []),
         "Följ alla låsta val. Utgå från beställarens verksamhet, målgrupp och erbjudande. Presentera branschpraxis som förslag. Ägarkontrollerade projektuppgifter kommer under ownedProject. Skilj sparad kod och deklarerat schema från levande kunddata. Ange läst fil vid kodobservation.",
         {
           scaffold:
@@ -150,7 +155,7 @@ export function buildAdviceMessages(
             "Stilkortet påverkar typografi och färg. Jämför korten på mobil och dator. Beskriv en konkret hero med rubrik och CTA. Följ heroMedia och heroPlacement från låsta val. Vid öppet val kan du föreslå ett foto eller en video och dess placering. Beskriv bara medier som visade när de faktiskt har bifogats.",
         }[stage],
         options?.surface === "rosa" && stage === "variant" && options.guidance?.heroMedia !== "none"
-          ? 'För det första stilkortet är även ett separat bildråd möjligt. När kunden har lämnat medium eller placering öppet, lägg till "heroSuggestion":{"kind":"image" eller "video","placement":"above" eller "below","reason":"..."} i samma JSON-objekt. Ange fotots motiv eller videons innehåll och skälet till placeringen i förhållande till introduktionstexten, högst 240 tecken. Återge en eventuell enskild låst dimension exakt. Utelämna heroSuggestion när båda redan är låsta eller underlag saknas.'
+          ? 'Ett frivilligt bildråd för förstahandsvalet ligger på svarets rotnivå bredvid choices. Exempel med två kort: {"choices":[{"id":"...","title":"...","reason":"...","effect":"..."},{"id":"...","title":"...","reason":"...","effect":"..."}],"heroSuggestion":{"kind":"image","placement":"below","reason":"..."}}. Välj image eller video, above eller below. Ange motivet och skälet till placeringen på högst 240 tecken. Följ en eventuell låst dimension exakt. Utelämna heroSuggestion när båda redan är låsta eller underlag saknas.'
           : "",
       ].join("\n"),
     },
@@ -186,7 +191,15 @@ export function readAdviceReply(
   try {
     const raw = JSON.parse(text.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g, ""));
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    const { heroSuggestion, ...cardBody } = raw;
+    const { heroSuggestion: rootHero, ...cardBody } = raw;
+    let heroSuggestion = rootHero;
+    const first = Array.isArray(cardBody.choices) ? cardBody.choices[0] : null;
+    if (options?.allowHero && first && typeof first === "object" && Object.hasOwn(first, "heroSuggestion")) {
+      // Alina can attach the hero to her first style card. Validate it independently in either position.
+      const { heroSuggestion: firstHero, ...firstCard } = first;
+      cardBody.choices = [firstCard, ...cardBody.choices.slice(1)];
+      heroSuggestion = rootHero === undefined ? firstHero : undefined;
+    }
     if (heroSuggestion !== undefined && !options?.allowHero) return null;
     const result = reply.safeParse(cardBody);
     if (!result.success) return null;
