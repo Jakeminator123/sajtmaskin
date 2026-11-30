@@ -29,6 +29,7 @@
  */
 
 import { z } from "zod";
+import { PREVIEW_BACKDROP_VIDEO_SOURCES } from "./preview-backdrop-media";
 import { SCAFFOLD_CLIENT_LIST } from "@/lib/gen/scaffolds/scaffold-client-list.generated";
 
 /**
@@ -107,6 +108,9 @@ export function describeInitHero(choice: InitHeroChoice): string {
       ? "The bottom edge of the media must be above the top edge of the H1."
       : "The top edge of the media must be below the bottom edge of the H1.",
     ...(choice.kind === "video" ? ["Show native controls so the visitor can play the selected video."] : []),
+    ...(choice.kind === "video" && PREVIEW_BACKDROP_VIDEO_SOURCES.some(({ src }) => src === choice.url)
+      ? ["This is Sajtmaskin's sample film about its platform. If you add a caption, identify it as a demonstration film in the site's language."]
+      : []),
     `Use this exact media URL: ${choice.url}`,
   ].join(" ");
 }

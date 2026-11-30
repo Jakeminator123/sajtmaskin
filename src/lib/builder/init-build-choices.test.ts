@@ -6,6 +6,7 @@ import {
   SITE_TYPE_SCAFFOLD_IDS,
   buildInitBuildChoicesInstructions,
   buildInitBuildChoicesMeta,
+  describeInitHero,
   getCurrentInitBuildChoices,
   isSiteTypeAllowedForTarget,
   resetInitBuildChoices,
@@ -15,6 +16,13 @@ import {
   type InitBuildChoices,
 } from "./init-build-choices";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
+import { PREVIEW_BACKDROP_VIDEO_SOURCES } from "./preview-backdrop-media";
+
+it("identifies the platform sample without labelling customer video as Sajtmaskin footage", () => {
+  const hero = { kind: "video", placement: "after-title" } as const;
+  expect(describeInitHero({ ...hero, url: PREVIEW_BACKDROP_VIDEO_SOURCES[1].src })).toContain("Sajtmaskin's sample film");
+  expect(describeInitHero({ ...hero, url: "https://media.example.com/kaffet.mp4" })).not.toContain("sample film");
+});
 
 function withChoices(partial: Partial<InitBuildChoices>): InitBuildChoices {
   return { ...DEFAULT_INIT_BUILD_CHOICES, ...partial };
