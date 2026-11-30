@@ -1,4 +1,5 @@
 import { FIRST_BUILD_STEPS } from "../../app/demo/_lib/mock-data";
+import { CustomerGuideEvidence } from "./customer-guide-evidence";
 import { FlowMap } from "../../app/demo/builder/canvas/flow-map";
 import { choiceStops, stages, tour, type StageId } from "../../app/demo/builder/canvas/stages";
 import type { InitSheet } from "../../lib/atlas/init-sheet";
@@ -125,6 +126,7 @@ export function InitAtlasSheet({
                   </p>
                 )}
                 {id === "brief" && <BriefPaths />}
+                {id === "verify" && <CustomerGuideEvidence />}
                 {id === "variant" && sheet.portfolioPromptExample && (
                   <VariantPromptPreview
                     block={sheet.portfolioPromptExample.block}

@@ -5,6 +5,7 @@ import { AlertCircle, KeyRound, Loader2, RefreshCw, Wrench } from "lucide-react"
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
+import type { VersionHeroReceipt } from "@/lib/builder/version-hero-receipt";
 import {
   partitionErrorLogsByPass,
   selectActiveErrorLogs,
@@ -33,6 +34,7 @@ type VersionDiagnosticsLog = {
 };
 
 type DiagnosticsSummary = {
+  heroReceipt?: VersionHeroReceipt;
   total: number;
   activeTotal?: number;
   latestPassId?: string | null;
@@ -60,6 +62,19 @@ type DiagnosticsResponse = {
   summary?: DiagnosticsSummary;
   error?: string;
 };
+
+const heroStatusLabels = {
+  verified: "Verifierat",
+  mismatch: "Avviker",
+  unverified: "Kan ej verifieras",
+};
+
+function formatHeroOrder(order: VersionHeroReceipt["requested"]) {
+  if (!order) return "Beställningsuppgift saknas för den här filrevisionen.";
+  if (order.kind === "none") return "Beställt: endast text.";
+  const medium = order.kind === "image" ? "bild" : "video";
+  return "Beställt: " + medium + (order.placement === "before-title" ? " före rubriken." : " efter rubriken.");
+}
 
 const EMPTY_DIAGNOSTICS_LOGS: VersionDiagnosticsLog[] = [];
 
@@ -217,7 +232,7 @@ export function VersionDiagnosticsDialog({
       setDataIdentity(null);
       try {
         const response = await fetch(
-          `${engineChatBaseUrl(chatId)}/versions/${encodeURIComponent(versionId)}/error-log`,
+          `${engineChatBaseUrl(chatId)}/versions/${encodeURIComponent(versionId)}/error-log?includeHero=1`,
           { signal: controller.signal },
         );
         const data = (await response.json().catch(() => null)) as DiagnosticsResponse | null;
@@ -447,6 +462,13 @@ export function VersionDiagnosticsDialog({
           ) : null}
         </div>
 
+        {currentSummary?.heroReceipt && (
+          <section aria-label="Ditt heroval" className="rounded-md border px-3 py-2 text-sm">
+            <h3 className="font-semibold">Ditt heroval</h3>
+            <p>{formatHeroOrder(currentSummary.heroReceipt.requested)}</p>
+            <p>Kontroll av den här filrevisionen · {heroStatusLabels[currentSummary.heroReceipt.status]}</p>
+          </section>
+        )}
         {latestPreviewDescription ? (
           <div className="rounded-md border border-blue-500/20 bg-blue-500/5 px-3 py-2 text-sm text-blue-100">
             Senaste preview-diagnos: {latestPreviewDescription}

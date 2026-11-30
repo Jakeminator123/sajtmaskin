@@ -24,6 +24,13 @@
     if (image && !image.hasAttribute("src")) image.src = image.dataset.src;
   }, true);
   const demoUrl = __DEMO_URL__;
+  const guide = sheet.querySelector("[data-customer-guide-link]");
+  if (guide) {
+    const hostedDemo = /^https?:$/.test(location.protocol) && location.pathname.startsWith("/demo/");
+    const base = demoUrl || (hostedDemo ? location.href : null);
+    if (base) guide.href = new URL(guide.getAttribute("href"), base).href;
+    else guide.hidden = true;
+  }
   if (demoUrl) {
     const link = sheet.querySelector("[data-demo-link]");
     link.href = demoUrl;

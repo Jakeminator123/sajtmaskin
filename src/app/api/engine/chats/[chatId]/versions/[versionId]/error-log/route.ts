@@ -6,6 +6,8 @@ import {
   SERVER_REPAIR_BUDGET_LOG_CATEGORY,
 } from "@/lib/db/services/version-errors";
 import { buildErrorLogSummary } from "./summary";
+import { buildVersionHeroReceipt } from "@/lib/builder/version-hero-receipt";
+import { getVersionHeroChoice } from "@/lib/db/services/generation-telemetry";
 import { getActivePreviewSessionAsync } from "@/lib/gen/preview/session-store";
 import {
   isProductPostcheckAttestation,
@@ -265,8 +267,20 @@ export async function GET(request: Request, ctx: RouteParams) {
     if (!scopedVersion) {
       return NextResponse.json({ error: "Version not found" }, { status: 404 });
     }
-    const logs = await getEngineVersionErrorLogs(scopedVersion.version.id);
-    return NextResponse.json({ success: true, stored: true, logs, summary: buildErrorLogSummary(logs) });
+    const { version } = scopedVersion;
+    const revision = version.files_revision;
+    const includeHero = new URL(request.url).searchParams.get("includeHero") === "1";
+    const [logs, order] = await Promise.all([
+      getEngineVersionErrorLogs(version.id),
+      includeHero && revision ? getVersionHeroChoice(version.id, revision).catch(() => undefined) : undefined,
+    ]);
+    const summary = {
+      ...buildErrorLogSummary(logs),
+      ...(includeHero && { heroReceipt: buildVersionHeroReceipt(order, logs, revision) }),
+    };
+    return NextResponse.json({ success: true, stored: true, logs, summary }, {
+      headers: { "Cache-Control": "private, no-store" },
+    });
   } catch (error) {
     console.error("[API] Failed to load version error logs:", error);
     return NextResponse.json({ error: "Failed to load version error logs" }, { status: 500 });

@@ -1,3 +1,4 @@
+import { CustomerGuideEvidence } from "@/components/atlas/customer-guide-evidence";
 import { ComponentPalettePanel } from "@/components/atlas/component-palette-panel";
 import { DossierDecision } from "@/components/atlas/dossier-decision";
 import { PackageInventoryPanel } from "@/components/atlas/package-inventory-panel";
@@ -173,6 +174,7 @@ export function PlanDetail({
           ))}
         </ol>
         <p className="init-note">Beskrivet steg. Provläget stannar vid byggunderlaget.</p>
+        {id === "verify" && <CustomerGuideEvidence />}
         {id === "verify" && catalog && <PolicyGuide sheet={catalog} />}
         {id === "preview" && <CustomerRunEvidence />}
       </Group>

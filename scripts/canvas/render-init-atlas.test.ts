@@ -25,6 +25,9 @@ describe("init-bladets export", () => {
     expect(html).toContain("Samband och täckning");
     expect(html).toContain("Vad fick besökaren i de provade kundbyggena?");
     expect(html).toContain("2026-11-30-initgenerering/prov/resultat.md");
+    expect(html).toContain('href="/demo/builder?guide=rosa"');
+    expect(html).toContain("Från kundens tre val till versionskontroll");
+    expect(html).toContain("Ditt heroval");
     const { templateExamples, budgetExample } = buildInitSheet();
     expect(templateExamples[0].title).toMatch(/YoYo/i);
     expect(templateExamples[1].title).not.toBe("Task Manager");

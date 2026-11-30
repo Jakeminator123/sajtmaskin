@@ -1,0 +1,110 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { scope, readLogs, readChoice } = vi.hoisted(() => ({
+  scope: vi.fn(),
+  readLogs: vi.fn(),
+  readChoice: vi.fn(),
+}));
+vi.mock("@/lib/tenant", () => ({ getEngineVersionForChatByIdForRequest: scope }));
+vi.mock("@/lib/db/services/generation-telemetry", () => ({ getVersionHeroChoice: readChoice }));
+vi.mock("@/lib/db/services/version-errors", () => ({
+  getEngineVersionErrorLogs: readLogs,
+  createEngineVersionErrorLogs: vi.fn(),
+  SERVER_REPAIR_BUDGET_LOG_CATEGORY: "server-repair:budget",
+}));
+vi.mock("@/lib/db/services/product-postcheck-runs", () => ({
+  lookupProductPostcheckRun: vi.fn(),
+  normalizeProductPostcheckMutationRevision: vi.fn(),
+}));
+vi.mock("@/lib/gen/preview/session-store", () => ({ getActivePreviewSessionAsync: vi.fn() }));
+
+import { GET } from "./route";
+
+const requested = {
+  kind: "video",
+  placement: "before-title",
+  url: "https://example.test/film.mp4?token=private",
+};
+const order = { kind: "video", placement: "before-title" };
+
+function read(withHero = true) {
+  return GET(new Request("https://builder.test/error-log" + (withHero ? "?includeHero=1" : "")), {
+    params: Promise.resolve({ chatId: "chat", versionId: "version" }),
+  });
+}
+
+function result(revision: string, status = "verified", category = "product_postcheck.summary") {
+  return {
+    category,
+    level: "info",
+    message: "QA",
+    meta: {
+      attestedFilesRevision: revision,
+      heroMediaCheck: {
+        requested: { ...order, url: "https://example.test/film.mp4" },
+        observed: { hero: "marked" },
+        source: "desktop-browser",
+        status,
+      },
+    },
+  };
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  scope.mockResolvedValue({ version: { id: "version", files_revision: "current" } });
+  readLogs.mockResolvedValue([result("current")]);
+  readChoice.mockResolvedValue(requested);
+});
+
+describe("scoped hero receipt", () => {
+  it("shows the current checked order and omits the customer's signed URL", async () => {
+    const data = await (await read()).json();
+    expect(readChoice).toHaveBeenCalledWith("version", "current");
+    expect(data.summary.heroReceipt).toEqual({ requested: order, status: "verified" });
+    expect(JSON.stringify(data)).not.toContain("token=private");
+  });
+
+  it.each([
+    ["current", "mismatch", "product_postcheck.summary", "mismatch"],
+    ["old", "verified", "product_postcheck.summary", "unverified"],
+    ["current", "verified", "product_postcheck.skipped", "unverified"],
+  ])(
+    "honors the stored revision and category (%s %s %s)",
+    async (revision, raw, category, expected) => {
+      readLogs.mockResolvedValue([result(revision, raw, category)]);
+      const data = await (await read()).json();
+      expect(data.summary.heroReceipt).toEqual({ requested: order, status: expected });
+    },
+  );
+
+  it("cannot mark a different or missing order as verified", async () => {
+    readChoice
+      .mockResolvedValueOnce({ ...requested, url: "https://example.test/other.mp4" })
+      .mockResolvedValueOnce({ kind: "none" })
+      .mockResolvedValueOnce(undefined);
+    expect((await (await read()).json()).summary.heroReceipt).toEqual({
+      requested: order,
+      status: "unverified",
+    });
+    expect((await (await read()).json()).summary.heroReceipt).toEqual({
+      requested: { kind: "none" },
+      status: "unverified",
+    });
+    expect((await (await read()).json()).summary.heroReceipt).toEqual({
+      requested: null,
+      status: "unverified",
+    });
+  });
+
+  it("preserves the existing lightweight read and refuses a foreign chat/version before any lookup", async () => {
+    expect((await (await read(false)).json()).summary).not.toHaveProperty("heroReceipt");
+    expect(readChoice).not.toHaveBeenCalled();
+    readLogs.mockClear();
+    scope.mockResolvedValue(null);
+    expect((await read()).status).toBe(404);
+    expect(readLogs).not.toHaveBeenCalled();
+    expect(readChoice).not.toHaveBeenCalled();
+  });
+});

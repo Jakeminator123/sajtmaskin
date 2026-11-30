@@ -16,6 +16,20 @@ afterEach(() => {
 });
 
 describe("VersionDiagnosticsDialog", () => {
+  it("shows the requested medium, placement and current verdict in version diagnostics", async () => {
+    const fetcher = vi.fn(async () => Response.json({
+      success: true,
+      logs: [],
+      summary: { heroReceipt: { requested: { kind: "video", placement: "after-title" }, status: "mismatch" } },
+    }));
+    vi.stubGlobal("fetch", fetcher);
+    render(<VersionDiagnosticsDialog chatId="chat-1" versionId="version-1" open onOpenChange={vi.fn()} />);
+    expect(await screen.findByRole("heading", { name: "Ditt heroval" })).toBeTruthy();
+    expect(screen.getByText(/video efter rubriken/)).toBeTruthy();
+    expect(screen.getByText(/filrevisionen · Avviker/)).toBeTruthy();
+    expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("/versions/version-1/error-log?includeHero=1"), expect.anything());
+  });
+
   it("labels the selected version and separates current, unscoped, and historical logs", async () => {
     const logs = [
       {
