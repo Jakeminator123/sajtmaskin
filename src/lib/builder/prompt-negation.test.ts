@@ -4,6 +4,14 @@ import { excludesPageImages, hasNegatedTerms, isTermFullyNegated } from "./promp
 
 describe("page-wide image exclusion", () => {
   it.each([
+    ["En hemsida utan bilder eller galleri.", true],
+    ["En sida utan galleri, video och bilder.", true],
+    ["A website without any photos or galleries.", true],
+    ["No image galleries or pictures.", true],
+    ["En hemsida utan galleri.", false],
+    ["No galleries or videos.", false],
+    ["En sida utan bilder eller galleri i sidhuvudet.", false],
+    ["No photos or galleries in the footer.", false],
     ["En sida utan bilder eller video.", true],
     ["En sida utan video och foton.", true],
     ["En webbplats utan foton, videor och bilder.", true],

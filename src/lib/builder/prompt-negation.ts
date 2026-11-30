@@ -142,14 +142,14 @@ export function negatedWindowRanges(prompt: string): Array<{ start: number; end:
 const TEXT_ONLY_PAGE = /^(?:endast text|bara text|enbart text|text only|only text)$/iu;
 const PAGE_SUBJECT = /^(?:(?:bygg|skapa|gör|build|create|make)\s+)?(?:(?:en|ett|hela|a|the|the entire)\s+)?(?:(?:text|hem)?sida(?:n)?|(?:sajt|webbplats)(?:en)?|page|website|site)$/iu;
 const IMAGE_NOUN = /^(?:bild(?:er)?|foto(?:n)?|images?|photos?|pictures?)$/iu;
-const VIDEO_NOUN = /^(?:video(?:r|s)?|film(?:er|s)?)$/iu;
+const OTHER_MEDIA_NOUN = /^(?:video(?:r|s)?|film(?:er|s)?|(?:(?:bild|foto)[ -]?)?galleri(?:et|er|erna)?|(?:(?:image|photo)[ -])?galler(?:y|ies))$/iu;
 const MEDIA_LIST_SEPARATOR = /\s*,\s*(?:(?:och|eller|and|or)\s+)?|\s+(?:och|eller|and|or)\s+/iu;
 
 function excludesUnqualifiedImages(object: string): boolean {
   const items = object.replace(/\s+(?:alls|anywhere)$/iu, "").split(MEDIA_LIST_SEPARATOR)
     .map((item) => item.replace(/^(?:några|någon|något|en|ett|any|an?)\s+/iu, ""));
   return items.some((item) => IMAGE_NOUN.test(item)) &&
-    items.every((item) => IMAGE_NOUN.test(item) || VIDEO_NOUN.test(item));
+    items.every((item) => IMAGE_NOUN.test(item) || OTHER_MEDIA_NOUN.test(item));
 }
 
 export function excludesPageImages(prompt: string): boolean {
