@@ -4,6 +4,12 @@
 
 De nio expertpoängen ger **705,5 / 100 = 7,055 av 10**, avrundat 7,1. Vikterna summerar till 100. OpenClaw bedöms separat. Cursors fem bedömningsområden gav **50/60** för sex sparade första designversioner. De två Mira-beställningarna är identiska. Exakt driftsatt Git-revision för varje bygge är okänd. Historisk kod nedan avser [da96ce20e](https://github.com/Jakeminator123/sajtmaskin/commit/da96ce20e41e15dc447ec739f75aa985e792e170), lokal kod [31bef8900](https://github.com/Jakeminator123/sajtmaskin/commit/31bef8900d6ac82a8237688b93ff618a94fa1766). [Protokoll och skala](./provprotokoll.md)
 
+## Extern granskning den 30 november kl. 08.50
+
+Granskaren bedömde den då driftsatta byggmotorn på `69043b4d` till **7,1/10** och kandidaten i #1847 på `a488672be` till **7,8/10** med samma vikter. Rapporten anger inget nytt betyg per delområde. #1847 mergades kl. 08.53 svensk tid. När fyndet följdes upp pekade både Git och Vercels preview-adress på `d83a0a54`, där #1847 ingår. **8,33/10** är Cursors medel för de sex sparade kundsajterna. För att mäta en förbättring av förstautkasten behöver samma beställningar jämföras på kända revisioner. [PR #1847](https://github.com/Jakeminator123/sajtmaskin/pull/1847) · [Kundprovens utfall](./resultat.md)
+
+**Ett val gick förlorat före byggstart.** Granskaren valde App och skrev ”En textsida utan bilder eller galleri. Besökaren ska boka en tid.” På `d83a0a54` upprepade vi detta i Chromium från `/demo` via **Bygg steg för steg**. Skissen visade ett galleri och en bild före rubriken. I beställningen till `/api/prompts` låg originaltexten oförändrad bredvid `buildTarget: website`, `primaryDossierId: gallery-lightbox` och `hero.kind: image`. Provet fångade begäran före servern. [Guidens tidigare förval och order](https://github.com/Jakeminator123/sajtmaskin/blob/d83a0a54d24c5906613e2e58e68ee4f6a2a61e74/src/app/demo/_lib/rosa-guide.ts#L61-L119)
+
 ## Tio omdömen
 
 Poäng och vikter återger expertförslaget. Prioritet 1 gäller observerade kundproblem, 2 gäller jämförelser före en policyändring och 3 gäller fortsatt bevakning.
