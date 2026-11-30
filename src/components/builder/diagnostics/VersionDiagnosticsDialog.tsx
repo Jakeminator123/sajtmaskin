@@ -190,7 +190,7 @@ function DiagnosticsLogGroups({ logs }: { logs: VersionDiagnosticsLog[] }) {
             </div>
             <div className="mt-1 text-sm text-foreground">{log.message}</div>
             {log.meta ? (
-              <pre className="mt-2 overflow-x-auto rounded bg-black/30 p-2 text-[11px] text-muted-foreground">
+              <pre className="mt-2 overflow-x-auto rounded bg-black/30 p-2 text-[11px] whitespace-pre-wrap text-muted-foreground">
                 {JSON.stringify(log.meta, null, 2)}
               </pre>
             ) : null}
@@ -454,7 +454,7 @@ export function VersionDiagnosticsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-3xl grid-cols-1 overflow-y-auto wrap-anywhere">
         <DialogHeader>
           <DialogTitle>Versionsdiagnostik</DialogTitle>
           <DialogDescription>
