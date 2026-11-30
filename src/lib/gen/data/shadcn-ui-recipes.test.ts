@@ -8,6 +8,7 @@ import {
   resolveShadcnUiRecipes,
 } from "./shadcn-ui-recipes";
 import { _clearShadcnRecipeSearchStateForTests } from "./shadcn-recipe-search";
+import { MAX_UI_RECIPES_PER_GENERATION } from "./shadcn-ui-recipe-limits";
 import { clearRegistryMemoryCache } from "@/lib/shadcn/registry-memory-cache";
 import type { InferredCapabilities } from "../capability-inference";
 
@@ -329,6 +330,67 @@ describe("resolveShadcnUiRecipes", () => {
         /shadcnblocks\.com|oss\.tailark\.com/.test(String(input)),
       ),
     ).toBe(true);
+  });
+
+  it("reserves two of the default five slots for planned community sections", async () => {
+    vi.stubEnv("SAJTMASKIN_SHADCN_RESOLVER_SEARCH", "1");
+    mockFetch.mockImplementation(async (input: unknown) => {
+      const url = String(input);
+      if (isIndexUrl(url)) {
+        return {
+          ok: true,
+          json: async () => ({
+            items: [
+              { name: "card", type: "registry:ui", title: "Card" },
+              { name: "card-demo", type: "registry:example", title: "Card Demo" },
+              { name: "tabs", type: "registry:ui", title: "Tabs" },
+              { name: "tabs-demo", type: "registry:example", title: "Tabs Demo" },
+            ],
+          }),
+        };
+      }
+      if (
+        url.includes("shadcnblocks.com") ||
+        url.includes("oss.tailark.com") ||
+        url.includes("sajtmaskin.vercel.app")
+      ) {
+        const itemName = url.split("/").pop()?.replace(/\.json$/, "") ?? "pricing";
+        return {
+          ok: true,
+          json: async () => ({
+            name: itemName,
+            type: "registry:block",
+            files: [
+              {
+                path: `registry/community/${itemName}.tsx`,
+                type: "registry:component",
+                content: "export function PricingSection() { return null }",
+              },
+            ],
+          }),
+        };
+      }
+      const itemName = url.split("/").pop()?.replace(/\.json$/, "") ?? "card";
+      return registryResponse(itemName, "new-york-v4");
+    });
+
+    // No maxRecipes: the default is the shared per-generation limit.
+    const result = await resolveShadcnUiRecipes({
+      capabilities: caps(),
+      prompt: "bygg en pricing-sektion med tre paket",
+    });
+
+    expect(result).toHaveLength(MAX_UI_RECIPES_PER_GENERATION);
+    expect(result.map((recipe) => recipe.source)).toEqual([
+      "official",
+      "official",
+      "official",
+      "community",
+      "community",
+    ]);
+    // Four official candidates matched, so the fourth was held back for the
+    // second reserved community slot rather than the other way round.
+    expect(new Set(result.map((recipe) => recipe.name)).size).toBe(result.length);
   });
 
   it("backfills the reserved slot from official candidates when community fetches fail", async () => {

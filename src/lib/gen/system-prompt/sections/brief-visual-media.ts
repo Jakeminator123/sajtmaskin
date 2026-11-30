@@ -13,6 +13,10 @@ import { isDomainProfile } from "@/lib/builder/domain-inference";
 import { resolveGuidanceBlocks, type ColorPalette } from "../../guidance-resolvers";
 import type { Brief, DesignReferenceAsset, MediaCatalogItem } from "../types";
 import type { ShadcnUiRecipe } from "../../data/shadcn-ui-recipes";
+import {
+  MAX_UI_RECIPES_PER_GENERATION,
+  UI_RECIPE_EXCERPT_LIMITS,
+} from "../../data/shadcn-ui-recipe-limits";
 
 function str(v: unknown): string {
   return typeof v === "string" ? v.trim() : "";
@@ -454,19 +458,20 @@ function summarizeExports(code: string): string[] {
 }
 
 function excerptCode(code: string): string {
+  const { maxImportLines, maxBodyLines, maxLineChars, maxChars } = UI_RECIPE_EXCERPT_LIMITS;
   const lines = code.split("\n");
   const clipLine = (line: string) =>
-    line.length > 80 ? `${line.slice(0, 80)} // ... line truncated` : line;
+    line.length > maxLineChars ? `${line.slice(0, maxLineChars)} // ... line truncated` : line;
   const importLines = lines
     .filter((line) => line.trim().startsWith("import "))
-    .slice(0, 10)
+    .slice(0, maxImportLines)
     .map(clipLine);
   const bodyLines = lines
     .filter((line) => !line.trim().startsWith("import "))
-    .slice(0, 32)
+    .slice(0, maxBodyLines)
     .map(clipLine);
   const excerpt = [...importLines, "", ...bodyLines].join("\n").trim();
-  return excerpt.length > 2_400 ? `${excerpt.slice(0, 2_400)}\n// ... truncated` : excerpt;
+  return excerpt.length > maxChars ? `${excerpt.slice(0, maxChars)}\n// ... truncated` : excerpt;
 }
 
 export function renderUiRecipesBlock(uiRecipes: ShadcnUiRecipe[] | undefined): string[] {
@@ -478,7 +483,7 @@ export function renderUiRecipesBlock(uiRecipes: ShadcnUiRecipe[] | undefined): s
     "",
   ];
 
-  for (const recipe of uiRecipes.slice(0, 3)) {
+  for (const recipe of uiRecipes.slice(0, MAX_UI_RECIPES_PER_GENERATION)) {
     const deps = recipe.dependencies?.length ? recipe.dependencies.join(", ") : "";
     const registryDeps = recipe.registryDependencies?.length
       ? recipe.registryDependencies.join(", ")

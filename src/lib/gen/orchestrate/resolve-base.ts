@@ -59,6 +59,7 @@ import {
   resolveShadcnUiRecipes,
   type ShadcnUiRecipe,
 } from "../data/shadcn-ui-recipes";
+import { MAX_UI_RECIPES_PER_GENERATION } from "../data/shadcn-ui-recipe-limits";
 import {
   getDossierById,
   isExplicitDossierChoice,
@@ -275,7 +276,7 @@ export async function resolveOrchestrationBase(
     : resolveShadcnUiRecipes({
         capabilities,
         prompt: intentSourcePrompt,
-        maxRecipes: 3,
+        maxRecipes: MAX_UI_RECIPES_PER_GENERATION,
       }).catch(() => []);
   let uiRecipes: ShadcnUiRecipe[] = [];
   let resolvedUiRecipes = false;
