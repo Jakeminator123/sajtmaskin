@@ -11,6 +11,9 @@ type Media = {
   duration: number | null;
   ready: boolean;
   failed: boolean;
+  /** Video observations only. Older receipts have neither field. */
+  controls?: boolean;
+  playbackAdvanced?: boolean;
 };
 
 type Observation = {
@@ -29,7 +32,7 @@ export type HeroMediaCheck = {
 };
 
 /** This function runs inside the customer's desktop page via Playwright. */
-export async function observeHomepageHero(): Promise<Observation> {
+export async function observeHomepageHero(probeVideoPlayback = false): Promise<Observation> {
   const visible = (el: Element) => {
     const rect = el.getBoundingClientRect();
     if (!rect.width || !rect.height) return false;
@@ -68,7 +71,58 @@ export async function observeHomepageHero(): Promise<Observation> {
   });
   const candidates = marked.length ? marked : visibleMedia;
   const video = candidates.find((el): el is HTMLVideoElement => el instanceof HTMLVideoElement);
-  if (video && video.readyState < 1 && !video.error) {
+  let playedSource: string | null = null;
+  if (probeVideoPlayback && candidates.length === 1 && video?.controls && !video.error) {
+    const wasPaused = video.paused;
+    const originalTime = video.currentTime;
+    const originalSrc = video.currentSrc;
+    // A resolved play() alone is insufficient. Observe advancement on the same
+    // selected resource while the player is actually playing or finishing.
+    playedSource = await new Promise<string | null>((resolve) => {
+      let baselineTime = originalTime;
+      let baselineSrc = originalSrc;
+      const finish = (src: string | null) => {
+        clearTimeout(deadline);
+        clearInterval(poll);
+        resolve(src);
+      };
+      const sample = () => {
+        const time = video.currentTime;
+        const src = video.currentSrc;
+        if (video.error) return finish(null);
+        if (src !== baselineSrc || video.seeking || time < baselineTime) {
+          baselineSrc = src;
+          baselineTime = time;
+          return;
+        }
+        const minimumAdvance =
+          Number.isFinite(video.duration) && video.duration > 0
+            ? Math.min(0.05, video.duration / 2)
+            : 0.05;
+        if (
+          src &&
+          time - baselineTime >= minimumAdvance &&
+          (!video.paused || video.ended) &&
+          video.played.length > 0
+        )
+          return finish(src);
+      };
+      const poll = setInterval(sample, 75);
+      const deadline = setTimeout(() => finish(null), 1800);
+      if (wasPaused) {
+        try {
+          void video.play().then(sample, () => finish(null));
+        } catch {
+          finish(null);
+        }
+      }
+    });
+    if (wasPaused) {
+      video.pause();
+      if (video.seekable.length && video.currentSrc === originalSrc)
+        video.currentTime = originalTime;
+    }
+  } else if (video && video.readyState < 1 && !video.error) {
     // Observe an in-flight load without starting or replacing customer playback.
     await new Promise<void>((resolve) => {
       const done = () => {
@@ -111,6 +165,8 @@ export async function observeHomepageHero(): Promise<Observation> {
           Number.isFinite(el.duration) &&
           el.duration > 0,
         failed: !!el.error,
+        controls: el.controls,
+        playbackAdvanced: playedSource !== null && playedSource === el.currentSrc,
       };
     }
     const img = el as HTMLImageElement;
@@ -222,12 +278,21 @@ export function evaluateHeroMedia(
   }
   const item = media[0];
   if (item.kind !== choice.kind) return { ...result, status: "mismatch", reason: "wrong_kind" };
-  if (item.failed) return { ...result, status: "mismatch", reason: "media_failed" };
+  if (item.kind === "video" && item.controls === false) {
+    return { ...result, status: "mismatch", reason: "controls_missing" };
+  }
+  if (item.failed)
+    return item.kind === "video"
+      ? { ...result, reason: "playback_unverified" }
+      : { ...result, status: "mismatch", reason: "media_failed" };
   if (!item.ready || !item.url || !expected) return { ...result, reason: "metadata_unavailable" };
   if (assetUrl(item.url, preview, chatId)?.href !== expected.href)
     return { ...result, status: "mismatch", reason: "wrong_url" };
   if (item.documentOrder !== choice.placement || item.visualOrder !== choice.placement) {
     return { ...result, status: "mismatch", reason: "wrong_placement" };
+  }
+  if (item.kind === "video" && (item.controls !== true || item.playbackAdvanced !== true)) {
+    return { ...result, reason: "playback_unverified" };
   }
   return { ...result, status: "verified", reason: "matched" };
 }
@@ -254,5 +319,27 @@ export function readHeroMediaStatus(
     !check.observed
   )
     return "unverified";
-  return check.status === "verified" || check.status === "mismatch" ? check.status : "unverified";
+  if (check.status === "mismatch") return "mismatch";
+  if (
+    check.status !== "verified" ||
+    typeof check.observed !== "object" ||
+    !("media" in check.observed) ||
+    !Array.isArray(check.observed.media)
+  )
+    return "unverified";
+  const media: unknown[] = check.observed.media;
+  const video = media.find(
+    (item): item is Record<string, unknown> =>
+      !!item && typeof item === "object" && "kind" in item && item.kind === "video",
+  );
+  const request = "requested" in check ? check.requested : null;
+  if (
+    video ||
+    (request && typeof request === "object" && "kind" in request && request.kind === "video")
+  ) {
+    return media.length === 1 && video?.controls === true && video.playbackAdvanced === true
+      ? "verified"
+      : "unverified";
+  }
+  return "verified";
 }

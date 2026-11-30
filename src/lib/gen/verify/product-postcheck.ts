@@ -1926,7 +1926,7 @@ export async function runProductPostcheck(params: {
       { meaningfulHrefSource: isMeaningfulCtaHref.toString(), fragmentTargetSource: hasHtmlFragmentTarget.toString() },
     );
     const heroMediaCheck = params.heroChoice ? evaluateHeroMedia(
-      params.heroChoice, await page.evaluate(observeHomepageHero).catch(() => null), previewUrl, params.chatId,
+      params.heroChoice, await page.evaluate(observeHomepageHero, params.heroChoice.kind === "video").catch(() => null), previewUrl, params.chatId,
     ) : undefined;
     snapshot.hydrationCtaLabels = await page
       .evaluate(captureHydrationCtaLabelsInBrowser)

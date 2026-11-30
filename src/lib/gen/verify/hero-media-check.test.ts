@@ -37,15 +37,23 @@ function loadedVideo(url = src) {
     videoHeight: 360,
     duration: 2,
     readyState: 2,
+    play: vi.fn(async () => {
+      mediaFacts(video, { paused: false, currentTime: 0.1, played: { length: 1 } });
+    }),
+    pause: vi.fn(() => {
+      mediaFacts(video, { paused: true });
+    }),
   });
   return video;
 }
 
 describe("homepage hero receipt", () => {
   it("reads the video's intrinsic metadata, full source identity and actual placement", async () => {
-    document.body.innerHTML = markup('<h1>Start</h1><video data-top="80"></video>');
-    loadedVideo();
-    const observation = await observeHomepageHero();
+    document.body.innerHTML = markup('<h1>Start</h1><video controls data-top="80"></video>');
+    const video = loadedVideo();
+    const observation = await observeHomepageHero(true);
+    expect(video.play).toHaveBeenCalledOnce();
+    expect(video.pause).toHaveBeenCalledOnce();
     const result = evaluateHeroMedia(videoOrder, observation, preview, "chat-1");
     expect(result).toMatchObject({
       status: "verified",
@@ -58,6 +66,8 @@ describe("homepage hero receipt", () => {
             width: 640,
             height: 360,
             duration: 2,
+            controls: true,
+            playbackAdvanced: true,
             documentOrder: "after-title",
             visualOrder: "after-title",
           },
@@ -82,12 +92,56 @@ describe("homepage hero receipt", () => {
       ).reason,
     ).toBe("wrong_url");
   });
+  it("rejects metadata-only video without visitor controls, even if it declares autoplay", async () => {
+    for (const attribute of ["", "autoplay"]) {
+      document.body.innerHTML = markup(
+        "<h1>Start</h1><video " + attribute + ' data-top="80"></video>',
+      );
+      const video = loadedVideo();
+      const result = evaluateHeroMedia(
+        videoOrder,
+        await observeHomepageHero(true),
+        preview,
+        "chat-1",
+      );
+      expect(result).toMatchObject({ status: "mismatch", reason: "controls_missing" });
+      expect(video.play).not.toHaveBeenCalled();
+    }
+  });
+  it("keeps denied, stalled and immediately frozen playback unverified", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const play of [
+        () => Promise.reject(new DOMException("Not allowed", "NotAllowedError")),
+        () => Promise.resolve(),
+        async () => {
+          mediaFacts(document.querySelector("video")!, {
+            paused: false,
+            currentTime: 0.001,
+            played: { length: 1 },
+          });
+        },
+      ]) {
+        document.body.innerHTML = markup('<h1>Start</h1><video controls data-top="80"></video>');
+        const video = loadedVideo();
+        mediaFacts(video, { play });
+        const pending = observeHomepageHero(true);
+        await vi.runAllTimersAsync();
+        expect(evaluateHeroMedia(videoOrder, await pending, preview, "chat-1")).toMatchObject({
+          status: "unverified",
+          reason: "playback_unverified",
+        });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("checks the explicitly designated hero media instead of an incidental thumbnail", async () => {
     document.body.innerHTML = markup(
-      '<h1>Start</h1><img alt="Profil"><figure data-sajtmaskin-hero-media><video data-top="80"></video></figure>',
+      '<h1>Start</h1><img alt="Profil"><figure data-sajtmaskin-hero-media><video controls data-top="80"></video></figure>',
     );
     loadedVideo();
-    const observed = await observeHomepageHero();
+    const observed = await observeHomepageHero(true);
     expect(evaluateHeroMedia(videoOrder, observed, preview, "chat-1")).toMatchObject({
       status: "verified",
       observed: { otherMedia: true },
@@ -140,7 +194,7 @@ describe("homepage hero receipt", () => {
     ).toBe("unverified");
   });
   it("rejects CSS reversal and waits for real video metadata", async () => {
-    document.body.innerHTML = markup('<h1 data-top="90">Start</h1><video></video>');
+    document.body.innerHTML = markup('<h1 data-top="90">Start</h1><video controls></video>');
     const video = loadedVideo();
     expect(
       evaluateHeroMedia(videoOrder, await observeHomepageHero(), preview, "chat-1").reason,
@@ -196,6 +250,26 @@ describe("homepage hero receipt", () => {
         "chat-1",
       ).status,
     ).toBe("verified");
+  });
+  it("requires native controls and playback evidence when reading a cached video success", () => {
+    const row = (video: Record<string, unknown> | null) => ({
+      category: "product_postcheck.summary",
+      meta: {
+        attestedFilesRevision: "rev",
+        heroMediaCheck: {
+          status: "verified",
+          source: "desktop-browser",
+          requested: { kind: "video" },
+          observed: { media: video ? [{ kind: "video", ...video }] : [] },
+        },
+      },
+    });
+    expect(readHeroMediaStatus(row({ ready: true, duration: 1.36 }), "rev")).toBe("unverified");
+    expect(readHeroMediaStatus(row({ controls: true }), "rev")).toBe("unverified");
+    expect(readHeroMediaStatus(row(null), "rev")).toBe("unverified");
+    expect(readHeroMediaStatus(row({ controls: true, playbackAdvanced: true }), "rev")).toBe(
+      "verified",
+    );
   });
   it("only presents an observed verdict for the attested file revision", () => {
     const summary = {
