@@ -2,8 +2,20 @@ import { describe, expect, it } from "vitest";
 import { briefBuildChoicesCacheExtras } from "./brief-build-choices";
 import { formatBriefBuildChoicesForPrompt } from "./brief-build-choices-format";
 import { getThemeColors, resolveThemePalette } from "./theme-presets";
+import { DEFAULT_INIT_BUILD_CHOICES, buildInitBuildChoicesMeta } from "./init-build-choices";
+import { guidedBuildChoicesSchema } from "./guided-build-choices";
 
 describe("formatBriefBuildChoicesForPrompt", () => {
+  it("carries the chosen primary action into the brief and rejects a target outside the order", () => {
+    const dossierIds = ["gallery-lightbox", "resend-contact-form"];
+    const choices = { ...DEFAULT_INIT_BUILD_CHOICES, dossierIds, primaryDossierId: "resend-contact-form" };
+    const meta = buildInitBuildChoicesMeta(guidedBuildChoicesSchema.parse(choices));
+    expect(formatBriefBuildChoicesForPrompt(meta)).toContain("visitor-facing section or page for resend-contact-form.");
+    expect(briefBuildChoicesCacheExtras(meta)).not.toEqual(briefBuildChoicesCacheExtras({ ...meta, primaryDossierId: dossierIds[0] }));
+    expect(guidedBuildChoicesSchema.safeParse({ ...choices, primaryDossierId: "something-else" }).success).toBe(false);
+    expect(formatBriefBuildChoicesForPrompt({ dossierIds })).not.toContain("main call to action");
+  });
+
   it("returns undefined when nothing is selected", () => {
     expect(formatBriefBuildChoicesForPrompt({})).toBeUndefined();
     expect(formatBriefBuildChoicesForPrompt(undefined)).toBeUndefined();

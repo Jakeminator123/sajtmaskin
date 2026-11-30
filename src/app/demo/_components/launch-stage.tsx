@@ -219,7 +219,7 @@ export function LaunchStage({ onBuild, onGuide }: {
             />
             <Link href="/demo/builder?guide=rosa" prefetch={false} onNavigate={() => onGuide?.(prompt, preferredTheme)}
               className="rounded-full border border-pink-300/40 bg-pink-300/10 px-3 py-2 text-xs font-semibold text-pink-200 hover:bg-pink-300/20">
-              Prova rosa guidning
+              Bygg steg för steg
             </Link>
             <div className="ml-auto flex items-center gap-2">
               <span className="hidden text-[11px] text-white/30 sm:inline">

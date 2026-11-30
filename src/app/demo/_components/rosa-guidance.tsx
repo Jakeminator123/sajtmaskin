@@ -14,8 +14,10 @@ import {
   LOOKS,
   STAGE_LABELS,
   STRUCTURES,
+  guideFeatures,
   playableVideoUrl,
   selectedVariant,
+  type Feature,
   type GuideDraft,
   type GuideStage,
 } from "../_lib/rosa-guide";
@@ -29,13 +31,16 @@ const questions = {
   dossiers: "Vad ska besökaren kunna göra?",
   variant: "Hur ska första intrycket kännas?",
 };
+const connectionNeeded: Partial<Record<Feature, string>> = {
+  "resend-contact-form": "För att ta emot förfrågningar behöver du ansluta Resend och ange en mottagaradress.",
+  "calcom-booking": "För att ta emot bokningar behöver du ansluta din Cal.com-kalender.",
+};
 const effects: Record<string, string> = {
   "landing-page": "Menyn rullar till rätt avsnitt på startsidan.",
   "base-nextjs": "Startsida, erbjudande och Om oss får egna vyer.",
   "gallery-lightbox": "Bilder öppnas i stort format och går att bläddra mellan.",
-  "resend-contact-form":
-    "Besökaren fyller i ett formulär. E-post kräver en ansluten mottagare och Resend.",
-  "calcom-booking": "Besökaren väljer tid. Riktiga tider kräver din Cal.com-kalender.",
+  "resend-contact-form": "Besökaren fyller i ett kontaktformulär.",
+  "calcom-booking": "Besökaren väljer en ledig tid.",
   warm: "Mjuk färg och en rubrik med seriffer.",
   minimal: "Ljusgrå ytor och ren, rak rubrikstil.",
 };
@@ -86,7 +91,13 @@ export function RosaGuidance({
   function choose(id: string) {
     if (!options.some((item) => item === id)) return;
     if (stage === "scaffold") onChange({ structure: id as GuideDraft["structure"] });
-    if (stage === "dossiers") onChange({ feature: id as GuideDraft["feature"] });
+    if (stage === "dossiers") {
+      const feature = id as Feature;
+      onChange({
+        feature,
+        extraFeatures: draft.extraFeatures.map((extra) => extra === feature ? draft.feature : extra),
+      });
+    }
     if (stage === "variant")
       onChange({
         look: id === ROSA_ADVICE_OPTIONS.variant[draft.structure][0] ? "warm" : "minimal",
@@ -102,9 +113,12 @@ export function RosaGuidance({
     stage === "scaffold"
       ? "Prova hur menyn leder genom innehållet i din beställning."
       : stage === "dossiers"
-        ? "Välj vad en besökare hos " + brand + " ska kunna göra först."
+        ? "Välj vad startknappen hos " + brand + " ska leda till."
         : "En miljöbild ger besökaren en första glimt av verksamheten.";
   const selectedLabel = option(selected).label;
+  const connections = guideFeatures(draft).filter((id) => connectionNeeded[id]).map((id) => (
+    <p key={id} className="mt-2 text-xs leading-relaxed text-pink-100">{connectionNeeded[id]}</p>
+  ));
   return (
     <section
       aria-label="Rosa guidning"
@@ -122,7 +136,7 @@ export function RosaGuidance({
           />
         </span>
         <p className="text-sm font-semibold text-pink-100">Alinas guide</p>
-        <span className="ml-auto text-xs text-pink-100/70">Demoskiss</span>
+        <span className="ml-auto text-xs text-pink-100/70">Demoskiss · steg {index + 1} av {stages.length}</span>
       </div>
       <nav aria-label="Val i skissen" className="mt-3 flex flex-wrap gap-1">
         {stages.map((item) => (
@@ -166,6 +180,29 @@ export function RosaGuidance({
             </button>
           ))}
         </div>
+        {stage === "dossiers" && (
+          <fieldset className="mt-4">
+            <legend className="text-sm font-semibold">Fler funktioner på sidan</legend>
+            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+              {ROSA_ADVICE_OPTIONS.dossiers.filter((id) => id !== draft.feature).map((id) => (
+                <label key={id} className="inline-flex min-h-9 cursor-pointer items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-pink-300"
+                    checked={draft.extraFeatures.includes(id)}
+                    onChange={(event) => onChange({
+                      extraFeatures: event.target.checked
+                        ? [...draft.extraFeatures, id]
+                        : draft.extraFeatures.filter((extra) => extra !== id),
+                    })}
+                  />
+                  {FEATURES[id]}
+                </label>
+              ))}
+            </div>
+            {connections}
+          </fieldset>
+        )}
         <p className="mt-2 text-xs leading-relaxed text-white/65">
           I skissen · {selectedLabel}.{" "}
           {adviceAccess === "guest" ? "Lokalt demoförslag. Inloggade administratörer kan även fråga Alina." : adviceAccess === "offline" ? "Lokalt demoförslag. Alinas textgateway är inte ansluten här." : ""}
@@ -177,6 +214,7 @@ export function RosaGuidance({
               prompt,
               draft.structure,
               draft.feature,
+              draft.extraFeatures,
               draft.look,
               draft.hero.kind,
               draft.hero.placement,
@@ -189,7 +227,35 @@ export function RosaGuidance({
             onSuggestion={(suggestion) => { onChange(applyHeroSuggestion(draft, suggestion)); setFeedback("Alinas råd är tillämpat i skissen."); }}
           />
         )}
-        {stage === "variant" && <HeroControls draft={draft} onChange={onChange} />}
+        {stage === "variant" && (
+          <>
+            <HeroControls draft={draft} onChange={onChange} />
+            <section aria-label="Din beställning" className="mt-4 space-y-2 rounded-xl border border-pink-200/25 bg-black/15 p-3 text-xs">
+              <h3 className="text-sm font-semibold text-pink-100">Din beställning</h3>
+              <p className="whitespace-pre-line leading-relaxed text-white/75 [overflow-wrap:anywhere]">{prompt}</p>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+                <dt className="text-white/65">Sidor</dt>
+                <dd>{STRUCTURES[draft.structure]}</dd>
+                <dt className="text-white/65">Huvudfunktion</dt>
+                <dd>{FEATURES[draft.feature]}</dd>
+                {draft.extraFeatures.length > 0 && (
+                  <>
+                    <dt className="text-white/65">Också på sidan</dt>
+                    <dd>{draft.extraFeatures.map((id) => FEATURES[id]).join(", ")}</dd>
+                  </>
+                )}
+                <dt className="text-white/65">Stil</dt>
+                <dd>{LOOKS[draft.look]}</dd>
+                <dt className="text-white/65">Vid rubriken</dt>
+                <dd>
+                  {draft.hero.kind === "image" ? "Bild" : "Video"}{" "}
+                  {draft.hero.placement === "before-title" ? "före" : "efter"} rubriken
+                </dd>
+              </dl>
+              {connections}
+            </section>
+          </>
+        )}
       </motion.div>
       <p aria-live="polite" className="mt-2 text-xs text-pink-100">
         {feedback}
@@ -265,7 +331,11 @@ function LiveAdvice({
         {
           surface: "rosa",
           stage: draft.stage,
-          input: { prompt, scaffoldId: draft.stage === "scaffold" ? undefined : draft.structure },
+          input: {
+            prompt,
+            scaffoldId: draft.stage === "scaffold" ? undefined : draft.structure,
+            dossierIds: draft.stage === "variant" ? guideFeatures(draft) : undefined,
+          },
           guidance: {
             heroMedia: draft.mediaFrom === "catalog" ? undefined : draft.hero.kind,
             heroPlacement: draft.placementFrom === "catalog" ? undefined : (draft.hero.placement === "before-title" ? "above" : "below"),

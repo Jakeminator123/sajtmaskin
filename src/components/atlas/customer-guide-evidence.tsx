@@ -5,14 +5,21 @@ export function CustomerGuideEvidence() {
   return (
     <section className="sf-policy" aria-label="Kundens tre val och versionskontrollen">
       <h4>Från kundens tre val till versionskontroll</h4>
+      <p>
+        Välj <strong>Bygg steg för steg</strong> på demostarten, i exempelbyggets paus eller
+        på den färdiga exempelsajten. När du öppnar guiden från pausen följer din idé med.
+        <strong> Tillbaka till demon</strong> tar dig till samma paus.
+      </p>
       <ol>
         <li>
           <strong>Sidstruktur.</strong> Kunden väljer en sammanhängande sida eller tre sidor med
           meny.
         </li>
         <li>
-          <strong>Besökarfunktion.</strong> Kunden väljer vad en besökare ska kunna göra, som att
-          bläddra bland bilder, skicka en förfrågan eller boka tid.
+          <strong>Besökarfunktion.</strong> Kunden väljer startknappens mål och kan lägga till
+          fler funktioner. Ett galleri och ett kontaktformulär kan provas på samma skiss.
+          I byggordern finns alla funktions-id:n och ett eget fält för huvudknappens mål.
+          Både briefen och kodmodellen får instruktionen om vart knappen ska leda.
         </li>
         <li>
           <strong>Utseende.</strong> Kunden väljer stil, bild eller video och placering före eller
@@ -20,8 +27,10 @@ export function CustomerGuideEvidence() {
         </li>
       </ol>
       <p>
-        Skissen visar valen direkt. Med <strong>Bygg kundsajten</strong> lämnar kunden sin
-        beställning till den ordinarie byggaren.
+        Skissen visar valen direkt. I sista steget samlar <strong>Din beställning</strong>
+        {" "}idén, sidstrukturen, funktionerna, stilen och startbildens eller filmens placering.
+        Vid formulär och bokning ser kunden även vilken anslutning som behövs.
+        <strong> Bygg kundsajten</strong> lämnar beställningen till den ordinarie byggaren.
       </p>
       <p>
         Öppna projektets versionshistorik och välj diagnostik för en version. Under{" "}

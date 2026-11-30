@@ -38,7 +38,10 @@ const inputs = [
   ...pickedHeroes.map(heroChoice => ({
     prompt: "Bygg en portfoliosida.",
     scaffoldMode: "manual", scaffoldId: "portfolio", styleChoiceHint: "minimal",
-    initBuildChoices: { variantId: "showcase-bold", heroChoice },
+    initBuildChoices: {
+      variantId: "showcase-bold", heroChoice,
+      dossierIds: ["gallery-lightbox", "resend-contact-form"], primaryDossierId: "gallery-lightbox",
+    },
   })),
 ];
 
@@ -95,6 +98,7 @@ describe("design and content precedence in the final init system prompt", () => 
     "renders an explicit hero and variant in the final generator payload", (hero, build) => {
       expect(build.variant).toBe("showcase-bold");
       expect(build.prompt).toContain("data-sajtmaskin-hero");
+      expect(build.prompt).toContain("Link the main call to action in the homepage hero to the visitor-facing section or page for gallery-lightbox.");
       expect(build.prompt).not.toContain("compact intro overlaid on the photograph");
       if (hero.kind === "none") {
         expect(build.prompt).toContain("Display no image or video in the hero");

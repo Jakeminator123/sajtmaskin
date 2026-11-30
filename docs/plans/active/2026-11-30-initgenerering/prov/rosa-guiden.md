@@ -2,6 +2,16 @@
 
 Detta är ett eget prov av den guidade byggordern. De sex jämförande Cursor-byggena redovisas i [fallrapporten](./resultat.md).
 
+## Från den vanliga demopausen till en beställning
+
+På `/demo/builder` öppnar **Bygg steg för steg** den rosa guiden direkt från struktur- eller designpausen. Samma länk finns på den färdiga exempelsajten. **Tillbaka till demon** återgår till samma exempelkörning. I sista steget visar **Din beställning** kundens ursprungliga text och valen som ska skickas.
+
+Kundprovet med Strandlinjen motiverade två samtidiga besökarfunktioner. Nu går det att välja en huvudfunktion och kryssa i fler. Med formuläret som huvudfunktion och galleriet som tillval syns båda i skissen. För att ta emot mejl behöver kunden ansluta Resend och ange en mottagaradress. [Gränssnittet](../../../../../src/app/demo/_components/rosa-guidance.tsx) · [Skissens order](../../../../../src/app/demo/_lib/rosa-guide.ts).
+
+Webbläsarprovet vid 1360 och 390 px följde samma idé från demostarten till pausen, valde tre sidor, formulär, galleri och en film efter rubriken. Återgången öppnade samma paus och valen låg kvar när guiden öppnades igen. Vid byggklicket fångade provet begäran till `/api/prompts` före servern. Den innehöll originaltexten, båda funktions-id:n i `dossierIds`, formuläret i `primaryDossierId` och den valda filmplaceringen. Provet slutade där. Hur en ny genererad kundsajt följer just den kombinationen återstår att mäta. [Orderkontraktet](../../../../../src/lib/builder/guided-build-choices.ts) · [Kontroll av byggprompten](../../../../../src/lib/gen/orchestrate/init-design-context.integration.test.ts).
+
+## Kafé Linneas genererade versioner
+
 **Beställning.** Ett fiktivt kvarterskafé ville ha en svensk webbplats med en redaktionell miljöbild i öppningen, meny och ett galleri där besökaren kan öppna fotografier, bläddra och stänga.
 
 | Stopp | Kundens val | Observation i demobyggaren |

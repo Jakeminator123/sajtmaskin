@@ -25,7 +25,11 @@ export const guidedBuildChoicesSchema = z.strictObject({
   hero: initHeroChoiceSchema.optional(),
   variantId: initRegistryIdSchema.optional(),
   dossierIds: initDossierIdsSchema.optional(),
-}) satisfies z.ZodType<InitBuildChoices>;
+  primaryDossierId: initRegistryIdSchema.optional(),
+}).refine(
+  (choices) => !choices.primaryDossierId || choices.dossierIds?.includes(choices.primaryDossierId),
+  { path: ["primaryDossierId"], message: "Huvudfunktionen måste finnas bland de valda funktionerna." },
+) satisfies z.ZodType<InitBuildChoices>;
 
 export function readGuidedChoices(source: unknown, payload: unknown): InitBuildChoices | null {
   if (source !== GUIDED_BUILD_SOURCE || !payload || typeof payload !== "object" || !("guidedChoices" in payload)) {

@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Clock, Coffee, Hammer, MapPin, Phone, Scissors, Star } from "lucide-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { RosaHero, RosaFeature, type GuidePage, type GuidePreview } from "./rosa-site";
+import { guideFeatures } from "../_lib/rosa-guide";
 import { cn } from "@/lib/utils";
 import {
   SECTION_LABELS,
@@ -70,7 +71,9 @@ export function SiteMock({
     hero: () => guide ? (
       <>
         <RosaHero content={content} guide={guide} page={activePage} onPage={setPage} />
-        {activePage === "home" && <RosaFeature key={guide.draft.feature} content={content} feature={guide.draft.feature} />}
+        {activePage === "home" && guideFeatures(guide.draft).map((feature) => (
+          <RosaFeature key={feature} content={content} feature={feature} />
+        ))}
       </>
     ) : (
       <div className="px-5 pt-4 pb-10 @3xl:px-10 @3xl:pb-16">

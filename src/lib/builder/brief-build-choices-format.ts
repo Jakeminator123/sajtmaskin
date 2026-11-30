@@ -3,7 +3,7 @@
  * Not safe for client imports (pulls scaffold registry + variant JSON via fs).
  */
 
-import { describeInitHero } from "./init-build-choices";
+import { describeInitHero, describeInitPrimaryAction } from "./init-build-choices";
 import { getVariantById } from "@/lib/gen/scaffold-variants/registry";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
 import {
@@ -27,6 +27,8 @@ export function formatBriefBuildChoicesForPrompt(
   if (!input && !preMatchedHints) return undefined;
   input ??= {};
   const lines: string[] = [];
+  const primaryAction = describeInitPrimaryAction(input);
+  if (primaryAction) lines.push("- " + primaryAction);
   if (input.heroChoice) lines.push(`- Homepage hero: ${describeInitHero(input.heroChoice)}`);
   if (input.variantId) lines.push(`- Selected variant: ${input.variantId}`);
   if (input.dossierIds?.length) lines.push(`- Requested building blocks: ${input.dossierIds.join(", ")}`);

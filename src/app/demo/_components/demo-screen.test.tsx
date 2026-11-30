@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyFollowUp, createInitialVersion } from "../_lib/mock-data";
+import { FIRST_BUILD_STEPS, applyFollowUp, createInitialVersion } from "../_lib/mock-data";
 import { DemoStart } from "./demo-start";
 import { DemoWorkspace } from "./demo-workspace";
 import { DemoSession, useDemoWorkspace } from "./demo-session";
@@ -71,6 +71,32 @@ describe("demons start och arbetsyta", () => {
     expect(screen.getByTitle("Byt namn").textContent).toBe("Studio Lugn");
     expect(screen.queryByText(/Här är exempelsajten Kaffekoppen/)).toBeNull();
     expect(screen.getByRole("button", { name: "Avbryt bygget" })).toBeTruthy();
+  });
+  it("kan gå från en paus via de rosa valen och tillbaka till samma exempelbygge", () => {
+    vi.useFakeTimers();
+    try {
+      const view = render(<DemoSession><DemoStart /></DemoSession>);
+      fireEvent.click(screen.getByRole("button", { name: /^Frisör/ }));
+      const input = screen.getByRole<HTMLTextAreaElement>("textbox");
+      const prompt = input.value;
+      fireEvent.keyDown(input, { key: "Enter" });
+      view.rerender(<DemoSession><DemoWorkspace key="demo" /></DemoSession>);
+      act(() => vi.advanceTimersByTime(FIRST_BUILD_STEPS[0].ms));
+      expect(screen.getByRole("link", { name: "Bygg steg för steg" }).getAttribute("href")).toBe("/demo/builder?guide=rosa");
+      expect(screen.getByRole("button", { name: "Fortsätt till design" })).toBeTruthy();
+
+      view.rerender(<DemoSession><DemoWorkspace key="guide" guided /></DemoSession>);
+      expect(screen.getByRole("heading", { name: "Hur ska besökaren hitta runt?" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Fortsätt till design" })).toBeNull();
+      expect(screen.getByText(prompt)).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Tillbaka till demon" }).getAttribute("href")).toBe("/demo/builder");
+
+      view.rerender(<DemoSession><DemoWorkspace key="demo" /></DemoSession>);
+      expect(screen.getByRole("button", { name: "Fortsätt till design" })).toBeTruthy();
+      expect(screen.getByTitle("Byt namn").textContent).toBe("Studio Lugn");
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("behåller samma chattutkast mellan panel, kub och fokus och tömmer det efter skickat", async () => {
     start();

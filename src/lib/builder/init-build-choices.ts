@@ -93,6 +93,12 @@ export type ConfirmedHeroOrder = { source: HeroVersionRef; base: HeroVersionRef;
 export const initRegistryIdSchema = z.string().max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 export const initDossierIdsSchema = z.array(initRegistryIdSchema).max(64);
 
+export function describeInitPrimaryAction(choices?: Pick<InitBuildChoices, "dossierIds" | "primaryDossierId"> | null) {
+  const id = choices?.primaryDossierId;
+  if (!id || !choices?.dossierIds?.includes(id)) return "";
+  return "Link the main call to action in the homepage hero to the visitor-facing section or page for " + id + ".";
+}
+
 export function readInitHeroChoice(value: unknown): InitHeroChoice | undefined {
   return initHeroChoiceSchema.safeParse(value).data;
 }
@@ -122,6 +128,7 @@ export interface InitBuildChoices {
   hero?: InitHeroChoice;
   variantId?: string;
   dossierIds?: string[];
+  primaryDossierId?: string;
   /** Hemsida eller App — narrows which site types are offered. */
   buildTarget: BuildTargetChoice;
   siteType: SiteTypeChoice;
@@ -221,6 +228,7 @@ export interface InitBuildChoicesMeta {
   heroChoice?: InitHeroChoice;
   variantId?: string;
   dossierIds?: string[];
+  primaryDossierId?: string;
   scaffoldId?: string;
   /** Byggval Hemsida/App → `BuildIntent`. Overrides the entry-derived intent. */
   buildIntent?: "website" | "app";
@@ -247,7 +255,7 @@ export interface InitBuildChoicesMeta {
 }
 
 /** Read the exact atlas picks on either side of the create request. */
-export function readInitCompositionChoices(value: unknown): Pick<InitBuildChoicesMeta, "heroChoice" | "variantId" | "dossierIds"> {
+export function readInitCompositionChoices(value: unknown): Pick<InitBuildChoicesMeta, "heroChoice" | "variantId" | "dossierIds" | "primaryDossierId"> {
   if (!value || typeof value !== "object") return {};
   const fields = value as Record<string, unknown>;
   const heroChoice = readInitHeroChoice(fields.heroChoice);
@@ -257,6 +265,8 @@ export function readInitCompositionChoices(value: unknown): Pick<InitBuildChoice
     ...(heroChoice && { heroChoice }),
     ...(variantId && { variantId }),
     ...(dossierIds?.length && { dossierIds: [...new Set(dossierIds)] }),
+    ...(typeof fields.primaryDossierId === "string" && dossierIds?.includes(fields.primaryDossierId) &&
+      { primaryDossierId: fields.primaryDossierId }),
   };
 }
 
@@ -264,6 +274,7 @@ export function readInitCompositionChoices(value: unknown): Pick<InitBuildChoice
 export function buildInitBuildChoicesMeta(choices: InitBuildChoices): InitBuildChoicesMeta {
   const meta: InitBuildChoicesMeta = readInitCompositionChoices({
     heroChoice: choices.hero, variantId: choices.variantId, dossierIds: choices.dossierIds,
+    primaryDossierId: choices.primaryDossierId,
   });
   // An explicit site type that contradicts the target is dropped rather than
   // sent. The UI hides those chips, so this only fires for a choices object the

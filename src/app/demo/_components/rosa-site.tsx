@@ -160,7 +160,7 @@ export function RosaHero({
             onClick={(event) =>
               event.currentTarget
                 .closest(".lab-site")
-                ?.querySelector("[data-guide-feature]")
+                ?.querySelector('[data-guide-feature="' + draft.feature + '"]')
                 ?.scrollIntoView?.({ block: "nearest" })
             }
           >
@@ -221,7 +221,7 @@ export function RosaFeature({
   const caption = ["Miljön", "Detaljen"];
   return (
     <section
-      data-guide-feature
+      data-guide-feature={feature}
       aria-label={FEATURES[feature]}
       className="mx-5 mb-5 rounded-2xl border border-[var(--s-line)] bg-[var(--s-surface)] p-4 @3xl:mx-10"
     >

@@ -15,6 +15,7 @@ export type GuideDraft = {
   stage: GuideStage;
   structure: Structure;
   feature: Feature;
+  extraFeatures: Feature[];
   look: Look;
   hero: Hero;
   mediaFrom: "catalog" | "alina" | "customer";
@@ -71,6 +72,7 @@ export function initialGuide(version: SiteVersion): GuideDraft {
     stage: "scaffold",
     structure: /undersidor|flera sidor|tre sidor/i.test(prompt) ? "base-nextjs" : "landing-page",
     feature,
+    extraFeatures: [],
     look: /minimal|avskal|stilren/i.test(prompt) ? "minimal" : "warm",
     hero: { kind: "image", placement: "before-title", url: imageUrl },
     mediaFrom: "catalog", placementFrom: "catalog",
@@ -96,14 +98,19 @@ export function selectedVariant(draft: GuideDraft) {
   return ROSA_ADVICE_OPTIONS.variant[draft.structure][draft.look === "warm" ? 0 : 1];
 }
 
+export function guideFeatures(draft: GuideDraft) {
+  return [draft.feature, ...draft.extraFeatures];
+}
+
 export function guideOrder(prompt: string, draft: GuideDraft): GuidedBuildInput {
   const onePage = draft.structure === "landing-page";
   return {
     prompt,
-    dossierIds: [draft.feature],
+    dossierIds: guideFeatures(draft),
     variantId: selectedVariant(draft),
     choices: {
       ...DEFAULT_INIT_BUILD_CHOICES,
+      primaryDossierId: draft.feature,
       buildTarget: "website",
       siteType: onePage ? "landing" : "starter",
       pageCount: onePage ? 1 : 3,
@@ -170,7 +177,11 @@ export function consumeGuideAfterLogin(
       draft.hero.url !== (draft.hero.kind === "image" ? draft.imageUrl : draft.videoUrl)
     )
       return null;
-    return { prompt, draft };
+    // Drafts saved before multi-select had a single main feature.
+    const extras: unknown = draft.extraFeatures === undefined ? [] : draft.extraFeatures;
+    if (!Array.isArray(extras) || new Set([draft.feature, ...extras]).size !== extras.length + 1 ||
+        !extras.every((id) => typeof id === "string" && Object.hasOwn(FEATURES, id))) return null;
+    return { prompt, draft: { ...draft, extraFeatures: extras } };
   } catch {
     return null;
   }

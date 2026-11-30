@@ -48,6 +48,9 @@ Arbetsgrenen synkades med `preview` vid `69043b4d`. Efter sammanfogningen gick t
 
 ## Separat produktverifiering
 
+- [x] **Öppna kundvalen från den vanliga demopausen.** Webbläsarprovet går från första prompten till tre stopp, tillbaka till samma paus och fram till en order med både galleri och formulär. [Omfattning och orderfält](./prov/rosa-guiden.md).
+- [ ] **Prova kombinationen på nästa genererade version.** Öppna galleriet, följ startknappen till formuläret och kontrollera vilket besked besökaren får vid inskick på dator och mobil.
+
 - [x] **Granska byggmotorns tio omdömen.** [Den oberoende matrisen](./prov/granskning-av-byggmotorn.md) jämför den äldre revisionens påståenden med kod och besökarprov. [Tekniknoten](./prov/ordmatchning-och-modellval.md) redovisar exakt när ord, semantisk likhet och hash påverkade valet och hur en modell kan jämföras med den nuvarande inspirationsväljaren.
 
 - [x] **Rosa guidens tre kundval.** Kafé Linneas slutversion har en kundrutt med tre fungerande menylänkar och ett galleri som går att öppna, bläddra i och stänga. Kunden bytte Alinas bildförslag mot video och drog filmen under rubriken. Den spelades från början till slut på mobil och dator. V1:s placeringsfel, v2:s saknade orderbelägg och v3:s verifierade filrevision finns i [protokollet och versionskvittot](./prov/rosa-guiden.md).

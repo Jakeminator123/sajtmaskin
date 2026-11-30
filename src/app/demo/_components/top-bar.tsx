@@ -45,6 +45,7 @@ export type LayoutMode = "panel" | "cube" | "focus";
  */
 export function TopBar({
   studio,
+  guidingInit = false,
   isDesktop,
   layoutMode,
   onLayoutModeChange,
@@ -55,6 +56,7 @@ export function TopBar({
   onExit,
 }: {
   studio: Studio;
+  guidingInit?: boolean;
   isDesktop: boolean;
   layoutMode: LayoutMode;
   onLayoutModeChange: (mode: LayoutMode) => void;
@@ -131,15 +133,17 @@ export function TopBar({
             {state.projectName}
           </button>
         )}
-        <StatusPill
-          building={Boolean(engine.build)}
-          paused={initPaused}
-          onShowPause={layoutMode === "panel" ? undefined : () => onLayoutModeChange("panel")}
-          progress={progress}
-          queued={engine.queued}
-          versionNumber={engine.build?.versionNumber ?? activeVersion?.number ?? null}
-          onCancel={engine.cancel}
-        />
+        {!guidingInit && (
+          <StatusPill
+            building={Boolean(engine.build)}
+            paused={initPaused}
+            onShowPause={layoutMode === "panel" ? undefined : () => onLayoutModeChange("panel")}
+            progress={progress}
+            queued={engine.queued}
+            versionNumber={engine.build?.versionNumber ?? activeVersion?.number ?? null}
+            onCancel={engine.cancel}
+          />
+        )}
       </div>
 
       {isDesktop ? (

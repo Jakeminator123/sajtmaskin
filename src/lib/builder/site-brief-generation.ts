@@ -60,6 +60,7 @@ export const briefRequestSchema = z.object({
   heroChoice: initHeroChoiceSchema.optional(),
   variantId: initRegistryIdSchema.optional(),
   dossierIds: initDossierIdsSchema.optional(),
+  primaryDossierId: initRegistryIdSchema.optional(),
   pageCountHint: z.number().int().min(1).max(3).optional(),
   styleChoiceHint: z.string().trim().min(1).max(40).optional(),
   styleKeywordsHint: z.array(z.string().trim().min(1).max(40)).max(8).optional(),

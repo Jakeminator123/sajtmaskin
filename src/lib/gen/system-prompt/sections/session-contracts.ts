@@ -6,7 +6,7 @@
  * Grouped during OMTAG-03 style refactor — no behavior change.
  */
 
-import { describeInitHero } from "@/lib/builder/init-build-choices";
+import { describeInitHero, describeInitPrimaryAction } from "@/lib/builder/init-build-choices";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import { renderTier3F2DenyBlockLines } from "@/lib/integrations/tier3-sdk-deny";
 import {
@@ -243,9 +243,11 @@ export function renderGenerationProfileBlock(buildSpec: BuildSpec | null | undef
   const styleDirection = buildSpec.stylePackSecondary
     ? `${buildSpec.stylePack} (with hints of ${buildSpec.stylePackSecondary})`
     : buildSpec.stylePack;
+  const primaryAction = describeInitPrimaryAction(buildSpec.initBuildChoices);
   const profileLines: string[] = [
     "## Generation Profile",
     "",
+    ...(primaryAction ? ["- " + primaryAction] : []),
     ...(buildSpec.initBuildChoices?.heroChoice ? [`- **User-selected homepage hero:** ${describeInitHero(buildSpec.initBuildChoices.heroChoice)}`] : []),
     `- **Style direction:** ${styleDirection}`,
     `- **Quality tier:** ${buildSpec.qualityTarget}`,

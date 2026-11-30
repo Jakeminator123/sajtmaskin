@@ -39,7 +39,7 @@ export function applyBriefColorPalette(
   };
 }
 
-export type BriefBuildChoicesInput = Pick<InitBuildChoicesMeta, "heroChoice" | "variantId" | "dossierIds"> & {
+export type BriefBuildChoicesInput = Pick<InitBuildChoicesMeta, "heroChoice" | "variantId" | "dossierIds" | "primaryDossierId"> & {
   buildIntent?: "website" | "app";
   scaffoldId?: string;
   pageCountHint?: number;
@@ -59,6 +59,7 @@ export function briefBuildChoicesFromMeta(
     ...(meta.heroChoice && { heroChoice: meta.heroChoice }),
     ...(meta.variantId && { variantId: meta.variantId }),
     ...(meta.dossierIds?.length && { dossierIds: meta.dossierIds }),
+    ...(meta.primaryDossierId && { primaryDossierId: meta.primaryDossierId }),
     buildIntent: meta.buildIntent,
     scaffoldId: meta.scaffoldId,
     pageCountHint: meta.pageCountHint,
@@ -79,6 +80,7 @@ export function briefBuildChoicesCacheExtras(
     ...(input.heroChoice && { heroChoice: JSON.stringify(input.heroChoice) }),
     ...(input.variantId && { variantId: input.variantId }),
     ...(input.dossierIds?.length && { dossierIds: input.dossierIds.join("|") }),
+    ...(input.primaryDossierId && { primaryDossierId: input.primaryDossierId }),
     buildIntent: input.buildIntent ?? null,
     scaffoldId: input.scaffoldId ?? null,
     pageCountHint: typeof input.pageCountHint === "number" ? input.pageCountHint : null,

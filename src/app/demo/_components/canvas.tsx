@@ -15,6 +15,7 @@ import {
 } from "../_lib/mock-data";
 import type { Studio } from "../_lib/use-studio";
 import type { GuidePreview } from "./rosa-site";
+import { RosaGuideLink } from "./canvas-link";
 import { CodeView } from "./code-view";
 import { SiteMock } from "./site-mock";
 import { VersionTimeline } from "./version-timeline";
@@ -44,7 +45,7 @@ export function Canvas({
 }) {
   const { state, activeVersion, previousVersion, set } = studio;
   const pending = state.pending;
-  const initPaused = pending?.first === true && pending.pausedAt !== null;
+  const initPaused = !guide && pending?.first === true && pending.pausedAt !== null;
   const pauseStage = pending?.steps[pending.stepIndex]?.id === "design" ? "design" : "sidplan";
   const displayVersion: SiteVersion | null = pending?.first ? pending.version : activeVersion;
   const device = isDesktop ? state.device : "desktop";
@@ -137,7 +138,7 @@ export function Canvas({
           <span className="truncate" title="Exempeladress">{url}</span>
           {initPaused ? (
             <Pause className="ml-auto size-3 shrink-0 text-[var(--lab-teal)]" aria-hidden />
-          ) : pending ? (
+          ) : pending && !(guide && pending.first) ? (
             <Loader2 className="ml-auto size-3 shrink-0 animate-spin" aria-hidden />
           ) : null}
         </div>
@@ -164,19 +165,22 @@ export function Canvas({
       </div>
 
       {displayVersion ? (
-        <div className="shrink-0 border-b border-white/[0.06] px-3 py-2 sm:flex sm:flex-wrap sm:items-baseline sm:justify-between sm:gap-x-3">
-          <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[12px]">
-            <span className="text-[var(--lab-muted)]">Kundens exempelsajt</span>
-            <strong className="min-w-0 [overflow-wrap:anywhere] text-sm text-white">{brand}</strong>
-          </p>
-          <p className="mt-0.5 text-[11px] text-[var(--lab-muted)]">
-            {describeExampleSiteSelection(displayVersion.exampleSiteSelection)}
-          </p>
-          {initPaused ? (
-            <p role="status" className="mt-1 text-[11px] font-medium text-[var(--lab-teal)]">
-              Pausad vid {pauseStage}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-white/[0.06] px-3 py-2">
+          <div className="min-w-0">
+            <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[12px]">
+              <span className="text-[var(--lab-muted)]">Kundens exempelsajt</span>
+              <strong className="min-w-0 [overflow-wrap:anywhere] text-sm text-white">{brand}</strong>
             </p>
-          ) : null}
+            <p className="mt-0.5 text-[11px] text-[var(--lab-muted)]">
+              {describeExampleSiteSelection(displayVersion.exampleSiteSelection)}
+            </p>
+            {initPaused && (
+              <p role="status" className="mt-1 text-[11px] font-medium text-[var(--lab-teal)]">
+                Pausad vid {pauseStage}
+              </p>
+            )}
+          </div>
+          {(guide || !pending) && <RosaGuideLink studio={studio} returning={Boolean(guide)} />}
         </div>
       ) : null}
 
@@ -322,7 +326,7 @@ export function Canvas({
             />
           ) : null}
 
-          {pending?.first ? (
+          {pending?.first && !guide ? (
             <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
               <div className="lab-scan" style={initPaused ? { animationPlayState: "paused" } : undefined} />
             </div>

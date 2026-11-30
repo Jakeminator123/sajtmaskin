@@ -24,7 +24,7 @@ export function DemoSession({ children }: { children: ReactNode }) {
   const scope = first ? JSON.stringify([first.createdAt, first.prompt]) : "";
   const guideDraft = first ? (savedGuide?.scope === scope ? savedGuide.draft : initialGuide(first)) : null;
   function restoreGuide(prompt: string, draft: GuideDraft) {
-    const version = workspace.sketchProject(prompt);
+    const version = first?.prompt === prompt ? first : workspace.sketchProject(prompt);
     setCanvasPrompt(prompt);
     setSavedGuide({ scope: JSON.stringify([version.createdAt, version.prompt]), draft });
   }

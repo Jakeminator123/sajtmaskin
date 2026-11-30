@@ -7,9 +7,11 @@ import {
   DEMO_FILM,
   consumeGuideAfterLogin,
   guideOrder,
+  initialGuide,
   playableVideoUrl,
   saveGuideForLogin,
 } from "../_lib/rosa-guide";
+import { createInitialVersion } from "../_lib/mock-data";
 
 const order = vi.fn();
 function WorkspaceExample({ live = false }: { live?: boolean }) {
@@ -114,6 +116,11 @@ describe("Rosa guidning på kundens exempelsajt", () => {
     ).toBe("true");
     fireEvent.click(nav.getByRole("button", { name: "Utseende" }));
     expect(order).not.toHaveBeenCalled();
+    const summary = within(guide.getByRole("region", { name: "Din beställning" }));
+    expect(summary.getByText("Tre sidor med meny")).toBeTruthy();
+    expect(summary.getByText("Bläddra bland bilder")).toBeTruthy();
+    expect(summary.getByText("Ljus och avskalad")).toBeTruthy();
+    expect(summary.getByText("Video före rubriken")).toBeTruthy();
     fireEvent.click(guide.getByRole("button", { name: "Bygg kundsajten" }));
     const expected = expect.objectContaining({
       prompt: expect.stringContaining("Kaffekoppen"),
@@ -129,6 +136,51 @@ describe("Rosa guidning på kundens exempelsajt", () => {
     expect(order).toHaveBeenCalledWith(expected);
     fireEvent.click(screen.getByRole("button", { name: "Prova återgång" }));
     expect(order).toHaveBeenLastCalledWith(expected, null);
+  });
+
+  it("tar med både galleri och formulär till skissen och ordern när kunden byter huvudfunktion", () => {
+    render(<DemoSession><WorkspaceExample /></DemoSession>);
+    const guide = within(screen.getByRole("region", { name: "Rosa guidning" }));
+    const nav = within(guide.getByRole("navigation", { name: "Val i skissen" }));
+    fireEvent.click(nav.getByRole("button", { name: "Besökarfunktion" }));
+    fireEvent.click(guide.getByRole("button", { name: /Bläddra bland bilder/ }));
+    fireEvent.click(guide.getByRole("checkbox", { name: "Skicka en förfrågan" }));
+    expect(screen.getByRole("region", { name: "Skicka en förfrågan" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Bläddra bland bilder" })).toBeTruthy();
+    fireEvent.click(guide.getByRole("button", { name: /Skicka en förfrågan/ }));
+    expect(guide.getByRole<HTMLInputElement>("checkbox", { name: "Bläddra bland bilder" }).checked).toBe(true);
+    const booking = guide.getByRole("checkbox", { name: "Boka en tid" });
+    fireEvent.click(booking);
+    expect(screen.getByRole("region", { name: "Boka en tid" })).toBeTruthy();
+    fireEvent.click(booking);
+    expect(screen.queryByRole("region", { name: "Boka en tid" })).toBeNull();
+    fireEvent.click(nav.getByRole("button", { name: "Utseende" }));
+    const summary = within(guide.getByRole("region", { name: "Din beställning" }));
+    expect(summary.getByText("Bläddra bland bilder")).toBeTruthy();
+    expect(summary.getByText(/mottagaradress/)).toBeTruthy();
+    expect(summary.queryByText(/Cal.com/)).toBeNull();
+    const expected = expect.objectContaining({
+      choices: expect.objectContaining({ primaryDossierId: "resend-contact-form" }),
+      dossierIds: ["resend-contact-form", "gallery-lightbox"],
+    });
+    fireEvent.click(guide.getByRole("button", { name: "Bygg kundsajten" }));
+    expect(order).toHaveBeenCalledWith(expected);
+    fireEvent.click(screen.getByRole("button", { name: "Prova återgång" }));
+    expect(order).toHaveBeenLastCalledWith(expected, null);
+  });
+
+  it("återläser äldre skisser med en funktion och avvisar okända tillval", () => {
+    const draft = initialGuide(createInitialVersion("En sida med galleri", "auto"));
+    for (const extraFeatures of [undefined, ["okänd-funktion"], [draft.feature]]) {
+      const address = saveGuideForLogin("En sida med galleri", draft);
+      const token = new URL(address, "https://example.se").searchParams.get("resume")!;
+      const key = "rosa-login:" + token;
+      const saved = JSON.parse(sessionStorage.getItem(key)!);
+      sessionStorage.setItem(key, JSON.stringify({ ...saved, draft: { ...saved.draft, extraFeatures } }));
+      const restored = consumeGuideAfterLogin(token, "https://example.se");
+      if (extraFeatures === undefined) expect(restored?.draft.extraFeatures).toEqual([]);
+      else expect(restored).toBeNull();
+    }
   });
 
   it("håller katalog, kundlås och uttryckligen accepterat Alinaråd åtskilda", async () => {

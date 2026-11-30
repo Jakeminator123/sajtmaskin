@@ -12,6 +12,6 @@ export default async function DemoBuilderPage({ searchParams }: { searchParams?:
   const voiceConfigured = process.env.VERCEL_ENV !== "production" && Boolean(hostedAlina());
   const textConfigured = guided && isRosaAlinaTextAvailable();
   const admin = (voiceConfigured || textConfigured) && (await getAdminUserForPage()).ok;
-  return <DemoWorkspace liveAlina={voiceConfigured && admin} guided={guided}
+  return <DemoWorkspace key={guided ? "guide" : "demo"} liveAlina={voiceConfigured && admin} guided={guided}
     adviceAccess={!textConfigured ? "offline" : admin ? "available" : "guest"} />;
 }

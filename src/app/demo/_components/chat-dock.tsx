@@ -42,6 +42,7 @@ import {
   type Studio,
 } from "../_lib/use-studio";
 import { IconButton, Kbd, Segmented } from "./ui-bits";
+import { RosaGuideLink } from "./canvas-link";
 
 const MODE_HINT: Record<ComposerMode, string> = {
   auto: "Auto: frågor besvaras, ändringar byggs",
@@ -71,7 +72,11 @@ export function ChatDock({
   onStartCall: () => void;
 }) {
   const { state } = studio;
-  const pauseStep = pausedInitStep(state.pending);
+  const pauseStep = guide ? null : pausedInitStep(state.pending);
+  const guidedInit = guide && state.pending?.first ? state.pending.version.id : null;
+  const visibleMessages = guidedInit
+    ? state.messages.filter((message) => message.role !== "build" || message.versionId !== guidedInit)
+    : state.messages;
   const pauseKey = pauseStep && state.pending ? state.pending.runId + "/" + pauseStep : null;
   const [sheetPreference, setSheetPreference] = useState<{
     pauseKey: string | null;
@@ -104,12 +109,12 @@ export function ChatDock({
       ref={scrollRef}
       className="lab-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pt-4 pb-6"
     >
-      {state.messages.map((message, index) => (
+      {visibleMessages.map((message, index) => (
         <MessageRow
           key={message.id}
           message={message}
           studio={studio}
-          isLast={index === state.messages.length - 1}
+          isLast={index === visibleMessages.length - 1}
           onFocusSection={onFocusSection}
         />
       ))}
@@ -511,6 +516,7 @@ export function BuildCard({
             <InitPalette version={version} onSelect={studio.setInitTheme} />
           )}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <RosaGuideLink studio={studio} />
             <button
               type="button"
               onClick={studio.continueInit}

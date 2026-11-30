@@ -111,3 +111,9 @@ Cursor provade dessutom tomma fält och felaktig e-postadress och fick fältspec
 | 06 Strandlinjen | 2 | 2 | 2 | 2 | 2 | 10/10 |
 
 **Seriens räckvidd.** Sex första designversioner gav fyra strukturella och två fria scaffoldlägen. Fem versioner fick mallbild och utdrag. Samma mall återkom i de två Mira-versionerna och en annan mall återkom för både kören och keramikateljén. De två identiska Mira-beställningarna hade samma läge. Serien ger konkreta interaktions- och innehållsprov men inget kontrollerat mått på vilket läge som ger bäst sajt.
+
+**Hur ska mallspåren läsas?** Båda Mira-beställningarna fick samma scaffold, variant och inspirationskälla. De gav olika layout och kontaktfunktion. I den manuella Mira-versionens exporterade kod saknas både `project-item` och `basehub`. Cursor rapporterade samma observation för Auto, vars ZIP saknas i leveransen. Runa och Strandlinjen fick olika preliminära förslag och samma slutvariant och mall. Cursor fann ingen kopia av Skal-mallens siffersektion i de två sajterna. Sådana kontroller säger vilka spår som går att hitta i koden. För att mäta hur en skickad bild eller ett utdrag påverkar utseendet behövs ett eget jämförelseprov.
+
+**Vilken väg tog ordern?** De sex körkvittona pekar på startsidans fritextfält och redovisar noll rader i `oc_debug_findings` för respektive chatt. Ingen av körningarna visar en byggorder från Sajtagentens chatt. För att belägga ett förslag från Alina och användarens svar finns ett separat [prov av den rosa guiden](./rosa-guiden.md).
+
+**Mobilpoängen.** Cursor nämnde utvecklingsöverlägget ”1 issue” i fall 1–4. Tabellen behåller de ursprungliga omdömena. Underlaget ger inget separat mått på hur mycket överlägget påverkade dem.
