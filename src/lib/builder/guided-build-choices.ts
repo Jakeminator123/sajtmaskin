@@ -11,6 +11,13 @@ import {
 
 export const GUIDED_BUILD_SOURCE = "guided-init";
 
+export type GuidedBuildInput = {
+  prompt: string;
+  choices: InitBuildChoices;
+  dossierIds?: string[];
+  variantId?: string;
+};
+
 /** Persist the same choices that the regular builder can edit before generation. */
 export const guidedBuildChoicesSchema = z.strictObject({
   buildTarget: z.enum(["auto", "website", "app"]),
@@ -30,6 +37,14 @@ export const guidedBuildChoicesSchema = z.strictObject({
   (choices) => !choices.primaryDossierId || choices.dossierIds?.includes(choices.primaryDossierId),
   { path: ["primaryDossierId"], message: "Huvudfunktionen måste finnas bland de valda funktionerna." },
 ) satisfies z.ZodType<InitBuildChoices>;
+
+export function prepareGuidedChoices({ choices, dossierIds, variantId }: GuidedBuildInput) {
+  return guidedBuildChoicesSchema.parse({
+    ...choices,
+    ...(dossierIds ? { dossierIds } : {}),
+    ...(variantId ? { variantId } : {}),
+  });
+}
 
 export function readGuidedChoices(source: unknown, payload: unknown): InitBuildChoices | null {
   if (source !== GUIDED_BUILD_SOURCE || !payload || typeof payload !== "object" || !("guidedChoices" in payload)) {

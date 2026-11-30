@@ -8,6 +8,7 @@ import {
   DEMO_FILM,
   consumeGuideAfterLogin,
   guideOrder,
+  guideHeroMediaForAdvice,
   initialGuide,
   playableVideoUrl,
   saveGuideForLogin,
@@ -196,7 +197,7 @@ describe("Rosa guidning på kundens exempelsajt", () => {
     try {
       render(<DemoSession><WorkspaceExample live /></DemoSession>);
       fireEvent.click(within(screen.getByRole("navigation", { name: "Val i skissen" })).getByRole("button", { name: "Utseende" }));
-      expect(screen.getByText(/Katalogens startbild/)).toBeTruthy();
+      expect(screen.getByText(/Skissen visar en exempelbild/)).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Video" }));
       fireEvent.click(screen.getByRole("button", { name: "Fråga Alina om mitt val" }));
       const apply = await screen.findByRole("button", { name: "Använd rådet i skissen" });
@@ -243,10 +244,26 @@ describe("Rosa guidning på kundens exempelsajt", () => {
     expect(image.choices).not.toHaveProperty("excludedDossierIds");
     const neutral = orderFor("En sida med våra öppettider.");
     expect(neutral.dossierIds).toEqual([]);
+    expect(neutral.choices.hero).toBeUndefined();
     expect(neutral.choices).not.toHaveProperty("excludedDossierIds");
     const footer = orderFor("Inga bilder i sidfoten. En startsida med öppettider.");
-    expect(footer.choices.hero?.kind).toBe("image");
+    expect(footer.choices.hero).toBeUndefined();
     expect(footer.choices).not.toHaveProperty("excludedDossierIds");
+  });
+
+  it("tar med katalogbilden när kunden bekräftar den eller flyttar den", () => {
+    const prompt = "Visa programmet för vår konferens.";
+    const draft = initialGuide(createInitialVersion(prompt, "auto"));
+    expect(draft.hero.kind).toBe("image");
+    expect(guideOrder(prompt, draft).choices.hero).toBeUndefined();
+    const withoutFilm = "Visa programmet för vår konferens utan video.";
+    const imageSuggestion = initialGuide(createInitialVersion(withoutFilm, "auto"));
+    expect(guideHeroMediaForAdvice(withoutFilm, imageSuggestion)).toBe("image");
+    expect(guideOrder(withoutFilm, imageSuggestion).choices.hero).toBeUndefined();
+    expect(guideOrder(prompt, { ...draft, mediaFrom: "customer" }).choices.hero).toEqual(draft.hero);
+    if (draft.hero.kind !== "image") throw new Error("Skissen ska innehålla en exempelbild");
+    const moved = { ...draft.hero, placement: "after-title" as const };
+    expect(guideOrder(prompt, { ...draft, placementFrom: "customer", hero: moved }).choices.hero).toEqual(moved);
   });
 
   it("återställer äldre kataloggissningar efter negation och bevarar uttryckliga medieval", () => {

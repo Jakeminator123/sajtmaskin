@@ -15,6 +15,8 @@ import {
   STAGE_LABELS,
   STRUCTURES,
   guideFeatures,
+  hasGuideHeroChoice,
+  guideHeroMediaForAdvice,
   selectedVariant,
   visualVariants,
   type Feature,
@@ -249,6 +251,8 @@ export function RosaGuidance({
               <h3 className="text-sm font-semibold text-pink-100">Din beställning</h3>
               <p className="whitespace-pre-line leading-relaxed text-white/75 [overflow-wrap:anywhere]">{prompt}</p>
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+                <dt className="text-white/65">Projekttyp</dt>
+                <dd>{draft.target === "app" ? "App" : draft.target === "site" ? "Hemsida" : "Byggaren väljer"}</dd>
                 <dt className="text-white/65">Sidor</dt>
                 <dd>{STRUCTURES[draft.structure]}</dd>
                 <dt className="text-white/65">Huvudfunktion</dt>
@@ -263,7 +267,7 @@ export function RosaGuidance({
                 <dd>{LOOKS[draft.look]}</dd>
                 <dt className="text-white/65">Vid rubriken</dt>
                 <dd>
-                  {describeHero(draft)}
+                  {hasGuideHeroChoice(draft) ? describeHero(draft) : "Byggaren väljer huvudmotiv"}
                 </dd>
               </dl>
               {connections}
@@ -339,6 +343,7 @@ function LiveAdvice({
     const run = alinaRun.current;
     pending.current = controller;
     setState("busy");
+    const heroMedia = guideHeroMediaForAdvice(prompt, draft);
     try {
       const response = await requestDemoAlina(
         "/api/demo/alina/advice",
@@ -353,7 +358,7 @@ function LiveAdvice({
           guidance: {
             buildTarget: draft.target === "site" ? "website" : draft.target,
             excludedDossierIds: draft.excludedFeatures,
-            heroMedia: draft.mediaFrom === "catalog" ? undefined : draft.hero.kind,
+            heroMedia,
             heroPlacement: draft.hero.kind === "none" || draft.placementFrom === "catalog" ? undefined : (draft.hero.placement === "before-title" ? "above" : "below"),
           },
         },
@@ -368,6 +373,7 @@ function LiveAdvice({
         const hero = payload.heroSuggestion;
         if (draft.stage === "variant" && draft.hero.kind !== "none" && allowed.includes(payload.choices[0]?.id) &&
             (draft.mediaFrom === "catalog" || draft.placementFrom === "catalog") &&
+            (!heroMedia || heroMedia === hero?.kind) &&
             (hero?.kind === "image" || hero?.kind === "video") && ["above", "below"].includes(hero.placement) && typeof hero.reason === "string" && hero.reason.trim())
           setHeroAdvice(hero);
         setState("done");
@@ -428,20 +434,21 @@ function HeroControls({
   building: boolean;
 }) {
   const [url, setUrl] = useState("");
+  const chosen = hasGuideHeroChoice(draft);
   return (
     <fieldset disabled={building} className="mt-4 border-t border-white/15 pt-2">
       <legend className="pr-2 text-sm font-semibold">Startsidans huvudmotiv</legend>
       <p className="mb-2 text-xs text-white/70">
-        {draft.mediaFrom === "catalog" && "Katalogens startbild är en miljöbild. "}
+        {!chosen && "Skissen visar en exempelbild. Välj Bild eller flytta den om du vill använda den på kundsajten. "}
         {draft.mediaFrom === "alina" && "Du använder Alinas förslag. "}
-        {describeHero(draft)}.
+        {chosen && describeHero(draft) + "."}
         {draft.placementFrom === "alina" && " Placeringen följer Alinas råd."}
       </p>
       <div className="flex flex-wrap gap-2">
         {(["image", "video", "none"] as const).map((kind) => (
           <button
             key={kind}
-            aria-pressed={draft.hero.kind === kind}
+            aria-pressed={chosen && draft.hero.kind === kind}
             type="button"
             className={smallButton + " aria-pressed:bg-pink-100/20"}
             onClick={() => {
@@ -511,7 +518,10 @@ function HeroControls({
         {video.message}
       </p>
       {video.blocked && (
-        <button type="button" className={smallButton + " mt-2"} onClick={video.keepCurrent}>
+        <button type="button" className={smallButton + " mt-2"} onClick={() => {
+          video.keepCurrent();
+          onChange({ mediaFrom: "customer" });
+        }}>
           {draft.hero.kind === "none" ? "Behåll enbart text" : "Behåll " + (draft.hero.kind === "image" ? "bilden" : "videon") + " som visas"}
         </button>
       )}

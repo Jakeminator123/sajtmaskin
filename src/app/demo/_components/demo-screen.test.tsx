@@ -236,7 +236,7 @@ describe("egen video i den guidade arbetsytan", () => {
     expect(screen.queryByLabelText("Startsidans video")).toBeNull();
     fireEvent.click(buildButton());
     expect(build).toHaveBeenCalledWith(expect.objectContaining({
-      prompt: "En ny frisörsalong", choices: expect.objectContaining({ hero: expect.objectContaining({ kind: "image" }) }),
+      prompt: "En ny frisörsalong", choices: expect.not.objectContaining({ hero: expect.anything() }),
     }));
   });
 });

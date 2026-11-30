@@ -2,15 +2,10 @@
 
 import { toBuilderStartHref } from "@/lib/ads/ads-click-params";
 import { useAuthStore } from "@/lib/auth/auth-store";
-import { GUIDED_BUILD_SOURCE, guidedBuildChoicesSchema } from "./guided-build-choices";
+import { GUIDED_BUILD_SOURCE, prepareGuidedChoices, type GuidedBuildInput } from "./guided-build-choices";
 import type { InitBuildChoices } from "./init-build-choices";
 
-export type GuidedBuildInput = {
-  prompt: string;
-  choices: InitBuildChoices;
-  dossierIds?: string[];
-  variantId?: string;
-};
+export type { GuidedBuildInput } from "./guided-build-choices";
 
 export class GuidedBuildLoginRequired extends Error {
   readonly status = 401;
@@ -65,11 +60,7 @@ async function createHandoff(prompt: string, choices: InitBuildChoices, attemptI
 export async function startGuidedBuild(input: GuidedBuildInput): Promise<string> {
   const prompt = input.prompt.trim();
   if (!prompt) throw new Error("Beskriv sajten innan du bygger.");
-  const choices = guidedBuildChoicesSchema.parse({
-    ...input.choices,
-    ...(input.dossierIds ? { dossierIds: input.dossierIds } : {}),
-    ...(input.variantId ? { variantId: input.variantId } : {}),
-  });
+  const choices = prepareGuidedChoices(input);
   const ownerId = useAuthStore.getState().user?.id;
   const identity = JSON.stringify([ownerId, prompt, choices]);
   if (attempt?.input !== identity) {

@@ -1,5 +1,5 @@
 import { DEFAULT_INIT_BUILD_CHOICES, type InitHeroChoice } from "@/lib/builder/init-build-choices";
-import type { GuidedBuildInput } from "@/lib/builder/guided-build-handoff";
+import type { GuidedBuildInput } from "@/lib/builder/guided-build-choices";
 import { PREVIEW_BACKDROP_VIDEO_SOURCES } from "@/lib/builder/preview-backdrop-media";
 import { ROSA_ADVICE_OPTIONS } from "@/lib/openclaw/alina-rosa-options";
 import type { SiteKind, SiteVersion } from "./mock-data";
@@ -126,7 +126,7 @@ export function initialGuide(version: SiteVersion, target: SiteType = "auto"): G
     excludedFeatures,
     look: requested(prompt, /minimal|avskal|stilren/i) ? "minimal" : requested(prompt, /\bvarm|personlig|mjuka färger/i) ? "warm" : "auto",
     hero,
-    mediaFrom: withoutImages || video || image || isTermFullyNegated(prompt, videos) ? "customer" : "catalog",
+    mediaFrom: withoutImages || video || image ? "customer" : "catalog",
     placementFrom: placement ? "customer" : "catalog",
     imageUrl,
     videoUrl: DEMO_FILM,
@@ -158,6 +158,15 @@ export function guideFeatures(draft: GuideDraft) {
   return draft.feature === "none" ? [] : [draft.feature, ...draft.extraFeatures];
 }
 
+export function hasGuideHeroChoice(draft: GuideDraft) {
+  return draft.hero.kind === "none" || draft.mediaFrom !== "catalog" || draft.placementFrom !== "catalog";
+}
+
+export function guideHeroMediaForAdvice(prompt: string, draft: GuideDraft): InitHeroChoice["kind"] | undefined {
+  if (draft.mediaFrom !== "catalog") return draft.hero.kind;
+  return isTermFullyNegated(prompt, videos) ? "image" : undefined;
+}
+
 export function guideOrder(prompt: string, draft: GuideDraft): GuidedBuildInput {
   const multi = draft.structure === "base-nextjs";
   const dossierIds = guideFeatures(draft);
@@ -175,7 +184,7 @@ export function guideOrder(prompt: string, draft: GuideDraft): GuidedBuildInput 
       pageCount: draft.structure === "auto" ? 0 : multi ? 3 : 1,
       style: draft.look,
       tone: draft.look === "auto" ? "auto" : draft.look === "warm" ? "warm" : "professional",
-      hero: draft.hero,
+      ...(hasGuideHeroChoice(draft) ? { hero: draft.hero } : {}),
     },
   };
 }
