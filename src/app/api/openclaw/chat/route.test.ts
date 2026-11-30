@@ -117,6 +117,28 @@ function request(body = JSON.stringify({ messages: [{ role: "user", content: "he
   return new NextRequest("http://localhost/api/openclaw/chat", { method: "POST", body });
 }
 
+it("returns simple arithmetic through Alina's normal stream without a gateway call", async () => {
+  const messages = [{role: "user", content: "Vad är 2+2?"}];
+  mocks.studio.mockReturnValue(true);
+  mocks.admin.mockResolvedValue({ok: true});
+  mocks.validateMessages.mockReturnValue({ok: true, messages});
+  const response = await POST(request(JSON.stringify({messages, alinaVoice: true})));
+  expect(await response.text()).toBe('data: {"choices":[{"delta":{"content":"Det blir 4."}}]}\n\ndata: [DONE]\n\n');
+  expect(mocks.gateway).not.toHaveBeenCalled();
+  expect(response.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_NOT_STARTED);
+});
+
+it("signals the voice format on a source answer and keeps citations in the written section", async () => {
+  mocks.studio.mockReturnValueOnce(true);
+  mocks.admin.mockResolvedValueOnce({ok: true});
+  mocks.answerReadTask.mockResolvedValueOnce(Response.json({answer: "En lång text.\n[ALINA-TAL] Slutsatsen.", sources: ["https://example.org/"]}));
+  const response = await POST(request(JSON.stringify({messages: [{role: "user", content: "Sök på webben."}], alinaVoice: true, readTask: {search: true}})));
+  expect(response.headers.get("x-alina-speech")).toBe("1");
+  expect(response.headers.has("x-alina-lane")).toBe(false);
+  const line = (await response.text()).split("\n")[0].slice("data: ".length);
+  expect(JSON.parse(line).choices[0].delta.content).toBe("En lång text.\n\nKällor:\nhttps://example.org/\n\n[ALINA-TAL]\nSlutsatsen.");
+});
+
 it("sends the gateway an accurate Auto role and movable builder views", async () => {
   const response = await POST(request());
   expect(response.status).toBe(200);

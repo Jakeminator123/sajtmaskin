@@ -11,6 +11,9 @@ import DemoBuilderPage from "./builder/page";
 import DemoLayout from "./layout";
 import DemoPage from "./page";
 
+const access = vi.hoisted(() => ({ hosted: vi.fn(), admin: vi.fn() }));
+vi.mock("@/lib/avatar/alina-hosted", () => ({ hostedAlina: access.hosted }));
+vi.mock("@/lib/auth/admin", () => ({ getAdminUserForPage: access.admin }));
 vi.mock("next/navigation", () => ({
   notFound() { throw new Error("404"); },
   redirect(url: string) { throw new Error(url); },
@@ -18,14 +21,27 @@ vi.mock("next/navigation", () => ({
 vi.mock("../builder/BuilderPageClient", () => ({ BuilderPageClient: () => null }));
 vi.mock("./_components/demo-start", () => ({ DemoStart: () => null }));
 vi.mock("./_components/demo-workspace", () => ({ DemoWorkspace: () => null }));
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
 
 describe("ingångar till byggaren och demon", () => {
+  it.each([
+    ["preview", true, true, true],
+    ["preview", true, false, false],
+    ["preview", false, true, false],
+    ["production", true, true, false],
+  ] as const)("väljer Alinas samtal vid %s, talserver=%s, admin=%s", async (env, hosted, admin, expected) => {
+    vi.stubEnv("VERCEL_ENV", env);
+    access.hosted.mockReturnValue(hosted);
+    access.admin.mockResolvedValue({ ok: admin });
+    expect((await DemoBuilderPage()).props.liveAlina).toBe(expected);
+    expect(access.admin).toHaveBeenCalledTimes(hosted && env !== "production" ? 1 : 0);
+  });
   it("öppnar start och arbetsyta på var sin demoadress samt riktiga projekt i /builder", async () => {
     vi.stubEnv("VERCEL_ENV", "preview");
     expect(DemoPage().type).toBe(DemoStart);
-    expect(DemoBuilderPage().type).toBe(DemoWorkspace);
-    expect(DemoLayout({ children: DemoBuilderPage() }).type).toBe(DemoSession);
+    const workspace = await DemoBuilderPage();
+    expect(workspace.type).toBe(DemoWorkspace);
+    expect(DemoLayout({ children: workspace }).type).toBe(DemoSession);
     const page = await BuilderPage({ searchParams: Promise.resolve({ project: "min-sajt" }) });
     expect(page.type).toBe(BuilderPageClient);
   });
@@ -52,7 +68,8 @@ describe("ingångar till byggaren och demon", () => {
   it("håller demon och den gamla labbadressen stängda i produktion", async () => {
     vi.stubEnv("VERCEL_ENV", "production");
     expect(() => DemoLayout({ children: DemoPage() })).toThrow("404");
-    expect(() => DemoLayout({ children: DemoBuilderPage() })).toThrow("404");
+    const workspace = await DemoBuilderPage();
+    expect(() => DemoLayout({ children: workspace })).toThrow("404");
     expect(oldLabRedirect(new NextRequest("https://example.com/builder-lab?demo=1")).status).toBe(404);
     expect((await BuilderPage({ searchParams: Promise.resolve({ ui: "classic" }) })).type).toBe(BuilderPageClient);
   });
