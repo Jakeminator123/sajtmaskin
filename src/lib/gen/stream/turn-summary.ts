@@ -24,10 +24,12 @@ import { appendStreamWarning, splitTrailingStreamWarning } from "@/lib/builder/s
  * quoted back. The receipt only knows that the version is SAVED: it never
  * says the change is visible — the preview may show it minutes later.
  * Honest about what was NOT applied (shrink guard, structural guard), about
- * a blocked preview, and, on the first build, about invented business facts.
- * File names and automatic repairs go in a trailing paragraph that starts
- * with `TURN_SUMMARY_TECHNICAL_PREFIX`; the chat folds it into the
- * details drawer. Stored as plain text, so old messages render as before.
+ * a blocked preview, about what the automatic check found and could not fix,
+ * and, on the first build, about invented business facts.
+ * File names, automatic repairs and the unfixed findings go in a trailing
+ * paragraph that starts with `TURN_SUMMARY_TECHNICAL_PREFIX`; the chat folds
+ * it into the details drawer. Stored as plain text, so old messages render
+ * as before.
  */
 
 /**
@@ -74,6 +76,13 @@ export type TurnSummaryInput = {
   rejectedStructural?: ReadonlyArray<{ file: string }> | null;
   /** Preview was blocked before boot (preflight). */
   previewBlocked?: boolean;
+  /**
+   * What the automatic check still reports after its fix loop. Without it
+   * the receipt said "Klart" 13 versions in a row while header and footer
+   * links stayed dead, and the owner asked for the same fix four times
+   * (prod chat 92c84c88, 2026-11-26..30).
+   */
+  unresolvedFindings?: ReadonlyArray<{ id: string; detail: string }> | null;
 };
 
 /** Lenient `files_json` reader: bad JSON or a non-array yields no files (→ no summary). */
@@ -295,6 +304,82 @@ function smallFixesSentence(count: number): string {
   return `Jag rättade ${count === 1 ? "ett småfel" : `${count} småfel`} i koden automatiskt (sådant som saknade importer).`;
 }
 
+/** Findings spelled out in the technical paragraph before "Och N till". */
+const NAMED_FINDINGS_MAX = 3;
+/** A finding is free text from the check and can run to a paragraph. */
+const FINDING_DETAIL_MAX_CHARS = 160;
+
+/**
+ * Product-postcheck / design-mode noise that must never enter the chat
+ * receipt. `fake_form` fires on every F2 demo contact form (they are
+ * intentionally unwired until F3); quoting it would re-alarm every turn
+ * while the owner already knows the form is a mock.
+ */
+const RECEIPT_NOISE_FINDING_IDS = new Set([
+  "fake_form",
+  "cta_no_handler",
+]);
+
+/**
+ * Pick which residual verifier findings the owner should see in the
+ * receipt. Design mode (not F3) keeps force-promoted nav/footer issues and
+ * drops the known demo-form / CTA noise; F3 keeps every residual blocking
+ * finding except the same noise denylist.
+ */
+export function selectUnresolvedFindingsForReceipt(
+  findings: ReadonlyArray<{ id: string; detail: string }> | null | undefined,
+  previewPolicy?: string | null,
+): Array<{ id: string; detail: string }> {
+  const list = (findings ?? []).filter((finding) => {
+    const id = String(finding?.id ?? "").trim();
+    if (!id || RECEIPT_NOISE_FINDING_IDS.has(id)) return false;
+    const detail = String(finding?.detail ?? "").replace(/\s+/g, " ").trim();
+    return Boolean(detail || id);
+  });
+  if (previewPolicy === "fidelity3") return list.map((f) => ({ id: f.id, detail: f.detail }));
+  // F2/design: surface force-blocking product issues (dead nav/footer) and
+  // anything else that reached the blocking lane — the denylist above already
+  // removed the demo-form chatter that made an earlier receipt plan too noisy.
+  return list.map((f) => ({
+    id: String(f.id),
+    detail: String(f.detail ?? ""),
+  }));
+}
+
+/**
+ * One line per finding. Whitespace is collapsed because a detail can span
+ * several lines (bullet lists), and a blank line inside the technical
+ * paragraph would push the rest of it out of the details drawer.
+ */
+function unresolvedFindingTexts(
+  findings: ReadonlyArray<{ id: string; detail: string }> | null | undefined,
+): string[] {
+  return (findings ?? []).flatMap((finding) => {
+    const text = String(finding?.detail ?? "").replace(/\s+/g, " ").trim();
+    const fallback = String(finding?.id ?? "").trim();
+    return text || fallback ? [text || fallback] : [];
+  });
+}
+
+function unresolvedFindingsSentence(count: number): string {
+  return `Min automatiska kontroll hittade ${count === 1 ? "en sak" : `${count} saker`} som jag inte lyckades rätta — säg till om du vill att jag försöker igen.`;
+}
+
+function clipFindingText(text: string): string {
+  if (text.length > FINDING_DETAIL_MAX_CHARS) {
+    return `${text.slice(0, FINDING_DETAIL_MAX_CHARS).trimEnd()}…`;
+  }
+  return /[.!?…]$/.test(text) ? text : `${text}.`;
+}
+
+function unresolvedFindingsDetail(texts: ReadonlyArray<string>): string {
+  const named = texts.slice(0, NAMED_FINDINGS_MAX).map(clipFindingText);
+  const rest = texts.length - named.length;
+  const list =
+    named.length === 1 ? named[0] : named.map((text, i) => `(${i + 1}) ${text}`).join(" ");
+  return `Kvar att rätta: ${list}${rest > 0 ? ` Och ${rest} till.` : ""}`;
+}
+
 function uniqueLabels(labels: ReadonlyArray<string> | null | undefined): string[] {
   return Array.from(
     new Set((labels ?? []).map((label) => String(label ?? "").trim()).filter(Boolean)),
@@ -324,6 +409,7 @@ export function buildTurnSummary(input: TurnSummaryInput): string | null {
     rejectedShrinks,
     rejectedStructural,
     previewBlocked = false,
+    unresolvedFindings,
   } = input;
 
   if (!files || files.length === 0) return null;
@@ -392,6 +478,16 @@ export function buildTurnSummary(input: TurnSummaryInput): string | null {
   }
 
   if (autofixFixCount > 0) technical.push(smallFixesSentence(autofixFixCount));
+
+  // After "what I kept" (which qualifies what changed) and before the preview
+  // sentence, so the receipt still ends on the next step. Only on a turn the
+  // owner asked for: the invitation to try again answers their request, and
+  // an automatic repair pass keeps its one-line receipt.
+  const unresolved = isRepair ? [] : unresolvedFindingTexts(unresolvedFindings);
+  if (unresolved.length > 0) {
+    sentences.push(unresolvedFindingsSentence(unresolved.length));
+    technical.push(unresolvedFindingsDetail(unresolved));
+  }
 
   // The receipt knows the version is saved, not that the preview shows it.
   if (previewBlocked) {
