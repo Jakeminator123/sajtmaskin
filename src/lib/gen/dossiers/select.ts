@@ -38,6 +38,7 @@ export interface SelectDossiersOptions {
   requestedCapabilities?: string[];
   /** Exact catalog picks can disambiguate siblings, within the already-scoped capabilities. */
   pinnedDossierIds?: readonly string[];
+  excludedDossierIds?: ReadonlySet<string>;
   /** Fallback: read `requestedCapabilities` off the brief object. */
   brief?: Record<string, unknown> | null;
   /**
@@ -303,11 +304,12 @@ function pickForCapability(
   promptText: string | null,
   pinnedDossierId?: string,
   contractProviderKey?: string,
+  excludedDossierIds?: ReadonlySet<string>,
 ): {
   entry: DossierEntry;
   reason: SelectedDossier["reason"];
 } | null {
-  const candidates = getDossiersByCapability(cap);
+  const candidates = getDossiersByCapability(cap).filter((entry) => !excludedDossierIds?.has(entry.id));
   if (candidates.length === 0) return null;
   // Sort first so both the default-search and the fallback are deterministic
   // even if two dossiers accidentally have defaultForCapability=true (last-
@@ -328,6 +330,7 @@ function pickForCapability(
   // dossier under `auth`), so neither the capability default nor a prompt
   // keyword may override it.
   if (pinnedDossierId) {
+    if (excludedDossierIds?.has(pinnedDossierId)) return null;
     const pinned = sorted.find((c) => c.id === pinnedDossierId);
     if (pinned) return { entry: pinned, reason: "dependency-pin" };
   }
@@ -407,7 +410,7 @@ export function selectDossiersForRequest(
   const byCapability: Record<string, string[]> = {};
 
   for (const cap of capabilities) {
-    const pick = pickForCapability(cap, promptText, pins.get(cap), providerByCapability.get(cap));
+    const pick = pickForCapability(cap, promptText, pins.get(cap), providerByCapability.get(cap), opts.excludedDossierIds);
     if (!pick) continue;
     const entry: DossierEntry = {
       ...pick.entry,

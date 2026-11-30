@@ -893,6 +893,24 @@ export function detectExplicitPageCount(prompt: string): number | null {
   return null;
 }
 
+function briefPagePath(page?: BriefPageLike | null) {
+  return normalizeRoutePath(asString(page?.path) || inferPathFromPageName(asString(page?.name)));
+}
+
+export function filterExcludedFeaturePages(
+  brief: Record<string, unknown> | null,
+  paths: ReadonlySet<string>,
+  excludedCapabilities: readonly string[],
+) {
+  if (!paths.size || !Array.isArray(brief?.pages)) return brief;
+  const keepPages = brief.pages.filter((page) => !paths.has(briefPagePath(page)));
+  if (!excludedCapabilities.includes("gallery-lightbox")) return { ...brief, pages: keepPages };
+  // "gallery" is a distinct Deep Brief section type. Other photo-bearing sections stay intact.
+  return { ...brief, pages: keepPages.map((page) => Array.isArray(page?.sections)
+    ? { ...page, sections: page.sections.filter((section: { type?: string } | null) => section?.type !== "gallery") }
+    : page) };
+}
+
 export function buildRoutesFromBrief(
   brief: Record<string, unknown> | null | undefined,
 ): RouteLike[] {
@@ -903,9 +921,7 @@ export function buildRoutesFromBrief(
 
   const routes: RouteLike[] = [];
   for (const page of pages.slice(0, 10)) {
-    const explicitPath = asString(page?.path);
-    const inferredPath = inferPathFromPageName(asString(page?.name));
-    const path = normalizeRoutePath(explicitPath || inferredPath || "/");
+    const path = briefPagePath(page);
     const name = asString(page?.name) || (path === "/" ? "Home" : "Page");
     const purpose = asString(page?.purpose);
     const intent = purpose
@@ -1002,8 +1018,10 @@ export function applyScaffoldDefaults(
   buildIntent: BuildIntent,
   resolvedScaffold: ScaffoldManifest | null,
   routes: RouteLike[],
+  excludedPaths?: ReadonlySet<string>,
 ): void {
   for (const route of getScaffoldDefaultRoutes(buildIntent, resolvedScaffold)) {
+    if (excludedPaths?.has(normalizeRoutePath(route.path))) continue;
     upsertRoute(routes, route);
   }
 }

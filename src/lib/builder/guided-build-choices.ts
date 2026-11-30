@@ -1,6 +1,7 @@
 import { z } from "zod/v4";
 import {
   initDossierIdsSchema,
+  normalizeInitDossierExclusions,
   initHeroChoiceSchema,
   initRegistryIdSchema,
   MAX_PAGE_COUNT_CHOICE,
@@ -32,11 +33,12 @@ export const guidedBuildChoicesSchema = z.strictObject({
   hero: initHeroChoiceSchema.optional(),
   variantId: initRegistryIdSchema.optional(),
   dossierIds: initDossierIdsSchema.optional(),
+  excludedDossierIds: initDossierIdsSchema.optional(),
   primaryDossierId: initRegistryIdSchema.optional(),
 }).refine(
   (choices) => !choices.primaryDossierId || choices.dossierIds?.includes(choices.primaryDossierId),
   { path: ["primaryDossierId"], message: "Huvudfunktionen måste finnas bland de valda funktionerna." },
-) satisfies z.ZodType<InitBuildChoices>;
+).transform(normalizeInitDossierExclusions) satisfies z.ZodType<InitBuildChoices>;
 
 export function prepareGuidedChoices({ choices, dossierIds, variantId }: GuidedBuildInput) {
   return guidedBuildChoicesSchema.parse({

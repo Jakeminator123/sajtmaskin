@@ -207,6 +207,7 @@ export function buildRoutePlan(params: {
   resolvedScaffold: ScaffoldManifest | null;
   generationMode?: "init" | "followUp";
   existingRoutePaths?: string[];
+  excludedFeatureRoutePaths?: ReadonlySet<string>;
   /**
    * Project locale used to dedupe locale-alternate route pairs (e.g. /blogg vs
    * /blog, /kontakt vs /contact). Defaults to "sv" because Sajtmaskin's
@@ -378,10 +379,10 @@ export function buildRoutePlan(params: {
     });
   }
 
-  if (useFollowUpFreeze && explicitRouteRemovals.size > 0) {
+  if (explicitRouteRemovals.size || params.excludedFeatureRoutePaths?.size) {
     for (let i = routes.length - 1; i >= 0; i -= 1) {
       const normalizedPath = normalizeRoutePath(routes[i]!.path);
-      if (normalizedPath !== "/" && explicitRouteRemovals.has(normalizedPath)) {
+      if (normalizedPath !== "/" && (explicitRouteRemovals.has(normalizedPath) || params.excludedFeatureRoutePaths?.has(normalizedPath))) {
         routes.splice(i, 1);
       }
     }
@@ -414,7 +415,7 @@ export function buildRoutePlan(params: {
     earlyExplicitPageCount !== null &&
     countCeilingRoutes(routes) >= earlyExplicitPageCount;
   if (!useFollowUpFreeze && !skipScaffoldDefaults) {
-    applyScaffoldDefaults(buildIntent, resolvedScaffold, routes);
+    applyScaffoldDefaults(buildIntent, resolvedScaffold, routes, params.excludedFeatureRoutePaths);
   }
   const scaffoldAddedPaths = new Set(
     routes
