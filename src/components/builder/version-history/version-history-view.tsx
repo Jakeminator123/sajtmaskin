@@ -688,6 +688,8 @@ export function VersionHistory({
         </div>
       </div>
       <VersionHistoryDialogs
+        diagnosticsIsLatest={versionList.some((row) =>
+          (row.id || row.versionId) === diagnosticsVersionId && versionRowSortKey(row) === latestRowSortKey)}
         chatId={chatId}
         lifecycleStage={lifecycleStage}
         versionList={versionList}

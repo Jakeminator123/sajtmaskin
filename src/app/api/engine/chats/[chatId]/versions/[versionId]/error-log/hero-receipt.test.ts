@@ -57,7 +57,7 @@ function result(revision: string, status = "verified", category = "product_postc
 
 beforeEach(() => {
   vi.resetAllMocks();
-  scope.mockResolvedValue({ version: { id: "version", files_revision: "current" } });
+  scope.mockResolvedValue({ version: { id: "version", files_revision: "current", lifecycle_stage: "design" } });
   readLogs.mockResolvedValue([result("current")]);
   readChoice.mockResolvedValue(requested);
 });
@@ -66,6 +66,7 @@ describe("scoped hero receipt", () => {
   it("shows the current checked order and omits the customer's signed URL", async () => {
     const data = await (await read()).json();
     expect(readChoice).toHaveBeenCalledWith("version", "current");
+    expect(data.summary.heroCorrectionRevision).toBe("current");
     expect(data.summary.heroReceipt).toEqual({
       requested: order, status: "verified", viewports: { desktop: "verified", mobile: "verified" },
       detail: "Webbläsaren spelade upp den valda videon före rubriken med inbyggda kontroller.",

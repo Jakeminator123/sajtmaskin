@@ -36,6 +36,8 @@ import type { DossierIntegrationDecision } from "../contract/provider-compatibil
 import type { InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
 
 export interface OrchestrationInput {
+  /** Verified hero-only correction for one existing version; never inherited from the snapshot. */
+  confirmedHeroCorrection?: InitBuildChoicesMeta["heroChoice"];
   /** Explicit init selections retained separately from the inferred result. */
   initBuildChoices?: InitBuildChoicesMeta;
   prompt: string;

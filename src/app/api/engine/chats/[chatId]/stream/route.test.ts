@@ -12,6 +12,10 @@ vi.mock("@/lib/api/engine/chats/chat-message-stream-post", () => ({
 const sendMessageSchemaSafeParse = vi.hoisted(() => vi.fn());
 const getEngineChatByIdForRequest = vi.hoisted(() => vi.fn());
 const getGuidedChoicesForFirstChat = vi.hoisted(() => vi.fn());
+const getVersionHeroChoice = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db/services/generation-telemetry", async (original) => ({
+  ...(await original<typeof import("@/lib/db/services/generation-telemetry")>()), getVersionHeroChoice,
+}));
 vi.mock("@/lib/db/services/guided-chat-order", () => ({ getGuidedChoicesForFirstChat }));
 const getChatByV0ChatIdForRequest = vi.hoisted(() => vi.fn());
 const resolveFollowUpPreviousFiles = vi.hoisted(() => vi.fn());
@@ -1136,6 +1140,67 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
     expect(response.status).toBe(200);
     expect(createGenerationPipeline).toHaveBeenCalled();
+  });
+
+  describe("explicit hero correction", () => {
+    const revision = "12".repeat(16);
+    const hero = { kind: "video", url: "https://assets.test/correct.mp4?original=1", placement: "after-title" };
+    const head = { id: "v1", files_revision: revision, lifecycle_stage: "design" };
+    const correction = { heroCorrectionFilesRevision: revision, engineBaseVersionId: "v1" };
+    async function post(meta: object, newestId = "v1", baseRevision = revision) {
+      const latest = { ...head, id: newestId };
+      getVersionsByChat.mockResolvedValue([latest]);
+      resolveFollowUpPreviousBase.mockResolvedValue({
+        versionId: "v1", filesRevision: baseRevision, selectedDossierEnvKeys: [],
+        files: [{ path: "src/app/page.tsx", content: "export default function Page() {return <main/>}" }],
+      });
+      const { sendMessageSchema } = await vi.importActual<typeof import("@/lib/validations/chat-schemas")>("@/lib/validations/chat-schemas");
+      sendMessageSchemaSafeParse.mockImplementationOnce((body) => sendMessageSchema.safeParse(body));
+      createGenerationPipeline.mockReturnValue(buildPipelineStream([{ event: "done", data: {} }]));
+      return POST(new Request("https://example.test/api/engine/chats/chat_1/stream", {
+        method: "POST", body: JSON.stringify({ message: "Tillämpa mitt heroval på startsidan.", thinking: true, meta }),
+      }), { params: Promise.resolve({ chatId: "chat_1" }) });
+    }
+    afterEach(() => { getVersionsByChat.mockResolvedValue([]); });
+
+    it("uses only the order read from the exact owned base revision", async () => {
+      getVersionHeroChoice.mockResolvedValueOnce(hero);
+      const response = await post({ ...correction, heroChoice: { kind: "none" }, dossierIds: ["clerk-auth"] });
+      expect(response.status).toBe(200);
+      await readSseEvents(response);
+      expect(getVersionHeroChoice).toHaveBeenCalledWith("v1", revision, "chat_1");
+      const input = resolveOrchestrationBase.mock.calls[0][0];
+      expect(input.generationMode).toBe("followUp");
+      expect(input.confirmedHeroCorrection).toEqual(hero);
+      expect(input.initBuildChoices).toBeUndefined();
+      expect(createGenerationPipeline.mock.calls[0][0].prompt).toContain(hero.url);
+      expect(createGenerationPipeline.mock.calls[0][0].prompt).toContain("after the main heading");
+    });
+    it.each([["v2", revision], ["v1", "34".repeat(16)]])(
+      "rejects a stale version or changed file content before lookup or charging (%s, %s)",
+      async (newestId, baseRevision) => {
+        expect((await post(correction, newestId, baseRevision)).status).toBe(409);
+        expect(getVersionHeroChoice).not.toHaveBeenCalled();
+        expect(prepareCredits).not.toHaveBeenCalled();
+        expect(addMessage).not.toHaveBeenCalled();
+      },
+    );
+    it("rejects a missing receipt or foreign chat without generating", async () => {
+      getVersionHeroChoice.mockResolvedValueOnce(undefined);
+      expect((await post(correction)).status).toBe(409);
+      getEngineChatByIdForRequest.mockResolvedValueOnce(null);
+      expect((await post(correction)).status).toBe(404);
+      expect(getVersionHeroChoice).toHaveBeenCalledTimes(1);
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+    it("leaves free text and untrusted init metadata on the ordinary follow-up policy", async () => {
+      const response = await post({ engineBaseVersionId: "v1", heroChoice: hero });
+      expect(response.status).toBe(200);
+      await readSseEvents(response);
+      expect(getVersionHeroChoice).not.toHaveBeenCalled();
+      expect(resolveOrchestrationBase.mock.calls[0][0].confirmedHeroCorrection).toBeUndefined();
+      expect(resolveOrchestrationBase.mock.calls[0][0].initBuildChoices).toBeUndefined();
+    });
   });
 
   describe("the first design after answering a guided project's clarification", () => {

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { VersionDiagnosticsDialog } from "./VersionDiagnosticsDialog";
+import { registerBuilderBridge } from "@/lib/openclaw/builder-bridge";
 
 const { dispatchAutoFixEventMock } = vi.hoisted(() => ({
   dispatchAutoFixEventMock: vi.fn(),
@@ -16,6 +17,29 @@ afterEach(() => {
 });
 
 describe("VersionDiagnosticsDialog", () => {
+  it("sends the current receipt's revision through the normal chat only on explicit confirmation", async () => {
+    const revision = "a".repeat(32);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      success: true, logs: [], summary: { heroCorrectionRevision: revision,
+        heroReceipt: { requested: { kind: "none" }, status: "mismatch" } },
+    })));
+    const sendMessage = vi.fn(async () => ({ status: "started", via: "stream" } as const));
+    const unregister = registerBuilderBridge({
+      getChatId: () => "c1", getActiveVersionId: () => "v1", canSend: () => true, sendMessage, cancelGeneration: vi.fn(),
+    });
+    try {
+      const props = { chatId: "c1", versionId: "v1", open: true, onOpenChange: vi.fn() };
+      const view = render(<VersionDiagnosticsDialog {...props} />);
+      await screen.findByRole("heading", { name: "Ditt heroval" });
+      expect(screen.queryByRole("button", { name: "Tillämpa mitt heroval" })).toBeNull();
+      view.rerender(<VersionDiagnosticsDialog {...props} isLatestVersion />);
+      expect(sendMessage).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Tillämpa mitt heroval" }));
+      expect(sendMessage).toHaveBeenCalledWith("Tillämpa mitt heroval på startsidan.", {
+        engineBaseVersionIdOverride: "v1", heroCorrectionFilesRevision: revision,
+      });
+    } finally { unregister(); }
+  });
   it("shows the requested medium, placement and current verdict in version diagnostics", async () => {
     const fetcher = vi.fn(async () => Response.json({
       success: true,

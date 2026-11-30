@@ -280,6 +280,7 @@ export async function GET(request: Request, ctx: RouteParams) {
     const summary = {
       ...buildErrorLogSummary(logs),
       ...(includeHero && { heroReceipt: buildVersionHeroReceipt(order, logs, revision) }),
+      ...(order && revision && version.lifecycle_stage === "design" && { heroCorrectionRevision: revision }),
     };
     return NextResponse.json({ success: true, stored: true, logs, summary }, {
       headers: { "Cache-Control": "private, no-store" },

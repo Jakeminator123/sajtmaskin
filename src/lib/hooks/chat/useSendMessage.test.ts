@@ -331,6 +331,22 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
     const meta = (capturedBody?.meta ?? {}) as Record<string, unknown>;
     expect(meta.engineBaseVersionId).toBe("ver_current");
     expect(meta.engineLatestKnownVersionId).toBe("ver_current");
+    expect(meta.heroCorrectionFilesRevision).toBeUndefined();
+  });
+
+  it("pins a version and its confirmed hero revision without auto-rebasing a stale correction", async () => {
+    const revision = "a".repeat(32);
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body));
+      return Response.json({ error: "Herovalet har ändrats.", code: "hero_correction_unavailable" }, { status: 409 });
+    });
+    const { result } = createHarness({ activeVersionId: "ver_current" });
+    const outcome = await send(result, "Tillämpa mitt heroval på startsidan.", {
+      engineBaseVersionIdOverride: "ver_current", heroCorrectionFilesRevision: revision,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(capturedBody?.meta).toMatchObject({ engineBaseVersionId: "ver_current", heroCorrectionFilesRevision: revision });
+    expect(outcome).toEqual({ status: "rejected", reason: "hero_correction_unavailable", turnRecorded: false });
   });
 
   // S3 client half: an explicit base override (F3 "Bygg integrationer" /

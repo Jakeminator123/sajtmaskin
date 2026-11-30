@@ -344,6 +344,9 @@ export function useSendMessage(
         if (trimmedVersionId) {
           promptMeta.engineBaseVersionId = trimmedVersionId;
         }
+        if (options.heroCorrectionFilesRevision && usedEngineBaseVersionOverride) {
+          promptMeta.heroCorrectionFilesRevision = options.heroCorrectionFilesRevision;
+        }
         // 5-2 stale-base gate (client half): on a regular follow-up the base is
         // the user's current builder selection, so tell the server which
         // version we believe is newest. The server returns 409 instead of
@@ -640,6 +643,13 @@ export function useSendMessage(
           }
           if (handleStaleBaseVersion(response.status, errorData)) {
             return { status: "rejected", reason: "stale_base_version", turnRecorded: false };
+          }
+          if (response.status === 409 && errorData?.code === "hero_correction_unavailable") {
+            const message = "Öppna versionsdiagnostiken igen för att kontrollera det aktuella herovalet.";
+            toast.error(message);
+            mutateVersions();
+            settleRejectedTurn(message);
+            return { status: "rejected", reason: "hero_correction_unavailable", turnRecorded: false };
           }
           if (isSajtmaskinAuthRequired(errorData)) {
             savePendingBuilderDraft({

@@ -665,7 +665,9 @@ export async function resolveOrchestrationBase(
     inheritQualityTargetFromPriorVersion(
       input.chatId,
       deriveBuildSpec({
-        initBuildChoices,
+        initBuildChoices: resolvedMode === "followUp" && !input.importedRepoMode && input.confirmedHeroCorrection
+          ? { heroChoice: input.confirmedHeroCorrection }
+          : initBuildChoices,
         prompt: buildSpecPrompt ?? prompt,
         buildIntent: effectiveBuildIntent,
         generationMode: resolvedMode,

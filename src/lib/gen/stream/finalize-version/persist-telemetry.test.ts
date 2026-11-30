@@ -56,6 +56,25 @@ describe("persistTelemetryRecord — dossier-val (Fas 0)", () => {
     createGenerationTelemetryRecord.mockResolvedValue({ id: "tel_1" });
   });
 
+  it("binds just the confirmed hero to the new follow-up version's written contents", async () => {
+    const { resolveOrchestrationBase } = await import("@/lib/gen/orchestrate/resolve-base");
+    const hero = { kind: "video", placement: "after-title", url: "https://assets.test/test.mp4" } as const;
+    const { buildSpec } = await resolveOrchestrationBase({
+      prompt: "Tillämpa mitt heroval på startsidan.", buildIntent: "website", scaffoldMode: "manual",
+      scaffoldId: "landing-page", previousFilesCount: 2, generationMode: "followUp",
+      initBuildChoices: { variantId: "old-variant", dossierIds: ["old-dossier"], heroChoice: { kind: "none" } },
+      confirmedHeroCorrection: hero,
+    }, { includeRemoteUiRecipes: false });
+    expect(buildSpec.initBuildChoices).toEqual({ heroChoice: hero });
+    const assessedFilesJson = JSON.stringify([{ path: "app/page.tsx", content: "<main/>" }]);
+    await persistTelemetryRecord(makeParams({ versionId: "version_2", assessedFilesJson, buildSpec }));
+    expect(createGenerationTelemetryRecord).toHaveBeenCalledWith(expect.objectContaining({
+      versionId: "version_2", assessedFilesJson, meta: expect.objectContaining({
+        buildSpec: expect.objectContaining({ initBuildChoices: { heroChoice: hero } }),
+      }),
+    }));
+  });
+
   it("attaches the requested source and composition to the saved version", async () => {
     const { resolveOrchestrationBase } = await import("@/lib/gen/orchestrate/resolve-base");
     const choices = {

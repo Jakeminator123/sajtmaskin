@@ -14,6 +14,8 @@ import type { EngineVersionLifecycleStage } from "@/lib/db/engine-version-lifecy
 import { openDossiersPanel } from "@/lib/builder/project-env-events";
 import { describePreviewDiagnosticCode } from "@/lib/gen/preview/diagnostics";
 import { dispatchAutoFixEvent } from "@/lib/hooks/chat/auto-fix-events";
+import { getBuilderBridge } from "@/lib/openclaw/builder-bridge";
+import { toast } from "sonner";
 import {
   Dialog,
   DialogContent,
@@ -35,6 +37,7 @@ type VersionDiagnosticsLog = {
 
 type DiagnosticsSummary = {
   heroReceipt?: VersionHeroReceipt;
+  heroCorrectionRevision?: string;
   total: number;
   activeTotal?: number;
   latestPassId?: string | null;
@@ -82,6 +85,7 @@ type Props = {
   chatId: string | null;
   versionId: string | null;
   versionLabel?: string | null;
+  isLatestVersion?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /**
@@ -200,6 +204,7 @@ export function VersionDiagnosticsDialog({
   chatId,
   versionId,
   versionLabel = null,
+  isLatestVersion = false,
   open,
   onOpenChange,
   lifecycleStage = null,
@@ -403,6 +408,23 @@ export function VersionDiagnosticsDialog({
     log.category !== "product_postcheck.skipped";
   const canAutoFix = activeLogs.some(isAutoFixableLog);
 
+  const correctionRevision = isLatestVersion && currentSummary?.heroReceipt?.requested
+    ? currentSummary.heroCorrectionRevision
+    : null;
+  const handleHeroCorrection = () => {
+    if (!chatId || !versionId || !correctionRevision) return;
+    const bridge = getBuilderBridge();
+    if (!bridge || bridge.getChatId() !== chatId || bridge.getActiveVersionId() !== versionId || !bridge.canSend()) {
+      toast.error("V채lj den senaste versionen och v채nta tills byggaren 채r ledig.");
+      return;
+    }
+    onOpenChange(false);
+    void bridge.sendMessage("Till채mpa mitt heroval p책 startsidan.", {
+      engineBaseVersionIdOverride: versionId,
+      heroCorrectionFilesRevision: correctionRevision,
+    }).catch(() => toast.error("Korrigeringen kunde inte skickas."));
+  };
+
   const handleAutoFix = () => {
     if (!chatId || !versionId) return;
     const reasons = Array.from(
@@ -471,6 +493,11 @@ export function VersionDiagnosticsDialog({
               <p>Dator � {heroStatusLabels[currentSummary.heroReceipt.viewports.desktop]} / Mobil � {heroStatusLabels[currentSummary.heroReceipt.viewports.mobile]}</p>
             )}
             {currentSummary.heroReceipt.detail && <p>{currentSummary.heroReceipt.detail}</p>}
+            {correctionRevision && (
+              <Button type="button" size="sm" variant="outline" className="mt-2" onClick={handleHeroCorrection}>
+                Till채mpa mitt heroval
+              </Button>
+            )}
           </section>
         )}
         {latestPreviewDescription ? (

@@ -47,6 +47,7 @@ import { buildEngineStreamResponse } from "../stream-error-response";
 import { resolveConfiguredEnvKeys } from "../configured-env-keys";
 import type { createCommitCreditsOnce } from "../credits-handler";
 import { buildFollowUpOrchestrationInput } from "../follow-up-orchestration-input";
+import { describeInitHero, type InitHeroChoice } from "@/lib/builder/init-build-choices";
 import { buildBoundedChatHistory } from "../follow-up-history";
 import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
 import type { F3ContinuationDecision } from "./f3-continuation-phase";
@@ -54,6 +55,7 @@ import { buildQaShortCircuitStream, generateQaShortCircuitText } from "./qa-shor
 
 /** Runs the codegen turn end-to-end and returns the streaming Response. */
 export async function runCodegenTurn(params: {
+  confirmedHeroCorrection?: InitHeroChoice;
   req: Request;
   chatId: string;
   promptStartedAt: number;
@@ -312,6 +314,7 @@ export async function runCodegenTurn(params: {
     tier3BuildSpec: fileDerivedTier3BuildSpec,
   });
   const orchestrationStartedAt = Date.now();
+  if (params.confirmedHeroCorrection) orchestrationInput.confirmedHeroCorrection = params.confirmedHeroCorrection;
   const orchestrationBase = await resolveOrchestrationBase(orchestrationInput);
   debugLog("orchestration", "Follow-up orchestration base resolved", {
     chatId,
@@ -461,7 +464,10 @@ export async function runCodegenTurn(params: {
   const promptLengths = getSystemPromptLengths(engineSystemPrompt);
   debugLog("prompt-cache", "System prompt lengths", promptLengths);
 
-  const { compressed: enginePrompt, urlMap } = compressUrls(promptForLlm);
+  const { compressed, urlMap } = compressUrls(promptForLlm);
+  const enginePrompt = params.confirmedHeroCorrection
+    ? `${compressed}\n\n${describeInitHero(params.confirmedHeroCorrection)}`
+    : compressed;
   const generatorThinking = resolvePhaseThinking(resolvedModelTier, "generator");
   const effectiveGeneratorThinking = resolvedThinking && generatorThinking.thinking;
   // Preview prewarm (FEATURES.previewPrewarm, default OFF): fire ONLY here,

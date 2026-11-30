@@ -827,6 +827,7 @@ export async function finalizeAndSaveVersion(
   telemetryRecordId = await persistTelemetryRecord({
     chatId,
     versionId: version.id,
+    ...(buildSpec?.initBuildChoices?.heroChoice && { assessedFilesJson: filesJson }),
     resolvedScaffold,
     scaffoldSelection,
     model,

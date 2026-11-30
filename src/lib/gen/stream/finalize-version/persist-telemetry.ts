@@ -27,6 +27,7 @@ import {
 export async function persistTelemetryRecord(params: {
   chatId: string;
   versionId: string;
+  assessedFilesJson?: string;
   resolvedScaffold: ScaffoldManifest | null;
   scaffoldSelection: Record<string, unknown> | null;
   model: string;
@@ -249,6 +250,7 @@ export async function persistTelemetryRecord(params: {
     const telemetryRecord = await createGenerationTelemetryRecord({
       chatId,
       versionId,
+      ...(params.assessedFilesJson !== undefined && { assessedFilesJson: params.assessedFilesJson }),
       scaffoldId: resolvedScaffold?.id ?? null,
       scaffoldSelectionMethod,
       scaffoldSelectionConfidence,

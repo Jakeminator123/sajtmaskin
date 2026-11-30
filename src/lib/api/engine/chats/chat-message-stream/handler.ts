@@ -17,6 +17,8 @@ import { orchestratePromptMessage } from "@/lib/builder/prompt-orchestration";
 import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { getGuidedChoicesForFirstChat } from "@/lib/db/services/guided-chat-order";
+import { getVersionHeroChoice } from "@/lib/db/services/generation-telemetry";
+import type { InitHeroChoice } from "@/lib/builder/init-build-choices";
 import { restoreGuidedInit } from "../restore-guided-init";
 import { isShellPageContent } from "@/lib/gen/build-spec";
 import { getDefaultThinkingEnabled } from "@/lib/gen/default-thinking";
@@ -289,6 +291,10 @@ export async function handleMessageStreamRequest(
         );
 
         const requestedProjectChange = metaAppProjectId && engineChat.project_id !== metaAppProjectId;
+        const heroCorrectionRevision = meta?.heroCorrectionFilesRevision;
+        if (heroCorrectionRevision && requestedProjectChange) {
+          return attachSessionCookie(NextResponse.json({ error: "Korrigeringen hör till ett annat projekt." }, { status: 403 }));
+        }
         if (requestedProjectChange) {
           // IDOR guard: the caller can request a re-mapping to any
           // project id, so we must independently verify they actually
@@ -339,6 +345,25 @@ export async function handleMessageStreamRequest(
           }
           if (order) {
             ({ parsedMeta, system } = restoreGuidedInit(order, meta, parsedMeta, system));
+          }
+        }
+        let confirmedHeroCorrection: InitHeroChoice | undefined;
+        if (heroCorrectionRevision) {
+          const latest = existingVersionsForChat[0];
+          // The chat is already owner-checked and locked. Require its actual newest row,
+          // the revision read with the base files, and an order for that exact revision.
+          if (versionsQuerySucceeded && !importedRepoMode && !metaPlanMode &&
+              parsedMeta.lifecycleStage === "design" && latest?.lifecycle_stage === "design" &&
+              metaEngineBaseVersionId && latest.id === metaEngineBaseVersionId &&
+              previousBase.versionId === latest.id && previousFiles.length &&
+              latest.files_revision === heroCorrectionRevision && previousBase.filesRevision === heroCorrectionRevision) {
+            confirmedHeroCorrection = await getVersionHeroChoice(latest.id, heroCorrectionRevision, engineChat.id);
+          }
+          if (!confirmedHeroCorrection) {
+            return attachSessionCookie(NextResponse.json({
+              error: "Herovalet hör inte längre till den aktuella filrevisionen. Öppna versionsdiagnostiken igen.",
+              code: "hero_correction_unavailable",
+            }, { status: 409 }));
           }
         }
         const metaBuildIntent = parsedMeta.buildIntent;
@@ -416,7 +441,8 @@ export async function handleMessageStreamRequest(
         // classify the reply and provisionally inherit the F3 stage for an
         // approving reply so the env-readiness gate + credit gate run
         // against the real F3 intent.
-        const f3ContinuationDecision = await resolveF3ContinuationPhaseA({
+        // The customer's version-bound design correction cannot approve a pending integration.
+        const f3ContinuationDecision = confirmedHeroCorrection ? null : await resolveF3ContinuationPhaseA({
           chatId,
           message,
           engineChat,
@@ -812,6 +838,7 @@ export async function handleMessageStreamRequest(
         const { f3ApprovedDossierCapabilities, f3EffectiveApprovedProviders } = f3ApprovalRound;
 
         return await runCodegenTurn({
+          confirmedHeroCorrection,
           req,
           chatId,
           promptStartedAt,
