@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KostnadsfriPage } from "@/lib/db/services/shared";
-import { acceptsQuickKey, newQuickDemo, quickInviteUrl, quickSessionKey, readQuickDemo, sameQuickCompany } from "./quick-access";
+import { acceptsQuickKey, newQuickDemo, quickEditingPaused, quickInviteUrl, quickSessionKey, readQuickDemo, sameQuickCompany } from "./quick-access";
 import { reserveQuickEdit, settleQuickEdit } from "./quick-edit";
 import { prepareQuickSite } from "./quick-site";
 
@@ -55,5 +55,8 @@ describe("personal quick invite", () => {
     expect(reserveQuickEdit(full, "req4").result).toBe("empty");
     expect(reserveQuickEdit(full, "req3").result).toBe("complete");
     expect(reserveQuickEdit({ ...saved, attempts: 6 }, "retry").result).toBe("unavailable");
+    expect(quickEditingPaused({ ...saved, attempts: 6 })).toBe(true);
+    expect(quickEditingPaused({ ...first, attempts: 6 }, 500)).toBe(false);
+    expect(quickEditingPaused({ ...first, attempts: 6 }, 100_000)).toBe(true);
   });
 });

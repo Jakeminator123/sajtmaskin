@@ -27,7 +27,7 @@ const action = z.discriminatedUnion("kind", [
 function reply(data: object, status = 200) { return NextResponse.json(data, { status, headers: privateHeaders }); }
 const denied = () => reply({ error: "Den privata länken är inte tillgänglig." }, 403);
 function snapshot(draft: QuickDemo) {
-  return { remaining: QUICK_EDIT_LIMIT - draft.completed.length, html: renderQuickSiteHtml(draft.site) };
+  return { remaining: QUICK_EDIT_LIMIT - draft.completed.length, html: renderQuickSiteHtml(draft.site), paused: quickEditingPaused(draft) };
 }
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ slug: string }> }) {

@@ -23,8 +23,9 @@ export interface QuickDemo {
   pending: { id: string; since: number; lease: string } | null;
 }
 
-export function quickEditingPaused(draft: QuickDemo): boolean {
-  return draft.completed.length < QUICK_EDIT_LIMIT && (draft.attempts ?? 0) >= QUICK_ATTEMPT_LIMIT && !draft.pending;
+export function quickEditingPaused(draft: QuickDemo, now = Date.now()): boolean {
+  const active = draft.pending && draft.pending.since + QUICK_EDIT_LEASE_MS > now;
+  return draft.completed.length < QUICK_EDIT_LIMIT && (draft.attempts ?? 0) >= QUICK_ATTEMPT_LIMIT && !active;
 }
 
 export function quickEnabled(): boolean {

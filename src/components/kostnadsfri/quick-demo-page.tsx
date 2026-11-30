@@ -100,7 +100,7 @@ export function QuickDemoPage({ slug, companyName, viewKey, mailId, variant, ini
     await run(async () => {
       if (!retry.current || retry.current.wish !== wish) retry.current = { wish, id: crypto.randomUUID() };
       const state = await (await action({ kind: "edit", ...retry.current })).json();
-      setRemaining(state.remaining); setHtml(state.html); setWish(""); retry.current = null;
+      setRemaining(state.remaining); setPaused(state.paused); setHtml(state.html); setWish(""); retry.current = null;
       setMessage("Din nya text är sparad."); setOpen(false);
     });
   }
