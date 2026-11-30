@@ -7,7 +7,7 @@ vi.mock("@/lib/db/client", async () => {
 });
 vi.mock("./shared", () => ({ assertDbConfigured: vi.fn() }));
 
-import { createPendingDomainOrder, DomainAlreadyOrderedError, markDomainOrderPaid, releaseExpiredPendingOrders, attachStripeSession, withSelectedDomainWrite } from "./domain-orders";
+import { createPendingDomainOrder, DomainAlreadyOrderedError, markDomainOrderPaid, releaseExpiredPendingOrders, attachStripeSession, withSelectedDomainWrite, deferDomainConnection, stopPurchasedDomainConnections } from "./domain-orders";
 import { hasPostgresErrorCode } from "../postgres-errors";
 
 const input = { userId: "u", chatId: "c", projectId: "p", vercelProjectId: null,
@@ -61,6 +61,22 @@ describe("domain order PostgreSQL conflict handling through the installed Drizzl
     expect(selection.text).toContain("for update");
     expect(args).toEqual(["project", "owner", "example.se"]);
     expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("locks the active order before a worker writes and preserves an explicit unlink on retry", async () => {
+    query.mockResolvedValue({ rows: [], rowCount: 0 });
+    const apply = vi.fn();
+    const scope = { projectId: "p", userId: "u", orderId: "o" };
+    await expect(withSelectedDomainWrite(scope, "example.se", apply)).rejects.toThrow("no longer scheduled");
+    const [selection, args] = query.mock.calls[1];
+    expect(selection.text).toMatch(/"reconcile_after" is not null.*for update/);
+    expect(args).toEqual(["o", "p", "u", "example.se", "registered"]);
+    expect(apply).not.toHaveBeenCalled();
+
+    await stopPurchasedDomainConnections("p", ["example.se", "www.example.se"]);
+    expect(query.mock.lastCall?.[1]).toEqual(expect.arrayContaining(["p", "example.se", "loopia", "registered"]));
+    await deferDomainConnection("o", new Date());
+    expect(query.mock.lastCall?.[0].text).toMatch(/where .*"reconcile_after" is not null/);
   });
 
   it("does not disguise other database failures as a domain conflict", async () => {

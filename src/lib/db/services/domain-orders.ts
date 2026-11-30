@@ -13,7 +13,7 @@
  * idiom for the path that spends money would be the worst place to do it.
  */
 
-import { and, eq, inArray, gt, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, gt, isNull, isNotNull, lt, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import { appProjects, domainOrders } from "@/lib/db/schema";
@@ -368,7 +368,7 @@ export async function claimPurchasedDomainConnection(order: DomainOrder): Promis
   return db.transaction(async (tx) => {
     const [current] = await tx.select({ started: domainOrders.connection_started_at }).from(domainOrders)
       .where(and(eq(domainOrders.id, order.id), eq(domainOrders.status, "registered"),
-        eq(domainOrders.user_id, userId), eq(domainOrders.domain_added_to_project, false))).for("update");
+        eq(domainOrders.user_id, userId), eq(domainOrders.domain_added_to_project, false), isNotNull(domainOrders.reconcile_after))).for("update");
     if (!current) return false;
     const owned = and(eq(appProjects.id, order.project_id), eq(appProjects.user_id, userId));
     if (current.started) {
@@ -385,14 +385,32 @@ export async function claimPurchasedDomainConnection(order: DomainOrder): Promis
   });
 }
 
+export type DomainWriteScope = { projectId: string; userId: string; orderId?: string };
+
+/** Cancel pending automatic connections before starting a user-requested Vercel unlink. */
+export async function stopPurchasedDomainConnections(projectId: string, hosts: string[]): Promise<void> {
+  assertDbConfigured();
+  await db.update(domainOrders).set({ reconcile_after: null, updated_at: new Date() })
+    .where(and(eq(domainOrders.project_id, projectId), inArray(domainOrders.domain, hosts),
+      eq(domainOrders.registrar, "loopia"), eq(domainOrders.status, "registered"), isNotNull(domainOrders.reconcile_after)));
+}
+
 /** Serialize one bounded provider mutation with project unlink, transfer or address changes. */
 export async function withSelectedDomainWrite<T>(
-  scope: { projectId: string; userId: string },
+  scope: DomainWriteScope,
   domain: string,
   apply: () => Promise<T>,
 ): Promise<T> {
   assertDbConfigured();
   return db.transaction(async (tx) => {
+    if (scope.orderId) {
+      // The unlink update waits for this provider call, then fences all later calls.
+      const [scheduled] = await tx.select({ id: domainOrders.id }).from(domainOrders)
+        .where(and(eq(domainOrders.id, scope.orderId), eq(domainOrders.project_id, scope.projectId),
+          eq(domainOrders.user_id, scope.userId), eq(domainOrders.domain, domain),
+          eq(domainOrders.status, "registered"), isNotNull(domainOrders.reconcile_after))).for("update");
+      if (!scheduled) throw new Error("Automatic domain connection is no longer scheduled");
+    }
     const [project] = await tx.select({ id: appProjects.id }).from(appProjects)
       .where(and(eq(appProjects.id, scope.projectId), eq(appProjects.user_id, scope.userId),
         eq(appProjects.custom_domain, domain))).for("update");
@@ -403,7 +421,8 @@ export async function withSelectedDomainWrite<T>(
 
 export async function deferDomainConnection(orderId: string, next: Date | null) {
   await db.update(domainOrders).set({ reconcile_after: next })
-    .where(and(eq(domainOrders.id, orderId), eq(domainOrders.status, "registered"), eq(domainOrders.domain_added_to_project, false)));
+    .where(and(eq(domainOrders.id, orderId), eq(domainOrders.status, "registered"),
+      eq(domainOrders.domain_added_to_project, false), isNotNull(domainOrders.reconcile_after)));
 }
 
 export async function setDomainAddedToProject(
@@ -414,5 +433,5 @@ export async function setDomainAddedToProject(
   await db
     .update(domainOrders)
     .set({ domain_added_to_project: added, reconcile_after: added ? null : new Date(), updated_at: new Date() })
-    .where(eq(domainOrders.id, orderId));
+    .where(and(eq(domainOrders.id, orderId), added ? isNotNull(domainOrders.reconcile_after) : undefined));
 }

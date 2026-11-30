@@ -175,7 +175,7 @@ export async function addDomainToProject(
   projectId: string,
   domain: string,
   teamId?: string,
-  options?: { redirect?: string; redirectStatusCode?: 307 | 308 },
+  options?: { redirect?: string; redirectStatusCode?: 307 | 308; signal?: AbortSignal },
 ): Promise<ProjectDomainRecord> {
   const query = teamId ? `?teamId=${encodeURIComponent(teamId)}` : "";
   const body: Record<string, unknown> = { name: domain };
@@ -188,9 +188,10 @@ export async function addDomainToProject(
     return await vercelFetch<ProjectDomainRecord>(`/v9/projects/${projectId}/domains${query}`, {
       method: "POST",
       body: JSON.stringify(body),
+      signal: options?.signal,
     });
   } catch (error) {
-    const existing = await getProjectDomain(projectId, domain, teamId).catch(() => null);
+    const existing = await getProjectDomain(projectId, domain, teamId, options?.signal).catch(() => null);
     if (existing) return existing;
     console.error("[Vercel] Failed to add domain to project:", error);
     throw error;
@@ -201,10 +202,12 @@ export async function getProjectDomain(
   projectId: string,
   domain: string,
   teamId?: string,
+  signal?: AbortSignal,
 ): Promise<ProjectDomainRecord> {
   const query = teamId ? `?teamId=${encodeURIComponent(teamId)}` : "";
   return vercelFetch<ProjectDomainRecord>(
     `/v9/projects/${encodeURIComponent(projectId)}/domains/${encodeURIComponent(domain)}${query}`,
+    { signal },
   );
 }
 

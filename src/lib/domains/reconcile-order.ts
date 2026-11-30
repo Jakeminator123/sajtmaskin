@@ -59,16 +59,17 @@ export async function advanceDomainOrder(order: DomainOrder) {
     vercelProjectId: site.vercelProjectId,
     chatId: site.chatId,
   };
+  const purchase = { orderId: order.id, userId: order.user_id };
   const linked = await linkCustomerDomain({
     hosting,
     domain: order.domain,
-    requireStoredCandidate: true,
+    purchase,
   });
   if (!linked.ok) return;
   const records = dnsInstructionRecords(linked.snapshot);
   if (records.length) {
     await ensureLoopiaDns(order.loopia_customer_number, order.domain, records, {
-      projectId: project.id, userId: order.user_id,
+      projectId: project.id, ...purchase,
     });
   }
   const verification = await verifyCustomerDomain({

@@ -10,6 +10,8 @@ import {
   fetchWithPinnedDns,
   PINNED_ADDRESS_BLOCKED_MESSAGE,
 } from "@/lib/capture/pinned-fetch";
+import { withSelectedDomainWrite, stopPurchasedDomainConnections } from "@/lib/db/services/domain-orders";
+import { domainOrderWorkerEnabled } from "./order-worker-config";
 import { isAffirmativeEnvValue } from "@/lib/env-affirmative";
 import {
   automaticDnsConnector,
@@ -336,9 +338,14 @@ export async function inspectCustomerDomain(params: {
 async function attachHost(
   vercelProjectId: string,
   domain: string,
+  purchase?: { orderId: string; userId: string },
 ): Promise<{ ok: true } | { ok: false; unknown: boolean; error: string }> {
   try {
-    await addDomainToProject(vercelProjectId, domain, teamId());
+    if (purchase) {
+      await addDomainToProject(vercelProjectId, domain, teamId(), { signal: AbortSignal.timeout(8_000) });
+    } else {
+      await addDomainToProject(vercelProjectId, domain, teamId());
+    }
     return { ok: true };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Kunde inte koppla domänen.";
@@ -373,7 +380,7 @@ function applyHostResults(
 export async function linkCustomerDomain(params: {
   hosting: ResolvedHosting;
   domain: string;
-  requireStoredCandidate?: boolean;
+  purchase?: { orderId: string; userId: string };
 }): Promise<FlowResult> {
   if (!customerDomainWritesEnabled()) return writesClosed();
   const normalized = normalizeObservedDomain(params.domain);
@@ -381,7 +388,7 @@ export async function linkCustomerDomain(params: {
     return { ok: false, status: 400, error: normalized.error };
   }
 
-  if (params.requireStoredCandidate && (await getProjectById(params.hosting.appProjectId))?.custom_domain !== normalized.domain) {
+  if (params.purchase && (await getProjectById(params.hosting.appProjectId))?.custom_domain !== normalized.domain) {
     return { ok: false, status: 409, error: "Projektets domän har ändrats." };
   }
   const pair = customerHostPair(normalized.domain);
@@ -395,7 +402,10 @@ export async function linkCustomerDomain(params: {
   const hostResults: HostOpResult[] = [];
   let unknown = false;
   for (const host of hosts) {
-    const result = await attachHost(params.hosting.vercelProjectId, host);
+    const attach = () => attachHost(params.hosting.vercelProjectId, host, params.purchase);
+    const result = params.purchase
+      ? await withSelectedDomainWrite({ projectId: params.hosting.appProjectId, ...params.purchase }, normalized.domain, attach)
+      : await attach();
     hostResults.push({ domain: host, outcome: result.ok ? "ok" : "failed" });
     if (!result.ok) unknown = unknown || result.unknown;
   }
@@ -419,7 +429,7 @@ export async function linkCustomerDomain(params: {
   }
 
   const project = await getProjectById(params.hosting.appProjectId);
-  if (!params.requireStoredCandidate && project && !project.custom_domain_verified_at) {
+  if (!params.purchase && project && !project.custom_domain_verified_at) {
     try {
       await setProjectCustomDomainCandidate(params.hosting.appProjectId, pair.entered);
     } catch (error) {
@@ -700,6 +710,9 @@ export async function unlinkCustomerDomain(params: {
     return { ok: true, snapshot };
   }
 
+  if (domainOrderWorkerEnabled()) {
+    await stopPurchasedDomainConnections(params.hosting.appProjectId, [...hosts]);
+  }
   const hostResults: HostOpResult[] = [];
   for (const host of hosts) {
     const result = await removeDomainFromProject(

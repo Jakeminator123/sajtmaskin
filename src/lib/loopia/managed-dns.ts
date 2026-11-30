@@ -1,4 +1,4 @@
-import { withSelectedDomainWrite } from "@/lib/db/services/domain-orders";
+import { withSelectedDomainWrite, type DomainWriteScope } from "@/lib/db/services/domain-orders";
 import { loopiaRpc } from "./loopia-client";
 import type { DnsRecord } from "@/lib/domains/domain-observation";
 
@@ -13,7 +13,7 @@ export async function ensureLoopiaDns(
   customer: string,
   domain: string,
   records: DnsRecord[],
-  scope: { projectId: string; userId: string },
+  scope: DomainWriteScope,
 ): Promise<void> {
   if (!customer || !records.length) throw new Error("Missing Loopia account or DNS instructions");
   const requested = new Map<string, DnsRecord[]>();

@@ -59,9 +59,9 @@ it("attaches the purchased zone to the published project and marks it live after
   expect(m.link).toHaveBeenCalledWith({
     hosting: { appProjectId: "p", chatId: "owned-chat", vercelProjectId: "vc" },
     domain: order.domain,
-    requireStoredCandidate: true,
+    purchase: { orderId: "o", userId: "u" },
   });
-  expect(m.dns).toHaveBeenCalledWith("c", order.domain, records, { projectId: "p", userId: "u" });
+  expect(m.dns).toHaveBeenCalledWith("c", order.domain, records, { projectId: "p", userId: "u", orderId: "o" });
   expect(m.mark).toHaveBeenCalledWith("o", true);
 });
 it.each([{ user_id: "other" }, { user_id: "u", custom_domain: "annan.se" }])(
