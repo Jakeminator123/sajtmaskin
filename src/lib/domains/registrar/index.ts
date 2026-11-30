@@ -7,10 +7,7 @@
  * where each half came from and whether the result is strong enough to charge
  * a card against.
  *
- * Provider order is deliberate: a TLD specialist (Loopia for .se/.nu) answers
- * availability more authoritatively than the generalist, but only the
- * generalist can currently price and buy. So we ask both and merge, rather
- * than letting one TLD's owner veto the other's capability.
+ * A purchase uses availability, price and registration from the same provider.
  */
 
 import { referenceQuote, unknownQuote } from "@/lib/domains/pricing";
@@ -60,20 +57,6 @@ export function providersForTld(tld: string): RegistrarProvider[] {
 }
 
 /**
- * The provider that would actually place the order, or `null`.
- *
- * Requires BOTH `canRegister()` and a binding quote — a provider willing to
- * buy at a price nobody quoted is exactly the failure mode this guards.
- */
-export function fulfilmentProviderFor(
-  tld: string,
-  quote: DomainPriceQuote,
-): RegistrarProvider | null {
-  if (!quote.binding) return null;
-  return providersForTld(tld).find((p) => p.canRegister()) ?? null;
-}
-
-/**
  * `settings` är den upplösta prisbilden. Utelämnad resolvar den själv, så en
  * enskild uppslagning inte behöver bry sig. En sökning som svarar på flera
  * domäner ska däremot resolva EN gång och skicka in samma objekt: annars kan
@@ -110,7 +93,11 @@ export async function resolveDomainOffer(
   const binding = results.find((r) => r.quote.binding)?.quote;
   const quote = binding ?? referenceQuote(tld, pricing);
 
-  const fulfilment = fulfilmentProviderFor(tld, quote);
+  const fulfilment = providers.find((provider) =>
+    provider.id === availabilitySource && provider.canRegister() &&
+    results.some((result) => result.registrar === provider.id && result.quote === binding && result.available === true &&
+      result.quote.customerSek !== null && result.quote.wholesaleSek !== null && result.quote.customerSek >= result.quote.wholesaleSek),
+  ) ?? null;
   const blockedReason = resolveBlockedReason({ available, availabilitySource, quote, tld, fulfilment });
 
   return {
@@ -140,7 +127,7 @@ function resolveBlockedReason(input: {
     // Distinguish "nobody serves this TLD" from "purchases are switched off",
     // so the UI can say which — they need different owner actions.
     const anyImplements = providersForTld(input.tld).some(
-      (p) => p.id === "vercel" && p.canQuote(),
+      (p) => Boolean(p.register) && p.canQuote(),
     );
     return anyImplements ? "purchase_disabled" : "no_registrar_for_tld";
   }

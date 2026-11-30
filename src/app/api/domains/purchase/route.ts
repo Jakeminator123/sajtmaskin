@@ -28,8 +28,13 @@ import { getCurrentUser } from "@/lib/auth/auth";
 import { FEATURES, SECRETS, URLS } from "@/lib/config";
 import { withRateLimit } from "@/lib/rate-limit";
 import { resolveDomainOffer } from "@/lib/domains/registrar";
+import { encryptValue, hasEnvVarEncryptionKey } from "@/lib/crypto/env-var-cipher";
+import { registrantSchema } from "@/lib/domains/registrant";
+import { normalizeObservedDomain } from "@/lib/domains/domain-observation";
 import { sekToOre } from "@/lib/domains/pricing";
 import { resolveChatProjectContext } from "@/lib/domains/resolve-vercel-project";
+import { customerDomainWritesEnabled } from "@/lib/domains/customer-domain-flow";
+import { getProjectByIdForOwner } from "@/lib/db/services/projects";
 import { normalizeDomainHostname } from "@/lib/live-site-url";
 import {
   DomainAlreadyOrderedError,
@@ -74,6 +79,10 @@ export async function GET(req: NextRequest) {
     if (!order) {
       return NextResponse.json({ error: "Ordern hittades inte." }, { status: 404 });
     }
+    const project = order.status === "registered" ? await getProjectByIdForOwner(order.project_id, { userId: user.id }) : null;
+    const connectionPending = Boolean(order.status === "registered" && !order.domain_added_to_project &&
+      order.reconcile_after && project?.vercel_project_id && customerDomainWritesEnabled() &&
+      (!project.custom_domain || project.custom_domain === order.domain));
     return NextResponse.json({
       success: true,
       order: {
@@ -82,8 +91,12 @@ export async function GET(req: NextRequest) {
         status: order.status,
         priceSek: order.price_ore === null ? null : order.price_ore / 100,
         currency: order.currency,
-        linkedToProject: order.domain_added_to_project,
-        failureReason: order.failure_reason,
+        linkedToProject: Boolean(order.domain_added_to_project && project?.custom_domain_verified_at && project.custom_domain === order.domain),
+        connectionPending,
+        refundPending: order.status === "registration_failed" && order.failure_reason?.startsWith("refund_pending:"),
+        needsReview: order.status === "registering" && !order.order_id &&
+          (order.failure_reason === "awaiting_registrar_review" || Date.now() - order.updated_at.getTime() > 5 * 60_000),
+        renewalSek: order.renewal_price_ore == null ? null : order.renewal_price_ore / 100,
       },
     });
   });
@@ -106,9 +119,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let body: { domain?: unknown; chatId?: unknown };
+    let body: { domain?: unknown; chatId?: unknown; registrant?: unknown; priceSek?: unknown; renewalSek?: unknown };
     try {
       body = await req.json();
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Invalid body");
     } catch {
       return NextResponse.json({ error: "Ogiltig begäran." }, { status: 400 });
     }
@@ -138,8 +152,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (offer.fulfilmentRegistrar !== "loopia" || !normalizeObservedDomain(domain).ok ||
+        !/^[a-z0-9-]+\.se$/.test(domain) || offer.quote.renewalSek == null ||
+        !offer.quote.binding || !hasEnvVarEncryptionKey()) {
+      return NextResponse.json({ error: BLOCKED_COPY.no_registrar_for_tld }, { status: 409 });
+    }
+    if (offer.quote.customerSek !== body.priceSek || offer.quote.renewalSek !== body.renewalSek) {
+      return NextResponse.json({ error: "Priset har ändrats. Sök igen för att godkänna det nya priset." }, { status: 409 });
+    }
+    const holder = registrantSchema.safeParse(body.registrant);
+    if (!holder.success) {
+      return NextResponse.json({ error: "Kontrollera innehavaruppgifterna och godkänn domänvillkoren." }, { status: 400 });
+    }
     const priceOre = sekToOre(offer.quote.customerSek);
-    if (priceOre <= 0) {
+    if (priceOre <= 0 || !offer.quote.wholesaleSek || priceOre < sekToOre(offer.quote.wholesaleSek)) {
       return NextResponse.json(
         { error: BLOCKED_COPY.no_binding_price, reason: "no_binding_price" },
         { status: 409 },
@@ -161,6 +187,7 @@ export async function POST(req: NextRequest) {
         wholesaleOre:
           offer.quote.wholesaleSek === null ? null : sekToOre(offer.quote.wholesaleSek),
         currency: "SEK",
+        holder: { encrypted: encryptValue(JSON.stringify(holder.data)), renewalOre: sekToOre(offer.quote.renewalSek) },
       });
     } catch (error) {
       if (error instanceof DomainAlreadyOrderedError) {
@@ -172,12 +199,13 @@ export async function POST(req: NextRequest) {
           { status: 409 },
         );
       }
-      console.error("[domains/purchase] Could not create order:", error);
+      console.error("[domains/purchase] Could not reserve domain");
       return NextResponse.json({ error: "Kunde inte skapa ordern." }, { status: 500 });
     }
 
     try {
-      const baseUrl = URLS.baseUrl;
+      const returnUrl = new URL("/builder", URLS.baseUrl);
+      returnUrl.search = new URLSearchParams({ chatId, project: context.appProjectId, domainOrder: order.id }).toString();
       const session = await stripe.checkout.sessions.create({
         mode: "payment",
         payment_method_types: ["card"],
@@ -204,11 +232,12 @@ export async function POST(req: NextRequest) {
         // Keep Stripe's window and our reservation window aligned: a session
         // that outlives the reservation could be paid after another customer
         // legitimately reserved the same name.
-        expires_at: Math.floor((Date.now() + PENDING_ORDER_TTL_MS) / 1000),
-        success_url: `${baseUrl}/builder?domainOrder=${order.id}&domainPurchase=success`,
-        cancel_url: `${baseUrl}/builder?domainOrder=${order.id}&domainPurchase=canceled`,
+        expires_at: Math.floor((order.expires_at?.getTime() ?? Date.now() + PENDING_ORDER_TTL_MS) / 1000),
+        success_url: `${returnUrl}&domainPurchase=success`,
+        cancel_url: `${returnUrl}&domainPurchase=canceled`,
       });
 
+      // The signed webhook also binds the session to this order if this write is interrupted.
       await attachStripeSession(order.id, session.id);
 
       return NextResponse.json({
@@ -219,8 +248,8 @@ export async function POST(req: NextRequest) {
         currency: "SEK",
         url: session.url,
       });
-    } catch (error) {
-      console.error("[domains/purchase] Stripe session failed:", error);
+    } catch {
+      console.error("[domains/purchase] Checkout setup failed for order", order.id);
       // The reservation stays, but it expires on its own (PENDING_ORDER_TTL_MS)
       // and `releaseExpiredPendingOrders` reclaims it on the next attempt, so a
       // failed checkout cannot lock a name out permanently.

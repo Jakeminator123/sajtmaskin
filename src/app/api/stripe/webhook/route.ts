@@ -10,8 +10,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { createTransaction, getTransactionByStripeSession } from "@/lib/db/services/transactions";
 import { getUserById } from "@/lib/db/services/users";
 import { SECRETS } from "@/lib/config";
-import { fulfilDomainOrder, refundDomainOrder } from "@/lib/domains/fulfilment";
-import { markDomainOrderExpired, markDomainOrderPaid } from "@/lib/db/services/domain-orders";
+import { domainPaymentMatches } from "@/lib/domains/checkout-state";
+import { fulfilDomainOrder, refundDomainOrder, reconcileRegistration } from "@/lib/domains/fulfilment";
+import { getDomainOrderById, markDomainOrderExpired, markDomainOrderPaid } from "@/lib/db/services/domain-orders";
 import { readRequestTextWithLimit } from "@/lib/api/read-limited-body";
 import Stripe from "stripe";
 
@@ -126,6 +127,9 @@ export async function POST(req: NextRequest) {
       // transaction lookup below (which would otherwise find nothing, treat the
       // session as new, and try to credit diamonds for a domain).
       if (dispatch === "domain_purchase") {
+        if (!session.livemode || session.payment_status !== "paid") {
+          return NextResponse.json({ received: true, ignored: "no_live_payment" });
+        }
         return handleDomainPurchaseCompleted(session);
       }
 
@@ -205,15 +209,12 @@ export async function POST(req: NextRequest) {
     case "checkout.session.expired": {
       const session = event.data.object as Stripe.Checkout.Session;
       const expiredOrderId = session.metadata?.domainOrderId;
-      if (session.metadata?.kind === "domain_purchase" && expiredOrderId) {
-        // Release the name. Without this the reservation would only lapse via
-        // the TTL sweep, which runs when someone next tries to buy that exact
-        // domain — so an abandoned checkout could sit on a name for a while.
-        // A late `completed` for the same session can still revive the order
-        // (see `markDomainOrderPaid`), so expiring is not a point of no return.
-        await markDomainOrderExpired(expiredOrderId).catch((err) =>
-          console.error("[Stripe/webhook] Could not expire domain order:", err),
-        );
+      if (session.livemode && session.mode === "payment" && session.payment_status === "unpaid" && session.metadata?.kind === "domain_purchase" && expiredOrderId) {
+        try {
+          await markDomainOrderExpired(expiredOrderId, session.id);
+        } catch {
+          return NextResponse.json({ error: "domain_order_update_failed" }, { status: 503 });
+        }
       }
       break;
     }
@@ -264,6 +265,16 @@ async function handleDomainPurchaseCompleted(
 
   let result;
   try {
+    const existing = await getDomainOrderById(orderId);
+    if (!existing) return refundUnmatchedDomainPayment(paymentIntent, "unknown_domain_order");
+    if (!paymentIntent) return NextResponse.json({ error: "domain_payment_mismatch" }, { status: 409 });
+    if (!domainPaymentMatches(existing, session)) {
+      return NextResponse.json({ error: "domain_payment_mismatch" }, { status: 409 });
+    }
+    if ((existing.stripe_session_id && existing.stripe_session_id !== session.id) ||
+        (existing.stripe_payment_intent && existing.stripe_payment_intent !== paymentIntent)) {
+      return refundUnmatchedDomainPayment(paymentIntent, "unexpected_domain_session");
+    }
     result = await markDomainOrderPaid(orderId, session.id, paymentIntent);
   } catch (error) {
     console.error("[Stripe/webhook] Could not mark domain order paid:", error);
@@ -280,17 +291,17 @@ async function handleDomainPurchaseCompleted(
   // reaching the registrar.
   if (result.outcome === "already_handled" && result.order.status !== "paid") {
     if (result.order.status === "registering") {
-      // The first worker may still finish, or may have lost both compensation
-      // and its failure-state write. Neither case proves delivery. Keep Stripe
-      // retries alive without re-registering or refunding an unknown dispatch.
-      console.warn("[Stripe/webhook] Domain order still unresolved:", orderId);
-      return NextResponse.json({ error: "domain_order_unresolved" }, { status: 500 });
+      const outcome = await reconcileRegistration(result.order);
+      return NextResponse.json({ received: true, outcome: outcome.status }, {
+        status: ["registered", "refunded"].includes(outcome.status) ? 200 : 503,
+      });
     }
     const failure = result.order.failure_reason ?? "";
     if (result.order.status === "registration_failed" && !failure.startsWith("post_registration_failure:") &&
       (failure.startsWith("refund_pending:") || failure.includes("(refund failed:") || failure.includes("(no refund possible:"))) {
       const refunded = await refundDomainOrder(
-        { id: orderId, stripe_payment_intent: paymentIntent ?? result.order.stripe_payment_intent },
+        { id: orderId, stripe_payment_intent: paymentIntent ?? result.order.stripe_payment_intent,
+          stripe_refund_id: result.order.stripe_refund_id },
         "retry_pending_refund",
       ).catch(() => false);
       return refunded
@@ -300,6 +311,7 @@ async function handleDomainPurchaseCompleted(
     console.info("[Stripe/webhook] Domain order already handled:", orderId);
     return NextResponse.json({ received: true, alreadyHandled: true });
   }
+  if (result.outcome === "other_session") return refundUnmatchedDomainPayment(paymentIntent, "unexpected_domain_session");
   if (result.outcome === "not_found") {
     // A signed session for an order we do not have cannot be fixed by
     // retrying, but the customer was still charged — refund rather than
@@ -322,9 +334,9 @@ async function handleDomainPurchaseCompleted(
 
   // `fulfilDomainOrder` owns its own compensation: it knows whether an
   // exception happened before or after the registrar call, which is the only
-  // way to decide between refunding and escalating. It does not throw.
+  // way to decide between refunding and escalating.
   const outcome = await fulfilDomainOrder(result.order);
-  if (outcome.status === "already_handled") {
+  if (outcome.status === "registering" || outcome.status === "needs_manual_handling" || outcome.status === "already_handled") {
     // Losing the registration claim only proves another worker claimed it,
     // not that it delivered. A retry will read the persisted terminal state.
     return NextResponse.json({ error: "domain_order_unresolved" }, { status: 500 });
@@ -355,10 +367,14 @@ async function refundUnmatchedDomainPayment(
     return NextResponse.json({ error: "domain_refund_pending", reason }, { status: 500 });
   }
   try {
-    await stripe.refunds.create({
+    const refund = await stripe.refunds.create({
       payment_intent: paymentIntent,
       reason: "requested_by_customer",
     }, { idempotencyKey: `domain-refund:${paymentIntent}` });
+    if (refund.status !== "succeeded") {
+      const latest = await stripe.refunds.retrieve(refund.id);
+      if (latest.status !== "succeeded") return NextResponse.json({ error: "domain_refund_pending", reason }, { status: 503 });
+    }
     console.info("[Stripe/webhook] Refunded unmatched domain payment:", reason);
     return NextResponse.json({ received: true, outcome: "refunded", reason });
   } catch (err) {

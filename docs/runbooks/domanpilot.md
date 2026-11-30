@@ -1,0 +1,23 @@
+# Domänpilot för .se
+
+Kunden registreras som innehavare. Sajtmaskin står som faktura- och teknisk kontakt hos Loopia och publicerar kundens sajt på Vercel. Stripe Checkout avser ett år. Förnyelser hanteras av återförsäljaren med kunden, som får ett aktuellt förnyelsepris före köpet. Automatisk förnyelsedebitering ingår inte i piloten.
+
+## För att öppna försäljning
+
+1. Bekräfta med Loopia att återförsäljaravtalet ger rätt att skapa kundkonton med `LOOPIADNS`. Bekräfta pris för alla lediga .se-namn, DNS-paketet, moms och fakturering. Säkerställ en bemannad rutin för förnyelsebesked och ägarens begäran om flyttkod.
+2. Lägg in `LOOPIA_API_USER` och `LOOPIA_API_PASSWORD` med nödvändiga rättigheter för uppslagning, beställning, orderstatus, domänläsning och zonposter. Sätt `LOOPIA_SE_RESELLER_TARIFF` till JSON med avtalsreferens i `agreement`, sista giltighetsdag i `validThrough` (ÅÅÅÅ-MM-DD), och de avtalade slutkostnaderna i hela öre i `registrationOre` och `renewalOre`. Sajtmaskins adminpåslag läggs på båda beloppen. Ett utgånget avtal stänger nya köp.
+3. Verkställ migrationen `add-loopia-domain-orders.sql` genom ordinarie DB-flöde. Konfigurera `ENV_VAR_ENCRYPTION_KEY`, `CRON_SECRET`, livekontots `STRIPE_SECRET_KEY` och `STRIPE_WEBHOOK_SECRET`. Kontrollera leverans av `checkout.session.completed` och `checkout.session.expired`. Innehavaruppgifterna krypteras, lämnas direkt till Loopia och rensas ur ordern när beställningen har skickats till Loopia, när Stripe bekräftar att en utlämnad betalningslänk förfallit obetald eller vid återbetalningsbeslut. En reservation utan utlämnad länk löper ut lokalt.
+4. Öppna `SAJTMASKIN_DOMAIN_PURCHASE` först inför ett uttryckligen godkänt pilotköp. Verifiera orderreferens, rätt innehavare, slutligt pris och förnyelsevillkor. Testa DNS och HTTPS på en kontrollerad domän enligt den separata grinden `SAJTMASKIN_CUSTOMER_DOMAIN_WRITES`. Drift kräver att båda flödena demonstrerats.
+5. Vid säljstopp, stäng köpflaggan och behåll tariffen och nödvändiga driftuppgifter tills betalda order och återbetalningar är avstämda. Kontrollera regelbundet öppna order. `awaiting_registrar_review` betyder att Loopia kan ha tagit emot beställningen utan att Sajtmaskin fick referensen. Matcha domän, kund och tid med Loopia och återställ den bekräftade referensen i samma order via `saveRegistrarReference`. En andra beställning kan annars belasta återförsäljaren. Kontrollera refund-ID i Stripe vid en varaktigt väntande eller nekad återbetalning.
+
+## Avstämning i preview
+
+Vercel kör schemalagda jobb på produktionsdeploymenter. Ett godkänt pilotprov i preview behöver därför anropa `GET /api/domains/orders/reconcile` med miljöns `CRON_SECRET` som bearer-token. Upprepa efter orderns nästa avstämning och följ ordern till kvitterad registrering, DNS och HTTPS eller ett dokumenterat slutbesked. Använd testets isolerade databas och avsedda leverantörskonton. [Vercels cron-dokumentation](https://vercel.com/docs/cron-jobs/manage-cron-jobs)
+
+## Kundens befintliga DNS
+
+Anslutningen hämtar aktuella poster från sajtens Vercel-projekt. Automatiska Loopia-skrivningar kräver en bekräftad order för rätt kund, projekt och zon. Motstridiga poster behöver kontrolleras av kunden. För övriga leverantörer går det att kopiera de exakta posterna.
+
+Domain Connect erbjuder ett godkännande hos DNS-leverantören när Vercel anger en A-post för huvuddomänen och en CNAME för www. Publicera först [Sajtmaskins mall](../../config/domain-connect/sajtmaskin.se.website.json) hos de leverantörer som ska stödjas och den matchande publika RSA-nyckeln på `_dcpubkeyv1.domainconnect.sajtmaskin.se` enligt standardens TXT-format. Konfigurera `DOMAIN_CONNECT_PRIVATE_KEY` och `DOMAIN_CONNECT_TRUSTED_ORIGINS` för leverantörernas verifierade HTTPS-adresser för discovery, API och samtycke. Kunden får länken först när leverantören bekräftat stöd för mallen. Vid andra postkombinationer visar byggaren samtliga Vercel-instruktioner. DNS, ägarskap och HTTPS verifieras även efter godkännande.
+
+[Loopia API](https://support.loopia.se/wiki/createnewaccount/) · [Domain Connect](https://github.com/Domain-Connect/spec)

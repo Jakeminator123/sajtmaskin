@@ -439,6 +439,11 @@ export function OpenClawMessage({
               // dots never reappear after real text has already arrived.
               <>
                 {renderText ? renderText(displayedContent, isTyping) : displayedContent}
+                {!isUser && !isTyping && /sök eller koppla domän/i.test(parsed.visibleContent) && msg.builderTarget?.chatId && (
+                  <a className="mt-2 block font-medium underline" href={`/builder?chatId=${encodeURIComponent(msg.builderTarget.chatId)}&panel=domains`}>
+                    Sök eller koppla domän
+                  </a>
+                )}
                 {isTyping && !renderText ? (
                   <span
                     aria-hidden

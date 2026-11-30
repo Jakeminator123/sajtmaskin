@@ -69,6 +69,9 @@ export const serverSchema = z.object({
   GOOGLE_API_KEY: z.string().optional(),
   RESEND_API_KEY: z.string().optional(),
   BRAVE_API_KEY: z.string().optional(),
+  LOOPIA_SE_RESELLER_TARIFF: z.string().optional(),
+  DOMAIN_CONNECT_PRIVATE_KEY: z.string().optional(),
+  DOMAIN_CONNECT_TRUSTED_ORIGINS: z.string().optional(),
   LOOPIA_API_USER: z.string().optional(),
   LOOPIA_API_PASSWORD: z.string().optional(),
 
