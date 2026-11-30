@@ -4,7 +4,7 @@ import { motion } from "framer-motion";
 import Image from "next/image";
 import { ArrowLeft, ArrowRight, Check, Image as ImageIcon, Video } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { MAX_MEDIA_FILE_BYTES } from "@/lib/media/upload-limits";
+import type { GuideVideo } from "./use-guide-video";
 import { ROSA_ADVICE_OPTIONS } from "@/lib/openclaw/alina-rosa-options";
 import type { AdviceCard } from "@/lib/openclaw/alina-advice";
 import { requestDemoAlina } from "../_lib/alina-request";
@@ -15,7 +15,6 @@ import {
   STAGE_LABELS,
   STRUCTURES,
   guideFeatures,
-  playableVideoUrl,
   selectedVariant,
   type Feature,
   type GuideDraft,
@@ -56,6 +55,7 @@ export function RosaGuidance({
   onBuild,
   building,
   buildError,
+  video,
 }: {
   draft: GuideDraft;
   prompt: string;
@@ -65,6 +65,7 @@ export function RosaGuidance({
   onBuild: () => void;
   building: boolean;
   buildError: string;
+  video: GuideVideo;
 }) {
   const [feedback, setFeedback] = useState("");
   const stage = draft.stage;
@@ -224,12 +225,16 @@ export function RosaGuidance({
             prompt={prompt}
             allowed={options}
             onChoose={choose}
-            onSuggestion={(suggestion) => { onChange(applyHeroSuggestion(draft, suggestion)); setFeedback("Alinas råd är tillämpat i skissen."); }}
+            onSuggestion={(suggestion) => {
+              if (draft.mediaFrom === "catalog") video.keepCurrent();
+              onChange(applyHeroSuggestion(draft, suggestion));
+              setFeedback("Alinas råd är tillämpat i skissen.");
+            }}
           />
         )}
         {stage === "variant" && (
           <>
-            <HeroControls draft={draft} onChange={onChange} />
+            <HeroControls draft={draft} onChange={onChange} video={video} building={building} />
             <section aria-label="Din beställning" className="mt-4 space-y-2 rounded-xl border border-pink-200/25 bg-black/15 p-3 text-xs">
               <h3 className="text-sm font-semibold text-pink-100">Din beställning</h3>
               <p className="whitespace-pre-line leading-relaxed text-white/75 [overflow-wrap:anywhere]">{prompt}</p>
@@ -277,7 +282,7 @@ export function RosaGuidance({
         ) : (
           <button
             type="button"
-            disabled={building}
+            disabled={building || video.blocked}
             onClick={onBuild}
             className="ml-auto rounded-full bg-pink-200 px-4 py-2 text-sm font-semibold text-[#3d1d31] hover:bg-pink-100 disabled:opacity-60"
           >
@@ -398,57 +403,17 @@ function LiveAdvice({
 function HeroControls({
   draft,
   onChange,
+  video,
+  building,
 }: {
   draft: GuideDraft;
   onChange: (patch: Partial<GuideDraft>) => void;
+  video: GuideVideo;
+  building: boolean;
 }) {
   const [url, setUrl] = useState("");
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
-  function setVideo(raw: string) {
-    const valid = playableVideoUrl(raw, window.location.origin);
-    if (!valid) {
-      setMessage(
-        "Använd en publik HTTPS-länk från mediebiblioteket eller en film på den här sajten.",
-      );
-      return;
-    }
-    onChange({ videoUrl: valid, mediaFrom: "customer", hero: { ...draft.hero, kind: "video", url: valid } });
-    setMessage("Ditt videoval visas i skissen.");
-  }
-  async function upload(file?: File) {
-    if (!file || request.current) return;
-    if (!["video/mp4", "video/webm"].includes(file.type) || file.size > MAX_MEDIA_FILE_BYTES) {
-      setMessage("Välj MP4 eller WebM på högst 4 MB.");
-      return;
-    }
-    const controller = new AbortController();
-    request.current = controller;
-    setBusy(true);
-    try {
-      const form = new FormData();
-      form.set("file", file);
-      const res = await fetch("/api/media/upload", {
-        method: "POST",
-        body: form,
-        signal: controller.signal,
-      });
-      const data = await res.json();
-      if (!res.ok || typeof data.media?.url !== "string")
-        throw Error(data.error || "Uppladdningen misslyckades.");
-      if (!controller.signal.aborted) setVideo(data.media.url);
-    } catch (error) {
-      if (!controller.signal.aborted)
-        setMessage(error instanceof Error ? error.message : "Uppladdningen misslyckades.");
-    } finally {
-      if (!controller.signal.aborted) setBusy(false);
-      request.current = null;
-    }
-  }
   return (
-    <fieldset className="mt-4 border-t border-white/15 pt-2">
+    <fieldset disabled={building} className="mt-4 border-t border-white/15 pt-2">
       <legend className="pr-2 text-sm font-semibold">Startsidans huvudmotiv</legend>
       <p className="mb-2 text-xs text-white/70">
         {draft.mediaFrom === "catalog" && "Katalogens startbild är en miljöbild. "}
@@ -463,9 +428,9 @@ function HeroControls({
             key={kind}
             aria-pressed={draft.hero.kind === kind}
             type="button"
-            disabled={busy}
             className={smallButton + " aria-pressed:bg-pink-100/20"}
-            onClick={() =>
+            onClick={() => {
+              video.keepCurrent();
               onChange({
                 mediaFrom: "customer",
                 hero: {
@@ -473,8 +438,8 @@ function HeroControls({
                   placement: draft.hero.placement,
                   url: kind === "image" ? draft.imageUrl : draft.videoUrl,
                 },
-              })
-            }
+              });
+            }}
           >
             {kind === "image" ? (
               <ImageIcon size={13} className="mr-1 inline" />
@@ -507,8 +472,8 @@ function HeroControls({
         <button
           type="button"
           className={smallButton + " mt-2"}
-          disabled={!url || busy}
-          onClick={() => setVideo(url)}
+          disabled={!url || video.busy}
+          onClick={() => video.selectVideo(url)}
         >
           Visa min video
         </button>
@@ -517,15 +482,24 @@ function HeroControls({
           <input
             type="file"
             accept="video/mp4,video/webm"
-            disabled={busy}
-            onChange={(event) => void upload(event.target.files?.[0])}
+            disabled={video.busy}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void video.upload(file);
+            }}
             className="mt-1 block w-full file:mr-2 file:rounded-md file:border file:p-1"
           />
         </label>
       </details>
       <p role="status" className="mt-1 text-xs text-pink-100">
-        {busy ? "Laddar upp…" : message}
+        {video.message}
       </p>
+      {video.blocked && (
+        <button type="button" className={smallButton + " mt-2"} onClick={video.keepCurrent}>
+          Behåll {draft.hero.kind === "image" ? "bilden" : "videon"} som visas
+        </button>
+      )}
     </fieldset>
   );
 }

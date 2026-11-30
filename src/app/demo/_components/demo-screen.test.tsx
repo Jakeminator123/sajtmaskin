@@ -1,10 +1,12 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FIRST_BUILD_STEPS, applyFollowUp, createInitialVersion } from "../_lib/mock-data";
 import { DemoStart } from "./demo-start";
 import { DemoWorkspace } from "./demo-workspace";
 import { DemoSession, useDemoWorkspace } from "./demo-session";
+import * as mediaQuery from "@/lib/hooks/use-media-query";
+import * as handoff from "@/lib/builder/guided-build-handoff";
 
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
@@ -46,6 +48,102 @@ function start() {
   fireEvent.click(screen.getByRole("button", { name: "Starta testprojekt" }));
   return view;
 }
+
+const uploadedUrl = "https://demo.public.blob.vercel-storage.com/kundfilm.mp4";
+function openAppearance() {
+  const steps = within(screen.getByRole("navigation", { name: "Val i skissen" }));
+  fireEvent.click(steps.getByRole("button", { name: "Utseende" }));
+}
+function pickVideo(file = new File(["film"], "min-film.mp4", { type: "video/mp4" })) {
+  fireEvent.change(screen.getByLabelText(/Ladda upp till ditt mediebibliotek/), { target: { files: [file] } });
+}
+function deferredUpload() {
+  let finish!: (response: Response) => void;
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementationOnce(
+    () => new Promise<Response>((resolve) => { finish = resolve; }),
+  );
+  return { fetch, complete: () => act(async () => finish(Response.json({ media: { url: uploadedUrl } }))) };
+}
+function buildButton() {
+  return screen.getByRole<HTMLButtonElement>("button", { name: "Bygg kundsajten" });
+}
+
+describe("egen video i den guidade arbetsytan", () => {
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  function renderGuide(children?: ReactNode) {
+    window.history.replaceState(null, "", "/demo/builder?guide=rosa");
+    const build = vi.spyOn(handoff, "startGuidedBuild").mockResolvedValue("/builder?promptId=test");
+    render(<DemoSession>{children}<DemoWorkspace guided /></DemoSession>);
+    openAppearance();
+    return build;
+  }
+
+  it("väntar även efter stegbyte och stängd mobilchatt och beställer filmen på kundens senaste plats", async () => {
+    vi.spyOn(mediaQuery, "useMediaQuery").mockReturnValue(false);
+    const build = renderGuide();
+    const upload = deferredUpload();
+    pickVideo();
+    expect(upload.fetch).toHaveBeenCalledWith("/api/media/upload", expect.objectContaining({ method: "POST", body: expect.any(FormData) }));
+    expect(buildButton().disabled).toBe(true);
+    fireEvent.click(buildButton());
+    expect(build).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Tillbaka" }));
+    openAppearance();
+    const sheet = screen.getByRole("button", { name: /visa eller dölj valen/ });
+    fireEvent.click(sheet);
+    expect(screen.queryByRole("region", { name: "Rosa guidning" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Flytta bild/ }));
+    fireEvent.click(sheet);
+    expect(buildButton().disabled).toBe(true);
+    await upload.complete();
+    expect(screen.getByLabelText("Startsidans video").getAttribute("src")).toBe(uploadedUrl);
+    fireEvent.click(buildButton());
+    expect(build).toHaveBeenCalledWith(expect.objectContaining({
+      choices: expect.objectContaining({ hero: { kind: "video", placement: "after-title", url: uploadedUrl } }),
+    }));
+  });
+
+  it("låter kunden försöka igen eller behålla föregående video och placering efter ett fel", async () => {
+    const build = renderGuide();
+    fireEvent.change(screen.getByLabelText("Videolänk"), { target: { value: uploadedUrl } });
+    fireEvent.click(screen.getByRole("button", { name: "Visa min video" }));
+    fireEvent.click(screen.getByRole("button", { name: /Flytta video/ }));
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(Response.json({ error: "Försök igen" }, { status: 503 })));
+    const file = new File(["film"], "ersattning.mp4", { type: "video/mp4" });
+    pickVideo(file);
+    await screen.findByText("Försök igen");
+    expect(buildButton().disabled).toBe(true);
+    pickVideo(file);
+    await screen.findByText("Försök igen");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Behåll videon som visas" }));
+    fireEvent.click(buildButton());
+    expect(build).toHaveBeenCalledWith(expect.objectContaining({
+      choices: expect.objectContaining({ hero: { kind: "video", placement: "after-title", url: uploadedUrl } }),
+    }));
+  });
+
+  it("avbryter uppladdningen vid ny skiss och ignorerar ett sent svar från föregående skiss", async () => {
+    function NextSketch() {
+      const { sketchProject } = useDemoWorkspace();
+      return <button onClick={() => sketchProject("En ny frisörsalong")}>Byt kundskiss</button>;
+    }
+    const build = renderGuide(<NextSketch />);
+    const upload = deferredUpload();
+    pickVideo();
+    const signal = upload.fetch.mock.calls[0][1]?.signal;
+    fireEvent.click(screen.getByRole("button", { name: "Byt kundskiss" }));
+    expect(signal?.aborted).toBe(true);
+    openAppearance();
+    await upload.complete();
+    expect(screen.queryByLabelText("Startsidans video")).toBeNull();
+    fireEvent.click(buildButton());
+    expect(build).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: "En ny frisörsalong", choices: expect.objectContaining({ hero: expect.objectContaining({ kind: "image" }) }),
+    }));
+  });
+});
 
 describe("demons start och arbetsyta", () => {
   it("visar ett färdigt exempel när arbetsytan öppnas direkt", () => {

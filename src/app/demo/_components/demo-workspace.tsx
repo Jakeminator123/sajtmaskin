@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { GuidedBuildLoginRequired, startGuidedBuild } from "@/lib/builder/guided-build-handoff";
 import { consumeGuideAfterLogin, guideOrder, saveGuideForLogin, type RosaAdviceAccess } from "../_lib/rosa-guide";
 import { RosaGuidance } from "./rosa-guidance";
+import { useGuideVideo } from "./use-guide-video";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LG_UP_MEDIA_QUERY, useMediaQuery } from "@/lib/hooks/use-media-query";
 import type { SectionId } from "../_lib/mock-data";
@@ -69,8 +70,9 @@ export function DemoWorkspace({ liveAlina = false, guided = false, adviceAccess 
     }
     set({ view: "preview", compare: false, inspect: false, selectedSection: null });
   }
+  const video = useGuideVideo(studio.alinaRun, draft, changeGuide);
   async function buildCustomerSite() {
-    if (!first || !draft || inFlight.current) return;
+    if (!first || !draft || video.blocked || inFlight.current) return;
     inFlight.current = true; setBuilding(true); setBuildError("");
     try {
       router.push(await startGuidedBuild(guideOrder(first.prompt, draft)));
@@ -82,7 +84,7 @@ export function DemoWorkspace({ liveAlina = false, guided = false, adviceAccess 
     }
   }
   const guideCard = draft && first && <RosaGuidance draft={draft} prompt={first.prompt} brand={first.content.brand}
-    adviceAccess={adviceAccess} onChange={changeGuide} building={building} buildError={buildError} onBuild={() => void buildCustomerSite()} />;
+    adviceAccess={adviceAccess} onChange={changeGuide} video={video} building={building} buildError={buildError} onBuild={() => void buildCustomerSite()} />;
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishSession, setPublishSession] = useState(0);

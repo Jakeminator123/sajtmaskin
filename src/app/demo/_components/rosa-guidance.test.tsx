@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DemoSession, useDemoWorkspace } from "./demo-session";
 import { RosaGuidance } from "./rosa-guidance";
+import { useGuideVideo } from "./use-guide-video";
 import { SiteMock } from "./site-mock";
 import {
   DEMO_FILM,
@@ -15,7 +16,8 @@ import { createInitialVersion } from "../_lib/mock-data";
 
 const order = vi.fn();
 function WorkspaceExample({ live = false }: { live?: boolean }) {
-  const { guideDraft, patchGuide, activeVersion } = useDemoWorkspace();
+  const { guideDraft, patchGuide, activeVersion, alinaRun } = useDemoWorkspace();
+  const video = useGuideVideo(alinaRun, guideDraft, patchGuide);
   if (!guideDraft || !activeVersion) return null;
   return (
     <>
@@ -26,6 +28,7 @@ function WorkspaceExample({ live = false }: { live?: boolean }) {
         brand={activeVersion.content.brand}
         adviceAccess={live ? "available" : "offline"}
         building={false}
+        video={video}
         buildError=""
         onBuild={() => order(guideOrder(activeVersion.prompt, guideDraft))}
       />
