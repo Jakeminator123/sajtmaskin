@@ -1,11 +1,12 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { Clock, Coffee, Hammer, MapPin, Phone, Scissors, Star } from "lucide-react";
-import { useState, type CSSProperties, type ReactNode } from "react";
-import { RosaHero, RosaFeature, type GuidePage, type GuidePreview } from "./rosa-site";
-import { guideFeatures } from "../_lib/rosa-guide";
+import { Clock, Coffee, Globe, Hammer, MapPin, Phone, Scissors, Star } from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { choicesFor, outlineFor, visitorContribution } from "../_lib/studio-order";
+import { useState } from "react";
+import { StudioCustomerPage } from "./studio-customer-page";
 import {
   SECTION_LABELS,
   SITE_THEMES,
@@ -15,7 +16,6 @@ import {
 } from "../_lib/mock-data";
 
 type SiteMockProps = {
-  guide?: GuidePreview;
   version: SiteVersion;
   /** Hur många sektioner som är färdigbyggda; resten visas som ritning. */
   revealed?: number;
@@ -27,59 +27,53 @@ type SiteMockProps = {
   selectable?: boolean;
 };
 
-const KIND_ICON = { cafe: Coffee, salon: Scissors, craft: Hammer } as const;
+const KIND_ICON = { cafe: Coffee, salon: Scissors, craft: Hammer, custom: Globe } as const;
 
 const SERIF = 'ui-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif';
 
 export function SiteMock({
   version,
-  guide,
   revealed,
   highlight = [],
   editing = [],
   selectable = false,
 }: SiteMockProps) {
-  const [page, setPage] = useState<GuidePage>("home");
-  const look = guide?.draft.look;
-  const themeKey = look === "warm" ? "amber" : look === "minimal" ? "slate" : version.theme;
-  const theme = SITE_THEMES[themeKey];
+  const sketch = choicesFor(version);
+  const design = sketch.design;
+  const theme = SITE_THEMES[design ? (design.dark ? "night" : "slate") : version.theme];
+  const colors = design?.colors;
+  const headingFont = design ? `"${design.headingFont}", ${/serif|display|garamond|playfair|cormorant|georgia/i.test(design.headingFont) ? SERIF : "system-ui, sans-serif"}` : SERIF;
+  const instructions = [sketch.idea, ...sketch.requests].join(" ");
+  const goal = visitorContribution(instructions);
+  const access = sketch.access;
+  const [tryingAccess, setTryingAccess] = useState(false);
   const { content } = version;
-  const multi = guide?.draft.structure === "base-nextjs";
-  const activePage = multi ? page : "home";
-  const sections = visibleSections(content).filter((id) => {
-    if (!guide) return true;
-    if (id === "booking") return false;
-    if (!multi || id === "hero") return true;
-    if (activePage === "offer") return id === "offer" || id === "highlights";
-    if (activePage === "about") return id === "about" || id === "hours" || id === "contact";
-    return false;
-  });
+  const outline = outlineFor(version, sketch);
+  const sections = visibleSections(content);
   const Icon = KIND_ICON[content.kind];
 
   const style = {
-    "--s-bg": theme.bg,
-    "--s-surface": theme.surface,
-    "--s-text": theme.text,
-    "--s-muted": theme.muted,
-    "--s-accent": theme.accent,
-    "--s-accent-text": theme.accentText,
-    "--s-line": theme.line,
-    "--s-hero-from": theme.heroFrom,
-    "--s-hero-to": theme.heroTo,
+    "--s-bg": colors?.background ?? theme.bg,
+    "--s-surface": colors?.card ?? theme.surface,
+    "--s-text": colors?.foreground ?? theme.text,
+    "--s-muted": colors?.mutedForeground ?? theme.muted,
+    "--s-accent": colors?.primary ?? theme.accent,
+    "--s-accent-text": colors?.primaryForeground ?? theme.accentText,
+    "--s-line": colors?.border ?? theme.line,
+    "--s-hero-from": colors?.background ?? theme.heroFrom,
+    "--s-hero-to": colors?.primary ?? theme.heroTo,
+    ...(design && { fontFamily: `"${design.bodyFont}", system-ui, sans-serif` }),
   } as CSSProperties;
 
   const render: Record<SectionId, () => ReactNode> = {
-    hero: () => guide ? (
-      <>
-        <RosaHero content={content} guide={guide} page={activePage} onPage={setPage} />
-        {activePage === "home" && guideFeatures(guide.draft).map((feature) => (
-          <RosaFeature key={feature} content={content} feature={feature} />
-        ))}
-      </>
+    hero: () => outline ? (
+      <StudioCustomerPage key={sketch.idea + JSON.stringify(outline.items) + (access ?? "")}
+        outline={outline} brand={content.brand} title={sketch.headline ?? outline.headline}
+        headingFont={headingFont} goal={goal} access={access} />
     ) : (
       <div className="px-5 pt-4 pb-10 @3xl:px-10 @3xl:pb-16">
         <nav className="flex items-center justify-between py-3">
-          <span className="text-lg font-semibold tracking-tight" style={{ fontFamily: SERIF }}>
+          <span className="text-lg font-semibold tracking-tight" style={{ fontFamily: headingFont }}>
             {content.brand}
           </span>
           <ul className="hidden items-center gap-6 text-sm text-[var(--s-muted)] @2xl:flex">
@@ -87,32 +81,42 @@ export function SiteMock({
               <li key={item}>{item}</li>
             ))}
           </ul>
-          <span className="rounded-full bg-[var(--s-accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--s-accent-text)]">
+          {content.kind !== "custom" && <span className="rounded-full bg-[var(--s-accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--s-accent-text)]">
             {content.booking ? "Boka" : "Kontakt"}
-          </span>
+          </span>}
         </nav>
         <div className="mt-6 grid items-center gap-8 @3xl:mt-10 @3xl:grid-cols-[1.1fr_1fr]">
           <div>
-            <p className="text-xs font-semibold tracking-[0.18em] text-[var(--s-accent)] uppercase">
-              {content.hero.eyebrow} · {content.city}
-            </p>
+            {(content.hero.eyebrow || content.city) && <p className="text-xs font-semibold tracking-[0.18em] text-[var(--s-accent)] uppercase">
+              {[content.hero.eyebrow, content.city].filter(Boolean).join(" · ")}
+            </p>}
             <h1
               className="mt-3 text-[2rem] leading-[1.05] tracking-tight @3xl:text-5xl @5xl:text-6xl"
-              style={{ fontFamily: SERIF }}
+              style={{ fontFamily: headingFont }}
             >
               {content.hero.title}
             </h1>
             <p className="mt-4 max-w-md text-[15px] leading-relaxed text-[var(--s-muted)]">
               {content.hero.lead}
             </p>
-            <div className="mt-6 flex flex-wrap gap-3">
+            {goal && <div className="mt-6">
+              <button type="button" onClick={() => setTryingAccess((open) => !open)} aria-expanded={tryingAccess}
+                className="rounded-full bg-[var(--s-accent)] px-5 py-2.5 text-sm font-medium text-[var(--s-accent-text)]">
+                {access === "account" ? "Logga in för att " + goal : goal === "kommentera" ? "Skriv en kommentar" : "Lämna ett omdöme"}
+              </button>
+              {tryingAccess && <div className="mt-4 max-w-sm rounded-xl border border-[var(--s-line)] p-4">
+                {access === "account" ? <p className="text-sm">Här möter besökaren inloggningen. Kontot behöver anslutas i den riktiga sajten.</p>
+                  : <label className="block text-sm">Din upplevelse<textarea className="mt-2 block w-full rounded-lg border border-[var(--s-line)] p-2" placeholder="Prova att skriva här…" /></label>}
+              </div>}
+            </div>}
+            {!goal && content.hero.cta && <div className="mt-6 flex flex-wrap gap-3">
               <span className="rounded-full bg-[var(--s-accent)] px-5 py-2.5 text-sm font-medium text-[var(--s-accent-text)] shadow-sm">
                 {content.hero.cta}
               </span>
               <span className="rounded-full border border-[var(--s-line)] px-5 py-2.5 text-sm font-medium">
                 {content.hero.secondary}
               </span>
-            </div>
+            </div>}
           </div>
           <div className="relative aspect-[4/3] overflow-hidden rounded-[1.75rem] bg-[radial-gradient(120%_90%_at_20%_10%,var(--s-hero-from),var(--s-hero-to))]">
             <div className="absolute -top-10 -right-10 size-48 rounded-full bg-white/25 blur-2xl" />
@@ -122,10 +126,10 @@ export function SiteMock({
               className="absolute top-1/2 left-1/2 size-24 -translate-x-1/2 -translate-y-1/2 text-white/80"
               strokeWidth={1.2}
             />
-            <div className="absolute right-4 bottom-4 flex items-center gap-1.5 rounded-full bg-[var(--s-surface)] px-3 py-1.5 text-xs font-medium text-[var(--s-text)] shadow-lg">
+            {content.kind !== "custom" && <div className="absolute right-4 bottom-4 flex items-center gap-1.5 rounded-full bg-[var(--s-surface)] px-3 py-1.5 text-xs font-medium text-[var(--s-text)] shadow-lg">
               <Star className="size-3.5 fill-[var(--s-accent)] text-[var(--s-accent)]" />
               4,9 på Google
-            </div>
+            </div>}
           </div>
         </div>
       </div>
@@ -133,7 +137,7 @@ export function SiteMock({
     offer: () => (
       <div className="px-5 py-12 @3xl:px-10">
         <div className="flex items-end justify-between gap-4">
-          <h2 className="text-2xl tracking-tight @3xl:text-3xl" style={{ fontFamily: SERIF }}>
+          <h2 className="text-2xl tracking-tight @3xl:text-3xl" style={{ fontFamily: headingFont }}>
             {content.offerTitle}
           </h2>
           <span className="text-sm text-[var(--s-muted)]">{content.offers.length} val</span>
@@ -173,7 +177,7 @@ export function SiteMock({
       <div className="px-5 py-10 @3xl:px-10">
         <div className="rounded-[1.75rem] bg-[var(--s-accent)] p-6 text-[var(--s-accent-text)] @3xl:flex @3xl:items-center @3xl:justify-between @3xl:p-10">
           <div>
-            <h2 className="text-2xl tracking-tight @3xl:text-3xl" style={{ fontFamily: SERIF }}>
+            <h2 className="text-2xl tracking-tight @3xl:text-3xl" style={{ fontFamily: headingFont }}>
               Boka direkt
             </h2>
             <p className="mt-2 text-sm opacity-85">
@@ -195,7 +199,7 @@ export function SiteMock({
     ),
     about: () => (
       <div className="grid gap-6 px-5 py-12 @3xl:grid-cols-2 @3xl:px-10">
-        <h2 className="text-2xl tracking-tight @3xl:text-4xl" style={{ fontFamily: SERIF }}>
+        <h2 className="text-2xl tracking-tight @3xl:text-4xl" style={{ fontFamily: headingFont }}>
           {content.about.title}
         </h2>
         <p className="text-[15px] leading-relaxed text-[var(--s-muted)]">{content.about.text}</p>
@@ -225,7 +229,7 @@ export function SiteMock({
       <footer className="mt-4 border-t border-[var(--s-line)] px-5 py-10 @3xl:px-10">
         <div className="grid gap-6 @3xl:grid-cols-[1.4fr_1fr_1fr]">
           <div>
-            <p className="text-lg font-semibold" style={{ fontFamily: SERIF }}>
+            <p className="text-lg font-semibold" style={{ fontFamily: headingFont }}>
               {content.brand}
             </p>
             <p className="mt-1 text-sm text-[var(--s-muted)]">Välkommen in, vi ses snart.</p>
@@ -245,8 +249,10 @@ export function SiteMock({
     <div
       className="lab-site min-h-full bg-[var(--s-bg)] text-[var(--s-text)]"
       style={style}
-      data-theme-key={themeKey}
+      data-theme-key={version.theme}
+      data-design={design?.id}
     >
+      {design && <link rel="stylesheet" href={`https://fonts.googleapis.com/css2?${[...new Set([design.bodyFont, design.headingFont])].map((name) => "family=" + encodeURIComponent(name)).join("&")}&display=swap`} />}
       {sections.map((id, index) => {
         const built = revealed === undefined || index < revealed;
         return (
@@ -302,7 +308,7 @@ function Blueprint({ id }: { id: SectionId }) {
         )}
       >
         <span className="absolute top-3 left-3 rounded-md bg-[var(--s-accent)]/10 px-2 py-0.5 font-mono text-[10px] tracking-wider text-[var(--s-accent)] uppercase">
-          {SECTION_LABELS[id]} · skiss
+          {SECTION_LABELS[id]} · ritas
         </span>
         <div className="mt-8 space-y-3">
           <div className="h-3 w-2/5 rounded-full bg-[var(--s-text)]/10" />

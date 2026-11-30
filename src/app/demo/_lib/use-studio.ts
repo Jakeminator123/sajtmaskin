@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { classifyComposerIntent } from "@/lib/builder/composer-route";
+import type { StudioPageOutline } from "@/lib/builder/studio-page-outline";
 import { demoCallOrder, demoProposalIntent, type DemoProposal } from "./alina-call";
 import {
   EXAMPLE_PROMPTS,
@@ -17,6 +18,7 @@ import {
 } from "./mock-data";
 import type { DemoAlinaRun } from "./alina-request";
 import type { StudioEngine } from "./engine";
+import { choicesFor, type SketchDecision } from "./studio-order";
 
 export type Device = "desktop" | "tablet" | "mobile";
 export type CanvasView = "preview" | "code";
@@ -42,8 +44,6 @@ export type PendingBuild = {
   runId: string;
   startedAt: number;
   stepStartedAt: number;
-  elapsedBeforeStep: number;
-  pausedAt: number | null;
   first: boolean;
   target: SectionId | null;
   previousProjectName: string;
@@ -68,6 +68,7 @@ export type StudioState = {
   composerMode: ComposerMode;
   /** Samma oskickade text följer med mellan panel, kub, fokus och mobilvy. */
   composerDraft: string;
+  answeringHeadline: boolean;
   lastBuildMs: Record<string, number>;
   /** Senast byggda versionen, medan dess ändringar lyser upp i canvasen. */
   freshVersionId: string | null;
@@ -80,12 +81,15 @@ export type DemoPreferences = Pick<StudioState, "siteType" | "preferredTheme">;
 type BuildCursor = Pick<PendingBuild, "runId" | "stepIndex">;
 
 type Action =
+  | { type: "pageOutline"; versionId: string; createdAt: number; idea: string; outline: StudioPageOutline }
+  | { type: "askInPlan"; text: string }
+  | { type: "decision"; decision: SketchDecision; at: number }
+  | { type: "restoreSketch"; version: SiteVersion; target: SiteType }
   | { type: "start"; prompt: string; preferences: DemoPreferences; at: number }
-  | { type: "submit"; prompt: string; target: SectionId | null; at: number; confirmed?: boolean }
+  | { type: "submit"; prompt: string; target: SectionId | null; at: number; confirmed?: boolean; headline?: boolean }
   | { type: "callReply"; question: string; answer: string; proposal?: DemoProposal }
-  | (BuildCursor & { type: "advance" | "continueInit"; at: number })
+  | (BuildCursor & { type: "advance"; at: number })
   | (BuildCursor & { type: "reveal" })
-  | (BuildCursor & { type: "setInitTheme"; theme: ThemeKey | "auto" })
   | { type: "set"; patch: Partial<StudioState> }
   | { type: "selectVersion"; id: string }
   | { type: "cancel" }
@@ -107,6 +111,7 @@ export const INITIAL_STUDIO_STATE: StudioState = {
   siteType: "auto",
   composerMode: "auto",
   composerDraft: "",
+  answeringHeadline: false,
   lastBuildMs: {},
   freshVersionId: null,
   queue: [],
@@ -118,7 +123,7 @@ const nextId = (prefix: string) => `${prefix}-${++idCounter}`;
 const ASK_REPLY =
   "Börja med startbilden. Vad vill du att en besökare ska kunna göra där? Du kan prova en ändring genom att beskriva den i chatten.";
 
-/** A direct visit opens the same café example offered on the start page. */
+/** The café fixture is also available as an explicit example from the start page. */
 export function createExampleWorkspace(): StudioState {
   return workspaceForSketch(createInitialVersion(EXAMPLE_PROMPTS[0].prompt, "auto", 0, "default"));
 }
@@ -140,12 +145,6 @@ function workspaceForSketch(version: SiteVersion): StudioState {
   };
 }
 
-export function getBuildElapsedMs(pending: PendingBuild, now: number): number {
-  return pending.elapsedBeforeStep + (pending.pausedAt === null
-    ? Math.max(0, now - pending.stepStartedAt)
-    : 0);
-}
-
 function matchesPending(pending: PendingBuild | null, cursor: BuildCursor): pending is PendingBuild {
   return pending !== null && pending.runId === cursor.runId && pending.stepIndex === cursor.stepIndex;
 }
@@ -157,16 +156,18 @@ function startBuild(
   target: SectionId | null,
   at: number,
   base: SiteVersion | null,
+  headline = false,
 ): StudioState {
   const first = !base;
   const nextNumber = state.versions.reduce((max, v) => Math.max(max, v.number), 0) + 1;
   const version = base
-    ? applyFollowUp(base, prompt, target, nextNumber)
+    ? applyFollowUp(base, prompt, target, nextNumber, headline)
     : createInitialVersion(prompt, state.preferredTheme, at);
   const runId = nextId("m");
   return {
     ...state,
     projectName: first ? version.content.brand : state.projectName,
+    answeringHeadline: false,
     messages: [...state.messages, { id: runId, role: "build", versionId: version.id, first }],
     pending: {
       version,
@@ -175,8 +176,6 @@ function startBuild(
       runId,
       startedAt: at,
       stepStartedAt: at,
-      elapsedBeforeStep: 0,
-      pausedAt: null,
       first,
       target,
       previousProjectName: state.projectName,
@@ -192,6 +191,55 @@ function startBuild(
 
 export function studioReducer(state: StudioState, action: Action): StudioState {
   switch (action.type) {
+    case "pageOutline": {
+      const version = state.pending?.first ? state.pending.version : state.versions.find((v) => v.id === state.activeVersionId);
+      if (!version || version.id !== action.versionId || version.createdAt !== action.createdAt) return state;
+      const choices = choicesFor(version);
+      if (choices.idea !== action.idea || choices.pageOutline) return state;
+      const enriched = { ...version, sketchChoices: { ...choices, pageOutline: action.outline } };
+      return state.pending?.first ? { ...state, pending: { ...state.pending, version: enriched } }
+        : { ...state, versions: state.versions.map((v) => v === version ? enriched : v) };
+    }
+    case "askInPlan":
+      return { ...state, messages: [...state.messages, { id: nextId("m"), role: "user", text: action.text, target: null }] };
+    case "restoreSketch":
+      return { ...workspaceForSketch(action.version), siteType: action.target,
+        messages: [{ id: nextId("m"), role: "assistant", text: "Din skiss finns kvar. Vill du justera något innan vi bygger?", versionId: action.version.id, changed: [] }] };
+    case "decision": {
+      const base = state.versions.find((v) => v.id === state.activeVersionId);
+      if (!base || state.pending) return state;
+      const number = Math.max(...state.versions.map((v) => v.number)) + 1;
+      const decision = action.decision;
+      const prior = choicesFor(base);
+      const sketchChoices = { ...prior };
+      let text: string;
+      if ("design" in decision) {
+        sketchChoices.design = decision.design;
+        text = `Använd ${decision.design.headingFont} i rubrikerna`;
+      } else if ("scaffold" in decision) {
+        sketchChoices.scaffold = decision.scaffold;
+        if (prior.design?.scaffoldId !== decision.scaffold.id) sketchChoices.design = undefined;
+        text = decision.scaffold.label;
+      } else if ("feature" in decision) {
+        const features = (prior.features ?? []).filter((f) => f.id !== decision.feature.id);
+        sketchChoices.features = [...features, decision.feature];
+        if (["supabase-auth", "clerk-auth"].includes(decision.feature.id)) sketchChoices.access = "account";
+        text = `Ta med ${decision.feature.label}`;
+      } else {
+        sketchChoices.access = decision.access;
+        if (decision.access === "open") sketchChoices.features = prior.features?.filter((f) => !["supabase-auth", "clerk-auth"].includes(f.id));
+        text = decision.access === "account" ? "Besökaren behöver logga in" : "Besökaren får delta utan konto";
+      }
+      const version: SiteVersion = {
+        ...base, id: `v${number}`, parentId: base.id, number, createdAt: action.at,
+        sketchChoices, changed: "feature" in decision || "scaffold" in decision ? [] : ["hero"], summary: text,
+      };
+      return {
+        ...state, versions: [...state.versions, version], activeVersionId: version.id, freshVersionId: version.id,
+        answeringHeadline: false, compare: false, selectedSection: null, view: "preview",
+        messages: [...state.messages, { id: nextId("m"), role: "user", text, target: null }],
+      };
+    }
     case "callReply":
       return {
         ...state,
@@ -206,7 +254,8 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
         type: "submit", prompt: action.prompt, target: null, at: action.at,
       });
     case "submit": {
-      const intent = action.confirmed ? null : demoProposalIntent(action.prompt);
+      const headline = Boolean(action.headline && state.answeringHeadline && !state.pending);
+      const intent = action.confirmed || headline ? null : demoProposalIntent(action.prompt);
       const followsCall = intent && state.messages.some((message) => message.role === "assistant" && message.fromAlina);
       const order = followsCall ? demoCallOrder(state, action.prompt, intent) : null;
       const buildPrompt = order?.instruction ?? action.prompt;
@@ -214,7 +263,7 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
       const messageId = nextId("m");
 
       const asksForReply = state.composerMode === "ask" || (followsCall && !order?.instruction) ||
-        (!action.confirmed && !order?.instruction && state.composerMode === "auto" && Boolean(active || state.pending) &&
+        (!headline && !action.confirmed && !order?.instruction && state.composerMode === "auto" && Boolean(active || state.pending) &&
           classifyComposerIntent(action.prompt) === "agent");
       // Avgör avsikten när meddelandet skickas. Bara bygguppdrag går i kön,
       // så ett senare lägesbyte kan inte göra en fråga till en ändring.
@@ -261,29 +310,22 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
         action.target,
         action.at,
         active,
+        headline,
       );
     }
-    case "advance":
-    case "continueInit": {
+    case "advance": {
       const pending = state.pending;
-      const continuing = action.type === "continueInit";
-      if (!matchesPending(pending, action) || continuing !== (pending.pausedAt !== null)) {
-        return state;
-      }
-
-      const elapsed = getBuildElapsedMs(pending, action.at);
+      if (!matchesPending(pending, action)) return state;
+      const elapsed = Math.max(0, action.at - pending.startedAt);
       const stepIndex = pending.stepIndex + 1;
       const nextStep = pending.steps[stepIndex];
       if (nextStep) {
-        const pause = pending.first && (nextStep.id === "plan" || nextStep.id === "design");
         return {
           ...state,
           pending: {
             ...pending,
             stepIndex,
             stepStartedAt: action.at,
-            elapsedBeforeStep: elapsed,
-            pausedAt: pause ? action.at : null,
           },
         };
       }
@@ -295,15 +337,16 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
         versions: [...state.versions, version],
         activeVersionId: version.id,
         freshVersionId: pending.first ? null : version.id,
+        answeringHeadline: false,
         lastBuildMs: { ...state.lastBuildMs, [version.id]: elapsed },
         messages: [
           ...state.messages,
           {
             id: nextId("m"),
             role: "assistant",
-            text: version.summary,
+            text: pending.first ? `Här är första skissen för ${version.content.brand}.` : version.summary,
             versionId: version.id,
-            changed: version.changed,
+            changed: pending.first ? [] : version.changed,
           },
         ],
       };
@@ -371,19 +414,6 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
       const revealed = Math.min(state.revealed + 1, visibleSections(pending.version.content).length);
       return revealed === state.revealed ? state : { ...state, revealed };
     }
-    case "setInitTheme": {
-      const pending = state.pending;
-      if (!matchesPending(pending, action) || pending.pausedAt === null ||
-          pending.steps[pending.stepIndex]?.id !== "design") {
-        return state;
-      }
-      const { version } = pending;
-      const theme = action.theme === "auto"
-        ? createInitialVersion(version.prompt, "auto", version.createdAt).theme
-        : action.theme;
-      if (theme === version.theme) return state;
-      return { ...state, pending: { ...pending, version: { ...version, theme } } };
-    }
     case "set":
       return {
         ...state,
@@ -396,7 +426,7 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
       };
     case "selectVersion":
       if (state.pending) return state;
-      return { ...state, activeVersionId: action.id, compare: false, selectedSection: null };
+      return { ...state, activeVersionId: action.id, answeringHeadline: false, compare: false, selectedSection: null };
     case "reset":
       return INITIAL_STUDIO_STATE;
     default:
@@ -405,15 +435,15 @@ export function studioReducer(state: StudioState, action: Action): StudioState {
 }
 
 export function useStudio() {
-  const [state, dispatch] = useReducer(studioReducer, undefined, createExampleWorkspace);
+  const [state, dispatch] = useReducer(studioReducer, INITIAL_STUDIO_STATE);
   const alinaRun = useRef<DemoAlinaRun>({});
   const { pending } = state;
 
-  const { runId, stepIndex, stepStartedAt, pausedAt } = pending ?? {};
+  const { runId, stepIndex, stepStartedAt } = pending ?? {};
   const step = pending?.steps[pending.stepIndex];
 
   useEffect(() => {
-    if (!runId || stepIndex === undefined || stepStartedAt === undefined || !step || pausedAt !== null) {
+    if (!runId || stepIndex === undefined || stepStartedAt === undefined || !step) {
       return;
     }
     const delay = Math.max(0, stepStartedAt + step.ms - Date.now());
@@ -422,7 +452,7 @@ export function useStudio() {
       delay,
     );
     return () => window.clearTimeout(timer);
-  }, [runId, stepIndex, stepStartedAt, step, pausedAt]);
+  }, [runId, stepIndex, stepStartedAt, step]);
 
   // Under första byggets «Bygger sektioner» materialiseras sektionerna en i taget.
   const isBuildStep = Boolean(pending?.first && step?.id === "build");
@@ -464,22 +494,17 @@ export function useStudio() {
     dispatch({ type: "callReply", question, answer, proposal });
   }, []);
   const set = useCallback((patch: Partial<StudioState>) => dispatch({ type: "set", patch }), []);
+  const choose = useCallback((decision: SketchDecision) => dispatch({ type: "decision", decision, at: Date.now() }), []);
+  const applyOutline = useCallback((versionId: string, createdAt: number, idea: string, outline: StudioPageOutline) =>
+    dispatch({ type: "pageOutline", versionId, createdAt, idea, outline }), []);
+  const askInPlan = useCallback((text: string) => dispatch({ type: "askInPlan", text }), []);
+  const restoreSketch = useCallback((version: SiteVersion, target: SiteType) => dispatch({ type: "restoreSketch", version, target }), []);
   const selectVersion = useCallback((id: string) => dispatch({ type: "selectVersion", id }), []);
   const reset = useCallback(() => { alinaRun.current = {}; dispatch({ type: "reset" }); }, []);
   const cancel = useCallback(() => dispatch({ type: "cancel" }), []);
-  const continueInit = useCallback(() => {
-    if (!runId || stepIndex === undefined || pausedAt == null) return;
-    dispatch({ type: "continueInit", runId, stepIndex, at: Date.now() });
-  }, [runId, stepIndex, pausedAt]);
-  const setInitTheme = useCallback((theme: ThemeKey | "auto") => {
-    if (!runId || stepIndex === undefined || pausedAt == null) return;
-    dispatch({ type: "setInitTheme", runId, stepIndex, theme });
-  }, [runId, stepIndex, pausedAt]);
-  const sketchProject = useCallback((prompt: string, theme: ThemeKey | "auto" = "auto", siteType: SiteType = "auto") => {
-    alinaRun.current = {};
-    const version = createInitialVersion(prompt, theme);
-    dispatch({ type: "set", patch: { ...workspaceForSketch(version), preferredTheme: theme, siteType } });
-    return version;
+  const answerHeadline = useCallback((text: string) => {
+    const prompt = text.trim();
+    if (prompt) dispatch({ type: "submit", prompt, target: "hero", headline: true, at: Date.now() });
   }, []);
   const startProject = useCallback((prompt: string, preferences: DemoPreferences) => {
     const trimmed = prompt.trim();
@@ -546,14 +571,16 @@ export function useStudio() {
     engine,
     alinaRun,
     startProject,
-    sketchProject,
-    continueInit,
-    setInitTheme,
+    answerHeadline,
     state,
     activeVersion,
     previousVersion,
     latestVersion,
     recordCallReply,
+    choose,
+    applyOutline,
+    askInPlan,
+    restoreSketch,
     progress,
     submit,
     set,

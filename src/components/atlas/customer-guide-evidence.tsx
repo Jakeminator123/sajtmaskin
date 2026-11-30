@@ -74,13 +74,13 @@ export function CustomerGuideEvidence() {
       <p>
         <a
           data-customer-guide-link=""
-          href="/demo/builder?guide=rosa"
+          href="/atlas/mall"
           target="_blank"
           rel="noreferrer"
         >
-          Öppna den rosa guiden i demobyggaren
+          Skapa en egen mall i atlasen
         </a>{" "}
-        <code>/demo/builder?guide=rosa</code>
+        <code>/atlas/mall</code>
       </p>
       <p>
         <SourceLink path="src/app/demo/_lib/rosa-guide.ts" /> ·{" "}

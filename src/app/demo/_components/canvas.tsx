@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRight, ExternalLink, Lock, Loader2, Pause, RotateCw, Wand2, X } from "lucide-react";
+import { ArrowRight, ExternalLink, Lock, Loader2, RotateCw, Wand2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -9,13 +9,10 @@ import {
   SECTION_LABELS,
   SECTION_SUGGESTIONS,
   SITE_THEMES,
-  describeExampleSiteSelection,
   type SectionId,
   type SiteVersion,
 } from "../_lib/mock-data";
 import type { Studio } from "../_lib/use-studio";
-import type { GuidePreview } from "./rosa-site";
-import { RosaGuideLink } from "./canvas-link";
 import { CodeView } from "./code-view";
 import { SiteMock } from "./site-mock";
 import { VersionTimeline } from "./version-timeline";
@@ -36,17 +33,13 @@ export function Canvas({
   studio,
   isDesktop,
   focusRequest,
-  guide,
 }: {
-  guide?: GuidePreview;
   studio: Studio;
   isDesktop: boolean;
   focusRequest: { id: SectionId; n: number } | null;
 }) {
   const { state, activeVersion, previousVersion, set } = studio;
   const pending = state.pending;
-  const initPaused = !guide && pending?.first === true && pending.pausedAt !== null;
-  const pauseStage = pending?.steps[pending.stepIndex]?.id === "design" ? "design" : "sidplan";
   const displayVersion: SiteVersion | null = pending?.first ? pending.version : activeVersion;
   const device = isDesktop ? state.device : "desktop";
   const isPhoneFrame = isDesktop && device === "mobile";
@@ -116,12 +109,11 @@ export function Canvas({
   };
 
   const brand = displayVersion?.content.brand ?? state.projectName;
-  const url = `${siteSlug(brand) || "min-sajt"}.sajtmaskin.se`;
 
   return (
     <motion.section
       aria-label="Förhandsvisning"
-      initial={initPaused ? false : { opacity: 0, y: 18, scale: 0.985, filter: "blur(8px)" }}
+      initial={{ opacity: 0, y: 18, scale: 0.985, filter: "blur(8px)" }}
       animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
       transition={{ duration: 0.7, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
       className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[1.4rem] border border-white/[0.07] bg-[#0a0d14]/70"
@@ -135,12 +127,8 @@ export function Canvas({
         </span>
         <div className="mx-auto flex h-7 w-full max-w-md items-center gap-2 rounded-full bg-white/[0.05] px-3 text-[12px] text-[var(--lab-muted)]">
           <Lock className="size-3 shrink-0 text-[var(--lab-teal)]" />
-          <span className="truncate" title="Exempeladress">{url}</span>
-          {initPaused ? (
-            <Pause className="ml-auto size-3 shrink-0 text-[var(--lab-teal)]" aria-hidden />
-          ) : pending && !(guide && pending.first) ? (
-            <Loader2 className="ml-auto size-3 shrink-0 animate-spin" aria-hidden />
-          ) : null}
+          <span className="truncate">{displayVersion ? `Skiss · ${brand}` : "Din skiss"}</span>
+          {pending ? <Loader2 className="ml-auto size-3 shrink-0 animate-spin" /> : null}
         </div>
         <div className="flex items-center gap-0.5 text-[var(--lab-muted)]">
           <button
@@ -164,26 +152,6 @@ export function Canvas({
         </div>
       </div>
 
-      {displayVersion ? (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-white/[0.06] px-3 py-2">
-          <div className="min-w-0">
-            <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[12px]">
-              <span className="text-[var(--lab-muted)]">Kundens exempelsajt</span>
-              <strong className="min-w-0 [overflow-wrap:anywhere] text-sm text-white">{brand}</strong>
-            </p>
-            <p className="mt-0.5 text-[11px] text-[var(--lab-muted)]">
-              {describeExampleSiteSelection(displayVersion.exampleSiteSelection)}
-            </p>
-            {initPaused && (
-              <p role="status" className="mt-1 text-[11px] font-medium text-[var(--lab-teal)]">
-                Pausad vid {pauseStage}
-              </p>
-            )}
-          </div>
-          {(guide || !pending) && <RosaGuideLink studio={studio} returning={Boolean(guide)} />}
-        </div>
-      ) : null}
-
       <div
         className={cn(
           "relative flex min-h-0 flex-1 justify-center",
@@ -193,7 +161,7 @@ export function Canvas({
         <motion.div
           initial={false}
           animate={{ width: DEVICE_WIDTH[device] }}
-          transition={initPaused ? { duration: 0 } : { type: "spring", stiffness: 210, damping: 30 }}
+          transition={{ type: "spring", stiffness: 210, damping: 30 }}
           className={cn(
             "relative flex min-h-0 max-w-full flex-col overflow-hidden",
             isPhoneFrame &&
@@ -243,8 +211,7 @@ export function Canvas({
               <div
                 ref={contentRef}
                 className={cn(
-                  "@container relative",
-                  !initPaused && "transition-colors duration-700",
+                  "@container relative transition-colors duration-700",
                   isPhoneFrame && "pt-7",
                   state.selectedSection && "pb-40",
                 )}
@@ -255,9 +222,7 @@ export function Canvas({
                 ) : (
                   <SiteMock
                     version={displayVersion}
-                    key={guide ? [guide.draft.structure, guide.draft.feature].join("/") : undefined}
-                    guide={guide}
-                    revealed={pending?.first && !guide ? state.revealed : undefined}
+                    revealed={pending?.first ? state.revealed : undefined}
                     selectable={state.inspect}
                     highlight={
                       activeVersion && state.freshVersionId === activeVersion.id
@@ -326,9 +291,9 @@ export function Canvas({
             />
           ) : null}
 
-          {pending?.first && !guide ? (
-            <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
-              <div className="lab-scan" style={initPaused ? { animationPlayState: "paused" } : undefined} />
+          {pending?.first ? (
+            <div className="pointer-events-none absolute inset-0 overflow-hidden">
+              <div className="lab-scan" />
             </div>
           ) : null}
           {state.view === "preview" && state.compare && previousVersion && activeVersion ? (
@@ -394,7 +359,7 @@ function EmptyCanvas() {
       >
         <Wand2 className="size-6 text-[#9db8ff]" />
       </motion.span>
-      <p className="text-[15px] font-medium">Inget byggt än</p>
+      <p className="text-[15px] font-medium">Din skiss börjar här</p>
       <p className="max-w-xs text-[13px] text-[var(--lab-muted)]">
         Beskriv sajten i chatten så ritas den här, sektion för sektion.
       </p>

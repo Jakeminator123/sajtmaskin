@@ -2,7 +2,6 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  ArrowRight,
   ArrowUp,
   Ban,
   Bot,
@@ -13,112 +12,74 @@ import {
   CornerDownRight,
   Globe,
   HelpCircle,
+  Layers,
   ListPlus,
   Loader2,
   Paperclip,
-  Pause,
   Sparkles,
   Video,
   Wand2,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
   FOLLOW_UP_SUGGESTIONS,
   SECTION_LABELS,
   SITE_THEMES,
-  visibleSections,
   type SectionId,
-  type SiteVersion,
-  type ThemeKey,
 } from "../_lib/mock-data";
-import {
-  getBuildElapsedMs,
-  type ChatMessage,
-  type ComposerMode,
-  type PendingBuild,
-  type Studio,
-} from "../_lib/use-studio";
+import type { ChatMessage, ComposerMode, Studio } from "../_lib/use-studio";
 import { IconButton, Kbd, Segmented } from "./ui-bits";
-import { RosaGuideLink } from "./canvas-link";
+import { PlanConversation, useStudioPlan } from "./studio-planning";
+import { classifyComposerIntent } from "@/lib/builder/composer-route";
 
 const MODE_HINT: Record<ComposerMode, string> = {
-  auto: "Auto: frågor besvaras, ändringar byggs",
-  ask: "Fråga: Sajtagenten svarar, sajten ändras inte",
-  build: "Bygg: varje meddelande blir en ny version",
+  auto: "Fråga om förslaget eller beskriv en ändring.",
+  ask: "Ställ en fråga om din byggplan.",
+  build: "Spara önskemålet i din skiss och beställning.",
 };
 
-type InitPause = "plan" | "design";
-
-function pausedInitStep(pending: PendingBuild | null): InitPause | null {
-  if (!pending?.first || pending.pausedAt === null) return null;
-  const step = pending.steps[pending.stepIndex]?.id;
-  return step === "plan" || step === "design" ? step : null;
-}
-
 export function ChatDock({
-  guide,
   studio,
   variant,
   onFocusSection,
   onStartCall,
+  onOpenCards,
 }: {
   studio: Studio;
   variant: "side" | "sheet";
-  guide?: ReactNode;
   onFocusSection: (id: SectionId) => void;
   onStartCall: () => void;
+  onOpenCards?: () => void;
 }) {
   const { state } = studio;
-  const pauseStep = guide ? null : pausedInitStep(state.pending);
-  const guidedInit = guide && state.pending?.first ? state.pending.version.id : null;
-  const visibleMessages = guidedInit
-    ? state.messages.filter((message) => message.role !== "build" || message.versionId !== guidedInit)
-    : state.messages;
-  const pauseKey = pauseStep && state.pending ? state.pending.runId + "/" + pauseStep : null;
-  const [sheetPreference, setSheetPreference] = useState<{
-    pauseKey: string | null;
-    open: boolean;
-  } | null>(null);
-  const sheetOpen = sheetPreference?.pauseKey === pauseKey
-    ? sheetPreference.open
-    : Boolean(pauseStep || guide);
+  const [sheetOpen, setSheetOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const hasGuide = Boolean(guide);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    if (hasGuide) {
-      const card = el.querySelector<HTMLElement>('[aria-label="Rosa guidning"]');
-      if (card) el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top - 12;
-      return;
-    }
-    const controls = el.querySelector("[data-init-controls]");
-    if (controls) {
-      controls.scrollIntoView?.({ block: "nearest" });
-      return;
-    }
-    el.scrollTo?.({ top: el.scrollHeight, behavior: "smooth" });
-  }, [sheetOpen, state.messages.length, state.pending?.stepIndex, pauseStep, hasGuide]);
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [state.messages.length, state.pending?.stepIndex]);
 
   const messages = (
     <div
       ref={scrollRef}
       className="lab-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pt-4 pb-6"
     >
-      {visibleMessages.map((message, index) => (
+      {state.messages.map((message, index) => (
         <MessageRow
           key={message.id}
           message={message}
           studio={studio}
-          isLast={index === visibleMessages.length - 1}
+          isLast={index === state.messages.length - 1}
           onFocusSection={onFocusSection}
         />
       ))}
-      {guide}
+      {!state.messages.length && <p className="lab-plan-intro">Vad vill du att besökaren ska kunna göra på din sajt?</p>}
+      <PlanConversation studio={studio} />
     </div>
   );
 
@@ -129,32 +90,28 @@ export function ChatDock({
         layout
         className="lab-root absolute inset-x-0 bottom-0 z-30 flex flex-col rounded-t-[1.6rem] border-t border-white/10 bg-[#0b0f18]/95 shadow-[0_-30px_80px_-20px_rgba(0,0,0,0.8)] backdrop-blur-2xl"
         style={{
-          maxHeight: sheetOpen ? (guide ? "54dvh" : "78dvh") : undefined,
-          height: sheetOpen ? (guide ? "54dvh" : "78dvh") : undefined,
+          maxHeight: sheetOpen ? "78dvh" : undefined,
+          height: sheetOpen ? "78dvh" : undefined,
         }}
         transition={{ type: "spring", stiffness: 380, damping: 40 }}
       >
         <button
           type="button"
-          onClick={() => setSheetPreference({ pauseKey, open: !sheetOpen })}
+          onClick={() => setSheetOpen((open) => !open)}
           aria-expanded={sheetOpen}
           className="flex w-full flex-col items-center gap-1.5 px-4 pt-2 pb-1"
         >
           <span className="h-1 w-10 rounded-full bg-white/20" />
           <span className="flex w-full items-center justify-between gap-3 text-left text-[12px] text-[var(--lab-muted)]">
             <span className="truncate">
-              {guide ? "Rosa guidning · visa eller dölj valen" : pauseStep ? (
-                <span className="font-medium text-[#ffc2ad]">
-                  Paus i init · {pauseStep === "plan" ? "Struktur" : "Design"}
-                </span>
-              ) : state.pending ? (
+              {state.pending ? (
                 <span className="lab-shimmer-text font-medium">
                   {state.pending.steps[state.pending.stepIndex]?.label}…
                 </span>
               ) : latest?.role === "assistant" ? (
                 latest.text
               ) : (
-                "Konversation"
+                (studio.activeVersion ? "Chatta om din skiss" : "Beskriv din sajt")
               )}
             </span>
             {sheetOpen ? (
@@ -175,20 +132,23 @@ export function ChatDock({
     // flyter ut mjukt utan att sträckas. Innehållet har fast bredd och klipps.
     <motion.aside
       initial={{ width: 0, marginRight: 0, opacity: 0 }}
-      animate={{ width: 400, marginRight: 12, opacity: 1 }}
+      animate={{ width: 334, marginRight: 12, opacity: 1 }}
       exit={{ width: 0, marginRight: 0, opacity: 0 }}
       transition={{ type: "spring", stiffness: 260, damping: 34, opacity: { duration: 0.25 } }}
       className="relative shrink-0 overflow-hidden rounded-[1.4rem] border border-white/[0.07] bg-[var(--lab-panel)] backdrop-blur-2xl"
       aria-label="Chatt"
     >
-      <div className="flex h-full w-[398px] flex-col">
+      <div className="flex h-full w-[332px] flex-col">
         <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
           <div className="flex items-center gap-2 text-[13px] font-medium">
             <span className="flex size-6 items-center justify-center rounded-lg bg-gradient-to-br from-[var(--lab-blue)] to-[var(--lab-teal)]">
               <Bot className="size-3.5 text-white" />
             </span>
-            Sajtagenten
+            Alina
           </div>
+          {onOpenCards && <button type="button" onClick={onOpenCards} className="ml-auto mr-2 flex h-7 items-center gap-1.5 rounded-full px-2 text-[11.5px] text-[var(--lab-muted)] hover:bg-white/[0.06] hover:text-white">
+            <Layers className="size-3.5" /> Byggkort
+          </button>}
           <button
             type="button"
             onClick={onStartCall}
@@ -275,6 +235,11 @@ export function MessageRow({
       </span>
       <div className="min-w-0 flex-1">
         <p className="text-[13.5px] leading-relaxed text-white/90">{message.text}</p>
+        {message.id === "demo-example" && isLast && (
+          <Link href="/demo" className="mt-2 inline-block text-sm text-[#c7d6ff] underline underline-offset-4">
+            Prova med din egen idé
+          </Link>
+        )}
         {message.changed.length > 0 ? (
           <div className="mt-2 flex flex-wrap gap-1.5">
             {message.changed.slice(0, 6).map((id) => (
@@ -289,7 +254,7 @@ export function MessageRow({
             ))}
           </div>
         ) : null}
-        {isLast && !studio.state.pending && studio.activeVersion ? (
+        {isLast && message.id === "demo-example" && !studio.state.pending && !studio.state.answeringHeadline && studio.activeVersion ? (
           <div className="mt-3 flex flex-wrap gap-1.5">
             {followUpSuggestions(studio).map((suggestion, index) => (
               <motion.button
@@ -316,61 +281,12 @@ export function followUpSuggestions(studio: Studio) {
   const version = studio.activeVersion;
   return FOLLOW_UP_SUGGESTIONS.filter((suggestion) => {
     if (!version) return true;
+    if (version.content.kind === "custom" && (suggestion === "Lägg till bokning" || suggestion === "Fler i menyn")) return false;
     if (suggestion === "Lägg till bokning") return !version.content.booking;
     if (suggestion === "Gör den mörkare") return version.theme !== "night";
     if (suggestion === "Grönare färger") return version.theme !== "forest";
     return true;
   });
-}
-
-function InitPalette({
-  version,
-  onSelect,
-}: {
-  version: SiteVersion;
-  onSelect: (theme: ThemeKey) => void;
-}) {
-  const group = useId();
-  const theme = SITE_THEMES[version.theme];
-
-  return (
-    <fieldset>
-      <legend className="mb-1.5 text-[11.5px] font-medium text-white">Färgtema för exempelsajten</legend>
-      <div
-        className="mb-2 flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2"
-        style={{ background: theme.bg, borderColor: theme.line, color: theme.text }}
-      >
-        <span className="min-w-0 break-words font-serif text-[12px]">{version.content.brand}</span>
-        <span
-          className="shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold"
-          style={{ background: theme.accent, color: theme.accentText }}
-        >
-          {version.content.booking ? "Boka" : "Kontakt"}
-        </span>
-      </div>
-      <div className="grid grid-cols-1 gap-1.5 min-[300px]:grid-cols-2">
-        {(Object.keys(SITE_THEMES) as ThemeKey[]).map((key) => (
-          <label key={key} className="relative flex min-w-0 cursor-pointer">
-            <input
-              type="radio"
-              name={group}
-              checked={version.theme === key}
-              onChange={() => onSelect(key)}
-              className="peer sr-only"
-            />
-            <span className="flex min-h-10 w-full items-center gap-1.5 rounded-lg border border-white/10 px-1.5 py-1 text-[11px] leading-tight text-white/75 peer-checked:border-[#9db8ff] peer-checked:bg-[#9db8ff]/15 peer-checked:text-white peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[#9db8ff]">
-              <span className="flex shrink-0 gap-0.5" aria-hidden="true">
-                {SITE_THEMES[key].swatch.map((color) => (
-                  <span key={color} className="size-1.5 rounded-full ring-1 ring-white/20" style={{ background: color }} />
-                ))}
-              </span>
-              <span>{SITE_THEMES[key].label}</span>
-            </span>
-          </label>
-        ))}
-      </div>
-    </fieldset>
-  );
 }
 
 export function BuildCard({
@@ -389,14 +305,12 @@ export function BuildCard({
     : (pending?.version ?? state.versions.find((v) => v.id === versionId) ?? null);
   const [expanded, setExpanded] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-  const pauseStep = pausedInitStep(pending);
-  const ticking = Boolean(pending && pending.pausedAt === null);
 
   useEffect(() => {
-    if (!ticking) return;
+    if (!pending) return;
     const timer = window.setInterval(() => setNow(Date.now()), 100);
     return () => window.clearInterval(timer);
-  }, [ticking]);
+  }, [pending]);
 
   if (!version) {
     return (
@@ -408,8 +322,10 @@ export function BuildCard({
       </div>
     );
   }
+  const steps = pending?.steps ?? [];
+  const doneMs = state.lastBuildMs[versionId];
+
   if (!pending) {
-    const doneMs = state.lastBuildMs[versionId];
     return (
       <div className="rounded-2xl border border-white/[0.06] bg-white/[0.02]">
         <button
@@ -421,7 +337,7 @@ export function BuildCard({
             <Check className="size-3 text-[var(--lab-teal)]" />
           </span>
           <span className="flex-1 text-[12.5px] text-[var(--lab-muted)]">
-            <span className="font-medium text-white">v{version.number} byggd</span>
+            <span className="font-medium text-white">Skiss {version.number} klar</span>
             {doneMs ? ` på ${(doneMs / 1000).toFixed(1).replace(".", ",")} s` : ""}
           </span>
           <ChevronDown
@@ -450,13 +366,9 @@ export function BuildCard({
     );
   }
 
-  const { steps, stepIndex } = pending;
-  const elapsed = getBuildElapsedMs(pending, now);
+  const elapsed = Math.max(0, now - pending.startedAt);
   const total = steps.reduce((sum, step) => sum + step.ms, 0);
-  const completedMs = steps.slice(0, stepIndex).reduce((sum, step) => sum + step.ms, 0);
-  const stepElapsed = Math.min(steps[stepIndex].ms, elapsed - pending.elapsedBeforeStep);
-  const progress = Math.min(99, Math.round(((completedMs + stepElapsed) / total) * 100));
-  const sections = visibleSections(version.content);
+  const progress = Math.min(99, Math.round((elapsed / total) * 100));
 
   return (
     <motion.div
@@ -464,83 +376,35 @@ export function BuildCard({
       animate={{ opacity: 1, y: 0, scale: 1 }}
       className="relative overflow-hidden rounded-2xl border border-[var(--lab-blue)]/25 bg-gradient-to-b from-[var(--lab-blue)]/[0.10] to-transparent p-3.5"
     >
-      {ticking ? (
-        <div className="absolute inset-x-0 top-0 h-px overflow-hidden" aria-hidden="true">
-          <motion.div
-            className="h-px w-1/3 bg-gradient-to-r from-transparent via-[#9db8ff] to-transparent"
-            animate={{ x: ["-100%", "300%"] }}
-            transition={{ duration: 1.6, repeat: Infinity, ease: "linear" }}
-          />
-        </div>
-      ) : null}
-      <div className="flex items-center justify-between gap-2" data-init-controls={pauseStep || undefined}>
-        <p className="flex items-center gap-1.5 text-[13px] font-semibold" role="status">
-          {pauseStep ? <Pause className="size-3.5 text-[#ffc2ad]" aria-hidden="true" /> : null}
-          {pauseStep ? "Paus i init" : pending.first ? "Bygger exempelsajten" : "Bygger v" + version.number}
-          {pauseStep ? <span className="sr-only">, {pauseStep === "plan" ? "struktur" : "design"}</span> : null}
+      <div className="absolute inset-x-0 top-0 h-px overflow-hidden">
+        <motion.div
+          className="h-px w-1/3 bg-gradient-to-r from-transparent via-[#9db8ff] to-transparent"
+          animate={{ x: ["-100%", "300%"] }}
+          transition={{ duration: 1.6, repeat: Infinity, ease: "linear" }}
+        />
+      </div>
+      <div className="flex items-center justify-between">
+        <p className="text-[13px] font-semibold">
+          {pending.first ? "Ritar din skiss" : `Uppdaterar skiss ${version.number}`}
         </p>
-        <span aria-label="Aktiv byggtid" className="shrink-0 font-mono text-[11px] text-[var(--lab-muted)] tabular-nums">
+        <span className="font-mono text-[11px] text-[var(--lab-muted)] tabular-nums">
           {(elapsed / 1000).toFixed(1).replace(".", ",")} s
         </span>
       </div>
-      <div
-        role="progressbar"
-        aria-label="Byggframsteg"
-        aria-valuenow={progress}
-        className="mt-2.5 h-1 overflow-hidden rounded-full bg-white/[0.06]"
-      >
+      <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-white/[0.06]">
         <motion.div
           className="h-full rounded-full bg-gradient-to-r from-[var(--lab-blue)] via-[var(--lab-teal)] to-[var(--lab-warm)]"
           initial={false}
           animate={{ width: `${progress}%` }}
-          transition={{ ease: "linear", duration: pauseStep ? 0 : 0.1 }}
+          transition={{ ease: "linear", duration: 0.1 }}
         />
       </div>
-      {pauseStep ? (
-        <div className="mt-3 space-y-2.5 rounded-xl border border-[#9db8ff]/25 bg-[#0b0f18]/75 p-2.5">
-          {pauseStep === "plan" ? (
-            <div className="space-y-1.5 text-[12px] leading-snug text-[var(--lab-muted)]">
-              <p>
-                <strong className="font-semibold text-white">{version.content.brand}</strong> · {version.content.hero.eyebrow} i {version.content.city}
-              </p>
-              <p>En sida med {sections.length} sektioner i exempelsajten.</p>
-              <ul aria-label="Planerade sektioner" className="flex flex-wrap gap-1">
-                {sections.map((id) => (
-                  <li key={id} className="rounded-md bg-white/[0.06] px-1.5 py-0.5 text-white/85">
-                    {id === "offer" ? version.content.offerTitle : SECTION_LABELS[id]}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : (
-            <InitPalette version={version} onSelect={studio.setInitTheme} />
-          )}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <RosaGuideLink studio={studio} />
-            <button
-              type="button"
-              onClick={studio.continueInit}
-              className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg bg-[#b0c5ff] px-2.5 py-1.5 text-[12px] font-semibold text-[#0b1631] hover:bg-[#cad8ff] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9db8ff]"
-            >
-              {pauseStep === "plan" ? "Fortsätt till design" : "Bygg exempelsajten"}
-              <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
-            </button>
-            <Link
-              prefetch={false}
-              href={pauseStep === "plan" ? "/demo/builder/canvas?steg=scaffold" : "/demo/builder/canvas?steg=variant"}
-              className="inline-flex min-h-10 items-center rounded px-0.5 text-[11.5px] font-medium text-[#c7d6ff] underline decoration-[#c7d6ff]/50 underline-offset-2 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9db8ff]"
-            >
-              {pauseStep === "plan" ? "Granska struktur i init-canvasen" : "Granska design i init-canvasen"}
-            </Link>
-          </div>
-        </div>
-      ) : null}
       <ol className="mt-3 space-y-2.5">
         {steps.map((step, index) => {
           const status =
             index < pending.stepIndex ? "done" : index === pending.stepIndex ? "active" : "todo";
           return (
-            <li key={step.id} className="flex gap-2.5" aria-current={status === "active" ? "step" : undefined}>
+            <li key={step.id} className="flex gap-2.5">
               <span
                 className={cn(
                   "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full transition-colors",
@@ -550,32 +414,26 @@ export function BuildCard({
                 )}
               >
                 {status === "done" ? <Check className="size-2.5" strokeWidth={3} /> : null}
-                {status === "active" ? (
-                  pauseStep
-                    ? <Pause className="size-3.5 text-[#ffc2ad]" aria-hidden="true" />
-                    : <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                ) : null}
+                {status === "active" ? <Loader2 className="size-3.5 animate-spin" /> : null}
               </span>
               <div className="min-w-0">
                 <p
                   className={cn(
                     "text-[12.5px] font-medium",
-                    status === "active" && (pauseStep ? "text-[#ffc2ad]" : "lab-shimmer-text"),
+                    status === "active" && "lab-shimmer-text",
                     status === "todo" && "text-white/35",
                   )}
                 >
                   {step.label}
                 </p>
                 <AnimatePresence initial={false}>
-                  {status !== "todo" && !(status === "active" && pauseStep === "plan") ? (
+                  {status !== "todo" ? (
                     <motion.p
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: "auto" }}
                       className="overflow-hidden text-[11.5px] leading-snug text-[var(--lab-muted)]"
                     >
-                      {pending.first && step.id === "build" && status === "active"
-                        ? Math.min(state.revealed, sections.length) + " av " + sections.length + " sektioner visas"
-                        : step.detail(version)}
+                      {step.detail(version)}
                       {step.id === "design" ? (
                         <span className="ml-1.5 inline-flex translate-y-0.5 gap-0.5">
                           {SITE_THEMES[version.theme].swatch.map((color) => (
@@ -612,10 +470,12 @@ export function Composer({
   showHint?: boolean;
 }) {
   const { state, set, submit, activeVersion, latestVersion, selectVersion } = studio;
+  const planning = useStudioPlan();
   const queued = state.queue.length;
   const editingOld = Boolean(
     activeVersion && latestVersion && activeVersion.id !== latestVersion.id && !state.pending,
   );
+  const inputId = useId();
   const text = state.composerDraft;
   const ref = useRef<HTMLTextAreaElement>(null);
   const locked = Boolean(state.pending);
@@ -629,7 +489,11 @@ export function Composer({
 
   const send = () => {
     if (!text.trim()) return;
-    submit(text);
+    if (state.answeringHeadline) studio.answerHeadline(text);
+    else if (planning && activeVersion && !state.pending && (state.composerMode === "ask" || (state.composerMode === "auto" && classifyComposerIntent(text) === "agent"))) {
+      studio.askInPlan(text.trim());
+      planning.ask(text.trim());
+    } else submit(text);
     set({ composerDraft: "" });
   };
 
@@ -667,11 +531,19 @@ export function Composer({
         transition={{ type: "spring", stiffness: 260, damping: 32 }}
         className="lab-glow-border rounded-[1.25rem] bg-[#0b0f18]/90"
       >
-        <label htmlFor={compact ? "lab-composer-sheet" : "lab-composer"} className="sr-only">
-          Beskriv en ändring
+        {state.answeringHeadline && (
+          <div className="flex items-center justify-between gap-2 px-4 pt-2.5 text-xs text-[var(--lab-muted)]">
+            <span>Svar till Alina</span>
+            <button type="button" onClick={() => set({ answeringHeadline: false })} className="text-white/80 underline underline-offset-2">
+              Beskriv en annan ändring
+            </button>
+          </div>
+        )}
+        <label htmlFor={inputId} className="sr-only">
+          {state.answeringHeadline ? "Din rubrik" : "Beskriv en ändring"}
         </label>
         <textarea
-          id={compact ? "lab-composer-sheet" : "lab-composer"}
+          id={inputId}
           ref={ref}
           value={text}
           onChange={(event) => set({ composerDraft: event.target.value })}
@@ -682,11 +554,9 @@ export function Composer({
             }
           }}
           placeholder={
-            pausedInitStep(state.pending)
-              ? "Skriv en ändring att köra efter bygget…"
-              : locked
-                ? "Skriv nästa ändring medan vi bygger…"
-                : "Beskriv en ändring, eller fråga något…"
+            locked
+              ? "Skriv nästa ändring medan vi bygger…"
+              : state.answeringHeadline ? "Skriv rubriken som den ska synas på sajten…" : activeVersion ? "Svara Alina eller beskriv din ändring…" : "Berätta om din sajt…"
           }
           className="lab-scrollbar block w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[14px] leading-relaxed text-white outline-none placeholder:text-white/35"
         />
@@ -708,7 +578,7 @@ export function Composer({
             ariaLabel="Chattläge"
             size="sm"
             value={state.composerMode}
-            onChange={(composerMode) => set({ composerMode })}
+            onChange={(composerMode) => set({ composerMode, answeringHeadline: false })}
             options={[
               { value: "auto", label: "Auto", hint: MODE_HINT.auto },
               { value: "ask", label: "Fråga", hint: MODE_HINT.ask },
