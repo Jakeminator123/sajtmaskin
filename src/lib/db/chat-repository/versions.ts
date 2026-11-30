@@ -12,6 +12,7 @@ import { promoteVersion, type PromoteVersionResult } from "./version-lifecycle";
 import { isServerPostcheckResumeDue, writeServerFinalizeBootstrap, type ServerFinalizeBootstrap } from "../services/server-repair-budget";
 import { SERVER_REPAIR_BUDGET_LOG_CATEGORY } from "../services/version-errors";
 import { isCurrentIntegrationMigrationHold } from "@/lib/gen/verify/stale-verification";
+import { readQuickBuilderBillingEntitlementId } from "@/lib/kostnadsfri/quick-builder-campaign";
 
 const MAX_VERSION_INSERT_RETRIES = 3;
 
@@ -125,6 +126,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
     finalizeBootstrap?: ServerFinalizeBootstrap;
     confirmedHeroOrder?: import("@/lib/builder/init-build-choices").ConfirmedHeroOrder;
   } = {},
+  database: Pick<typeof db, "transaction"> = db,
 ): Promise<{ message: Message; version: Version }> {
   const {
     tokenCount,
@@ -136,7 +138,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
     selectedDossierEnvKeys,
     thinking,
   } = options;
-  return db.transaction(async (tx) => {
+  return database.transaction(async (tx) => {
     const messageId = uuid();
     await tx.insert(engineMessages).values({
       id: messageId,
@@ -323,6 +325,7 @@ export type ServerPostcheckTarget = {
   userId: string;
   sessionId: string | null;
   hasBilling: boolean;
+  quickCampaign?: boolean;
   imported: boolean;
   latest: boolean;
 };
@@ -331,6 +334,9 @@ export async function getServerPostcheckTarget(chatId: string, versionId: string
   const rows = await db.select({ version: engineVersions, projectId: appProjects.id,
     userId: appProjects.user_id, sessionId: appProjects.session_id,
     billingId: generationBillings.id,
+    campaignPhase: generationBillings.campaign_phase,
+    campaignEntitlementId: generationBillings.campaign_entitlement_id,
+    priceBreakdown: generationBillings.price_breakdown,
     imported: sql<boolean>`EXISTS (SELECT 1 FROM engine_versions provenance WHERE provenance.chat_id = ${engineVersions.chatId} AND provenance.edit_kind = 'imported_repo')`,
     latest: sql<boolean>`NOT EXISTS (SELECT 1 FROM engine_versions newer WHERE newer.chat_id = ${engineVersions.chatId} AND newer.version_number > ${engineVersions.versionNumber})`,
   }).from(engineVersions).innerJoin(engineChats, eq(engineChats.id, engineVersions.chatId))
@@ -341,8 +347,10 @@ export async function getServerPostcheckTarget(chatId: string, versionId: string
   const sessionId = row?.sessionId?.trim() || null;
   const userId = row?.userId?.trim() || (sessionId ? `guest:${sessionId}` : null);
   if (!row || !userId || userId === "guest:" || typeof row.imported !== "boolean" || typeof row.latest !== "boolean") return null;
+  const quickCampaign = Boolean(readQuickBuilderBillingEntitlementId(row));
   return { chat: { id: chatId, project_id: row.projectId }, version: toRow(row.version) as unknown as Version,
-    userId, sessionId, hasBilling: !!row.billingId, imported: row.imported, latest: row.latest };
+    userId, sessionId, hasBilling: !!row.billingId, imported: row.imported && !quickCampaign, latest: row.latest,
+    ...(quickCampaign && { quickCampaign }) };
 }
 
 /** Latest version_number per chat FIRST. Walk past unknown/not-due rows before filling the small batch. */

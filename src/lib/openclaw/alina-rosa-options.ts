@@ -3,6 +3,7 @@ export const ROSA_ADVICE_OPTIONS = {
   scaffold: ["landing-page", "base-nextjs"],
   dossiers: ["gallery-lightbox", "resend-contact-form", "calcom-booking"],
   variant: {
+    "app-shell": ["soft-workspace", "clean-utility"],
     "landing-page": ["warm-local", "minimalist-mag"],
     "base-nextjs": ["studio-soft", "starter-neutral"],
   },

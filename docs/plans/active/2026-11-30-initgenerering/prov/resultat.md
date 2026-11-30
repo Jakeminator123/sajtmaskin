@@ -44,6 +44,8 @@ Cursor startade ett nytt kundprojekt med samma prompt och profilen Mellan. Den f
 
 Bildplaceringen varierade med samma sparade mall, variant och läge. Det här paret kan användas för att pröva ett konkret val med kunden, exempelvis om fotot eller rubriken ska komma först på mobilen. En jämförelse mellan `structural` och `inspirational` kräver ett bygge med belagt annat läge.
 
+Den manuella versionen visar ”Prototypbild” under ett stockfoto. Inför publicering behöver fotografen bekräfta vilket eget verk som ska visas och vilken bildtext det ska ha. [Manuell version på mobil](./02-manuell-390.png).
+
 **Kontaktens innehåll.** När beställaren bad att få hitta kontaktuppgifter via menyn nådde båda länkarna kontaktsidan. I Automodellen syntes ett formulär med okonfigurerad e-post. Manuella versionens `app/kontakt/page.tsx` visade ”Miras e-postadress har ännu inte publicerats” och saknade formulär och mottagaradress. Att navigeringen fungerar räcker alltså för länkprovet. Kontaktuppgifterna och en verklig e-postleverans har separata acceptansprov.
 
 ### 03 · Runa Signal, manuellt vald Landing Page
@@ -56,6 +58,8 @@ Bildplaceringen varierade med samma sparade mall, variant och läge. Det här pa
 | Besökarprov | Cursor klickade ”Se veckovyn” och såg veckotabellen. På den sparade datorbilden syns i stället en konsertpublik framför ordet JESUS. Ett skickat mallfoto belägger inte varifrån besökarens foto kom. [Datorbilden](./03-runa-dator.png). |
 
 Den senare källkoden i studien har ett lokalt integrationsprov där just Runas fria beställning ger `bold-startup`. Provet kontrollerar urvalet inför generering. Kundversionen ovan visade ett annat slutval. [Integrationsprovet](../../../../../src/lib/gen/orchestrate/init-design-context.integration.test.ts).
+
+Runas exporterade `app/page.tsx` anger ett direkt Unsplash-ID. Bygginstruktionen tillåter sådana källor när beställaren inte uttryckligen begär fotosökning. Bildsteget som söker efter foton utgår från en platshållare med en motivbeskrivning. Vid nästa bildprov behöver en granskare se om fotot och alt-texten båda beskriver det beställda repetitionsrummet. [Bygginstruktionen för bildkällor](../../../../../config/prompt-core/04-coding-direction.md) · [Sökstegets indata](../../../../../src/lib/gen/post-process/image-materializer.ts).
 
 ### 04 · Tallkorn, Scaffold Av
 

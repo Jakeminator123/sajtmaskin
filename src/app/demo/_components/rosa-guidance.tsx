@@ -2,7 +2,7 @@
 
 import { motion } from "framer-motion";
 import Image from "next/image";
-import { ArrowLeft, ArrowRight, Check, Image as ImageIcon, Video } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Image as ImageIcon, Type, Video } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { GuideVideo } from "./use-guide-video";
 import { ROSA_ADVICE_OPTIONS } from "@/lib/openclaw/alina-rosa-options";
@@ -15,7 +15,10 @@ import {
   STAGE_LABELS,
   STRUCTURES,
   guideFeatures,
+  hasGuideHeroChoice,
+  guideHeroMediaForAdvice,
   selectedVariant,
+  visualVariants,
   type Feature,
   type GuideDraft,
   type GuideStage,
@@ -35,6 +38,9 @@ const connectionNeeded: Partial<Record<Feature, string>> = {
   "calcom-booking": "För att ta emot bokningar behöver du ansluta din Cal.com-kalender.",
 };
 const effects: Record<string, string> = {
+  auto: "Skissens utseende är ett exempel. Byggaren väljer stil och ton.",
+  "app-shell": "En sammanhängande arbetsyta för den valda uppgiften.",
+  none: "Skissen får ingen huvudknapp för galleri, kontakt eller bokning.",
   "landing-page": "Menyn rullar till rätt avsnitt på startsidan.",
   "base-nextjs": "Startsida, erbjudande och Om oss får egna vyer.",
   "gallery-lightbox": "Bilder öppnas i stort format och går att bläddra mellan.",
@@ -71,37 +77,42 @@ export function RosaGuidance({
   const stage = draft.stage;
   const options =
     stage === "scaffold"
-      ? ROSA_ADVICE_OPTIONS.scaffold
+      ? (draft.target === "app" ? ["app-shell"] : draft.target === "auto" ? ["auto", ...ROSA_ADVICE_OPTIONS.scaffold] : ROSA_ADVICE_OPTIONS.scaffold)
       : stage === "dossiers"
-        ? ROSA_ADVICE_OPTIONS.dossiers
-        : ROSA_ADVICE_OPTIONS.variant[draft.structure];
+        ? [...ROSA_ADVICE_OPTIONS.dossiers, "none"]
+        : ["auto", ...visualVariants(draft)];
   const selected =
     stage === "scaffold"
       ? draft.structure
       : stage === "dossiers"
         ? draft.feature
-        : selectedVariant(draft);
+        : selectedVariant(draft) ?? "auto";
   function option(id: string) {
     if (stage === "scaffold")
-      return { label: STRUCTURES[id as keyof typeof STRUCTURES], effect: effects[id] };
+      return { label: STRUCTURES[id as keyof typeof STRUCTURES], effect: id === "auto" ? "Strukturen avgörs när din beställning byggs." : effects[id] };
     if (stage === "dossiers")
       return { label: FEATURES[id as keyof typeof FEATURES], effect: effects[id] };
-    const look = id === ROSA_ADVICE_OPTIONS.variant[draft.structure][0] ? "warm" : "minimal";
+    const look = id === "auto" ? "auto" : id === visualVariants(draft)[0] ? "warm" : "minimal";
     return { label: LOOKS[look], effect: effects[look] };
   }
   function choose(id: string) {
     if (!options.some((item) => item === id)) return;
     if (stage === "scaffold") onChange({ structure: id as GuideDraft["structure"] });
     if (stage === "dossiers") {
-      const feature = id as Feature;
+      const feature = id as GuideDraft["feature"];
+      const previous = draft.feature;
+      const swap = feature !== "none" && draft.extraFeatures.includes(feature);
       onChange({
         feature,
-        extraFeatures: draft.extraFeatures.map((extra) => extra === feature ? draft.feature : extra),
+        extraFeatures: feature === "none" ? [] : draft.extraFeatures.flatMap((extra) =>
+          extra !== feature ? [extra] : previous !== "none" ? [previous] : []),
+        excludedFeatures: feature === "none" ? [...ROSA_ADVICE_OPTIONS.dossiers]
+          : [...new Set([...draft.excludedFeatures, ...(previous !== "none" && !swap ? [previous] : [])])].filter((extra) => extra !== feature),
       });
     }
     if (stage === "variant")
       onChange({
-        look: id === ROSA_ADVICE_OPTIONS.variant[draft.structure][0] ? "warm" : "minimal",
+        look: id === "auto" ? "auto" : id === visualVariants(draft)[0] ? "warm" : "minimal",
       });
     setFeedback(option(id).label + " visas i skissen.");
   }
@@ -115,7 +126,7 @@ export function RosaGuidance({
       ? "Prova hur menyn leder genom innehållet i din beställning."
       : stage === "dossiers"
         ? "Välj vad startknappen hos " + brand + " ska leda till."
-        : "En miljöbild ger besökaren en första glimt av verksamheten.";
+        : "Välj typografi och vad som ska visas vid rubriken.";
   const selectedLabel = option(selected).label;
   const connections = guideFeatures(draft).filter((id) => connectionNeeded[id]).map((id) => (
     <p key={id} className="mt-2 text-xs leading-relaxed text-pink-100">{connectionNeeded[id]}</p>
@@ -181,7 +192,7 @@ export function RosaGuidance({
             </button>
           ))}
         </div>
-        {stage === "dossiers" && (
+        {stage === "dossiers" && draft.feature !== "none" && (
           <fieldset className="mt-4">
             <legend className="text-sm font-semibold">Fler funktioner på sidan</legend>
             <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
@@ -192,6 +203,7 @@ export function RosaGuidance({
                     className="size-4 accent-pink-300"
                     checked={draft.extraFeatures.includes(id)}
                     onChange={(event) => onChange({
+                      excludedFeatures: event.target.checked ? draft.excludedFeatures.filter((entry) => entry !== id) : [...new Set([...draft.excludedFeatures, id])],
                       extraFeatures: event.target.checked
                         ? [...draft.extraFeatures, id]
                         : draft.extraFeatures.filter((extra) => extra !== id),
@@ -208,7 +220,7 @@ export function RosaGuidance({
           I skissen · {selectedLabel}.{" "}
           {adviceAccess === "guest" ? "Lokalt demoförslag. Inloggade administratörer kan även fråga Alina." : adviceAccess === "offline" ? "Lokalt demoförslag. Alinas textgateway är inte ansluten här." : ""}
         </p>
-        {adviceAccess === "available" && (
+        {adviceAccess === "available" && !(stage === "dossiers" && draft.excludedFeatures.length === ROSA_ADVICE_OPTIONS.dossiers.length) && (
           <LiveAdvice
             key={JSON.stringify([
               stage,
@@ -218,12 +230,12 @@ export function RosaGuidance({
               draft.extraFeatures,
               draft.look,
               draft.hero.kind,
-              draft.hero.placement,
+              draft.hero.kind !== "none" && draft.hero.placement, draft.excludedFeatures,
               draft.mediaFrom, draft.placementFrom,
             ])}
             draft={draft}
             prompt={prompt}
-            allowed={options}
+            allowed={stage === "dossiers" ? options.filter((id) => id !== "none" && !draft.excludedFeatures.includes(id as Feature)) : options}
             onChoose={choose}
             onSuggestion={(suggestion) => {
               if (draft.mediaFrom === "catalog") video.keepCurrent();
@@ -239,6 +251,8 @@ export function RosaGuidance({
               <h3 className="text-sm font-semibold text-pink-100">Din beställning</h3>
               <p className="whitespace-pre-line leading-relaxed text-white/75 [overflow-wrap:anywhere]">{prompt}</p>
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+                <dt className="text-white/65">Projekttyp</dt>
+                <dd>{draft.target === "app" ? "App" : draft.target === "site" ? "Hemsida" : "Byggaren väljer"}</dd>
                 <dt className="text-white/65">Sidor</dt>
                 <dd>{STRUCTURES[draft.structure]}</dd>
                 <dt className="text-white/65">Huvudfunktion</dt>
@@ -253,8 +267,7 @@ export function RosaGuidance({
                 <dd>{LOOKS[draft.look]}</dd>
                 <dt className="text-white/65">Vid rubriken</dt>
                 <dd>
-                  {draft.hero.kind === "image" ? "Bild" : "Video"}{" "}
-                  {draft.hero.placement === "before-title" ? "före" : "efter"} rubriken
+                  {hasGuideHeroChoice(draft) ? describeHero(draft) : "Byggaren väljer huvudmotiv"}
                 </dd>
               </dl>
               {connections}
@@ -330,6 +343,7 @@ function LiveAdvice({
     const run = alinaRun.current;
     pending.current = controller;
     setState("busy");
+    const heroMedia = guideHeroMediaForAdvice(prompt, draft);
     try {
       const response = await requestDemoAlina(
         "/api/demo/alina/advice",
@@ -338,12 +352,14 @@ function LiveAdvice({
           stage: draft.stage,
           input: {
             prompt,
-            scaffoldId: draft.stage === "scaffold" ? undefined : draft.structure,
+            scaffoldId: draft.stage === "scaffold" || draft.structure === "auto" ? undefined : draft.structure,
             dossierIds: draft.stage === "variant" ? guideFeatures(draft) : undefined,
           },
           guidance: {
-            heroMedia: draft.mediaFrom === "catalog" ? undefined : draft.hero.kind,
-            heroPlacement: draft.placementFrom === "catalog" ? undefined : (draft.hero.placement === "before-title" ? "above" : "below"),
+            buildTarget: draft.target === "site" ? "website" : draft.target,
+            excludedDossierIds: draft.excludedFeatures,
+            heroMedia,
+            heroPlacement: draft.hero.kind === "none" || draft.placementFrom === "catalog" ? undefined : (draft.hero.placement === "before-title" ? "above" : "below"),
           },
         },
         run,
@@ -355,8 +371,9 @@ function LiveAdvice({
       if (!controller.signal.aborted && alinaRun.current === run) {
         setCards(payload.choices.filter((card: AdviceCard) => allowed.includes(card.id)));
         const hero = payload.heroSuggestion;
-        if (draft.stage === "variant" && allowed.includes(payload.choices[0]?.id) &&
+        if (draft.stage === "variant" && draft.hero.kind !== "none" && allowed.includes(payload.choices[0]?.id) &&
             (draft.mediaFrom === "catalog" || draft.placementFrom === "catalog") &&
+            (draft.mediaFrom !== "catalog" || !heroMedia || heroMedia === hero?.kind) &&
             (hero?.kind === "image" || hero?.kind === "video") && ["above", "below"].includes(hero.placement) && typeof hero.reason === "string" && hero.reason.trim())
           setHeroAdvice(hero);
         setState("done");
@@ -378,7 +395,7 @@ function LiveAdvice({
       {state === "done" && !cards.length && (
         <p>Alina avstår från ett råd för den här beställningen.</p>
       )}
-      {heroAdvice && <div className="my-3 rounded-xl border border-pink-200/30 p-3">
+      {heroAdvice && draft.hero.kind !== "none" && <div className="my-3 rounded-xl border border-pink-200/30 p-3">
         <strong>Alinas råd för huvudmotivet</strong>
         <p className="mt-1">{draft.mediaFrom === "catalog" ? (heroAdvice.kind === "image" ? "Bild" : "Video") : (draft.hero.kind === "image" ? "Din valda bild" : "Din valda video")} {((draft.placementFrom === "catalog" ? heroAdvice.placement === "above" : draft.hero.placement === "before-title") ? "före" : "efter")} rubriken.</p>
         <p className="my-2">{heroAdvice.reason}</p>
@@ -400,6 +417,11 @@ function LiveAdvice({
   );
 }
 
+function describeHero({ hero }: GuideDraft) {
+  if (hero.kind === "none") return "Enbart text";
+  return (hero.kind === "image" ? "Bild" : "Video") + (hero.placement === "before-title" ? " före" : " efter") + " rubriken";
+}
+
 function HeroControls({
   draft,
   onChange,
@@ -412,30 +434,30 @@ function HeroControls({
   building: boolean;
 }) {
   const [url, setUrl] = useState("");
+  const chosen = hasGuideHeroChoice(draft);
   return (
     <fieldset disabled={building} className="mt-4 border-t border-white/15 pt-2">
       <legend className="pr-2 text-sm font-semibold">Startsidans huvudmotiv</legend>
       <p className="mb-2 text-xs text-white/70">
-        {draft.mediaFrom === "catalog" && "Katalogens startbild är en miljöbild. "}
+        {!chosen && "Skissen visar en exempelbild. Välj Bild eller flytta den om du vill använda den på kundsajten. "}
         {draft.mediaFrom === "alina" && "Du använder Alinas förslag. "}
-        {draft.hero.kind === "video" ? "Videon" : "Bilden"}{" "}
-        ligger {draft.hero.placement === "before-title" ? "före" : "efter"} rubriken.
+        {chosen && describeHero(draft) + "."}
         {draft.placementFrom === "alina" && " Placeringen följer Alinas råd."}
       </p>
       <div className="flex flex-wrap gap-2">
-        {(["image", "video"] as const).map((kind) => (
+        {(["image", "video", "none"] as const).map((kind) => (
           <button
             key={kind}
-            aria-pressed={draft.hero.kind === kind}
+            aria-pressed={chosen && draft.hero.kind === kind}
             type="button"
             className={smallButton + " aria-pressed:bg-pink-100/20"}
             onClick={() => {
               video.keepCurrent();
               onChange({
                 mediaFrom: "customer",
-                hero: {
+                hero: kind === "none" ? { kind } : {
                   kind,
-                  placement: draft.hero.placement,
+                  placement: draft.hero.kind === "none" ? "before-title" : draft.hero.placement,
                   url: kind === "image" ? draft.imageUrl : draft.videoUrl,
                 },
               });
@@ -443,10 +465,10 @@ function HeroControls({
           >
             {kind === "image" ? (
               <ImageIcon size={13} className="mr-1 inline" />
-            ) : (
+            ) : kind === "none" ? <Type size={13} className="mr-1 inline" /> : (
               <Video size={13} className="mr-1 inline" />
             )}
-            {kind === "image" ? "Bild" : "Video"}
+            {kind === "none" ? "Enbart text" : kind === "image" ? "Bild" : "Video"}
           </button>
         ))}
       </div>
@@ -454,7 +476,7 @@ function HeroControls({
         {draft.hero.kind === "video" && draft.videoUrl === DEMO_FILM
           ? "Sajtmaskins demofilm är vald och följer med till kundsajten. "
           : ""}
-        Flytta mediet direkt i skissen.
+        {draft.hero.kind !== "none" && "Flytta mediet direkt i skissen."}
       </p>
       <details className="mt-2 text-xs">
         <summary className="cursor-pointer py-1">Använd egen video</summary>
@@ -496,8 +518,11 @@ function HeroControls({
         {video.message}
       </p>
       {video.blocked && (
-        <button type="button" className={smallButton + " mt-2"} onClick={video.keepCurrent}>
-          Behåll {draft.hero.kind === "image" ? "bilden" : "videon"} som visas
+        <button type="button" className={smallButton + " mt-2"} onClick={() => {
+          video.keepCurrent();
+          onChange({ mediaFrom: "customer" });
+        }}>
+          {draft.hero.kind === "none" ? "Behåll enbart text" : "Behåll " + (draft.hero.kind === "image" ? "bilden" : "videon") + " som visas"}
         </button>
       )}
     </fieldset>

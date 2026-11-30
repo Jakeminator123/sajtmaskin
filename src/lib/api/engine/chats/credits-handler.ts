@@ -1,11 +1,13 @@
 import type { prepareCredits } from "@/lib/credits/server";
 import { InsufficientCreditsError } from "@/lib/db/services/transactions";
+import { isQuickBuilderCampaignPhase } from "@/lib/kostnadsfri/quick-builder-campaign";
 
 type CreditCheck = Awaited<ReturnType<typeof prepareCredits>> & { ok: true };
 
 export type GenerationChargeTarget = {
   chatId: string;
   versionId: string;
+  campaignGenerationEligible?: boolean;
 };
 
 export type CommitCreditsOnceOptions = {
@@ -29,6 +31,9 @@ export function createCommitCreditsOnce(
 ) {
   let charged = false;
   return async (target?: GenerationChargeTarget) => {
+    if (target && isQuickBuilderCampaignPhase(creditCheck.campaignBenefit?.phase) && !target.campaignGenerationEligible) {
+      throw new Error("Versionen blev inte klar för förhandsvisning. Ingen gratistur har förbrukats.");
+    }
     if (charged) return;
     charged = true;
     if (target) {

@@ -217,7 +217,11 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
     formatSSEEventMock.mockClear();
   });
 
-  it("establishes durable billing before emitting done", async () => {
+  it.each([
+    { label: "ordinary generation", blocked: false, recovered: false, eligible: true },
+    { label: "preview blocker", blocked: true, recovered: false, eligible: false },
+    { label: "stream recovery", blocked: false, recovered: true, eligible: false },
+  ])("establishes durable billing before emitting done for $label", async ({ blocked, recovered, eligible }) => {
     const onDoneEmitted = vi.fn();
     const commitCredits = vi.fn(async () => {
       expect(formatSSEEventMock.mock.calls.some(([event]) => event === "done")).toBe(false);
@@ -227,7 +231,7 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
     await runOwnEngineStreamPostFinalize({
       sse: { enc: new TextEncoder(), safeEnqueue: () => {} },
       chatId: "chat_1",
-      finalized: finalized as never,
+      finalized: { ...finalized, preflight: { ...finalized.preflight, previewBlocked: blocked } } as never,
       accumulatedContent: "prefix",
       toolSignaledProviders: new Set(),
       engineStartedAt: Date.now(),
@@ -235,9 +239,10 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
       commitCredits,
       buildSpec: billingOrderBuildSpec,
       onDoneEmitted,
+      recoveredAfterStreamAbort: recovered,
     });
 
-    expect(commitCredits).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_1" });
+    expect(commitCredits).toHaveBeenCalledWith({ chatId: "chat_1", versionId: "ver_1", campaignGenerationEligible: eligible });
     expect(formatSSEEventMock.mock.calls.some(([event]) => event === "done")).toBe(true);
     expect(onDoneEmitted).toHaveBeenCalledTimes(1);
   });

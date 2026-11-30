@@ -48,6 +48,7 @@ Arbetsgrenen synkades med `preview` vid `69043b4d`. Efter sammanfogningen gick t
 
 ## Separat produktverifiering
 
+- [x] **Bevara App, bokning och en textöppning i samma order.** På dator och mobil öppnade huvudknappen bokningen. Ordern innehöll enbart bokningsfunktionen och ingen hero-media. En motstridig Deep Brief provades i motorn. [Klickprov, order och regressionstest](./prov/rosa-guiden.md#rättningar-efter-granskningen).
 - [x] **Öppna kundvalen från den vanliga demopausen.** Webbläsarprovet går från första prompten till tre stopp, tillbaka till samma paus och fram till en order med både galleri och formulär. [Omfattning och orderfält](./prov/rosa-guiden.md).
 - [ ] **Prova kombinationen på nästa genererade version.** Öppna galleriet, följ startknappen till formuläret och kontrollera vilket besked besökaren får vid inskick på dator och mobil.
 

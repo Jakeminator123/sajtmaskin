@@ -3,6 +3,7 @@
  * Not safe for client imports (pulls scaffold registry + variant JSON via fs).
  */
 
+import { describeInitDossierExclusions } from "@/lib/gen/dossiers/init-exclusions";
 import { describeInitHero, describeInitPrimaryAction } from "./init-build-choices";
 import { getVariantById } from "@/lib/gen/scaffold-variants/registry";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
@@ -29,6 +30,8 @@ export function formatBriefBuildChoicesForPrompt(
   const lines: string[] = [];
   const primaryAction = describeInitPrimaryAction(input);
   if (primaryAction) lines.push("- " + primaryAction);
+  const exclusions = describeInitDossierExclusions(input);
+  if (exclusions) lines.push("- " + exclusions);
   if (input.heroChoice) lines.push(`- Homepage hero: ${describeInitHero(input.heroChoice)}`);
   if (input.variantId) lines.push(`- Selected variant: ${input.variantId}`);
   if (input.dossierIds?.length) lines.push(`- Requested building blocks: ${input.dossierIds.join(", ")}`);

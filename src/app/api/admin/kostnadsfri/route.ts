@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod/v4";
 import { requireAdminAccess } from "@/lib/auth/admin";
+import { getKostnadsfriQuickBuilderBySlug } from "@/lib/db/services/kostnadsfri-quick-builder-stats";
 import { hashPassword, verifyPassword } from "@/lib/auth/auth";
 import {
   createKostnadsfriPage,
@@ -86,6 +87,7 @@ export async function GET(req: NextRequest) {
       getKostnadsfriMailEventStats().catch(() => null),
     ]);
 
+    const quickBuilders = await getKostnadsfriQuickBuilderBySlug(rows);
     const pages = rows.map((page) => {
       const access = isPageAccessible(page);
       return {
@@ -102,6 +104,7 @@ export async function GET(req: NextRequest) {
         sentAt: page.sent_at,
         source: page.source,
         mailType: mailTypeFromSource(page.source),
+        quickBuilder: quickBuilders.get(page.slug) ?? null,
         generation:
           generations?.get(page.slug) ??
           (generations
