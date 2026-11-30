@@ -34,6 +34,80 @@ describe("pure version file merge", () => {
   });
 });
 
+describe("shrink guard judged on the whole response", () => {
+  const guard = { rejectSignificantShrinks: true, rejectDroppedStructuralElements: true };
+  const tsx = (path: string, content: string) => ({ path, content, language: "tsx" });
+  const byPath = (files: Array<{ path: string; content: string }>, path: string) =>
+    files.find((file) => file.path === path)?.content;
+  const section = (name: string, filler: number) =>
+    `export function ${name}() { return <section>${"x".repeat(filler)}</section>; }`;
+
+  // Prod chat 92c84c88, v6: sections moved from the founder component into the
+  // page. The component came back at 48 % of its size and was held back while
+  // the page and eight new files were saved.
+  it("accepts a file that shrank because its content moved elsewhere in the response", () => {
+    const previous = [
+      tsx("app/page.tsx", section("Page", 1000)),
+      tsx("components/founder-profile.tsx", section("FounderProfile", 2000)),
+    ];
+    const page = tsx("app/page.tsx", section("Page", 2600));
+    const founder = tsx("components/founder-profile.tsx", section("FounderProfile", 700));
+
+    const result = mergeVersionFilesWithWarnings(previous, [page, founder], guard);
+
+    expect(byPath(result.files, "components/founder-profile.tsx")).toBe(founder.content);
+    expect(byPath(result.files, "app/page.tsx")).toBe(page.content);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("still keeps the previous file when the shrunk file is cut off", () => {
+    const previous = [
+      tsx("app/page.tsx", section("Page", 1000)),
+      tsx("components/founder-profile.tsx", section("FounderProfile", 2000)),
+    ];
+    const page = tsx("app/page.tsx", section("Page", 2600));
+    const cutOff = tsx(
+      "components/founder-profile.tsx",
+      `export function FounderProfile() { return <section>${"x".repeat(700)}`,
+    );
+
+    const result = mergeVersionFilesWithWarnings(previous, [page, cutOff], guard);
+
+    expect(byPath(result.files, "components/founder-profile.tsx")).toBe(previous[1].content);
+    expect(result.warnings).toEqual([
+      expect.objectContaining({ type: "significant-shrink", file: "components/founder-profile.tsx" }),
+    ]);
+  });
+
+  it("still keeps the previous file when the response as a whole lost content", () => {
+    const previous = [
+      tsx("app/page.tsx", section("Page", 1000)),
+      tsx("components/founder-profile.tsx", section("FounderProfile", 2000)),
+    ];
+    const page = tsx("app/page.tsx", section("Page", 1000));
+    const founder = tsx("components/founder-profile.tsx", section("FounderProfile", 700));
+
+    const result = mergeVersionFilesWithWarnings(previous, [page, founder], guard);
+
+    expect(byPath(result.files, "components/founder-profile.tsx")).toBe(previous[1].content);
+    expect(result.warnings).toEqual([
+      expect.objectContaining({ type: "significant-shrink", file: "components/founder-profile.tsx" }),
+    ]);
+  });
+
+  it("only warns, as before, when rejection is not asked for", () => {
+    const previous = [tsx("components/founder-profile.tsx", section("FounderProfile", 2000))];
+    const founder = tsx("components/founder-profile.tsx", section("FounderProfile", 700));
+
+    const result = mergeVersionFilesWithWarnings(previous, [founder]);
+
+    expect(byPath(result.files, "components/founder-profile.tsx")).toBe(founder.content);
+    expect(result.warnings).toEqual([
+      expect.objectContaining({ type: "significant-shrink", file: "components/founder-profile.tsx" }),
+    ]);
+  });
+});
+
 describe("structural element guard", () => {
   const guard = { rejectSignificantShrinks: true, rejectDroppedStructuralElements: true };
   const tsx = (path: string, content: string) => ({ path, content, language: "tsx" });

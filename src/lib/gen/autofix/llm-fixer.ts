@@ -5,6 +5,7 @@ import type { ReasoningEffort, ReasoningMode } from "../engine";
 import { toAnthropicEffort } from "../engine";
 import { getOpenAIModel, isAnthropicModel } from "../models";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "../parser";
+import { detectTruncationSign } from "./file-completeness";
 import {
   FIXER_SYSTEM_PROMPT,
   buildFixerUserPrompt,
@@ -51,8 +52,6 @@ function validateCompleteFiles(
   fixedFiles: CodeFile[],
 ): { incomplete: Array<{ path: string; reason: string }> } {
   const incomplete: Array<{ path: string; reason: string }> = [];
-  const tailPlaceholder =
-    /(\/\/\s*\.{3}|\/\*\s*(rest|remaining|unchanged|truncated)[^*]*\*\/|\.{3}\s*$|\/\/\s*rest\s+(of\s+)?(the\s+)?(code|file)\s+(unchanged|here)|\/\/\s*\(.*?unchanged.*?\))/i;
 
   for (const fixed of fixedFiles) {
     const path = fixed.path.trim();
@@ -68,17 +67,11 @@ function validateCompleteFiles(
       continue;
     }
 
-    // Reject ellipsis / "rest unchanged" tail markers.
-    const tail = fixed.content.trimEnd().slice(-160);
-    if (tailPlaceholder.test(tail)) {
-      incomplete.push({ path, reason: "ellipsis_or_rest_unchanged_tail" });
-      continue;
-    }
-
-    // Naive delimiter balance check. False positives possible inside
-    // strings/regex but catches the common "missing }" truncation.
-    if (!balancedDelimiters(fixed.content)) {
-      incomplete.push({ path, reason: "unbalanced_delimiters" });
+    // Reject ellipsis / "rest unchanged" tail markers and unbalanced
+    // delimiters (the common "missing }" truncation).
+    const truncationSign = detectTruncationSign(fixed.content);
+    if (truncationSign) {
+      incomplete.push({ path, reason: truncationSign });
       continue;
     }
   }
@@ -143,86 +136,6 @@ export function isFixerAbortError(err: unknown, abortSignal?: AbortSignal): bool
     current = "cause" in current ? (current as { cause?: unknown }).cause : undefined;
   }
   return false;
-}
-
-function balancedDelimiters(src: string): boolean {
-  let brace = 0;
-  let paren = 0;
-  let bracket = 0;
-  let inSingle = false;
-  let inDouble = false;
-  let inBacktick = false;
-  let inLineComment = false;
-  let inBlockComment = false;
-  for (let i = 0; i < src.length; i++) {
-    const c = src[i];
-    const next = src[i + 1];
-    if (inLineComment) {
-      if (c === "\n") inLineComment = false;
-      continue;
-    }
-    if (inBlockComment) {
-      if (c === "*" && next === "/") {
-        inBlockComment = false;
-        i++;
-      }
-      continue;
-    }
-    if (inSingle) {
-      if (c === "\\") {
-        i++;
-        continue;
-      }
-      if (c === "'") inSingle = false;
-      continue;
-    }
-    if (inDouble) {
-      if (c === "\\") {
-        i++;
-        continue;
-      }
-      if (c === '"') inDouble = false;
-      continue;
-    }
-    if (inBacktick) {
-      if (c === "\\") {
-        i++;
-        continue;
-      }
-      if (c === "`") inBacktick = false;
-      continue;
-    }
-    if (c === "/" && next === "/") {
-      inLineComment = true;
-      i++;
-      continue;
-    }
-    if (c === "/" && next === "*") {
-      inBlockComment = true;
-      i++;
-      continue;
-    }
-    if (c === "'") {
-      inSingle = true;
-      continue;
-    }
-    if (c === '"') {
-      inDouble = true;
-      continue;
-    }
-    if (c === "`") {
-      inBacktick = true;
-      continue;
-    }
-    if (c === "{") brace++;
-    else if (c === "}") brace--;
-    else if (c === "(") paren++;
-    else if (c === ")") paren--;
-    else if (c === "[") bracket++;
-    else if (c === "]") bracket--;
-    if (brace < 0 || paren < 0 || bracket < 0) return false;
-  }
-  return brace === 0 && paren === 0 && bracket === 0;
 }
 
 type JsonValue = null | string | number | boolean | JsonObject | JsonValue[];

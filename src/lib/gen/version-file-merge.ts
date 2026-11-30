@@ -1,4 +1,5 @@
 import type { CodeFile } from "./parser";
+import { detectTruncationSign } from "./autofix/file-completeness";
 import { detectDroppedElements } from "./context/structural-elements";
 
 export interface MergeWarning {
@@ -113,14 +114,34 @@ export function mergeVersionFilesWithWarnings(
     return !!prev && f.content.length < prev.content.length * 0.5;
   };
 
+  // Shrink guard, judged on the whole response. A file that comes back at
+  // less than half its size is usually truncation or an accidental cut, and
+  // the previous file is kept. But a response that moves content between
+  // files also shrinks one of them: prod chat 92c84c88 (v6) moved sections
+  // from a component into the page, the component was kept in its old form
+  // while its siblings were saved, and the turn landed half-applied.
+  // A shrunk file is therefore accepted when the response as a whole did not
+  // lose volume AND the file itself shows no sign of being cut off.
+  const emitted = newFiles.filter((f) => f.path !== "package.json");
+  const emittedSizeBefore = emitted.reduce(
+    (sum, f) => sum + (merged.get(f.path)?.content.length ?? 0),
+    0,
+  );
+  const emittedSizeAfter = emitted.reduce((sum, f) => sum + f.content.length, 0);
+  const responseKeptVolume = emittedSizeAfter >= emittedSizeBefore;
+  const shrinkIsExplained = (f: CodeFile): boolean =>
+    rejectShrinks && responseKeptVolume && detectTruncationSign(f.content) === null;
+  const isUnexplainedShrink = (f: CodeFile): boolean =>
+    isSignificantlyShrunk(f) && !shrinkIsExplained(f);
+
   // Structural element guard: keep the previous file when a response really
   // removes a high-value element (video, canvas, form, 3D, media component).
   // The response is judged as a whole, on real markup only — see
-  // `detectDroppedElements`. Shrunk files and package.json have their own
-  // rules below and take no part.
+  // `detectDroppedElements`. Files held back by the shrink guard and
+  // package.json have their own rules and take no part.
   const droppedByPath = new Map<string, Array<{ kind: string; label: string }>>();
   if (rejectDroppedElements) {
-    const guarded = newFiles.filter((f) => f.path !== "package.json" && !isSignificantlyShrunk(f));
+    const guarded = emitted.filter((f) => !isUnexplainedShrink(f));
     for (const warning of detectDroppedElements(previousFiles, guarded)) {
       droppedByPath.set(warning.file, warning.droppedElements);
     }
@@ -128,7 +149,7 @@ export function mergeVersionFilesWithWarnings(
 
   for (const f of newFiles) {
     const prev = merged.get(f.path);
-    const isShrunk = isSignificantlyShrunk(f);
+    const isShrunk = f.path === "package.json" ? isSignificantlyShrunk(f) : isUnexplainedShrink(f);
     if (isShrunk) {
       warnings.push({
         type: "significant-shrink",
