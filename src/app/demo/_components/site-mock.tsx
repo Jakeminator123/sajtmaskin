@@ -2,7 +2,8 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import { Clock, Coffee, Hammer, MapPin, Phone, Scissors, Star } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
+import { RosaHero, RosaFeature, type GuidePage, type GuidePreview } from "./rosa-site";
 import { cn } from "@/lib/utils";
 import {
   SECTION_LABELS,
@@ -13,6 +14,7 @@ import {
 } from "../_lib/mock-data";
 
 type SiteMockProps = {
+  guide?: GuidePreview;
   version: SiteVersion;
   /** Hur många sektioner som är färdigbyggda; resten visas som ritning. */
   revealed?: number;
@@ -30,14 +32,26 @@ const SERIF = 'ui-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif'
 
 export function SiteMock({
   version,
+  guide,
   revealed,
   highlight = [],
   editing = [],
   selectable = false,
 }: SiteMockProps) {
-  const theme = SITE_THEMES[version.theme];
+  const [page, setPage] = useState<GuidePage>("home");
+  const themeKey = guide ? (guide.draft.look === "warm" ? "amber" : "slate") : version.theme;
+  const theme = SITE_THEMES[themeKey];
   const { content } = version;
-  const sections = visibleSections(content);
+  const multi = guide?.draft.structure === "base-nextjs";
+  const activePage = multi ? page : "home";
+  const sections = visibleSections(content).filter((id) => {
+    if (!guide) return true;
+    if (id === "booking") return false;
+    if (!multi || id === "hero") return true;
+    if (activePage === "offer") return id === "offer" || id === "highlights";
+    if (activePage === "about") return id === "about" || id === "hours" || id === "contact";
+    return false;
+  });
   const Icon = KIND_ICON[content.kind];
 
   const style = {
@@ -53,7 +67,12 @@ export function SiteMock({
   } as CSSProperties;
 
   const render: Record<SectionId, () => ReactNode> = {
-    hero: () => (
+    hero: () => guide ? (
+      <>
+        <RosaHero content={content} guide={guide} page={activePage} onPage={setPage} />
+        {activePage === "home" && <RosaFeature key={guide.draft.feature} content={content} feature={guide.draft.feature} />}
+      </>
+    ) : (
       <div className="px-5 pt-4 pb-10 @3xl:px-10 @3xl:pb-16">
         <nav className="flex items-center justify-between py-3">
           <span className="text-lg font-semibold tracking-tight" style={{ fontFamily: SERIF }}>
@@ -222,7 +241,7 @@ export function SiteMock({
     <div
       className="lab-site min-h-full bg-[var(--s-bg)] text-[var(--s-text)]"
       style={style}
-      data-theme-key={version.theme}
+      data-theme-key={themeKey}
     >
       {sections.map((id, index) => {
         const built = revealed === undefined || index < revealed;

@@ -14,6 +14,7 @@ import {
   type SiteVersion,
 } from "../_lib/mock-data";
 import type { Studio } from "../_lib/use-studio";
+import type { GuidePreview } from "./rosa-site";
 import { CodeView } from "./code-view";
 import { SiteMock } from "./site-mock";
 import { VersionTimeline } from "./version-timeline";
@@ -34,7 +35,9 @@ export function Canvas({
   studio,
   isDesktop,
   focusRequest,
+  guide,
 }: {
+  guide?: GuidePreview;
   studio: Studio;
   isDesktop: boolean;
   focusRequest: { id: SectionId; n: number } | null;
@@ -248,7 +251,9 @@ export function Canvas({
                 ) : (
                   <SiteMock
                     version={displayVersion}
-                    revealed={pending?.first ? state.revealed : undefined}
+                    key={guide ? [guide.draft.structure, guide.draft.feature].join("/") : undefined}
+                    guide={guide}
+                    revealed={pending?.first && !guide ? state.revealed : undefined}
                     selectable={state.inspect}
                     highlight={
                       activeVersion && state.freshVersionId === activeVersion.id

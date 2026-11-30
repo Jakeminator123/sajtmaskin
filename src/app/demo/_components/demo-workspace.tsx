@@ -2,6 +2,10 @@
 
 import { AnimatePresence, LayoutGroup, MotionConfig, motion, useDragControls } from "framer-motion";
 import { useRouter } from "next/navigation";
+import { createPortal } from "react-dom";
+import { GuidedBuildLoginRequired, startGuidedBuild } from "@/lib/builder/guided-build-handoff";
+import { consumeGuideAfterLogin, guideOrder, saveGuideForLogin } from "../_lib/rosa-guide";
+import { RosaGuidance } from "./rosa-guidance";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LG_UP_MEDIA_QUERY, useMediaQuery } from "@/lib/hooks/use-media-query";
 import type { SectionId } from "../_lib/mock-data";
@@ -23,12 +27,62 @@ function isTypingTarget(target: EventTarget | null) {
 
 const LiveAlinaCall = dynamic(() => import("./demo-alina-call").then((module) => module.DemoAlinaCall));
 
-export function DemoWorkspace({ liveAlina = false }: { liveAlina?: boolean }) {
+const LoginPrompt = dynamic(() => import("@/components/auth/require-auth-modal").then((module) => module.RequireAuthModal));
+
+export function DemoWorkspace({ liveAlina = false, guided = false }: { liveAlina?: boolean; guided?: boolean }) {
   const Call = liveAlina ? LiveAlinaCall : AgentCall;
   const router = useRouter();
   const studio = useDemoWorkspace();
   const { state, set, activeVersion } = studio;
   const isDesktop = useMediaQuery(LG_UP_MEDIA_QUERY, true);
+  const draft = guided ? studio.guideDraft : null;
+  const first = state.versions[0] ?? state.pending?.version;
+  const [building, setBuilding] = useState(false);
+  const [buildError, setBuildError] = useState("");
+  const [loginReturn, setLoginReturn] = useState("");
+  const inFlight = useRef(false);
+  const resumeToken = useRef<string | undefined>(undefined);
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!guided || restored.current) return;
+    restored.current = true;
+    const address = new URL(window.location.href);
+    const token = address.searchParams.get("resume") ?? window.history.state?.rosaGuideId;
+    if (!token) return;
+    const cached = consumeGuideAfterLogin(token, address.origin);
+    if (cached) {
+      resumeToken.current = token;
+      saveGuideForLogin(cached.prompt, cached.draft, token);
+      studio.restoreGuide(cached.prompt, cached.draft);
+    }
+    address.searchParams.delete("resume");
+    window.history.replaceState({ ...window.history.state, rosaGuideId: cached ? token : undefined }, "", address);
+  }, [guided, studio]);
+  function changeGuide(patch: Partial<NonNullable<typeof draft>>) {
+    if (!draft || !first) return;
+    studio.patchGuide(patch);
+    const saved = saveGuideForLogin(first.prompt, { ...draft, ...patch }, resumeToken.current);
+    const token = new URL(saved, window.location.origin).searchParams.get("resume");
+    if (token && token !== resumeToken.current) {
+      resumeToken.current = token;
+      window.history.replaceState({ ...window.history.state, rosaGuideId: token }, "", window.location.href);
+    }
+    set({ view: "preview", compare: false, inspect: false, selectedSection: null });
+  }
+  async function buildCustomerSite() {
+    if (!first || !draft || inFlight.current) return;
+    inFlight.current = true; setBuilding(true); setBuildError("");
+    try {
+      router.push(await startGuidedBuild(guideOrder(first.prompt, draft)));
+    } catch (error) {
+      if (error instanceof GuidedBuildLoginRequired) setLoginReturn(saveGuideForLogin(first.prompt, draft));
+      else setBuildError(error instanceof Error ? error.message : "Det gick inte att öppna byggaren. Dina val finns kvar.");
+      inFlight.current = false;
+      setBuilding(false);
+    }
+  }
+  const guideCard = draft && first && <RosaGuidance draft={draft} prompt={first.prompt} brand={first.content.brand}
+    liveAlina={liveAlina} onChange={changeGuide} building={building} buildError={buildError} onBuild={() => void buildCustomerSite()} />;
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishSession, setPublishSession] = useState(0);
@@ -134,12 +188,13 @@ export function DemoWorkspace({ liveAlina = false }: { liveAlina?: boolean }) {
                     key="dock"
                     studio={studio}
                     variant="side"
+                    guide={guideCard}
                     onFocusSection={focusSection}
                     onStartCall={() => setCallOpen(true)}
                   />
                 ) : null}
               </AnimatePresence>
-              <Canvas studio={studio} isDesktop={isDesktop} focusRequest={focusRequest} />
+              <Canvas studio={studio} isDesktop={isDesktop} focusRequest={focusRequest} guide={draft ? { draft, onPlacement: (placement) => changeGuide({ placementFrom: "customer", hero: { ...draft.hero, placement } }) } : undefined} />
 
               <AnimatePresence>
                 {mode === "cube" ? (
@@ -182,6 +237,7 @@ export function DemoWorkspace({ liveAlina = false }: { liveAlina?: boolean }) {
               <ChatDock
                 studio={studio}
                 variant="sheet"
+                guide={guideCard}
                 onFocusSection={focusSection}
                 onStartCall={() => setCallOpen(true)}
               />
@@ -201,6 +257,7 @@ export function DemoWorkspace({ liveAlina = false }: { liveAlina?: boolean }) {
           onToggleCall={toggleCall}
           isDesktop={isDesktop}
         />
+        {loginReturn && createPortal(<LoginPrompt isOpen reason="generation" returnTo={loginReturn} onClose={() => setLoginReturn("")} />, document.body)}
         <PublishDialog
           key={publishSession}
           open={publishOpen}

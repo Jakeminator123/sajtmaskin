@@ -24,6 +24,13 @@ vi.mock("./_components/demo-workspace", () => ({ DemoWorkspace: () => null }));
 afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
 
 describe("ingångar till byggaren och demon", () => {
+  it("öppnar rosa guidning i samma byggare endast för guide=rosa", async () => {
+    for (const [guide, expected] of [["rosa", true], ["annan", false], [undefined, false]] as const) {
+      const page = await DemoBuilderPage({ searchParams: Promise.resolve({ guide }) });
+      expect(page.type).toBe(DemoWorkspace);
+      expect(page.props.guided).toBe(expected);
+    }
+  });
   it.each([
     ["preview", true, true, true],
     ["preview", true, false, false],

@@ -18,7 +18,12 @@ export function DemoStart() {
     <MotionConfig reducedMotion="user">
       <div className="lab-root lab-scrollbar relative h-dvh w-full overflow-y-auto">
         <AnimatePresence initial={false}>
-          <LaunchStage onBuild={startProject} />
+          <LaunchStage onBuild={startProject} onGuide={(prompt, theme) => {
+            if (prompt.trim()) {
+              workspace.sketchProject(prompt.trim(), theme);
+              workspace.setCanvasPrompt(prompt.trim());
+            }
+          }} />
         </AnimatePresence>
       </div>
     </MotionConfig>

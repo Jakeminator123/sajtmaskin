@@ -67,7 +67,7 @@ export function InitCanvas({
   liveAlina?: boolean;
   initialStage?: StageId;
 } = {}) {
-  const { canvasPrompt, setCanvasPrompt, state, inspection, setInspection } = useDemoWorkspace();
+  const { canvasPrompt, setCanvasPrompt, state, inspection, setInspection, sketchProject } = useDemoWorkspace();
   const pausedBuild = state.pending?.first && state.pending.pausedAt != null ? state.pending : null;
   const [entry] = useState(() =>
     initialStage
@@ -290,6 +290,10 @@ export function InitCanvas({
               Atlasbladet
             </a>
           )}
+          <Link href="/demo/builder?guide=rosa" className="init-return" onNavigate={() => {
+            const currentPrompt = state.versions[0]?.prompt ?? state.pending?.version.prompt;
+            if (prompt.trim() && prompt.trim() !== currentPrompt) sketchProject(prompt.trim());
+          }}>Rosa guidning</Link>
           <Link href="/demo/builder" className="init-return">
             <ArrowLeft size={15} />{" "}
             <span>{pausedBuild ? "Tillbaka till init-pausen" : "Till byggaren"}</span>

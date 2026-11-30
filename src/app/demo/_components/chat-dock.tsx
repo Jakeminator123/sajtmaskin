@@ -22,7 +22,7 @@ import {
   Wand2,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
@@ -58,6 +58,7 @@ function pausedInitStep(pending: PendingBuild | null): InitPause | null {
 }
 
 export function ChatDock({
+  guide,
   studio,
   variant,
   onFocusSection,
@@ -65,6 +66,7 @@ export function ChatDock({
 }: {
   studio: Studio;
   variant: "side" | "sheet";
+  guide?: ReactNode;
   onFocusSection: (id: SectionId) => void;
   onStartCall: () => void;
 }) {
@@ -77,19 +79,25 @@ export function ChatDock({
   } | null>(null);
   const sheetOpen = sheetPreference?.pauseKey === pauseKey
     ? sheetPreference.open
-    : Boolean(pauseStep);
+    : Boolean(pauseStep || guide);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const hasGuide = Boolean(guide);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    if (hasGuide) {
+      const card = el.querySelector<HTMLElement>('[aria-label="Rosa guidning"]');
+      if (card) el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top - 12;
+      return;
+    }
     const controls = el.querySelector("[data-init-controls]");
     if (controls) {
       controls.scrollIntoView?.({ block: "nearest" });
       return;
     }
     el.scrollTo?.({ top: el.scrollHeight, behavior: "smooth" });
-  }, [sheetOpen, state.messages.length, state.pending?.stepIndex, pauseStep]);
+  }, [sheetOpen, state.messages.length, state.pending?.stepIndex, pauseStep, hasGuide]);
 
   const messages = (
     <div
@@ -105,6 +113,7 @@ export function ChatDock({
           onFocusSection={onFocusSection}
         />
       ))}
+      {guide}
     </div>
   );
 
@@ -115,8 +124,8 @@ export function ChatDock({
         layout
         className="lab-root absolute inset-x-0 bottom-0 z-30 flex flex-col rounded-t-[1.6rem] border-t border-white/10 bg-[#0b0f18]/95 shadow-[0_-30px_80px_-20px_rgba(0,0,0,0.8)] backdrop-blur-2xl"
         style={{
-          maxHeight: sheetOpen ? "78dvh" : undefined,
-          height: sheetOpen ? "78dvh" : undefined,
+          maxHeight: sheetOpen ? (guide ? "54dvh" : "78dvh") : undefined,
+          height: sheetOpen ? (guide ? "54dvh" : "78dvh") : undefined,
         }}
         transition={{ type: "spring", stiffness: 380, damping: 40 }}
       >
@@ -129,7 +138,7 @@ export function ChatDock({
           <span className="h-1 w-10 rounded-full bg-white/20" />
           <span className="flex w-full items-center justify-between gap-3 text-left text-[12px] text-[var(--lab-muted)]">
             <span className="truncate">
-              {pauseStep ? (
+              {guide ? "Rosa guidning · visa eller dölj valen" : pauseStep ? (
                 <span className="font-medium text-[#ffc2ad]">
                   Paus i init · {pauseStep === "plan" ? "Struktur" : "Design"}
                 </span>

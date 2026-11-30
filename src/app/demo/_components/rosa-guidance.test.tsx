@@ -1,0 +1,163 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DemoSession, useDemoWorkspace } from "./demo-session";
+import { RosaGuidance } from "./rosa-guidance";
+import { SiteMock } from "./site-mock";
+import {
+  DEMO_FILM,
+  consumeGuideAfterLogin,
+  guideOrder,
+  playableVideoUrl,
+  saveGuideForLogin,
+} from "../_lib/rosa-guide";
+
+const order = vi.fn();
+function WorkspaceExample({ live = false }: { live?: boolean }) {
+  const { guideDraft, patchGuide, activeVersion } = useDemoWorkspace();
+  if (!guideDraft || !activeVersion) return null;
+  return (
+    <>
+      <RosaGuidance
+        draft={guideDraft}
+        onChange={patchGuide}
+        prompt={activeVersion.prompt}
+        brand={activeVersion.content.brand}
+        liveAlina={live}
+        building={false}
+        buildError=""
+        onBuild={() => order(guideOrder(activeVersion.prompt, guideDraft))}
+      />
+      <SiteMock
+        version={activeVersion}
+        guide={{
+          draft: guideDraft,
+          onPlacement: (placement) => patchGuide({ placementFrom: "customer", hero: { ...guideDraft.hero, placement } }),
+        }}
+      />
+      <button
+        onClick={() => {
+          const address = saveGuideForLogin(activeVersion.prompt, guideDraft);
+          const token = new URL(address, "https://example.se").searchParams.get("resume")!;
+          const restored = consumeGuideAfterLogin(token, "https://example.se");
+          order(
+            restored && guideOrder(restored.prompt, restored.draft),
+            consumeGuideAfterLogin(token, "https://example.se"),
+          );
+        }}
+      >
+        Prova återgång
+      </button>
+    </>
+  );
+}
+
+describe("Rosa guidning på kundens exempelsajt", () => {
+  beforeEach(() => {
+    order.mockReset();
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+      configurable: true,
+      value() {
+        this.setAttribute("open", "");
+      },
+    });
+    Object.defineProperty(HTMLDialogElement.prototype, "close", {
+      configurable: true,
+      value() {
+        this.removeAttribute("open");
+      },
+    });
+  });
+  it("visar de tre besluten i samma skiss och skickar deras verkliga ID:n vid ett uttryckligt byggbeslut", () => {
+    const { container } = render(
+      <DemoSession>
+        <WorkspaceExample />
+      </DemoSession>,
+    );
+    const guide = within(screen.getByRole("region", { name: "Rosa guidning" }));
+    const nav = within(screen.getByRole("navigation", { name: "Val i skissen" }));
+    expect(guide.queryByRole("button", { name: "Bygg kundsajten" })).toBeNull();
+    fireEvent.click(guide.getByRole("button", { name: /Tre sidor med meny/ }));
+    expect(container.querySelector('[data-sid="offer"]')).toBeNull();
+    const siteMenu = within(screen.getByRole("navigation", { name: "Kundsajtens meny" }));
+    fireEvent.click(siteMenu.getByRole("button", { name: "Från disken" }));
+    expect(container.querySelector('[data-sid="offer"]')).toBeTruthy();
+    fireEvent.click(siteMenu.getByRole("button", { name: "Kaffekoppen" }));
+    fireEvent.click(nav.getByRole("button", { name: "Besökarfunktion" }));
+    fireEvent.click(guide.getByRole("button", { name: /Bläddra bland bilder/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Öppna miljön" }));
+    const lightbox = within(screen.getByRole("dialog", { name: "Bildvisare" }));
+    fireEvent.click(lightbox.getByRole("button", { name: "Nästa bild" }));
+    expect(lightbox.getByRole("img", { name: "Detaljen" })).toBeTruthy();
+    fireEvent.click(lightbox.getByRole("button", { name: "Stäng bildvisaren" }));
+    fireEvent.click(nav.getByRole("button", { name: "Utseende" }));
+    fireEvent.click(guide.getByRole("button", { name: /Ljus och avskalad/ }));
+    fireEvent.click(guide.getByRole("button", { name: "Video" }));
+    const video = () => screen.getByLabelText("Startsidans video");
+    const title = screen.getByRole("heading", { level: 1 });
+    expect(video().getAttribute("src")).toBe(DEMO_FILM);
+    expect(video().compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Flytta video/ }));
+    expect(title.compareDocumentPosition(video()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const data = new Map<string, string>();
+    const transfer = {
+      setData: (key: string, value: string) => data.set(key, value),
+      getData: (key: string) => data.get(key),
+    };
+    fireEvent.dragStart(screen.getByRole("button", { name: /Flytta video/ }), {
+      dataTransfer: transfer,
+    });
+    fireEvent.drop(screen.getByText("Släpp före rubriken"), { dataTransfer: transfer });
+    expect(video().compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(guide.getByRole("button", { name: "Tillbaka" }));
+    expect(
+      guide.getByRole("button", { name: /Bläddra bland bilder/ }).getAttribute("aria-pressed"),
+    ).toBe("true");
+    fireEvent.click(nav.getByRole("button", { name: "Utseende" }));
+    expect(order).not.toHaveBeenCalled();
+    fireEvent.click(guide.getByRole("button", { name: "Bygg kundsajten" }));
+    const expected = expect.objectContaining({
+      prompt: expect.stringContaining("Kaffekoppen"),
+      dossierIds: ["gallery-lightbox"],
+      variantId: "starter-neutral",
+      choices: expect.objectContaining({
+        pageCount: 3,
+        siteType: "starter",
+        style: "minimal",
+        hero: { kind: "video", url: DEMO_FILM, placement: "before-title" },
+      }),
+    });
+    expect(order).toHaveBeenCalledWith(expected);
+    fireEvent.click(screen.getByRole("button", { name: "Prova återgång" }));
+    expect(order).toHaveBeenLastCalledWith(expected, null);
+  });
+
+  it("håller katalog, kundlås och uttryckligen accepterat Alinaråd åtskilda", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({
+      choices: [{ id: "warm-local", title: "Ett varmt kafé", reason: "Passar beställningen", effect: "Mjukare start", label: "Varm" }],
+      heroSuggestion: { kind: "image", placement: "below", reason: "Låt kaféets rubrik hälsa välkommen först." },
+    }));
+    try {
+      render(<DemoSession><WorkspaceExample live /></DemoSession>);
+      fireEvent.click(within(screen.getByRole("navigation", { name: "Val i skissen" })).getByRole("button", { name: "Utseende" }));
+      expect(screen.getByText(/Katalogens startbild/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Video" }));
+      fireEvent.click(screen.getByRole("button", { name: "Fråga Alina om mitt val" }));
+      const apply = await screen.findByRole("button", { name: "Använd rådet i skissen" });
+      expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string).guidance).toEqual({ heroMedia: "video" });
+      fireEvent.click(apply);
+      expect(screen.getByLabelText("Startsidans video")).toBeTruthy();
+      expect(screen.getByText(/Placeringen följer Alinas råd/)).toBeTruthy();
+      expect(screen.getByRole("heading", { level: 1 }).compareDocumentPosition(screen.getByLabelText("Startsidans video")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    } finally { fetchMock.mockRestore(); }
+  });
+  it("avvisar privata eller tillfälliga filmadresser", () => {
+    for (const bad of [
+      "blob:https://demo.test/x",
+      "http://demo.test/film.mp4",
+      "https://localhost/film.mp4",
+      "https://127.0.0.1/film.mp4",
+      "https://x.public.blob.vercel-storage.com.evil.test/film.mp4",
+    ])
+      expect(playableVideoUrl(bad, "https://demo.test")).toBeNull();
+  });
+});

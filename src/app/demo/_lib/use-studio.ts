@@ -120,7 +120,10 @@ const ASK_REPLY =
 
 /** A direct visit opens the same café example offered on the start page. */
 export function createExampleWorkspace(): StudioState {
-  const version = createInitialVersion(EXAMPLE_PROMPTS[0].prompt, "auto", 0, "default");
+  return workspaceForSketch(createInitialVersion(EXAMPLE_PROMPTS[0].prompt, "auto", 0, "default"));
+}
+
+function workspaceForSketch(version: SiteVersion): StudioState {
   return {
     ...INITIAL_STUDIO_STATE,
     projectName: version.content.brand,
@@ -472,6 +475,12 @@ export function useStudio() {
     if (!runId || stepIndex === undefined || pausedAt == null) return;
     dispatch({ type: "setInitTheme", runId, stepIndex, theme });
   }, [runId, stepIndex, pausedAt]);
+  const sketchProject = useCallback((prompt: string, theme: ThemeKey | "auto" = "auto") => {
+    alinaRun.current = {};
+    const version = createInitialVersion(prompt, theme);
+    dispatch({ type: "set", patch: workspaceForSketch(version) });
+    return version;
+  }, []);
   const startProject = useCallback((prompt: string, preferences: DemoPreferences) => {
     const trimmed = prompt.trim();
     if (!trimmed) return;
@@ -537,6 +546,7 @@ export function useStudio() {
     engine,
     alinaRun,
     startProject,
+    sketchProject,
     continueInit,
     setInitTheme,
     state,
