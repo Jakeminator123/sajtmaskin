@@ -35,6 +35,7 @@ import {
   readInitCompositionChoices,
   resetInitBuildChoices,
 } from "@/lib/builder/init-build-choices";
+import { isVersionRestoreChatRequest } from "@/lib/builder/version-restore-intent";
 
 export function useSendMessage(
   params: ChatMessagingParams,
@@ -122,6 +123,38 @@ export function useSendMessage(
         }
         clearPendingBuilderDraft();
         return { status: "started", via: "new_chat" };
+      }
+
+      // Composer "Backa"/"Ångra": restore the previous saved version instead of
+      // starting a blind generation that kept the same files (Johan 92c84c88).
+      if (isVersionRestoreChatRequest(messageText) && !options.attachments?.length) {
+        try {
+          const res = await fetch(`${engineChatBaseUrl(chatId)}/versions`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "restore-previous",
+              fromVersionId: activeVersionId ?? latestKnownVersionId ?? undefined,
+            }),
+          });
+          const data = (await res.json().catch(() => null)) as {
+            error?: string;
+            versionId?: string;
+          } | null;
+          if (!res.ok) {
+            toast.error(data?.error || "Kunde inte backa till föregående version.");
+            return { status: "rejected", reason: "restore_failed", turnRecorded: false };
+          }
+          toast.success("Jag återställde föregående version som en ny draft.");
+          await Promise.resolve(mutateVersions());
+          clearPendingBuilderDraft();
+          onVersionStatusRefresh?.();
+          return { status: "started", via: "restore_previous" };
+        } catch (error) {
+          errorLog("AI", "Version restore-previous failed", error);
+          toast.error("Kunde inte backa till föregående version.");
+          return { status: "rejected", reason: "restore_failed", turnRecorded: false };
+        }
       }
 
       const now = Date.now();

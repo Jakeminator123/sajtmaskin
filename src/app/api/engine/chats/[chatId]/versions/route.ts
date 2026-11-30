@@ -443,9 +443,21 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
     const body = await req.json().catch(() => ({}));
     const action = typeof body?.action === "string" ? body.action : "";
     const versionId = typeof body?.versionId === "string" ? body.versionId : "";
+    const fromVersionId =
+      typeof body?.fromVersionId === "string" ? body.fromVersionId : "";
 
-    if ((action !== "restore" && action !== "rollback") || !versionId) {
-      return NextResponse.json({ error: "action=restore|rollback and versionId are required" }, { status: 400 });
+    if (
+      action !== "restore" &&
+      action !== "rollback" &&
+      action !== "restore-previous"
+    ) {
+      return NextResponse.json(
+        { error: "action=restore|rollback|restore-previous is required" },
+        { status: 400 },
+      );
+    }
+    if ((action === "restore" || action === "rollback") && !versionId) {
+      return NextResponse.json({ error: "versionId is required" }, { status: 400 });
     }
 
     const engineChat = await getEngineChatByIdForRequest(req, chatId);
@@ -453,7 +465,41 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
       return NextResponse.json({ error: "Chat not found" }, { status: 404 });
     }
     const existingVersions = await getVersionsByChat(engineChat.id);
-    const versionToRestore = existingVersions.find((entry) => entry.id === versionId) ?? null;
+    let versionToRestore =
+      action === "restore-previous"
+        ? null
+        : (existingVersions.find((entry) => entry.id === versionId) ?? null);
+
+    if (action === "restore-previous") {
+      // Composer "Backa": restore the version immediately before the active
+      // one (by version_number). Prefer an explicit fromVersionId; otherwise
+      // use the highest numbered draft as "current".
+      const current =
+        (fromVersionId
+          ? existingVersions.find((entry) => entry.id === fromVersionId)
+          : null) ??
+        [...existingVersions].sort(
+          (a, b) => Number(b.version_number ?? 0) - Number(a.version_number ?? 0),
+        )[0] ??
+        null;
+      if (!current) {
+        return NextResponse.json({ error: "No version to restore from" }, { status: 404 });
+      }
+      const currentNumber = Number(current.version_number ?? 0);
+      versionToRestore =
+        [...existingVersions]
+          .filter((entry) => Number(entry.version_number ?? 0) < currentNumber)
+          .sort(
+            (a, b) => Number(b.version_number ?? 0) - Number(a.version_number ?? 0),
+          )[0] ?? null;
+      if (!versionToRestore) {
+        return NextResponse.json(
+          { error: "No previous version to restore" },
+          { status: 404 },
+        );
+      }
+    }
+
     if (!versionToRestore) {
       return NextResponse.json({ error: "Version not found for chat" }, { status: 404 });
     }

@@ -409,7 +409,8 @@ export type SendMessageRejectionReason =
   | "generation_in_progress"
   | "generation_lock_unavailable"
   | "tier3_env_not_ready"
-  | "f3_build_required";
+  | "f3_build_required"
+  | "restore_failed";
 
 /**
  * Outcome contract for `sendMessage` (BB#shadcn-lane1). The hook handles every
@@ -436,7 +437,7 @@ export type SendMessageRejectionReason =
  * reported by the chat/version status UI, not here.
  */
 export type SendMessageOutcome =
-  | { status: "started"; via: "stream" | "new_chat" }
+  | { status: "started"; via: "stream" | "new_chat" | "restore_previous" }
   | { status: "settled"; as: "f3_deterministic_release" }
   | {
       status: "rejected";
