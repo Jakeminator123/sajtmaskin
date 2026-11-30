@@ -73,16 +73,19 @@ export function DemoWorkspace({ liveAlina = false, liveAdvice = false }: { liveA
     setSending(true);
     try {
       if (!useAuthStore.getState().isInitialized) await useAuthStore.getState().fetchUser();
-      const ownerId = useAuthStore.getState().user?.id;
+      const sameOwner = () => (useAuthStore.getState().user?.id ?? null) === draftOwner;
+      if (!sameOwner()) return;
+      if (!draftOwner) throw new GuidedBuildLoginRequired();
       const href = await startGuidedBuild(sketchOrder(activeVersion, state.siteType));
+      if (!sameOwner()) return;
       const url = new URL(href, window.location.origin);
       const project = url.searchParams.get("project");
       if (!project) throw new Error("Beställningen saknar ett projekt.");
-      if (ownerId) saveSketch(deliveryDraftKey(project, ownerId), activeVersion, state.siteType);
+      saveSketch(deliveryDraftKey(project, draftOwner), activeVersion, state.siteType);
       router.push("/demo/builder" + url.search);
     } catch (error) {
       if (error instanceof GuidedBuildLoginRequired) {
-        if (!draftOwner) saveSketch(studioLoginDraftKey, activeVersion, state.siteType);
+        if (!draftOwner && !useAuthStore.getState().user) saveSketch(studioLoginDraftKey, activeVersion, state.siteType);
         setLoginOpen(true);
       }
       else toast.error(error instanceof Error ? error.message : "Beställningen kunde inte sparas.");

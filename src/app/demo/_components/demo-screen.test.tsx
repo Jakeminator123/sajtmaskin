@@ -98,6 +98,18 @@ describe("demons start och arbetsyta", () => {
     expect(readSketch(studioDraftKey(null))).toBeNull();
     expect(readSketch(studioLoginDraftKey)).toBeNull();
   });
+  it("beställer aldrig en tidigare ägares skiss när inloggningen har ändrats före byggklicket", async () => {
+    saveSketch(studioDraftKey("first"), createInitialVersion("En sajt som heter Bankkollen", "auto"), "site");
+    const calls = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => url === "/api/auth/me"
+      ? Response.json({ success: true, authenticated: true, user: { id: "other" } })
+      : Response.json({ designs: [], routes: [], dossierLabels: [], deferred: [] }));
+    render(<DemoSession ownerId="first"><DemoWorkspace /></DemoSession>);
+    await screen.findByRole("heading", { name: "Bankkollen" });
+    fireEvent.click(screen.getByRole("button", { name: "Bygg sajten" }));
+    await waitFor(() => expect(useAuthStore.getState().user?.id).toBe("other"));
+    expect(calls.mock.calls.some(([url]) => url === "/api/prompts")).toBe(false);
+    expect(readSketch(studioDraftKey("other"))).toBeNull();
+  });
   it("tar emot kundens egen idé när en tom arbetsyta öppnas direkt", () => {
     render(<DemoSession><DemoWorkspace /></DemoSession>);
     expect(screen.getByRole("region", { name: "Förhandsvisning" })).toBeTruthy();
