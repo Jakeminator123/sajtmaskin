@@ -25,6 +25,17 @@ export function alinaConversation(
   );
 }
 
+export function alinaVersionConversation(
+  userId: string,
+  surface: "builder" | "demo",
+  projectId: string,
+  chatId: string,
+  version: { id: string; files_revision: string | null; files_json: string },
+) {
+  const revision = version.files_revision ?? createHash("sha256").update(version.files_json).digest("hex");
+  return alinaConversation(userId, surface, "owned-project", projectId, chatId, version.id, revision);
+}
+
 /** Only the server issues run IDs. The signature binds the run to the signed-in user. */
 export function demoAlinaScope(userId: string, ticket: string | undefined, signingKey: string) {
   if (!signingKey || !userId) return null;

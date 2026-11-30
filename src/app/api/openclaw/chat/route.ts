@@ -38,7 +38,7 @@ import {
   OPENCLAW_DISPATCH_STARTED,
   OPENCLAW_FAST_UNAVAILABLE,
 } from "@/lib/openclaw/gateway-response";
-import { alinaConversation, alinaIdentity } from "@/lib/openclaw/alina-scope";
+import { alinaConversation, alinaIdentity, alinaVersionConversation } from "@/lib/openclaw/alina-scope";
 import type { getCurrentUser } from "@/lib/auth/auth";
 import { extractBriefSummaryFromSnapshot } from "@/lib/gen/orchestration-snapshot";
 import { ALINA_INIT_ROUTE, resolveOpenClawModelRoute } from "@/lib/openclaw/model-routing";
@@ -359,6 +359,10 @@ export async function POST(req: NextRequest) {
           : await getLatestEngineVersionForChatForRequest(req, reviewChatId).catch(
               () => null,
             );
+      if (labVoice && scopedUser && alinaUser && scopedVersion?.chat.project_id) {
+        scopedUser = alinaVersionConversation(alinaUser.id, "builder", scopedVersion.chat.project_id,
+          scopedVersion.chat.id, scopedVersion.version);
+      }
       // Debug full-code context is only unlocked for an ownership-verified chat.
       const debugOwned = debug && Boolean(scopedVersion);
       // Edit bounded code context uses the same ownership gate as debug, plus

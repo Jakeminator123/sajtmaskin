@@ -1,11 +1,10 @@
-import { createHash } from "node:crypto";
 import ts from "typescript";
 import { z } from "zod";
 import type { Version } from "@/lib/db/chat-repository-pg";
 import { parseStoredCodeFilesJson } from "@/lib/gen/stored-code-files";
 import { extractAppRoutePathsFromFilePaths } from "@/lib/gen/route-plan/path-utils";
 import { resolveDossierIdsPresentInVersion } from "@/lib/gen/dossiers/version-presence";
-import { alinaConversation } from "./alina-scope";
+import { alinaConversation, alinaVersionConversation } from "./alina-scope";
 
 const id = z.string().trim().min(1).max(160);
 export const alinaProjectBinding = z
@@ -151,17 +150,8 @@ export async function readAlinaProject(
   )
     return null;
   const v = owned.version;
-  const revision = v.files_revision ?? createHash("sha256").update(v.files_json).digest("hex");
   return {
-    conversation: alinaConversation(
-      userId,
-      "demo",
-      "owned-project",
-      project.id,
-      owned.chat.id,
-      v.id,
-      revision,
-    ),
+    conversation: alinaVersionConversation(userId, "demo", project.id, owned.chat.id, v),
     facts: {
       projectName: project.name,
       version: alinaVersionFacts(v),

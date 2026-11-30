@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { alinaConversation } from "@/lib/openclaw/alina-scope";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -375,6 +376,7 @@ it("visar deklarerade tabellfält från Alinas ägarverifierade byggarversion", 
     chat: { id: "chat", project_id: "project" },
     version: {
       id: "v3",
+      files_revision: "rev-3",
       chat_id: "chat",
       version_number: 3,
       lifecycle_stage: "design",
@@ -392,6 +394,9 @@ it("visar deklarerade tabellfält från Alinas ägarverifierade byggarversion", 
     request(JSON.stringify({ messages, alinaVoice: true, context: { chatId: "chat" } })),
   );
   expect(response.status).toBe(200);
+  expect(mocks.gateway.mock.calls[0][0].body.user).toBe(
+    alinaConversation("owner", "builder", "owned-project", "project", "chat", "v3", "rev-3"),
+  );
   const prompt = mocks.gateway.mock.calls[0][0].body.messages
     .map((m: { content: string }) => m.content)
     .join("\n");
