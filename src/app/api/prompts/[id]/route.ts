@@ -95,7 +95,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
         );
       }
       const { getOwnedGuidedProject } = await import("@/lib/db/services/audit-build-handoff");
-      const project = await getOwnedGuidedProject(row.project_id, row.user_id!);
+      const project = await getOwnedGuidedProject(row.project_id, row.user_id!, undefined, row.payload);
       if (!project) {
         return attachSessionCookie(
           NextResponse.json(

@@ -31,13 +31,17 @@ vi.mock("@/lib/db/client", () => ({
           execute,
           select: () => ({
             from: (table: unknown) => ({
-              leftJoin: () => ({
+              leftJoin: (_joined: unknown, join: SQL) => ({
                 where: (clause: SQL) => ({
                   orderBy: () => ({
                     limit: async () => {
                       const params = new PgDialect().sqlToQuery(clause).params;
                       const project = state.projects.find((p) => p.id === params[1] && p.user_id === params[3]);
-                      return project ? [{ id: project.id, chatId: state.chats.find((c) => c.projectId === project.id)?.id ?? null }] : [];
+                      const condition = new PgDialect().sqlToQuery(join);
+                      const bound = condition.params.at(-1);
+                      const chat = !condition.sql.includes("false") && state.chats.find((c) =>
+                        c.projectId === project?.id && (bound === "projects.id" || c.id === bound));
+                      return project ? [{ id: project.id, chatId: chat ? chat.id : null }] : [];
                     },
                   }),
                 }),
@@ -136,6 +140,9 @@ describe("atomic audit build handoff (mock transaction, never live DB)", () => {
       { id: "foreign", projectId: "another-project" },
       { id: "mine", projectId: first.projectId },
     );
+    // Only a chat bound by the guided init qualifies, even if the project has another chat.
+    expect((await createGuidedProjectHandoff(guided)).chatId).toBeNull();
+    state.handoffs[0].payload = { guidedChoices: guided.choices, guidedChatId: "mine" };
     state.handoffs[0].consumed_at = new Date();
     canCreateProject.mockResolvedValue({ allowed: false, limit: 8, current: 8, reason: "quota" });
     expect(await createGuidedProjectHandoff(guided)).toEqual({

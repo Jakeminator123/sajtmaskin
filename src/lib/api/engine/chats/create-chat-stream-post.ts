@@ -86,6 +86,7 @@ import { createCommitCreditsOnce } from "./credits-handler";
 import { appendHydratedTextAttachmentExcerpts } from "@/lib/gen/attachment-text-hydrate";
 import { resolveOwnEngineMaxSteps } from "@/lib/own-engine/resolve-max-steps";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
+import { createGuidedOrderChat, GuidedChatStartError, readGuidedChatStart } from "@/lib/db/services/guided-chat-start";
 import { bindKostnadsfriCampaignInitialChat } from "@/lib/db/services/kostnadsfri-campaign";
 import { resolveBuildIntentForMethod } from "@/lib/builder/build-intent";
 import { buildOwnEngineGenerationStreamMeta } from "@/lib/own-engine/session/own-engine-build-session";
@@ -131,6 +132,8 @@ import {
  */
 async function createChatAfterAcquiringInitLock(input: {
   projectId: string;
+  guidedOrder: Awaited<ReturnType<typeof readGuidedChatStart>>;
+  message: string;
   model: string;
   modelTier: CanonicalModelId;
   systemPrompt?: string;
@@ -143,6 +146,7 @@ async function createChatAfterAcquiringInitLock(input: {
       chat: Awaited<ReturnType<typeof chatRepo.createChat>>;
       lock: ChatGenerationLock;
     }
+  | { status: "existing"; chatId: string }
   | { status: "held" | "unavailable" }
   | { status: "project_limit"; denial: ProjectLimitDenial }
 > {
@@ -155,19 +159,26 @@ async function createChatAfterAcquiringInitLock(input: {
     const created = await createFirstChatWithinProjectCap({
       projectId: input.projectId,
       owner: input.owner,
-      createChat: (database) =>
-        chatRepo.createChat(input.projectId, input.model, input.systemPrompt, input.scaffoldId, {
-          id,
-          database,
-          modelTier: input.modelTier,
-        }),
+      createChat: async (database) => {
+        const insertChat = () => chatRepo.createChat(input.projectId, input.model, input.systemPrompt, input.scaffoldId, {
+          id, database, modelTier: input.modelTier,
+        });
+        if (input.guidedOrder) {
+          return createGuidedOrderChat(input.guidedOrder, input.message, database, insertChat);
+        }
+        return { status: "created" as const, chat: await insertChat() };
+      },
     });
     if (created.status === "project_limit") {
       await releaseChatGenerationLock(lockResult.lock).catch(() => {});
       return { status: "project_limit", denial: created.denial };
     }
+    if (created.chat.status === "existing") {
+      await releaseChatGenerationLock(lockResult.lock);
+      return created.chat;
+    }
     // createFirstChatWithinProjectCap nollar /projects-cachen efter commit.
-    return { status: "acquired", chat: created.chat, lock: lockResult.lock };
+    return { status: "acquired", chat: created.chat.chat, lock: lockResult.lock };
   } catch (error) {
     await releaseChatGenerationLock(lockResult.lock).catch(() => {});
     throw error;
@@ -194,6 +205,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         }
         return response;
       };
+      const reopenGuidedChat = (chatId: string) =>
+        attachSessionCookie(NextResponse.json({ id: chatId, reusedGuidedChat: true }));
       let acquiredGenerationLock: ChatGenerationLock | null = null;
       let acquiredUserGenerationLock: ChatGenerationLock | null = null;
       const runGeneration = async () => {
@@ -243,6 +256,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           );
         }
         const ownerUser = await getCurrentUser(req).catch(() => null);
+        let guidedOrder = await readGuidedChatStart(projectIdForChat, ownerUser?.id ?? null, parsedMeta.promptHandoffId);
+        if (guidedOrder?.chatId) return reopenGuidedChat(guidedOrder.chatId);
         // SM-133: första chatten gör ett tomt projekt startat. Pröva taket innan
         // brief, krediter och bygge; den låsta kontrollen vid INSERT stänger
         // fönstret mellan två flikar som startar samtidigt.
@@ -354,9 +369,17 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           campaignPhase: "initial",
         });
         if (!creditCheck.ok) {
+          if (guidedOrder) {
+            const latest = await readGuidedChatStart(projectIdForChat, guidedOrder.userId, guidedOrder.id);
+            if (latest?.chatId) return reopenGuidedChat(latest.chatId);
+          }
           return attachSessionCookie(creditCheck.response);
         }
         acquiredUserGenerationLock = creditCheck.generationLock;
+        if (guidedOrder || !ownerUser) {
+          guidedOrder = await readGuidedChatStart(projectIdForChat, creditCheck.user.id, guidedOrder?.id ?? parsedMeta.promptHandoffId);
+          if (guidedOrder?.chatId) return reopenGuidedChat(guidedOrder.chatId);
+        }
         // `prepareGenerationCredits` holds account admission through the response.
         // Pricing is still only an eligibility check. Prewarm is deliberately
         // lease-bound by the canonical rate-limit subject (verified user, else
@@ -768,6 +791,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
 
           const plannerChatDbStartedAt = Date.now();
           const plannerBoot = await createChatAfterAcquiringInitLock({
+            guidedOrder, message,
             projectId: projectIdForChat,
             owner: {
               userId: creditCheck.user.id,
@@ -779,6 +803,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             systemPrompt: planSystemPrompt,
             scaffoldId: planOrchestration.resolvedScaffold?.id,
           });
+          if (plannerBoot.status === "existing") return reopenGuidedChat(plannerBoot.chatId);
           if (plannerBoot.status === "project_limit") {
             return attachSessionCookie(
               NextResponse.json(projectLimitResponseBody(plannerBoot.denial), { status: 403 }),
@@ -790,7 +815,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           acquiredGenerationLock = plannerBoot.lock;
           const plannerChat = plannerBoot.chat;
           await attachCreateChatPromptLogChatId(createChatPromptLogId, plannerChat.id);
-          await chatRepo.addMessage(plannerChat.id, "user", message);
+          if (!guidedOrder) await chatRepo.addMessage(plannerChat.id, "user", message);
           // Tredje chat-skapande vägen (utöver own-engine och kontraktsgrinden):
           // brief och scaffold-embeddings har redan kört, och planner-strömmen
           // loggar mer förbrukning efter detta.
@@ -1027,6 +1052,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
 
           const engineChatDbStartedAt = Date.now();
           const initBoot = await createChatAfterAcquiringInitLock({
+            guidedOrder, message,
             projectId: projectIdForChat,
             owner: {
               userId: creditCheck.user.id,
@@ -1038,6 +1064,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             systemPrompt: engineSystemPrompt,
             scaffoldId: resolvedScaffold?.id,
           });
+          if (initBoot.status === "existing") return reopenGuidedChat(initBoot.chatId);
           if (initBoot.status === "project_limit") {
             return attachSessionCookie(
               NextResponse.json(projectLimitResponseBody(initBoot.denial), { status: 403 }),
@@ -1060,7 +1087,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             }
           }
           await attachCreateChatPromptLogChatId(createChatPromptLogId, engineChat.id);
-          await chatRepo.addMessage(
+          if (!guidedOrder) await chatRepo.addMessage(
             engineChat.id,
             "user",
             message,
@@ -1212,6 +1239,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
       } catch (err) {
         if (acquiredGenerationLock) {
           await releaseChatGenerationLock(acquiredGenerationLock).catch(() => {});
+        }
+        if (err instanceof GuidedChatStartError) {
+          return attachSessionCookie(NextResponse.json({ error: err.message }, { status: err.status }));
         }
         return buildStreamErrorResponse({
           err,

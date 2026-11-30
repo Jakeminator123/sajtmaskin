@@ -31,7 +31,7 @@ import { invalidateProjectListCache } from "./project-list-cache";
 import type { ProjectCapCheck, ProjectCapOwner, ProjectLimitDenial } from "./project-limit";
 
 type ReadDatabase = Pick<typeof db, "select">;
-type ChatWriteDatabase = Pick<typeof db, "select" | "insert">;
+type ChatWriteDatabase = Pick<typeof db, "select" | "insert" | "update">;
 
 async function hasChat(projectId: string, database: ReadDatabase): Promise<boolean> {
   const rows = await database

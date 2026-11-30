@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
@@ -40,14 +40,22 @@ export async function getOwnedGuidedProject(
   projectId: string,
   userId: string,
   database: Pick<typeof db, "select"> = db,
+  payload?: Record<string, unknown> | null,
 ): Promise<{ id: string; chatId: string | null } | null> {
+  const boundId = payload?.guidedChatId;
+  if (boundId != null && (typeof boundId !== "string" || !boundId)) return null;
   const [project] = await database
     .select({ id: appProjects.id, chatId: engineChats.id })
     .from(appProjects)
-    .leftJoin(engineChats, eq(engineChats.projectId, appProjects.id))
+    .leftJoin(engineChats, and(
+      eq(engineChats.projectId, appProjects.id),
+      // A null binding is a new, unstarted order. Only legacy orders lack the field.
+      boundId === null ? sql`false` : boundId ? eq(engineChats.id, boundId) : undefined,
+    ))
     .where(and(eq(appProjects.id, projectId), eq(appProjects.user_id, userId)))
-    .orderBy(desc(engineChats.updatedAt), desc(engineChats.id))
+    .orderBy(asc(engineChats.createdAt), asc(engineChats.id))
     .limit(1);
+  if (boundId && project?.chatId !== boundId) return null;
   return project ?? null;
 }
 
@@ -104,7 +112,7 @@ async function createOwnedProjectHandoff(
       if (
         existing.source !== params.source ||
         (guided && existing.prompt !== params.prompt) ||
-        serializeAuditHandoffIdentity(existing.payload) !==
+        serializeAuditHandoffIdentity(guided ? { guidedChoices: existing.payload?.guidedChoices } : existing.payload) !==
           serializeAuditHandoffIdentity(params.payload) ||
         !existing.project_id
       ) {
@@ -117,7 +125,7 @@ async function createOwnedProjectHandoff(
         );
       }
       const project = guided
-        ? await getOwnedGuidedProject(existing.project_id, params.userId, tx)
+        ? await getOwnedGuidedProject(existing.project_id, params.userId, tx, existing.payload)
         : (
             await tx
               .select()
@@ -168,7 +176,7 @@ async function createOwnedProjectHandoff(
       source: params.source,
       project_id: projectId,
       user_id: params.userId,
-      payload: params.payload,
+      payload: guided ? { ...params.payload, guidedChatId: null } : params.payload,
       created_at: now,
     });
     return { projectId, promptId, consumed: false, ...(guided ? { chatId: null } : {}) };

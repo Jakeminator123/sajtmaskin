@@ -230,6 +230,20 @@ describe("creation cancellation during explicit URL navigation", () => {
 });
 
 describe("useCreateChat broken-stream handling", () => {
+  it("forwards the hydrated order on manual freeform send and opens its actual chat on replay", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { id: "canonical", reusedGuidedChat: true }));
+    const finished = vi.fn();
+    const { result, params, messagesBox } = createHarness({
+      appProjectId: "proj", buildMethod: "freeform", promptHandoffId: "guided_order", onGenerationComplete: finished,
+    });
+    expect(await create(result)).toBe(true);
+    const submitted = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(submitted.meta.promptHandoffId).toBe("guided_order");
+    expect(params.setChatId).toHaveBeenCalledWith("canonical");
+    expect(params.router.replace).toHaveBeenCalledWith(expect.stringContaining("chatId=canonical"));
+    expect(messagesBox.current).toEqual([]);
+    expect(finished).not.toHaveBeenCalled();
+  });
   it.each(["meta", "chatId"])("keeps the explicit classic UI on the first streamed %s", async (event) => {
     const actual = await vi.importActual<typeof import("./stream-handlers")>("./stream-handlers");
     handleSseStream.mockImplementationOnce(actual.handleSseStream);

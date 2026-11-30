@@ -40,6 +40,12 @@ vi.mock("@/lib/db/services/generation-billing", () => ({
 
 // --- v0-side mocks (migrated) so the real create-chat-stream-post can run when
 // `handleCreateChatStreamPost.mockImplementation(realImpl)` is wired up below. ---
+const readGuidedChatStart = vi.hoisted(() => vi.fn());
+const createGuidedOrderChat = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db/services/guided-chat-start", async (original) => ({
+  ...await original<typeof import("@/lib/db/services/guided-chat-start")>(),
+  readGuidedChatStart, createGuidedOrderChat,
+}));
 const createChatSchemaSafeParse = vi.hoisted(() => vi.fn());
 const prepareCredits = vi.hoisted(() => vi.fn());
 const commitCredits = vi.hoisted(() => vi.fn());
@@ -471,6 +477,8 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
     // generation lock otherwise leaks into the next case (same engine_chat_1).
     resetChatGenerationLocksForTests();
     vi.clearAllMocks();
+    readGuidedChatStart.mockReset().mockResolvedValue(null);
+    createGuidedOrderChat.mockReset();
     getRedis.mockReturnValue(null);
     failVersionVerification.mockResolvedValue(null);
     buildGenerationInputPackage.mockImplementation(
@@ -846,6 +854,71 @@ describe("POST /api/engine/chats/stream own-engine route (migrated from v0)", ()
         scaffoldId: "scaffold_1",
       }),
     );
+  });
+
+  it("starts one guided generation and settles one version across two tabs and a later retry", async () => {
+    const order = { id: "guided_order", userId: "user_1", projectId: "app_proj_1", chatId: null as string | null };
+    readGuidedChatStart.mockImplementation(async () => ({ ...order }));
+    createGuidedOrderChat.mockImplementation(async (_order, _message, _tx, insertChat) => {
+      const chat = await insertChat();
+      order.chatId = chat.id;
+      return { status: "created", chat };
+    });
+    createGenerationPipeline.mockReturnValue(buildPipelineStream([
+      { event: "content", data: { text: "<main>Kafé</main>" } },
+      { event: "done", data: { promptTokens: 1, completionTokens: 1 } },
+    ]));
+    finalizeOrHandleEmptyGeneration.mockResolvedValue({
+      version: { id: "ver_guided" }, messageId: "first", previewUrl: null,
+      preflight: { previewBlocked: false, verificationBlocked: false, previewBlockingReason: null },
+      contentForVersion: "<main>Kafé</main>", rejectedShrinks: [], rejectedStructural: [], crossFileStubs: [],
+    });
+    const send = () => POST(new Request("http://localhost/api/engine/chats/stream", {
+      method: "POST", body: JSON.stringify({ message: "Bygg ett kafé" }),
+    }));
+    const responses = await Promise.all([send(), send()]);
+    const first = responses.find((res) => res.headers.get("content-type")?.includes("text/event-stream"));
+    expect(first?.status).toBe(200);
+    await first!.text();
+    const duplicate = responses.find((res) => res !== first)!;
+    expect([200, 409]).toContain(duplicate.status);
+    if (duplicate.ok) expect(await duplicate.json()).toMatchObject({ id: "engine_chat_1", reusedGuidedChat: true });
+    const admissions = prepareCredits.mock.calls.length;
+    expect(await (await send()).json()).toEqual({ id: "engine_chat_1", reusedGuidedChat: true });
+    expect(prepareCredits).toHaveBeenCalledTimes(admissions);
+    expect(createChat).toHaveBeenCalledTimes(1);
+    expect(createGenerationPipeline).toHaveBeenCalledTimes(1);
+    expect(establishGenerationBilling).toHaveBeenCalledTimes(1);
+    expect(settleGenerationBilling).toHaveBeenCalledTimes(1);
+  });
+
+  it("reopens the durable chat if acknowledgement fails after commit without settling a new init", async () => {
+    const order = { id: "guided_order", userId: "user_1", projectId: "app_proj_1", chatId: null as string | null };
+    readGuidedChatStart.mockImplementation(async () => ({ ...order }));
+    createGuidedOrderChat.mockImplementationOnce(async (_order, _message, _tx, insertChat) => {
+      order.chatId = (await insertChat()).id;
+      throw new Error("Missing commit acknowledgement");
+    });
+    const send = () => POST(new Request("http://localhost/api/engine/chats/stream", {
+      method: "POST", body: JSON.stringify({ message: "Bygg ett kafé" }),
+    }));
+    expect((await send()).status).toBe(500);
+    expect(await (await send()).json()).toEqual({ id: "engine_chat_1", reusedGuidedChat: true });
+    expect(createChat).toHaveBeenCalledTimes(1);
+    expect(createGenerationPipeline).not.toHaveBeenCalled();
+    expect(settleGenerationBilling).not.toHaveBeenCalled();
+  });
+
+  it("denies an unowned guided order before admission or writes", async () => {
+    const { GuidedChatStartError } = await import("@/lib/db/services/guided-chat-start");
+    readGuidedChatStart.mockRejectedValueOnce(new GuidedChatStartError(404));
+    const res = await POST(new Request("http://localhost/api/engine/chats/stream", {
+      method: "POST", body: JSON.stringify({ message: "Bygg ett kafé" }),
+    }));
+    expect(res.status).toBe(404);
+    expect(prepareCredits).not.toHaveBeenCalled();
+    expect(createChat).not.toHaveBeenCalled();
+    expect(settleGenerationBilling).not.toHaveBeenCalled();
   });
 
   it("passes the client's separate brief receipt through the real create handler to version billing", async () => {

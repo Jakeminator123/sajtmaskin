@@ -76,7 +76,7 @@ describe("GET /api/prompts/[id]", () => {
         prompt: guided.prompt,
       });
       expect(body).not.toHaveProperty("payload");
-      expect(getOwnedGuidedProject).toHaveBeenCalledWith("project_1", "user_1");
+      expect(getOwnedGuidedProject).toHaveBeenCalledWith("project_1", "user_1", undefined, guided.payload);
     },
   );
   it("returns no guided choices or chat for a foreign account", async () => {
