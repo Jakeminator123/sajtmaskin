@@ -490,7 +490,7 @@ export function VersionDiagnosticsDialog({
             <p>{formatHeroOrder(currentSummary.heroReceipt.requested)}</p>
             <p>Kontroll av den här filrevisionen · {heroStatusLabels[currentSummary.heroReceipt.status]}</p>
             {currentSummary.heroReceipt.viewports && (
-              <p>Dator � {heroStatusLabels[currentSummary.heroReceipt.viewports.desktop]} / Mobil � {heroStatusLabels[currentSummary.heroReceipt.viewports.mobile]}</p>
+              <p>Dator · {heroStatusLabels[currentSummary.heroReceipt.viewports.desktop]} / Mobil · {heroStatusLabels[currentSummary.heroReceipt.viewports.mobile]}</p>
             )}
             {currentSummary.heroReceipt.detail && <p>{currentSummary.heroReceipt.detail}</p>}
             {correctionRevision && (

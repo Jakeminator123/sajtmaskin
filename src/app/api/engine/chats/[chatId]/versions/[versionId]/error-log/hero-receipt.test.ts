@@ -113,7 +113,7 @@ describe("scoped hero receipt", () => {
       ...failed.meta.heroMediaCheck.viewports, desktop: { status: "mismatch", reason: "controls_missing" },
     } };
     readLogs.mockResolvedValue([{ ...failed, meta: { ...failed.meta, heroMediaCheck: check } }]);
-    expect((await (await read()).json()).summary.heroReceipt.detail).toContain("Dator – Videon saknar inbyggda uppspelningskontroller");
+    expect((await (await read()).json()).summary.heroReceipt.detail).toContain("Dator â€“ Videon saknar inbyggda uppspelningskontroller");
     readLogs.mockResolvedValue([{ ...failed, meta: { attestedFilesRevision: "older", heroMediaCheck: check } }]);
     expect((await (await read()).json()).summary.heroReceipt.detail).toBeUndefined();
   });

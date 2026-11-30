@@ -14,8 +14,8 @@ export type VersionHeroReceipt = {
 };
 
 const observationReasons: Record<string, string> = {
-  viewport_unconfirmed: "Webbl‰saren kunde inte bekr‰fta den avsedda sk‰rmbredden.",
-  browser_not_run: "Kontrollen kunde inte l‰sa vyn.",
+  viewport_unconfirmed: "Webbl√§saren kunde inte bekr√§fta den avsedda sk√§rmbredden.",
+  browser_not_run: "Kontrollen kunde inte l√§sa vyn.",
   controls_missing: "Videon saknar inbyggda uppspelningskontroller.",
   playback_unverified: "Webbl√§saren kunde inte bekr√§fta att videon spelades upp.",
   wrong_kind: "Webbl√§saren hittade en annan medietyp i heron.",
@@ -79,7 +79,7 @@ export function buildVersionHeroReceipt(
     const view = views?.[viewport] ?? (viewport === "desktop" && !views ? check : null);
     const reason = object(view) && typeof view.reason === "string" ? view.reason : null;
     if (reason && Object.hasOwn(observationReasons, reason)) {
-      details.push((viewport === "desktop" ? "Dator ñ " : "Mobil ñ ") + observationReasons[reason]);
+      details.push((viewport === "desktop" ? "Dator ‚Äì " : "Mobil ‚Äì ") + observationReasons[reason]);
     }
   }
   return { requested, status, viewports, ...(details.length && { detail: details.join(" ") }) };
