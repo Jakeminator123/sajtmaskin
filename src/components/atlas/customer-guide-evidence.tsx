@@ -36,7 +36,7 @@ export function CustomerGuideEvidence() {
       </ol>
       <p>
         I preview kan en inloggad administratör ställa en egen fråga till Alina vid varje stopp.
-        Agenten får ursprungsidén, stegets möjliga val och kundens låsta önskemål.
+        Agenten ser ursprungsidén, vad som är markerat i skissen, stegets alternativ och kundens låsta önskemål.
         Rådet visar vad valet innebär för besökaren. Kunden kan fråga igen eller prova valet i
         skissen. <SourceLink path="src/app/api/demo/alina/advice/route.ts" />
       </p>

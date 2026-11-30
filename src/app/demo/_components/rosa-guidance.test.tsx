@@ -230,6 +230,11 @@ describe("Rosa guidning på kundens exempelsajt", () => {
       expect(requests.map(({ body }) => body.question)).toEqual(["Behöver kurserna var sin sida?", "Hur hittar besökaren nästa kurs?"]);
       fireEvent.click(screen.getByRole("button", { name: /Prova Tre sidor/ }));
       expect(currentStructure()).toContain("Tre sidor");
+      fireEvent.click(screen.getByRole("button", { name: "Fråga Alina om mitt val" }));
+      await screen.findByText(reply.effect);
+      const afterChoice = JSON.parse(fetchMock.mock.lastCall![1]!.body as string);
+      expect(afterChoice.selectedInSketch).toEqual(["base-nextjs"]);
+      expect(afterChoice.input.scaffoldId).toBeUndefined();
       fireEvent.click(within(screen.getByRole("navigation", { name: "Val i skissen" })).getByRole("button", { name: "Utseende" }));
       expect((screen.getByRole("textbox", { name: /Din fråga till Alina/ }) as HTMLTextAreaElement).value).toBe("");
       expect(order).not.toHaveBeenCalled();

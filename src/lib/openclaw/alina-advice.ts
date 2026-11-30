@@ -100,6 +100,7 @@ export function buildAdviceMessages(
     project?: AlinaProjectFacts;
     surface?: "rosa";
     question?: string;
+    selectedInSketch?: string[];
     manualScaffold?: unknown;
     manualVariant?: unknown;
     guidance?: z.infer<typeof guidanceSchema>;
@@ -112,6 +113,7 @@ export function buildAdviceMessages(
     surface: options?.surface ?? "canvas",
     order: plan.prompt,
     customerQuestion: options?.question,
+    selectedInSketch: options?.selectedInSketch,
     customerBrief: plan.brief && {
       brand: plan.brief.brandName?.slice(0, 160),
       offer: plan.brief.oneSentencePitch?.slice(0, 480),
@@ -142,7 +144,7 @@ export function buildAdviceMessages(
       content: [
         alinaIdentity(displayName),
         instructions,
-        ...(options?.question ? ["Besvara kundens fråga för det här steget i kortens skäl och följder. Frågan ber om råd. Bara ett uttryckligt val i skissen ändrar beställningen."] : []),
+        ...(options?.surface === "rosa" ? ["Besvara kundens eventuella fråga i kortens skäl och följder. selectedInSketch visar aktuellt huvudval och sedan eventuella tillval. auto lämnar valet till byggaren och none betyder ingen vald funktion. Utgå från markeringen när kunden frågar om sitt val. Kunden kan prova ett annat kort."] : []),
         "Följ alla låsta val. Utgå från beställarens verksamhet, målgrupp och erbjudande. Presentera branschpraxis som förslag. Ägarkontrollerade projektuppgifter kommer under ownedProject. Skilj sparad kod och deklarerat schema från levande kunddata. Ange läst fil vid kodobservation.",
         {
           scaffold:

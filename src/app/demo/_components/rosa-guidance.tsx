@@ -187,6 +187,7 @@ export function RosaGuidance({
             ])}
             draft={draft}
             prompt={prompt}
+            selectedInSketch={stage === "dossiers" ? [selected, ...draft.extraFeatures] : [selected]}
             allowed={stage === "dossiers" ? options.filter((id) => id !== "none" && !draft.excludedFeatures.includes(id as Feature)) : options}
             labelFor={(id) => option(id).label}
             onChoose={choose}
@@ -321,6 +322,7 @@ export function RosaGuidance({
 function LiveAdvice({
   draft,
   prompt,
+  selectedInSketch,
   allowed,
   labelFor,
   onChoose,
@@ -329,6 +331,7 @@ function LiveAdvice({
   onSuggestion: (suggestion: HeroSuggestion) => void;
   draft: GuideDraft;
   prompt: string;
+  selectedInSketch: string[];
   allowed: readonly string[];
   labelFor: (id: string) => string;
   onChoose: (id: string) => void;
@@ -358,6 +361,7 @@ function LiveAdvice({
           surface: "rosa",
           stage: draft.stage,
           question: submitted || undefined,
+          selectedInSketch,
           input: {
             prompt,
             scaffoldId: draft.stage === "scaffold" || draft.structure === "auto" ? undefined : draft.structure,
