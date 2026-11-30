@@ -1,7 +1,7 @@
 import type { InitHeroChoice } from "@/lib/builder/init-build-choices";
 import { readHeroMediaStatus } from "@/lib/gen/verify/hero-media-check";
 
-type HeroLog = { category?: string | null; meta?: Record<string, unknown> | null };
+type HeroLog = { category?: string | null; meta?: unknown };
 
 export type VersionHeroReceipt = {
   requested:
@@ -10,6 +10,21 @@ export type VersionHeroReceipt = {
     | null;
   status: ReturnType<typeof readHeroMediaStatus>;
 };
+
+function object(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function matchesOrder(recorded: unknown, order: InitHeroChoice) {
+  if (!object(recorded) || recorded.kind !== order.kind) return false;
+  if (order.kind === "none") return true;
+  const url = new URL(order.url);
+  // Desktop evidence retains origin + path (or just a path for a preview-hosted asset).
+  return (
+    recorded.placement === order.placement &&
+    (recorded.url === url.origin + url.pathname || recorded.url === url.pathname)
+  );
+}
 
 /** Logs come from the scoped version query, newest first. Expose only the order's display fields. */
 export function buildVersionHeroReceipt(
@@ -26,23 +41,11 @@ export function buildVersionHeroReceipt(
     (log) =>
       log.category === "product_postcheck.summary" || log.category === "product_postcheck.skipped",
   );
-  const check = row?.meta?.heroMediaCheck;
-  const checked =
-    check && typeof check === "object" && "requested" in check ? check.requested : null;
-  let sameOrder = Boolean(
-    checked && typeof checked === "object" && "kind" in checked && checked.kind === choice.kind,
-  );
-  if (sameOrder && choice.kind !== "none") {
-    const url = new URL(choice.url);
-    // The browser receipt stores an origin + path, or a path for a same-origin preview asset.
-    sameOrder = Boolean(
-      checked &&
-      typeof checked === "object" &&
-      "placement" in checked &&
-      checked.placement === choice.placement &&
-      "url" in checked &&
-      (checked.url === url.origin + url.pathname || checked.url === url.pathname),
-    );
-  }
-  return { requested, status: sameOrder ? readHeroMediaStatus(row, revision) : "unverified" };
+  const meta = object(row?.meta) ? row.meta : null;
+  const check = meta?.heroMediaCheck;
+  const status =
+    object(check) && matchesOrder(check.requested, choice)
+      ? readHeroMediaStatus({ category: row?.category, meta }, revision)
+      : "unverified";
+  return { requested, status };
 }
