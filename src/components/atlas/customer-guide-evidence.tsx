@@ -30,7 +30,9 @@ export function CustomerGuideEvidence() {
         Skissen visar valen direkt. I sista steget samlar <strong>Din beställning</strong>
         {" "}idén, sidstrukturen, funktionerna, stilen och startbildens eller filmens placering.
         Vid formulär och bokning ser kunden även vilken anslutning som behövs.
-        <strong> Bygg kundsajten</strong> lämnar beställningen till den ordinarie byggaren.
+        En egen film kan flyttas i skissen medan den laddas upp. När filmen är klar skickar
+        <strong> Bygg kundsajten</strong> de bekräftade valen till Sajtmaskins byggmotor.
+        Motorn genererar och sparar kundprojektets filer.
       </p>
       <p>
         Öppna projektets versionshistorik och välj diagnostik för en version. Under{" "}

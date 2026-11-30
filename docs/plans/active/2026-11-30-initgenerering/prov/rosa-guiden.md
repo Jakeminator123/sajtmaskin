@@ -10,6 +10,12 @@ Kundprovet med Strandlinjen motiverade två samtidiga besökarfunktioner. Nu gå
 
 Webbläsarprovet vid 1360 och 390 px följde samma idé från demostarten till pausen, valde tre sidor, formulär, galleri och en film efter rubriken. Återgången öppnade samma paus och valen låg kvar när guiden öppnades igen. Vid byggklicket fångade provet begäran till `/api/prompts` före servern. Den innehöll originaltexten, båda funktions-id:n i `dossierIds`, formuläret i `primaryDossierId` och den valda filmplaceringen. Provet slutade där. Hur en ny genererad kundsajt följer just den kombinationen återstår att mäta. [Orderkontraktet](../../../../../src/lib/builder/guided-build-choices.ts) · [Kontroll av byggprompten](../../../../../src/lib/gen/orchestrate/init-design-context.integration.test.ts).
 
+## Rättningar efter granskningen
+
+Före preview-mergen reproducerades två fel på `0edc37b7e`. Ett byggklick under filmuppladdning kunde beställa den tidigare bilden. Ett sent uppladdningssvar kunde skriva över en senare flytt i skissen. Nu väntar byggknappen på filen och uppladdningen tillhör skissen även vid stegbyte eller hopfälld mobilchatt. Vid fel kan kunden försöka igen eller uttryckligen behålla befintligt media. [Uppladdningens ägare](../../../../../src/app/demo/_components/use-guide-video.ts) · [Regressionstester](../../../../../src/app/demo/_components/demo-screen.test.tsx).
+
+Versionskontrollen kunde även spara ett godkänt resultat om databasen tillfälligt inte gick att läsa före heroprovet. Nu kan samma revision provas igen efter ett läsfel. Finns redan ett godkänt kvitto som saknar herodelen trots en bekräftad order, får en körning ta hand om omprovet. Vid tillfälliga läsfel svarar versionsdiagnostiken med HTTP 503 och `Retry-After`. [Versionskontrollen](../../../../../src/lib/gen/verify/version-product-postcheck.ts) · [Regressionstest av samtidiga försök](../../../../../src/lib/db/services/product-postcheck-runs.test.ts).
+
 ## Kafé Linneas genererade versioner
 
 **Beställning.** Ett fiktivt kvarterskafé ville ha en svensk webbplats med en redaktionell miljöbild i öppningen, meny och ett galleri där besökaren kan öppna fotografier, bläddra och stänga.
