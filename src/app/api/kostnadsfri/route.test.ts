@@ -98,7 +98,7 @@ afterEach(() => {
 });
 
 describe("POST /api/kostnadsfri", () => {
-  it("returns opaque click and optional image URLs before send, also on retry", async () => {
+  it("returns a pending hint and then a ready image for the same unsent message", async () => {
     vi.stubEnv("QUICK_KOSTNADSFRI", "1");
     try {
       const trace = { mailId: "b".repeat(32), variant: "rent" };
@@ -110,26 +110,36 @@ describe("POST /api/kostnadsfri", () => {
         registerQuickMailLink.mockResolvedValue({ page, draft: data.extraData.quickDemo, view, image });
         return page;
       });
-      prepareQuickEmailImage.mockResolvedValueOnce(true);
+      prepareQuickEmailImage.mockResolvedValueOnce("pending");
       const first = await (await POST(postRequest(input))).json();
-      const click = new URL(first.quickMailUrl), picture = new URL(first.quickPreviewImageUrl);
+      const click = new URL(first.quickMailUrl);
+      expect(first.quickPreviewImagePending).toBe(true);
+      expect(first.quickPreviewImageUrl).toBeUndefined();
       expect(click.pathname).toBe(`/q/${view}`);
       expect(click.search).toBe("");
       expect(click.hash).toMatch(/^#demo=[\w-]{43}$/);
       expect(click.hash).toBe(new URL(first.quickPreviewUrl).hash);
-      expect(picture.pathname).toBe(`/q-image/${image}`);
-      expect(picture.search + picture.hash).toBe("");
       expect(registerQuickMailLink).toHaveBeenCalledWith(page.slug, { name: input.companyName, email: input.contactEmail, orgNumber: undefined }, trace);
       expect(recordKostnadsfriMailEventForSubscribedPage).not.toHaveBeenCalled();
+      getKostnadsfriPageBySlug.mockResolvedValueOnce(page);
+      prepareQuickEmailImage.mockResolvedValueOnce("ready");
+      const ready = await (await POST(postRequest(input))).json();
+      const picture = new URL(ready.quickPreviewImageUrl);
+      expect(ready.quickMailUrl).toBe(first.quickMailUrl);
+      expect(ready.quickPreviewImagePending).toBeUndefined();
+      expect(picture.pathname).toBe(`/q-image/${image}`);
+      expect(picture.search + picture.hash).toBe("");
+      expect(prepareQuickEmailImage.mock.calls[1]).toEqual(prepareQuickEmailImage.mock.calls[0]);
       getKostnadsfriPageBySlug.mockResolvedValueOnce(page);
       prepareQuickEmailImage.mockRejectedValueOnce(new Error("storage unavailable"));
       const retry = await (await POST(postRequest(input))).json();
       expect(retry.quickMailUrl).toBe(first.quickMailUrl);
       expect(retry.quickPreviewImageUrl).toBeUndefined();
+      expect(retry.quickPreviewImagePending).toBeUndefined();
       expect(retry.page.password).toBeUndefined();
       getKostnadsfriPageBySlug.mockResolvedValueOnce(page);
       expect((await POST(postRequest({ ...input, contactEmail: "other@example.com" }))).status).toBe(409);
-      expect(registerQuickMailLink).toHaveBeenCalledTimes(2);
+      expect(registerQuickMailLink).toHaveBeenCalledTimes(3);
       getKostnadsfriPageBySlug.mockResolvedValueOnce(page);
       registerQuickMailLink.mockResolvedValueOnce(null); // A simultaneous opt-out won the row lock.
       const revoked = await POST(postRequest(input));

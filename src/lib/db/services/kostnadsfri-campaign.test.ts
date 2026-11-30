@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { sql, type SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { engineVersions, generationBillings, kostnadsfriCampaignEntitlements, kostnadsfriPages } from "@/lib/db/schema";
 
 vi.mock("@/lib/db/client", () => ({ db: {}, dbConfigured: false }));
@@ -204,8 +207,9 @@ describe("quick builder campaign", () => {
     expect(hasChangedQuickBuilderFiles(seedFiles, "invalid")).toBe(false);
   });
 
-  function settlementFixture(options: { verification: string; files?: string; occupied?: string[]; newer?: boolean }) {
-    const version = { number: 2, revision: "verified-revision", files: options.files ?? changedFiles,
+  function settlementFixture(options: { verification: string; files?: string; occupied?: string[]; newer?: boolean;
+    number?: number; readPrior?: (where: SQL, order: SQL) => unknown[] }) {
+    const version = { number: options.number ?? 2, revision: "verified-revision", files: options.files ?? changedFiles,
       release: options.verification === "passed" ? "promoted" : "draft", verification: options.verification,
       editKind: null, projectId: marker.projectId, newer: options.newer ?? false };
     const currentReads: unknown[] = [];
@@ -216,6 +220,10 @@ describe("quick builder campaign", () => {
     const tx = { select: () => ({ from: (table: unknown) => {
       const readCount = currentReads.filter((value) => value === table).length;
       currentReads.push(table);
+      if (table === engineVersions && readCount > 0 && options.readPrior) {
+        const { readPrior } = options;
+        return { where: (where: SQL) => ({ orderBy: (order: SQL) => ({ limit: async () => readPrior(where, order) }) }) };
+      }
       if (table === engineVersions) return chain(readCount === 0 ? [version] : [{ files: seedFiles }]);
       if (table === kostnadsfriCampaignEntitlements) return chain([{ ...entitlement, id: "ent" }]);
       if (table === kostnadsfriPages) return chain([realPage]);
@@ -242,6 +250,39 @@ describe("quick builder campaign", () => {
     expect(await settleQuickBuilderCampaignSlot(replay.tx, { ...input, approvedRevision: "verified-revision" }))
       .toEqual({ phase: "quick_followup_1", outcome: "approved", revision: "verified-revision" });
     expect(replay.currentReads).toHaveLength(0);
+  });
+
+  it("uses a historically approved superseded v2 and its working files as the v3 comparison base", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      sqlite.exec(`
+        create table engine_versions (id text, chat_id text, version_number integer, files_json text, release_state text, verification_state text);
+        create table generation_billings (version_id text, chat_id text, campaign_entitlement_id text, campaign_phase text, campaign_free_applied integer, price_breakdown text);
+      `);
+      const insert = sqlite.prepare("insert into engine_versions values (?, 'chat', ?, ?, 'draft', ?)");
+      insert.run("seed", 1, seedFiles, "pending");
+      insert.run("v2", 2, changedFiles, "superseded");
+      sqlite.prepare("insert into generation_billings values ('v2', 'chat', 'ent', 'quick_followup_1', 1, ?)")
+        .run(JSON.stringify({ quickBuilderVerifiedRevision: "v2-verified" }));
+      const dialect = new PgDialect();
+      const readPrior = (where: SQL, order: SQL) => {
+        const query = dialect.sqlToQuery(sql`select files_json as files from engine_versions where ${where} order by ${order} limit 1`);
+        const bindings = Object.fromEntries(query.params.map((value, index) => [`$${index + 1}`, value as SQLInputValue]));
+        return sqlite.prepare(query.sql).all(bindings);
+      };
+      const input = { entitlementId: "ent", chatId: marker.chatId, versionId: "v3", reservedPhase: "quick_followup_2" as const };
+      const settle = (files: string) => settleQuickBuilderCampaignSlot(settlementFixture({ verification: "passed", number: 3, files, readPrior }).tx, input);
+
+      await expect(settle(changedFiles)).resolves.toEqual({ phase: null, outcome: "unapproved" });
+      const laterFiles = encode([["app/page.tsx", "manual working edit"]]);
+      sqlite.prepare("update engine_versions set files_json = ? where id = 'v2'").run(laterFiles);
+      await expect(settle(laterFiles)).resolves.toEqual({ phase: null, outcome: "unapproved" });
+      await expect(settle(changedFiles)).resolves.toEqual({
+        phase: "quick_followup_2", outcome: "approved", revision: "verified-revision",
+      });
+    } finally {
+      sqlite.close();
+    }
   });
 
   it("reclaims a free slot after a previous failure without taking a held or fourth slot", async () => {

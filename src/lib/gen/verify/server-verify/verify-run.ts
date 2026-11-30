@@ -12,7 +12,8 @@ import {
   renewVersionLease,
 } from "@/lib/db/chat-repository-pg";
 import { completeServerPostchecks, readServerRepairBudget, readServerResumeControl, recordServerResumeHold,
-  reserveServerResumeAttempt, settleServerResumeAttempt, type ServerResumeHold, type ServerRepairBudgetSnapshot } from "@/lib/db/services/server-repair-budget";
+  reserveServerResumeAttempt, settleServerResumeAttempt, type ServerResumeControlSnapshot, type ServerResumeHold,
+  type ServerRepairBudgetSnapshot } from "@/lib/db/services/server-repair-budget";
 import { settleExistingGenerationBillingIfPresent } from "@/lib/db/services/generation-billing";
 import { flushPendingUsageWrites, runWithLlmUsageContext } from "@/lib/observability/llm-usage";
 import { prepareVersionImages } from "../version-image-validation";
@@ -239,6 +240,11 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
   let failedProductClaim: Parameters<typeof reopenFailedProductPostcheckRun>[0] | null = null;
   let revision: string | null = null;
   const budgetTarget = () => ({ chatId: input.chatId, versionId: input.versionId, runId, filesRevision: revision! });
+  const observeResumeBudget = (snapshot?: ServerResumeControlSnapshot) => {
+    // An in-progress verification may look version_closed until takeover resets it to pending.
+    if (snapshot?.disposition === "terminal" && snapshot.terminal &&
+        snapshot.terminal !== "version_closed" && snapshot.terminal !== "completed") quickVerificationTerminal = true;
+  };
   const notify = <T>(callback: ((value: T) => void) | undefined, value: T) => {
     try { callback?.(value); } catch (error) { warnLog("engine", "Postcheck notification failed", { error: String(error) }); }
   };
@@ -246,6 +252,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
     if (input.entry === "resume" && revision) {
       const recorded = attemptId === undefined ? await recordServerResumeHold(budgetTarget(), reason)
         : await settleServerResumeAttempt(budgetTarget(), attemptId, reason);
+      observeResumeBudget(recorded.snapshot);
       if (!["resume_held", "resume_settled"].includes(recorded.status)) return stop("resume_receipt_unavailable");
       attemptId = undefined;
     }
@@ -312,6 +319,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
       try {
         if (input.entry === "resume") {
           const control = await readServerResumeControl(budgetTarget());
+          observeResumeBudget(control.snapshot);
           if (control.status !== "resume_control" || control.snapshot.disposition !== "eligible") return stop(`resume_${control.status}`, false);
           // Pure runtime/claim replay precedes reservation: no paid work or attempt on a wait tick.
           const probe = await readProductPostcheckPreviewProbe({ chatId: input.chatId,
@@ -346,6 +354,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
             }
           }
           const reserved = await reserveServerResumeAttempt(budgetTarget());
+          observeResumeBudget(reserved.snapshot);
           if (reserved.status !== "resume_reserved" || reserved.attemptId === undefined) return stop(`resume_${reserved.status}`, false);
           attemptId = reserved.attemptId;
         }
@@ -479,12 +488,13 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
           const result = await settleServerResumeAttempt(budgetTarget(), attemptId,
             outcome.kind === "superseded" ? "superseded" : outcome.kind === "continue" ? "completed" : outcome.retryable ? "retryable_failure" : "terminal");
           attemptId = undefined;
+          observeResumeBudget(result.snapshot);
           if (result.status !== "resume_settled") return stop("resume_receipt_unavailable");
         } else if (input.entry === "initial" && outcome.kind === "continue" && snapshot?.lifecycleStage === "design") {
           const result = await completeServerPostchecks(budgetTarget());
           if (result.status !== "resume_settled") return stop("resume_receipt_unavailable");
         }
-        quickVerificationTerminal = (outcome.kind === "stop" && !outcome.retryable) ||
+        quickVerificationTerminal ||= (outcome.kind === "stop" && !outcome.retryable) ||
           (outcome.kind === "superseded" && outcome.cause === "newer_version");
         return outcome;
       } finally {

@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/lib/db/client";
 import {
@@ -18,6 +18,7 @@ import { parseStoredCodeFilesJson } from "@/lib/gen/stored-code-files";
 import {
   hasQuickBuilderCampaignMarker,
   isQuickBuilderCampaignPhase,
+  QUICK_BUILDER_CAMPAIGN_PHASES,
   quickBuilderCampaignSlots,
   readQuickBuilderBillingEntitlementId,
   readQuickBuilderCampaignMarker,
@@ -331,9 +332,20 @@ export async function settleQuickBuilderCampaignSlot(tx: CampaignTransaction, in
     .where(eq(kostnadsfriCampaignEntitlements.id, input.entitlementId)).for("update");
   if (!entitlement?.initial_version_id || entitlement.initial_version_id === input.versionId ||
       entitlement.initial_chat_id !== input.chatId || entitlement.project_id !== version.projectId) return unapproved;
+  // A genuine approval survives a later supersession. Compare the customer's
+  // stored working files on that row, including any in-place edits.
+  const previouslyApproved = sql<boolean>`exists (
+    select 1 from ${generationBillings}
+    where ${generationBillings.version_id} = ${engineVersions.id}
+      and ${generationBillings.chat_id} = ${engineVersions.chatId}
+      and ${generationBillings.campaign_entitlement_id} = ${entitlement.id}
+      and ${inArray(generationBillings.campaign_phase, [...QUICK_BUILDER_CAMPAIGN_PHASES])}
+      and ${generationBillings.campaign_free_applied} = true
+      and ${generationBillings.price_breakdown} ->> 'quickBuilderVerifiedRevision' is not null
+  )`;
   const [prior] = await tx.select({ files: engineVersions.filesJson }).from(engineVersions)
     .where(and(eq(engineVersions.chatId, input.chatId), lt(engineVersions.versionNumber, version.number),
-      or(eq(engineVersions.id, entitlement.initial_version_id), and(eq(engineVersions.releaseState, "promoted"),
+      or(eq(engineVersions.id, entitlement.initial_version_id), previouslyApproved, and(eq(engineVersions.releaseState, "promoted"),
         eq(engineVersions.verificationState, "passed")))))
     .orderBy(desc(engineVersions.versionNumber)).limit(1);
   if (!prior || !hasChangedQuickBuilderFiles(prior.files, version.files)) return unapproved;

@@ -349,6 +349,33 @@ describe("ONE generation/cron postchecks core", () => {
     expect(budget.recordServerResumeHold).toHaveBeenCalledWith(expect.objectContaining({ runId: "holder", filesRevision: "r1" }), reason);
     expect(budget.reserveServerResumeAttempt).not.toHaveBeenCalled(); expect(images.prepareVersionImages).not.toHaveBeenCalled();
   });
+  it.each([[null, false], ["version_closed", false], ["attempts_exhausted", true]] as const)(
+    "releases a quick slot after a retryable resume failure according to the budget receipt (%s)", async (reason, terminal) => {
+      target.quickCampaign = true;
+      vi.mocked(preview.persistVersionPreviewOutcome).mockResolvedValueOnce(false);
+      vi.mocked(budget.settleServerResumeAttempt).mockResolvedValueOnce({ status: "resume_settled", snapshot: {
+        disposition: reason ? "terminal" : "backoff", terminal: reason,
+      } } as never);
+      expect(await runVersionPostchecks({ ...input, entry: "resume" })).toMatchObject({ reason: "preview_persist_failed", retryable: true });
+      expect(budget.settleServerResumeAttempt).toHaveBeenCalledWith(expect.anything(), 1, "retryable_failure");
+      expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+        chatId: "c", versionId: "v", userId: "u", quickVerificationTerminal: terminal,
+      });
+    },
+  );
+  it.each([false, true])("lets the hold receipt decide whether the last quick reservation is terminal (%s)", async terminal => {
+    target.quickCampaign = true;
+    vi.mocked(probes.readProductPostcheckPreviewProbe).mockResolvedValueOnce({ versionId: "v", filesRevision: "r1",
+      running: false, readinessState: "failed" } as never);
+    vi.mocked(budget.recordServerResumeHold).mockResolvedValueOnce({ status: "resume_held", snapshot: {
+      disposition: terminal ? "terminal" : "backoff", terminal: terminal ? "holds_exhausted" : null,
+    } } as never);
+    expect(await runVersionPostchecks({ ...input, entry: "resume" })).toMatchObject({ reason: "runtime_hold", retryable: true });
+    expect(budget.recordServerResumeHold).toHaveBeenCalledWith(expect.anything(), "runtime_hold");
+    expect(billing.settleExistingGenerationBillingIfPresent).toHaveBeenCalledExactlyOnceWith({
+      chatId: "c", versionId: "v", userId: "u", quickVerificationTerminal: terminal,
+    });
+  });
   it("import control is non-paid/non-mutating, disables LR and preserves literal project files", async () => {
     target.imported = true; target.hasBilling = false; target.version.edit_kind = "imported_repo";
     vi.mocked(budget.readServerRepairBudget).mockResolvedValue({ status: "history_unknown" });

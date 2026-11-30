@@ -17,6 +17,9 @@ samma inbjudan och mejl återanvänder länkarna. Ett uppföljningsmejl får ett
   dess ägarfragment när det finns. Mottagaren ser förslaget direkt och väljer själv att öppna byggaren.
 - `quickPreviewImageUrl` finns när en faktisk skärmbild är redo. Den har en
   separat nyckel under `/q-image/`. Bildhämtning skapar varken klick, demokonto eller projekt.
+- `quickPreviewImagePending: true` betyder att skärmbilden fortfarande förbereds på servern.
+  Avsändaren kan vänta kort och göra ett omprov med samma mejl-id innan innehållet
+  sparas för sändning. Den första giltiga knapplänken fungerar även om bilden uteblir.
 - `quickPreviewUrl` är den längre reservadressen för samma förslag.
   Spara utskickets utfärdade adresser före SMTP så att ett återförsök använder samma innehåll.
 

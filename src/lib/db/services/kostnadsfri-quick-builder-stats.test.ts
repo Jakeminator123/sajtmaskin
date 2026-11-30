@@ -78,11 +78,12 @@ describe("quick builder register projection", () => {
   it.each([
     ["draft", "pending", 0], ["promoted", "passed", 0],
     ["draft", "passed", 1], ["promoted", "failed", 1],
-  ])("keeps reserved, unpromoted and failed versions at zero: %s %s %s", async (release, verification, applied) => {
+  ])("keeps reserved and unverified historical markers at zero: %s %s %s", async (release, verification, applied) => {
     sqlite.prepare("update engine_versions set release_state = ?, verification_state = ? where id = 'v1'")
       .run(release, verification);
     sqlite.prepare(insertBilling + " ('billing','ent','quick_followup_1','v1','chat',?)")
       .run(applied);
+    if (applied) sqlite.exec("update generation_billings set price_breakdown = null");
     expect((await getKostnadsfriQuickBuilderBySlug([active])).get("bolag")?.completedEdits).toBe(0);
   });
 
@@ -91,6 +92,11 @@ describe("quick builder register projection", () => {
     sqlite.exec("update generation_billings set price_breakdown = null");
     expect((await getKostnadsfriQuickBuilderBySlug([active])).get("bolag")?.completedEdits).toBe(0);
     sqlite.prepare("update generation_billings set price_breakdown = ?").run(JSON.stringify({ quickBuilderVerifiedRevision: id }));
+    expect((await getKostnadsfriQuickBuilderBySlug([active])).get("bolag")?.completedEdits).toBe(1);
+    for (const [release, status] of [["draft", "verifying"], ["superseded", "failed"]]) {
+      sqlite.prepare("update engine_versions set release_state = ?, verification_state = ? where id = 'v1'").run(release, status);
+      expect((await getKostnadsfriQuickBuilderBySlug([active])).get("bolag")?.completedEdits).toBe(1);
+    }
     sqlite.prepare("update engine_versions set release_state = 'draft', verification_state = 'pending', files_revision = ? where id = 'v1'")
       .run("b".repeat(32));
     expect((await getKostnadsfriQuickBuilderBySlug([active])).get("bolag")?.completedEdits).toBe(1);

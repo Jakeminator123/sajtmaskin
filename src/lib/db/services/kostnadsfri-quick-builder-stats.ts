@@ -25,12 +25,10 @@ function readBuilderFacts(slugs: string[]) {
     chatId: engineChats.id,
     initialVersionId: engineVersions.id,
     mailMessageId: mail.message_id,
-    // A later in-place edit can reset verification on this version. The receipt
-    // still proves the original approved revision consumed the campaign phase.
-    completedEdits: sql<number>`count(distinct case when length(${approvedRevision}) = 32 and (
-      ${edit.filesRevision} <> (${approvedRevision})
-      or (${edit.releaseState} = 'promoted' and ${edit.verificationState} = 'passed')
-    ) then ${billings.campaign_phase} end)`.mapWith(Number),
+    // Once recorded, approval is historical. Rechecking or superseding the
+    // customer's version cannot undo its verified campaign receipt.
+    completedEdits: sql<number>`count(distinct case when length(${approvedRevision}) = 32
+      and ${edit.id} is not null then ${billings.campaign_phase} end)`.mapWith(Number),
     missingVersions: sql<number>`count(${billings.id}) - count(${edit.id})`.mapWith(Number),
   }).from(entitlements)
     .innerJoin(engineChats, and(eq(engineChats.id, entitlements.initial_chat_id), eq(engineChats.projectId, entitlements.project_id)))

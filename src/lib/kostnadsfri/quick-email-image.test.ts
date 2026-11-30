@@ -55,7 +55,7 @@ describe("prepared personal email screenshot", () => {
     async (companyName) => {
       const token = newToken();
       const site = prepareQuickSite({ companyName })!;
-      expect(await prepareQuickEmailImage(token, site)).toBe(true);
+      expect(await prepareQuickEmailImage(token, site)).toBe("ready");
       const [path, bytes, options] = dependencies.put.mock.calls[0]!;
       expect(path).toMatch(/^kostnadsfri\/mail-images\/v1\/[a-f0-9]{64}\.jpg$/);
       expect(path).not.toContain(token);
@@ -79,14 +79,14 @@ describe("prepared personal email screenshot", () => {
     const token = newToken();
     const site = { ...prepareQuickSite({ companyName: "A&M Café AB" })!, heading: "En egen rubrik" };
     dependencies.capture.mockResolvedValue(Buffer.from([0xff, 0xd8, 0x31, 0xff, 0xd9]));
-    expect(await prepareQuickEmailImage(token, site)).toBe(true);
+    expect(await prepareQuickEmailImage(token, site)).toBe("ready");
     expect(dependencies.capture).toHaveBeenCalledWith(renderQuickSiteHtml(site), site, expect.any(AbortSignal));
-    expect(await prepareQuickEmailImage(token, { ...site, heading: "Ändrad efter utskick" })).toBe(true);
+    expect(await prepareQuickEmailImage(token, { ...site, heading: "Ändrad efter utskick" })).toBe("ready");
     expect(dependencies.put).toHaveBeenCalledTimes(1);
     expect(dependencies.capture).toHaveBeenCalledTimes(1);
   });
 
-  it("omits a slow image, finishes it after the response, and returns it on a later preparation", async () => {
+  it("signals pending while a screenshot is being created, then returns ready for the same token", async () => {
     vi.useFakeTimers();
     const token = newToken();
     const site = { ...prepareQuickSite({ companyName: "Melvins Barbershop AB" })!, heading: "Personlig rubrik" };
@@ -95,24 +95,59 @@ describe("prepared personal email screenshot", () => {
     const first = prepareQuickEmailImage(token, site);
     const retry = prepareQuickEmailImage(token, site);
     await vi.advanceTimersByTimeAsync(1_500);
-    expect(await first).toBe(false);
-    expect(await retry).toBe(false);
+    expect(await first).toBe("pending");
+    expect(await retry).toBe("pending");
     expect(dependencies.after).toHaveBeenCalled();
     finish(Buffer.from([0xff, 0xd8, 0x31, 0xff, 0xd9]));
     await dependencies.after.mock.calls[0]![0]();
-    expect(await prepareQuickEmailImage(token, site)).toBe(true);
+    expect(await prepareQuickEmailImage(token, site)).toBe("ready");
     expect(dependencies.capture).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits pending when after() cannot keep a slow capture alive", async () => {
+    vi.useFakeTimers();
+    const site = { ...prepareQuickSite({ companyName: "A&M Café AB" })!, heading: "Ny rubrik" };
+    let finish!: (bytes: Buffer) => void;
+    dependencies.capture.mockReturnValue(new Promise<Buffer>((resolve) => { finish = resolve; }));
+    dependencies.after.mockImplementationOnce(() => { throw new Error("no request lifetime"); });
+    const result = prepareQuickEmailImage(newToken(), site);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(await result).toBe("unavailable");
+    expect(dependencies.capture).toHaveBeenCalledOnce();
+    finish(Buffer.alloc(0));
+  });
+
+  it("omits pending while a store lookup has yet to confirm that an image needs preparing", async () => {
+    vi.useFakeTimers();
+    const site = prepareQuickSite({ companyName: "A&M Café AB" })!;
+    let fail!: (reason: Error) => void;
+    dependencies.head.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    const result = prepareQuickEmailImage(newToken(), site);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(await result).toBe("unavailable");
+    expect(dependencies.capture).not.toHaveBeenCalled();
+    fail(new Error("store unavailable"));
+    await dependencies.after.mock.calls[0]![0]();
+    expect(dependencies.put).not.toHaveBeenCalled();
   });
 
   it("omits the image on capture or storage failure or missing credentials", async () => {
     const site = { ...prepareQuickSite({ companyName: "A&M Café AB" })!, heading: "Ny rubrik" };
     dependencies.capture.mockRejectedValueOnce(new Error("no browser"));
-    expect(await prepareQuickEmailImage(newToken(), site)).toBe(false);
+    expect(await prepareQuickEmailImage(newToken(), site)).toBe("unavailable");
     dependencies.head.mockRejectedValueOnce(new Error("store offline"));
-    expect(await prepareQuickEmailImage(newToken(), site)).toBe(false);
+    expect(await prepareQuickEmailImage(newToken(), site)).toBe("unavailable");
     vi.stubEnv("BLOB_READ_WRITE_TOKEN", "");
-    expect(await prepareQuickEmailImage(newToken(), site)).toBe(false);
+    expect(await prepareQuickEmailImage(newToken(), site)).toBe("unavailable");
     expect(dependencies.put).not.toHaveBeenCalled();
+    expect(dependencies.after).not.toHaveBeenCalled();
+  });
+
+  it("returns unavailable immediately if the JPEG cannot be stored", async () => {
+    dependencies.put.mockRejectedValueOnce(new Error("upload failed"));
+    const site = prepareQuickSite({ companyName: "A&M Café AB" })!;
+    expect(await prepareQuickEmailImage(newToken(), site)).toBe("unavailable");
+    expect(dependencies.after).not.toHaveBeenCalled();
   });
 
   it("does not serve revoked, missing or malformed images and never starts a write from the public route", async () => {

@@ -303,10 +303,11 @@ export async function POST(request: NextRequest) {
       const fallback = new URL(quickInviteUrl(linked.page, linked.draft));
       const mailUrl = new URL(`/q/${linked.view}`, fallback.origin);
       mailUrl.hash = fallback.hash;
-      const hasImage = await prepareQuickEmailImage(linked.image, linked.draft.site).catch(() => false);
+      const imageStatus = await prepareQuickEmailImage(linked.image, linked.draft.site).catch(() => "unavailable");
       return {
         quickPreviewUrl: fallback.href, quickMailUrl: mailUrl.href,
-        ...(hasImage ? { quickPreviewImageUrl: new URL(`/q-image/${linked.image}`, fallback.origin).href } : {}),
+        ...(imageStatus === "ready" && { quickPreviewImageUrl: new URL(`/q-image/${linked.image}`, fallback.origin).href }),
+        ...(imageStatus === "pending" && { quickPreviewImagePending: true }),
       };
     };
     const quickRetry = async (row: KostnadsfriPage) => {
