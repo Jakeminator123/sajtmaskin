@@ -15,9 +15,13 @@ import {
   EMPTY_QUICK_STATS,
   KOSTNADSFRI_PATH_PREFIX,
   QUICK_EVENT_METRIC,
+  isQuickEvent,
   parseKostnadsfriAnalyticsPath,
+  readQuickMailCorrelation,
   type KostnadsfriAnalyticsEvent,
   type KostnadsfriQuickStats,
+  type QuickMailCorrelation,
+  type QuickMailStatus,
 } from "@/lib/kostnadsfri/analytics-paths";
 import { buildKostnadsfriProfileFallback } from "@/lib/kostnadsfri/company-profile";
 import { unsubscribedAtFromExtra } from "@/lib/kostnadsfri/unsubscribe";
@@ -953,6 +957,7 @@ export interface KostnadsfriSlugStats {
   /** Prompt handoff created after login, before the builder. */
   started: number;
   quick: KostnadsfriQuickStats;
+  quickByMail: Record<QuickMailStatus, KostnadsfriQuickStats>;
   firstSeen: string;
   lastSeen: string;
 }
@@ -960,6 +965,7 @@ export interface KostnadsfriSlugStats {
 export interface KostnadsfriVisitRow {
   slug: string;
   event: KostnadsfriAnalyticsEvent;
+  mail: QuickMailCorrelation | null;
   at: string;
   /** Email when the visitor was signed in, otherwise null. */
   userEmail: string | null;
@@ -992,6 +998,8 @@ export async function getKostnadsfriVisitStats(
   const rows = await db
     .select({
       path: pageViews.path,
+      referrer: pageViews.referrer,
+      acceptedVariant: kostnadsfriMailEvents.variant,
       session_id: pageViews.session_id,
       user_id: pageViews.user_id,
       ip_address: pageViews.ip_address,
@@ -1001,6 +1009,12 @@ export async function getKostnadsfriVisitStats(
     })
     .from(pageViews)
     .leftJoin(users, eq(pageViews.user_id, users.id))
+    // Resolve late SMTP registration on every read. message_id is a primary key.
+    .leftJoin(kostnadsfriMailEvents, and(
+      eq(kostnadsfriMailEvents.message_id, sql`lower(split_part(${pageViews.referrer}, '/', 3))`),
+      eq(kostnadsfriMailEvents.slug, sql`split_part(${pageViews.path}, '/', 3)`),
+      eq(kostnadsfriMailEvents.outcome, "accepted"),
+    ))
     .where(
       and(like(pageViews.path, `${KOSTNADSFRI_PATH_PREFIX}%`), gt(pageViews.created_at, startDate)),
     )
@@ -1014,6 +1028,8 @@ export async function getKostnadsfriVisitStats(
     const parsed = parseKostnadsfriAnalyticsPath(row.path);
     if (!parsed) continue;
     const at = new Date(row.created_at).toISOString();
+    // Client-reported page views and wizard events can carry arbitrary referrers.
+    const mail = isQuickEvent(parsed.event) ? readQuickMailCorrelation(row.referrer, row.acceptedVariant) : null;
 
     let entry = bySlug.get(parsed.slug);
     if (!entry) {
@@ -1026,6 +1042,11 @@ export async function getKostnadsfriVisitStats(
         authShown: 0,
         started: 0,
         quick: { ...EMPTY_QUICK_STATS },
+        quickByMail: {
+          confirmed: { ...EMPTY_QUICK_STATS },
+          reported: { ...EMPTY_QUICK_STATS },
+          unattributed: { ...EMPTY_QUICK_STATS },
+        },
         firstSeen: at,
         lastSeen: at,
         visitorKeys: new Set(),
@@ -1048,13 +1069,16 @@ export async function getKostnadsfriVisitStats(
     } else if (parsed.event === "skapad") {
       entry.started += 1;
     } else {
-      entry.quick[QUICK_EVENT_METRIC[parsed.event]] += 1;
+      const metric = QUICK_EVENT_METRIC[parsed.event];
+      entry.quick[metric] += 1;
+      entry.quickByMail[mail?.status ?? "unattributed"][metric] += 1;
     }
 
     if (recent.length < recentLimit) {
       recent.push({
         slug: parsed.slug,
         event: parsed.event,
+        mail,
         at,
         userEmail: row.user_email ?? null,
         userId: row.user_id ?? null,

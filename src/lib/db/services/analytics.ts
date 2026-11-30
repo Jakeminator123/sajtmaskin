@@ -27,11 +27,12 @@ export async function recordPageView(
   ipAddress?: string,
   userAgent?: string,
   referrer?: string,
+  writer: Pick<typeof db, "insert"> = db,
 ): Promise<void> {
   assertDbConfigured();
   const clippedPath = normalizeAnalyticsPath(path);
   if (!clippedPath) return;
-  await db.insert(pageViews).values({
+  await writer.insert(pageViews).values({
     path: clippedPath,
     session_id: clipAnalyticsField(sessionId, SESSION_MAX),
     user_id: userId || null,

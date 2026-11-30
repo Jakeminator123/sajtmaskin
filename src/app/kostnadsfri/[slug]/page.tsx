@@ -23,7 +23,7 @@ import { renderQuickSiteHtml } from "@/lib/kostnadsfri/quick-site";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ visa?: string | string[]; mail_id?: string | string[] }>;
+  searchParams: Promise<{ visa?: string | string[]; mail_id?: string | string[]; variant?: string | string[] }>;
 }
 
 export async function generateMetadata({ params }: PageProps) {
@@ -65,7 +65,8 @@ export default async function KostnadsfriSlugPage({ params, searchParams }: Page
         if (quick && acceptsQuickKey(page, quick, query.visa, "view")) {
           const mailId = typeof query.mail_id === "string" && /^[a-f0-9]{32}$/.test(query.mail_id) ? query.mail_id : undefined;
           return <QuickDemoPage slug={slug} companyName={quick.site.companyName} viewKey={query.visa}
-            mailId={mailId} initialHtml={renderQuickSiteHtml(quick.site)} initialRemaining={QUICK_EDIT_LIMIT - quick.completed.length} />;
+            mailId={mailId} variant={query.variant === "rent" || query.variant === "animated" ? query.variant : undefined}
+            initialHtml={renderQuickSiteHtml(quick.site)} initialRemaining={QUICK_EDIT_LIMIT - quick.completed.length} />;
         }
       }
       // Check if DB page is still accessible (expiry etc.)

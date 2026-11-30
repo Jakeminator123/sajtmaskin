@@ -17,6 +17,7 @@ export interface QuickDemo {
   expiresAt: number;
   site: QuickSite;
   completed: string[];
+  attempts?: number;
   demoUserId: string | null;
   pending: { id: string; since: number; lease: string } | null;
 }
@@ -29,7 +30,7 @@ export function newQuickDemo(site: QuickSite, expiresAt?: Date): QuickDemo {
   return {
     version: 1, nonce: randomUUID(), site,
     expiresAt: Math.min(Date.now() + INVITE_LIFETIME_MS, expiresAt?.getTime() ?? Infinity),
-    completed: [], demoUserId: null, pending: null,
+    completed: [], attempts: 0, demoUserId: null, pending: null,
   };
 }
 
@@ -40,6 +41,7 @@ export function readQuickDemo(page: KostnadsfriPage, now = Date.now()): QuickDem
       typeof record.expiresAt !== "number" || record.expiresAt <= now ||
       !isQuickSite(record.site) || !Array.isArray(record.completed) ||
       record.completed.length > QUICK_EDIT_LIMIT || !record.completed.every(id => typeof id === "string") ||
+      (record.attempts !== undefined && (!Number.isSafeInteger(record.attempts) || record.attempts < 0)) ||
       !(record.demoUserId === null || typeof record.demoUserId === "string") ||
       !(record.pending === null || (record.pending && typeof record.pending.id === "string" &&
         typeof record.pending.lease === "string" && typeof record.pending.since === "number"))) return null;

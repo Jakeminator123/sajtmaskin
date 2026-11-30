@@ -49,8 +49,10 @@ import {
 import {
   EMPTY_QUICK_STATS,
   classifyKostnadsfriSlug,
+  isQuickEvent,
   type KostnadsfriQuickStats,
   type KostnadsfriSlugKind,
+  type QuickMailStatus,
 } from "@/lib/kostnadsfri/analytics-paths";
 import { cn } from "@/lib/utils";
 import type { KostnadsfriAdminPayload, KostnadsfriInvitePayload } from "../types";
@@ -98,6 +100,12 @@ const QUICK_METRICS = [
   ["requests", "Ändringsönskemål"], ["edits", "Sparade ändringar"], ["errors", "Ändringsfel"],
 ] as const satisfies ReadonlyArray<readonly [keyof KostnadsfriQuickStats, string]>;
 
+const MAIL_STATUS_LABELS = {
+  confirmed: "Matchat SMTP-kvitto",
+  reported: "Rapporterat mejl-id",
+  unattributed: "Utan mejl-id",
+} satisfies Record<QuickMailStatus, string>;
+
 function QuickCounts({ stats }: { stats: KostnadsfriQuickStats | null }) {
   return (
     <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
@@ -112,8 +120,8 @@ function QuickCounts({ stats }: { stats: KostnadsfriQuickStats | null }) {
 }
 
 const KIND_LABEL: Record<KostnadsfriSlugKind, string> = {
-  utskick: "Utskick",
-  ej_utskick: "Ej utskick",
+  utskick: "Registrerad",
+  ej_utskick: "Oregistrerad",
   skrap: "Okänd path",
 };
 
@@ -356,6 +364,7 @@ export function KostnadsfriSection() {
 
   const [rowFilter, setRowFilter] = useState("");
   const [showOtherPaths, setShowOtherPaths] = useState(false);
+  const [quickMailStatus, setQuickMailStatus] = useState<QuickMailStatus>("confirmed");
   const [todayOnly, setTodayOnly] = useState(false);
   const [unikaGt0, setUnikaGt0] = useState(false);
   const [verifiedFilter, setVerifiedFilter] = useState<CountFilter>("any");
@@ -403,12 +412,14 @@ export function KostnadsfriSection() {
   );
 
   const totals = useMemo(() => {
-    const inviteStats = (data?.stats ?? []).filter(
+    const registeredStats = (data?.stats ?? []).filter(
       (stat) => classifyKostnadsfriSlug(stat.slug, registeredSlugs.has(stat.slug)) === "utskick",
     );
+    const sentSlugs = new Set((data?.pages ?? []).filter((page) => page.sentAt).map((page) => page.slug));
+    const inviteStats = registeredStats.filter((stat) => sentSlugs.has(stat.slug));
     const quick = { ...EMPTY_QUICK_STATS };
-    for (const stat of inviteStats) {
-      for (const [key] of QUICK_METRICS) quick[key] += stat.quick[key];
+    for (const stat of registeredStats) {
+      for (const [key] of QUICK_METRICS) quick[key] += stat.quickByMail[quickMailStatus][key];
     }
     return {
       quick,
@@ -419,7 +430,7 @@ export function KostnadsfriSection() {
       authShown: inviteStats.reduce((sum, s) => sum + s.authShown, 0),
       started: inviteStats.reduce((sum, s) => sum + s.started, 0),
       // Sends are lifetime facts on the DB row, not period statistics.
-      sent: (data?.pages ?? []).filter((page) => page.sentAt).length,
+      sent: sentSlugs.size,
       textGenerated: (data?.pages ?? []).filter(
         (page) => page.mailType === "text" && page.generation.state === "succeeded",
       ).length,
@@ -427,7 +438,7 @@ export function KostnadsfriSection() {
         (page) => page.mailType === "animated" && page.generation.state === "succeeded",
       ).length,
     };
-  }, [data, registeredSlugs]);
+  }, [data, registeredSlugs, quickMailStatus]);
 
   const periodLabel = PERIODS.find((p) => p.value === days)?.label.toLowerCase() ?? "";
   const textMailStats = data?.mailStats.byVariant.find((row) => row.variant === "text");
@@ -616,7 +627,7 @@ export function KostnadsfriSection() {
           <>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 xl:grid-cols-5">
               <StatCard
-                label="Utskick i registret"
+                label="Företag med skickatdatum"
                 value={totals.sent}
                 hint="företag, inte enskilda mejl"
                 icon={Send}
@@ -624,7 +635,7 @@ export function KostnadsfriSection() {
               <StatCard
                 label="Länkar med besök"
                 value={data.analytics.available ? totals.slugs : "—"}
-                hint={`utskick, ${periodLabel}`}
+                hint={`med skickatdatum, ${periodLabel}`}
                 icon={Link2}
               />
               <StatCard
@@ -648,7 +659,7 @@ export function KostnadsfriSection() {
               <StatCard
                 label="Besök"
                 value={data.analytics.available ? totals.visits : "—"}
-                hint={`utskick, ${periodLabel}`}
+                hint={`med skickatdatum, ${periodLabel}`}
                 icon={Eye}
               />
               <StatCard
@@ -684,13 +695,20 @@ export function KostnadsfriSection() {
               {" "}Underlagen ska inte divideras till en konverteringsgrad.
             </p>
 
-            <SectionCard title="Snabbspåret" description={`Registrerade händelser för utskick, ${periodLabel}.`} icon={Eye}>
+            <SectionCard title="Snabbspåret" description={`Händelser för registrerade företag, ${periodLabel}. Ett matchat kvitto innebär att mejlservern accepterade mejlet för företaget.`} icon={Eye}>
+              <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Mejlkoppling i snabbspåret">
+                {(["confirmed", "reported", "unattributed"] as const).map((status) => (
+                  <FilterChip key={status} active={quickMailStatus === status} onClick={() => setQuickMailStatus(status)}>
+                    {MAIL_STATUS_LABELS[status]}
+                  </FilterChip>
+                ))}
+              </div>
               <QuickCounts stats={data.analytics.available ? totals.quick : null} />
             </SectionCard>
 
             <SectionCard
               title="Per företag"
-              description={`Bara utskick som standard — skräpsluggar och osparade pathar räknas inte i talen ovan. "Skickat" är utskicksdatumet på den sparade raden och påverkas inte av perioden.`}
+              description="Visar registrerade inbjudningar, även förberedda. Skickat visar registrerat utskicksdatum. Stegen från besök till buildern summeras för företag med skickatdatum."
               icon={Users}
             >
               <div className="mb-4 space-y-3">
@@ -783,7 +801,7 @@ export function KostnadsfriSection() {
                     ? "Ingen rad matchar sökningen eller filtren. Rensa för att se hela registret."
                     : showOtherPaths
                       ? "Ingen kostnadsfri-länk har besökts under perioden och ingen sida är sparad."
-                      : "Inget utskick i registret för perioden. Slå på «Visa övriga pathar» för skräp och osparade sluggar."
+                      : "Inga registrerade inbjudningar. Slå på «Visa övriga pathar» för osparade adresser."
                 }
                 emptyIcon={Link2}
               >
@@ -944,7 +962,7 @@ export function KostnadsfriSection() {
                 emptyDescription={
                   showOtherPaths
                     ? "Ingen har besökt en kostnadsfri-länk under perioden."
-                    : "Inga utskickshändelser under perioden."
+                    : "Inga händelser för registrerade inbjudningar under perioden."
                 }
                 emptyIcon={Eye}
               >
@@ -955,6 +973,7 @@ export function KostnadsfriSection() {
                       <TableHead>Slug</TableHead>
                       <TableHead>Path</TableHead>
                       <TableHead>Händelse</TableHead>
+                      <TableHead>Mejlkoppling</TableHead>
                       <TableHead>Besökare</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -972,6 +991,14 @@ export function KostnadsfriSection() {
                           <StatusBadge tone={EVENT_TONE[row.event]}>
                             {EVENT_LABEL[row.event]}
                           </StatusBadge>
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          {row.mail ? (
+                            <>
+                              <p>{MAIL_STATUS_LABELS[row.mail.status]} · {row.mail.variant === "animated" ? "Animerat" : row.mail.variant === "text" ? "Text" : "Okänd variant"}</p>
+                              <code>{row.mail.messageId}</code>
+                            </>
+                          ) : isQuickEvent(row.event) ? "Utan mejl-id · okänd källa" : "Saknar händelsekoppling"}
                         </TableCell>
                         <TableCell className="text-xs">
                           <p>{row.userEmail ?? row.ipAddress ?? "okänd"}</p>

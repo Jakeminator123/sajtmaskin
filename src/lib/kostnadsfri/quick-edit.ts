@@ -10,7 +10,7 @@ import type { QuickSite } from "./quick-site";
 
 type Copy = Pick<QuickSite, "heading" | "introduction">;
 type Reservation = {
-  result: "complete" | "busy" | "empty" | "reserved";
+  result: "complete" | "busy" | "empty" | "unavailable" | "reserved";
   next?: QuickDemo;
 };
 
@@ -18,7 +18,10 @@ export function reserveQuickEdit(draft: QuickDemo, id: string, lease = randomUUI
   if (draft.completed.includes(id)) return { result: "complete" };
   if (draft.completed.length >= QUICK_EDIT_LIMIT) return { result: "empty" };
   if (draft.pending && draft.pending.since + QUICK_EDIT_LEASE_MS > now) return { result: "busy" };
-  return { result: "reserved", next: { ...draft, pending: { id, since: now, lease } } };
+  // Allow replacement attempts after a provider failure without unlimited paid calls.
+  const attempts = draft.attempts ?? draft.completed.length;
+  if (attempts >= QUICK_EDIT_LIMIT * 2) return { result: "unavailable" };
+  return { result: "reserved", next: { ...draft, attempts: attempts + 1, pending: { id, since: now, lease } } };
 }
 
 export function settleQuickEdit(draft: QuickDemo, lease: string, copy?: Copy): QuickDemo | null {

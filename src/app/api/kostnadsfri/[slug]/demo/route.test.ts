@@ -1,0 +1,93 @@
+import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
+import { NextRequest } from "next/server";
+import type { KostnadsfriPage } from "@/lib/db/services/shared";
+import { newQuickDemo, quickInviteUrl, quickSessionKey, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
+import { POST } from "./route";
+
+const api = vi.hoisted(() => ({
+  get: vi.fn(), user: vi.fn(), lookup: vi.fn(), tx: vi.fn(), rewrite: vi.fn(), metric: vi.fn(), committedMetric: vi.fn(),
+}));
+vi.mock("next/server", async original => ({ ...await original<typeof import("next/server")>(), after: (fn: () => void) => fn() }));
+vi.mock("@/lib/rate-limit", () => ({ withRateLimit: (_req: unknown, _bucket: string, fn: () => unknown) => fn() }));
+vi.mock("@/lib/auth/session", () => ({ ensureSessionIdFromRequest: () => ({ sessionId: "sid", setCookies: [] }) }));
+vi.mock("@/lib/db/services/kostnadsfri", () => ({ getKostnadsfriPageBySlug: api.get }));
+vi.mock("@/lib/db/services/kostnadsfri-quick", () => ({ withQuickDemo: api.tx }));
+vi.mock("@/lib/db/services/users", () => ({ getUserById: api.lookup }));
+vi.mock("@/lib/db/services/analytics", () => ({ recordPageView: api.metric }));
+vi.mock("@/lib/db/services/kostnadsfri-account", () => ({ findOrCreateKostnadsfriCampaignUser: api.user }));
+vi.mock("@/lib/kostnadsfri/quick-edit", async original => ({ ...await original<typeof import("@/lib/kostnadsfri/quick-edit")>(), rewriteQuickSite: api.rewrite }));
+
+const host = "https://demo.example";
+const slug = "fika-ab";
+const path = "/api/kostnadsfri/" + slug + "/demo";
+let row: KostnadsfriPage;
+let draft: QuickDemo;
+let key: string;
+let editKey: string;
+function send(body: object, options: { origin?: string; key?: string; cookie?: string } = {}) {
+  const req = new NextRequest(host + path, { method: "POST", headers: {
+    origin: options.origin ?? host, "x-quick-view": options.key ?? key, "Content-Type": "application/json",
+    ...(options.cookie ? { cookie: "sajtmaskin_quick_demo=" + options.cookie } : {}),
+  }, body: JSON.stringify(body) });
+  return POST(req, { params: Promise.resolve({ slug }) });
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubEnv("QUICK_KOSTNADSFRI", "1"); vi.stubEnv("KOSTNADSFRI_PASSWORD_SEED", "local-test-seed");
+  draft = newQuickDemo(prepareQuickSite({ companyName: "Fika AB", industry: "Restaurang/Café", businessDescription: "Kafé med kaffe och bakverk." })!);
+  row = { slug, id: 5, company_name: "Fika AB", status: "active", expires_at: null, extra_data: { quickDemo: draft } } as unknown as KostnadsfriPage;
+  const url = new URL(quickInviteUrl(row, draft));
+  key = url.searchParams.get("visa")!; editKey = new URLSearchParams(url.hash.slice(1)).get("demo")!;
+  api.get.mockResolvedValue(row);
+  const user = { id: "synthetic", provider: "kostnadsfri" };
+  api.user.mockResolvedValue(user); api.lookup.mockResolvedValue(user);
+  api.tx.mockImplementation(async (_slug, change) => {
+    const output = change(row, draft);
+    if (output.event) api.committedMetric(output.event.kind);
+    if (output.next) { draft = output.next; row.extra_data = { quickDemo: draft }; }
+    return output.result;
+  });
+});
+afterEach(() => vi.unstubAllEnvs());
+
+describe("private demo endpoint", () => {
+  it("separates passive view, download and edit, and excludes credentials from the HTML", async () => {
+    const state = await send({ kind: "state" });
+    expect(await state.json()).toMatchObject({ remaining: 3, canEdit: false });
+    expect(api.metric).not.toHaveBeenCalled();
+    expect(await (await send({ kind: "view" })).json()).toMatchObject({ remaining: 3 });
+    expect(api.metric.mock.calls.map(row => row[0])).toContain("/kostnadsfri/fika-ab/snabbvisning");
+    const file = await send({ kind: "download" });
+    expect(file.headers.get("Content-Disposition")).toContain("fika-ab.html");
+    const content = await file.text();
+    expect(content).toContain("Fika AB"); expect(content).not.toContain(key); expect(content).not.toContain(editKey);
+    expect((await send({ kind: "start", editKey: key })).status).toBe(403);
+    expect((await send({ kind: "download" }, { origin: "https://other.example" })).status).toBe(403);
+    expect(api.user).not.toHaveBeenCalled();
+    expect(api.rewrite).not.toHaveBeenCalled();
+  });
+  it("activates a demo without general auth and debits only saved, distinct edits", async () => {
+    const started = await send({ kind: "start", editKey });
+    expect(started.status).toBe(200);
+    expect(started.headers.get("Set-Cookie")).toContain("HttpOnly");
+    expect(started.headers.get("Set-Cookie")).not.toContain("sajtmaskin_auth");
+    const cookie = quickSessionKey(row, draft, "sid");
+    const command = { kind: "edit", id: crypto.randomUUID(), wish: "Gör rubriken kortare" };
+    expect((await send(command)).status).toBe(403);
+    api.rewrite.mockRejectedValueOnce(new Error("provider unavailable"));
+    expect((await send(command, { cookie })).status).toBe(503);
+    expect(draft.completed).toHaveLength(0);
+    api.rewrite.mockResolvedValue({ heading: "Kaffe och bakverk", introduction: "Här serveras kaffe och bakverk." });
+    expect(await (await send(command, { cookie })).json()).toMatchObject({ remaining: 2 });
+    expect(await (await send(command, { cookie })).json()).toMatchObject({ remaining: 2 });
+    expect(api.rewrite).toHaveBeenCalledTimes(2);
+    await send({ ...command, id: crypto.randomUUID() }, { cookie });
+    await send({ ...command, id: crypto.randomUUID() }, { cookie });
+    expect((await send({ ...command, id: crypto.randomUUID() }, { cookie })).status).toBe(409);
+    expect(api.committedMetric.mock.calls.flat()).toEqual(["demokonto", "demoonskemal", "demofel",
+      "demoonskemal", "demoandring", "demoonskemal", "demoandring", "demoonskemal", "demoandring"]);
+    api.lookup.mockResolvedValueOnce({ id: "synthetic", provider: "claimed" });
+    expect((await send(command, { cookie })).status).toBe(403);
+  });
+});

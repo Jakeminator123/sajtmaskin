@@ -64,11 +64,35 @@ function normalized(text: string) {
 
 function chooseTemplate(text: string): SiteTemplate | null {
   const matches: SiteTemplate[] = [];
-  if (/\b(?:cafe|kafe|konditori|kaffebar)/.test(text)) matches.push("cafe");
-  if (/\b(?:barber|herrfris|herrklipp)/.test(text)) matches.push("barber");
-  if (/\b(?:vildmarkshotell|naturhotell|skogshotell)/.test(text) ||
+  if (/\b(?:[ck]afe(?:et|er|verksamhet|rorelse|servering)?|konditori(?:et|verksamhet)?|kaffebar(?:en)?)\b/.test(text)) matches.push("cafe");
+  if (/\b(?:barber(?:are|ing|arsalong|shop)?|herrfris(?:or|ering)|herrklippning)\b/.test(text)) matches.push("barber");
+  if (/\b(?:vildmarkshotell|naturhotell|skogshotell)(?:et)?\b/.test(text) ||
       (/\bvildmark/.test(text) && /\b(?:hotell|boende|overnattning)/.test(text))) matches.push("wilderness");
   return matches.length === 1 ? matches[0] : null;
+}
+
+// A mixed industry label describes a segment. Only these single-purpose labels
+// may identify a subtype without an independent signal in the name or business.
+const preciseIndustry = /^(?:[ck]afe|konditori|kaffebar|barberare|barbershop|herrfrisering|vildmarkshotell|naturhotell|skogshotell)$/;
+const compatibleIndustry = {
+  cafe: /[ck]afe|konditori|kaffebar|restaurang|mat\b|dryck/,
+  barber: /barber|frisor|frisering|skonhet|harvard/,
+  wilderness: /hotell|boende|overnattning|logi|turism|vildmark|besoksnaring/,
+};
+
+const supplierRole = /\b(?:grossist\w*|partihandel\w*|aterforsalj\w*|leverantor\w*|leverer\w*|utrustning\w*|forser|tillverk\w*)\b/;
+
+function descriptionSupports(template: SiteTemplate, description: string): boolean {
+  if (/\b(?:inte|ej|utan|ingen|inga|inget)\b/.test(description)) return false;
+  if (/\b(?:till|for)\s+(?:[ck]afeer|konditorier|barberare|frisorer|salonger|hotell|vildmarkshotell|skogshotell|naturhotell)\b/.test(description)) return false;
+  if (chooseTemplate(description) === template) return true;
+  if (template === "cafe") {
+    return !/\b(?:bar|pub|vinbar|cocktailbar|restaurang)\b/.test(description) && /\b(?:kaffe|bakverk|bakelser)\b/.test(description);
+  }
+  if (template === "barber") {
+    return !/tatuering|tatuerare|tatueringsstudio|nagelsalong/.test(description) && /\b(?:skaggvard|rakning|herrklippning)\b/.test(description);
+  }
+  return false;
 }
 
 function confirmedOfferings(template: SiteTemplate, signals: string, isDemo: boolean): Offering[] {
@@ -99,30 +123,38 @@ export function prepareQuickSite(profile: Profile): QuickSite | null {
   const companyName = profile.companyName.trim();
   if (!companyName || companyName.length > 200) return null;
   const companyKey = normalized(companyName);
-  const template = chooseTemplate(normalized([companyName, profile.industry, profile.businessDescription].filter(Boolean).join(" ")));
+  const industry = normalized(profile.industry ?? "");
+  const description = normalized(profile.businessDescription ?? "");
+  if ([companyKey, industry, description].some((field) => supplierRole.test(field))) return null;
+  const narrowIndustry = preciseIndustry.test(industry) ? industry : "";
+  const template = chooseTemplate([companyKey, description, narrowIndustry].join(" "));
   if (!template) return null;
+  if (industry && industry !== "ovrigt" && !compatibleIndustry[template].test(industry)) return null;
+  if (description && !descriptionSupports(template, description)) return null;
 
   const isPilot = companyKey === normalized(pilotFacts[template].name);
   const isDemo = template === "wilderness" && isPilot;
-  const signals = normalized([profile.industry, profile.businessDescription, isPilot ? pilotFacts[template].facts : ""].filter(Boolean).join(" "));
-  // A keyword in a disclaimer or a supplier's product catalogue cannot confirm a customer service.
-  if (!isPilot && /\b(?:inte|ej|utan|ingen|inga|inget|grossist|partihandel|aterforsaljning)\b/.test(signals)) return null;
+  if (isDemo && description && !/\b(?:fiktiv|demo)/.test(description)) return null;
+  const signals = description || (isPilot ? normalized(pilotFacts[template].facts) : narrowIndustry);
   const offerings = confirmedOfferings(template, signals, isDemo);
   if (!offerings.length) return null;
 
   const site = { version: 1 as const, template, companyName, offerings: offerings.map((item) => ({ ...item })), isDemo };
+  // Fixed hero text names all four services. A narrower supplied description
+  // takes precedence over the name-based defaults, including in the introduction.
+  const fullPilotOffer = isPilot && offerings.length === 4;
   if (template === "cafe") {
     return {
       ...site,
-      heading: isPilot ? "En kopp kaffe.\nEn stund för dig." : "Välkommen\ntill kaféet.",
-      introduction: isPilot ? "På A&M Café finns kaffe och bakverk för fikastunden, drycker och lättare måltider när hungern tar vid." : `Upptäck utbudet hos ${companyName}.`,
+      heading: fullPilotOffer ? "En kopp kaffe.\nEn stund för dig." : "Välkommen\ntill kaféet.",
+      introduction: fullPilotOffer ? "På A&M Café finns kaffe och bakverk för fikastunden, drycker och lättare måltider när hungern tar vid." : `Upptäck utbudet hos ${companyName}.`,
     };
   }
   if (template === "barber") {
     return {
       ...site,
-      heading: isPilot ? "Klippning, skägg\n& rakning." : "Välkommen\ntill barberaren.",
-      introduction: isPilot ? "Hos Melvins Barbershop står herrfrisering och barbering i centrum, från klippning och styling till skäggvård och rakning." : `Läs om tjänsterna hos ${companyName}.`,
+      heading: fullPilotOffer ? "Klippning, skägg\n& rakning." : "Välkommen\ntill barberaren.",
+      introduction: fullPilotOffer ? "Hos Melvins Barbershop står herrfrisering och barbering i centrum, från klippning och styling till skäggvård och rakning." : `Läs om tjänsterna hos ${companyName}.`,
     };
   }
   return {

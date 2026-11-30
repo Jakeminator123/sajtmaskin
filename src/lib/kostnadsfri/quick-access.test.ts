@@ -54,5 +54,6 @@ describe("personal quick invite", () => {
     const full = { ...saved, completed: ["req1", "req2", "req3"] };
     expect(reserveQuickEdit(full, "req4").result).toBe("empty");
     expect(reserveQuickEdit(full, "req3").result).toBe("complete");
+    expect(reserveQuickEdit({ ...saved, attempts: 6 }, "retry").result).toBe("unavailable");
   });
 });

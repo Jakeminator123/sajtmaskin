@@ -7,9 +7,27 @@ import {
   kostnadsfriEventPath,
   kostnadsfriVisitPath,
   parseKostnadsfriAnalyticsPath,
+  quickMailCorrelationReferrer,
+  readQuickMailCorrelation,
 } from "./analytics-paths";
 
 describe("kostnadsfri analytics paths", () => {
+  it("stores only a valid link id and an allowlisted variant and reads legacy correlations", () => {
+    const id = "a".repeat(32);
+    expect(quickMailCorrelationReferrer(id, "rent")).toBe(`kostnadsfri-klick/rent/${id}`);
+    expect(quickMailCorrelationReferrer(id, "animated")).toBe(`kostnadsfri-klick/animated/${id}`);
+    expect(quickMailCorrelationReferrer(id.toUpperCase(), null)).toBe(`kostnadsfri-klick/okand/${id}`);
+    expect(quickMailCorrelationReferrer(id, "https://example.com")).toBe(`kostnadsfri-klick/okand/${id}`);
+    expect(quickMailCorrelationReferrer(id + "\n", "rent")).toBeUndefined();
+    expect(quickMailCorrelationReferrer("invalid", "rent")).toBeUndefined();
+    expect(quickMailCorrelationReferrer(null, "animated")).toBeUndefined();
+    expect(readQuickMailCorrelation(`kostnadsfri-mail/text/${id}`, null)).toEqual({ messageId: id, variant: "text", status: "reported" });
+    expect(readQuickMailCorrelation(`kostnadsfri-klick/okand/${id}`, null)?.variant).toBeNull();
+    expect(readQuickMailCorrelation(`kostnadsfri-klick/rent/${id}`, "animated")).toEqual({ messageId: id, variant: "animated", status: "confirmed" });
+    expect(readQuickMailCorrelation(`https://example.com/${id}`, "animated")).toBeNull();
+    expect(readQuickMailCorrelation(`kostnadsfri-mail/text/${id}/extra`, "text")).toBeNull();
+  });
+
   it("round-trips visit and event paths", () => {
     expect(parseKostnadsfriAnalyticsPath(kostnadsfriVisitPath("jakobs-foretag-ab"))).toEqual({
       slug: "jakobs-foretag-ab",

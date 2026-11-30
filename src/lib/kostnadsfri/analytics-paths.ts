@@ -29,6 +29,38 @@ export const QUICK_EVENT_METRIC = {
 
 export type KostnadsfriQuickEvent = keyof typeof QUICK_EVENT_METRIC;
 export type KostnadsfriQuickStats = Record<(typeof QUICK_EVENT_METRIC)[KostnadsfriQuickEvent], number>;
+export type QuickMailStatus = "confirmed" | "reported" | "unattributed";
+export type QuickMailCorrelation = {
+  messageId: string;
+  variant: "text" | "animated" | null;
+  status: "reported" | "confirmed";
+};
+
+const MAIL_ID = /^[0-9a-f]{32}$/i;
+
+export function quickMailCorrelationReferrer(mailId: string | null, variant: string | null): string | undefined {
+  if (!mailId || mailId.length !== 32 || !MAIL_ID.test(mailId)) return undefined;
+  const segment = variant === "text" || variant === "rent" ? "rent" : variant === "animated" ? "animated" : "okand";
+  return `kostnadsfri-klick/${segment}/${mailId.toLowerCase()}`;
+}
+
+export function readQuickMailCorrelation(referrer: string | null, acceptedVariant: string | null): QuickMailCorrelation | null {
+  if (!referrer) return null;
+  const [source, variant, messageId, ...rest] = referrer.split("/");
+  if (rest.length || !messageId || messageId.length !== 32 || !MAIL_ID.test(messageId)) return null;
+  const isClick = source === "kostnadsfri-klick" && (variant === "rent" || variant === "animated" || variant === "okand");
+  const isLegacy = source === "kostnadsfri-mail" && (variant === "text" || variant === "animated");
+  if (!isClick && !isLegacy) return null;
+  if (acceptedVariant === "text" || acceptedVariant === "animated") {
+    return { messageId: messageId.toLowerCase(), variant: acceptedVariant, status: "confirmed" };
+  }
+  return {
+    messageId: messageId.toLowerCase(),
+    variant: variant === "okand" ? null : variant === "animated" ? "animated" : "text",
+    status: "reported",
+  };
+}
+
 export const EMPTY_QUICK_STATS: Readonly<KostnadsfriQuickStats> = {
   views: 0, accounts: 0, downloads: 0, requests: 0, edits: 0, errors: 0,
 };
@@ -39,7 +71,7 @@ export type KostnadsfriAnalyticsEvent =
 /** How a `/kostnadsfri/<slug>` visit relates to the send register. */
 export type KostnadsfriSlugKind = "utskick" | "ej_utskick" | "skrap";
 
-function isQuickEvent(segment: string): segment is KostnadsfriQuickEvent {
+export function isQuickEvent(segment: string): segment is KostnadsfriQuickEvent {
   return Object.hasOwn(QUICK_EVENT_METRIC, segment);
 }
 

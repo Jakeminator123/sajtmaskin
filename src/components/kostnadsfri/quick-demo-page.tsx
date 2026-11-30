@@ -8,12 +8,13 @@ interface Props {
   companyName: string;
   viewKey: string;
   mailId?: string;
+  variant?: "rent" | "animated";
   initialHtml: string;
   initialRemaining: number;
 }
 const button = "rounded-md border border-zinc-600 px-3 py-2 text-sm font-medium hover:bg-zinc-800 disabled:opacity-50";
 
-export function QuickDemoPage({ slug, companyName, viewKey, mailId, initialHtml, initialRemaining }: Props) {
+export function QuickDemoPage({ slug, companyName, viewKey, mailId, variant, initialHtml, initialRemaining }: Props) {
   const [html, setHtml] = useState(initialHtml);
   const [remaining, setRemaining] = useState(initialRemaining);
   const [canEdit, setCanEdit] = useState(false);
@@ -29,7 +30,8 @@ export function QuickDemoPage({ slug, companyName, viewKey, mailId, initialHtml,
   const action = useCallback(async (data: object) => {
     const response = await fetch(`/api/kostnadsfri/${slug}/demo`, {
       method: "POST", credentials: "same-origin", referrerPolicy: "no-referrer",
-      headers: { "Content-Type": "application/json", "x-quick-view": viewKey, ...(mailId ? { "x-mail-id": mailId } : {}) },
+      headers: { "Content-Type": "application/json", "x-quick-view": viewKey,
+        ...(mailId ? { "x-mail-id": mailId } : {}), ...(variant ? { "x-mail-variant": variant } : {}) },
       body: JSON.stringify(data),
     });
     if (!response.ok) {
@@ -37,7 +39,7 @@ export function QuickDemoPage({ slug, companyName, viewKey, mailId, initialHtml,
       throw new Error(error?.error || "Sajtmaskin kunde inte slutföra begäran.");
     }
     return response;
-  }, [slug, viewKey, mailId]);
+  }, [slug, viewKey, mailId, variant]);
 
   useEffect(() => {
     const hash = new URLSearchParams(window.location.hash.slice(1));

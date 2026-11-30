@@ -4,11 +4,11 @@ import { z } from "zod/v4";
 import { readRequestTextWithLimit } from "@/lib/api/read-limited-body";
 import { ensureSessionIdFromRequest } from "@/lib/auth/session";
 import { recordPageView } from "@/lib/db/services/analytics";
-import { getAcceptedKostnadsfriMailEvent, getKostnadsfriPageBySlug } from "@/lib/db/services/kostnadsfri";
+import { getKostnadsfriPageBySlug } from "@/lib/db/services/kostnadsfri";
 import { findOrCreateKostnadsfriCampaignUser } from "@/lib/db/services/kostnadsfri-account";
 import { withQuickDemo } from "@/lib/db/services/kostnadsfri-quick";
 import { getUserById } from "@/lib/db/services/users";
-import { isInviteSlug, kostnadsfriEventPath, type KostnadsfriAnalyticsEvent } from "@/lib/kostnadsfri/analytics-paths";
+import { isInviteSlug, kostnadsfriEventPath, quickMailCorrelationReferrer, type KostnadsfriAnalyticsEvent } from "@/lib/kostnadsfri/analytics-paths";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
 import { acceptsQuickKey, QUICK_EDIT_LIMIT, quickEnabled, quickSessionKey, readQuickDemo, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
@@ -50,13 +50,15 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const session = ensureSessionIdFromRequest(request);
     const cookie = request.cookies.get(cookieName)?.value;
     const canEdit = acceptsQuickKey(page, draft, cookie, "session", session.sessionId);
+    const correlation = quickMailCorrelationReferrer(request.headers.get("x-mail-id"), request.headers.get("x-mail-variant"));
+    const userAgent = request.headers.get("user-agent") ?? undefined;
+    const metric = (kind: Exclude<KostnadsfriAnalyticsEvent, "besok">, userId?: string | null) =>
+      ({ kind, sessionId: session.sessionId, userId: userId ?? undefined, userAgent, correlation });
     const track = (event: Exclude<KostnadsfriAnalyticsEvent, "besok">, userId?: string | null) => {
-      const id = request.headers.get("x-mail-id");
       after(async () => {
         try {
-          const mail = id && /^[a-f0-9]{32}$/.test(id) ? await getAcceptedKostnadsfriMailEvent(id, slug) : null;
           await recordPageView(kostnadsfriEventPath(slug, event), session.sessionId, userId ?? undefined,
-            undefined, request.headers.get("user-agent") ?? undefined, mail ? `kostnadsfri-mail/${mail.variant}/${mail.message_id}` : undefined);
+            undefined, userAgent, correlation);
         } catch { console.error("[kostnadsfri/demo] Kunde inte registrera händelsen", event); }
       });
     };
@@ -81,10 +83,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const start = await withQuickDemo(slug, (row, current) => {
         if (!acceptsQuickKey(row, current, command.editKey, "edit") || (current.demoUserId && current.demoUserId !== user.id)) return { result: null };
         const first = !current.demoUserId;
-        return { result: { first, draft: current }, next: first ? { ...current, demoUserId: user.id } : undefined };
+        return { result: { draft: current }, next: first ? { ...current, demoUserId: user.id } : undefined,
+          event: first ? metric("demokonto", user.id) : undefined };
       });
       if (!start) return denied();
-      if (start.first) track("demokonto", user.id);
       const response = reply({ remaining: QUICK_EDIT_LIMIT - start.draft.completed.length, canEdit: true });
       response.cookies.set(cookieName, quickSessionKey(page, start.draft, session.sessionId), {
         httpOnly: true, secure: request.nextUrl.protocol === "https:", sameSite: "strict",
@@ -95,29 +97,29 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!canEdit || !draft.demoUserId) return denied();
     if (!isUnclaimedCampaignAccount(await getUserById(draft.demoUserId))) return denied();
     const lease = randomUUID();
-    type Reservation = { state: "denied" | "busy" | "empty" | "complete" | "reserved"; draft: QuickDemo };
+    type Reservation = { state: "denied" | "busy" | "empty" | "unavailable" | "complete" | "reserved"; draft: QuickDemo };
     const reserved = await withQuickDemo<Reservation>(slug, (row, current) => {
       if (!acceptsQuickKey(row, current, cookie, "session", session.sessionId)) return { result: { state: "denied", draft: current } };
       const { next, result } = reserveQuickEdit(current, command.id, lease);
-      return { result: { state: result, draft: current }, next };
+      return { result: { state: result, draft: current }, next,
+        event: next ? metric("demoonskemal", current.demoUserId) : undefined };
     });
     if (!reserved || reserved.state === "denied") return denied();
     if (reserved.state === "complete") return reply(snapshot(reserved.draft));
     if (reserved.state === "empty") return reply({ error: "Alla tre textändringar är använda." }, 409);
+    if (reserved.state === "unavailable") return reply({ error: "Textredigeringen har pausats efter upprepade försök. Du kan fortfarande öppna och ladda ned sajten." }, 429);
     if (reserved.state === "busy") return reply({ error: "En textändring pågår. Prova igen om en stund." }, 409);
-    track("demoonskemal", draft.demoUserId);
     let copy: Pick<QuickSite, "heading" | "introduction"> | undefined;
     try { copy = await rewriteQuickSite(reserved.draft.site, command.wish, draft.demoUserId, session.sessionId); }
     catch { /* Release below. A failed or unchanged answer costs no prompt. */ }
     const updated = await withQuickDemo(slug, (_row, current) => {
       const next = settleQuickEdit(current, lease, copy);
-      return { result: next, next: next ?? undefined };
+      return { result: next, next: next ?? undefined,
+        event: next ? metric(copy ? "demoandring" : "demofel", current.demoUserId) : undefined };
     });
     if (!updated || !copy) {
-      track("demofel", draft.demoUserId);
       return reply({ error: "Ändringen kunde inte sparas. Ditt önskemål har inte förbrukat en tur." }, 503);
     }
-    track("demoandring", draft.demoUserId);
     return reply(snapshot(updated));
   });
 }
