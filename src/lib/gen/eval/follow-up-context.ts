@@ -28,6 +28,9 @@ type FollowUpEvalCase = {
     maxOptimizedMessageChars?: number;
     maxSystemPromptChars?: number;
     retainedScaffold?: string;
+    retainedVariant?: string;
+    contextFile?: string;
+    requireFullContext?: boolean;
     /** Files whose full content must reach the model for this request. */
     pinnedFiles?: string[];
     /** Contract text the system prompt must carry for this request. */
@@ -47,6 +50,7 @@ export type FollowUpEvalResult = {
   pinnedFiles: string[];
   scaffoldId: string | null;
   variantId: string | null;
+  targetSource?: string;
   issues: string[];
 };
 
@@ -253,8 +257,21 @@ async function runCase(testCase: FollowUpEvalCase): Promise<FollowUpEvalResult> 
   orchestrationInput.embeddingScaffoldMatch = false;
   const generationInput = await prepareGenerationContext(orchestrationInput);
   const issues: string[] = [];
+  let targetSource: string | undefined;
+  if (testCase.expected.contextFile) {
+    const target = testCase.expected.contextFile;
+    const file = testCase.previousFiles.find((entry) => entry.path === target);
+    const summary = fileContextDecision.fileContext.summary;
+    if (!file || !summary.includes(target)) issues.push(`target file missing from context: ${target}`);
+    const hasBody = Boolean(file && summary.includes(file.content));
+    if (testCase.expected.requireFullContext && !hasBody) issues.push(`source body missing: ${target}`);
+    targetSource = `${target} (${hasBody ? "full" : summary.includes(target) ? "listed" : "missing"})`;
+  }
   if (testCase.expected.retainedScaffold && generationInput.resolvedScaffold?.id !== testCase.expected.retainedScaffold) {
     issues.push(`expected saved scaffold ${testCase.expected.retainedScaffold}, got ${generationInput.resolvedScaffold?.id ?? "none"}`);
+  }
+  if (testCase.expected.retainedVariant && generationInput.variantId !== testCase.expected.retainedVariant) {
+    issues.push(`expected saved variant ${testCase.expected.retainedVariant}, got ${generationInput.variantId ?? "none"}`);
   }
   if (testCase.expected.maxOptimizedMessageChars !== undefined && optimizedMessage.length > testCase.expected.maxOptimizedMessageChars) {
     issues.push(
@@ -286,6 +303,7 @@ async function runCase(testCase: FollowUpEvalCase): Promise<FollowUpEvalResult> 
     pinnedFiles: fileContextDecision.pinnedFiles,
     scaffoldId: generationInput.resolvedScaffold?.id ?? null,
     variantId: generationInput.variantId ?? null,
+    targetSource,
     issues,
   };
 }
@@ -302,7 +320,12 @@ export async function runFollowUpContextEval(): Promise<FollowUpEvalResult[]> {
     persistedVariantId: order.variant,
     existingRoutePaths: extractAppRoutePathsFromFilePaths(order.previousFiles.map((file) => file.path)),
     buildIntent: "website",
-    expected: { retainedScaffold: order.scaffold },
+    expected: {
+      retainedScaffold: order.scaffold,
+      retainedVariant: order.variant,
+      contextFile: order.contextFile,
+      requireFullContext: order.requireFullContext,
+    },
   }));
   for (const testCase of [...CASES, ...fromSavedVersions]) {
     results.push(await runCase(testCase));
@@ -314,12 +337,12 @@ export function formatFollowUpContextEvalReport(results: FollowUpEvalResult[]): 
   const lines = [
     "# Follow-up Context Eval",
     "",
-    "| Case | Status | Scaffold | Variant | FileCtx | System | Dynamic | Policy | Pins | Issues |",
-    "|---|---|---|---|---:|---:|---:|---|---|---|",
+    "| Case | Context checks | Scaffold | Variant | Target source | FileCtx | System | Dynamic | Policy | Pins | Issues |",
+    "|---|---|---|---|---|---:|---:|---:|---|---|---|",
   ];
   for (const result of results) {
     lines.push(
-      `| ${result.id} | ${result.passed ? "PASS" : "FAIL"} | ${result.scaffoldId ?? "-"} | ${result.variantId ?? "-"} | ${result.optimizedMessageChars} | ${result.systemPromptChars} | ${result.dynamicContextChars} | ${result.fileContextPolicy}/${result.contextPolicy} | ${result.pinnedFiles.join(", ") || "-"} | ${result.issues.join("; ") || "-"} |`,
+      `| ${result.id} | ${result.passed ? "PASS" : "FAIL"} | ${result.scaffoldId ?? "-"} | ${result.variantId ?? "-"} | ${result.targetSource ?? "-"} | ${result.optimizedMessageChars} | ${result.systemPromptChars} | ${result.dynamicContextChars} | ${result.fileContextPolicy}/${result.contextPolicy} | ${result.pinnedFiles.join(", ") || "-"} | ${result.issues.join("; ") || "-"} |`,
     );
   }
   return lines.join("\n");

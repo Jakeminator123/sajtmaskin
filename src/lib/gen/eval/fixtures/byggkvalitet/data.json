@@ -26,14 +26,18 @@
           "text": "Byt exakt den synliga huvudrubriken från \"Ge din förstärkare ett andra liv\" till \"När ljudet får nytt liv\". Ändra bara den synliga huvudrubriken. Behåll allt annat.",
           "baseVersion": "v1",
           "provenance": "original",
-          "sha256": "2a74dbe4f981158dcf82f1ee2263a04f0b04ecc5160cc61446b07cb23065a2cc"
+          "sha256": "2a74dbe4f981158dcf82f1ee2263a04f0b04ecc5160cc61446b07cb23065a2cc",
+          "contextFile": "app/page.tsx",
+          "requireFullContext": true
         },
         {
           "id": "f2",
           "text": "Förädla bara startsidans öppningssektion till en modern, redaktionell tolkning av en restaurerad analog mätpanel. Låt rubrik och text stå till vänster och en egen signalillustration stå till höger på desktop. Stapla naturligt på mobil. Lägg i signalillustrationen två tydliga kontroller \"Före service\" och \"Efter service\" som faktiskt byter kurva och läsbart statusläge med mus och tangentbord. Använd befintlig kod, SVG och CSS utan nya npm-beroenden. Sätt den synliga huvudrubriken exakt till \"När ljudet får nytt liv\" i samma öppningssektion eftersom förra ändringen inte sparades. Behåll ordmärket Tenn & Ton, menyn och ankaren, \"Se hur vi jobbar\", 399 kr, 7–10 arbetsdagar och verkstad@tennochton.example. Lämna övriga sektioners innehåll och form orörda.",
           "baseVersion": "v2",
           "provenance": "original",
-          "sha256": "02dc1fb3f0090ce77b39f021aa8e9dd2fcbf3b5331e4e3762d381eb9c9720e40"
+          "sha256": "02dc1fb3f0090ce77b39f021aa8e9dd2fcbf3b5331e4e3762d381eb9c9720e40",
+          "contextFile": "app/page.tsx",
+          "requireFullContext": true
         }
       ],
       "settings": {
@@ -295,14 +299,18 @@
           "text": "Vi har ändrat våra villkor. Ändra Pendlarservice från 690 kr till 790 kr och öppettiderna från tisdag–fredag 10–18 till tisdag–fredag 11–19. Uppdatera båda uppgifterna på både startsidan och den separata sidan Besök, så ingen gammal uppgift ligger kvar. Behåll struktur, design, bilder och länkar exakt som nu. Gör bara de här ändringarna.",
           "baseVersion": "v1",
           "provenance": "original",
-          "sha256": "ac1545c8ed94e17c5ee382fde7ccb59dd12603c751430ebc974db16dd1328d77"
+          "sha256": "ac1545c8ed94e17c5ee382fde7ccb59dd12603c751430ebc974db16dd1328d77",
+          "contextFile": "lib/workshop.ts",
+          "requireFullContext": true
         },
         {
           "id": "f2",
           "text": "Lägg till en kort utfällbar fråga på sidan Besök. Frågan ska heta ”Kan jag lämna cykeln utan bokning?” och svaret ska vara ”Ja, du kan lämna cykeln under våra öppettider.” Använd en tydlig kontroll som går att öppna och stänga även med tangentbord. Låt frågan vara stängd från början. Ingen förändring på startsidan. Behåll 790 kr, tisdag–fredag 11–19, befintliga bilder, navigation och övrigt innehåll.",
           "baseVersion": "v2",
           "provenance": "original",
-          "sha256": "dca39b60edf2dc55a7f62a50395aa39137f7e036d8f48097fb72ff9e341374b6"
+          "sha256": "dca39b60edf2dc55a7f62a50395aa39137f7e036d8f48097fb72ff9e341374b6",
+          "contextFile": "app/besok/page.tsx",
+          "requireFullContext": false
         }
       ],
       "settings": {
@@ -580,14 +588,18 @@
           "text": "Lägg till ett litet interaktivt filter precis över befintliga prislistan. Valen ska heta Alla, Reparation och Restaurering. Alla visar alla tre tjänster, Reparation visar endast Felsökning och Sladdbyte och Restaurering endast Restaurering. Gör valet tydligt, responsivt och tangentbordsstyrt. Använd projektets befintliga shadcn Tabs och en diskret lucide-react-ikon för varje tjänst om de finns tillgängliga. Lägg inte till några nya npm-paket. Behåll färgtema, sidstruktur, rubrik, texter, priser och länkar i övrigt. Genomför ändringen nu.",
           "baseVersion": "v1",
           "provenance": "original",
-          "sha256": "75a6cdde56fd553349e6bc151a591eb23e57088033ccdea92c94f30ded86c2b9"
+          "sha256": "75a6cdde56fd553349e6bc151a591eb23e57088033ccdea92c94f30ded86c2b9",
+          "contextFile": "app/page.tsx",
+          "requireFullContext": true
         },
         {
           "id": "f2",
           "text": "Förfina bara huvudlänken Se priser. När pekaren förs över den ska en diskret mässingsfärgad ljusreflex svepa över länken en gång på ungefär en halv sekund. Den ska kunna spela igen när pekaren lämnar och kommer tillbaka. Behåll en synlig fokusmarkering, låt länken fortsätta gå till prislistan och ge en stilla reflex vid reducerad rörelse. Använd framer-motion för den här effekten om paketet redan finns i projektet, annars CSS, och installera inga npm-paket. Behåll de tre filtren, ikonerna, priserna och resten av sidan. Genomför ändringen nu.",
           "baseVersion": "v2",
           "provenance": "original",
-          "sha256": "79f262647ae0b87fbdf1123725a2d7e628b5a7dbe23a1d0e87c08469d87a4d25"
+          "sha256": "79f262647ae0b87fbdf1123725a2d7e628b5a7dbe23a1d0e87c08469d87a4d25",
+          "contextFile": "app/page.tsx",
+          "requireFullContext": true
         }
       ],
       "settings": {
