@@ -126,7 +126,8 @@
                 {
                   "label": "v1",
                   "id": "d3c30587-d1c5-4ed6-8cce-f8e906db24f7",
-                  "fileRevision": "d5212baf9aa9e1a43b9f0f753bdfef68"
+                  "fileRevision": "d5212baf9aa9e1a43b9f0f753bdfef68",
+                  "replayFilesSha256": "d98e3852a9471357cd5ba66fd3b49615365fb7a53927fe53e983584fcbec251b"
                 }
               ],
               "saved": true,
@@ -146,7 +147,8 @@
                 {
                   "label": "v2",
                   "id": "f98e0146-aa5e-4af7-9bc1-74682fafc10f",
-                  "fileRevision": "4c756cb65f79fb58464e17cf001ce0a8"
+                  "fileRevision": "4c756cb65f79fb58464e17cf001ce0a8",
+                  "replayFilesSha256": "409ea23862ddfcf47098fde929b7e5b7a5cfa04553ef553ec58497cf691b5094"
                 }
               ],
               "saved": true,
@@ -166,12 +168,14 @@
                 {
                   "label": "v3",
                   "id": "76a59352-5cbe-4766-824e-c56e4f045a24",
-                  "fileRevision": "3dc8d9bfe96393879b3f33b1a6d93f34"
+                  "fileRevision": "3dc8d9bfe96393879b3f33b1a6d93f34",
+                  "replayFilesSha256": "6f99728fb06728dd9e0c37e9f0cfda5ac402b607dda30777d35c56368c86e943"
                 },
                 {
                   "label": "v4",
                   "id": "24e42ab0-3416-49c5-a342-af2e8e965569",
-                  "fileRevision": "4819b57ea363bf15d38dc81a650418cb"
+                  "fileRevision": "4819b57ea363bf15d38dc81a650418cb",
+                  "replayFilesSha256": "46fadf3a33778893479db37a2fd3093136582449094a060231f5ff857dc4a603"
                 }
               ],
               "saved": true,
@@ -197,7 +201,13 @@
               "notes": "V4 tillkom automatiskt i samma kundtur efter godkänd v3. Antal runtimeberoenden låg kvar på 28."
             }
           ],
-          "notes": "F1 skickades efter att servern godkänt v1. I originalet skickades exakt samma order tidigare och avvisades."
+          "notes": "F1 skickades efter att servern godkänt v1. I originalet skickades exakt samma order tidigare och avvisades.",
+          "meteredModelUsage": {
+            "pricedCalls": 16,
+            "unpricedCalls": 0,
+            "microUsd": 924890,
+            "extraBuildMicroUsd": 211046
+          }
         }
       ],
       "evidence": [
@@ -312,7 +322,11 @@
       "assets": [
         {
           "runId": "rerun",
-          "versions": ["v1", "v2", "v3"],
+          "versions": [
+            "v1",
+            "v2",
+            "v3"
+          ],
           "file": "app/page.tsx",
           "role": "huvudfoto",
           "source": "https://images.unsplash.com/photo-1485965120184-e220f721d03e"
@@ -392,7 +406,8 @@
                 {
                   "label": "v1",
                   "id": "e50dfdef-73ec-48e1-91b5-b8fc4d6f0340",
-                  "fileRevision": "4cdd3b00be7d3151bbfaf7d9014991b1"
+                  "fileRevision": "4cdd3b00be7d3151bbfaf7d9014991b1",
+                  "replayFilesSha256": "f037c53add98044bc3e3b757b4715f7f53c522f9c27c13408f472cff651efbc8"
                 }
               ],
               "saved": true,
@@ -412,7 +427,9 @@
                 {
                   "label": "v2",
                   "id": "8e92075e-3e34-4b56-a9f7-f59ae9c6c1da",
-                  "fileRevision": "834c813be03e295f3ec03f80d6dd7f09"
+                  "fileRevision": "834c813be03e295f3ec03f80d6dd7f09",
+                  "variant": "warm-editorial",
+                  "replayFilesSha256": "562f0bc27c99079667a35b4658b379026122427262037b4ce3cfeb9609512d3b"
                 }
               ],
               "saved": true,
@@ -432,7 +449,8 @@
                 {
                   "label": "v3",
                   "id": "c630e2c3-8fb1-49a7-9aa8-c64fdee0931f",
-                  "fileRevision": "82bd4923a1db0399b5ede334f9769daf"
+                  "fileRevision": "82bd4923a1db0399b5ede334f9769daf",
+                  "replayFilesSha256": "c12dd77fad1b28729fdc728f4690b0c56ee20186ec01c23f87c9727e38cbae60"
                 }
               ],
               "saved": true,
@@ -447,7 +465,12 @@
               "attempts": 2,
               "notes": "Första försöket avvisades. Samma kort sparade vid uttryckligt Försök igen."
             }
-          ]
+          ],
+          "meteredModelUsage": {
+            "pricedCalls": 11,
+            "unpricedCalls": 0,
+            "microUsd": 409724
+          }
         }
       ],
       "evidence": [
@@ -664,7 +687,8 @@
                 {
                   "label": "v1",
                   "id": "c5852b7c-ba31-4c71-b4c2-fc0d14e6827e",
-                  "fileRevision": "5eab49e4ac7edf8be05f4f3328fcd9a6"
+                  "fileRevision": "5eab49e4ac7edf8be05f4f3328fcd9a6",
+                  "replayFilesSha256": "dcbd80196528de30596b3049586390642e327ed3db7c6e37a6a15926f5654a3a"
                 }
               ],
               "saved": true,
@@ -684,7 +708,8 @@
                 {
                   "label": "v2",
                   "id": "eb14afa7-08c9-4b9c-9e0d-0b1364f8ace0",
-                  "fileRevision": "64c5013ead226b0bc5e802ad9868ce62"
+                  "fileRevision": "64c5013ead226b0bc5e802ad9868ce62",
+                  "replayFilesSha256": "efef27b1c13b0580049a4f1a163b1ad79023a57b852e2810a9f87d1b22095a48"
                 }
               ],
               "saved": true,
@@ -704,7 +729,8 @@
                 {
                   "label": "v3",
                   "id": "5ff9cae5-c068-46a6-b4cf-d92d7a6d496a",
-                  "fileRevision": "d61f3053f0087353ba60c489e0312629"
+                  "fileRevision": "d61f3053f0087353ba60c489e0312629",
+                  "replayFilesSha256": "f5ab1fc900aec2d48ef9edcbdab4ac727885a95b626c1dd568df123ef89829db"
                 }
               ],
               "saved": true,
@@ -723,7 +749,12 @@
               }
             }
           ],
-          "notes": "Första mobilsvaret saknade CSS. Omladdning och versionsbundna granskningsbilder fungerade."
+          "notes": "Första mobilsvaret saknade CSS. Omladdning och versionsbundna granskningsbilder fungerade.",
+          "meteredModelUsage": {
+            "pricedCalls": 12,
+            "unpricedCalls": 0,
+            "microUsd": 668642
+          }
         }
       ],
       "evidence": [
@@ -807,7 +838,9 @@
       "assets": [
         {
           "runId": "original",
-          "versions": ["v1"],
+          "versions": [
+            "v1"
+          ],
           "file": "app/page.tsx",
           "role": "huvudfoto",
           "source": "https://images.unsplash.com/photo-1507692049790-de58290a4334"
@@ -829,7 +862,8 @@
                 {
                   "label": "v1",
                   "id": "212d70c3-1801-4167-ac94-e437067b5199",
-                  "fileRevision": "d9dd66984a166c48e2216c0231e95bdb"
+                  "fileRevision": "d9dd66984a166c48e2216c0231e95bdb",
+                  "replayFilesSha256": "477b5fd2cfd113115f33a342b465a3e9539b3ea82ff29662da1d767e8cdb0a68"
                 }
               ],
               "saved": true,
