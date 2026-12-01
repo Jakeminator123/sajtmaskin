@@ -30,7 +30,7 @@ import {
   type ProductPostcheckPreviewProbe,
 } from "./product-postcheck-preview-wait";
 import { formatProductPostcheckSkippedMessage, isNonFinalProductPostcheckSkipReason } from "./product-postcheck-skip";
-import { createCustomerRenderPlan, type CustomerRenderReceipt } from "./customer-render-evidence";
+import { createCustomerRenderPlan, readObservedOpeningHours, type CustomerRenderReceipt } from "./customer-render-evidence";
 import { filesRevisionFromPostcheckMeta, isNonBlockingPreviewBootResult, productPostcheckResultFromVerdict, PRODUCT_POSTCHECK_SUMMARY_CATEGORY } from "./product-postcheck-verdict";
 
 export type VersionProductPostcheckOutcome =
@@ -66,7 +66,11 @@ async function readCustomerRenderBefore(chatId: string, versionId: string): Prom
   const before = (log?.meta as { customerRender?: Partial<CustomerRenderReceipt> } | null)?.customerRender;
   if (!Array.isArray(before?.routesWithOpeningHours)) return undefined;
   const routesWithOpeningHours = before.routesWithOpeningHours.filter((row) =>
-    typeof row?.route === "string" && (row.viewport === "desktop" || row.viewport === "mobile")).slice(0, 20);
+    typeof row?.route === "string" && (row.viewport === "desktop" || row.viewport === "mobile")).slice(0, 20)
+    .map(({ route, viewport, observedHours: value }) => {
+      const observedHours = readObservedOpeningHours(value);
+      return { route, viewport, ...(observedHours ? { observedHours } : {}) };
+    });
   return { filesRevision: source.filesRevision, routesWithOpeningHours };
 }
 

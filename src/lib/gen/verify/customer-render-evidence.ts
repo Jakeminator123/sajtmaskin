@@ -1,14 +1,20 @@
 import { assessCustomerMotion, createCustomerMotionPlan, type CustomerMotionEvidence, type CustomerMotionPlan } from "./customer-motion-contract";
 
 export type CustomerRenderCheck = {
-  kind: "opening_hours" | "price" | "preserved_contact" | "requested_text";
-  value: string;
-  replaces?: string[];
-  context?: string;
-  weekdays?: number[];
   /** Named by the order. The browser also verifies affected routes from earlier evidence. */
   routes: string[];
-};
+  weekdays?: number[];
+} & (
+  | { kind: "preserved_opening_hours"; value?: never; replaces?: never; context?: never }
+  | {
+      kind: "opening_hours" | "price" | "preserved_contact" | "requested_text";
+      value: string;
+      replaces?: string[];
+      context?: string;
+    }
+);
+
+type CustomerOpeningHours = { value: string; weekdays?: number[] };
 
 export type CustomerRenderPlan = {
   checks: CustomerRenderCheck[];
@@ -24,6 +30,7 @@ export type CustomerRenderObservation = {
   /** Indices into this run's plan. Customer text never leaves the browser evidence. */
   present: boolean[];
   openingHours: boolean;
+  observedHours?: CustomerOpeningHours[];
   priceMatches?: number[];
   unobservedHoursChecks?: number[];
 };
@@ -39,7 +46,7 @@ export type CustomerRenderReceipt = {
   beforeRevision: string | null;
   motion?: CustomerMotionEvidence;
   control?: { route: string; pointer: string; keyboardReducedMotion: string } | null;
-  routesWithOpeningHours: Array<Pick<CustomerRenderObservation, "route" | "viewport">>;
+  routesWithOpeningHours: Array<Pick<CustomerRenderObservation, "route" | "viewport" | "observedHours">>;
 };
 
 const EMAIL = /[a-z0-9.!#$%&'*+/=?^_{}|~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+/gi;
@@ -47,6 +54,9 @@ const HOURS = /(?<![\d:.])([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s*[-–—−]\s*([
 const PRICE_UPDATE = /\bfrån\s+([\d .]+)\s*kr\s+till\s+([\d .]+)\s*kr\b/gi;
 const PRICE = /(?<!\d)(\d+(?:[. ]\d{3})*)\s*kr\b/gi;
 const HOURS_INTENT = /öppettid|opening hours|business hours/i;
+const PRESERVED_HOURS = /(?:\b(?:behåll|bevara|lämna|rör inte|ändra inte|keep|retain|preserve|do not change)\b|oförändra|unchanged)/i;
+const HOURS_REFERENCE = /\b(?:tiderna|samma tider|the (?:same )?hours)\b/i;
+const MAX_OBSERVED_OPENING_HOURS = 32;
 const PRESERVE = /(?:\b(?:behåll|bevara|låt|rör inte|ändra inte|keep|retain|preserve|leave|do not change)\b|oförändra|unchanged)/i;
 const TEXT_CHANGE = /ändra|uppdatera|byt|ersätt|lägg till|skriv|change|update|replace|add|write/i;
 const CONTACT = /kontakt|e-?post|mejl|mail|contact/i;
@@ -130,7 +140,7 @@ function adjacentWeekdays(text: string, matchIndex: number): number[] | undefine
     ? latest.weekdays : undefined;
 }
 
-function hourValuesOnPage(text: string): Array<{ value: string; weekdays?: number[] }> {
+function hourValuesOnPage(text: string): CustomerOpeningHours[] {
   return Array.from(text.matchAll(HOURS)).flatMap((match) => {
     const weekdays = adjacentWeekdays(text, match.index);
     const before = text.slice(Math.max(0, match.index - 85), match.index);
@@ -139,6 +149,25 @@ function hourValuesOnPage(text: string): Array<{ value: string; weekdays?: numbe
     return hasScheduleContext && !/^\s*(?:arbetsdag|dagar|veckor|minut|arbetsveck|år|kr\b)/i.test(after)
       ? [{ value: normalizedTime(match), weekdays }] : [];
   });
+}
+
+/** Historic summaries carry only route/viewport. Reject incomplete or malformed schedules. */
+export function readObservedOpeningHours(input: unknown): CustomerOpeningHours[] | undefined {
+  if (!Array.isArray(input) || !input.length || input.length > MAX_OBSERVED_OPENING_HOURS) return undefined;
+  const result: CustomerOpeningHours[] = [];
+  for (const entry of input) {
+    const data = entry as { value?: unknown; weekdays?: unknown } | null;
+    if (typeof data?.value !== "string" ||
+        !/^(?:[01]\d|2[0-3]):[0-5]\d:(?:[01]\d|2[0-3]):[0-5]\d$/.test(data.value)) return undefined;
+    if (data.weekdays === undefined) {
+      result.push({ value: data.value });
+      continue;
+    }
+    if (!Array.isArray(data.weekdays) || !data.weekdays.length || data.weekdays.length > 7 ||
+        !data.weekdays.every((day) => Number.isInteger(day) && day >= 0 && day < 7)) return undefined;
+    result.push({ value: data.value, weekdays: data.weekdays });
+  }
+  return result;
 }
 
 function independentlyScopedFactClauses(
@@ -152,7 +181,7 @@ function independentlyScopedFactClauses(
   const sharedRoutes = sharedNamedRoutes.length ? sharedNamedRoutes
     : asksBothPages && knownRoutes?.length === 2 ? Array.from(knownRoutes) : [];
   return sentences.flatMap((sentence) => {
-    const parts = sentence.split(/\s+(?:och|samt|and)\s+(?=(?:(?:ändra|byt|uppdatera|change|update)\s+)?(?:öppettid|opening hours|business hours|pris(?:et|erna)?\b|(?:the\s+)?price\b|behåll|bevara|lämna|keep|retain|preserve|leave))/i);
+    const parts = sentence.split(/\s+(?:och|samt|and)\s+(?=(?:(?:ändra|byt|uppdatera|change|update)\s+)?(?:öppettid|opening hours|business hours|pris(?:et|erna)?\b|(?:the\s+)?price\b|behåll|bevara|lämna|rör inte|ändra inte|låt|keep|retain|preserve|leave|do not change))/i);
     const routesByPart = parts.map(namedFactRoutes);
     const tailRoutes = routesByPart.at(-1) ?? [];
     const coordinatedFacts = parts.length > 1 && tailRoutes.length > 1 && !PRESERVE.test(parts.at(-1) ?? "") &&
@@ -193,8 +222,19 @@ export function createCustomerRenderPlan(params: {
   );
   const checks: CustomerRenderCheck[] = [];
   const factClauses = independentlyScopedFactClauses(prompt, params.knownRoutes);
-  const hoursClauses = factClauses.filter(({ text }) => HOURS_INTENT.test(text));
+  const hoursClauses = factClauses.filter(({ text }) => HOURS_INTENT.test(text) && !PRESERVED_HOURS.test(text));
   let ambiguousHours = false;
+  for (const { text, routes } of factClauses) {
+    if (!PRESERVED_HOURS.test(text) || !(
+      HOURS_INTENT.test(text) || (hoursClauses.length && HOURS_REFERENCE.test(text))
+    )) continue;
+    if (!routes.length) {
+      ambiguousHours = true;
+      continue;
+    }
+    const weekdays = Array.from(new Set(weekdayGroups(text).flatMap((group) => group.weekdays)));
+    checks.push({ kind: "preserved_opening_hours", routes, ...(weekdays.length ? { weekdays } : {}) });
+  }
   for (const { text: clause, routes } of hoursClauses) {
     const groups = weekdayGroups(clause);
     const switches = Array.from(clause.matchAll(/\b(?:till|to)\b/gi)).filter(({ index }) =>
@@ -284,9 +324,11 @@ export function observeCustomerRender(
   return {
     ...target,
     openingHours: hours.length > 0,
+    observedHours: readObservedOpeningHours(hours),
     priceMatches,
     unobservedHoursChecks,
     present: plan.checks.map(({ kind, value, replaces, context, weekdays }, index) => {
+      if (kind === "preserved_opening_hours") return false;
       if (kind === "opening_hours" && weekdays) {
         const observedDays = weekdays.map((day) => hours.filter((entry) => entry.weekdays?.includes(day)).map(({ value }) => value));
         const contradicted = observedDays.some((ranges) => ranges.length &&
@@ -312,6 +354,28 @@ export function observeCustomerRender(
   };
 }
 
+function comparePreservedHours(
+  before: CustomerOpeningHours[] | undefined, after: CustomerOpeningHours[] | undefined,
+  weekdays: number[] | undefined,
+): CustomerRenderReceipt["checks"][number]["status"] {
+  if (!before?.length || !after?.length) return "unobserved";
+  const values = (hours: CustomerOpeningHours[], bucket: number | "unspecified") =>
+    Array.from(new Set(hours.filter((entry) => bucket === "unspecified" ? !entry.weekdays
+      : entry.weekdays?.includes(bucket)).map(({ value }) => value))).sort().join(",");
+  const buckets = weekdays ?? [0, 1, 2, 3, 4, 5, 6, "unspecified" as const];
+  if (!weekdays && Boolean(values(before, "unspecified")) !== Boolean(values(after, "unspecified"))) {
+    return "unobserved";
+  }
+  let missingDayCoverage = false;
+  for (const bucket of buckets) {
+    const earlier = values(before, bucket);
+    const current = values(after, bucket);
+    if (weekdays && (!earlier || !current)) missingDayCoverage = true;
+    else if (earlier !== current) return "missing";
+  }
+  return missingDayCoverage ? "unobserved" : "present";
+}
+
 export function assessCustomerRender(params: {
   plan: CustomerRenderPlan;
   observations: readonly CustomerRenderObservation[];
@@ -323,9 +387,21 @@ export function assessCustomerRender(params: {
   const find = (route: string, viewport: CustomerRenderObservation["viewport"]) =>
     params.observations.find((observation) => observation.route === route && observation.viewport === viewport);
   const routesWithOpeningHours = params.observations.filter((row) => row.openingHours)
-    .map(({ route, viewport }) => ({ route, viewport }));
+    .map(({ route, viewport, observedHours }) => ({ route, viewport, ...(observedHours ? { observedHours } : {}) }));
   params.plan.checks.forEach((check, index) => {
     const routes = new Set(check.routes);
+    if (check.kind === "preserved_opening_hours") {
+      for (const route of routes) {
+        for (const viewport of ["desktop", "mobile"] as const) {
+          const earlier = params.before?.routesWithOpeningHours.find((row) => row.route === route && row.viewport === viewport);
+          const latest = find(route, viewport);
+          checks.push({ kind: check.kind, route, viewport, status: comparePreservedHours(
+            earlier?.observedHours, latest?.observedHours, check.weekdays,
+          ) });
+        }
+      }
+      return;
+    }
     if (!routes.size && check.kind === "opening_hours") {
       for (const row of params.before?.routesWithOpeningHours ?? []) routes.add(row.route);
       // A linked subpage still showing an old schedule is affected even when

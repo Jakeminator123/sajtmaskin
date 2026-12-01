@@ -136,9 +136,68 @@ describe("evidence of a rendered customer change", () => {
         }))),
     });
     const correct = check("10–18", "09–17");
-    expect(correct.status).toBe("passed");
-    expect(correct.checks.map(({ route }) => route)).toEqual(["/", "/"]);
+    expect(correct).toMatchObject({
+      status: "unverified",
+      checks: expect.arrayContaining([
+        { kind: "opening_hours", route: "/", viewport: "desktop", status: "present" },
+        { kind: "preserved_opening_hours", route: "/kontakt", viewport: "mobile", status: "unobserved" },
+      ]),
+    });
     expect(check("09–17", "10–18").status).toBe("mismatch");
+  });
+
+  it("checks explicitly preserved hours only against matching predecessor route and viewport evidence", () => {
+    const plan = createCustomerRenderPlan({
+      prompt: "Ändra öppettiderna på startsidan från 09–17 till 10–18. Behåll tiderna på /kontakt.",
+      isFollowUp: true,
+    });
+    const check = (contact: string, before?: Parameters<typeof assessCustomerRender>[0]["before"]) =>
+      assessCustomerRender({
+        plan, startRoute: "/", before,
+        observations: ["/", "/kontakt"].flatMap((route) => (["desktop", "mobile"] as const).map((viewport) =>
+          observeCustomerRender(plan, { route, viewport }, {
+            text: "Öppettider " + (route === "/" ? "10–18" : contact), mailLinks: [],
+          }))),
+      });
+    const previousCoverage = (["desktop", "mobile"] as const).map((viewport) => ({ route: "/kontakt", viewport }));
+    const legacy = { filesRevision: "prior", routesWithOpeningHours: previousCoverage };
+    const exact = {
+      filesRevision: "prior",
+      routesWithOpeningHours: previousCoverage.map((row) => ({ ...row, observedHours: [{ value: "09:00:17:00" }] })),
+    };
+    expect(check("09–17").status).toBe("unverified");
+    expect(check("10–18", legacy).status).toBe("unverified");
+    expect(check("09–17", legacy).status).toBe("unverified");
+    expect(check("09–17", exact)).toMatchObject({
+      status: "passed", beforeRevision: "prior",
+      routesWithOpeningHours: expect.arrayContaining([
+        { route: "/kontakt", viewport: "mobile", observedHours: [{ value: "09:00:17:00" }] },
+      ]),
+    });
+    expect(check("10–18", exact)).toMatchObject({
+      status: "mismatch",
+      checks: expect.arrayContaining([
+        { kind: "opening_hours", route: "/", viewport: "desktop", status: "present" },
+        { kind: "preserved_opening_hours", route: "/kontakt", viewport: "mobile", status: "missing" },
+      ]),
+    });
+    const desktopOnly = { ...exact, routesWithOpeningHours: exact.routesWithOpeningHours.slice(0, 1) };
+    expect(check("09–17", desktopOnly).status).toBe("unverified");
+  });
+
+  it("equates a preserved weekday range with matching individual day rows", () => {
+    const plan = createCustomerRenderPlan({
+      prompt: "Behåll öppettiderna på /kontakt.", isFollowUp: true,
+    });
+    const collect = (text: string) => (["desktop", "mobile"] as const).map((viewport) =>
+      observeCustomerRender(plan, { route: "/kontakt", viewport }, { text, mailLinks: [] }));
+    const before = {
+      filesRevision: "prior",
+      routesWithOpeningHours: collect("Mån–ons 09–17 Tor 10–18"),
+    };
+    const assess = (text: string) => assessCustomerRender({ plan, startRoute: "/", before, observations: collect(text) });
+    expect(assess("Mån 09–17 Tis 09–17 Ons 09–17 Tor 10–18").status).toBe("passed");
+    expect(assess("Mån 09–17 Tis 10–18 Ons 09–17 Tor 10–18").status).toBe("mismatch");
   });
 
   it.each([
