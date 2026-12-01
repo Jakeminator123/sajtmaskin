@@ -93,6 +93,7 @@ export async function runCodegenTurn(params: {
   previousFiles: CodeFile[];
   /** Same resolved base as `previousFiles` — threaded into finalize, no latest re-read. */
   previousVersionId?: string | null;
+  previousFilesRevision?: string | null;
   versionExcerptBudget?: number;
   previousSelectedDossierEnvKeys?: string[];
   hasFollowUpBase: boolean;
@@ -150,6 +151,7 @@ export async function runCodegenTurn(params: {
     promptOrchestration,
     previousFiles,
     previousVersionId,
+    previousFilesRevision,
     versionExcerptBudget,
     previousSelectedDossierEnvKeys,
     hasFollowUpBase,
@@ -471,6 +473,7 @@ export async function runCodegenTurn(params: {
     ? buildFollowUpVersionContext({
         chatId,
         activeVersionId: previousVersionId,
+        activeFilesRevision: previousFilesRevision,
         versions: existingVersionsForChat,
         messages: engineChat.messages,
         activeFiles: previousFiles,
@@ -571,6 +574,7 @@ export async function runCodegenTurn(params: {
     commitCredits: commitCreditsOnce,
     previousFiles: hasFollowUpBase ? previousFiles : undefined,
     previousVersionId: hasFollowUpBase ? (previousVersionId ?? null) : null,
+    previousFilesRevision: hasFollowUpBase ? previousFilesRevision : null,
     previousSelectedDossierEnvKeys: hasFollowUpBase
       ? previousSelectedDossierEnvKeys
       : undefined,

@@ -470,6 +470,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
       {
         editKind: "restore",
         sourceVersionId: versionToRestore.id,
+        sourceFilesRevision: versionToRestore.files_revision,
         // Exact-file copy carries the source version's persisted dossier env
         // keys, so a preview of the restored draft keeps the F2 mock-seed
         // (demo mode) the source version's preview had.

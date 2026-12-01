@@ -878,6 +878,7 @@ export async function handleMessageStreamRequest(
           promptOrchestration,
           previousFiles,
           previousVersionId: hasFollowUpBase ? previousBase.versionId : null,
+          previousFilesRevision: hasFollowUpBase ? previousBase.filesRevision : null,
           versionExcerptBudget,
           previousSelectedDossierEnvKeys: hasFollowUpBase
             ? previousBase.selectedDossierEnvKeys

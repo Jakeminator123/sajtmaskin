@@ -160,6 +160,7 @@ export interface GenerationStreamParams {
   commitCredits: (target?: { chatId: string; versionId: string; campaignGenerationEligible?: boolean }) => Promise<void>;
   previousFiles?: CodeFile[];
   previousVersionId?: string | null;
+  previousFilesRevision?: string | null;
   previousSelectedDossierEnvKeys?: string[];
   /** SHA-256 of deterministic generation inputs (prompt lineage). */
   lineageHash?: string | null;
@@ -219,6 +220,7 @@ export function createOwnEngineGenerationStream(
     commitCredits,
     previousFiles,
     previousVersionId,
+    previousFilesRevision,
     previousSelectedDossierEnvKeys,
     lineageHash,
     targetVersionId,
@@ -699,6 +701,7 @@ export function createOwnEngineGenerationStream(
         },
         previousFiles,
         previousVersionId,
+        previousFilesRevision,
         previousSelectedDossierEnvKeys,
         onProgress: emitProgress,
         lineageHash,

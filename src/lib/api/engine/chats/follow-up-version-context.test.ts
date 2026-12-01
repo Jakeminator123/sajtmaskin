@@ -6,6 +6,7 @@ import { buildFollowUpVersionContext } from "./follow-up-version-context";
 
 const chatId = "navigator-chat";
 const headerPath = "components/header.tsx";
+const revision = (version: number) => version.toString(16).padStart(32, "0");
 const file = (path: string, content: string): CodeFile => ({ path, content, language: "tsx" });
 const header = (content: string) => file(headerPath, content);
 const makeVersion = (n: number, files: CodeFile[], fields: Partial<Version> = {}): Version => ({
@@ -14,7 +15,7 @@ const makeVersion = (n: number, files: CodeFile[], fields: Partial<Version> = {}
   message_id: "m" + n,
   version_number: n,
   files_json: JSON.stringify(files),
-  files_revision: null,
+  files_revision: revision(n),
   repaired_files_json: null,
   preview_url: null,
   release_state: "draft",
@@ -33,7 +34,10 @@ const assistant = (n: number, source?: number, fields: Partial<Message> = {}): M
   chat_id: chatId,
   role: "assistant",
   content: "Updated the site.",
-  ui_parts: source ? [buildVersionSnapshotSourcePart("v" + n, "v" + source)] : null,
+  ui_parts: source ? [buildVersionSnapshotSourcePart("v" + n, {
+    versionId: "v" + source,
+    filesRevision: revision(source),
+  })] : null,
   token_count: null,
   created_at: "",
   ...fields,
@@ -43,10 +47,11 @@ const layout = file("app/layout.tsx", 'import { Header } from "@/components/head
 const activeFiles = [layout, header('<header><a href="/news">Latest news</a></header>')];
 const newest = makeVersion(9, activeFiles);
 const userRequest = "backa lite jag vill ha två knappr sports navigator eller buiness navigator knalten med logga skall vara kvar";
-const render = (versions: Version[], messages: Message[], maxChars = 4_000) =>
+const render = (versions: Version[], messages: Message[], maxChars = 4_000, activeFilesRevision = revision(9)) =>
   buildFollowUpVersionContext({
     chatId,
     activeVersionId: newest.id,
+    activeFilesRevision,
     versions,
     messages,
     activeFiles,
@@ -89,7 +94,7 @@ describe("follow-up version context", () => {
     const prior = makeVersion(2, [header("Original navigator header")]);
     const abandoned = makeVersion(8, [header("Abandoned navigator header")]);
     const result = render([restore, abandoned, prior], [
-      assistant(9, undefined, { content: "Rolled back to snapshot from version 2." }),
+      assistant(9, 2, { content: "Rolled back to snapshot from version 2." }),
     ]);
     expect(result).toContain("Original navigator header");
     expect(result).not.toContain("Abandoned navigator header");
@@ -109,11 +114,31 @@ describe("follow-up version context", () => {
     expect(render(versions, [])).toBe("");
   });
 
-  it("can traverse an exact integrations fork but never guesses from a generated F3 anchor", () => {
+  it("stops at legacy markers, restore text, or F3 and quick-edit anchors without a revision", () => {
     const prior = makeVersion(2, [header("Parent navigator logo")]);
-    const integrations = { ...newest, lifecycle_stage: "integrations" as const, parent_version_id: prior.id };
-    expect(render([integrations, prior], [assistant(9)])).toBe("");
-    expect(render([{ ...integrations, message_id: null }, prior], [])).toContain("Parent navigator logo");
+    const anchored = { ...newest, parent_version_id: prior.id };
+    expect(render([{ ...anchored, lifecycle_stage: "integrations", message_id: null }, prior], [])).toBe("");
+    expect(render([{ ...anchored, edit_kind: "quick_edit" }, prior], [assistant(9)])).toBe("");
+    expect(render([{ ...anchored, edit_kind: "restore" }, prior], [
+      assistant(9, undefined, { content: "Rolled back to snapshot from version 2." }),
+    ])).toBe("");
+    expect(render([newest, prior], [
+      assistant(9, undefined, { ui_parts: [{ type: "version-snapshot-source", versionId: "v9", sourceVersionId: "v2" }] }),
+    ])).toBe("");
+  });
+
+  it("stops on an in-place source rewrite and rejects a stale read of the active base", () => {
+    const v2 = makeVersion(2, [header("Version 2 original navigator")]);
+    const v1 = makeVersion(1, [header("Original navigator logo")]);
+    const rewritten = makeVersion(1, [header("Unrelated content overwritten in-place")], {
+      files_revision: revision(10),
+    });
+    const messages = [assistant(9, 2), assistant(2, 1)];
+    expect(render([newest, v2, v1], messages)).toContain("Original navigator logo");
+    const result = render([newest, v2, rewritten], messages);
+    expect(result).toContain("Version 2 original navigator");
+    expect(result).not.toContain("overwritten in-place");
+    expect(render([newest, v2, v1], messages, 4_000, revision(10))).toBe("");
   });
 
   it("renders inside the remaining character budget, bounds the scan and excludes env artifacts", () => {

@@ -636,6 +636,7 @@ export async function finalizeAndSaveVersion(
         lifecycleStage: buildSpec?.previewPolicy === "fidelity3" ? "integrations" : "design",
         parentVersionId: lifecycleParentVersionId ?? null,
         ...(previousVersionId ? { sourceVersionId: previousVersionId } : {}),
+        ...(params.previousFilesRevision ? { sourceFilesRevision: params.previousFilesRevision } : {}),
         ...(orchestrationStreamMeta?.instructionDossierIds || orchestrationStreamMeta?.removedCapabilities
           ? {
               instructionDossierSelection: {

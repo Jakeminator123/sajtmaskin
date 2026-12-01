@@ -169,7 +169,8 @@ describe("GET /api/engine/chats/[chatId]/versions", () => {
   it.each(["restore", "rollback"])("creates a manual %s draft from the chosen snapshot", async (action) => {
     getEngineChatByIdForRequest.mockResolvedValue({ id: "chat_1" });
     getVersionsByChat.mockResolvedValue([{
-      id: "source", version_number: 2, files_json: "[]", selected_dossier_env_keys: ["PUBLIC_SETTING"],
+      id: "source", version_number: 2, files_json: "[]", files_revision: REVISION_N,
+      selected_dossier_env_keys: ["PUBLIC_SETTING"],
     }]);
     addAssistantMessageAndCreateDraftVersion.mockResolvedValueOnce({ version: { id: "created" } });
     const result = await POST(
@@ -185,7 +186,7 @@ describe("GET /api/engine/chats/[chatId]/versions", () => {
       "chat_1",
       action === "restore" ? "Restored snapshot from version 2." : "Rolled back to snapshot from version 2.",
       "[]",
-      { editKind: "restore", sourceVersionId: "source", selectedDossierEnvKeys: ["PUBLIC_SETTING"] },
+      { editKind: "restore", sourceVersionId: "source", sourceFilesRevision: REVISION_N, selectedDossierEnvKeys: ["PUBLIC_SETTING"] },
     );
   });
 

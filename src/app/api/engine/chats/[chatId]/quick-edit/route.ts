@@ -10,7 +10,7 @@ import {
   getPreferredVersion,
   type Version,
 } from "@/lib/db/chat-repository-pg";
-import { getVersionFiles, parseCodeFilesFromFilesJson } from "@/lib/gen/version-manager";
+import { getVersionFilesSnapshot, parseCodeFilesFromFilesJson } from "@/lib/gen/version-manager";
 import { runQuickEdit } from "@/lib/gen/quick-edit";
 import type { QuickEditOp } from "@/lib/gen/quick-edit";
 import {
@@ -166,10 +166,15 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
         }
       }
 
-      let baseFiles = (await getVersionFiles(baseVersion.id)) ?? [];
+      const snapshot = await getVersionFilesSnapshot(baseVersion.id);
+      let baseFiles = snapshot?.files ?? [];
+      let baseFilesRevision = snapshot?.filesRevision ?? null;
       if (baseFiles.length === 0 && baseVersion.files_json?.trim()) {
         const fromJson = parseCodeFilesFromFilesJson(baseVersion.files_json);
-        if (fromJson?.length) baseFiles = fromJson;
+        if (fromJson?.length) {
+          baseFiles = fromJson;
+          baseFilesRevision = baseVersion.files_revision ?? null;
+        }
       }
       if (baseFiles.length === 0) {
         return NextResponse.json(
@@ -187,6 +192,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
         chatId,
         baseVersion,
         baseFiles,
+        baseFilesRevision,
         ops: parsed.data.ops as QuickEditOp[],
         appProjectId,
         summary: parsed.data.summary,
