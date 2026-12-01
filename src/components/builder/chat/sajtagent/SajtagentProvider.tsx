@@ -89,6 +89,7 @@ type QueuedBuildDigest = {
   status: string | null;
   attempts: number;
   repairChecks: number;
+  observedRepairPending?: boolean;
   retryAt: number;
 };
 
@@ -129,6 +130,7 @@ export interface SajtagentProviderProps {
   builderMessageCount?: number;
   activeVersionId: string | null;
   activeVersionStatus: string | null;
+  activeVersionRepairPending?: boolean;
   activeVersionIsLatest: boolean;
   isAnyStreaming: boolean;
   /** Inställningen «Sajtagenten kommenterar efter bygget» (f.d. tips). */
@@ -151,6 +153,7 @@ export function SajtagentProvider({
   builderMessageCount,
   activeVersionId,
   activeVersionStatus,
+  activeVersionRepairPending,
   activeVersionIsLatest,
   isAnyStreaming,
   digestEnabled,
@@ -520,12 +523,12 @@ export function SajtagentProvider({
         continuationActive: live.armedContinuation !== null, lastDigestVersionId: null,
         savedVersionId: receipt.versionId,
       }).kind === "digest";
-      const reportOutcome = (content = describePostBuildOutcome(receipt.versionId, status, receipt.baseVersionId)) => {
+      const reportOutcome = () => {
         const owner = live.messages.find((message) => message.id === receipt.actionId);
         const row: OpenClawMessage = {
           id: `build-outcome:${receipt.versionId}`,
           role: "assistant", kind: "chat", timestamp: Date.now(),
-          content,
+          content: describePostBuildOutcome(receipt.versionId, status, receipt.baseVersionId),
           builderTarget: { chatId, versionId: receipt.versionId },
           turnId: receipt.turnId,
           originatingTurnId: receipt.turnId,
@@ -540,6 +543,12 @@ export function SajtagentProvider({
         reportOutcome();
         continue;
       }
+      // After the fast checks, only a durable change on the existing version
+      // status poll can wake this receipt. An unchanged failed badge can outlive
+      // the verifier, so the badge alone cannot decide when to check again.
+      const observedRepairPending = activeVersionRepairPending ?? entry.observedRepairPending;
+      const repairChecks = observedRepairPending === entry.observedRepairPending ? entry.repairChecks : 0;
+      if (repairMission && repairChecks >= BUILD_REPAIR_CHECKS) continue;
       if (Date.now() < entry.retryAt) {
         retryAt = Math.min(retryAt, entry.retryAt);
         continue;
@@ -555,7 +564,8 @@ export function SajtagentProvider({
           return pending ? new Map(queue).set(key, {
             ...pending,
             attempts: pending.attempts + (repairPending ? 0 : 1),
-            repairChecks: pending.repairChecks + (repairPending ? 1 : 0),
+            repairChecks: repairPending ? repairChecks + 1 : pending.repairChecks,
+            observedRepairPending: repairPending ? observedRepairPending : pending.observedRepairPending,
             retryAt: Date.now() + BUILD_DIGEST_RETRY_MS,
           }) : queue;
         });
@@ -580,12 +590,7 @@ export function SajtagentProvider({
         const stillHasRepairConsent = readOpenClawPowers().armedAutonomy &&
           peekMissionContinuation({ ...missionResult, messages: current.messages });
         if (checkedRepair?.kind === "pending" && stillHasRepairConsent) {
-          if (entry.repairChecks + 1 < BUILD_REPAIR_CHECKS) {
-            repairPending = true;
-          } else {
-            accepted = true;
-            reportOutcome(`Byggresultat för version ${receipt.versionId}. Ett verifierat reparationsbesked hann inte komma.`);
-          }
+          repairPending = true;
           return;
         }
         const repair = checkedRepair?.kind === "verified" && stillHasRepairConsent && receipt.actionId
@@ -618,7 +623,7 @@ export function SajtagentProvider({
     const timer = setTimeout(() => setQueuedDigests((queue) => new Map(queue)), Math.max(0, retryAt - Date.now()));
     return () => clearTimeout(timer);
   }, [
-    chatId, activeVersionId, activeVersionStatus, activeVersionIsLatest, isAnyStreaming,
+    chatId, activeVersionId, activeVersionStatus, activeVersionRepairPending, activeVersionIsLatest, isAnyStreaming,
     digestEnabled, agentStreaming, visibleDigests, latestCustomer, lastBuilderMessageId, builderMessageCount,
   ]);
 
