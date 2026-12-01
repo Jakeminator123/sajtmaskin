@@ -136,6 +136,7 @@ describe("runQuickEdit — textändring blir en ny minorversion", () => {
     expect(options).toMatchObject({
       editKind: "quick_edit",
       parentVersionId: "ver_base",
+      sourceVersionId: "ver_base",
       lifecycleStage: "design",
     });
     // Den nya versionen bär den ändrade filen ...

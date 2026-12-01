@@ -625,6 +625,15 @@ export async function finalizeAndSaveVersion(
     : await chatRepo.addAssistantMessageAndCreateDraftVersion(chatId, contentForMessage, filesJson, {
         lifecycleStage: buildSpec?.previewPolicy === "fidelity3" ? "integrations" : "design",
         parentVersionId: lifecycleParentVersionId ?? null,
+        ...(previousVersionId ? { sourceVersionId: previousVersionId } : {}),
+        ...(orchestrationStreamMeta?.instructionDossierIds || orchestrationStreamMeta?.removedCapabilities
+          ? {
+              instructionDossierSelection: {
+                selectedIds: orchestrationStreamMeta.instructionDossierIds,
+                removedCapabilities: orchestrationStreamMeta.removedCapabilities,
+              },
+            }
+          : {}),
         thinking: thinkingForPersist,
         confirmedHeroOrder: generationInput?.confirmedHeroOrder,
         // Null when empty — the column means "no dossier declared env keys".

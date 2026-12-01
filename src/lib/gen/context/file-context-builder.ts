@@ -135,7 +135,7 @@ function resolveLocalImports(file: CodeFile, knownPaths: ReadonlySet<string>): s
  * 7    everything else (lib, hooks, config)
  * 8    `app/` files that render nothing: route handlers, robots, sitemap
  */
-function orderContentCandidates(files: CodeFile[]): CodeFile[] {
+export function orderContentCandidates(files: CodeFile[]): CodeFile[] {
   const byPath = new Map(files.map((file) => [withoutSrcPrefix(file.path), file]));
   const knownPaths = new Set(byPath.keys());
   const importRank = new Map<string, { rank: number; index: number }>();

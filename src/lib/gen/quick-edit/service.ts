@@ -148,6 +148,7 @@ export async function runQuickEdit(params: {
       {
         editKind: "quick_edit",
         parentVersionId,
+        sourceVersionId: baseVersion.id,
         lifecycleStage,
         selectedDossierEnvKeys,
       },

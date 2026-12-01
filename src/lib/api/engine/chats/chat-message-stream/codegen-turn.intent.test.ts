@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAiModelsManifest } from "@/lib/ai-models/load-manifest";
+import type { Version } from "@/lib/db/chat-repository/types";
+import { buildVersionSnapshotSourcePart } from "@/lib/gen/context/version-snapshot-source";
 
 const resolvedEngineBudget = vi.hoisted(() => ({ seconds: undefined as number | undefined }));
 vi.mock("@/lib/gen/defaults", async (importOriginal) => {
@@ -123,6 +125,55 @@ describe("codegen consumes the same effective metadata without late promotion", 
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(resolveOrchestrationBase).mockRejectedValue(stopAtBoundary);
+  });
+  it("passes historical excerpts only to codegen and leaves the active base intact", async () => {
+    const input = params("audit");
+    const request = "Sätt tillbaka loggan och behåll de nya navigatorknapparna";
+    const previousFiles = [{ path: "components/header.tsx", content: "<nav>Two buttons</nav>", language: "tsx" }];
+    const olderFiles = [{ ...previousFiles[0], content: '<nav><img src="/logo.svg" /></nav>' }];
+    const makeVersion = (id: string, version_number: number, files: typeof previousFiles) => ({
+      id, version_number, files_json: JSON.stringify(files), chat_id: input.chatId, message_id: "m-" + id,
+    }) as Version;
+    input.engineChat.messages.push({
+      chat_id: input.chatId, id: "m-current", role: "assistant", content: "Navigation updated.",
+      token_count: null, created_at: "",
+      ui_parts: [buildVersionSnapshotSourcePart("current", "older")],
+    });
+    vi.mocked(resolveOrchestrationBase).mockResolvedValue({
+      resolvedScaffold: null, routePlan: { routes: [] },
+      preGenerationContracts: { contracts: { dataMode: "none", integrations: [], envVars: [] }, unresolvedDecisions: [] },
+      buildSpec: { qualityTarget: "standard", contextPolicy: "normal" },
+    } as never);
+    vi.mocked(finalizeOrchestrationPrompts).mockResolvedValue({
+      engineSystemPrompt: "fixed prompt", variantId: null, variantTemplateReferenceAttachments: [],
+    } as never);
+    vi.mocked(buildGenerationInputPackage).mockReturnValue({} as never);
+    const stop = new Error("generator prompt captured");
+    vi.mocked(createOwnEnginePipelineAndGenerationStream).mockImplementation(() => { throw stop; });
+    await expect(runCodegenTurn({
+      ...input,
+      message: request,
+      followUpIntentMessage: request,
+      optimizedMessage: "## Current Project Files\n" + previousFiles[0].content + "\n\n" + request,
+      hasFollowUpBase: true,
+      previousVersionId: "current",
+      versionExcerptBudget: 600,
+      previousFiles,
+      existingVersionsForChat: [
+        makeVersion("current", 5, previousFiles),
+        makeVersion("older", 2, olderFiles),
+      ],
+    })).rejects.toBe(stop);
+    const generated = vi.mocked(createOwnEnginePipelineAndGenerationStream).mock.calls[0][0];
+    expect(generated.pipeline.prompt).toContain('Version 2 · "components/header.tsx"');
+    expect(generated.pipeline.prompt).toContain('src="/logo.svg"');
+    expect(generated.pipeline.prompt).toContain("<nav>Two buttons</nav>");
+    expect(generated.pipeline.prompt.endsWith(request)).toBe(true);
+    expect(generated.previousVersionId).toBe("current");
+    expect(generated.previousFiles).toBe(previousFiles);
+    expect(resolveOrchestrationBase).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.not.stringContaining("/logo.svg") }),
+    );
   });
   it.each([120, 1800])("preserves the original followup deadline with resolved env budget %is", async (seconds) => {
     resolvedEngineBudget.seconds = seconds;
