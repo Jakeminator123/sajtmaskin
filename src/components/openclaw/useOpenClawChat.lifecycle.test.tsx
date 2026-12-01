@@ -173,7 +173,7 @@ describe("useOpenClawChat — turn ownership", () => {
     });
     const { result } = renderHook(() => useOpenClawChat());
     const internal = { internal: true, allowArming: false, countTowardCampaignQuota: false } as const;
-    const repair = { chatId: "chat-1", versionId: "v1", filesRevision: "r1", diagnosis: "Typecheck saknar signalpanelen." };
+    const repair = { chatId: "chat-1", versionId: "v1", filesRevision: "r1", diagnosis: "Typecheck saknar signalpanelen.", baseActionId: "build-first" };
 
     await act(async () => {
       await result.current.send("[Byggresultat] Builderturen är misslyckad.", { ...internal, mission: { rootTurnId: "order", repair } });

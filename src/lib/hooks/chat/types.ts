@@ -55,6 +55,7 @@ export type MessageOptions = {
   heroCorrectionFilesRevision?: string;
   /** Exact failed revision for an agent repair of its last result. */
   postBuildRepairFilesRevision?: string;
+  postBuildRepairExecution?: import("@/lib/openclaw/post-build-repair").PostBuildRepairExecution;
   heroCorrectionSource?: import("@/lib/builder/init-build-choices").HeroVersionRef;
   /**
    * F3 wiring: set on the auto-start that follows a successful
@@ -129,7 +130,9 @@ export type AutoFixPayload = {
   chatId: string;
   versionId: string;
   reasons: string[];
-  postBuildRepair?: import("@/lib/openclaw/post-build-repair").PostBuildRepairEvidence;
+  postBuildRepair?: import("@/lib/openclaw/post-build-repair").PostBuildRepairEvidence & {
+    execution: import("@/lib/openclaw/post-build-repair").PostBuildRepairExecution;
+  };
   /** Recheck a repair grant after async diagnostics and just before send. */
   canDispatch?: () => boolean;
   onComplete?: (outcome: SendMessageOutcome | null) => void;

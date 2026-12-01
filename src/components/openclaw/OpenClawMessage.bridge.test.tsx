@@ -590,7 +590,7 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
     window.__SITEMASKIN_CONTEXT = { page: "builder", chatId: "chat_1", activeVersionId: "v3" };
     const fetchVersions = vi.fn(async () => Response.json({ versions: [{ versionId: "v3" }] }));
     vi.stubGlobal("fetch", fetchVersions);
-    const repair = { chatId: "chat_1", versionId: "v3", filesRevision: "rev3", diagnosis: "Typecheck saknar signalpanelen." };
+    const repair = { chatId: "chat_1", versionId: "v3", filesRevision: "rev3", diagnosis: "Typecheck saknar signalpanelen.", baseActionId: "build-original" };
     const reply = {
       ...startBuildReply("repair-reply", { turnId: "digest", originatingTurnId: "original" }),
       content: 'Jag lagar det verifierade felet. <openclaw-action>{"type":"request_repair","label":"Laga panelen","reason":"Typecheck misslyckades"}</openclaw-action>',
@@ -617,12 +617,22 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
       await waitFor(() => expect(dispatched).toHaveLength(1));
       expect(dispatched[0]).toMatchObject({
         chatId: "chat_1", versionId: "v3",
-        postBuildRepair: { filesRevision: "rev3", diagnosis: repair.diagnosis },
+        postBuildRepair: {
+          filesRevision: "rev3", diagnosis: repair.diagnosis,
+          execution: {
+            agentCustomerTurnId: "original", agentActionId: "repair-reply", baseActionId: "build-original",
+            attemptId: "repair-reply", trigger: "automatic",
+          },
+        },
         meta: { agentActionId: "repair-reply", agentCustomerTurnId: "original" },
       });
       fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
       expect(await screen.findByText("Reparationen sparades som version v4.")).toBeTruthy();
       expect(dispatched).toHaveLength(2);
+      expect(dispatched[1].postBuildRepair?.execution).toMatchObject({
+        agentCustomerTurnId: "original", agentActionId: "repair-reply", baseActionId: "build-original", trigger: "explicit",
+      });
+      expect(dispatched[1].postBuildRepair?.execution.attemptId).not.toBe("repair-reply");
     } finally {
       window.removeEventListener(AUTO_FIX_EVENT_NAME, listen);
       delete window.__SITEMASKIN_CONTEXT;

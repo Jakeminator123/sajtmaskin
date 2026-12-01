@@ -708,7 +708,10 @@ export function useAutoFix(
 
                 const messageOptions: MessageOptions = {
                   engineBaseVersionIdOverride: payload.versionId,
-                  ...(payload.postBuildRepair && { postBuildRepairFilesRevision: payload.postBuildRepair.filesRevision }),
+                  ...(payload.postBuildRepair && {
+                    postBuildRepairFilesRevision: payload.postBuildRepair.filesRevision,
+                    postBuildRepairExecution: payload.postBuildRepair.execution,
+                  }),
                   ...(typeof payload.meta?.agentActionId === "string" && { agentActionId: payload.meta.agentActionId }),
                   ...(typeof payload.meta?.agentCustomerTurnId === "string" && { agentCustomerTurnId: payload.meta.agentCustomerTurnId }),
                   promptSourceMeta: {

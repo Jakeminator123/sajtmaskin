@@ -1,6 +1,35 @@
 import { getTelemetryForVersion } from "@/lib/db/services/generation-telemetry";
 import { getLatestEngineVersionErrorLogs } from "@/lib/db/services/version-errors";
-import type { PostBuildRepairEvidence } from "./post-build-repair";
+import type { Message } from "@/lib/db/chat-repository/types";
+import { AGENT_BUILD_ORDER_PART, parseAgentBuildOrder } from "./agent-build-order";
+import type { PostBuildRepairEvidence, PostBuildRepairExecution } from "./post-build-repair";
+
+const POST_BUILD_REPAIR_PART = "sajtagent-post-build-repair";
+
+export function postBuildRepairAttemptPart(
+  execution: PostBuildRepairExecution, versionId: string, filesRevision: string,
+) {
+  return { type: POST_BUILD_REPAIR_PART, versionId, filesRevision, ...execution };
+}
+
+/** Bind to the engine user row that produced this version. No fallback to a different customer order. */
+export function checkPostBuildRepairHistory(
+  messages: readonly Message[],
+  versionMessageId: string | null,
+  execution: PostBuildRepairExecution,
+): "allowed" | "origin_mismatch" | "duplicate" {
+  const index = versionMessageId ? messages.findIndex((message) => message.id === versionMessageId) : -1;
+  if (index < 0) return "origin_mismatch";
+  const user = messages.slice(0, index + 1).findLast((message) => message.role === "user");
+  const order = parseAgentBuildOrder(user?.ui_parts?.find((part) => part?.type === AGENT_BUILD_ORDER_PART));
+  if (!order || order.agentActionId !== execution.baseActionId ||
+      order.agentCustomerTurnId !== execution.agentCustomerTurnId) return "origin_mismatch";
+
+  const attempted = messages.some((message) => message.ui_parts?.some((part) => part?.type === POST_BUILD_REPAIR_PART &&
+    (part.attemptId === execution.attemptId ||
+      (execution.trigger === "automatic" && part.agentCustomerTurnId === execution.agentCustomerTurnId))));
+  return attempted ? "duplicate" : "allowed";
+}
 
 type RepairVersion = {
   id: string;

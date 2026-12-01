@@ -452,7 +452,10 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       expect(digest?.content).toContain("status: failed");
       expect(digest?.content).toContain("request_repair");
       expect(digest?.content).toContain("[Verifierad diagnos]\nTypecheck saknar signalpanelen.");
-      expect(digest?.postBuildRepair).toEqual({ chatId: "chat_1", versionId: "v2", filesRevision: "rev-v2", diagnosis: "Typecheck saknar signalpanelen." });
+      expect(digest?.postBuildRepair).toEqual({
+        chatId: "chat_1", versionId: "v2", filesRevision: "rev-v2",
+        diagnosis: "Typecheck saknar signalpanelen.", baseActionId: "a-mission",
+      });
       // Servern får samma besked som kortet: åtgärden i svaret körs direkt.
       expect(JSON.parse(chatCalls[0])).toMatchObject({ buildConsent: true, repairOnly: true });
     });

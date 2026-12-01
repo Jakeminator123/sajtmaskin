@@ -51,7 +51,7 @@ import { composerAllowsAgentBuild, hasScopedComposerChangeRestriction, isReadOnl
 import { resolveAgentActionConsent } from "@/lib/openclaw/agent-action-consent";
 import { isPostBuildDigestTurn } from "@/lib/openclaw/agent-message-kind";
 import { describeRejectedPostBuildAction, rejectPostBuildAction } from "@/lib/openclaw/post-build-digest";
-import type { PostBuildRepairTarget } from "@/lib/openclaw/post-build-repair";
+import type { PostBuildRepairGrant } from "@/lib/openclaw/post-build-repair";
 import type { AgentProposalReference } from "@/lib/builder/composer-route-reference";
 import { resolveOpenClawReadTask, type OpenClawReadTask } from "@/lib/openclaw/read-task-input";
 
@@ -84,7 +84,7 @@ export interface OpenClawSendOptions {
    * verified failure for the supplied version and files revision.
    * Set by `SajtagentProvider` for an internal result.
    */
-  mission?: { rootTurnId: string; repair: PostBuildRepairTarget };
+  mission?: { rootTurnId: string; repair: PostBuildRepairGrant };
   /** Pin a machine turn to its actual file/build source, even if the UI moved. */
   builderTarget?: import("@/lib/openclaw/builder-target").OpenClawBuilderTarget;
   originatingTurnId?: string;

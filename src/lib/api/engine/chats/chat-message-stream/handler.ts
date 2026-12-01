@@ -1,5 +1,9 @@
 import { buildAutoFixPrompt } from "@/lib/hooks/chat/helpers-autofix-prompt";
-import { readPostBuildRepairEvidence } from "@/lib/openclaw/post-build-repair.server";
+import {
+  checkPostBuildRepairHistory,
+  postBuildRepairAttemptPart,
+  readPostBuildRepairEvidence,
+} from "@/lib/openclaw/post-build-repair.server";
 /**
  * Follow-up chat stream handler (own-engine). Split out of the former
  * `chat-message-stream-post.ts` monolith — the phase/turn modules in this
@@ -294,12 +298,36 @@ export async function handleMessageStreamRequest(
         const requestedProjectChange = metaAppProjectId && engineChat.project_id !== metaAppProjectId;
         const heroCorrectionRevision = meta?.heroCorrectionFilesRevision;
         const postBuildRepairRevision = meta?.postBuildRepairFilesRevision;
+        const repairExecution = meta?.postBuildRepairExecution;
         const latestRepairBase = existingVersionsForChat[0];
-        if (postBuildRepairRevision) {
-          const repair = !requestedProjectChange && metaPromptSourceKind === "autofix" && latestRepairBase &&
-              latestRepairBase.id === metaEngineBaseVersionId && latestRepairBase.files_revision === postBuildRepairRevision
-            ? await readPostBuildRepairEvidence(latestRepairBase)
-            : null;
+        if (postBuildRepairRevision || repairExecution) {
+          if (!postBuildRepairRevision || !repairExecution ||
+              (repairExecution.trigger === "automatic" && repairExecution.attemptId !== repairExecution.agentActionId)) {
+            return attachSessionCookie(NextResponse.json({
+              error: "post_build_repair_identity_required",
+              message: "Den ursprungliga kundturen och reparationsåtgärdens ID krävs.",
+            }, { status: 400 }));
+          }
+          if (requestedProjectChange || metaPlanMode || metaPromptSourceKind !== "autofix" || !latestRepairBase ||
+              latestRepairBase.id !== metaEngineBaseVersionId || latestRepairBase.files_revision !== postBuildRepairRevision) {
+            return attachSessionCookie(NextResponse.json({
+              error: "stale_post_build_repair",
+              message: "Det verifierade byggfelet hör inte längre till den senaste filrevisionen.",
+            }, { status: 409 }));
+          }
+          // The chat is already owner-verified and locked. Read its messages
+          // after the lock so a concurrent or earlier attempt can never be missed.
+          const repairChat = await chatRepo.getChat(engineChat.id);
+          const history = checkPostBuildRepairHistory(repairChat?.messages ?? [], latestRepairBase.message_id, repairExecution);
+          if (history !== "allowed") {
+            return attachSessionCookie(NextResponse.json({
+              error: history === "duplicate" ? "duplicate_post_build_repair" : "post_build_repair_origin_mismatch",
+              message: history === "duplicate"
+                ? "Reparationsförsöket är redan registrerat för kundturen."
+                : "Den sparade versionen hör till en annan kundtur eller åtgärd.",
+            }, { status: 409 }));
+          }
+          const repair = await readPostBuildRepairEvidence(latestRepairBase);
           if (!repair || repair.filesRevision !== postBuildRepairRevision) {
             return attachSessionCookie(NextResponse.json({
               error: "stale_post_build_repair",
@@ -309,7 +337,8 @@ export async function handleMessageStreamRequest(
           // Rebuild from the approved current diagnostic rather than trusting prose
           // supplied by the agent or client as the repair instruction.
           message = buildAutoFixPrompt({
-            chatId, versionId: latestRepairBase.id, reasons: ["verified_post_build_failure"], postBuildRepair: repair,
+            chatId, versionId: latestRepairBase.id, reasons: ["verified_post_build_failure"],
+            postBuildRepair: { ...repair, execution: repairExecution },
           });
         }
         const followUpClarificationAnswer = collectFollowUpClarificationAnswer(engineChat.messages, message);
@@ -859,7 +888,12 @@ export async function handleMessageStreamRequest(
         // risk table: "additivt metadatafält är säkrare än en ny roll").
         const userUiParts =
           metaPromptSourceKind === "autofix"
-            ? [{ type: PROMPT_SOURCE_UI_PART_TYPE, sourceKind: "autofix" }]
+            ? [
+                { type: PROMPT_SOURCE_UI_PART_TYPE, sourceKind: "autofix" },
+                ...(postBuildRepairRevision && repairExecution
+                  ? [postBuildRepairAttemptPart(repairExecution, latestRepairBase.id, postBuildRepairRevision)]
+                  : []),
+              ]
             : parsedMeta.buildOrder ? [agentBuildOrderPart(parsedMeta.buildOrder)] : undefined;
         await chatRepo.addMessage(engineChat.id, "user", message, undefined, userUiParts);
 

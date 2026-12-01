@@ -91,7 +91,7 @@ import {
 } from "@/lib/openclaw/agent-action-consent";
 import { isPostBuildDigestTurn } from "@/lib/openclaw/agent-message-kind";
 import { describeRejectedPostBuildAction, rejectPostBuildAction } from "@/lib/openclaw/post-build-digest";
-import type { PostBuildRepairTarget } from "@/lib/openclaw/post-build-repair";
+import type { PostBuildRepairGrant } from "@/lib/openclaw/post-build-repair";
 import { useSmoothText } from "./useSmoothText";
 import {
   OpenClawAppearanceProvider,
@@ -1830,7 +1830,7 @@ function OpenClawRepairRequestCard({
   mission: AgentMission | null;
   budgetSpent: boolean;
   originatingTurnId?: string;
-  postBuildRepair?: PostBuildRepairTarget;
+  postBuildRepair?: PostBuildRepairGrant;
 }) {
   const autoRunKey = `request_repair:${messageId}`;
   const autoRun = useLatchedAutoRun(autoRunKey, autoRunNow);
@@ -1897,22 +1897,34 @@ function OpenClawRepairRequestCard({
     // picks this up (manual trigger), enriches context, runs the lease-/base-
     // bound repair, and produces a new version awaiting acceptance. OC never
     // writes files itself.
+    const agentCustomerTurnId = originatingTurnId ?? mission?.turnId;
+    if (postBuildRepair && !agentCustomerTurnId) {
+      return { ok: false, error: "Reparationens ursprungliga kundtur saknas." };
+    }
     if (automatic && mission) markMissionAwaitingResult(mission.turnId, scopeKey, undefined, messageId);
     const payload = {
       chatId: current.chatId,
       versionId: current.versionId,
       manual: true,
       reasons: ["openclaw_requested_repair"],
-      meta: { agentActionId: messageId, agentCustomerTurnId: originatingTurnId ?? mission?.turnId },
+      meta: { agentActionId: messageId, agentCustomerTurnId },
     };
-    if (!postBuildRepair) {
+    if (!postBuildRepair || !agentCustomerTurnId) {
       dispatchAutoFixEvent(payload);
       return { ok: true };
     }
 
     return new Promise<AgentActionResult>((resolve) => dispatchAutoFixEvent({
       ...payload,
-      postBuildRepair: { filesRevision: postBuildRepair.filesRevision, diagnosis: postBuildRepair.diagnosis },
+      postBuildRepair: {
+        filesRevision: postBuildRepair.filesRevision,
+        diagnosis: postBuildRepair.diagnosis,
+        execution: {
+          agentCustomerTurnId, agentActionId: messageId, baseActionId: postBuildRepair.baseActionId,
+          attemptId: automatic ? messageId : crypto.randomUUID(),
+          trigger: automatic ? "automatic" : "explicit",
+        },
+      },
       canDispatch: canDispatchRepair,
       onComplete: (outcome) => {
         if (outcome?.status === "started" && outcome.versionId) {

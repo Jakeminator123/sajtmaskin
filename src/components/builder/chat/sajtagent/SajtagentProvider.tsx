@@ -558,9 +558,9 @@ export function SajtagentProvider({
         const checkedRepair = repairMission ? await readPostBuildRepairTarget(chatId, receipt.versionId) : null;
         const current = useOpenClawStore.getState();
         const stream = builderStream.current;
-        const repair = readOpenClawPowers().armedAutonomy &&
+        const repair = checkedRepair && receipt.actionId && readOpenClawPowers().armedAutonomy &&
             peekMissionContinuation({ ...missionResult, messages: current.messages })
-          ? checkedRepair
+          ? { ...checkedRepair, baseActionId: receipt.actionId }
           : null;
         if (current.scopeKey !== live.scopeKey || stream.chatId !== chatId) return;
         if (stream.activeVersionId === receipt.versionId && stream.activeVersionIsLatest &&

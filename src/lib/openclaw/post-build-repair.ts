@@ -3,6 +3,15 @@ import type { OpenClawBuilderTarget } from "./builder-target";
 
 export type PostBuildRepairEvidence = { filesRevision: string; diagnosis: string };
 export type PostBuildRepairTarget = OpenClawBuilderTarget & PostBuildRepairEvidence;
+export type PostBuildRepairGrant = PostBuildRepairTarget & { baseActionId: string };
+
+export type PostBuildRepairExecution = {
+  agentCustomerTurnId: string;
+  agentActionId: string;
+  baseActionId: string;
+  attemptId: string;
+  trigger: "automatic" | "explicit";
+};
 
 export async function readPostBuildRepairTarget(
   chatId: string,

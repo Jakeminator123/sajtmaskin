@@ -9,6 +9,10 @@ import type { SendMessageOutcome } from "./types";
  * requires one — these mocks stand in for a send that started a generation.
  */
 const STARTED: SendMessageOutcome = { status: "started", via: "stream" };
+const EXECUTION = {
+  agentCustomerTurnId: "turn-tenn", agentActionId: "action-repair", baseActionId: "action-original",
+  attemptId: "action-repair", trigger: "automatic",
+} as const;
 
 describe("summarizeVersionLogsForAutoFix", () => {
   it("prioritizes blocking diagnostics and removes noisy success/info logs", () => {
@@ -211,8 +215,8 @@ describe("useAutoFix", () => {
     await act(async () => {
       result.current.autoFixHandlerRef.current({
         chatId: "chat_1", versionId: "ver_failed", reasons: ["openclaw_requested_repair"], manual: true,
-        postBuildRepair: { filesRevision: "rev-b", diagnosis: "CURRENT_B: app/page.tsx saknar SignalPanel." },
-        repair: { previousVersionErrors: ["OLDER_A: typografi"], scaffoldRetry: { suggestedScaffoldId: "landing-page" } },
+        postBuildRepair: { filesRevision: "rev-b", diagnosis: "CURRENT_B: app/page.tsx saknar SignalPanel.", execution: EXECUTION },
+        repair: { previousVersionErrors: ["OLDER_A: typografi"], scaffoldRetry: { suggestedScaffoldId: "landing-page", reason: "Older scaffold retry" } },
         meta: { previousVersionId: "ver_older", agentCustomerTurnId: "turn-tenn", agentActionId: "action-repair" },
       });
       await vi.runAllTimersAsync();
@@ -223,7 +227,7 @@ describe("useAutoFix", () => {
       expect.stringContaining("CURRENT_B"),
       expect.objectContaining({
         engineBaseVersionIdOverride: "ver_failed", postBuildRepairFilesRevision: "rev-b",
-        agentCustomerTurnId: "turn-tenn", agentActionId: "action-repair",
+        postBuildRepairExecution: EXECUTION, agentCustomerTurnId: "turn-tenn", agentActionId: "action-repair",
       }),
     );
     expect(JSON.stringify(sendMessage.mock.calls[0])).not.toMatch(/OLDER_A|scaffoldIdOverride/);
@@ -237,7 +241,7 @@ describe("useAutoFix", () => {
     await act(async () => {
       result.current.autoFixHandlerRef.current({
         chatId: "chat_1", versionId: "ver_failed", reasons: ["openclaw_requested_repair"],
-        postBuildRepair: { filesRevision: "rev-b", diagnosis: " " }, onComplete,
+        postBuildRepair: { filesRevision: "rev-b", diagnosis: " ", execution: EXECUTION }, onComplete,
       });
       await vi.runAllTimersAsync();
     });
