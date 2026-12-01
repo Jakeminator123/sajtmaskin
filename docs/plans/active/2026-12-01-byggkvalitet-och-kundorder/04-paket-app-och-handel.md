@@ -12,7 +12,7 @@ App Shell, Auth Pages, Dashboard, E-handel och Projekt bas-app får nya byggbloc
 
 ## Order och besökarprov
 
-[Orderprovet](../../../../src/lib/gen/orchestrate/optional-app-dossiers.integration.test.ts) kör beställningarna genom dossierurval, sammanslagning och export med fast kodmodellutfall. Det kontrollerar både fria order och det befintliga Byggblocksvalet. Den negativa ordern ber om en vanlig tabell och väljer bort CSV. Varken CSV-komponenten eller paketet följer med, även när briefen föreslår export.
+[Orderprovet](../../../../src/lib/gen/orchestrate/optional-app-dossiers.integration.test.ts) kör beställningarna genom dossierurval, sammanslagning och export med fast kodmodellutfall. Det kontrollerar både fria order och det befintliga Byggblocksvalet. Proven täcker också omskrivna beställningar där kundavsiktens citat måste finnas i aktuell order. En ny rubrikändring bevarar redan levererade byggblock. Den negativa ordern ber om en vanlig tabell och väljer bort CSV. Varken CSV-komponenten eller paketet följer med, även när briefen föreslår export.
 
 De fyra monterade sidorna typkontrollerades från den materialiserade exporten. Ett lokalt Edge-prov vid 1280 × 900 och 375 × 667 återanvände samma komponenter och Tailwind-stilar.
 
