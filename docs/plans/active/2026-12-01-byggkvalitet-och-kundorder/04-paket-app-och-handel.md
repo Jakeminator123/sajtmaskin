@@ -21,4 +21,4 @@ De fyra monterade sidorna typkontrollerades från den materialiserade exporten. 
 - Besökaren valde två olika produkter, läste deras material i tabellen och öppnade en produktlänk med Enter. Produktuppgifterna kom från provets katalog.
 - Textutkastet överlevde omladdning och kunde tas bort. Alla åtta kontrollerade vyer saknade horisontellt överflöd.
 
-Repoets dossieracceptans bygger de monterade komponenterna i nyckelfria Next.js-projekt. Provkoden använder syntetiska order, katalogdata och rapportvärden.
+De fyra monterade komponenterna passerade installation, typkontroll och nyckelfria Next.js-produktionsbyggen i GitHub Actions. Dossiernas verifieringsdatum dokumenteras i deras manifest. [Dossieracceptans för J:s kod](https://github.com/Jakeminator123/sajtmaskin/actions/runs/46766928493)
