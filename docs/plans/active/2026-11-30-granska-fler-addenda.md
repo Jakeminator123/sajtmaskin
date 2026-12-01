@@ -1,6 +1,6 @@
 # Granska fler addenda
 
-Påminnelse, inte ett initiativ. Ägare: Jakob. Skriven 2026-11-30.
+Ägare Jakob. De fem prioriterade posterna är granskade lokalt den 1 december 2026. Integrering återstår.
 
 ## Vad ett addendum är
 
@@ -19,10 +19,9 @@ och komponenter från shadcn kommer en annan väg, `## UI Recipes`. Kontrakt:
 
 ## Varför fler ska granskas
 
-Av 64 addenda är 11 `reviewed`, 46 `generated` och 7 `disabled`. Runtime
-behandlar `generated` och `reviewed` lika, så skillnaden är bara kvalitet: ett
-maskinutdraget addendum kan vara fel sorts fil, generiskt eller bära mallens
-varumärke.
+Efter granskningen är 16 av 64 addenda `reviewed`, 41 `generated` och 7
+`disabled`. Runtime behandlar `generated` och `reviewed` lika. Granskningen
+styr vilka utdrag som skickas till modellen.
 
 - De tre mallar som oftast nådde prompten i produktion (31 augusti–30 november
   2026, 38 av 78 variantreferenser) är alla `reviewed`: `tnZGzubtsTc`,
@@ -30,20 +29,36 @@ varumärke.
   publicerade sajter (`warm-editorial`, `warm-local`, `evening-venue`,
   `futuristic-investment-landing`). Det är en samvariation i ett litet urval,
   inte ett bevis för orsak.
-- De två därefter mest använda är fortfarande `generated`: `Vt3PtqfiHkh`
-  (`corporate-grid`, `fresh-mint`) och `zdiN8dHwaaT` (`bold-startup`).
-- Tre `generated`-poster har ett utdrag ur `components/ui/`, alltså en
-  standardkomponent som inte säger något om mallens formspråk: `lt2xTPgmFNB`,
-  `VEoDcF84vxz` och `ZZFpa3jFqnO`.
+## Granskade utdrag
 
-## Ordning
+Alla fem ZIP-arkiv verifierades mot manifestets SHA-256. De kortare utdragen
+behåller sidornas komposition och rensar exempelvarumärken, påståenden och
+onödiga standardkomponenter.
 
-1. `Vt3PtqfiHkh` och `zdiN8dHwaaT`.
-2. De tre med `components/ui/`-utdrag: byt utdraget mot en sektion som bär
-   formspråket, eller sätt posten till `disabled` om mallen inte duger.
-3. Därefter de varianter som faktiskt väljs. `base-nextjs/starter-neutral` har
-   alla kandidater avstängda och får därför ingen mallinspiration alls;
-   `projekt-bas-app` saknar `sourceTemplateIds`.
+| Mall | Kvar i promptutdraget |
+|---|---|
+| `Vt3PtqfiHkh` | Hero i lager, grupperade CTA:er och navigationens scrollbeteende |
+| `zdiN8dHwaaT` | Hero med stor rubrik och ett responsivt funktionsrutnät |
+| `lt2xTPgmFNB` | Redaktionell ingress och tre kolumner med innehåll |
+| `VEoDcF84vxz` | Centrerad, genomskinlig inloggningsyta med fältgrupper |
+| `ZZFpa3jFqnO` | Arbetsyta med verktygsrad, tidsfilter och responsivt rutnät |
+
+## Lokalt A/B-prov
+
+Två svenska webbbriefar byggde den slutliga systemprompten med den ordinarie
+orkestreringen. Byggvalen låste `corporate-grid` respektive `bold-startup`,
+som valde `Vt3PtqfiHkh` respektive `zdiN8dHwaaT`. Båda addendautdragen nådde
+prompten. Samma inspelade publika registrysvar återspelades för varje läge.
+
+| Promptutrymme per brief | Före #1869 | #1869 | Med budgeträttning och granskade addenda |
+|---|---:|---:|---:|
+| 60 000 token, företag / startup | 3 / 3 | 3 / 5 | 3 / 5 |
+| 13 200 token, företag / startup | 3 / 3 | 0 / 0 | 2 / 4 |
+
+Tabellen räknar recept som nådde prompten. Budgeträttningen ensam behöll
+1 / 3 recept vid 13 200 token med de gamla addenda. Kundkravet och den egna
+sidsektionen fanns med i samtliga fall. Provet körde promptbygget lokalt och
+gjorde inga modellanrop eller sajtrenderingar.
 
 ## Så granskas en post
 
@@ -58,5 +73,7 @@ länge ZIP:ens SHA är oförändrad. Kontroll: `npm run templates:addenda:check`
 Återaktivera inte en `disabled`-post för att fylla ett hål, och kör inte om hela
 registret med `--refresh-reviewed`.
 
-Klart när posterna i steg 1 och 2 är `reviewed` eller `disabled`. Väv då in en
-rad i [`../avklarat/README.md`](../avklarat/README.md) och radera den här filen.
+När ändringarna är integrerade flyttas slutsatsen till
+[`../avklarat/README.md`](../avklarat/README.md). `base-nextjs/starter-neutral`
+har fortfarande alla kandidater avstängda. `projekt-bas-app` saknar
+`sourceTemplateIds`.
