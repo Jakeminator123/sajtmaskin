@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FEATURES } from "@/lib/config";
+import type { CustomerRenderReceipt } from "@/lib/gen/verify/customer-render-evidence";
+import type { HeroMediaCheck } from "@/lib/gen/verify/hero-media-check";
+import { buildProductPostcheckLogItems } from "@/lib/gen/verify/product-postcheck-verdict";
 import { POST } from "./route";
 
 const getVersion = vi.hoisted(() => vi.fn());
@@ -31,9 +34,6 @@ vi.mock("@/lib/db/chat-repository-pg", () => ({
 }));
 vi.mock("@/lib/db/services/version-errors", () => ({ commitProductPostcheckResult, storeProductPostcheckPolicySkip }));
 const readProductPostcheckVerdictForVersion = vi.hoisted(() => vi.fn());
-const resolveUserRequestForVersion = vi.hoisted(() =>
-  vi.fn(() => ({ text: "", source: "empty" as "empty" | "version_message_id" | "version_created_at" | "latest_user_fallback" })),
-);
 
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_req: Request, _bucket: string, handler: () => Promise<Response>) =>
@@ -62,7 +62,6 @@ vi.mock("@/lib/gen/verify/product-postcheck", () => ({
 
 vi.mock("@/lib/gen/verify/live-review", () => ({
   pickUserRequest: () => "",
-  resolveUserRequestForVersion,
   summarizeBrief: () => "",
   LIVE_REVIEW_TOTAL_TIMEOUT_MS: 90_000,
 }));
@@ -192,7 +191,6 @@ describe("POST product-postcheck", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     getVersionHeroChoice.mockResolvedValue(null);
-    resolveUserRequestForVersion.mockReturnValue({ text: "", source: "empty" });
     setF2ProductPostcheck(false);
     readProductPostcheckVerdictForVersion.mockResolvedValue({
       verdict: "pending",
@@ -433,10 +431,29 @@ describe("POST product-postcheck", () => {
   });
 
   it("feature flag on + preview URL => kör server-helper efter version-scope-check", async () => {
-    const heroChoice = { kind: "video", placement: "after-title", url: "https://media.example.com/hero.mp4" };
+    const heroChoice = { kind: "video", placement: "after-title", url: "https://media.example.com/hero.mp4" } as const;
+    const heroMediaCheck: HeroMediaCheck = {
+      status: "verified", source: "responsive-browser", reason: "matched", requested: heroChoice,
+      observed: { hero: "marked", otherMedia: false, media: [{
+        kind: "video", url: heroChoice.url, documentOrder: "after-title", visualOrder: "after-title",
+        width: 1280, height: 720, duration: 10, ready: true, failed: false,
+      }] },
+    };
+    const customerRender: CustomerRenderReceipt = {
+      status: "passed", beforeRevision: null, routesWithOpeningHours: [{ route: "/", viewport: "desktop" }],
+      checks: ["desktop", "mobile"].map((viewport) => ({
+        kind: "opening_hours", route: "/", viewport: viewport as "desktop" | "mobile", status: "present",
+      })),
+    };
     getVersionHeroChoice.mockResolvedValue(heroChoice);
     setF2ProductPostcheck(true);
-    getVersion.mockResolvedValue({ version: { id: "v1", files_revision: "rev_n" } });
+    getVersion.mockResolvedValue({
+      version: { id: "v1", version_number: 1, message_id: "u1", files_revision: "rev_n",
+        files_json: JSON.stringify([{ path: "app/page.tsx", content: "export default function Page() {}" }]) },
+      chat: { messages: [{
+        id: "u1", role: "user", content: "Ändra öppettiderna för måndag från 09–17 till 10–18 på /.",
+      }] },
+    });
     runProductPostcheck.mockResolvedValue({
       ok: true,
       skipped: false,
@@ -445,6 +462,8 @@ describe("POST product-postcheck", () => {
       warningCount: 1,
       productBlocked: false,
       durationMs: 10,
+      heroMediaCheck,
+      customerRender,
       checkedUrl: "https://vm-fly-jakem.fly.dev/chat_1",
     });
 
@@ -472,8 +491,28 @@ describe("POST product-postcheck", () => {
       filesRevision: "rev_n",
       previewSessionId: "ps_n",
       lifecycleToken: "life_n",
-      versionNumber: undefined,
+      versionNumber: 1,
       liveReviewAllowed: false,
+      customerRenderPlan: expect.objectContaining({
+        checks: [{ kind: "opening_hours", value: "10:00:18:00", replaces: ["09:00:17:00"], weekdays: [0], routes: ["/"] }],
+        knownRoutes: ["/"],
+        unsupported: false,
+      }),
+      customerRenderBefore: undefined,
+    });
+    expect(claimProductPostcheckRun).toHaveBeenCalledWith(expect.objectContaining({ requireHeroReceipt: true }));
+    expect(commitProductPostcheckResult).toHaveBeenCalledWith(expect.objectContaining({
+      key: expect.objectContaining({ versionId: "v1", filesRevision: "rev_n", previewSession: "ps_n", lifecycleToken: "life_n" }),
+      claim: expect.objectContaining({ runId: "run_test", claimGeneration: 1 }),
+      result: expect.objectContaining({
+        heroMediaCheck, customerRender, verificationRunId: "run_test",
+        attestation: { filesRevision: "rev_n", previewSessionId: "ps_n", lifecycleToken: "life_n" },
+      }),
+    }));
+    const savedResult = commitProductPostcheckResult.mock.calls[0][0].result;
+    const summary = buildProductPostcheckLogItems(savedResult).find(({ category }) => category === "product_postcheck.summary");
+    expect(summary?.meta).toMatchObject({
+      heroMediaCheck, customerRender, attestedFilesRevision: "rev_n", attestedPreviewSessionId: "ps_n",
     });
     const { timeoutMs } = runProductPostcheck.mock.calls[0][0] as { timeoutMs: number };
     expect(timeoutMs).toBeGreaterThan(260_000);
@@ -641,7 +680,8 @@ describe("POST product-postcheck", () => {
       userId: "user_1",
     });
     const messages = [
-      { id: "u1", role: "user", content: "Bygg en mörk sajt", created_at: "2026-09-01T10:00:00Z" },
+      { id: "u1", role: "user", content: "Agentens omformulerade byggorder", created_at: "2026-09-01T10:00:00Z",
+        ui_parts: [{ type: "sajtagent-build-order", originalCustomerPrompt: "Bygg en mörk sajt" }] },
       { id: "a1", role: "assistant", content: "v1 klar", created_at: "2026-09-01T10:01:00Z" },
       {
         id: "u2",
@@ -683,10 +723,6 @@ describe("POST product-postcheck", () => {
       screenshots: { desktopUrl: "https://blob.example/d.jpg", mobileUrl: null },
       domSummary: null,
     });
-    resolveUserRequestForVersion.mockReturnValue({
-      text: "Bygg en mörk sajt",
-      source: "version_message_id",
-    });
     finishLiveReviewSession.mockResolvedValue({
       status: "completed",
       decision: {
@@ -704,12 +740,6 @@ describe("POST product-postcheck", () => {
       params: Promise.resolve({ chatId: "chat_1" }),
     });
     expect(res.status).toBe(200);
-    expect(resolveUserRequestForVersion).toHaveBeenCalledWith({
-      messages,
-      versionMessageId: "a1",
-      versionCreatedAt: "2026-09-01T10:01:00Z",
-      versionId: "v1",
-    });
     expect(finishLiveReviewSession).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
