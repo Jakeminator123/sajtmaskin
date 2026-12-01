@@ -3,6 +3,8 @@ import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import { getDossierById, getDossierFileContent } from "@/lib/gen/dossiers/registry";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
+import type { BuildSpec } from "@/lib/gen/build-spec";
+import { collectJsxImageSources } from "@/lib/utils/image-jsx-sources";
 import { runFinalizeFastPath } from "./fast-path";
 import { serializeProjectCandidateForVerifier } from "../finalize-merge";
 import * as projectSanity from "@/lib/gen/validation/project-sanity";
@@ -186,6 +188,89 @@ describe("package declarations in ordinary F2 finalization", () => {
 });
 
 describe("complete candidate before semantic verification", () => {
+  const runaPhoto =
+    '<figure data-stock-photo-frame><img src="https://images.unsplash.com/photo-runa-stage" alt="Körrepetition i ett litet rum" fetchPriority="high" data-stock-photo-subject="choir rehearsal room" data-stock-photo-avoid="concert audience" /></figure>';
+  const linjePhoto =
+    '<img src="https://example.com/linje-approved.jpg" alt="Godkänt foto från Linjes verkstad" fetchPriority="high" />';
+  const renderFixture = (picture: string, facts = "790 kr") => file(
+    page.path,
+    page.content.replace("</section>", `<p>${facts}</p>${picture}</section>`),
+  );
+  const resultPage = (outcome: Awaited<ReturnType<typeof runFinalizeFastPath>>) =>
+    (JSON.parse(outcome.filesJson) as CodeFile[]).find((item) => item.path === page.path)!;
+
+  it.each(["matched", "zero", "broken"] as const)("persists Runa's primary image or a usable opening when the result is %s", async (scenario) => {
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const { pathname } = new URL(input);
+      if (pathname === "/search/photos") return Response.json({ results: scenario === "zero" ? [] : [
+        { urls: { raw: "https://images.unsplash.com/photo-runa-stage" }, width: 3000, height: 2000, alt_description: "Concert audience facing a stage" },
+        { urls: { raw: "https://images.unsplash.com/photo-runa-rehearsal" }, width: 3000, height: 2000, alt_description: "Choir rehearsal in a small rehearsal room" },
+      ] });
+      return new Response(null, {
+        status: scenario === "broken" ? 404 : 200,
+        headers: { "content-type": "image/jpeg" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const outcome = await runFinalizeFastPath({
+        ...params("init"),
+        originalPrompt: "Runa Signal för små körer. Visa hur ett lugnt repetitionsrum känns.",
+        contentForVersion: serializeCodeProject([renderFixture(runaPhoto)]),
+      });
+      const { content, path } = resultPage(outcome);
+      const [image] = collectJsxImageSources({ name: path, content });
+      expect(content).toContain("<h1>");
+      expect(content).toContain('href="/contact"');
+      if (scenario === "matched") {
+        expect(image).toMatchObject({
+          url: "https://images.unsplash.com/photo-runa-rehearsal?w=1440&fit=max&q=80",
+          alt: "Körrepetition i ett litet rum",
+        });
+      } else {
+        expect(image).toBeUndefined();
+        expect(content).not.toContain("data-stock-photo-frame");
+      }
+      expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).not.toContain("/photo-runa-stage");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("preserves Linje's approved photo while publishing a facts-only order on the fast path", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const previous = params("followup");
+      const priorPage = renderFixture(linjePhoto, "690 kr");
+      const changedPage = renderFixture(runaPhoto, "790 kr");
+      const outcome = await runFinalizeFastPath({
+        ...previous,
+        buildSpec: {
+          generationMode: "followUp",
+          changeScope: "copy",
+          qualityTarget: "standard",
+          contextPolicy: "light",
+          verificationPolicy: "fast",
+        } as BuildSpec,
+        finalizePath: { runDeepPath: false, reason: "light_followup_fast_policy" },
+        originalPrompt: "Ändra priset till 790 kr och behåll bilden.",
+        previousFiles: previous.previousFiles!.map((item) => item.path === page.path ? priorPage : item),
+        contentForVersion: serializeCodeProject([changedPage]),
+      });
+      const { content, path } = resultPage(outcome);
+      expect(content).toContain("790 kr");
+      expect(content).not.toContain("690 kr");
+      expect(collectJsxImageSources({ name: path, content })[0]).toMatchObject({
+        url: "https://example.com/linje-approved.jpg",
+        alt: "Godkänt foto från Linjes verkstad",
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     {
       label: "explicit stock search",
@@ -201,6 +286,13 @@ describe("complete candidate before semantic verification", () => {
       expected: "https://example.com/bear-cubs.jpg",
       searches: 0,
     },
+    {
+      label: "user-selected direct Unsplash URL",
+      prompt: "Det här är min valda bild https://images.unsplash.com/photo-bear-cubs",
+      image: "https://images.unsplash.com/photo-bear-cubs",
+      expected: "https://images.unsplash.com/photo-bear-cubs",
+      searches: 0,
+    },
   ])("finalizes an initial build with $label", async ({ prompt, image, expected, searches }) => {
     const fetchMock = vi.fn(async () =>
       Response.json({ results: [{ urls: { raw: "https://images.unsplash.com/photo-test-cubs" } }] }),
@@ -210,7 +302,7 @@ describe("complete candidate before semantic verification", () => {
       const onProgress = vi.fn();
       const generated = file(
         page.path,
-        page.content.replace("</section>", `<img src="${image}" alt="Brunbjörnsungar" /></section>`),
+        page.content.replace("</section>", `<img src="${image}" alt="Brunbjörnsungar" fetchPriority="high" /></section>`),
       );
       const outcome = await runFinalizeFastPath({
         ...params("init"),

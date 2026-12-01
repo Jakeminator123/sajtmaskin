@@ -4,6 +4,14 @@ import {
   chooseUnsplashOrientation,
 } from "@/lib/images/unsplash-query-fallback";
 import { debugLog, warnLog } from "@/lib/utils/debug";
+import {
+  buildUnsplashUrl,
+  searchUnsplash,
+  trackUnsplashDownload,
+  trustedUnsplashUrl,
+  type UnsplashSearchFailReason,
+} from "./unsplash-stock-photos";
+import { readStockPhotoRole, resolvePriorityStockPhoto, STOCK_PHOTO_FALLBACK } from "./priority-stock-photo";
 
 // Match complete quoted URL literals or the argument of an unquoted CSS url().
 // Each branch leaves the surrounding code intact, including CSS parentheses.
@@ -28,108 +36,6 @@ function parseParams(qs: string): Record<string, string> {
 function parseDimension(value: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(value ?? "", 10);
   return Number.isFinite(parsed) && parsed > 0 && parsed <= 4_096 ? parsed : fallback;
-}
-
-interface UnsplashSearchHit {
-  rawUrl: string;
-  downloadLocation: string | null;
-}
-
-export type UnsplashSearchFailReason =
-  | "empty_query"
-  | "missing_key"
-  | "no_results"
-  | "invalid_key_or_unauthorized"
-  | "rate_limited"
-  | "network_or_provider_error"
-  | "timeout";
-
-interface UnsplashSearchResult {
-  hit: UnsplashSearchHit | null;
-  failReason?: UnsplashSearchFailReason;
-}
-
-function trustedUnsplashUrl(value: string, hostname: "api.unsplash.com" | "images.unsplash.com") {
-  try {
-    const url = new URL(value);
-    if (
-      url.protocol !== "https:" ||
-      url.hostname !== hostname ||
-      url.port ||
-      url.username ||
-      url.password
-    ) {
-      return null;
-    }
-    return url.toString();
-  } catch {
-    return null;
-  }
-}
-
-async function searchUnsplash(
-  query: string,
-  accessKey: string,
-  orientation: "landscape" | "portrait" | "squarish" = "landscape",
-): Promise<UnsplashSearchResult> {
-  if (!query.trim()) return { hit: null, failReason: "empty_query" };
-  if (!accessKey) return { hit: null, failReason: "missing_key" };
-  try {
-    const res = await fetch(
-      `https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&per_page=1&orientation=${orientation}`,
-      {
-        headers: {
-          Authorization: `Client-ID ${accessKey}`,
-          "Accept-Version": "v1",
-        },
-        signal: AbortSignal.timeout(8_000),
-      },
-    );
-    if (!res.ok) {
-      if (res.status === 401 || res.status === 403)
-        return { hit: null, failReason: "invalid_key_or_unauthorized" };
-      if (res.status === 429)
-        return { hit: null, failReason: "rate_limited" };
-      return { hit: null, failReason: "network_or_provider_error" };
-    }
-    const data = (await res.json()) as {
-      results?: Array<{
-        urls: { raw: string };
-        alt_description: string | null;
-        links?: { download_location?: string };
-      }>;
-    };
-    const photo = data.results?.[0];
-    if (!photo?.urls?.raw) return { hit: null, failReason: "no_results" };
-    const rawUrl = trustedUnsplashUrl(photo.urls.raw, "images.unsplash.com");
-    if (!rawUrl) return { hit: null, failReason: "network_or_provider_error" };
-    return {
-      hit: {
-        rawUrl,
-        downloadLocation: photo.links?.download_location ?? null,
-      },
-    };
-  } catch (err) {
-    const isTimeout =
-      err instanceof DOMException && err.name === "AbortError";
-    return { hit: null, failReason: isTimeout ? "timeout" : "network_or_provider_error" };
-  }
-}
-
-function trackUnsplashDownload(downloadLocation: string, accessKey: string): void {
-  const url = trustedUnsplashUrl(downloadLocation, "api.unsplash.com");
-  if (!url) return;
-  fetch(url, {
-    headers: {
-      Authorization: `Client-ID ${accessKey}`,
-      "Accept-Version": "v1",
-    },
-  }).catch(() => {});
-}
-
-function buildUnsplashUrl(rawUrl: string, width: number, height: number): string {
-  const base = rawUrl.split("?")[0];
-  return `${base}?w=${width}&h=${height}&fit=crop&q=80`;
 }
 
 const FALLBACK_PHOTOS: Record<"landscape" | "portrait" | "squarish", string> = {
@@ -188,12 +94,26 @@ export interface MaterializeImagesOptions {
 
 export const DEFAULT_IMAGE_MATERIALIZATION_LIMIT = 3;
 export const IMAGE_MATERIALIZATION_CONCURRENCY = 2;
+const MAX_PRIORITY_PHOTO_SEARCHES = 2;
 
 type ImageResolution = {
   url: string;
   queryUsed: string;
   source: "search" | "fallback";
 };
+
+type PlaceholderMatch = {
+  start: number;
+  end: number;
+  text: string;
+  width: number;
+  height: number;
+  priority?: Parameters<typeof resolvePriorityStockPhoto>[0];
+};
+
+function resolutionKey(match: PlaceholderMatch): string {
+  return JSON.stringify([match.text, match.width, match.height, match.priority]);
+}
 
 async function mapWithConcurrency<T, R>(
   items: T[],
@@ -220,8 +140,10 @@ async function mapWithConcurrency<T, R>(
 }
 
 /**
- * Scans generated code for `/placeholder.svg?...&text=DESCRIPTION` patterns
- * and replaces them with real Unsplash photos by searching with the description.
+ * Resolves generated stock-photo placeholders. Hero and leading gallery roles
+ * get the small ranked shortlist first. Missing access, relevance, availability
+ * or budget gives those roles a local fallback for the caller to handle.
+ * Ordinary placeholders keep the existing search and fallback behavior.
  */
 export async function materializeImages(
   content: string,
@@ -236,32 +158,37 @@ export async function materializeImages(
     queries: [],
     resolvedUrls: new Set<string>(),
   });
-  const accessKey = SECRETS.unsplashAccessKey;
-  if (!accessKey || !FEATURES.useUnsplash) {
-    warnLog("images", "Image materialization skipped — UNSPLASH_ACCESS_KEY not configured. Placeholder images will remain.");
-    return unchanged();
-  }
-
-  const matches: Array<{
-    start: number;
-    end: number;
-    text: string;
-    width: number;
-    height: number;
-  }> = [];
+  const accessKey = FEATURES.useUnsplash ? SECRETS.unsplashAccessKey ?? "" : "";
+  const matches: PlaceholderMatch[] = [];
 
   for (const match of content.matchAll(PLACEHOLDER_URL_RE)) {
     const url = match[2] ?? match[3];
     const start = match.index + match[0].indexOf(url);
     const params = parseParams(url.slice("/placeholder.svg?".length));
-    const rawText = sanitizeQuery(params.text ?? "");
-    if (!rawText || !isViableImageQuery(rawText)) continue;
+    const rawText = sanitizeQuery(params.text ?? "").slice(0, 160);
+    const role = readStockPhotoRole(params.role);
+    if (!role && (!accessKey || !isViableImageQuery(rawText))) continue;
+    const width = parseDimension(params.width, role ? 1440 : 800);
+    const height = parseDimension(params.height, role ? 900 : 600);
+    const directUrl = params.source && trustedUnsplashUrl(params.source, "images.unsplash.com");
     matches.push({
       start,
       end: start + url.length,
       text: rawText,
-      width: parseDimension(params.width, 800),
-      height: parseDimension(params.height, 600),
+      width,
+      height,
+      priority: role ? {
+        role,
+        subject: rawText,
+        width,
+        height,
+        mobileWidth: parseDimension(params.mobileWidth, 375),
+        mobileHeight: parseDimension(params.mobileHeight, 500),
+        avoid: sanitizeQuery(params.avoid ?? "").slice(0, 100),
+        mood: sanitizeQuery(params.mood ?? "").slice(0, 100),
+        preferred: params.preferred,
+        directUrl: directUrl ? directUrl.href : undefined,
+      } : undefined,
     });
   }
 
@@ -273,7 +200,10 @@ export async function materializeImages(
     0,
     Math.floor(options.maxReplacements ?? DEFAULT_IMAGE_MATERIALIZATION_LIMIT),
   );
-  const selectedMatches = maxReplacements > 0 ? matches.slice(0, maxReplacements) : [];
+  const priorityMatches = matches.filter((match) => match.priority);
+  const ordinaryMatches = matches.filter((match) => !match.priority)
+    .slice(0, Math.max(0, maxReplacements - priorityMatches.length));
+  const selectedMatches = [...priorityMatches, ...ordinaryMatches].sort((a, b) => a.start - b.start);
   const skippedCount = Math.max(0, matches.length - selectedMatches.length);
 
   debugLog(
@@ -288,20 +218,33 @@ export async function materializeImages(
   }> = [];
   const uniqueKeys = new Set<string>();
   for (const match of selectedMatches) {
-    const cacheKey = `${match.text}|${match.width}|${match.height}`;
+    const cacheKey = resolutionKey(match);
     if (uniqueKeys.has(cacheKey)) continue;
     uniqueKeys.add(cacheKey);
     uniqueMatches.push({ cacheKey, match });
   }
 
   const failReasons = new Map<UnsplashSearchFailReason, number>();
+  const prioritySearchKeys = new Set(uniqueMatches.filter(({ match }) => match.priority)
+    .sort((a, b) => Number(b.match.priority?.role === "hero") - Number(a.match.priority?.role === "hero"))
+    .slice(0, Math.min(MAX_PRIORITY_PHOTO_SEARCHES, maxReplacements)).map(({ cacheKey }) => cacheKey));
 
   await mapWithConcurrency(
     uniqueMatches,
     IMAGE_MATERIALIZATION_CONCURRENCY,
     async ({ cacheKey, match }) => {
-      let resolution = seen.get(cacheKey);
-      if (resolution) return resolution;
+      if (match.priority) {
+        const selected = prioritySearchKeys.has(cacheKey)
+          ? await resolvePriorityStockPhoto(match.priority, accessKey)
+          : null;
+        if (selected?.photo.downloadLocation) {
+          trackUnsplashDownload(selected.photo.downloadLocation, accessKey);
+        }
+        seen.set(cacheKey, selected
+          ? { url: selected.url, queryUsed: selected.query, source: "search" }
+          : { url: STOCK_PHOTO_FALLBACK, queryUsed: match.text, source: "fallback" });
+        return;
+      }
 
       const orientation = chooseUnsplashOrientation(match.width, match.height);
       const candidates = buildUnsplashSearchCandidates(match.text);
@@ -316,19 +259,20 @@ export async function materializeImages(
           break;
         }
 
-        if (!result.hit) {
+        const hit = result.photos[0];
+        if (!hit) {
           lastFailReason = result.failReason;
           continue;
         }
 
-        resolution = {
-          url: buildUnsplashUrl(result.hit.rawUrl, match.width, match.height),
+        const resolution: ImageResolution = {
+          url: buildUnsplashUrl(hit.rawUrl, match.width, match.height),
           queryUsed: candidate,
           source: "search",
         };
         seen.set(cacheKey, resolution);
-        if (result.hit.downloadLocation) {
-          trackUnsplashDownload(result.hit.downloadLocation, accessKey);
+        if (hit.downloadLocation) {
+          trackUnsplashDownload(hit.downloadLocation, accessKey);
         }
         return resolution;
       }
@@ -337,7 +281,7 @@ export async function materializeImages(
         failReasons.set(lastFailReason, (failReasons.get(lastFailReason) ?? 0) + 1);
       }
 
-      resolution = {
+      const resolution: ImageResolution = {
         url: buildFallbackImageUrl(match.width, match.height),
         queryUsed: match.text,
         source: "fallback",
@@ -367,7 +311,7 @@ export async function materializeImages(
   const appliedKeys = new Set<string>();
 
   for (const match of selectedMatches) {
-    const cacheKey = `${match.text}|${match.width}|${match.height}`;
+    const cacheKey = resolutionKey(match);
     const resolution = seen.get(cacheKey);
     if (!resolution) continue;
 
@@ -391,6 +335,7 @@ export async function materializeImages(
     fallbackCount: replaced - searchHitCount,
     skippedCount,
     queries,
-    resolvedUrls: new Set(Array.from(seen.values(), (resolution) => resolution.url)),
+    resolvedUrls: new Set([...seen.values()]
+      .filter((resolution) => resolution.source === "search").map((resolution) => resolution.url)),
   };
 }

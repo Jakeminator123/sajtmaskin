@@ -1,13 +1,26 @@
 import ts from "typescript";
 import { createIsolatedSourceChecker, createTsxSourceFile } from "@/lib/gen/autofix/rules/import-binding-ast";
 
-export type ImageSourceSpan = {
-  url: string;
-  alt: string;
+export type ImageLiteralSpan = {
   start: number;
   end: number;
   attributeQuote?: string;
+};
+
+export type ImageSourceSpan = ImageLiteralSpan & {
+  url: string;
+  alt: string;
   legacyScalar?: true;
+  stockSlot?: {
+    role?: string;
+    subject?: string;
+    avoid?: string;
+    width?: number;
+    height?: number;
+    priority: boolean;
+    altSpan?: ImageLiteralSpan;
+    fallbackFrame?: ImageLiteralSpan;
+  };
 };
 
 function unwrap(expression: ts.Expression): ts.Expression {
@@ -24,7 +37,10 @@ function jsxAttribute(node: ts.JsxOpeningLikeElement, name: string): ts.JsxAttri
 }
 
 /** Rewrite the image use site while leaving the value available to links and videos. */
-export function collectJsxImageSources(file: { name: string; content: string }): ImageSourceSpan[] {
+export function collectJsxImageSources(
+  file: { name: string; content: string },
+  { includeStockSlots = false } = {},
+): ImageSourceSpan[] {
   const source = createTsxSourceFile(`/image-source.${file.name.split(".").pop()}`, file.content);
   const refs: ImageSourceSpan[] = [];
   const elements: ts.JsxOpeningLikeElement[] = [];
@@ -129,6 +145,80 @@ export function collectJsxImageSources(file: { name: string; content: string }):
     return fieldValue ? staticString(fieldValue, depth + 1) : undefined;
   }
 
+  function expressionFor(attribute: ts.JsxAttribute | undefined) {
+    const node = attribute?.initializer;
+    return node && ts.isJsxExpression(node) ? node.expression : node;
+  }
+
+  function spanFor(expression: ts.Expression): ImageLiteralSpan {
+    return {
+      start: expression.getStart(source),
+      end: expression.end,
+      attributeQuote: ts.isJsxAttribute(expression.parent) && ts.isStringLiteral(expression)
+        ? file.content[expression.getStart(source)]
+        : undefined,
+    };
+  }
+
+  function fallbackFrame(element: ts.JsxOpeningLikeElement) {
+    const image = ts.isJsxSelfClosingElement(element) ? element : element.parent;
+    function presentational(node: ts.JsxChild): boolean {
+      if (node === image) return true;
+      if (ts.isJsxText(node)) return !node.text.trim();
+      if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) return false;
+      const opening = ts.isJsxElement(node) ? node.openingElement : node;
+      const name = opening.tagName.getText(source);
+      if (["a", "button", "input", "select", "textarea", "summary", "iframe", "video", "audio"].includes(name) ||
+          ["href", "onClick", "tabIndex", "role"].some((attr) => jsxAttribute(opening, attr))) return false;
+      if (name === "figcaption") {
+        return ts.isJsxElement(node) && node.children.every((child) =>
+          ts.isJsxText(child) || presentational(child));
+      }
+      const hidden = expressionFor(jsxAttribute(opening, "aria-hidden"));
+      if (hidden && (hidden.kind === ts.SyntaxKind.TrueKeyword || staticString(hidden) === "true"))
+        return ts.isJsxSelfClosingElement(node);
+      return name === "div" && ts.isJsxElement(node) && node.children.every(presentational);
+    }
+
+    // A standalone image or a dynamic render expression has no removable JSX
+    // child frame. Keep that author's markup intact and clear the fallback alt.
+    let node = image.parent;
+    while (ts.isJsxElement(node)) {
+      const opening = node.openingElement;
+      if (node.parent && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent)) &&
+          (opening.tagName.getText(source) === "figure" || jsxAttribute(opening, "data-stock-photo-frame")) &&
+          node.children.every(presentational)) return { start: node.getStart(source), end: node.end };
+      node = node.parent;
+    }
+    return undefined;
+  }
+
+  function stockSlot(element: ts.JsxOpeningLikeElement, altExpression?: ts.Expression) {
+    const value = (name: string) => {
+      const expression = expressionFor(jsxAttribute(element, name));
+      return expression && staticString(expression);
+    };
+    const enabled = (name: string) => {
+      const attr = jsxAttribute(element, name);
+      return !!attr && (!attr.initializer || expressionFor(attr)?.kind === ts.SyntaxKind.TrueKeyword);
+    };
+    const dimension = (name: string) => {
+      const expression = expressionFor(jsxAttribute(element, name));
+      const value = expression && (ts.isNumericLiteral(expression) ? expression.text : staticString(expression));
+      return value ? Number(value) : undefined;
+    };
+    return {
+      role: value("data-stock-photo-role"),
+      subject: value("data-stock-photo-subject"),
+      avoid: value("data-stock-photo-avoid"),
+      width: dimension("width"),
+      height: dimension("height"),
+      priority: enabled("priority") || enabled("preload") || value("fetchPriority") === "high",
+      altSpan: altExpression && spanFor(altExpression),
+      fallbackFrame: fallbackFrame(element),
+    };
+  }
+
   for (const element of elements) {
     const src = jsxAttribute(element, "src");
     const initializer = src?.initializer;
@@ -140,9 +230,8 @@ export function collectJsxImageSources(file: { name: string; content: string }):
         (ts.isIdentifier(property.name) && property.name.text === "src"),
     )) continue;
 
-    const altNode = jsxAttribute(element, "alt")?.initializer;
-    const altExpression = altNode && ts.isJsxExpression(altNode) ? altNode.expression : altNode;
-    const expression = ts.isJsxExpression(initializer) ? initializer.expression : initializer;
+    const altExpression = expressionFor(jsxAttribute(element, "alt"));
+    const expression = expressionFor(src);
     if (!expression) continue;
     const url = staticString(expression);
     if (url) {
@@ -150,6 +239,7 @@ export function collectJsxImageSources(file: { name: string; content: string }):
         url, alt: altExpression ? (staticString(altExpression) ?? "") : "",
         start: expression.getStart(source), end: expression.end,
         ...(ts.isStringLiteral(initializer) ? { attributeQuote: file.content[initializer.getStart(source)] } : {}),
+        ...(includeStockSlots ? { stockSlot: stockSlot(element, altExpression) } : {}),
       });
     }
   }
