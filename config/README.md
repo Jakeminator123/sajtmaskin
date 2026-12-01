@@ -16,21 +16,21 @@ Kanoniska **JSON/MD/txt** som Sajtmaskin-appen, bygget, skript och CI **läser**
 
 Varje rad anger vem som läser filen; ändra läsaren och filen i samma diff.
 
-| Del                                | Läses av                                                                                        | Roll                                                                                                                       |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `scaffold-variants/`               | `src/lib/gen/scaffold-variants/registry.ts`                                                     | Variantdefinitioner per scaffold (`<scaffold>/<variant>.json`). Runtime.                                                   |
-| `variant-template-addenda.json`    | `src/lib/gen/scaffold-variants/variant-template-addendum.ts`                                    | Genererad av `npm run templates:addenda`; handredigeras inte. `templates:addenda:check` stoppar drift. Runtime.            |
-| `domain-rules.json`                | `src/lib/builder/domain-inference.ts`                                                           | Regler för domän-/sajttypsinferens. Runtime.                                                                               |
-| `prompt-heuristic-tokens.json`     | `src/lib/builder/prompt-heuristics.ts`                                                          | Tokenlistor för promptheuristik. Runtime.                                                                                  |
-| `community-registries.json`        | `src/lib/shadcn/registry-search.ts`, `npm run shadcn:health`                                    | Seed för community-shadcn-register och deras kända komponenter. Runtime.                                                   |
-| `domain-pricing.json`              | `src/lib/domains/pricing.ts`                                                                    | Riktpriser per TLD samt seed/fallback för `pricing_settings`. Importeras aldrig direkt från en route. Runtime.             |
-| `domain-connect/`                  | `src/lib/domains/domain-connect.ts`                                                             | Domain Connect-mallen `sajtmaskin.se.website.json`. Runtime.                                                               |
-| `integrations/`                    | `src/lib/integrations/tier3-sdk-deny.ts`                                                        | `tier3-sdk-deny.json`: nekade tier-3-SDK:er. Runtime.                                                                      |
-| `embeddings-blob-manifest.json`    | `src/lib/gen/embeddings/embeddings-storage.ts`, `npm run embeddings:ensure` / `embeddings:sync` | Publika blob-URL:er för embeddings-artefakterna. Inga hemligheter. Bygge och runtime.                                      |
-| `db-targets.json`                  | `scripts/db/check-db-env-target.mjs` (i `prebuild` och CI), `scripts/db/db-target-guard.mjs`    | Kanonisk dev/prod-identitet för Postgres och vilken Vercel-miljö som hör till vilken. Skyddar mot skrivning i fel databas. |
-| `agent-workflow.json`              | `scripts/workflow/*`, `scripts/dev/tidy.mjs`, `npm run workflow:contract`                       | Värden för agent→PR-flödet: grenar, skyddade mönster, required checks.                                                     |
-| `dependabot-automerge.json`        | `scripts/ci/dependabot-automerge.mjs`                                                           | Vilka filer och paket Dependabot får auto-mergas för. Se [`docs/dependency-policy.md`](../docs/dependency-policy.md).      |
-| `dossier-verification-policy.json` | `npm run dossiers:check-freshness`                                                              | Åldersgränser i dagar för dossierverifiering (hard/soft).                                                                  |
-| `local-development.json`           | `npm run setup:local`                                                                           | Repo-, Vercel- och Render-identitet som lokal setup kontrollerar mot.                                                      |
+| Del | Läses av | Roll |
+| --- | --- | --- |
+| `scaffold-variants/` | `src/lib/gen/scaffold-variants/registry.ts` | Variantdefinitioner per scaffold (`<scaffold>/<variant>.json`). Runtime. |
+| `variant-template-addenda.json` | `src/lib/gen/scaffold-variants/variant-template-addendum.ts` | Genererad av `npm run templates:addenda`; handredigeras inte. `templates:addenda:check` stoppar drift. Runtime. |
+| `domain-rules.json` | `src/lib/builder/domain-inference.ts`, `src/lib/builder/domain-keywords.ts` | Domänmatchning. Delade grupper ger också signaler till capability- och scaffoldmatchning för e-handel. |
+| `prompt-heuristic-tokens.json` | `src/lib/builder/prompt-heuristics.ts` | Tokenlistor för promptheuristik. Runtime. |
+| `community-registries.json` | `src/lib/shadcn/registry-search.ts`, `npm run shadcn:health` | Communitykatalog för sökning, beskrivningar och receptval. `shadcn-audit` visar en lässammanfattning i Backoffice. |
+| `domain-pricing.json` | `src/lib/domains/pricing.ts` | Referenspriser per TLD samt standardvärden för `pricing_settings`. Databasen äger aktiva inställningar och registraren ger bindande offerter. |
+| `domain-connect/` | `src/lib/domains/domain-connect.ts` | Domain Connect-mallen `sajtmaskin.se.website.json`. Runtime. |
+| `integrations/` | `src/lib/integrations/tier3-sdk-deny.ts` | `tier3-sdk-deny.json`: nekade tier-3-SDK:er. Runtime. |
+| `embeddings-blob-manifest.json` | `src/lib/gen/embeddings/embeddings-storage.ts`, `npm run embeddings:ensure` / `embeddings:sync` | Publika blob-URL:er för embeddings-artefakterna. Inga hemligheter. Bygge och runtime. |
+| `db-targets.json` | `scripts/db/check-db-env-target.mjs`, `scripts/db/db-target-guard.mjs` | Postgresmål och mappning för Vercelmiljöer. Bygg-, CI- och driftverktyg använder målidentiteten för att stoppa felriktade operationer. |
+| `agent-workflow.json` | `scripts/workflow/*`, `scripts/dev/tidy.mjs`, `npm run workflow:contract` | Värden för agent→PR-flödet: grenar, skyddade mönster, required checks. |
+| `dependabot-automerge.json` | `scripts/ci/dependabot-automerge.mjs` | Vilka filer och paket Dependabot får auto-mergas för. Se [`docs/dependency-policy.md`](../docs/dependency-policy.md). |
+| `dossier-verification-policy.json` | `npm run dossiers:check-freshness` | Åldersgränser och varningsfönster för hard- och soft-dossierer. Grinden körs i dossiermatrisen. |
+| `local-development.json` | `npm run setup:local`, `npm run env:pull` | Repo- och Vercelidentitet för lokal setup och Development-hämtning. Render-identiteten används som referens. |
 
 **Ingångar:** [`prompt-core/_READ_ME_FIRST.md`](prompt-core/_READ_ME_FIRST.md) · [`ai_models/_READ_ME_FIRST.md`](ai_models/_READ_ME_FIRST.md) · [`docs/architecture/code-map.md`](../docs/architecture/code-map.md).

@@ -14,6 +14,10 @@
  */
 import type { ScaffoldManifest } from "./types";
 import type { BuildIntent } from "@/lib/builder/build-intent";
+import {
+  SCAFFOLD_HOSPITALITY_KEYWORDS,
+  STRONG_ECOMMERCE_INTENT,
+} from "@/lib/builder/domain-keywords";
 import { outsidePageSubject } from "@/lib/builder/page-subject";
 import { negatedWindowRanges } from "@/lib/builder/prompt-negation";
 import type { InferredCapabilities } from "@/lib/gen/capability-inference";
@@ -34,8 +38,6 @@ import {
   APP_KEYWORDS,
   AUTH_KEYWORDS,
   ECOMMERCE_KEYWORDS,
-  HOSPITALITY_SERVICE_KEYWORDS,
-  STRONG_ECOMMERCE_INTENT,
 } from "./keyword-banks";
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -153,7 +155,7 @@ function buildKeywordScores(
 
   // Domain evidence includes the page's subject. Positive feature scores use
   // the structural prompt passed separately above.
-  const hospitalityScore = countKeywordMatches(domainPromptLower, HOSPITALITY_SERVICE_KEYWORDS);
+  const hospitalityScore = countKeywordMatches(domainPromptLower, SCAFFOLD_HOSPITALITY_KEYWORDS);
   const strongEcommerceScore = countKeywordMatches(promptLower, STRONG_ECOMMERCE_INTENT);
   if (hospitalityScore > 0 && strongEcommerceScore === 0) {
     ecommerceScore = 0;
@@ -800,7 +802,7 @@ export async function matchScaffoldAuto(
   const authScore = countKeywordMatches(lowerScaffold, AUTH_KEYWORDS);
   const appScore = countKeywordMatches(lowerScaffold, APP_KEYWORDS);
   const dashboardScore = countKeywordMatches(lowerScaffold, DASHBOARD_KEYWORDS);
-  const hospitalityScore = countKeywordMatches(lowerDomainPrompt, HOSPITALITY_SERVICE_KEYWORDS);
+  const hospitalityScore = countKeywordMatches(lowerDomainPrompt, SCAFFOLD_HOSPITALITY_KEYWORDS);
   const strongEcommerceScore = countKeywordMatches(lowerScaffold, STRONG_ECOMMERCE_INTENT);
   const embedBias = readEmbedVsKeywordBias();
 
