@@ -5,6 +5,7 @@ export type CustomerRenderCheck = {
   value: string;
   replaces?: string[];
   context?: string;
+  weekdays?: number[];
   /** Named by the order. The browser also verifies affected routes from earlier evidence. */
   routes: string[];
 };
@@ -24,6 +25,7 @@ export type CustomerRenderObservation = {
   present: boolean[];
   openingHours: boolean;
   priceMatches?: number[];
+  unobservedHoursChecks?: number[];
 };
 
 export type CustomerRenderReceipt = {
@@ -64,17 +66,87 @@ function normalizedTime(match: RegExpMatchArray): string {
   return [match[1].padStart(2, "0"), match[2] ?? "00", match[3].padStart(2, "0"), match[4] ?? "00"].join(":");
 }
 
-function visibleOpeningHours(text: string): string[] {
-  return Array.from(text.matchAll(HOURS), normalizedTime);
+const WEEKDAY = /(?<![\p{L}\d])(?:måndag(?:ar)?|mån|mondays?|mon|tisdag(?:ar)?|tis|tuesdays?|tues?|onsdag(?:ar)?|ons|wednesdays?|wed|torsdag(?:ar)?|tors?|thursdays?|thurs?|thu|fredag(?:ar)?|fre|fridays?|fri|lördag(?:ar)?|lör|saturdays?|sat|söndag(?:ar)?|sön|sundays?|sun|vardag(?:ar)?|weekdays?|helg(?:er)?|weekends?|alla dagar|every day)(?![\p{L}\d])/giu;
+
+function weekdayNumbers(label: string): number[] {
+  const name = label.toLowerCase();
+  if (/^(?:mån|mon)/.test(name)) return [0];
+  if (/^(?:tis|tue)/.test(name)) return [1];
+  if (/^(?:ons|wed)/.test(name)) return [2];
+  if (/^(?:tor|thu)/.test(name)) return [3];
+  if (/^(?:fre|fri)/.test(name)) return [4];
+  if (/^(?:lör|sat)/.test(name)) return [5];
+  if (/^(?:sön|sun)/.test(name)) return [6];
+  if (/^(?:var|weekday)/.test(name)) return [0, 1, 2, 3, 4];
+  if (/^(?:hel|weekend)/.test(name)) return [5, 6];
+  return [0, 1, 2, 3, 4, 5, 6];
 }
 
-function hourValuesOnPage(text: string): string[] {
-  return Array.from(text.matchAll(HOURS)).filter((match) => {
+function weekdayGroups(text: string): Array<{ start: number; end: number; weekdays: number[] }> {
+  const groups: Array<{ start: number; end: number; weekdays: number[] }> = [];
+  for (const match of text.matchAll(WEEKDAY)) {
+    const weekdays = weekdayNumbers(match[0]);
+    const end = match.index + match[0].length;
+    const previous = groups.at(-1);
+    const connector = previous ? text.slice(previous.end, match.index) : "";
+    if (previous && weekdays.length === 1 && previous.weekdays.length === 1 &&
+        /^(?:\.)?\s*(?:[-–—−]|till|to)\s*$/i.test(connector)) {
+      const first = previous.weekdays[0];
+      const distance = (weekdays[0] - first + 7) % 7;
+      previous.weekdays = Array.from({ length: distance + 1 }, (_, index) => (first + index) % 7);
+      previous.end = end;
+    } else if (previous && /^(?:\.)?\s*(?:,|\/|och|and)\s*$/i.test(connector)) {
+      previous.weekdays = Array.from(new Set([...previous.weekdays, ...weekdays]));
+      previous.end = end;
+    } else {
+      groups.push({ start: match.index, end, weekdays });
+    }
+  }
+  return groups;
+}
+
+function adjacentWeekdays(text: string, matchIndex: number): number[] | undefined {
+  const prefix = text.slice(Math.max(0, matchIndex - 85), matchIndex);
+  const latest = weekdayGroups(prefix).at(-1);
+  // Only accept an adjacent schedule label. A weekday elsewhere in prose or
+  // a different table row must not bind an otherwise unlabeled time.
+  return latest && /^[\s:.,|]*(?:(?:kl\.?|klockan)\s*)?$/i.test(prefix.slice(latest.end))
+    ? latest.weekdays : undefined;
+}
+
+function hourValuesOnPage(text: string): Array<{ value: string; weekdays?: number[] }> {
+  return Array.from(text.matchAll(HOURS)).flatMap((match) => {
+    const weekdays = adjacentWeekdays(text, match.index);
     const before = text.slice(Math.max(0, match.index - 85), match.index);
     const after = text.slice(match.index + match[0].length, match.index + match[0].length + 20);
-    const scheduleLabel = /öppettid|opening hours|business hours|(?:måndag|tisdag|onsdag|torsdag|fredag|lördag|söndag)|(?:mon|tue|wed|thu|fri|sat|sun)(?:day)?\b|\bkl[. ]/i;
-    return scheduleLabel.test(before) && !/^\s*(?:arbetsdag|dagar|veckor|minut|arbetsveck|år|kr\b)/i.test(after);
-  }).map(normalizedTime);
+    const hasScheduleContext = weekdays || HOURS_INTENT.test(before) || /\bkl[. ]/.test(before);
+    return hasScheduleContext && !/^\s*(?:arbetsdag|dagar|veckor|minut|arbetsveck|år|kr\b)/i.test(after)
+      ? [{ value: normalizedTime(match), weekdays }] : [];
+  });
+}
+
+function independentlyScopedFactClauses(
+  prompt: string, knownRoutes: readonly string[] | undefined,
+): Array<{ text: string; routes: string[] }> {
+  const sentences = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u);
+  const sharedNamedRoutes = Array.from(new Set(sentences.filter((part) =>
+    /(?:båda|bägge|both)\s+(?:uppgift|fakta|ändring|sidor|rutt|facts?|changes?|pages?|routes?)/i.test(part),
+  ).flatMap(namedRoutes)));
+  const asksBothPages = /(?:båda|bägge|both)\s+(?:sidor|rutt|pages?|routes?)|på både.{0,80}(?:startsidan|hemsidan).{0,80}(?:sida|rutt)/i.test(prompt);
+  const sharedRoutes = sharedNamedRoutes.length ? sharedNamedRoutes
+    : asksBothPages && knownRoutes?.length === 2 ? Array.from(knownRoutes) : [];
+  return sentences.flatMap((sentence) => {
+    const parts = sentence.split(/\s+(?:och|samt|and)\s+(?=(?:(?:ändra|byt|uppdatera|change|update)\s+)?(?:öppettid|opening hours|business hours|pris(?:et|erna)?\b|(?:the\s+)?price\b))/i);
+    const routesByPart = parts.map(namedRoutes);
+    const tailRoutes = routesByPart.at(-1) ?? [];
+    const coordinatedFacts = parts.length > 1 && tailRoutes.length > 1 &&
+      routesByPart.slice(0, -1).every((local) => local.length === 0);
+    return parts.map((text, index) => ({
+      text,
+      routes: routesByPart[index].length ? routesByPart[index] : sharedRoutes.length ? sharedRoutes
+        : coordinatedFacts ? tailRoutes : [],
+    }));
+  });
 }
 
 const normalizedPrice = (text: string) => text.replace(/[^\d]/g, "");
@@ -104,27 +176,49 @@ export function createCustomerRenderPlan(params: {
     /filter|tabbar|\btabs\b|(?:byt|växl|toggle|switch).{0,80}(?:knapp|button|kontroll|control)|(?:knapp|button|kontroll|control).{0,100}(?:byt|växl|toggle|switch)/i.test(part),
   );
   const checks: CustomerRenderCheck[] = [];
-  const hoursClauses = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u).filter((clause) => HOURS_INTENT.test(clause));
-  if (hoursClauses.length) {
-    // When both old and new ranges are quoted, take the target after "till".
-    for (const clause of hoursClauses) {
-      const hourClause = clause.slice(clause.search(HOURS_INTENT));
-      const [old, target] = hourClause.split(/\b(?:till|to)\b/i);
-      const replaces = target ? visibleOpeningHours(old) : [];
-      for (const value of new Set(visibleOpeningHours(target ?? old))) {
-        checks.push({ kind: "opening_hours", value, routes, replaces: replaces.filter((range) => range !== value) });
+  const factClauses = independentlyScopedFactClauses(prompt, params.knownRoutes);
+  const hoursClauses = factClauses.filter(({ text }) => HOURS_INTENT.test(text));
+  let ambiguousHours = false;
+  for (const { text: clause, routes } of hoursClauses) {
+    const groups = weekdayGroups(clause);
+    const switchWord = Array.from(clause.matchAll(/\b(?:till|to)\b/gi)).find(({ index }) =>
+      !groups.some((group) => group.start < index && index < group.end));
+    const old = switchWord ? clause.slice(0, switchWord.index) : "";
+    const target = switchWord ? clause.slice(switchWord.index + switchWord[0].length) : clause;
+    const oldGroups = weekdayGroups(old);
+    const targetGroups = weekdayGroups(target);
+    const oldValues = Array.from(old.matchAll(HOURS), (match) => ({
+      value: normalizedTime(match),
+      weekdays: adjacentWeekdays(old, match.index) ?? (oldGroups.length === 1 ? oldGroups[0].weekdays : undefined),
+    }));
+    for (const match of target.matchAll(HOURS)) {
+      const value = normalizedTime(match);
+      const weekdays = adjacentWeekdays(target, match.index) ?? (targetGroups.length === 1 ? targetGroups[0].weekdays
+        : targetGroups.length === 0 && oldGroups.length === 1 ? oldGroups[0].weekdays : undefined);
+      if (!weekdays && groups.length) {
+        ambiguousHours = true;
+        continue;
       }
+      const relevantOld = oldValues.filter((previous) =>
+        !previous.weekdays || !weekdays || previous.weekdays.some((day) => weekdays.includes(day)));
+      if (relevantOld.length < oldValues.length) ambiguousHours = true;
+      checks.push({ kind: "opening_hours", value, routes, weekdays,
+        replaces: relevantOld.map((previous) => previous.value).filter((range) => range !== value) });
     }
   }
-  for (const match of prompt.matchAll(PRICE_UPDATE)) {
-    const [, old, target] = match;
-    const prefix = prompt.slice(Math.max(0, match.index - 100), match.index);
-    const context = prefix.match(/(?:Ändra|Byt|Uppdatera|Change|Update)\s+([^.!?\n]{2,60})\s+$/i)?.[1]
-      ?.trim().replace(/^(?:priset\s+(?:för|på)|(?:the\s+)?price\s+(?:of|for))\s+/i, "");
-    if (!context) continue;
-    const value = normalizedPrice(target);
-    const replaced = normalizedPrice(old);
-    checks.push({ kind: "price", value, context, routes, replaces: replaced === value ? [] : [replaced] });
+  for (const { text: clause, routes } of factClauses) {
+    for (const match of clause.matchAll(PRICE_UPDATE)) {
+      const [, old, target] = match;
+      const prefix = clause.slice(Math.max(0, match.index - 100), match.index);
+      const priceOf = /^(?:priset\s+(?:för|på)|(?:the\s+)?price\s+(?:of|for))\s+/i;
+      const namedService = prefix.match(/(?:Ändra|Byt|Uppdatera|Change|Update)\s+([^.!?\n]{2,60})\s+$/i)?.[1] ??
+        (priceOf.test(prefix.trim()) ? prefix : undefined);
+      const context = namedService?.trim().replace(priceOf, "");
+      if (!context) continue;
+      const value = normalizedPrice(target);
+      const replaced = normalizedPrice(old);
+      checks.push({ kind: "price", value, context, routes, replaces: replaced === value ? [] : [replaced] });
+    }
   }
   for (const value of preservedContactLiterals(prompt, preserveEvidence)) {
     const clause = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u)
@@ -140,7 +234,7 @@ export function createCustomerRenderPlan(params: {
         emailLiterals(last).length > 0) continue;
     checks.push({ kind: "requested_text", value: last, routes: namedRoutes(clause) });
   }
-  const unsupported = (hoursClauses.length > 0 && !checks.some(({ kind }) => kind === "opening_hours")) ||
+  const unsupported = ambiguousHours || (hoursClauses.length > 0 && !checks.some(({ kind }) => kind === "opening_hours")) ||
     ((preserveEvidence?.length || (PRESERVE.test(prompt) && CONTACT.test(prompt))) && checks.length === 0) ||
     (params.isFollowUp && Boolean(prompt.trim()) && checks.length === 0 && !motion);
   return { checks: checks.slice(0, 8), unsupported: Boolean(unsupported || checks.length > 8), knownRoutes: params.knownRoutes, motion,
@@ -158,6 +252,7 @@ export function observeCustomerRender(
   const hours = hourValuesOnPage(text);
   const prices = Array.from(text.matchAll(PRICE));
   const priceMatches: number[] = [];
+  const unobservedHoursChecks: number[] = [];
   // A contact can appear under a generic "E-post" label. An invisible mailto
   // or an address only in script/metadata must not satisfy the visible check.
   const contacts = new Set(emailLiterals([text, ...visible.mailLinks].join(" ")));
@@ -165,9 +260,21 @@ export function observeCustomerRender(
     ...target,
     openingHours: hours.length > 0,
     priceMatches,
-    present: plan.checks.map(({ kind, value, replaces, context }, index) => {
+    unobservedHoursChecks,
+    present: plan.checks.map(({ kind, value, replaces, context, weekdays }, index) => {
+      if (kind === "opening_hours" && weekdays) {
+        const observedDays = weekdays.map((day) => hours.filter((entry) => entry.weekdays?.includes(day)).map(({ value }) => value));
+        const contradicted = observedDays.some((ranges) => ranges.length &&
+          (!ranges.includes(value) || replaces?.some((old) => ranges.includes(old))));
+        if (contradicted) return false;
+        if (observedDays.some((ranges) => ranges.length === 0)) {
+          unobservedHoursChecks.push(index);
+          return false;
+        }
+        return true;
+      }
       if (kind === "opening_hours" || kind === "price") {
-        const rendered = kind === "opening_hours" ? hours : prices.filter((match) => context &&
+        const rendered = kind === "opening_hours" ? hours.map(({ value }) => value) : prices.filter((match) => context &&
           text.slice(Math.max(0, match.index - 110), match.index + 60).includes(normalizeVisible(context)),
         ).map(([, price]) => normalizedPrice(price));
         const current = rendered.includes(value);
@@ -230,7 +337,7 @@ export function assessCustomerRender(params: {
       for (const viewport of ["desktop", "mobile"] as const) {
         const row = find(route, viewport);
         checks.push({ kind: check.kind, route, viewport,
-          status: row ? (row.present[index] ? "present" : "missing") : "unobserved" });
+          status: !row || row.unobservedHoursChecks?.includes(index) ? "unobserved" : row.present[index] ? "present" : "missing" });
       }
     }
   });

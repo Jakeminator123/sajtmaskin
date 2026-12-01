@@ -130,7 +130,7 @@ describe("evidence of a rendered customer change", () => {
     });
     const observations = ["/", "/besok"].flatMap((route) => (["desktop", "mobile"] as const).map((viewport) =>
       observeCustomerRender(plan, { route, viewport }, {
-        text: route === "/besok" ? "Pendlarservice 690 kr. Öppettider 11–19" : "Pendlarservice 790 kr. Öppettider 11–19",
+        text: route === "/besok" ? "Pendlarservice 690 kr. Öppettider tisdag–fredag 11–19" : "Pendlarservice 790 kr. Öppettider tisdag–fredag 11–19",
         mailLinks: [],
       })));
     expect(assessCustomerRender({ plan, observations, startRoute: "/" })).toMatchObject({
@@ -148,6 +148,62 @@ describe("evidence of a rendered customer change", () => {
       .toBe("/");
     expect(createCustomerRenderPlan({ prompt: "Ändra färgtemat. Behåll de tre filtren.", isFollowUp: true }).controlRoute)
       .toBeUndefined();
+  });
+
+  it("scopes old and new hours to the ordered weekday", () => {
+    const plan = createCustomerRenderPlan({
+      prompt: "Ändra öppettiderna för måndag från 09–17 till 10–18 på /kontakt.",
+      isFollowUp: true,
+    });
+    const check = (text: string) => assessCustomerRender({
+      plan, startRoute: "/", observations: (["desktop", "mobile"] as const).map((viewport) =>
+        observeCustomerRender(plan, { route: "/kontakt", viewport }, { text, mailLinks: [] })),
+    });
+    expect(check("Måndag 10–18 Fredag 09–17").status).toBe("passed");
+    expect(check("Måndag 09–17 Fredag 10–18").status).toBe("mismatch");
+    expect(check("Fredag 10–18").status).toBe("unverified");
+    expect(check("Öppettider 10–18 Fredag 09–17").status).toBe("unverified");
+  });
+
+  it("requires the whole ordered day group and accepts standard abbreviated labels", () => {
+    const plan = createCustomerRenderPlan({
+      prompt: "Ändra öppettider från tisdag till fredag 10–18 till tisdag–fredag 11–19 på /.",
+      isFollowUp: true,
+    });
+    const check = (text: string) => assessCustomerRender({
+      plan, startRoute: "/", observations: (["desktop", "mobile"] as const).map((viewport) =>
+        observeCustomerRender(plan, { route: "/", viewport }, { text, mailLinks: [] })),
+    });
+    expect(check("Mån. 10–18 Tis–fre: kl. 11–19").status).toBe("passed");
+    expect(check("Tis–tor 11–19 Fre 10–18").status).toBe("mismatch");
+    expect(check("Tis 11–19 Ons 11–19 Fre 11–19").status).toBe("unverified");
+  });
+
+  it("pins price and hours to their own routes in a compound request", () => {
+    const plan = createCustomerRenderPlan({
+      prompt: "Ändra öppettiderna för måndag från 09–17 till 10–18 på /kontakt och priset för Baspaket från 500 kr till 650 kr på /priser.",
+      isFollowUp: true,
+    });
+    expect(plan.checks.map(({ kind, routes }) => [kind, routes])).toEqual([
+      ["opening_hours", ["/kontakt"]], ["price", ["/priser"]],
+    ]);
+    const observations = ["/priser", "/kontakt"].flatMap((route) => (["desktop", "mobile"] as const).map((viewport) =>
+      observeCustomerRender(plan, { route, viewport }, {
+        text: route === "/kontakt" ? "Mån 10–18" : "Baspaket 650 kr",
+        mailLinks: [],
+      })));
+    expect(assessCustomerRender({ plan, observations, startRoute: "/" }).status).toBe("passed");
+  });
+
+  it("shares both known pages when the request explicitly names both pages together", () => {
+    const plan = createCustomerRenderPlan({
+      prompt: "Ändra Pendlarservice från 690 kr till 790 kr och öppettiderna från tisdag–fredag 10–18 till tisdag–fredag 11–19. Uppdatera båda uppgifterna på både startsidan och den separata sidan Besök.",
+      isFollowUp: true,
+      knownRoutes: ["/", "/besok"],
+    });
+    expect(plan.checks.map(({ kind, routes }) => [kind, routes])).toEqual([
+      ["opening_hours", ["/", "/besok"]], ["price", ["/", "/besok"]],
+    ]);
   });
 
   it("only credits a uniquely probed control in the same site route", () => {

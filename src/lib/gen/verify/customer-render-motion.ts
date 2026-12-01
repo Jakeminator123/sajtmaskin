@@ -125,6 +125,49 @@ async function movePointerAway(page: Page, target: Locator): Promise<boolean> {
   return !await target.evaluate((element) => element.matches(":hover"), undefined, { timeout: 500 });
 }
 
+async function verifyPriceAnchor(
+  page: Page, target: Locator, routeCurrent: () => boolean, deadlineAt: number,
+): Promise<CustomerMotionEvidence["anchor"]> {
+  const snapshot = () => target.evaluate((element) => {
+    if (!(element instanceof HTMLAnchorElement)) return { kind: "contradicted" as const };
+    const destination = new URL(element.href, location.href);
+    if (destination.origin !== location.origin || !destination.hash) return { kind: "contradicted" as const };
+    const withoutTrailingSlash = (path: string) => path.endsWith("/") ? path.slice(0, -1) : path;
+    if (withoutTrailingSlash(destination.pathname) !== withoutTrailingSlash(location.pathname)) {
+      return { kind: "unobserved" as const };
+    }
+    const id = decodeURIComponent(destination.hash.slice(1));
+    const section = document.getElementById(id);
+    if (!section || !(/pris|price/i.test(id) || /pris|price/i.test(section.innerText.slice(0, 600)))) {
+      return { kind: "contradicted" as const };
+    }
+    const bounds = section.getBoundingClientRect();
+    const style = getComputedStyle(section);
+    return { kind: "target" as const, visible: bounds.width > 0 && bounds.height > 0 &&
+      bounds.bottom > 0 && bounds.top < innerHeight && style.visibility === "visible" && style.opacity !== "0",
+      currentHash: location.hash, expectedHash: destination.hash, scrollY };
+  }, undefined, { timeout: 500 });
+
+  if (Date.now() + 1_200 >= deadlineAt || !routeCurrent()) return "unobserved";
+  // Let Playwright's own scrolling settle before measuring the effect of
+  // the actual user click. The browser's request gate is already sealed.
+  await target.scrollIntoViewIfNeeded({ timeout: 500 });
+  const before = await snapshot();
+  if (before.kind !== "target") return before.kind;
+  await target.click({ timeout: 750 });
+  const observeUntil = Date.now() + 1_100;
+  while (Date.now() < Math.min(observeUntil, deadlineAt)) {
+    if (!routeCurrent()) return "unobserved";
+    const after = await snapshot();
+    if (after.kind !== "target" || after.expectedHash !== before.expectedHash) return "unobserved";
+    const hashChanged = before.currentHash !== after.currentHash && after.currentHash === before.expectedHash;
+    const scrolledToTarget = !before.visible && Math.abs(after.scrollY - before.scrollY) > 1;
+    if (after.visible && (hashChanged || scrolledToTarget)) return "observed";
+    await page.waitForTimeout(80);
+  }
+  return Date.now() < deadlineAt && before.currentHash !== before.expectedHash ? "contradicted" : "unobserved";
+}
+
 export async function probeCustomerMotion(input: {
   browser: Browser;
   previewUrl: string;
@@ -150,22 +193,12 @@ export async function probeCustomerMotion(input: {
     if (!opened) return;
     const { page, sealNetwork } = opened;
     const routeCurrent = () => customerSiteRoute(previewUrl, page.url()) === plan.route;
+    let anchorTarget: Locator | null = null;
     try {
       const target = await locateMotionTarget(page, plan, homePath);
       if (!target || !routeCurrent()) return;
       sealNetwork();
-      if (!reduced && plan.preserveAnchor) {
-        evidence.anchor = await target.evaluate((element) => {
-          if (!(element instanceof HTMLAnchorElement)) return "contradicted";
-          const destination = new URL(element.href, location.href);
-          if (destination.origin !== location.origin || !destination.hash) return "contradicted";
-          if (destination.pathname.replace(/\/$/, "") !== location.pathname.replace(/\/$/, "")) return "unobserved";
-          const id = decodeURIComponent(destination.hash.slice(1));
-          const section = document.getElementById(id);
-          return section && (/pris|price/i.test(id) || /pris|price/i.test(section.innerText.slice(0, 600)))
-            ? "observed" : "contradicted";
-        }, undefined, { timeout: 500 });
-      }
+      if (!reduced && plan.preserveAnchor) anchorTarget = target;
       async function hover() {
         if (!enoughTime() || !await movePointerAway(page, target!)) return null;
         const baseline = await motionFrames(target!, 100, 500);
@@ -217,6 +250,10 @@ export async function probeCustomerMotion(input: {
     } catch {
       // Navigation, ambiguity and an exhausted probe are not evidence of failure.
     } finally {
+      if (anchorTarget) {
+        evidence.anchor = await verifyPriceAnchor(page, anchorTarget, routeCurrent, deadlineAt)
+          .catch(() => "unobserved");
+      }
       await page.close().catch(() => undefined);
     }
   }
