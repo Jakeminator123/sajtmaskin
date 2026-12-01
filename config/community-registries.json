@@ -50,7 +50,8 @@
     "sectionMappings": {
       "hero": ["saas-hero"],
       "pricing": ["pricing-section"],
-      "faq": ["faq-accordion"]
+      "faq": ["faq-accordion"],
+      "menu": ["restaurant-menu-list", "restaurant-menu-tabs"]
     }
   },
   {

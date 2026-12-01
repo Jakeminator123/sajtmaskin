@@ -289,7 +289,7 @@ export async function fetchRegistryIndex(style?: string): Promise<RegistryIndex>
 
 export async function fetchRegistryIndexWithOptions(
   style?: string,
-  options: { force?: boolean; source?: string } = {},
+  options: { force?: boolean; source?: string; signal?: AbortSignal } = {},
 ): Promise<RegistryIndex> {
   const force = Boolean(options.force);
   const sourceKey = options.source?.trim() || "official";
@@ -301,7 +301,10 @@ export async function fetchRegistryIndexWithOptions(
     typeof window === "undefined"
       ? buildRegistryIndexUrl(style)
       : buildRegistryProxyIndexUrl(style, { force, source: options.source });
-  const response = await fetch(url, force ? { cache: "no-store" } : undefined);
+  const response = await fetch(url, force || options.signal ? {
+    ...(force && { cache: "no-store" }),
+    ...(options.signal && { signal: options.signal }),
+  } : undefined);
 
   if (!response.ok) {
     const details = await parseRegistryError(response);
@@ -354,7 +357,7 @@ export function isUsableRegistryItem(data: ShadcnRegistryItem | null | undefined
 async function fetchRegistryItemViaFallback(
   name: string,
   explicitStyle: string | undefined,
-  options: { force?: boolean; source?: string } = {},
+  options: { force?: boolean; source?: string; signal?: AbortSignal } = {},
 ): Promise<ShadcnRegistryItem> {
   const force = Boolean(options.force);
   const styles = explicitStyle ? [explicitStyle] : getStyleFallbackChain();
@@ -362,13 +365,17 @@ async function fetchRegistryItemViaFallback(
   let lastError: Error | null = null;
 
   for (const style of styles) {
+    options.signal?.throwIfAborted();
     const url =
       typeof window === "undefined"
         ? buildRegistryItemUrl(name, style)
         : buildRegistryProxyItemUrl(name, style, { force, source: options.source });
     let response: Response;
     try {
-      response = await fetch(url, force ? { cache: "no-store" } : undefined);
+      response = await fetch(url, force || options.signal ? {
+        ...(force && { cache: "no-store" }),
+        ...(options.signal && { signal: options.signal }),
+      } : undefined);
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
       continue;
@@ -412,7 +419,7 @@ export async function fetchRegistryItem(name: string, style?: string): Promise<S
 export async function fetchRegistryItemWithOptions(
   name: string,
   style?: string,
-  options: { force?: boolean; source?: string } = {},
+  options: { force?: boolean; source?: string; signal?: AbortSignal } = {},
 ): Promise<ShadcnRegistryItem> {
   const force = Boolean(options.force);
   const sourceKey = options.source?.trim() || "official";

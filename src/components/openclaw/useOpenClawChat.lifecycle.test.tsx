@@ -44,6 +44,29 @@ afterEach(() => {
 });
 
 describe("useOpenClawChat — turn ownership", () => {
+  it.each(["Visa två menyblock för en kvällskrog", "Nej tack, jag avstår båda"])(
+    "keeps registry advice and rejection read-only even when the gateway emits a build action (%s)",
+    async (prompt) => {
+      const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        reply('Här är ett svar. <openclaw-action>{"type":"start_build","prompt":"Bygg menyn"}</openclaw-action>'),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      useOpenClawStore.setState({
+        editEnabled: true,
+        powersOn: true,
+        grantedPowers: ["armed_autonomy"],
+      });
+      const { result } = renderHook(() => useOpenClawChat());
+      await act(async () => { await result.current.send(prompt, { allowBuild: true }); });
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).buildConsent).toBe(false);
+      expect(useOpenClawStore.getState().messages).toEqual([
+        expect.objectContaining({ role: "user", allowBuild: false }),
+        expect.objectContaining({ role: "assistant", content: "Här är ett svar.", consentAtSend: false }),
+      ]);
+    },
+  );
+
   it("internal README examples cannot revoke a real user's grants or bounded continuation", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply("Råd efter filläsning")));
     const mandate = { mode: "followups" as const, remaining: 2, createdAt: Date.now() - 1000, reason: "Explicit old order" };

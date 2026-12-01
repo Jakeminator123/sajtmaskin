@@ -72,9 +72,24 @@ fel retryas inte.
 Gatewayn använder varje agents `thinkingDefault`. Snabba interna hjälpanrop
 har också en egen låg resonemangsnivå i den genererade konfigurationen.
 
-Alla tre agentmål har `session_status` som enda tillåtna gatewayverktyg.
+Alla tre agentmål har normalt `session_status` som enda tillåtna gatewayverktyg.
 Sajtmaskin verkställer snabbändringar, byggen och reparationer genom sina
 versionshanterade byggkommandon och chattens befogenheter.
+
+## Registerpilot
+
+En gateway avsedd för Preview kan aktivera de skrivskyddade verktygen
+`shadcn__search_registry` och `shadcn__read_registry_item` för Sajtagenten.
+Sätt `SAJTAGENT_SHADCN_MCP_URL` till Preview-appens
+`/api/openclaw/registry-mcp` och samma separata
+`SAJTAGENT_SHADCN_MCP_TOKEN` i gatewayns och Preview-appens servermiljöer.
+Gatewayn skickar token som Bearer över Streamable HTTP. Alinas profil har
+fortsatt enbart `session_status`. [OpenClaws MCP-klient](https://docs.openclaw.ai/tools/mcp).
+
+1. Kör `openclaw mcp probe shadcn` i pilotgatewayns miljö. Kontrollera att den listar två verktyg.
+2. Skriv ”Visa två menyblock för en kvällskrog och föreslå ett typsnitt” i den vanliga byggarchatten. Appens `[shadcn/mcp]`-logg ska visa en sökning och en läsning av var och en av de två föreslagna posterna. Kontrollera mobil- och datorbeskrivningen och eventuella förhandsbilder.
+3. Skriv ”Nej tack, jag avstår båda”. Kontrollera att antalet sajtversioner är oförändrat efter båda turerna.
+4. Prova med pilotens MCP-server otillgänglig. Agenten ska kunna beskriva en lokal lösning och kundchattens versionsantal ska vara oförändrat.
 
 ## Dashboard-inloggning
 

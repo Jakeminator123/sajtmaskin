@@ -55,7 +55,9 @@ COPY generate-config.mjs /usr/local/lib/openclaw/generate-config.mjs
 
 # Check the generated config with the exact package in the image, without provider credentials.
 RUN config_check_dir="$(mktemp -d)" \
- && OPENCLAW_GATEWAY_TOKEN=image-config-check node /usr/local/lib/openclaw/generate-config.mjs "$config_check_dir/openclaw.json" "$config_check_dir" \
+ && OPENCLAW_GATEWAY_TOKEN=image-config-check SAJTAGENT_SHADCN_MCP_TOKEN=image-mcp-check \
+      SAJTAGENT_SHADCN_MCP_URL=http://127.0.0.1:3000/api/openclaw/registry-mcp \
+      node /usr/local/lib/openclaw/generate-config.mjs "$config_check_dir/openclaw.json" "$config_check_dir" \
  && OPENCLAW_STATE_DIR="$config_check_dir" OPENCLAW_CONFIG_PATH="$config_check_dir/openclaw.json" openclaw config validate \
  && rm -rf -- "$config_check_dir"
 

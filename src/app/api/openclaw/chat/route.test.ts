@@ -159,6 +159,26 @@ it("sends the gateway an accurate Auto role and movable builder views", async ()
   expect(systemPrompt).not.toContain("Builder-vyn har tre kolumner");
 });
 
+it.each([
+  ["Visa två menyblock för en kvällskrog", "shadcn__read_registry_item"],
+  ["Nej tack, jag avstår båda", "Kunden avstår från förslagen"],
+])("dispatches registry advice or refusal to the real agent route as read-only (%s)", async (content, marker) => {
+  const messages = [{ role: "user", content }];
+  mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+  const response = await POST(request(JSON.stringify({
+    messages,
+    context: { chatId: "my-chat", page: "builder" },
+    buildConsent: true,
+  })));
+  expect(response.status).toBe(200);
+  const call = mocks.gateway.mock.calls[0]?.[0] as {
+    body: { messages: { role: string; content: string }[] };
+  };
+  const advice = call.body.messages.find((message) => message.role === "system" && message.content.includes(marker));
+  expect(advice?.content).toContain("åtgärdsblock");
+  expect(call.body.messages.at(-1)).toEqual({ role: "user", content });
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.powers = { any: false, armedAutonomy: false };
