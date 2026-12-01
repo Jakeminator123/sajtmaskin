@@ -131,13 +131,16 @@ describe("codegen consumes the same effective metadata without late promotion", 
     const request = "Sätt tillbaka loggan och behåll de nya navigatorknapparna";
     const previousFiles = [{ path: "components/header.tsx", content: "<nav>Two buttons</nav>", language: "tsx" }];
     const olderFiles = [{ ...previousFiles[0], content: '<nav><img src="/logo.svg" /></nav>' }];
+    const activeRevision = "a".repeat(32);
+    const sourceRevision = "b".repeat(32);
     const makeVersion = (id: string, version_number: number, files: typeof previousFiles) => ({
       id, version_number, files_json: JSON.stringify(files), chat_id: input.chatId, message_id: "m-" + id,
+      files_revision: id === "current" ? activeRevision : sourceRevision,
     }) as Version;
     input.engineChat.messages.push({
       chat_id: input.chatId, id: "m-current", role: "assistant", content: "Navigation updated.",
       token_count: null, created_at: "",
-      ui_parts: [buildVersionSnapshotSourcePart("current", "older")],
+      ui_parts: [buildVersionSnapshotSourcePart("current", { versionId: "older", filesRevision: sourceRevision })],
     });
     vi.mocked(resolveOrchestrationBase).mockResolvedValue({
       resolvedScaffold: null, routePlan: { routes: [] },
@@ -157,6 +160,7 @@ describe("codegen consumes the same effective metadata without late promotion", 
       optimizedMessage: "## Current Project Files\n" + previousFiles[0].content + "\n\n" + request,
       hasFollowUpBase: true,
       previousVersionId: "current",
+      previousFilesRevision: activeRevision,
       versionExcerptBudget: 600,
       previousFiles,
       existingVersionsForChat: [
@@ -170,6 +174,7 @@ describe("codegen consumes the same effective metadata without late promotion", 
     expect(generated.pipeline.prompt).toContain("<nav>Two buttons</nav>");
     expect(generated.pipeline.prompt.endsWith(request)).toBe(true);
     expect(generated.previousVersionId).toBe("current");
+    expect(generated.previousFilesRevision).toBe(activeRevision);
     expect(generated.previousFiles).toBe(previousFiles);
     expect(resolveOrchestrationBase).toHaveBeenCalledWith(
       expect.objectContaining({ prompt: expect.not.stringContaining("/logo.svg") }),

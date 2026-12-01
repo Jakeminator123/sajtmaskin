@@ -83,6 +83,8 @@ export interface FinalizeParams {
    * Preflight uses this for env-key fallback — never `getLatestVersion(chatId)`.
    */
   previousVersionId?: string | null;
+  /** DB revision for the source snapshot used when building the follow-up. */
+  previousFilesRevision?: string | null;
   /**
    * `selected_dossier_env_keys` from that same base row. When set (including
    * `[]`), preflight must not read another version.

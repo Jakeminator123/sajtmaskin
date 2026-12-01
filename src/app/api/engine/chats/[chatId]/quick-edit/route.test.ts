@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getPreferredVersion, type Version } from "@/lib/db/chat-repository-pg";
+import { runQuickEdit } from "@/lib/gen/quick-edit";
+import { getVersionFilesSnapshot } from "@/lib/gen/version-manager";
 
 const getEngineChatByIdForRequest = vi.hoisted(() => vi.fn());
 
@@ -14,7 +17,7 @@ vi.mock("@/lib/db/chat-repository-pg", () => ({
   getPreferredVersion: vi.fn(),
 }));
 vi.mock("@/lib/gen/version-manager", () => ({
-  getVersionFiles: vi.fn(),
+  getVersionFilesSnapshot: vi.fn(),
   parseCodeFilesFromFilesJson: vi.fn(),
 }));
 vi.mock("@/lib/gen/quick-edit", () => ({ runQuickEdit: vi.fn() }));
@@ -42,6 +45,31 @@ describe("POST quick-edit", () => {
 
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ ok: false, error: "Quick edit failed" });
+  });
+
+  it("uses the revision from the same read as the edited files if the base changed in between", async () => {
+    const firstRevision = "1".repeat(32);
+    const editedRevision = "2".repeat(32);
+    const files = [{ path: "app/page.tsx", content: "<main>Current</main>", language: "tsx" }];
+    getEngineChatByIdForRequest.mockResolvedValue({ id: "chat-1", project_id: null });
+    vi.mocked(getPreferredVersion).mockResolvedValue({
+      id: "base", files_revision: firstRevision,
+    } as Version);
+    vi.mocked(getVersionFilesSnapshot).mockResolvedValue({
+      files, filesRevision: editedRevision,
+    } as NonNullable<Awaited<ReturnType<typeof getVersionFilesSnapshot>>>);
+    vi.mocked(runQuickEdit).mockResolvedValue({ ok: false, reason: "base_busy", message: "Busy" });
+    await POST(
+      new Request("http://localhost/api/engine/chats/chat-1/quick-edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ops: [{ kind: "delete_file", path: "app/page.tsx" }] }),
+      }),
+      { params: Promise.resolve({ chatId: "chat-1" }) },
+    );
+    expect(runQuickEdit).toHaveBeenCalledWith(expect.objectContaining({
+      baseFiles: files, baseFilesRevision: editedRevision,
+    }));
   });
 
   it.each([

@@ -15,6 +15,7 @@ import { isCurrentIntegrationMigrationHold } from "@/lib/gen/verify/stale-verifi
 import { readQuickBuilderBillingEntitlementId } from "@/lib/kostnadsfri/quick-builder-campaign";
 import {
   buildVersionSnapshotSourcePart,
+  isVersionSnapshotRevision,
   readVersionSnapshotSource,
 } from "@/lib/gen/context/version-snapshot-source";
 import {
@@ -32,6 +33,8 @@ function readVersionAssistantParts(executor: typeof db, chatId: string, versionI
       messageId: engineVersions.messageId,
       lifecycleStage: engineVersions.lifecycleStage,
       parentVersionId: engineVersions.parentVersionId,
+      filesRevision: engineVersions.filesRevision,
+      versionNumber: engineVersions.versionNumber,
     })
     .from(engineVersions)
     .leftJoin(
@@ -152,6 +155,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
     editKind?: string | null;
     /** Actual resolved file source, separate from the F3 anchor and minor-version group. */
     sourceVersionId?: string | null;
+    sourceFilesRevision?: string | null;
     instructionDossierSelection?: { selectedIds: unknown; removedCapabilities: unknown };
     /**
      * Selected dossiers' declared env keys, persisted on the version row so
@@ -222,11 +226,18 @@ export async function addAssistantMessageAndCreateDraftVersion(
       });
     }
     const sourceId = options.sourceVersionId;
-    const [source] = sourceId
-      ? await readVersionAssistantParts(executor, chatId, sourceId)
+    const sourceRevision = options.sourceFilesRevision;
+    const sourceQuery = sourceId ? readVersionAssistantParts(executor, chatId, sourceId) : null;
+    // Keep a matched source stable through the version/assistant transaction.
+    // Prompt assembly checks the revision again to catch later in-place edits.
+    const [source] = sourceQuery
+      ? await (isVersionSnapshotRevision(sourceRevision)
+          ? sourceQuery.for("share", { of: engineVersions })
+          : sourceQuery)
       : [];
-    if (sourceId && source) {
-      serverParts.push(buildVersionSnapshotSourcePart(version.id, sourceId));
+    if (sourceId && source && isVersionSnapshotRevision(sourceRevision) &&
+        source.filesRevision === sourceRevision && source.versionNumber < version.version_number) {
+      serverParts.push(buildVersionSnapshotSourcePart(version.id, { versionId: sourceId, filesRevision: sourceRevision }));
     }
     const selected = options.instructionDossierSelection;
     if (sourceId || selected) {
@@ -306,10 +317,14 @@ export async function addAssistantMessageAndUpdateExistingVersion(
     const [forkSource] = forkSourceId
       ? await readVersionAssistantParts(executor, chatId, forkSourceId)
       : [];
-    const sourceId = forkSource && forkSourceId
-      ? forkSourceId
-      : readVersionSnapshotSource(target?.uiParts, versionId);
-    if (sourceId) serverParts.push(buildVersionSnapshotSourcePart(versionId, sourceId));
+    const sourceRef = readVersionSnapshotSource(target?.uiParts, versionId);
+    if (target && sourceRef && sourceRef.versionId !== versionId) {
+      const [source] = await readVersionAssistantParts(executor, chatId, sourceRef.versionId)
+        .for("share", { of: engineVersions });
+      if (source?.filesRevision === sourceRef.filesRevision && source.versionNumber < target.versionNumber) {
+        serverParts.push(buildVersionSnapshotSourcePart(versionId, sourceRef));
+      }
+    }
     const inheritedIds = forkSource && forkSourceId
       ? readInstructionDossierIds(forkSource.uiParts, forkSourceId)
       : readInstructionDossierIds(target?.uiParts, versionId);

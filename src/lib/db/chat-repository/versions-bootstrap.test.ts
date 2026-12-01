@@ -65,7 +65,8 @@ vi.mock("../client", () => ({
         }
         state.versions.push({ id: state.wrongId ? " " : query.params[0], messageId: query.params[2],
           chatId: state.wrongChat ? "other-chat" : query.params[1],
-          filesRevision: state.revision, editKind: state.storedEditKind ?? query.params.at(-2) });
+          filesRevision: state.revision, versionNumber: state.versions.length + 1,
+          editKind: state.storedEditKind ?? query.params.at(-2) });
         state.order.push("version");
         return { rows: [{ id: query.params[0] }], rowCount: 1 };
       },
@@ -88,6 +89,8 @@ vi.mock("../client", () => ({
                   messageId: version.messageId,
                   lifecycleStage: version.lifecycleStage,
                   parentVersionId: version.parentVersionId,
+                  filesRevision: version.filesRevision,
+                  versionNumber: version.versionNumber,
                 }];
               };
               return Object.assign(rows(), { for: rows });
@@ -140,14 +143,17 @@ beforeEach(() => {
 
 describe("atomic trusted new finalize bootstrap", () => {
   it("binds exact snapshot source and preserves tracked instructions through neutral edits and repairs", async () => {
+    const sourceFilesRevision = "a".repeat(32);
+    state.revision = sourceFilesRevision;
     const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]", {
       instructionDossierSelection: { selectedIds: ["native-video-embed"], removedCapabilities: [] },
     });
     const child = await addAssistantMessageAndCreateDraftVersion("chat", "neutral", "[]", {
       sourceVersionId: root.version.id,
+      sourceFilesRevision,
     });
     const expected = [
-      { type: "version-snapshot-source", versionId: child.version.id, sourceVersionId: root.version.id },
+      { type: "version-snapshot-source", versionId: child.version.id, sourceVersionId: root.version.id, sourceFilesRevision },
       { type: "version-instruction-dossiers", versionId: child.version.id, dossierIds: ["native-video-embed"] },
     ];
     expect(child.message.ui_parts).toEqual(expected);
@@ -157,8 +163,27 @@ describe("atomic trusted new finalize bootstrap", () => {
 
     const unrelated = await addAssistantMessageAndCreateDraftVersion("other-chat", "new", "[]", {
       sourceVersionId: root.version.id,
+      sourceFilesRevision,
     });
     expect(unrelated.message.ui_parts).toBeNull();
+  });
+  it("omits unprovable snapshot metadata after a source changes, preserving file writes and dossier state", async () => {
+    const sourceFilesRevision = "a".repeat(32);
+    state.revision = sourceFilesRevision;
+    const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]", {
+      instructionDossierSelection: { selectedIds: ["native-video-embed"], removedCapabilities: [] },
+    });
+    const source = { sourceVersionId: root.version.id, sourceFilesRevision };
+    const { version } = await addAssistantMessageAndCreateDraftVersion("chat", "original", "[]", source);
+    state.versions[0].filesRevision = "b".repeat(32);
+    const raced = await addAssistantMessageAndCreateDraftVersion("chat", "built from A", "[]", source);
+    expect(raced.message.ui_parts).toEqual([
+      { type: "version-instruction-dossiers", versionId: raced.version.id, dossierIds: ["native-video-embed"] },
+    ]);
+    const repaired = await addAssistantMessageAndUpdateExistingVersion("chat", version.id, "repair", "[]");
+    expect(repaired.message.ui_parts).toEqual([
+      { type: "version-instruction-dossiers", versionId: version.id, dossierIds: ["native-video-embed"] },
+    ]);
   });
   it("inherits instructions using the parent only for a deterministic integrations fork", async () => {
     const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]", {
@@ -177,7 +202,6 @@ describe("atomic trusted new finalize bootstrap", () => {
       sourceVersionId: "fork",
     });
     expect(child.message.ui_parts).toEqual([
-      { type: "version-snapshot-source", versionId: child.version.id, sourceVersionId: "fork" },
       { type: "version-instruction-dossiers", versionId: child.version.id, dossierIds: ["native-video-embed"] },
     ]);
   });
