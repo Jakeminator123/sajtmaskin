@@ -12,8 +12,9 @@ const CLICKABLE = /klickbar|clickable|mailto:|länka|link to/i;
 const REPLACE = /(?<![\p{L}\d])(?:byt|ersätt|ändra|replace|change|update)\b/iu;
 const NEGATED_REPLACE = /(?<![\p{L}\d])(?:(?:byt|ersätt|ändra)\s+(?:inte|aldrig)|(?:do not|don['’]t|never)\s+(?:replace|change|update))(?![\p{L}\d])/iu;
 const OLD_CONTACT_VALUE = /(?<![\p{L}\d])(?:från|from|gammal|gamla|tidigare|nuvarande|befintlig(?:a|t)?|old|previous|current|existing)(?![\p{L}\d])/iu;
-const DISCARDED_CONTACT_VALUE = /(?<![\p{L}\d])(?:(?:fungerar|gäller|används|använd)\s+inte|fel\s+adress|(?:felaktig|ogiltig|kasserad)(?:a|e)?|wrong|invalid|obsolete|discarded|no\s+longer\s+(?:works?|valid|in\s+use)|(?:does\s+not|doesn['’]t)\s+work|(?:do\s+not|don['’]t)\s+use)(?![\p{L}\d])/iu;
+const DISCARDED_CONTACT_VALUE = /(?<![\p{L}\d])(?:fel\s+adress|(?:felaktig|ogiltig|kasserad)(?:a|e)?|wrong|invalid|obsolete|discarded)(?![\p{L}\d])/iu;
 const CONTACT_DESTINATION_COLON = /:\s*(?:mailto:\s*)?["'“”<]?\s*$/iu;
+const CONTACT_DESTINATION_END = /^\s*["'”>]?\s*\.?\s*$/u;
 const REMOVE = /(?<![\p{L}\d])(?:ta bort|dölj|sluta visa|visa inte|utelämna|remove|delete|hide|omit|do not show|don['’]t show|no visible)\b/iu;
 const STRUCTURED_ONLY = /(?:\b(?:bara|endast|enbart|only|exclusively)\b[^!?;\n]{0,90}\b(?:json[- ]?ld|structured data)\b|\b(?:json[- ]?ld|structured data)\b[^!?;\n]{0,35}\b(?:only|endast|enbart)\b)/i;
 const OTHER_ROLE = /referens(?:sajt|text|material)?|\breference\b|\bexample snippet\b|\b(?:avsändar|sender|reply-to|admin(?:istratörs)?notis|internal notification|api[- ]?key|env(?: var|[- ]?nyckel))\b/i;
@@ -82,8 +83,10 @@ export function readCustomerContactOrder(prompt: string, requestedQuotes: readon
         const [address] = addresses;
         if (addresses.length !== 1 || !address) continue;
         const prefix = clause.slice(0, clause.indexOf(address));
-        if (!CONTACT_DESTINATION_COLON.test(prefix) ||
-            OLD_CONTACT_VALUE.test(wording) || DISCARDED_CONTACT_VALUE.test(wording)) continue;
+        const suffix = clause.slice(prefix.length + address.length);
+        // A colon assigns a literal field value. Prose after it may describe an old address.
+        if (!CONTACT_DESTINATION_COLON.test(prefix) || !CONTACT_DESTINATION_END.test(suffix) ||
+            OLD_CONTACT_VALUE.test(prefix) || DISCARDED_CONTACT_VALUE.test(prefix)) continue;
       }
       const upcoming = new Set(selected.map((value) => value.toLowerCase()));
       for (const previous of addresses.map((value) => value.toLowerCase())) {

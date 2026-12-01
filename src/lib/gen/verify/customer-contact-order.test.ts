@@ -58,6 +58,7 @@ describe("explicit public contact address", () => {
     "Ändra e-postadressen, nuvarande: " + address,
     "Byt kontaktmejlen: " + address + " är den gamla adressen.",
     "Byt kontaktmejlen: info@firman.se fungerar inte längre",
+    "Ändra e-postadressen: info@firman.se ska ersättas.",
     "Byt kontaktmejlen: " + address + ", använd inte den.",
     "Byt kontaktmejlen, fel adress: " + address,
     "Ändra inte e-postadressen: " + address,
@@ -65,6 +66,14 @@ describe("explicit public contact address", () => {
   ])("leaves an old or ambiguous address out of the replacement requirements (%s)", (prompt) => {
     expect(readCustomerContactOrder(prompt).visible).toEqual([]);
     expect(requiredContactLiterals(prompt)).toEqual([]);
+  });
+
+  it("supports a colon value with a contact route and clickability in the instruction", () => {
+    const prompt = "Ändra den klickbara e-postadressen på /kontakt: mailto:hej@firman.se.";
+    const plan = createCustomerRenderPlan({ prompt, isFollowUp: true, knownRoutes: ["/", "/kontakt"] });
+    expect(plan.checks).toContainEqual({
+      kind: "requested_contact", value: "hej@firman.se", routes: ["/kontakt"], requireMailto: true,
+    });
   });
 
   it.each([
