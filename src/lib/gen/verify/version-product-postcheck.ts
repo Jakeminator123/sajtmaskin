@@ -88,11 +88,13 @@ function knownCustomerPageRoutes(filesJson: string): string[] | undefined {
   }
 }
 
-function snapshotPreserveEvidence(snapshot: Record<string, unknown> | null | undefined, versionId: string): string[] {
+function snapshotIntentEvidence(
+  snapshot: Record<string, unknown> | null | undefined, versionId: string, field: "preserve" | "requested",
+): string[] {
   if (snapshot?.customerIntentVersionId !== versionId) return [];
-  const intent = snapshot.customerIntent as { preserve?: unknown } | null;
-  if (!Array.isArray(intent?.preserve)) return [];
-  return intent.preserve.flatMap((item) =>
+  const evidence = (snapshot.customerIntent as Partial<Record<typeof field, unknown>> | null | undefined)?.[field];
+  if (!Array.isArray(evidence)) return [];
+  return evidence.flatMap((item) =>
     item && typeof item.evidence === "string" ? [item.evidence] : []).slice(0, 20);
 }
 const unavailable = (code: "claim_unavailable" | "lease_unavailable"): VersionProductPostcheckOutcome => ({ kind: "unavailable", code });
@@ -325,7 +327,8 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
       : undefined;
     const customerRenderPlan = checkCustomerOrder ? createCustomerRenderPlan({
       prompt: userRequest.text,
-      preserveEvidence: snapshotPreserveEvidence(chat?.orchestration_snapshot, version.id),
+      preserveEvidence: snapshotIntentEvidence(chat?.orchestration_snapshot, version.id, "preserve"),
+      requestedEvidence: snapshotIntentEvidence(chat?.orchestration_snapshot, version.id, "requested"),
       isFollowUp: version.version_number > 1,
       knownRoutes: knownCustomerPageRoutes(version.files_json),
     }) : undefined;

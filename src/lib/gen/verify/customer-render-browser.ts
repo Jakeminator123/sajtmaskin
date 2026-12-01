@@ -1,5 +1,6 @@
 import type { Browser, Page } from "playwright-core";
 
+import { emailLiterals } from "@/lib/builder/customer-contact-order";
 import { applyCaptureRequestGate } from "@/lib/capture/browser";
 import { observeCustomerRender, type CustomerRenderObservation, type CustomerRenderPlan } from "./customer-render-evidence";
 
@@ -76,6 +77,8 @@ export async function collectCustomerRenderObservation(input: {
             (!vertical || (rect.top < bounds.bottom && rect.bottom > bounds.top))));
       };
       const segments: string[] = [];
+      const mailLinkSelector = "a[href^='mailto:' i]";
+      const textByMailLink = new Map<HTMLAnchorElement, string[]>();
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       const range = document.createRange();
       for (let node = walker.nextNode(); node && segments.length < 2_500; node = walker.nextNode()) {
@@ -83,16 +86,37 @@ export async function collectCustomerRenderObservation(input: {
         const text = node.textContent?.trim();
         if (!element || !text || element.closest("script,style,noscript,template,svg")) continue;
         range.selectNodeContents(node);
-        if (shown(element, Array.from(range.getClientRects()))) segments.push(text);
+        if (!shown(element, Array.from(range.getClientRects()))) continue;
+        segments.push(text);
+        const link = element.closest<HTMLAnchorElement>(mailLinkSelector);
+        if (!link) continue;
+        const parts = textByMailLink.get(link);
+        if (parts) parts.push(text);
+        else textByMailLink.set(link, [text]);
       }
-      return {
-        text: segments.join(" "),
-        mailLinks: Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href^='mailto:' i]"))
-          .filter((link) => shown(link)).slice(0, 40).map((link) => link.getAttribute("href")?.slice(7).split("?")[0] ?? ""),
+      const links = Array.from(document.querySelectorAll<HTMLAnchorElement>(mailLinkSelector))
+        .filter((link) => shown(link)).slice(0, 40);
+      const destination = (link: HTMLAnchorElement) => {
+        const raw = link.getAttribute("href")?.slice(7).split("?")[0] ?? "";
+        try {
+          return decodeURIComponent(raw);
+        } catch {
+          return raw;
+        }
       };
+      const actionableLinks = links.flatMap((link) => {
+        if (link.getAttribute("aria-disabled") === "true" || getComputedStyle(link).pointerEvents === "none") return [];
+        const address = destination(link);
+        const label = (textByMailLink.get(link) ?? []).join(" ");
+        return address && label ? [{ address, label }] : [];
+      });
+      return { text: segments.join(" "), mailLinks: links.map(destination), actionableLinks };
     });
     if (!visible.text.trim()) return null;
-    return observeCustomerRender(plan, { route: expectedRoute, viewport }, visible);
+    const visiblyLinkedAddresses = visible.actionableLinks
+      .filter(({ address, label }) => emailLiterals(label).includes(address.toLowerCase()))
+      .map(({ address }) => address);
+    return observeCustomerRender(plan, { route: expectedRoute, viewport }, { ...visible, visiblyLinkedAddresses });
   } catch {
     return null;
   }

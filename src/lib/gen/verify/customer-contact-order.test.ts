@@ -1,0 +1,89 @@
+import type { Page } from "playwright-core";
+import { describe, expect, it } from "vitest";
+
+import { formatCustomerContactOrderForPrompt, readCustomerContactOrder } from "@/lib/builder/customer-contact-order";
+import { collectCustomerRenderObservation } from "./customer-render-browser";
+import { assessCustomerRender, createCustomerRenderPlan, customerContactRegressed } from "./customer-render-evidence";
+
+const address = "verkstad@tennochton.example";
+const tennInit = 'Bygg hela svenska startsidan för fiktiva Tenn & Ton, en liten verkstad i Malmö för analog ljudutrustning. Ge sajten ett eget redaktionellt uttryck inspirerat av restaurerade mätinstrument: varm elfenbensvit, mörkt kaffe, kopparaccent, monospaced detaljetiketter och tydlig typografi. En sida. Använd exakt en synlig huvudrubrik med texten "Ge din förstärkare ett andra liv". Ordmärket ska vara "Tenn & Ton". Menyn ska bestå av Tjänster, Så funkar det och Kontakt med ankare till faktiska sektioner. Knappen "Se hur vi jobbar" ska rulla till Så funkar det. Visa fakta i sina sektioner: felsökning från 399 kr, normalt besked inom 7–10 arbetsdagar, och kontakt via verkstad@tennochton.example. Visa en liten egen illustration av analog signal eller mätare om det hjälper designen. Håll allt på svenska och fungerande från mobil till desktop. Skapa inget formulär eller bokningssystem.';
+
+describe("explicit public contact address", () => {
+  it("uses the exact Tenn & Ton init order for the prompt and the rendered checklist", () => {
+    const prompt = formatCustomerContactOrderForPrompt(tennInit, ["kontakt via " + address]);
+    expect(prompt).toContain("Show " + JSON.stringify(address));
+    expect(prompt).toContain("mailto");
+    expect(prompt).toContain("normal visitor view");
+
+    const plan = createCustomerRenderPlan({ prompt: tennInit, knownRoutes: ["/"], isFollowUp: false });
+    expect(plan.checks).toContainEqual({ kind: "requested_contact", value: address, routes: [], requireMailto: true });
+    expect(assessCustomerRender({ plan, observations: [], startRoute: "/" }).status).toBe("unverified");
+  });
+
+  it("checks the displayed address on a replacement and releases the previous protection", () => {
+    const next = "service@tennochton.example";
+    const prompt = "Byt kontaktmejlen på /kontakt från " + address + " till " + next + " som klickbar e-postadress.";
+    const plan = createCustomerRenderPlan({ prompt, isFollowUp: true, preserveEvidence: [address] });
+    expect(plan.checks).toContainEqual({ kind: "requested_contact", value: next, routes: ["/kontakt"], requireMailto: true });
+    expect(plan.checks.some((check) => check.value === address)).toBe(false);
+    const current = [{ path: "components/footer.tsx", content: next }];
+    expect(customerContactRegressed(prompt, current, [])).toBe(true);
+    expect(customerContactRegressed(prompt, [{ path: "components/footer.tsx", content: address }], current)).toBe(false);
+  });
+
+  it.each([
+    "Visa e-postadressen " + address + ", men ta bort " + address + ".",
+    "Visa e-postadressen " + address + ", men visa bara mail i JSON-LD.",
+    "Visa e-postadressen " + address + " bara i JSON-LD.",
+  "Visa e-postadressen " + address + ". Enbart i JSON-LD.",
+  ])("honors an explicit removal or metadata-only order (%s)", (prompt) => {
+    expect(formatCustomerContactOrderForPrompt(prompt)).toBeUndefined();
+    const plan = createCustomerRenderPlan({ prompt, isFollowUp: true, preserveEvidence: [address] });
+    expect(plan.checks.some((check) => check.value === address)).toBe(false);
+    expect(customerContactRegressed(prompt, [{ path: "components/footer.tsx", content: address }], [])).toBe(false);
+  });
+
+  it("does not promote external references, notifications or ungrounded quote text into page content", () => {
+    const prompt = "På referenssajten står kontakt via kontakt@referensen.example. Skicka en intern notis till drift@example.com. Vi nämnde " + address + " i mötesanteckningarna.";
+    const order = readCustomerContactOrder(prompt, ["kontakt via kontakt@referensen.example", "Visa e-postadressen madeup@example.com"]);
+    expect(order.visible).toEqual([]);
+    expect(formatCustomerContactOrderForPrompt(prompt)).toBeUndefined();
+  });
+
+  it("treats words inside an ordered domain as address data", () => {
+    expect(readCustomerContactOrder("Visa kontakt via sender@reference.example.").visible).toMatchObject([
+      { address: "sender@reference.example" },
+    ]);
+  });
+
+  it("uses visible address text in the same usable mailto link, excluding metadata and hidden markup", async () => {
+    const plan = createCustomerRenderPlan({ prompt: tennInit, isFollowUp: false, knownRoutes: ["/"] });
+    const url = "https://preview.example/test-chat";
+    const page = { url: () => url, evaluate: async (run: () => unknown) => run() } as unknown as Page;
+    const rects = () => [new DOMRect(10, 10, 170, 20)];
+    const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
+    const elementRects = Object.getOwnPropertyDescriptor(Element.prototype, "getClientRects");
+    Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: rects });
+    Object.defineProperty(Element.prototype, "getClientRects", { configurable: true, value: rects });
+    const result = async (fixture: string) => {
+      document.body.innerHTML = '<main style="visibility:visible"><h1 style="visibility:visible">Tenn & Ton</h1>' + fixture + '</main>';
+      const observations = await Promise.all((["desktop", "mobile"] as const).map((viewport) => collectCustomerRenderObservation({
+        page, plan, previewUrl: url, expectedRoute: "/", viewport, hasErrorOverlay: () => false,
+      })));
+      return assessCustomerRender({ plan, observations: observations.flatMap((row) => row ? [row] : []), startRoute: "/" }).status;
+    };
+    try {
+      expect(await result('<script type="application/ld+json">{"email":"' + address + '"}</script>')).toBe("mismatch");
+      expect(await result('<div style="display:none"><a href="mailto:' + address + '">' + address + '</a></div>')).toBe("mismatch");
+      expect(await result('<p style="visibility:visible">' + address + '</p><a style="visibility:visible" href="mailto:' + address + '">Mejla</a>')).toBe("mismatch");
+      expect(await result('<p style="visibility:visible">' + address + '</p><a style="visibility:visible" href="mailto:' + address + '">annan-' + address + '</a>')).toBe("mismatch");
+      expect(await result('<a style="visibility:visible" href="mailto:' + address.replace("@", "%40") + '"><span style="visibility:visible">' + address + '</span></a>')).toBe("passed");
+    } finally {
+      if (rangeRects) Object.defineProperty(Range.prototype, "getClientRects", rangeRects);
+      else Reflect.deleteProperty(Range.prototype, "getClientRects");
+      if (elementRects) Object.defineProperty(Element.prototype, "getClientRects", elementRects);
+      else Reflect.deleteProperty(Element.prototype, "getClientRects");
+      document.body.innerHTML = "";
+    }
+  });
+});

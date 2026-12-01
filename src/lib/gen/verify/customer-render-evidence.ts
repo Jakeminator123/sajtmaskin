@@ -1,3 +1,4 @@
+import { emailLiterals, readCustomerContactOrder } from "@/lib/builder/customer-contact-order";
 import { assessCustomerMotion, createCustomerMotionPlan, type CustomerMotionEvidence, type CustomerMotionPlan } from "./customer-motion-contract";
 
 export type CustomerRenderCheck = {
@@ -5,12 +6,13 @@ export type CustomerRenderCheck = {
   routes: string[];
   weekdays?: number[];
 } & (
-  | { kind: "preserved_opening_hours"; value?: never; replaces?: never; context?: never }
+  | { kind: "preserved_opening_hours"; value?: never; replaces?: never; context?: never; requireMailto?: never }
   | {
-      kind: "opening_hours" | "price" | "preserved_contact" | "requested_text";
+      kind: "opening_hours" | "price" | "preserved_contact" | "requested_contact" | "requested_text";
       value: string;
       replaces?: string[];
       context?: string;
+      requireMailto?: boolean;
     }
 );
 
@@ -33,6 +35,7 @@ export type CustomerRenderObservation = {
   observedHours?: CustomerOpeningHours[];
   priceMatches?: number[];
   unobservedHoursChecks?: number[];
+  unobservedContactChecks?: number[];
 };
 
 export type CustomerRenderReceipt = {
@@ -49,7 +52,6 @@ export type CustomerRenderReceipt = {
   routesWithOpeningHours: Array<Pick<CustomerRenderObservation, "route" | "viewport" | "observedHours">>;
 };
 
-const EMAIL = /[a-z0-9.!#$%&'*+/=?^_{}|~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+/gi;
 const HOURS = /(?<![\d:.])([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s*[-–—−]\s*([01]?\d|2[0-3])(?:[:.]([0-5]\d))?(?!\d|[:.]\d)/g;
 const PRICE_UPDATE = /\bfrån\s+([\d .]+)\s*kr\s+till\s+([\d .]+)\s*kr\b/gi;
 const PRICE = /(?<!\d)(\d+(?:[. ]\d{3})*)\s*kr\b/gi;
@@ -60,10 +62,6 @@ const MAX_OBSERVED_OPENING_HOURS = 32;
 const PRESERVE = /(?:\b(?:behåll|bevara|låt|rör inte|ändra inte|keep|retain|preserve|leave|do not change)\b|oförändra|unchanged)/i;
 const TEXT_CHANGE = /ändra|uppdatera|byt|ersätt|lägg till|skriv|change|update|replace|add|write/i;
 const CONTACT = /kontakt|e-?post|mejl|mail|contact/i;
-
-function emailLiterals(value: string): string[] {
-  return Array.from(new Set(Array.from(value.matchAll(EMAIL), ([email]) => email.toLowerCase())));
-}
 
 function namedRoutes(prompt: string): string[] {
   return Array.from(new Set(Array.from(
@@ -263,10 +261,12 @@ export function preservedContactLiterals(prompt: string, preserveEvidence: reado
 export function createCustomerRenderPlan(params: {
   prompt: string;
   preserveEvidence?: readonly string[];
+  requestedEvidence?: readonly string[];
   isFollowUp: boolean;
   knownRoutes?: readonly string[];
 }): CustomerRenderPlan {
   const { prompt, preserveEvidence } = params;
+  const contactOrder = readCustomerContactOrder(prompt, params.requestedEvidence);
   const routes = namedRoutes(prompt);
   const motion = createCustomerMotionPlan(prompt, routes[0]);
   const activeControlRequested = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u).some((part) =>
@@ -339,7 +339,11 @@ export function createCustomerRenderPlan(params: {
       checks.push({ kind: "price", value, context, routes, replaces: replaced === value ? [] : [replaced] });
     }
   }
+  for (const { address, source, requireMailto } of contactOrder.visible) {
+    checks.push({ kind: "requested_contact", value: address.toLowerCase(), routes: namedFactRouteScope(source, undefined).routes, requireMailto });
+  }
   for (const value of preservedContactLiterals(prompt, preserveEvidence)) {
+    if (contactOrder.suppresses(value) || contactOrder.visible.some(({ address }) => address.toLowerCase() === value)) continue;
     const clause = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u)
       .find((part) => PRESERVE.test(part) && emailLiterals(part).includes(value));
     checks.push({ kind: "preserved_contact", value, routes: clause ? namedRoutes(clause) : [] });
@@ -366,13 +370,16 @@ const normalizeVisible = (text: string) => text.normalize("NFC").replace(/\s+/g,
 export function observeCustomerRender(
   plan: CustomerRenderPlan,
   target: Pick<CustomerRenderObservation, "route" | "viewport">,
-  visible: { text: string; mailLinks: string[] },
+  visible: { text: string; mailLinks: string[]; visiblyLinkedAddresses?: string[] },
 ): CustomerRenderObservation {
   const text = normalizeVisible(visible.text);
   const hours = hourValuesOnPage(text);
   const prices = Array.from(text.matchAll(PRICE));
   const priceMatches: number[] = [];
   const unobservedHoursChecks: number[] = [];
+  const unobservedContactChecks: number[] = [];
+  const displayedAddresses = new Set(emailLiterals(text));
+  const visiblyLinkedAddresses = new Set(emailLiterals((visible.visiblyLinkedAddresses ?? []).join(" ")));
   // A contact can appear under a generic "E-post" label. An invisible mailto
   // or an address only in script/metadata must not satisfy the visible check.
   const contacts = new Set(emailLiterals([text, ...visible.mailLinks].join(" ")));
@@ -382,8 +389,15 @@ export function observeCustomerRender(
     observedHours: readObservedOpeningHours(hours),
     priceMatches,
     unobservedHoursChecks,
-    present: plan.checks.map(({ kind, value, replaces, context, weekdays }, index) => {
+    unobservedContactChecks,
+    present: plan.checks.map(({ kind, value, replaces, context, weekdays, requireMailto }, index) => {
       if (kind === "preserved_opening_hours") return false;
+      if (kind === "requested_contact") {
+        if (!displayedAddresses.has(value)) return false;
+        if (!requireMailto) return true;
+        if (!visible.visiblyLinkedAddresses) unobservedContactChecks.push(index);
+        return visiblyLinkedAddresses.has(value);
+      }
       if (kind === "opening_hours" && weekdays) {
         const observedDays = weekdays.map((day) => hours.filter((entry) => entry.weekdays?.includes(day)).map(({ value }) => value));
         const contradicted = observedDays.some((ranges) => ranges.length &&
@@ -476,13 +490,16 @@ export function assessCustomerRender(params: {
         return;
       }
     }
-    if (!routes.size && check.kind === "preserved_contact") {
+    if (!routes.size && (check.kind === "preserved_contact" || check.kind === "requested_contact")) {
       // The order does not require the contact on every page. Require it to be
       // reachable and visible at each viewport, even if it is in a contact page.
       for (const viewport of ["desktop", "mobile"] as const) {
         const hit = params.observations.find((row) => row.viewport === viewport && row.present[index]);
         const complete = Boolean(params.plan.knownRoutes?.length &&
-          params.plan.knownRoutes.every((route) => find(route, viewport)));
+          params.plan.knownRoutes.every((route) => {
+            const row = find(route, viewport);
+            return row && !row.unobservedContactChecks?.includes(index);
+          }));
         checks.push({ kind: check.kind, route: hit?.route ?? params.startRoute, viewport,
           status: hit ? "present" : complete ? "missing" : "unobserved" });
       }
@@ -493,7 +510,7 @@ export function assessCustomerRender(params: {
       for (const viewport of ["desktop", "mobile"] as const) {
         const row = find(route, viewport);
         checks.push({ kind: check.kind, route, viewport,
-          status: !row || row.unobservedHoursChecks?.includes(index) ? "unobserved" : row.present[index] ? "present" : "missing" });
+          status: !row || row.unobservedHoursChecks?.includes(index) || row.unobservedContactChecks?.includes(index) ? "unobserved" : row.present[index] ? "present" : "missing" });
       }
     }
   });
@@ -510,12 +527,20 @@ export function assessCustomerRender(params: {
     ...(params.motion ? { motion: params.motion } : {}), routesWithOpeningHours };
 }
 
+export function requiredContactLiterals(prompt: string): string[] {
+  const order = readCustomerContactOrder(prompt);
+  return Array.from(new Set([
+    ...preservedContactLiterals(prompt).filter((address) => !order.suppresses(address)),
+    ...order.visible.map(({ address }) => address.toLowerCase()),
+  ]));
+}
+
 export function customerContactRegressed(
   prompt: string,
   before: readonly { path: string; content: string }[],
   after: readonly { path: string; content: string }[],
 ): boolean {
-  const protectedContacts = preservedContactLiterals(prompt);
+  const protectedContacts = requiredContactLiterals(prompt);
   if (!protectedContacts.length) return false;
   const afterByPath = new Map(after.map((file) => [file.path, file.content]));
   return before.some((file) => {

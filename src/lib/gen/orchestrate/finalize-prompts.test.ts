@@ -114,6 +114,29 @@ async function finalizeFollowUp(overrides: Record<string, unknown> = {}) {
   return finalizeOrchestrationPrompts(base, input);
 }
 
+describe("explicit contact in generator prompts", () => {
+  it.each([
+    { mode: "init", original: "Bygg Tenn & Tons startsida och visa kontakt via verkstad@tennochton.example.", expected: "verkstad@tennochton.example" },
+    { mode: "followUp", original: "Byt kontaktmejlen från verkstad@tennochton.example till service@tennochton.example som klickbar e-postadress.", expected: "service@tennochton.example" },
+  ] as const)("carries the exact original address through $mode assembly", async ({ mode, original, expected }) => {
+    const input = {
+      ...followUpInput(mode === "init" ? { previousFilesCount: 0 } : {}),
+      generationMode: mode,
+      rawPrompt: "Visa kontakt via rewritten@example.com.",
+      originalCustomerPrompt: original,
+    };
+    const base = await resolveOrchestrationBase(input);
+    if (mode === "init") inspirationMocks.resolve.mockReturnValueOnce({
+      inspiration: inspirationMocks.fixture,
+      decision: { status: "selected", templateId: inspirationMocks.fixture.templateId, reason: "Testval." },
+    });
+    const { engineSystemPrompt } = await finalizeOrchestrationPrompts(base, input);
+    expect(engineSystemPrompt).toContain("## Explicit customer contact address");
+    expect(engineSystemPrompt).toContain("Show " + JSON.stringify(expected) + " as visible, readable text");
+    expect(engineSystemPrompt).not.toContain('Show "rewritten@example.com" as visible');
+  });
+});
+
 describe("shouldResolveVariantTemplateInspiration", () => {
   it("matches init and clear-redesign, and stays closed for regular follow-ups", () => {
     expect(
