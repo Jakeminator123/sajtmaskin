@@ -68,6 +68,7 @@ import {
   composePersistedAssistantContent,
   parseTurnSummaryFiles,
 } from "../turn-summary";
+import { VERIFIER_LLM_UNAVAILABLE_FINDING_ID } from "@/lib/gen/verify/verifier-pass";
 import { attachVersionToPendingUsage, setLlmUsageContext } from "@/lib/observability/llm-usage";
 import { buildWarmPassTelemetry } from "./warm-pass-telemetry";
 import type {
@@ -599,6 +600,11 @@ export async function finalizeAndSaveVersion(
       rejectedShrinks,
       rejectedStructural,
       previewBlocked: Boolean(previewBlockingReason),
+      // "The review could not run" is not something it found: leave that
+      // marker out, or a provider hiccup reads as a defect in the site.
+      unresolvedFindings: effectiveVerifierBlockingFindings.filter(
+        (finding) => finding.id !== VERIFIER_LLM_UNAVAILABLE_FINDING_ID,
+      ),
     }),
   });
   const { message: assistantMsg, version: initialVersion } = targetVersionId

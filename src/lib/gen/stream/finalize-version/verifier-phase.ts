@@ -175,8 +175,12 @@ export async function runVerifierPhase(params: {
     "error",
   );
   try {
+    // The stage rides along on every pass below: the review must judge a
+    // design preview by the design contract (labelled demo flows are expected).
+    const previewPolicy = params.buildSpec?.previewPolicy;
     const rawFindings = await runVerifierPass(contentForVersion, {
       resolvedTier: verifierTier,
+      previewPolicy,
     });
     devLogAppend("in-progress", {
       type: "verifier-pass",
@@ -384,7 +388,7 @@ export async function runVerifierPhase(params: {
       const timeout = setTimeout(() => abort.abort(), resolveVerifierRerunTimeoutMs());
       try {
         const confirmation = await runVerifierPass(contentForVersion, {
-          resolvedTier: verifierTier, abortSignal: abort.signal,
+          resolvedTier: verifierTier, abortSignal: abort.signal, previewPolicy,
         });
         verifierBlockingFindings = didVerifierLlmComplete(confirmation)
           ? dropResolvedVerifierFindings(
@@ -481,6 +485,7 @@ export async function runVerifierPhase(params: {
             const rerunPass = await runVerifierPass(contentForVersion, {
               resolvedTier: verifierTier,
               abortSignal: rerunAbort.signal,
+              previewPolicy,
             });
             // Provider/timeout/invalid structured output used to return only
             // deterministic findings (often []). That looked like “LLM found

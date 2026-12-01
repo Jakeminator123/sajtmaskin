@@ -122,6 +122,16 @@ får aldrig skriva över persisterade env-bytes. Modell-emissioner och
 deterministiska tillskott hålls isär. Ägare: [fast-path.ts](../../src/lib/gen/stream/finalize-version/fast-path.ts)
 och [verifier-phase.ts](../../src/lib/gen/stream/finalize-version/verifier-phase.ts).
 
+Verifiern får veta vilket läge bygget är i. I designläget är ett flöde som är
+tydligt märkt som demo (till exempel ett formulär med `data-demo-only`) det
+avtalade beteendet och rapporteras inte; länkar utan mål, knappar utan
+funktion eller text och saknade props rapporteras som vanligt. I
+integrationsläget gäller inget sådant undantag. Fynd som finns kvar efter
+rättningsförsöket nämns i chattkvittot, med detaljerna i den tekniska delen.
+Kvittot skrivs bara när modellen inte själv har förklarat ändringen. Ägare:
+`buildVerifierSystemPrompt` i [verifier-pass.ts](../../src/lib/gen/verify/verifier-pass.ts)
+och [turn-summary.ts](../../src/lib/gen/stream/turn-summary.ts).
+
 [RepairGate](../../src/lib/gen/autofix/llm-repair-gate.ts) används för residual
 efter deterministiska kontroller; samma `RepairLedger` deduplicerar arbetet
 inom finalize. Warm-tsc och dossier-SDK-gränsen beskrivs i

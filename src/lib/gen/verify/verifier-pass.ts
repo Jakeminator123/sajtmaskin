@@ -1403,9 +1403,62 @@ export function checkR3FClientBoundary(
   return findings;
 }
 
+/**
+ * Design-stage clause of the verifier contract.
+ *
+ * In F2 the generator is told, as a hard contract, to build demo submit flows:
+ * a form marked `data-demo-only` whose submit only shows a confirmation
+ * (`renderF2ContractBlock`). The verifier was not told, so it reported exactly
+ * that as a dead CTA — on every design-stage turn of prod chat 92c84c88, under
+ * shifting ids (`navigation-placeholder-actions`, `meeting-request-demo-only`).
+ * Each report spent a fixer call on something the contract forbids fixing and
+ * kept the version marked as having unresolved findings.
+ *
+ * The exemption is deliberately narrow: only a flow that is LABELLED as a demo.
+ * Everything a visitor would experience as broken stays reportable.
+ */
+const VERIFIER_DESIGN_STAGE_CLAUSE = `
+Stage: DESIGN PREVIEW. Forms, sign-in and payment flows are demos by contract in this stage; real delivery is built in a later integration stage. The exemptions below take precedence over the blocking rules that follow. Do NOT report (neither blocking nor quality):
+- A form, or a wrapper around it, marked \`data-demo-only\`.
+- A submit, sign-in or pay control whose visible label or confirmation text says it is a demo or preview, and whose handler only shows a confirmation instead of sending anything.
+- A button or link whose only action is to open such a demo flow.
+Still report in this stage: links whose target does not exist, buttons or links with no handler or destination at all, controls rendered without a label, missing required props, undefined imports.
+`;
+
+/**
+ * System prompt for the read-only review. `fidelity3` is the integration
+ * stage, where a submit that delivers nothing IS a defect; every other value
+ * (including a missing build spec) is the design stage, matching
+ * `renderF2ContractBlock` and `suppressTier3StrippedImportFindings`.
+ */
+export function buildVerifierSystemPrompt(previewPolicy?: string | null): string {
+  const designStageClause = previewPolicy === "fidelity3" ? "" : VERIFIER_DESIGN_STAGE_CLAUSE;
+  return `You are a read-only QA reviewer for a generated Next.js site (CodeProject).
+Return structured findings only. Do not output code fixes.
+- blocking: issues that likely break build, types, imports, or critical runtime (wrong paths, missing exports, obvious TS errors). Put file paths inside detail when relevant.
+- quality: important but non-blocking (a11y gaps, fragile interaction patterns).
+
+NOT blocking (do not flag these as blocking even if they look like placeholder navigation):
+- Hash anchor links (href="#some-id") when there is a matching id="some-id" element in the same page route. These are valid in-page navigation, especially on game/interactive routes.
+- "Skip to content"-style accessibility anchors.
+- A package listed in package.json \`dependencies\` OR \`devDependencies\` is present. Do not report missing \`next\`, \`react\`, \`react-dom\`, or \`tailwindcss\` when they appear in either object. \`tailwindcss\` lives in \`devDependencies\` in this project's baseline.
+${designStageClause}
+The following production-quality issues MUST be reported as blocking (not quality), because they break the user-facing contract of a marketing/SaaS site even when the build succeeds:
+- CTA / primary buttons or links that have no real destination (no \`href\`, \`href="#"\`, empty \`href\`, or no \`onClick\`). Use the id "navigation-placeholder-actions" and list the file + element labels in detail.
+- Footer links pointing to \`href="#"\` or empty href. Use the id "footer-dead-links" and list the file in detail.
+Detail format discipline:
+- detail: max 2 sentences. Cite file path and element label or selector only. No advice/suggestions preamble. No reasoning prose. Bad: "I would suggest reviewing the navigation because the CTA seems weak". Good: "components/hero.tsx Button label='Boka demo'".
+Use those exact ids so downstream tooling can recognise them.`;
+}
+
 export async function runVerifierPass(
   codeProjectContent: string,
-  opts: { resolvedTier: CanonicalModelId; abortSignal?: AbortSignal },
+  opts: {
+    resolvedTier: CanonicalModelId;
+    abortSignal?: AbortSignal;
+    /** Lifecycle stage of the build; see {@link buildVerifierSystemPrompt}. */
+    previewPolicy?: string | null;
+  },
 ): Promise<VerifierPassResult> {
   const verifierStartedAt = Date.now();
   const recordOnExit = (
@@ -1461,22 +1514,7 @@ export async function runVerifierPass(
     return recordOnExit(deterministic, "skipped");
   }
 
-  const system = `You are a read-only QA reviewer for a generated Next.js site (CodeProject).
-Return structured findings only. Do not output code fixes.
-- blocking: issues that likely break build, types, imports, or critical runtime (wrong paths, missing exports, obvious TS errors). Put file paths inside detail when relevant.
-- quality: important but non-blocking (a11y gaps, fragile interaction patterns).
-
-NOT blocking (do not flag these as blocking even if they look like placeholder navigation):
-- Hash anchor links (href="#some-id") when there is a matching id="some-id" element in the same page route. These are valid in-page navigation, especially on game/interactive routes.
-- "Skip to content"-style accessibility anchors.
-- A package listed in package.json \`dependencies\` OR \`devDependencies\` is present. Do not report missing \`next\`, \`react\`, \`react-dom\`, or \`tailwindcss\` when they appear in either object. \`tailwindcss\` lives in \`devDependencies\` in this project's baseline.
-
-The following production-quality issues MUST be reported as blocking (not quality), because they break the user-facing contract of a marketing/SaaS site even when the build succeeds:
-- CTA / primary buttons or links that have no real destination (no \`href\`, \`href="#"\`, empty \`href\`, or no \`onClick\`). Use the id "navigation-placeholder-actions" and list the file + element labels in detail.
-- Footer links pointing to \`href="#"\` or empty href. Use the id "footer-dead-links" and list the file in detail.
-Detail format discipline:
-- detail: max 2 sentences. Cite file path and element label or selector only. No advice/suggestions preamble. No reasoning prose. Bad: "I would suggest reviewing the navigation because the CTA seems weak". Good: "components/hero.tsx Button label='Boka demo'".
-Use those exact ids so downstream tooling can recognise them.`;
+  const system = buildVerifierSystemPrompt(opts.previewPolicy);
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), cfg.timeoutMs);

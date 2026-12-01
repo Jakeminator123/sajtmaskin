@@ -17,7 +17,33 @@ import {
   resolveVerifierProviderOptions,
   suppressTier3StrippedImportFindings,
   suppressValidInPageAnchorNavigationFindings,
+  buildVerifierSystemPrompt,
 } from "./verifier-pass";
+
+// A prompt cannot be unit-tested for model behaviour. What can be pinned is
+// that the review is told about the stage at all, and only in the stage where
+// demo flows are the contract.
+describe("buildVerifierSystemPrompt", () => {
+  it.each([undefined, null, "fidelity2"])(
+    "tells a design-stage review (%s) that labelled demo flows are expected",
+    (previewPolicy) => {
+      const prompt = buildVerifierSystemPrompt(previewPolicy);
+      expect(prompt).toContain("Stage: DESIGN PREVIEW");
+      expect(prompt).toContain("data-demo-only");
+      // Real defects stay reportable in the same breath.
+      expect(prompt).toContain("links whose target does not exist");
+      expect(prompt).toContain("navigation-placeholder-actions");
+    },
+  );
+
+  it("keeps the integration-stage review strict", () => {
+    const prompt = buildVerifierSystemPrompt("fidelity3");
+    expect(prompt).not.toContain("DESIGN PREVIEW");
+    expect(prompt).not.toContain("data-demo-only");
+    expect(prompt).toContain("navigation-placeholder-actions");
+    expect(prompt).toContain("footer-dead-links");
+  });
+});
 
 describe("promoteForcedBlockingFindings", () => {
   // F2 init has no server-verify backstop: a build-breaking finding the LLM
