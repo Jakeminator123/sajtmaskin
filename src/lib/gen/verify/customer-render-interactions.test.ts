@@ -30,7 +30,7 @@ function probeBrowser(fixture: { reducedMotion?: (value: string | undefined) => 
       return {
         evaluateAll: async <T, A>(evaluate: (items: HTMLElement[], arg: A) => T, arg: A) => evaluate(elements(), arg),
         nth: (index: number) => ({
-          evaluate: async <T>(evaluate: (el: HTMLElement) => T) => evaluate(elements()[index]!),
+          evaluate: async <T, A>(evaluate: (el: HTMLElement, arg: A) => T, arg: A) => evaluate(elements()[index]!, arg),
           click: async () => elements()[index]?.click(),
           focus: async () => elements()[index]?.focus(),
         }),
@@ -107,11 +107,15 @@ describe("customer render interaction probes", () => {
     expect(socket.send).toHaveBeenCalledOnce();
   });
 
-  it.each(["ready", "dead", "unhydrated"] as const)("checks the ordered control on the %s DOM", async (mode) => {
+  it.each([
+    "ready", "pressed only", "curve only", "status only", "style only",
+    "other panel", "hidden status", "generic pressed only", "dead", "unhydrated",
+  ] as const)("checks the ordered control on the %s DOM", async (mode) => {
     let clock = 0;
     let elapsed = 0;
     vi.spyOn(Date, "now").mockImplementation(() => clock);
     vi.spyOn(Element.prototype, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList);
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ width: 120, height: 24 }));
     const script = document.createElement("script");
     script.src = "/chat_1/_next/static/chunk.js";
     script.setAttribute("data-probe-script", "");
@@ -125,14 +129,18 @@ describe("customer render interaction probes", () => {
         document.body.innerHTML = `
           <main>
             <button type="button" aria-pressed="false">Visa instrumentbild</button>
-            <section aria-label="Mätpanel">
+            <figure aria-label="Mätpanel">
               <button type="button" aria-pressed="true">Före service</button>
               <button type="button" aria-pressed="false">Efter service</button>
-              <p role="status">Ojämn signal</p>
+              <p role="status" ${mode === "hidden status" ? "hidden" : ""}>Ojämn signal</p>
               <svg><path d="M0 0 L1 5" /></svg>
+            </figure>
+            <section id="unrelated">
+              <p role="status">Annan signal</p>
+              <svg><path d="M0 0 L2 2" /></svg>
             </section>
           </main>`;
-        for (const element of document.querySelectorAll<HTMLElement>("main,button")) {
+        for (const element of document.querySelectorAll<HTMLElement>("main,button,[role=status]")) {
           Object.defineProperty(element, "innerText", { get: () => element.textContent ?? "" });
         }
         for (const button of document.querySelectorAll("button")) {
@@ -145,7 +153,7 @@ describe("customer render interaction probes", () => {
         clock += ms;
         elapsed += ms;
         if (mode === "unhydrated" || elapsed !== 300) return;
-        const panel = document.querySelector("section")!;
+        const panel = document.querySelector("figure")!;
         const [before, after] = panel.querySelectorAll("button");
         const reset = () => {
           before!.setAttribute("aria-pressed", "true");
@@ -157,22 +165,42 @@ describe("customer render interaction probes", () => {
           if (mode === "dead") return;
           before!.setAttribute("aria-pressed", "false");
           after!.setAttribute("aria-pressed", "true");
+          if (mode === "pressed only" || mode === "generic pressed only") return;
+          if (mode === "other panel") {
+            document.querySelector("#unrelated [role=status]")!.textContent = "Ny annan signal";
+            document.querySelector("#unrelated path")!.setAttribute("d", "M0 0 L3 3");
+            return;
+          }
           const status = panel.querySelector('[role="status"]')!;
           const path = panel.querySelector("path")!;
-          status.textContent = "Jämn signal";
-          path.setAttribute("d", "M0 0 L1 1");
-          signals.push({ status: status.textContent, path: path.getAttribute("d") });
+          if (mode === "style only") {
+            path.style.transform = "translateY(3px)";
+            (status as HTMLElement).style.color = "red";
+            return;
+          }
+          if (mode !== "curve only") status.textContent = "Jämn signal";
+          if (mode !== "status only") path.setAttribute("d", "M0 0 L1 1");
+          if (mode === "ready") signals.push({ status: status.textContent, path: path.getAttribute("d") });
         };
         Object.defineProperty(after, "__reactProps$fixture", { value: { onClick } });
         after!.addEventListener("click", onClick);
       },
     });
-    const plan = createCustomerRenderPlan({ prompt: signalOrder, isFollowUp: true, knownRoutes: ["/"] });
+    const prompt = mode === "generic pressed only"
+      ? 'Lägg till filtervalen "Före service" och "Efter service" som byter listans innehåll.'
+      : signalOrder;
+    const plan = createCustomerRenderPlan({ prompt, isFollowUp: true, knownRoutes: ["/"] });
     expect(plan.controlLabels).toEqual(["Före service", "Efter service"]);
+    expect(plan.controlResult).toBe(mode === "generic pressed only" ? undefined : "svg_curve_and_status");
     const evidence = await probeCustomerControl({ browser, previewUrl, route: plan.controlRoute!,
-      labels: plan.controlLabels, deadlineAt: 15_000 });
+      labels: plan.controlLabels, result: plan.controlResult, deadlineAt: 15_000 });
     if (mode === "unhydrated") {
       expect(evidence).toBeNull();
+      expect(clicks).toEqual([]);
+      return;
+    }
+    if (mode === "hidden status") {
+      expect(evidence).toMatchObject({ label: "Efter service", pointer: "unobserved", keyboardReducedMotion: "unobserved" });
       expect(clicks).toEqual([]);
       return;
     }

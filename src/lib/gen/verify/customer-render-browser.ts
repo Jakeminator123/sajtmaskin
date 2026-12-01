@@ -3,7 +3,9 @@ import type { Browser, Locator, Page, WebSocketRoute } from "playwright-core";
 import { emailLiterals } from "@/lib/builder/customer-contact-order";
 import { applyCaptureRequestGate, buildCaptureHostGate } from "@/lib/capture/browser";
 import { isTrustedCaptureDnsHost } from "@/lib/capture/preview-allowlist";
-import { observeCustomerRender, type CustomerRenderObservation, type CustomerRenderPlan } from "./customer-render-evidence";
+import {
+  observeCustomerRender, type CustomerControlResult, type CustomerRenderObservation, type CustomerRenderPlan,
+} from "./customer-render-evidence";
 
 export function customerSiteRoute(previewUrl: string, pageUrl: string): string | null {
   const base = new URL(previewUrl);
@@ -230,6 +232,64 @@ export async function waitForCustomerProbeTarget<T extends { target: Locator }>(
   return null;
 }
 
+type ControlOutput = { text: string; curve: string; status: string };
+
+// Serialized by Playwright. Keep the selectors and the DOM reads local.
+function readControlOutput(control: Element, options: { label: string; result?: CustomerControlResult }): ControlOutput | null {
+  const controlLabel = ((control as HTMLElement).innerText || control.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
+  if (controlLabel !== options.label) return null;
+  const document = control.ownerDocument;
+  const controlled = control.getAttribute("aria-controls")?.trim();
+  const targets = controlled ? Array.from(document.querySelectorAll("[id]")).filter((node) => node.id === controlled) : null;
+  const panel = targets
+    ? targets.length === 1 ? targets[0] : null
+    : control.closest("figure,[role=region],[role=tabpanel],section,article");
+  if (!panel || panel.matches("main,body") || panel.closest("[data-demo-only]")) return null;
+
+  const nonOutput = "button,a,input,select,textarea,[role=tab],[role=button],[role=tooltip],script,style,[hidden],[inert]";
+  const visible = new Set([panel, ...Array.from(panel.querySelectorAll("*"))].filter((node) =>
+    !node.closest(nonOutput) && node.getClientRects().length > 0 &&
+    (node.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ??
+      (getComputedStyle(node).visibility === "visible" && getComputedStyle(node).opacity !== "0")),
+  ));
+  if (options.result) {
+    const curves = Array.from(panel.querySelectorAll<SVGGeometryElement>("path[d],polyline[points]")).flatMap((node) => {
+      const svg = node.closest("svg");
+      const style = getComputedStyle(node);
+      if (!svg || !visible.has(svg) || node.closest(nonOutput) || style.visibility !== "visible" ||
+          style.opacity === "0" || (style.stroke === "none" && style.fill === "none")) return [];
+      if (typeof node.getTotalLength === "function" && typeof node.getPointAtLength === "function") {
+        const length = node.getTotalLength();
+        if (!(length > 0)) return [];
+        return [JSON.stringify(Array.from({ length: 17 }, (_, i) => {
+          const point = node.getPointAtLength(length * i / 16);
+          return [Math.round(point.x * 100), Math.round(point.y * 100)];
+        }))];
+      }
+      const geometry = node.getAttribute("d") ?? node.getAttribute("points");
+      return geometry ? [geometry.match(/[a-z]|[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?/gi)?.join(" ") ?? ""] : [];
+    });
+    const status = [...visible].flatMap((node) => {
+      if (!(node instanceof HTMLElement) || !node.matches("[role=status],[aria-live=polite],[aria-live=assertive],output")) return [];
+      const rect = node.getBoundingClientRect();
+      const text = node.innerText?.trim().replace(/\s+/g, " ");
+      return text && rect.width > 1 && rect.height > 1 ? [text] : [];
+    }).join("\n");
+    const curve = curves.filter(Boolean).join("\n");
+    if ((options.result !== "readable_status" && !curve) || (options.result !== "svg_curve" && !status)) return null;
+    return { text: "", curve, status };
+  }
+
+  const text = [];
+  const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node && text.length < 400; node = walker.nextNode()) {
+    const parent = node.parentElement;
+    const line = node.textContent?.trim().replace(/\s+/g, " ");
+    if (parent && line && visible.has(parent) && !parent.closest("svg")) text.push(line);
+  }
+  return { text: text.join(" ").slice(0, 14_000), curve: "", status: "" };
+}
+
 // Scope intentionally limited to tabs and labelled filter/state controls. The
 // active browser cannot request anything over HTTP or WebSockets during input.
 export async function probeCustomerControl(input: {
@@ -237,6 +297,7 @@ export async function probeCustomerControl(input: {
   previewUrl: string;
   route: string;
   labels?: readonly string[];
+  result?: CustomerControlResult;
   deadlineAt: number;
 }): Promise<CustomerControlEvidence | null> {
   if (input.deadlineAt - Date.now() < 1_000) return null;
@@ -281,30 +342,33 @@ export async function probeCustomerControl(input: {
       }, input.deadlineAt);
       if (!ready || customerSiteRoute(input.previewUrl, page.url()) !== input.route || Date.now() >= input.deadlineAt) return null;
       const { label, target: control } = ready;
-      const effect = (current: Page) => current.evaluate(() => {
-        const root = document.querySelector<HTMLElement>("main") ?? document.body;
-        const states = Array.from(root.querySelectorAll<HTMLElement>("[aria-selected],[aria-pressed],details[open]"))
-          .filter((element) => element.getClientRects().length > 0)
-          .map((element) => [element.innerText.slice(0, 100), element.getAttribute("aria-selected"), element.getAttribute("aria-pressed"), element.hasAttribute("open")]);
-        return JSON.stringify([root.innerText.slice(0, 14_000), states]);
-      });
       await sealNetwork();
-      const before = await effect(page);
-      if (modality === "pointer") {
-        await control.click({ timeout: timeout() });
-      } else {
+      if (modality === "keyboard") {
         const reduced = await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
         if (!reduced) return { label, outcome: "unobserved" };
         await control.focus({ timeout: timeout() });
         if (!await control.evaluate((element) => document.activeElement === element, undefined, { timeout: timeout() })) {
           return { label, outcome: "unobserved" };
         }
-        await page.keyboard.press("Enter");
       }
-      // React and other delegated handlers may update on a later frame.
-      for (let attempt = 0; attempt < 4 && Date.now() < input.deadlineAt; attempt += 1) {
+      const readOutput = () => control.evaluate(readControlOutput, { label, result: input.result }, { timeout: timeout() });
+      const before = await readOutput();
+      if (!before) return { label, outcome: "unobserved" };
+      if (modality === "pointer") await control.click({ timeout: timeout() });
+      else await page.keyboard.press("Enter");
+
+      let changedSample: string | null = null;
+      let observedAfter = false;
+      for (let attempt = 0; attempt < 7 && Date.now() < input.deadlineAt; attempt += 1) {
         if (customerSiteRoute(input.previewUrl, page.url()) !== input.route) return { label, outcome: "unobserved" };
-        if (await effect(page) !== before && await control.evaluate((element) =>
+        const after = await readOutput();
+        observedAfter ||= Boolean(after);
+        const changed = after && (input.result
+          ? (input.result === "readable_status" || after.curve !== before.curve) &&
+            (input.result === "svg_curve" || after.status !== before.status)
+          : after.text !== before.text);
+        const sample = changed ? JSON.stringify(after) : null;
+        if (sample && sample === changedSample && await control.evaluate((element) =>
           element.getAttribute("aria-pressed") !== "false" && element.getAttribute("aria-selected") !== "false",
         undefined, { timeout: timeout() })) {
           // A successful probe can also disprove an earlier "no handler" warning
@@ -324,9 +388,10 @@ export async function probeCustomerControl(input: {
           }, input.labels).catch(() => []) : undefined;
           return { label, outcome: "changed", handlerLabels };
         }
+        changedSample = sample;
         await page.waitForTimeout(100);
       }
-      return { label, outcome: Date.now() < input.deadlineAt ? "no_change" : "unobserved" };
+      return { label, outcome: observedAfter && Date.now() < input.deadlineAt ? "no_change" : "unobserved" };
     } catch {
       return null;
     } finally {

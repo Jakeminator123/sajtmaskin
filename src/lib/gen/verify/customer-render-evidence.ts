@@ -18,6 +18,8 @@ export type CustomerRenderCheck = {
 
 type CustomerOpeningHours = { value: string; weekdays?: number[] };
 
+export type CustomerControlResult = "svg_curve" | "readable_status" | "svg_curve_and_status";
+
 export type CustomerRenderPlan = {
   checks: CustomerRenderCheck[];
   unsupported: boolean;
@@ -25,6 +27,7 @@ export type CustomerRenderPlan = {
   motion?: CustomerMotionPlan;
   controlRoute?: string;
   controlLabels?: readonly string[];
+  controlResult?: CustomerControlResult;
 };
 
 export type CustomerRenderObservation = {
@@ -284,6 +287,10 @@ export function createCustomerRenderPlan(params: {
   const controlLabels = [...new Set(controlClauses.flatMap((part) =>
     Array.from(part.matchAll(/["“«]([^"”»\n]{2,80})["”»]/g), (match) => match[1]!.trim())))]
     .filter(Boolean);
+  const controlCurve = controlClauses.some((part) => /kurva|kurvan|kurvor|vågform|waveform|svg curve/i.test(part));
+  const controlStatus = controlClauses.some((part) => /statusläge|statustext|läsbar(?:t)? status|readable status|status text/i.test(part));
+  const controlResult = controlCurve && controlStatus ? "svg_curve_and_status"
+    : controlCurve ? "svg_curve" : controlStatus ? "readable_status" : undefined;
   const checks: CustomerRenderCheck[] = [];
   const factClauses = independentlyScopedFactClauses(prompt, params.knownRoutes);
   const hoursClauses = factClauses.filter(({ text }) => HOURS_INTENT.test(text) && !PRESERVED_HOURS.test(text));
@@ -379,7 +386,8 @@ export function createCustomerRenderPlan(params: {
     (params.isFollowUp && Boolean(prompt.trim()) && checks.length === 0 && !motion);
   return { checks: checks.slice(0, 8), unsupported: Boolean(unsupported || checks.length > 8), knownRoutes: params.knownRoutes, motion,
     ...(controlClauses.length ? { controlRoute: routes[0] ?? "/" } : {}),
-    ...(controlLabels.length ? { controlLabels } : {}) };
+    ...(controlLabels.length ? { controlLabels } : {}),
+    ...(controlResult ? { controlResult } : {}) };
 }
 
 const normalizeVisible = (text: string) => text.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();

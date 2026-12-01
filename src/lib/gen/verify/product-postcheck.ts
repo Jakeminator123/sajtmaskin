@@ -2165,6 +2165,7 @@ export async function runProductPostcheck(params: {
     const control = routeWithControls && !motionPlan ? await probeCustomerControl({
       browser, previewUrl, route: routeWithControls,
       labels: renderPlan?.controlLabels,
+      result: renderPlan?.controlResult,
       deadlineAt: Math.min(startedAt + timeoutMs, Date.now() + 15_000),
     }) : null;
     const customerRender = renderPlan ? assessCustomerRender({

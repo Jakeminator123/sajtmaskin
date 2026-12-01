@@ -1082,7 +1082,7 @@ describe("runProductPostcheck browser-startpunkt", () => {
       customerRenderPlan: createCustomerRenderPlan({ prompt, isFollowUp: true, knownRoutes: ["/"] }) });
 
     expect(probeCustomerControlMock).toHaveBeenCalledWith(expect.objectContaining({
-      route: "/", labels: ["Före service", "Efter service"],
+      route: "/", labels: ["Före service", "Efter service"], result: "svg_curve",
     }));
     expect(result.customerRender).toMatchObject({ status, control: { pointer, keyboardReducedMotion } });
     const warnedLabels = result.warnings.filter(({ code }) => code === "cta_no_handler").map(({ text }) => text);
