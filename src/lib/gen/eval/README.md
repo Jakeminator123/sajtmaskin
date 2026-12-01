@@ -25,7 +25,7 @@ Varje körning returnerar **separata** delresultat. Slå inte ihop tre procentta
 
 | Lane | Default | Vad den mäter | Kräver |
 |---|---|---|---|
-| `followup` | alltid | Follow-up-context och promptstorlek via `prepareGenerationContext`, utan LLM-codegen | inget |
+| `followup` | alltid | Follow-up-context och promptstorlek via `prepareGenerationContext`, inklusive sex kundorder på revisionskontrollerade basfiler från Tenn, Linje och Lyktrutan. [Beställningar och föreprov](./fixtures/byggkvalitet/README.md) | inget |
 | `scaffold` | alltid | Att `matchScaffoldAuto()` väljer rätt scaffold. Skriver `data/scaffold-eval/reports/scaffold-selection-latest.json` (samma path canvas + Backoffice "Eval exact-hit" redan läser) | inget. Semantisk ranking används bara om nyckel + embeddings redan finns; saknas de degraderar semantiken till keyword, vilket inte failar lanen |
 | `codegen` | av | Hela orkestreringen + LLM-codegen + 12 checks för 3 eller 18 prompts | `OPENAI_API_KEY` + `POSTGRES_URL` |
 | `auditLatency` | av | Samma avancerade audit-runtime med current respektive `text.verbosity=low` | uttryckliga URLer + `OPENAI_API_KEY`, Responses API aktivt |
