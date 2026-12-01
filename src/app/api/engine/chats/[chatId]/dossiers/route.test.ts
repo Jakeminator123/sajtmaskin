@@ -260,6 +260,38 @@ describe("GET dossiers overview", () => {
     resolveDossiersPresentInVersion.mockReturnValue([]);
   });
 
+  it("recommends inherited choices only from the displayed version's snapshot", async () => {
+    getEngineChatByIdForRequest.mockResolvedValue({
+      id: "chat_1",
+      project_id: null,
+      orchestration_snapshot: {
+        lastVersionId: "ver_1",
+        scaffoldId: "landing-page",
+        variantId: "warm-local",
+      },
+    });
+    resolveSelectedDossiersFromSnapshot.mockReturnValue([]);
+    resolveDossierIdsPresentInVersion.mockReturnValue([]);
+    deriveTier3BuildSpecForVersion.mockResolvedValue(null);
+    getEngineVersionForChatByIdForRequest.mockResolvedValue({
+      version: { id: "ver_0", chat_id: "chat_1", lifecycle_stage: "design" },
+    });
+
+    const current = await GET(request(), ctx);
+    expect(current.status).toBe(200);
+    expect(await current.json()).toMatchObject({
+      versionId: "ver_1",
+      recommendedDossierIds: expect.arrayContaining(["maplibre-map"]),
+      dossiers: [],
+    });
+
+    const older = await GET(request("ver_0"), ctx);
+    expect(older.status).toBe(200);
+    const data = await older.json();
+    expect(data.versionId).toBe("ver_0");
+    expect(data.recommendedDossierIds).toBeUndefined();
+  });
+
   it("does not expose unexpected internal errors", async () => {
     const res = await GET(request(), {
       params: Promise.reject(new Error("postgres://user:secret@private-db/internal")),

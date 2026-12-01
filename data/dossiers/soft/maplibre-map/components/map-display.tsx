@@ -26,6 +26,7 @@ export interface MapDisplayProps {
   className?: string;
 }
 
+const INITIAL_LOAD_TIMEOUT_MS = 12_000;
 const DEFAULT_MARKERS: MapMarker[] = [
   { name: "Huvudkontoret", lng: 18.0686, lat: 59.3293, description: "Sveavägen 1, Stockholm" },
 ];
@@ -54,7 +55,17 @@ export function MapDisplay({
 
   useEffect(() => {
     let cancelled = false;
+    let initialLoadSettled = false;
     let map: import("maplibre-gl").Map | null = null;
+    const showAddressFallback = () => {
+      if (cancelled || initialLoadSettled) return;
+      initialLoadSettled = true;
+      window.clearTimeout(initialLoadTimeout);
+      map?.remove();
+      map = null;
+      setStatus("error");
+    };
+    const initialLoadTimeout = window.setTimeout(showAddressFallback, INITIAL_LOAD_TIMEOUT_MS);
 
     (async () => {
       try {
@@ -63,7 +74,7 @@ export function MapDisplay({
         // (and a TS2339 at typecheck). The classes are named exports.
         const maplibregl = await import("maplibre-gl");
         const el = containerRef.current;
-        if (cancelled || !el) return;
+        if (cancelled || initialLoadSettled || !el) return;
         const init = initialRef.current;
         const resolvedCenter: [number, number] =
           init.center ??
@@ -111,20 +122,21 @@ export function MapDisplay({
         }
 
         mapInstance.on("load", () => {
-          if (!cancelled) setStatus("ready");
+          if (cancelled || initialLoadSettled) return;
+          initialLoadSettled = true;
+          window.clearTimeout(initialLoadTimeout);
+          setStatus("ready");
         });
-        mapInstance.on("error", () => {
-          // Tile/style fetch failures land here; keep the map if it already
-          // rendered, otherwise fall back to the list.
-          if (!cancelled) setStatus((prev) => (prev === "loading" ? "error" : prev));
-        });
+        // A map that already rendered stays usable on later tile errors.
+        mapInstance.on("error", showAddressFallback);
       } catch {
-        if (!cancelled) setStatus("error");
+        showAddressFallback();
       }
     })();
 
     return () => {
       cancelled = true;
+      window.clearTimeout(initialLoadTimeout);
       map?.remove();
     };
   }, []);
