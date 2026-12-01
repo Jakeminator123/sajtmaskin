@@ -2,6 +2,7 @@ import type { Message, Version } from "@/lib/db/chat-repository/types";
 import { isNonTextContentFile, orderContentCandidates } from "@/lib/gen/context/file-context-builder";
 import { readVersionSnapshotSource } from "@/lib/gen/context/version-snapshot-source";
 import type { CodeFile } from "@/lib/gen/parser";
+import { validateFilePath } from "@/lib/gen/security/path-validator";
 import { parseStoredCodeFilesJson } from "@/lib/gen/stored-code-files";
 import { isEnvArtifactPath } from "@/lib/integrations/stub-env-filter";
 import { extractReferencedFilePathsFromMessage } from "./follow-up-file-context";
@@ -24,9 +25,7 @@ function isPresentationFile(file: CodeFile) {
     PRESENTATION_FILE.test(path) &&
     !isEnvArtifactPath(path) &&
     !isNonTextContentFile(file) &&
-    path.length <= 240 &&
-    !/[\u0000-\u001f\u007f]/.test(path) &&
-    !path.split("/").includes("..")
+    validateFilePath(path).valid
   );
 }
 

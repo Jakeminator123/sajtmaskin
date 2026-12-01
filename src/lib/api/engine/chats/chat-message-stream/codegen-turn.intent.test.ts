@@ -172,7 +172,7 @@ describe("codegen consumes the same effective metadata without late promotion", 
     expect(generated.previousVersionId).toBe("current");
     expect(generated.previousFiles).toBe(previousFiles);
     expect(resolveOrchestrationBase).toHaveBeenCalledWith(
-      expect.objectContaining({ message: expect.not.stringContaining("/logo.svg") }),
+      expect.objectContaining({ prompt: expect.not.stringContaining("/logo.svg") }),
     );
   });
   it.each([120, 1800])("preserves the original followup deadline with resolved env budget %is", async (seconds) => {
