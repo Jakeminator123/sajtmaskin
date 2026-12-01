@@ -649,22 +649,6 @@ export async function handleMessageStreamRequest(
           parsedMeta,
         });
         metaBrief = deltaBriefPhase.brief;
-        const explicitOriginal = readOriginalCustomerPrompt(parsedMeta, "");
-        const originalCustomerPrompt = explicitOriginal || followUpIntentMessage;
-        const isPlanContinuation = !hasFollowUpBase && !metaPlanMode && Boolean(persistedScaffoldId);
-        const customerIntent = metaPromptSourceTechnical || confirmedHeroOrder ||
-          (!explicitOriginal && (metaPromptSourcePreservePayload || isPlanContinuation))
-          ? null
-          : readCustomerIntentForPrompt(
-              deltaBriefPhase.skipReason === "structured_prompt" ? null : deltaBriefPhase.brief?.customerIntent,
-              originalCustomerPrompt,
-            ) ?? await tryGenerateCustomerIntent({
-              originalCustomerPrompt,
-              modelTier: resolvedModelTier,
-              assistModelHint: metaPromptAssistModel,
-              signal: req.signal,
-            });
-
         let versionExcerptBudget = 0;
         if (hasFollowUpBase) {
           const followUpFileContext = buildFollowUpFileContextDecision({
@@ -790,6 +774,22 @@ export async function handleMessageStreamRequest(
           scaffoldMode: metaScaffoldMode,
           scaffoldId: metaScaffoldId,
         });
+
+        const explicitOriginal = readOriginalCustomerPrompt(parsedMeta, "");
+        const originalCustomerPrompt = explicitOriginal || followUpIntentMessage;
+        const isPlanContinuation = !hasFollowUpBase && !metaPlanMode && Boolean(persistedScaffoldId);
+        const customerIntent = metaPromptSourceTechnical || confirmedHeroOrder ||
+          (!explicitOriginal && (metaPromptSourcePreservePayload || isPlanContinuation))
+          ? null
+          : readCustomerIntentForPrompt(
+              deltaBriefPhase.skipReason === "structured_prompt" ? null : deltaBriefPhase.brief?.customerIntent,
+              originalCustomerPrompt,
+            ) ?? await tryGenerateCustomerIntent({
+              originalCustomerPrompt,
+              modelTier: resolvedModelTier,
+              assistModelHint: metaPromptAssistModel,
+              signal: req.signal,
+            });
 
         if (metaPlanMode) {
           return runPlanModeTurn({
