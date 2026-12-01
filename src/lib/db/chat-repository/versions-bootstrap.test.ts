@@ -39,10 +39,17 @@ vi.mock("../client", () => ({
           return [{ id: row.id }];
         } }) };
       } }),
-      update: (table: Table) => ({ set: (patch: Record<string, unknown>) => ({ where: async () => {
+      update: (table: Table) => ({ set: (patch: Record<string, unknown>) => ({ where: async (where: SQL) => {
         if (getTableName(table) === "engine_messages") {
           Object.assign(state.messages.at(-1)!, patch);
           state.order.push("hero");
+        }
+        if (getTableName(table) === "engine_versions") {
+          const [id, chatId] = new PgDialect().sqlToQuery(where).params;
+          const index = state.versions.findIndex((v) => v.id === id && v.chatId === chatId);
+          if (index < 0) return { rowCount: 0 };
+          state.versions[index] = { ...state.versions[index], ...patch };
+          return { rowCount: 1 };
         }
       } }) }),
       execute: async (statement: SQL) => {
@@ -56,22 +63,45 @@ vi.mock("../client", () => ({
           state.order.push("version_conflict");
           return { rows: [], rowCount: 0 };
         }
-        state.versions.push({ id: state.wrongId ? " " : query.params[0],
+        state.versions.push({ id: state.wrongId ? " " : query.params[0], messageId: query.params[2],
           chatId: state.wrongChat ? "other-chat" : query.params[1],
           filesRevision: state.revision, editKind: state.storedEditKind ?? query.params.at(-2) });
         state.order.push("version");
         return { rows: [{ id: query.params[0] }], rowCount: 1 };
       },
-      select: () => ({ from: (table: Table) => ({ where: () => ({ limit: async () =>
-        getTableName(table) === "engine_versions" ? state.versions.slice(-1) : state.messages.slice(-1),
-      }) }) }),
+      select: () => ({ from: (table: Table) => ({
+        where: () => ({ limit: async () =>
+          getTableName(table) === "engine_versions" ? state.versions.slice(-1) : state.messages.slice(-1),
+        }),
+        leftJoin: () => ({
+          where: (where: SQL) => ({
+            limit: () => {
+              const rows = async () => {
+                const [chatId, versionId] = new PgDialect().sqlToQuery(where).params;
+                const version = state.versions.find((v) => v.id === versionId && v.chatId === chatId);
+                if (!version) return [];
+                const message = state.messages.find((m) =>
+                  m.id === version.messageId && m.chatId === chatId && m.role === "assistant",
+                );
+                return [{
+                  uiParts: message?.uiParts ?? null,
+                  messageId: version.messageId,
+                  lifecycleStage: version.lifecycleStage,
+                  parentVersionId: version.parentVersionId,
+                }];
+              };
+              return Object.assign(rows(), { for: rows });
+            },
+          }),
+        }),
+      }) }),
     };
     try { const result = await fn(tx); state.order.push("commit"); return result; }
     catch (error) { Object.assign(state, snapshot); state.order.push("rollback"); throw error; }
   } },
 }));
 
-import { addAssistantMessageAndCreateDraftVersion } from "./versions";
+import { addAssistantMessageAndCreateDraftVersion, addAssistantMessageAndUpdateExistingVersion } from "./versions";
 
 function bootstrap(): ServerFinalizeBootstrap {
   return {
@@ -109,6 +139,48 @@ beforeEach(() => {
 });
 
 describe("atomic trusted new finalize bootstrap", () => {
+  it("binds exact snapshot source and preserves tracked instructions through neutral edits and repairs", async () => {
+    const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]", {
+      instructionDossierSelection: { selectedIds: ["native-video-embed"], removedCapabilities: [] },
+    });
+    const child = await addAssistantMessageAndCreateDraftVersion("chat", "neutral", "[]", {
+      sourceVersionId: root.version.id,
+    });
+    const expected = [
+      { type: "version-snapshot-source", versionId: child.version.id, sourceVersionId: root.version.id },
+      { type: "version-instruction-dossiers", versionId: child.version.id, dossierIds: ["native-video-embed"] },
+    ];
+    expect(child.message.ui_parts).toEqual(expected);
+    const repaired = await addAssistantMessageAndUpdateExistingVersion("chat", child.version.id, "repair", "[]");
+    expect(repaired.message.id).not.toBe(child.message.id);
+    expect(repaired.message.ui_parts).toEqual(expected);
+
+    const unrelated = await addAssistantMessageAndCreateDraftVersion("other-chat", "new", "[]", {
+      sourceVersionId: root.version.id,
+    });
+    expect(unrelated.message.ui_parts).toBeNull();
+  });
+  it("inherits instructions using the parent only for a deterministic integrations fork", async () => {
+    const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]", {
+      instructionDossierSelection: { selectedIds: ["native-video-embed"], removedCapabilities: [] },
+    });
+    state.versions.push({
+      id: "fork",
+      chatId: "chat",
+      lifecycleStage: "integrations",
+      parentVersionId: root.version.id,
+      messageId: null,
+    });
+    const child = await addAssistantMessageAndCreateDraftVersion("chat", "edited", "[]", {
+      lifecycleStage: "integrations",
+      parentVersionId: root.version.id,
+      sourceVersionId: "fork",
+    });
+    expect(child.message.ui_parts).toEqual([
+      { type: "version-snapshot-source", versionId: child.version.id, sourceVersionId: "fork" },
+      { type: "version-instruction-dossiers", versionId: child.version.id, dossierIds: ["native-video-embed"] },
+    ]);
+  });
   it("atomically records the confirmed source, base and DB-generated child revision on its assistant", async () => {
     const order = { source: { versionId: "v1", filesRevision: "1".repeat(32) },
       base: { versionId: "v2", filesRevision: "2".repeat(32) },

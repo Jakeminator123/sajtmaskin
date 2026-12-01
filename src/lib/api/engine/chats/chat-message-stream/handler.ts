@@ -647,6 +647,7 @@ export async function handleMessageStreamRequest(
         });
         metaBrief = deltaBriefPhase.brief;
 
+        let versionExcerptBudget = 0;
         if (hasFollowUpBase) {
           const followUpFileContext = buildFollowUpFileContextDecision({
             message: followUpIntentMessage,
@@ -655,6 +656,10 @@ export async function handleMessageStreamRequest(
             skipIntentClassification,
           });
           const fileCtx = followUpFileContext.fileContext;
+          if (!skipIntentClassification) {
+            // Current source has first claim on the file-context budget.
+            versionExcerptBudget = followUpFileContext.maxChars - fileCtx.summary.length - 2;
+          }
 
           // OMTAG Fas 2·A / E1: follow-up rules live in the system prompt's
           // `## Generation Mode: Follow-Up` block (intro.ts). Previously this
@@ -873,6 +878,7 @@ export async function handleMessageStreamRequest(
           promptOrchestration,
           previousFiles,
           previousVersionId: hasFollowUpBase ? previousBase.versionId : null,
+          versionExcerptBudget,
           previousSelectedDossierEnvKeys: hasFollowUpBase
             ? previousBase.selectedDossierEnvKeys
             : undefined,

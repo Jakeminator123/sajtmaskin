@@ -9,8 +9,7 @@ const updateVersionPreviewUrl = vi.hoisted(() => vi.fn());
 const maybeAutoAcceptTimedOutRepair = vi.hoisted(() =>
   vi.fn(async (v: unknown) => ({ version: v, wasAutoAccepted: false })),
 );
-const addMessage = vi.hoisted(() => vi.fn());
-const createDraftVersion = vi.hoisted(() => vi.fn());
+const addAssistantMessageAndCreateDraftVersion = vi.hoisted(() => vi.fn());
 const createEngineVersionErrorLogs = vi.hoisted(() => vi.fn());
 const productPostcheckLogMatchesCurrentFilesRevision = vi.hoisted(() =>
   vi.fn((meta: unknown, currentRevision: string | null | undefined) => {
@@ -43,8 +42,7 @@ vi.mock("@/lib/db/chat-repository-pg", () => ({
   getVersionsByChat,
   updateVersionPreviewUrl,
   maybeAutoAcceptTimedOutRepair,
-  addMessage,
-  createDraftVersion,
+  addAssistantMessageAndCreateDraftVersion,
 }));
 
 vi.mock("@/lib/db/services/version-errors", () => ({
@@ -166,6 +164,29 @@ describe("GET /api/engine/chats/[chatId]/versions", () => {
 
   afterEach(() => {
     delete process.env.SAJTMASKIN_CONTENT_REVISION_GATE;
+  });
+
+  it.each(["restore", "rollback"])("creates a manual %s draft from the chosen snapshot", async (action) => {
+    getEngineChatByIdForRequest.mockResolvedValue({ id: "chat_1" });
+    getVersionsByChat.mockResolvedValue([{
+      id: "source", version_number: 2, files_json: "[]", selected_dossier_env_keys: ["PUBLIC_SETTING"],
+    }]);
+    addAssistantMessageAndCreateDraftVersion.mockResolvedValueOnce({ version: { id: "created" } });
+    const result = await POST(
+      new Request("https://example.com/api/engine/chats/chat_1/versions", {
+        method: "POST",
+        body: JSON.stringify({ action, versionId: "source" }),
+      }),
+      { params: Promise.resolve({ chatId: "chat_1" }) },
+    );
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ success: true, versionId: "created" });
+    expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenLastCalledWith(
+      "chat_1",
+      action === "restore" ? "Restored snapshot from version 2." : "Rolled back to snapshot from version 2.",
+      "[]",
+      { editKind: "restore", sourceVersionId: "source", selectedDossierEnvKeys: ["PUBLIC_SETTING"] },
+    );
   });
 
   it("returns failed own-engine versions without a preview URL", async () => {

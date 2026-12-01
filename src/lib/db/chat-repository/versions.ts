@@ -13,8 +13,48 @@ import { isServerPostcheckResumeDue, writeServerFinalizeBootstrap, type ServerFi
 import { SERVER_REPAIR_BUDGET_LOG_CATEGORY } from "../services/version-errors";
 import { isCurrentIntegrationMigrationHold } from "@/lib/gen/verify/stale-verification";
 import { readQuickBuilderBillingEntitlementId } from "@/lib/kostnadsfri/quick-builder-campaign";
+import {
+  buildVersionSnapshotSourcePart,
+  readVersionSnapshotSource,
+} from "@/lib/gen/context/version-snapshot-source";
+import {
+  buildInstructionDossierPart,
+  readInstructionDossierIds,
+  updateInstructionDossierIds,
+} from "@/lib/gen/dossiers/instruction-selection";
 
 const MAX_VERSION_INSERT_RETRIES = 3;
+
+function readVersionAssistantParts(executor: typeof db, chatId: string, versionId: string) {
+  return executor
+    .select({
+      uiParts: engineMessages.uiParts,
+      messageId: engineVersions.messageId,
+      lifecycleStage: engineVersions.lifecycleStage,
+      parentVersionId: engineVersions.parentVersionId,
+    })
+    .from(engineVersions)
+    .leftJoin(
+      engineMessages,
+      and(
+        eq(engineMessages.id, engineVersions.messageId),
+        eq(engineMessages.chatId, engineVersions.chatId),
+        eq(engineMessages.role, "assistant"),
+      ),
+    )
+    .where(and(eq(engineVersions.chatId, chatId), eq(engineVersions.id, versionId)))
+    .limit(1);
+}
+
+function exactIntegrationForkSource(version: {
+  messageId: string | null;
+  lifecycleStage: string;
+  parentVersionId: string | null;
+} | undefined) {
+  return version?.messageId === null && version.lifecycleStage === "integrations"
+    ? version.parentVersionId
+    : null;
+}
 
 async function insertDraftVersionRow(
   executor: typeof db,
@@ -110,6 +150,9 @@ export async function addAssistantMessageAndCreateDraftVersion(
     parentVersionId?: string | null;
     /** Fast Edit Lane provenance ("quick_edit") or null for normal versions. */
     editKind?: string | null;
+    /** Actual resolved file source, separate from the F3 anchor and minor-version group. */
+    sourceVersionId?: string | null;
+    instructionDossierSelection?: { selectedIds: unknown; removedCapabilities: unknown };
     /**
      * Selected dossiers' declared env keys, persisted on the version row so
      * later preview (re)starts rebuild the F2 mock-seed `.env.local` surface.
@@ -155,7 +198,8 @@ export async function addAssistantMessageAndCreateDraftVersion(
       .where(eq(engineChats.id, chatId));
 
     // Drizzle `tx` is a transaction-scoped client with the same insert/select surface as `db`.
-    const version = await insertDraftVersionRow(tx as unknown as typeof db, {
+    const executor = tx as unknown as typeof db;
+    const version = await insertDraftVersionRow(executor, {
       chatId,
       messageId,
       filesJson,
@@ -165,14 +209,46 @@ export async function addAssistantMessageAndCreateDraftVersion(
       editKind,
       selectedDossierEnvKeys,
     });
+    const serverParts: Record<string, unknown>[] = [];
     if (options.confirmedHeroOrder) {
       if (!version.files_revision || lifecycleStage !== "design" || editKind != null) {
         throw new Error("Cannot bind the confirmed hero order to the saved design");
       }
-      await tx.update(engineMessages).set({ uiParts: [
-        ...(uiParts ?? []),
-        { type: "confirmed-hero-order", ...options.confirmedHeroOrder, versionId: version.id, filesRevision: version.files_revision },
-      ] }).where(eq(engineMessages.id, messageId));
+      serverParts.push({
+        type: "confirmed-hero-order",
+        ...options.confirmedHeroOrder,
+        versionId: version.id,
+        filesRevision: version.files_revision,
+      });
+    }
+    const sourceId = options.sourceVersionId;
+    const [source] = sourceId
+      ? await readVersionAssistantParts(executor, chatId, sourceId)
+      : [];
+    if (sourceId && source) {
+      serverParts.push(buildVersionSnapshotSourcePart(version.id, sourceId));
+    }
+    const selected = options.instructionDossierSelection;
+    if (sourceId || selected) {
+      const forkSourceId = exactIntegrationForkSource(source);
+      const [forkSource] = forkSourceId
+        ? await readVersionAssistantParts(executor, chatId, forkSourceId)
+        : [];
+      const inheritedFrom = forkSourceId || sourceId;
+      const inheritedIds = inheritedFrom
+        ? readInstructionDossierIds((forkSource ?? source)?.uiParts, inheritedFrom)
+        : [];
+      const activeIds = updateInstructionDossierIds(
+        inheritedIds,
+        selected?.selectedIds,
+        selected?.removedCapabilities,
+      );
+      if (activeIds.length > 0) serverParts.push(buildInstructionDossierPart(version.id, activeIds));
+    }
+    if (serverParts.length > 0) {
+      await tx.update(engineMessages).set({
+        uiParts: [...(Array.isArray(uiParts) ? uiParts : []), ...serverParts],
+      }).where(eq(engineMessages.id, messageId));
     }
     if (options.finalizeBootstrap) {
       if (editKind != null) throw new Error("Only normal finalize may bootstrap afterchecks");
@@ -218,20 +294,38 @@ export async function addAssistantMessageAndUpdateExistingVersion(
       ? JSON.stringify(selectedDossierEnvKeysBackfill)
       : null;
   return db.transaction(async (tx) => {
+    await tx
+      .update(engineChats)
+      .set({ updatedAt: new Date() })
+      .where(eq(engineChats.id, chatId));
+    const executor = tx as unknown as typeof db;
+    const [target] = await readVersionAssistantParts(executor, chatId, versionId)
+      .for("update", { of: engineVersions });
+    const serverParts: Record<string, unknown>[] = [];
+    const forkSourceId = exactIntegrationForkSource(target);
+    const [forkSource] = forkSourceId
+      ? await readVersionAssistantParts(executor, chatId, forkSourceId)
+      : [];
+    const sourceId = forkSource && forkSourceId
+      ? forkSourceId
+      : readVersionSnapshotSource(target?.uiParts, versionId);
+    if (sourceId) serverParts.push(buildVersionSnapshotSourcePart(versionId, sourceId));
+    const inheritedIds = forkSource && forkSourceId
+      ? readInstructionDossierIds(forkSource.uiParts, forkSourceId)
+      : readInstructionDossierIds(target?.uiParts, versionId);
+    if (inheritedIds.length > 0) serverParts.push(buildInstructionDossierPart(versionId, inheritedIds));
     const messageId = uuid();
     await tx.insert(engineMessages).values({
       id: messageId,
       chatId,
       role: "assistant",
       content,
-      uiParts: Array.isArray(uiParts) ? uiParts : null,
+      uiParts: serverParts.length > 0
+        ? [...(Array.isArray(uiParts) ? uiParts : []), ...serverParts]
+        : Array.isArray(uiParts) ? uiParts : null,
       tokenCount: tokenCount ?? null,
       thinking: typeof thinking === "string" && thinking.length > 0 ? thinking : null,
     });
-    await tx
-      .update(engineChats)
-      .set({ updatedAt: new Date() })
-      .where(eq(engineChats.id, chatId));
     const result = await tx
       .update(engineVersions)
       .set({
