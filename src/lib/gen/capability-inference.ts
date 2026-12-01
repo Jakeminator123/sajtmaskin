@@ -125,6 +125,7 @@ export const NEEDS_3D_PATTERNS: RegExp[] = [
   /\b(3d|three\.?js|webgl|mesh|orb|sphere|particle|three-fiber|@react-three|drei|3d-?model)\b/i,
   /\b(3d[-\s]?(canvas|scene|scen)|webgl[-\s]?(canvas|scene)|three[-\s]?(canvas|scene))\b/i,
   /\b3d[a-zåäö-]+\b/i,
+  /(?<![\p{L}\p{N}_])tre[-\s]*dimensionell(?:a|t)?(?![\p{L}\p{N}_])/iu,
   /\b(rotat.*?3d|tilt|perspect.*?card|floating.*?object)\b/i,
   /\b(gltf|glb|usegltf)\b/i,
 ];

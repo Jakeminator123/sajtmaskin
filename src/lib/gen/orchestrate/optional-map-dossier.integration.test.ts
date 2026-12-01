@@ -83,11 +83,12 @@ describe("optional scaffold dossiers", () => {
     const scaffold = getScaffoldById("landing-page")!;
     const variant = getVariantsForScaffold(scaffold.id)[0]!;
     expect(resolveScaffoldOptionalDossiers(scaffold, variant).map(({ id }) => id)).toContain("maplibre-map");
+    const inherited = resolveScaffoldOptionalDossiers(scaffold).map(({ id }) => id);
     const extra = { ...variant, optionalDossierIds: ["maplibre-map", "gallery-lightbox"] };
     expect(resolveScaffoldOptionalDossiers(scaffold, extra).map(({ id }) => id))
-      .toEqual(["maplibre-map", "gallery-lightbox"]);
+      .toEqual([...inherited, "gallery-lightbox"]);
     expect(resolveScaffoldOptionalDossiers(scaffold, { ...extra, scaffoldId: "blog" }).map(({ id }) => id))
-      .toEqual(["maplibre-map"]);
+      .toEqual(inherited);
   });
 
   it("delivers the map only for the explicit Swedish map order", async () => {

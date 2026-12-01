@@ -9,6 +9,7 @@ export const baseNextjsManifest: ScaffoldManifest = {
   structureProfile: "starter-nextjs",
   contentProfile: "generic",
   features: ["routing-basics", "seo-metadata", "component-ready"],
+  optionalDossierIds: ["content-comparison"],
   allowedBuildIntents: ["website", "template", "app"],
   tags: ["starter", "minimal", "nextjs", "tailwind", "shadcn", "clean", "boilerplate", "grundmall"],
   promptHints: [

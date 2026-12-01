@@ -97,7 +97,7 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
   {
     capability: "visual-3d",
     patterns: [
-      /(?<![\p{L}\p{N}_])(?:3d|tre\s+dimension(?:er|ell)?|three\.?js|@?react-three(?:\/(?:fiber|drei|rapier))?|webgl|r3f)(?![\p{L}\p{N}_])/iu,
+      /(?<![\p{L}\p{N}_])(?:3d|tre[-\s]*dimension(?:er|ell(?:a|t)?)?|three\.?js|@?react-three(?:\/(?:fiber|drei|rapier))?|webgl|r3f)(?![\p{L}\p{N}_])/iu,
       /(?<![\p{L}\p{N}_])3d-?[\p{L}\p{N}_]+/iu,
       // `interaktiv canvas` left this entry 2026-09-02: a bare canvas is not a
       // 3D ask (a pannable node canvas is `spatial-canvas`). 3D needs a 3D token.
@@ -178,8 +178,8 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
       /(?<![\p{L}\p{N}_])(?:pac-?man|pacman|snake(?:-?game)?|tetris|breakout|pong|arkanoid|space-?invaders|flappy(?:-?bird)?|asteroids|frogger|galaga)(?![\p{L}\p{N}_])/iu,
       /(?<![\p{L}\p{N}_])(?:platformer|shoot-?em-?up|shmup|bullet-?hell|roguelike|rogue-?like|idle-?clicker|idle-?game)(?![\p{L}\p{N}_])/iu,
       /(?<![\p{L}\p{N}_])(?:mini-?game|mini-?spel|quiz-?game|quiz-?spel|reaction-?game|reaktionsspel|memory-?game|minnesspel|puzzle-?game|pusselspel|typing-?game|skrivspel)(?![\p{L}\p{N}_])/iu,
-      // Explicit "playable" / "spelbar" / "interactive game" phrases.
-      /(?<![\p{L}\p{N}_])(?:playable|spelbar(?:t)?|interactive\s+game|interaktivt\s+spel|playable\s+canvas|game\s+loop|spelloop|game-?mekanik|game-?mechanic|arcade(?:-?game)?|spelhall)(?![\p{L}\p{N}_])/iu,
+      // A playable instrument is its own capability. Keep explicit game signals even when both are requested.
+      /(?<![\p{L}\p{N}_])(?:(?:playable|spelbar(?:t)?)(?![-\s]+piano(?:t)?(?![\p{L}\p{N}_]))|interactive\s+game|interaktivt\s+spel|playable\s+canvas|game\s+loop|spelloop|game-?mekanik|game-?mechanic|arcade(?:-?game)?|spelhall)(?![\p{L}\p{N}_])/iu,
       // Bare "spel" / "game" — widest trigger, so vetoes below must catch
       // the common non-game uses ("tv-spel"-butik sales pitch, gaming news,
       // "spelade upp musiken"). Veto-driven prompt domain disambiguation.
@@ -442,6 +442,25 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
   // content sections the codegen LLM writes better freehand, so a follow-up
   // like "lägg till en FAQ" is now an ordinary content edit, not a dossier
   // injection.
+
+  {
+    capability: "content-comparison",
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:jämförelsetabell(?:en)?|jämförelsematris(?:en)?|comparison[-\s](?:table|matrix))(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "reading-progress",
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:läsförlopp(?:et)?|läsprogress(?:en)?|läsmätar(?:e|en)|reading[-\s]progress)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "playable-piano",
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:(?:spelbart|interaktivt|digitalt|playable|interactive|virtual)[-\s]+piano(?:t)?|(?:spela|play)\s+(?:på\s+|the\s+)?piano(?:t)?)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
   {
     capability: "video-embed",
     patterns: [

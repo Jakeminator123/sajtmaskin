@@ -1,0 +1,176 @@
+import { describe, expect, it, vi } from "vitest";
+import { buildAddDossierMessage } from "@/lib/builder/dossier-id-request";
+import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
+import { completeProjectDependencies } from "../autofix/dep-completer";
+import { buildCompleteProject } from "../export/project-scaffold";
+import type { CodeFile } from "../parser";
+import { getVariantsForScaffold } from "../scaffold-variants/registry";
+import { resolveScaffoldOptionalDossiers } from "../scaffolds/optional-dossiers";
+import { getScaffoldById } from "../scaffolds/registry";
+import { mergeGeneratedProjectFiles } from "../stream/finalize-merge";
+import { resolveOrchestrationBase } from "./resolve-base";
+
+vi.mock("@/lib/config", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/config")>();
+  return { ...actual, FEATURES: { ...actual.FEATURES, useDossierPipeline: true } };
+});
+
+const newChoices = [
+  ["landing-page", "content-comparison", "Jämför två verkstadstjänster."],
+  ["saas-landing", "content-comparison", "Jämför Start och Team."],
+  ["portfolio", "content-comparison", "Jämför ett arbetsprovs skiss och slutresultat."],
+  ["blog", "reading-progress", "Visa var läsaren befinner sig i artikeln."],
+  ["base-nextjs", "content-comparison", "Jämför två konfigurationer."],
+] as const;
+
+async function resolveOrder(scaffoldId: string, prompt: string) {
+  // The create-chat stream derives this list from the original customer order.
+  const detected = detectFollowUpCapabilities(prompt, { mode: "init" });
+  return resolveOrchestrationBase({
+    prompt,
+    originalCustomerPrompt: prompt,
+    buildIntent: "website",
+    generationMode: "init",
+    scaffoldMode: "manual",
+    scaffoldId,
+    requestedDossierCapabilities: detected.capabilityIds,
+    requestedCapabilityTiers: detected.tierByCapability,
+    embeddingScaffoldMatch: false,
+  }, { includeRemoteUiRecipes: false });
+}
+
+const comparison = [
+  'import { ContentComparison } from "@/components/content-comparison";',
+  'export default function Page() {',
+  '  return <main><ContentComparison label="Jämförelse" options={["Start", "Team"]}',
+  '    rows={[{ label: "Arbetsytor", values: ["En", "Tre"] }]} /></main>;',
+  '}',
+].join("\n");
+
+const article = [
+  'import { ReadingProgress } from "@/components/reading-progress";',
+  'export default function Page() {',
+  '  return <main><ReadingProgress articleId="artikeln" /><article id="artikeln">',
+  '    <h1>Att restaurera ett piano</h1><p>Bevara originalet när det går.</p>',
+  '  </article></main>;',
+  '}',
+].join("\n");
+
+const piano = [
+  'import { PlayablePiano } from "@/components/playable-piano";',
+  'export default function Page() { return <main><h1>Gnalten</h1><PlayablePiano /></main>; }',
+].join("\n");
+
+const flyingObject = [
+  '"use client";',
+  'import { Float } from "@react-three/drei";',
+  'import { ThreeCanvasShell } from "@/components/three-canvas-shell";',
+  'import { PlayablePiano } from "@/components/playable-piano";',
+  'function ObjectInFlight() {',
+  '  return <Float speed={2}><mesh><octahedronGeometry args={[0.8]} /><meshNormalMaterial /></mesh></Float>;',
+  '}',
+  'export default function Page() {',
+  '  return <main><h1>Gnalten</h1>',
+  '    <ThreeCanvasShell className="h-52" ariaLabel="Svävande kristall"',
+  '      fallback={<div className="grid h-full place-items-center"><span aria-hidden="true" className="size-20 rotate-45 bg-violet-500" /></div>}>',
+  '      <ObjectInFlight />',
+  '    </ThreeCanvasShell>',
+  '    <PlayablePiano />',
+  '  </main>;',
+  '}',
+].join("\n");
+
+const plainPage = 'export default function Page() { return <main><h1>Vår verkstad</h1></main>; }';
+const threePackages = ["three", "@react-three/fiber", "@react-three/drei"];
+
+function finalize(
+  base: Awaited<ReturnType<typeof resolveOrder>>,
+  page: string,
+) {
+  const generatedFiles: CodeFile[] = [{ path: "app/page.tsx", language: "tsx", content: page }];
+  const merge = mergeGeneratedProjectFiles({
+    chatId: "web-scaffold-block-probe",
+    originalFilesJson: JSON.stringify(generatedFiles),
+    generatedFiles,
+    resolvedScaffold: base.resolvedScaffold,
+    routePlan: base.routePlan,
+    selectedDossiers: base.dossierSelection?.selected.map(({ entry }) => entry),
+  });
+  const result = completeProjectDependencies(JSON.parse(merge.filesJson) as CodeFile[]);
+  const exported = buildCompleteProject(result.files);
+  const pkg = JSON.parse(exported.find((file) => file.path === "package.json")!.content);
+  return {
+    exported,
+    dependencies: pkg.dependencies as Record<string, string>,
+  };
+}
+
+describe("valbara funktioner för webbscaffolds", () => {
+  it.each(newChoices)("%s and every runtime variant expose the new choice %s", (id, dossierId) => {
+    const scaffold = getScaffoldById(id)!;
+    const variants = getVariantsForScaffold(id);
+    expect(variants.length).toBeGreaterThan(0);
+    for (const owner of [null, ...variants]) {
+      const match = resolveScaffoldOptionalDossiers(scaffold, owner)
+        .find((entry) => entry.id === dossierId);
+      expect(match, owner?.id ?? id).toBeDefined();
+    }
+  });
+
+  it.each(newChoices)("%s finalizes and exports the new Byggblock choice %s", async (id, dossierId, intent) => {
+    const order = buildAddDossierMessage({ id: dossierId, label: intent });
+    const base = await resolveOrder(id, order);
+    expect(base.dossierSelection?.byCapability[dossierId]).toEqual([dossierId]);
+    const result = finalize(base, dossierId === "reading-progress" ? article : comparison);
+    expect(result.exported.some((file) => file.path === "components/" + dossierId + ".tsx")).toBe(true);
+    for (const name of threePackages) expect(result.dependencies[name]).toBeUndefined();
+  });
+
+  it("uses the same new catalog capabilities from freeform", async () => {
+    const compareOrder = "Bygg en sajt med en jämförelsematris för Start och Team.";
+    const readingOrder = "Bygg ett bloggexempel med läsförlopp i artikeln.";
+    const comparisonBase = await resolveOrder("saas-landing", compareOrder);
+    const blog = await resolveOrder("blog", readingOrder);
+    expect(comparisonBase.dossierSelection?.byCapability["content-comparison"]).toEqual(["content-comparison"]);
+    expect(blog.dossierSelection?.byCapability["reading-progress"]).toEqual(["reading-progress"]);
+  });
+
+  it("builds the reconstructed Gnalten order with both the piano and the 3D shell", async () => {
+    const scaffold = getScaffoldById("landing-page")!;
+    const variant = getVariantsForScaffold(scaffold.id).find(({ id }) => id === "futuristic-investment-landing");
+    expect(resolveScaffoldOptionalDossiers(scaffold, variant).map(({ id }) => id))
+      .toEqual(expect.arrayContaining(["three-fiber-canvas", "playable-piano"]));
+
+    const order = "Bygg en upplevelsesajt för Gnalten med ett spelbart piano och ett flygande, tredimensionellt objekt. Låt besökaren spela piano direkt på sidan. Ge utformningen, rörelsen och kompositionen ett eget konstnärligt uttryck.";
+    const base = await resolveOrder("landing-page", order);
+    expect(base.dossierSelection?.byCapability["visual-3d"]).toEqual(["three-fiber-canvas"]);
+    expect(base.dossierSelection?.byCapability["playable-piano"]).toEqual(["playable-piano"]);
+    expect(base.dossierSelection?.byCapability["interactive-game"]).toBeUndefined();
+    const result = finalize(base, flyingObject);
+    expect(result.exported.map(({ path }) => path)).toEqual(expect.arrayContaining([
+      "components/playable-piano.tsx", "components/three-canvas-shell.tsx",
+    ]));
+    expect(result.dependencies).toMatchObject({
+      "three": "0.185.1",
+      "@react-three/fiber": "9.8.2",
+      "@react-three/drei": "10.7.9",
+    });
+  });
+
+  it("omits 3D for an order that only wants a piano", async () => {
+    const base = await resolveOrder("landing-page", "Bygg en svensk webbplats där besökaren kan spela på piano.");
+    const result = finalize(base, piano);
+    expect(result.exported.some(({ path }) => path === "components/playable-piano.tsx")).toBe(true);
+    for (const name of threePackages) expect(result.dependencies[name]).toBeUndefined();
+  });
+
+  it("does not inject an inherited suggestion or its packages into a plain order", async () => {
+    const base = await resolveOrder("landing-page", "Bygg en enkel svensk webbplats för en fiktiv verkstad. Skriv adress och öppettider som text.");
+    const result = finalize(base, plainPage);
+    const paths = result.exported.map(({ path }) => path);
+    for (const id of ["content-comparison", "reading-progress", "playable-piano", "three-canvas-shell"]) {
+      expect(paths).not.toContain("components/" + id + ".tsx");
+    }
+    for (const name of [...threePackages, "maplibre-gl"]) expect(result.dependencies[name]).toBeUndefined();
+  });
+});

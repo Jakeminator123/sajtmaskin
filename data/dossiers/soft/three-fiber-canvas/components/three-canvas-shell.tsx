@@ -108,11 +108,12 @@ export function ThreeCanvasShell({
 }: ThreeCanvasShellProps) {
   const reducedMotion = usePrefersReducedMotion();
   const isLowEnd = useIsLowEndDevice();
+  const [canvasLost, setCanvasLost] = useState(false);
   const ariaProps = ariaLabel
     ? { role: "img", "aria-label": ariaLabel }
     : { "aria-hidden": true as const };
 
-  if (isLowEnd || (reducedMotion && decorative)) {
+  if (canvasLost || isLowEnd || (reducedMotion && decorative)) {
     return (
       <div className={className} {...ariaProps}>
         {fallback}
@@ -132,11 +133,12 @@ export function ThreeCanvasShell({
               const canvas = gl.domElement;
               const handleLost = (event: Event) => {
                 event.preventDefault();
+                setCanvasLost(true);
                 if (process.env.NODE_ENV !== "production") {
                   console.warn("[three-canvas] webgl context lost");
                 }
               };
-              canvas.addEventListener("webglcontextlost", handleLost, false);
+              canvas.addEventListener("webglcontextlost", handleLost, { once: true });
             }}
           >
             {children}
