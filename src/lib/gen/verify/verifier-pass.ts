@@ -1426,7 +1426,7 @@ export function checkR3FClientBoundary(
  */
 const VERIFIER_DESIGN_STAGE_CLAUSE = `
 Stage: DESIGN PREVIEW. Forms, sign-in and payment flows are demos by contract in this stage; real delivery is built in a later integration stage. The exemptions below take precedence over the blocking rules that follow. Do NOT report (neither blocking nor quality):
-- Missing external delivery for a form marked \`data-demo-only\` on itself or an enclosing wrapper, when its submit really reaches local confirmation. A demo marker alone does not exempt a broken submit.
+- Missing external delivery for a form marked \`data-demo-only\` on itself or an enclosing wrapper, when its submit really displays local confirmation. If the handler calls a toast, verify that its Toaster is mounted on that route. A marker or a toast call alone does not exempt a broken submit.
 - A submit, sign-in or pay control whose visible label or confirmation text says it is a demo or preview, and whose handler only shows a confirmation instead of sending anything.
 - A button or link whose only action is to open such a demo flow.
 Still report in this stage: links whose target does not exist, buttons or links with no handler or destination at all, controls rendered without a label, missing required props, undefined imports.
