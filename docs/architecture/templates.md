@@ -236,10 +236,11 @@ exakt de frontendutdrag som renderas i modellblocket `## Variant Template
 Inspiration`; filen är därför den granskningsbara ytan för att se och redigera
 vad modellen får. Högst tre utdrag och totalt 9 000 tecken accepteras.
 
-Ett paketnamn i ett utdrag är en del av exemplet. Exempelvis importerar
-**Skal Ventures Template** (`tnZGzubtsTc`) `leva` i sitt startsidesutdrag.
-Det genererade projektets egna importer och dossierkrav styr vilka paket
-som tillkommer vid export. [Källutdragen](../../config/variant-template-addenda.json) · [Paketvalet](../../src/lib/gen/autofix/dep-completer.ts)
+Vid export kan projektets egna importer komplettera manifestet med paket som
+har en känd eller dossierdeklarerad version. Dossierkrav kan också lägga till
+paket. `leva` i startsidesutdraget från **Skal Ventures Template**
+(`tnZGzubtsTc`) saknar en sådan version, och granskningsnoten avråder från att
+kopiera importen. [Källutdragen](../../config/variant-template-addenda.json) · [Paketvalet](../../src/lib/gen/autofix/dep-completer.ts)
 
 `reviewStatus` har tre lägen:
 
