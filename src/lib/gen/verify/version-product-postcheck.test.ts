@@ -39,6 +39,7 @@ vi.mock("./live-review", () => ({
 }));
 import { runHeldVersionProductPostcheck, runVersionProductPostcheck } from "./version-product-postcheck";
 import { FEATURES } from "@/lib/config";
+import { buildVersionDesignPlanPart, type DesignPlan } from "@/lib/builder/design-plan";
 function setF2ProductPostcheck(value: boolean) {
   Object.defineProperty(FEATURES, "f2ProductPostcheck", { value, configurable: true });
 }
@@ -67,8 +68,52 @@ beforeEach(() => {
   mocks.telemetry.mockResolvedValue([]);
   mocks.policySkip.mockResolvedValue({ status: "stored", logs: [{ id: "policy1" }] });
 });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 describe("wrapper and held core", () => {
+  it.each(["product1", "another-run"])("only replays the pilot result for the product claim (%s)", async (verificationRunId) => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    const liveReview = {
+      status: "skipped", reason: "pilot_incomplete_views",
+      pilot: { route: "/", designRevision: "a".repeat(64), functionStatus: "passed",
+        designStatus: "unverified", viewports: ["desktop"] },
+    };
+    mocks.lookup.mockResolvedValue({ kind: "settled", runId: "product1", status: "passed" });
+    mocks.verdict.mockResolvedValue({ verdict: "passed" });
+    mocks.summary.mockResolvedValue({ meta: {
+      verificationRunId, attestedPreviewSessionId: "ps1", attestedLifecycleToken: "life1",
+      attestedFilesRevision: "rev1", liveReview,
+    } });
+    const outcome = await runVersionProductPostcheck(input);
+    expect(outcome.kind === "result" && outcome.result.liveReview)
+      .toEqual(verificationRunId === "product1" ? liveReview : undefined);
+    expect(mocks.crawl).not.toHaveBeenCalled();
+  });
+
+  it("passes the exact result version's stored design to the Preview pilot and selects its route", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    const plan: DesignPlan = {
+      revision: "a".repeat(64), origin: "customer", composition: null, site: null, primaryAction: null,
+      routes: ["/besok"], excludedCapabilities: [], assets: [],
+      sectionDecisions: [{
+        action: "change", aspect: "typography", route: "/besok", section: "Om oss",
+        description: "Använd serif här.", evidence: "Använd serif här.", direction: null,
+      }],
+    };
+    mocks.version.mockResolvedValue({ ...version, message_id: "result" });
+    mocks.chat.mockResolvedValue({ id: "c1", orchestration_snapshot: { customerIntentVersionId: "future" }, messages: [
+      { id: "result", role: "assistant", ui_parts: [buildVersionDesignPlanPart("v1", plan)] },
+      { id: "future", role: "assistant", ui_parts: [buildVersionDesignPlanPart("v2", { ...plan, revision: "b".repeat(64) })] },
+    ] });
+    mocks.crawl.mockResolvedValue({ ...clean, customerRender: { status: "passed" } });
+
+    await runVersionProductPostcheck(input);
+    expect(mocks.crawl).toHaveBeenCalledWith(expect.objectContaining({ liveReviewPilotRoute: "/besok" }));
+    expect(mocks.finish).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      designPlan: plan, briefSummary: "", pilot: {
+        route: "/besok", functionStatus: "passed", comparePrevious: false,
+      },
+    }));
+  });
   it.each(["prior-revision", "unrelated-revision"])("requires an attested predecessor summary (%s) for preserved hours", async (attestedFilesRevision) => {
     const before = { route: "/kontakt", viewport: "mobile", observedHours: [{ value: "09:00:17:00", weekdays: [0] }] };
     mocks.version.mockImplementation(async (id: string) => id === "parent"

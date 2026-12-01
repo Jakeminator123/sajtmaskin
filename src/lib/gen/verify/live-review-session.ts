@@ -20,13 +20,16 @@ import {
   type LiveReviewGrantRecord,
 } from "@/lib/openclaw/live-review-access";
 import { LIVE_REVIEW_CLAIM_WAIT_MS, LIVE_REVIEW_MAX_MODEL_ATTEMPTS, skippedLiveReviewResult } from "./live-review-claim";
-import { maybeAttachLiveReview } from "./live-review";
+import { hasCompletePilotPair, maybeAttachLiveReview, shouldRunLiveReview, withPilotAssessment } from "./live-review";
+import type { DesignPlan } from "@/lib/builder/design-plan";
 import type {
   LiveReviewResult,
   LiveReviewScreenshotSet,
   ProductDomSummary,
   ReviewFinding,
   UserRequestPinSource,
+  PilotReviewInput,
+  LiveReviewBaseline,
 } from "./live-review-types";
 
 export interface LiveReviewSession {
@@ -157,18 +160,30 @@ export async function finishLiveReviewSession(
     userRequest: string;
     userRequestSource?: UserRequestPinSource;
     briefSummary: string;
+    designPlan?: DesignPlan | null;
+    pilot?: PilotReviewInput;
+    baseline?: LiveReviewBaseline | null;
     isTargetCurrent?: () => Promise<boolean>;
   },
   deps: LiveReviewSessionDeps = {},
 ): Promise<LiveReviewResult> {
-  if (session.earlyResult) return session.earlyResult;
+  const withEvidence = (result: LiveReviewResult) => {
+    if (!input.pilot) return result;
+    const screenshots = result.status === "completed" ? result.screenshots : input.screenshots;
+    if (result.status === "completed" && result.pilot?.designRevision === input.designPlan?.revision &&
+      result.pilot?.route === input.pilot.route && hasCompletePilotPair(screenshots)) return result;
+    return withPilotAssessment(result.status === "completed"
+      ? skippedLiveReviewResult("pilot_incomplete_views")
+      : result, { pilot: input.pilot, designPlan: input.designPlan, screenshots });
+  };
+  if (session.earlyResult) return withEvidence(session.earlyResult);
 
   if (session.claim?.kind === "in_flight" && session.filesRevision) {
-    return (deps.waitForRun ?? waitForLiveReviewRun)({
+    return withEvidence(await (deps.waitForRun ?? waitForLiveReviewRun)({
       versionId: session.versionId,
       filesRevision: session.filesRevision,
       timeoutMs: Number.isFinite(session.deadlineAt) ? Math.max(0, Math.min(LIVE_REVIEW_CLAIM_WAIT_MS, session.deadlineAt - Date.now())) : 0,
-    });
+    }));
   }
 
   if (session.claim?.kind !== "acquired") {
@@ -199,6 +214,23 @@ export async function finishLiveReviewSession(
     return discarded;
   }
 
+  if (input.pilot) {
+    const gate = shouldRunLiveReview({
+      enabled: true, skipped: input.skipped, findings: input.findings, isFollowUp: false, pilot: true,
+    });
+    const reason = !gate.run ? gate.reason :
+      !input.designPlan ? "pilot_missing_design_plan" :
+      !hasCompletePilotPair(input.screenshots) ? "pilot_incomplete_views" :
+      undefined;
+    if (reason) {
+      await (deps.deleteScreenshotUrls ?? deleteLiveReviewScreenshotUrls)(input.screenshots);
+      if (acquiredClaim.row.modelAttempts === 0) {
+        await (deps.abandonRun ?? abandonLiveReviewRun)(acquiredClaim.row.id, acquiredClaim.row.claimedAt);
+      }
+      return withEvidence(skippedLiveReviewResult(reason));
+    }
+  }
+
   if (session.claim.row.modelAttempts >= LIVE_REVIEW_MAX_MODEL_ATTEMPTS) {
     const capped = skippedLiveReviewResult("cost_capped");
     await (deps.completeRun ?? completeLiveReviewRun)({
@@ -206,7 +238,7 @@ export async function finishLiveReviewSession(
       result: capped,
       screenshots: input.screenshots,
     });
-    return capped;
+    return withEvidence(capped);
   }
 
   const reserveAttempt = () => (deps.beginPaidAttempt ?? beginPaidLiveReviewAttempt)({
@@ -219,11 +251,11 @@ export async function finishLiveReviewSession(
   if (firstAttempt == null) {
     await (deps.deleteScreenshotUrls ?? deleteLiveReviewScreenshotUrls)(input.screenshots);
     if (session.filesRevision) {
-      return (deps.waitForRun ?? waitForLiveReviewRun)({
+      return withEvidence(await (deps.waitForRun ?? waitForLiveReviewRun)({
         versionId: session.versionId,
         filesRevision: session.filesRevision,
         timeoutMs: Number.isFinite(session.deadlineAt) ? Math.max(0, Math.min(LIVE_REVIEW_CLAIM_WAIT_MS, session.deadlineAt - Date.now())) : 0,
-      });
+      }));
     }
     return skippedLiveReviewResult("claim_busy");
   }
@@ -243,6 +275,9 @@ export async function finishLiveReviewSession(
     userRequest: input.userRequest,
     userRequestSource: input.userRequestSource,
     briefSummary: input.briefSummary,
+    designPlan: input.designPlan,
+    pilot: input.pilot,
+    baseline: input.baseline,
     filesRevision: session.filesRevision,
     deadlineAt: session.deadlineAt,
     isTargetCurrent: targetIsCurrent,
@@ -267,15 +302,18 @@ export async function finishLiveReviewSession(
         result.reason === "model_unavailable" ||
         result.reason === "invalid_model_output" ||
         result.reason === "cost_capped"));
+  const assessment = input.pilot
+    ? result.status === "completed" ? { ...result, screenshots: input.screenshots } : withEvidence(result)
+    : result;
   if (!paid) {
     await (deps.deleteScreenshotUrls ?? deleteLiveReviewScreenshotUrls)(input.screenshots);
     // Even a skipped result cannot prove that a reserved model call was free.
-    return result;
+    return assessment;
   }
 
   const persisted = await (deps.completeRun ?? completeLiveReviewRun)({
     id: session.claim.row.id,
-    result,
+    result: assessment,
     screenshots: input.screenshots,
     modelAttempts: attempts,
   }).catch(() => false);
@@ -283,7 +321,11 @@ export async function finishLiveReviewSession(
   if (!persisted) {
     await (deps.deleteScreenshotUrls ?? deleteLiveReviewScreenshotUrls)(input.screenshots);
     // Keep the claim and its reserved count for a bounded lease takeover.
-    return result;
+    return input.pilot
+      ? withPilotAssessment(skippedLiveReviewResult("review_error", "result could not be stored"), {
+        pilot: input.pilot, designPlan: input.designPlan,
+      })
+      : result;
   }
 
   // completeRun and the blob superseder are separate durable side effects.
@@ -301,5 +343,5 @@ export async function finishLiveReviewSession(
     });
   }
 
-  return result;
+  return assessment;
 }

@@ -35,6 +35,8 @@ import {
 import {
   collectCustomerRenderObservation, customerRouteUrl, customerSiteRoute, probeCustomerControl, provesCustomerControl,
 } from "./customer-render-browser";
+import { collectPilotTypography, waitForPilotView } from "./live-review-pilot";
+import type { PilotTypography } from "./live-review-types";
 
 import { assessCustomerMotion } from "./customer-motion-contract";
 import { probeCustomerMotion } from "./customer-render-motion";
@@ -207,6 +209,8 @@ export type ProductPostcheckResult = {
   /** Critic verdict. Absent when the flag is off or the review was not eligible. */
   liveReview?: LiveReviewResult | null;
   customerRender?: CustomerRenderReceipt;
+  pilotFunctionStatus?: CustomerRenderReceipt["status"];
+  pilotTypography?: PilotTypography;
   heroMediaCheck?: HeroMediaCheck;
   /** Exact preview lifecycle/revision this result attests, set by the route. */
   attestation?: ProductPostcheckAttestation | null;
@@ -1417,6 +1421,7 @@ export type CapturePostcheckJpegOptions = {
   viewport?: "desktop" | "mobile";
   versionId?: string;
   chatId?: string;
+  deadlineAt?: number;
 };
 
 /**
@@ -1439,12 +1444,14 @@ export async function capturePostcheckJpeg(
   const attempts = Math.max(1, opts.attempts ?? 1);
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const timeout = Math.min(SCREENSHOT_TIMEOUT_MS, (opts.deadlineAt ?? Infinity) - Date.now());
+    if (timeout <= 0) break;
     try {
       return await page.screenshot({
         type: "jpeg",
         quality: 70,
         fullPage: false,
-        timeout: SCREENSHOT_TIMEOUT_MS,
+        timeout,
         caret: "initial",
       });
     } catch (error) {
@@ -1523,6 +1530,7 @@ export function shouldPersistPostcheckScreenshots(params: {
   liveReviewAllowed: boolean;
   versionNumber?: number | null;
   warnings: readonly Pick<ProductPostcheckWarning, "code" | "message">[];
+  pilot?: boolean;
 }): boolean {
   if (!params.captureEnabled) return false;
   return shouldRunLiveReview({
@@ -1530,6 +1538,7 @@ export function shouldPersistPostcheckScreenshots(params: {
     skipped: false,
     findings: params.warnings,
     isFollowUp: isChatFollowUpVersion(params.versionNumber),
+    pilot: params.pilot,
   }).run;
 }
 
@@ -1546,6 +1555,7 @@ export async function runProductPostcheck(params: {
   lifecycleToken?: string | null;
   versionNumber?: number | null;
   liveReviewAllowed?: boolean;
+  liveReviewPilotRoute?: string;
   heroChoice?: InitHeroChoice;
   customerRenderPlan?: CustomerRenderPlan;
   customerRenderBefore?: Pick<CustomerRenderReceipt, "routesWithOpeningHours"> & { filesRevision: string };
@@ -1975,7 +1985,8 @@ export async function runProductPostcheck(params: {
     let domSummary: ProductDomSummary | null = null;
     let desktopCaptureMs = 0;
     const captureEnabled = params.captureEnabled === true;
-    if (captureEnabled) {
+    const routineCapture = captureEnabled && !params.liveReviewPilotRoute;
+    if (routineCapture) {
       // Start page, before the crawl walks desktop off the homepage.
       const captureStartedAt = Date.now();
       capturePhase = "desktop_screenshot";
@@ -2101,7 +2112,7 @@ export async function runProductPostcheck(params: {
     const mobileHydrationCtaLabels = await mobilePage
       .evaluate(captureHydrationCtaLabelsInBrowser)
       .catch(() => []);
-    if (captureEnabled) {
+    if (routineCapture) {
       capturePhase = "mobile_screenshot";
       logCaptureLifecycle("before_screenshot");
       mobileJpeg = await capturePostcheckJpeg(mobilePage, {
@@ -2162,12 +2173,20 @@ export async function runProductPostcheck(params: {
       browser, previewUrl, plan: motionPlan,
       deadlineAt: Math.min(startedAt + timeoutMs, Date.now() + 17_000),
     }) : undefined;
-    const control = routeWithControls && !motionPlan ? await probeCustomerControl({
-      browser, previewUrl, route: routeWithControls,
-      labels: renderPlan?.controlLabels,
-      result: renderPlan?.controlResult,
-      deadlineAt: Math.min(startedAt + timeoutMs, Date.now() + 15_000),
-    }) : null;
+    const pilotCapture = Boolean(captureEnabled && params.liveReviewPilotRoute && params.liveReviewAllowed);
+    const controlDeadline = Math.min(startedAt + timeoutMs, Date.now() + 15_000);
+    const [control, mobileControl] = await Promise.all([
+      routeWithControls && (!motionPlan || pilotCapture) ? probeCustomerControl({
+        browser, previewUrl, route: routeWithControls,
+        labels: renderPlan?.controlLabels, result: renderPlan?.controlResult, deadlineAt: controlDeadline,
+        ...(pilotCapture ? { viewport: { width: HERO_VIEWPORT_WIDTHS.desktop, height: 900 } } : {}),
+      }) : null,
+      routeWithControls && pilotCapture ? probeCustomerControl({
+        browser, previewUrl, route: routeWithControls,
+        labels: renderPlan?.controlLabels, result: renderPlan?.controlResult, deadlineAt: controlDeadline,
+        viewport: { width: HERO_VIEWPORT_WIDTHS.mobile, height: 667 }, touch: true,
+      }) : null,
+    ]);
     const customerRender = renderPlan ? assessCustomerRender({
       plan: renderPlan, observations: renderObservations, startRoute: "/", motion, before: params.customerRenderBefore,
     }) : undefined;
@@ -2177,6 +2196,16 @@ export async function runProductPostcheck(params: {
       customerRender.control = { route: routeWithControls, pointer, keyboardReducedMotion };
       if (customerRender.status === "passed" && (pointer !== "changed" || keyboardReducedMotion !== "changed")) {
         customerRender.status = "unverified";
+      }
+    }
+    let pilotFunctionStatus = customerRender?.status ?? "unverified";
+    if (pilotCapture && routeWithControls && pilotFunctionStatus !== "mismatch") {
+      const observed = [control?.pointer, control?.keyboardReducedMotion,
+        mobileControl?.pointer, mobileControl?.keyboardReducedMotion];
+      if (observed.includes("no_change")) pilotFunctionStatus = "mismatch";
+      else if (observed.some((result) => result !== "changed")) pilotFunctionStatus = "unverified";
+      else if (renderPlan && !renderPlan.unsupported && !renderPlan.checks.length && !motionPlan) {
+        pilotFunctionStatus = "passed";
       }
     }
     const warnings = [
@@ -2223,12 +2252,51 @@ export async function runProductPostcheck(params: {
     }
     capturePhase = "persist_screenshots";
     logCaptureLifecycle("before_persist");
-    const screenshots = shouldPersistPostcheckScreenshots({
+    const shouldPersist = shouldPersistPostcheckScreenshots({
       captureEnabled,
       liveReviewAllowed: params.liveReviewAllowed === true,
       versionNumber: params.versionNumber,
       warnings,
-    })
+      pilot: Boolean(params.liveReviewPilotRoute),
+    });
+    const pilotRoute = params.liveReviewPilotRoute;
+    const pilotTypography: PilotTypography = {};
+    const pilotDeadline = startedAt + timeoutMs;
+    if (shouldPersist && pilotRoute) {
+      const capturePilot = async (target: Page, viewport: "desktop" | "mobile") => {
+        const url = customerRouteUrl(previewUrl, pilotRoute);
+        const timeout = Math.min(7_500, pilotDeadline - Date.now());
+        if (!url || timeout <= 0) return null;
+        try {
+          const response = await target.goto(url, { waitUntil: "domcontentloaded", timeout });
+          if (!response?.ok() || !(await waitForPilotView(target, {
+            previewUrl, route: pilotRoute, deadlineAt: pilotDeadline,
+          })) || classifyPreviewPageProbe(await readPageProbe(target)) !== "live" ||
+            await target.evaluate(detectNextErrorOverlayInBrowser)) return null;
+          const jpeg = await capturePostcheckJpeg(target, {
+            viewport, versionId: params.versionId, chatId: params.chatId, deadlineAt: pilotDeadline,
+          });
+          if (!jpeg || customerSiteRoute(previewUrl, target.url()) !== pilotRoute) return null;
+          const typography = await collectPilotTypography(target);
+          if (customerSiteRoute(previewUrl, target.url()) !== pilotRoute) return null;
+          pilotTypography[viewport] = typography;
+          return jpeg;
+        } catch {
+          return null;
+        }
+      };
+      [desktopJpeg, mobileJpeg] = await Promise.all([
+        capturePilot(page, "desktop"),
+        capturePilot(mobilePage, "mobile"),
+      ]);
+      if (desktopJpeg && pilotRoute === "/") {
+        domSummary = buildDomSummary(snapshot, await readPageProbe(page));
+      }
+      if (!(await isExpectedPreviewTargetCurrent(params.chatId, params))) {
+        return settle(skippedResult("preview_superseded", Date.now() - startedAt, previewUrl, routesChecked));
+      }
+    }
+    const screenshots = shouldPersist
       ? await persistCapturedScreenshots({
           chatId: params.chatId,
           versionId: params.versionId,
@@ -2264,6 +2332,7 @@ export async function runProductPostcheck(params: {
       heroMediaCheck,
       domSummary,
       customerRender,
+      ...(pilotCapture ? { pilotFunctionStatus, pilotTypography } : {}),
     });
   } catch (err) {
     if (err instanceof PreviewTargetSupersededError) {

@@ -12,7 +12,6 @@ import {
   decideLiveReviewClaim,
   liveReviewExpiresAt,
   liveReviewResultFromRow,
-  pickPreviousLiveReviewRun,
   skippedLiveReviewResult,
   type LiveReviewClaimDecision,
   type LiveReviewRunRow,
@@ -298,6 +297,7 @@ export async function beginPaidLiveReviewAttempt(input: {
 
 export async function getLiveReviewRunForVersion(
   versionId: string,
+  exact?: { chatId: string; filesRevision: string },
 ): Promise<LiveReviewRunRow | null> {
   if (!versionId.trim() || !dbConfigured) return null;
   try {
@@ -307,7 +307,11 @@ export async function getLiveReviewRunForVersion(
     const rows = await db
       .select()
       .from(liveReviewRuns)
-      .where(eq(liveReviewRuns.versionId, versionId.trim()))
+      .where(and(
+        eq(liveReviewRuns.versionId, versionId.trim()),
+        exact ? eq(liveReviewRuns.chatId, exact.chatId) : undefined,
+        exact ? eq(liveReviewRuns.filesRevision, exact.filesRevision) : undefined,
+      ))
       .orderBy(desc(liveReviewRuns.completedAt))
       .limit(8);
     const completed = rows
@@ -317,59 +321,6 @@ export async function getLiveReviewRunForVersion(
     return completed[0] ?? null;
   } catch {
     return null;
-  }
-}
-
-export async function getPreviousLiveReviewScreenshots(input: {
-  chatId: string;
-  versionId: string;
-  filesRevision: string;
-}): Promise<LiveReviewScreenshotSet> {
-  if (!dbConfigured) {
-    return { desktopUrl: null, mobileUrl: null };
-  }
-  try {
-    const rows = await db
-      .select()
-      .from(liveReviewRuns)
-      .where(
-        and(
-          eq(liveReviewRuns.chatId, input.chatId),
-          eq(liveReviewRuns.status, "completed"),
-          or(
-            ne(liveReviewRuns.versionId, input.versionId),
-            ne(liveReviewRuns.filesRevision, input.filesRevision),
-          ),
-        ),
-      );
-    const versionIds = [...new Set(rows.map((raw) => raw.versionId))];
-    const versionRows =
-      versionIds.length === 0
-        ? []
-        : await db
-            .select({
-              id: engineVersions.id,
-              versionNumber: engineVersions.versionNumber,
-            })
-            .from(engineVersions)
-            .where(inArray(engineVersions.id, versionIds));
-    const versionNumberById = new Map(
-      versionRows.map((version) => [version.id, version.versionNumber]),
-    );
-    const latest = pickPreviousLiveReviewRun(
-      rows.map((raw) => ({
-        ...mapRow(raw),
-        versionNumber: versionNumberById.get(raw.versionId) ?? null,
-      })),
-    );
-    return {
-      desktopUrl: latest?.desktopUrl ?? null,
-      mobileUrl: latest?.mobileUrl ?? null,
-      previousDesktopUrl: latest?.desktopUrl ?? null,
-      previousMobileUrl: latest?.mobileUrl ?? null,
-    };
-  } catch {
-    return { desktopUrl: null, mobileUrl: null };
   }
 }
 

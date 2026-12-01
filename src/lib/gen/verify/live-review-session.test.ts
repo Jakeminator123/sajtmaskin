@@ -22,6 +22,7 @@ import { LIVE_REVIEW_MAX_MODEL_ATTEMPTS, skippedLiveReviewResult } from "./live-
 import { beginLiveReviewSession, finishLiveReviewSession, type LiveReviewSession } from "./live-review-session";
 import type { ClaimedLiveReview, LiveReviewHeldContext } from "@/lib/db/services/live-review-runs";
 import type { LiveReviewResult } from "./live-review-types";
+import type { DesignPlan } from "@/lib/builder/design-plan";
 
 const FUTURE = Date.now() + 900_000;
 const GRANT = { powersOn: true, granted: ["live_review"] as const };
@@ -269,6 +270,28 @@ describe("finishLiveReviewSession", () => {
   });
   const heldInput = { skipped: false, findings: [], screenshots: null, domSummary: null,
     filesJson: "[]", userRequest: "x", briefSummary: "" };
+
+  it("reports incomplete pilot evidence without reserving a paid attempt", async () => {
+    const designPlan: DesignPlan = {
+      revision: "a".repeat(64), origin: "customer", composition: null, routes: ["/besok"],
+      site: null, primaryAction: null, sectionDecisions: [], excludedCapabilities: [], assets: [],
+    };
+    const screenshots = { desktopUrl: "https://example.test/desktop.jpg", mobileUrl: null };
+    const beginPaidAttempt = vi.fn();
+    const attachReview = vi.fn();
+    const abandonRun = vi.fn();
+    const deleteScreenshotUrls = vi.fn();
+    await expect(finishLiveReviewSession(heldSession(), {
+      ...heldInput, screenshots, designPlan, pilot: { route: "/besok", functionStatus: "passed" },
+    }, { beginPaidAttempt, attachReview, abandonRun, deleteScreenshotUrls })).resolves.toMatchObject({
+      status: "skipped", reason: "pilot_incomplete_views",
+      pilot: { route: "/besok", functionStatus: "passed", designStatus: "unverified", viewports: ["desktop"] },
+    });
+    expect(beginPaidAttempt).not.toHaveBeenCalled();
+    expect(attachReview).not.toHaveBeenCalled();
+    expect(abandonRun).toHaveBeenCalledOnce();
+    expect(deleteScreenshotUrls).toHaveBeenCalledWith(screenshots);
+  });
 
   it("passes the exact versionsholder to reservation before starting the critic", async () => {
     const session = heldSession();
