@@ -107,6 +107,7 @@ export type GenerationFinalizeInput = Pick<
   | "variantId"
   | "dossierSelection"
   | "preGenerationContracts"
+  | "customerIntent"
   | "removedCapabilities"
   | "removedDossierIds"
 >;

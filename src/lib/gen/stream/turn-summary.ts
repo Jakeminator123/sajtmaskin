@@ -74,6 +74,7 @@ export type TurnSummaryInput = {
   rejectedShrinks?: ReadonlyArray<{ file: string }> | null;
   /** Files reverted by the element-preservation guard. */
   rejectedStructural?: ReadonlyArray<{ file: string }> | null;
+  unfulfilledStructuralEdits?: number;
   /** Preview was blocked before boot (preflight). */
   previewBlocked?: boolean;
   /**
@@ -386,6 +387,7 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     autofixFixCount = 0,
     rejectedShrinks,
     rejectedStructural,
+    unfulfilledStructuralEdits = 0,
     previewBlocked = false,
     unresolvedFindings,
   } = input;
@@ -457,8 +459,13 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
   ]);
   if (kept.length > 0) {
     addOutcome(
-      `Obs: jag behöll den tidigare versionen av ${joinSwedish(kept)} eftersom den nya såg ut att ta bort befintligt innehåll — säg till om du faktiskt vill ha bort det.`,
+      `Jag behöll den tidigare versionen av ${joinSwedish(kept)} eftersom den föreslagna filen riskerade att ta bort befintligt innehåll.`,
     );
+  }
+  if (unfulfilledStructuralEdits > 0) {
+    addOutcome(unfulfilledStructuralEdits === 1
+      ? "En beställd borttagning, ersättning eller flytt återstår att rätta."
+      : `${unfulfilledStructuralEdits} beställda borttagningar, ersättningar eller flyttar återstår att rätta.`);
   }
 
   if (autofixFixCount > 0) technical.push(smallFixesSentence(autofixFixCount));

@@ -181,7 +181,10 @@ describe("structural element guard", () => {
     const previous = [
       tsx("app/page.tsx", `<main><h1>Kontakt</h1><form><input name="email" /></form></main>`),
     ];
-    const page = tsx("app/page.tsx", `<main><h1>Kontakt</h1><ContactForm /></main>`);
+    const page = {
+      ...tsx("app/page.tsx", `<main><h1>Kontakt</h1><ContactForm /></main>`),
+      content: `import ContactForm from "@/components/contact-form";\nexport default function Page() { return <main><h1>Kontakt</h1><ContactForm /></main>; }`,
+    };
     const form = tsx("components/contact-form.tsx", `<form><input name="email" /><button>Skicka</button></form>`);
 
     const result = mergeVersionFilesWithWarnings(previous, [page, form], guard);

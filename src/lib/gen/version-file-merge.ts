@@ -1,6 +1,7 @@
 import type { CodeFile } from "./parser";
 import { detectTruncationSign, type TruncationSign } from "./autofix/file-completeness";
 import { detectDroppedElements } from "./context/structural-elements";
+import type { CustomerStructuralEdit } from "@/lib/builder/customer-intent";
 
 export interface MergeWarning {
   type: "significant-shrink" | "scaffold-file-dropped" | "structural-elements-dropped";
@@ -100,6 +101,7 @@ export function mergeVersionFilesWithWarnings(
   options?: {
     checkCompleteness?: boolean;
     rejectDroppedStructuralElements?: boolean;
+    structuralEdits?: readonly CustomerStructuralEdit[];
   },
 ): MergeResult {
   const rejectDroppedElements = options?.rejectDroppedStructuralElements === true;
@@ -124,6 +126,7 @@ export function mergeVersionFilesWithWarnings(
     for (const warning of detectDroppedElements(
       previousFiles,
       newFiles.filter((file) => file.path !== "package.json"),
+      options?.structuralEdits,
     )) {
       droppedByPath.set(warning.file, warning.droppedElements);
     }

@@ -218,7 +218,7 @@ describe("buildTurnSummary", () => {
       previousFiles: previous,
       rejectedStructural: [{ file: "components/hero.tsx" }],
     });
-    expect(summary).toContain("jag behöll den tidigare versionen av hero.tsx");
+    expect(summary).toContain("Jag behöll den tidigare versionen av hero.tsx");
   });
 
   it("says so when nothing changed", () => {

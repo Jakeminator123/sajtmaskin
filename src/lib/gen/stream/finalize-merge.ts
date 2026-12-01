@@ -1,4 +1,5 @@
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
+import type { CustomerStructuralEdit } from "@/lib/builder/customer-intent";
 import { isUnderRoutePath, resolveScaffoldRouteDelivery } from "@/lib/gen/scaffolds/route-delivery";
 import { checkCrossFileImports } from "@/lib/gen/autofix/rules/cross-file-import-checker";
 import { fixTypeOnlyModuleDefaultImports } from "@/lib/gen/autofix/rules/type-only-module-default-import-fixer";
@@ -98,6 +99,8 @@ export interface MergeGeneratedProjectFilesParams {
   emittedFiles?: CodeFile[];
   resolvedScaffold: ScaffoldManifest | null;
   previousFiles?: CodeFile[];
+  /** Explicit edits grounded in this customer turn. */
+  structuralEdits?: readonly CustomerStructuralEdit[];
   /**
    * Dossiers active for this generation. When provided, verbatim-mode files
    * are restored to their canonical on-disk content after merge if the LLM
@@ -332,6 +335,7 @@ export function mergeGeneratedProjectFiles({
   emittedFiles,
   resolvedScaffold,
   previousFiles,
+  structuralEdits,
   selectedDossiers,
   preservedDossiers,
   removedDossiers,
@@ -399,6 +403,7 @@ export function mergeGeneratedProjectFiles({
     const mergeResult = mergeVersionFilesWithWarnings(previousFiles!, followUpFiles, {
       checkCompleteness: true,
       rejectDroppedStructuralElements: true,
+      ...(structuralEdits?.length ? { structuralEdits } : {}),
     });
     if (mergeResult.warnings.length > 0) {
       devLogAppend("in-progress", {

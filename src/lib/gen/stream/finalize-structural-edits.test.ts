@@ -1,0 +1,253 @@
+// @vitest-environment node
+
+import { transformSync } from "esbuild";
+import { createElement, type ComponentType } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import * as jsxRuntime from "react/jsx-runtime";
+import { describe, expect, it, vi } from "vitest";
+
+import { readCustomerIntentForPrompt, type CustomerStructuralEdit } from "@/lib/builder/customer-intent";
+import { countUnfulfilledStructuralEdits } from "@/lib/gen/context/structural-edits";
+import { serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
+import { resolveLocalImportPath } from "@/lib/gen/preview/utils";
+import { prepareGeneratedProjectCandidate } from "./finalize-merge";
+import { buildTurnSummaryReceipt } from "./turn-summary";
+
+vi.mock("@/lib/logging/dev-log", () => ({ devLogAppend: vi.fn() }));
+
+function code(path: string, content: string): CodeFile {
+  return { path, language: "tsx", content };
+}
+
+function page(markup: string, path = "app/page.tsx", prefix = ""): CodeFile {
+  return code(path, (prefix ? prefix + "\n" : "") + "export default function Page() { return " + markup + "; }");
+}
+
+function renderPage(files: CodeFile[], path = "app/page.tsx"): string {
+  const sources = new Map(files.map((file) => [file.path, file.content]));
+  function load(path: string): { default: ComponentType } {
+    const source = sources.get(path)!;
+    const { code: compiled } = transformSync(source, { loader: "tsx", jsx: "automatic", format: "cjs" });
+    const module = { exports: {} as { default: ComponentType } };
+    new Function("module", "exports", "require", compiled)(module, module.exports, (source: string) => {
+      if (source === "react/jsx-runtime") return jsxRuntime;
+      const dependency = resolveLocalImportPath(sources, path, source);
+      if (!dependency) throw new Error("Missing render dependency: " + source);
+      return load(dependency);
+    });
+    return module.exports;
+  }
+  return renderToStaticMarkup(createElement(load(path).default));
+}
+
+function finalize(previousFiles: CodeFile[], emittedFiles: CodeFile[], edit: CustomerStructuralEdit) {
+  const intent = readCustomerIntentForPrompt({
+    subject: null, requested: [], excluded: [], preserve: [], references: [], structuralEdits: [edit],
+  }, edit.evidence);
+  const structuralEdits = intent?.structuralEdits ?? [];
+  const result = prepareGeneratedProjectCandidate({
+    chatId: "follow-up-structural-acceptance", contentForVersion: serializeCodeProject(emittedFiles),
+    resolvedScaffold: null, previousFiles, structuralEdits,
+  });
+  const files = JSON.parse(result.filesJson) as CodeFile[];
+  const receipt = buildTurnSummaryReceipt({
+    generationMode: "followUp", files, previousFiles,
+    rejectedStructural: result.rejectedStructural,
+    unfulfilledStructuralEdits: countUnfulfilledStructuralEdits(previousFiles, files, structuralEdits),
+  });
+  return { files, result, html: renderPage(files), receipt };
+}
+
+const removeVideo: CustomerStructuralEdit = {
+  action: "remove", kind: "video", route: "startsidan", instance: "videon",
+  evidence: "Ta bort videon på startsidan", destination: null,
+};
+
+describe("structural changes through normal project preparation and rendering", () => {
+  it("saves the requested new H1 together with the requested video removal", () => {
+    const before = page('<main><h1>Välkommen</h1><video src="/intro.mp4" /></main>');
+    const proposal = page("<main><h1>Sommarkväll vid kajen</h1></main>");
+    const { files, result, html, receipt } = finalize([before], [proposal], removeVideo);
+    expect(files).toEqual([proposal]);
+    expect(result.rejectedStructural).toEqual([]);
+    expect(html).toContain("<h1>Sommarkväll vid kajen</h1>");
+    expect(html).not.toContain("<video");
+    expect(receipt.outcomeSummary).toBeNull();
+  });
+
+  it("replaces a named contact form with the visible ordered email and phone", () => {
+    const before = page('<main><section id="kontakt"><h2>Kontakt</h2><form><input name="email" /></form></section></main>');
+    const proposal = page('<main><section id="kontakt"><h2>Kontakt</h2><p>031-123 45 67</p><p>kontakt@example.se</p></section></main>');
+    const contact = "telefonnummer 031-123 45 67 och mejl kontakt@example.se";
+    const { files, html, receipt } = finalize([before], [proposal], {
+      action: "replace", kind: "form", route: null, instance: "formuläret",
+      evidence: "Ersätt formuläret med " + contact, destination: contact,
+    });
+    expect(files).toEqual([proposal]);
+    expect(html).toContain("031-123 45 67");
+    expect(html).toContain("kontakt@example.se");
+    expect(html).not.toContain("<form");
+    expect(receipt.outcomeSummary).toBeNull();
+  });
+
+  it("saves a still image in the 3D hero section", () => {
+    const before = page('<main><section id="hero"><canvas aria-label="3D-modell" /></section></main>');
+    const proposal = page('<main><section id="hero"><img src="/kaj.jpg" alt="Kajen i kvällsljus" /></section></main>');
+    const { files, html, receipt } = finalize([before], [proposal], {
+      action: "replace", kind: "visual-3d", route: null, instance: "3D-öppningen",
+      evidence: "Byt 3D-öppningen till en stillbild", destination: "stillbild",
+    });
+    expect(files).toEqual([proposal]);
+    expect(html).toContain('<img src="/kaj.jpg" alt="Kajen i kvällsljus"');
+    expect(html).not.toContain("<canvas");
+    expect(receipt.outcomeSummary).toBeNull();
+  });
+
+  it("finds the existing 3D scene loaded through Next dynamic in the current route", () => {
+    const scene = page('<canvas aria-label="3D-modell" />', "components/old-scene.tsx");
+    const before = page('<main><section id="hero"><HeroScene /></section></main>', undefined,
+      'import dynamic from "next/dynamic";\nconst HeroScene = dynamic(() => import("@/components/old-scene"), { ssr: false });');
+    const proposal = page('<main><section id="hero"><img src="/kaj.jpg" alt="Kajen" /></section></main>');
+    const { html, receipt } = finalize([before, scene], [proposal], {
+      action: "replace", kind: "visual-3d", route: null, instance: "hero",
+      evidence: "Byt ut 3D i hero mot en stillbild", destination: "stillbild",
+    });
+    expect(html).toContain('<img src="/kaj.jpg"');
+    expect(receipt.outcomeSummary).toBeNull();
+  });
+
+  it("follows a controlled form extraction into a rendered subcomponent", () => {
+    const markup = '<form><input name="customerEmail" /><button>Skicka</button></form>';
+    const before = page("<main><h1>Kontakt</h1>" + markup + "</main>");
+    const component = page(markup, "components/contact-form.tsx");
+    const proposal = page("<main><h1>Kontakt</h1><ContactForm /></main>", undefined,
+      'import ContactForm from "@/components/contact-form";');
+    const { files, html, receipt } = finalize([before], [component, proposal], {
+      action: "move", kind: "form", route: null, instance: null,
+      evidence: "Flytta formuläret till en underkomponent", destination: "underkomponent",
+    });
+    expect(files).toEqual([proposal, component]);
+    expect(html).toContain("<form>");
+    expect(html).toContain('name="customerEmail"');
+    expect(html).toContain("Skicka");
+    expect(receipt.outcomeSummary).toBeNull();
+  });
+
+  it("keeps a second video when a candidate drops it together with the ordered first one", () => {
+    const before = page('<main><h1>Före</h1><section id="intro"><video src="/intro.mp4" /></section>' +
+      '<section id="trailer"><video src="/trailer.mp4" /></section></main>');
+    const oldContact = page("<main><h1>Gammal kontaktrubrik</h1></main>", "app/kontakt/page.tsx");
+    const newContact = page("<main><h1>Kontakta oss</h1></main>", oldContact.path);
+    const proposal = page("<main><h1>Ny titel</h1></main>");
+    const { files, html, result, receipt } = finalize([before, oldContact], [newContact, proposal], {
+      ...removeVideo, instance: "intro", evidence: "Ta bort intro-videon på startsidan",
+    });
+    expect(files).toEqual([newContact, before]);
+    expect(html).toContain("/intro.mp4");
+    expect(html).toContain("/trailer.mp4");
+    expect(html).toContain("<h1>Före</h1>");
+    expect(renderPage(files, oldContact.path)).toContain("Kontakta oss");
+    expect(result.rejectedStructural).toEqual([{
+      file: "app/page.tsx", droppedElements: [{ kind: "video", label: "<video> element" }],
+    }]);
+    expect(receipt.fallbackSummary).toContain("Jag behöll den tidigare versionen av page.tsx");
+    expect(receipt.outcomeSummary).toContain("återstår att rätta");
+  });
+
+  it("accepts removing only the specified video with two instances of the same kind", () => {
+    const trailer = '<section id="trailer"><video src="/trailer.mp4" /></section>';
+    const before = page('<main><h1>Före</h1><section id="intro"><video src="/intro.mp4" /></section>' + trailer + "</main>");
+    const proposal = page("<main><h1>Ny titel</h1>" + trailer + "</main>");
+    const { files, html, result } = finalize([before], [proposal], {
+      ...removeVideo, instance: "intro", evidence: "Ta bort intro-videon på startsidan",
+    });
+    expect(files).toEqual([proposal]);
+    expect(html).toContain("/trailer.mp4");
+    expect(html).not.toContain("/intro.mp4");
+    expect(result.rejectedStructural).toEqual([]);
+  });
+
+  it("unmounts the selected instance and preserves the same component on a different route", () => {
+    const component = page('<video src="/delad.mp4" />', "components/shared-video.tsx");
+    const shared = 'import SharedVideo from "@/components/shared-video";';
+    const before = page("<main><SharedVideo /></main>", undefined, shared);
+    const other = page("<main><SharedVideo /></main>", "app/om/page.tsx", shared);
+    const proposal = page("<main><h1>Bytt</h1></main>");
+    const { files, html, receipt } = finalize([before, other, component], [proposal], removeVideo);
+    expect(html).not.toContain("/delad.mp4");
+    expect(renderPage(files, other.path)).toContain("/delad.mp4");
+    expect(receipt.outcomeSummary).toBeNull();
+  });
+
+  it("keeps the shared component when an edit for one route would remove it on both", () => {
+    const component = page('<video src="/delad.mp4" />', "components/shared-video.tsx");
+    const shared = 'import SharedVideo from "@/components/shared-video";';
+    const before = page("<main><SharedVideo /></main>", undefined, shared);
+    const other = page("<main><SharedVideo /></main>", "app/om/page.tsx", shared);
+    const proposal = page("<p>Video borttagen</p>", component.path);
+    const { files, html, receipt } = finalize([before, other, component], [proposal], removeVideo);
+    expect(html).toContain("/delad.mp4");
+    expect(renderPage(files, other.path)).toContain("/delad.mp4");
+    expect(receipt.outcomeSummary).toContain("återstår att rätta");
+  });
+
+  it("keys identical rendered component calls on the same route by their sections", () => {
+    const component = page('<video src="/delad.mp4" />', "components/shared-video.tsx");
+    const shared = 'import SharedVideo from "@/components/shared-video";';
+    const intro = '<section id="intro"><SharedVideo /></section>';
+    const trailer = '<section id="trailer"><SharedVideo /></section>';
+    const before = page("<main>" + intro + trailer + "</main>", undefined, shared);
+    const order = { ...removeVideo, instance: "intro-videon", evidence: "Ta bort intro-videon på startsidan" };
+    const wrong = finalize([before, component], [page("<main>" + intro + "</main>", undefined, shared)], order);
+    expect(wrong.html).toContain('<section id="trailer"><video');
+    expect(wrong.receipt.outcomeSummary).toContain("återstår att rätta");
+    const right = finalize([before, component], [page("<main>" + trailer + "</main>", undefined, shared)], order);
+    expect(right.html).toContain('<section id="trailer"><video');
+    expect(right.html).not.toContain('id="intro"');
+    expect(right.receipt.outcomeSummary).toBeNull();
+  });
+
+  it("does not mistake an unused form component for a completed move", () => {
+    const markup = '<form><input name="email" /></form>';
+    const before = page(markup);
+    const unused = page(markup, "components/unused.tsx");
+    const proposal = page("<main><h1>Kontakt</h1></main>");
+    const { html, receipt } = finalize([before], [unused, proposal], {
+      action: "move", kind: "form", route: null, instance: null,
+      evidence: "Flytta formuläret till en underkomponent", destination: "underkomponent",
+    });
+    expect(html).toContain("<form>");
+    expect(receipt.outcomeSummary).toContain("återstår att rätta");
+  });
+
+  it("reports an incomplete replacement and keeps the original form", () => {
+    const before = page('<form><input name="email" /></form>');
+    const proposal = page('<main><p>kontakt@example.se</p></main>');
+    const { html, receipt } = finalize([before], [proposal], {
+      action: "replace", kind: "form", route: null, instance: null,
+      evidence: "Ersätt formuläret med telefonnummer och mejl", destination: "telefonnummer och mejl",
+    });
+    expect(html).toContain("<form>");
+    expect(receipt.outcomeSummary).toContain("återstår att rätta");
+  });
+
+  it("rejects a grounded quote when it says to keep the element", () => {
+    const before = page('<video src="/intro.mp4" />');
+    const proposal = page("<main>Ny text</main>");
+    const { html, receipt } = finalize([before], [proposal], {
+      ...removeVideo, evidence: "Ta inte bort videon på startsidan",
+    });
+    expect(html).toContain("<video");
+    expect(receipt.outcomeSummary).toContain("återstår att rätta");
+  });
+
+  it("rejects a quote that orders removing a caption rather than the video", () => {
+    const before = page('<video src="/intro.mp4" />');
+    const proposal = page("<main>Ny text</main>");
+    const { html, receipt } = finalize([before], [proposal], {
+      ...removeVideo, evidence: "Ta bort texten under videon på startsidan",
+    });
+    expect(html).toContain("<video");
+    expect(receipt.outcomeSummary).toContain("återstår att rätta");
+  });
+});
