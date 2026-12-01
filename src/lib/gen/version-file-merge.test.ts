@@ -191,6 +191,19 @@ describe("structural element guard", () => {
     expect(result.warnings).toEqual([]);
   });
 
+  it("keeps the previous form when a changed document only shows it as a string", () => {
+    const previous = [tsx("app/contact/page.tsx", "<form><input /></form>")];
+    const page = tsx("app/contact/page.tsx", "<main>Ring oss.</main>");
+    const docs = tsx("src/docs.tsx", `export default function Docs() { return <pre>{'<form method="post">'}</pre>; }`);
+
+    const result = mergeVersionFilesWithWarnings(previous, [page, docs], guard);
+
+    expect(result.files).toEqual([previous[0], docs]);
+    expect(result.warnings).toEqual([
+      expect.objectContaining({ type: "structural-elements-dropped", file: page.path }),
+    ]);
+  });
+
   it("is not fooled by the same kind of element in a file the response did not touch", () => {
     const previous = [
       tsx("app/page.tsx", `<main><h1>Kontakt</h1><form><input name="email" /></form></main>`),
