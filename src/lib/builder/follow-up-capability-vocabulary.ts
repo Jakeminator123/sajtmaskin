@@ -49,6 +49,8 @@
  */
 
 export interface CapabilityVocabularyEntry {
+  /** Require the original customer order, a catalog choice, or saved project files. */
+  requiresOrderEvidence?: true;
   /** Must match a capability id declared by a dossier manifest in the runtime registry. */
   capability: string;
   /** At least one pattern must match the message for the capability to detect. */
@@ -392,6 +394,34 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
     capability: "carousel",
     patterns: [
       /(?<![\p{L}\p{N}_])(?:carousel|karusell|bild[-\s]?karusell|produkt[-\s]?karusell|slider|swipe|swipa|slideshow|bildspel|hero[-\s]?slider|embla)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "record-csv-export",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:csv[-\s]?export(?:en)?|(?:exportera|ladda\s+ned)\s+[^.!?]{1,60}\s+(?:som|till)\s+(?:en\s+)?csv|export\s+[^.!?]{1,60}\s+(?:as|to)\s+csv)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "password-requirements",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:(?:visa|förklara)\s+[^.!?]{0,40}lösenordskrav(?:en)?|(?:show|display)\s+[^.!?]{0,40}password\s+requirements)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "product-comparison",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:produktjämförelse(?:n)?|jämför(?:a)?\s+(?:(?:två|valda)\s+)?(?:produkter(?:na)?|varor(?:na)?)|product[-\s]?compar(?:e|ison)|compare\s+(?:two\s+)?products)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "local-text-draft",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:lokal(?:t|a)?\s+(?:text)?utkast(?:et)?|spara\s+[^.!?]{0,35}utkast\s+(?:lokalt|i\s+webbläsaren)|local(?:ly)?\s+text\s+draft|save\s+[^.!?]{0,35}draft\s+(?:locally|in\s+the\s+browser))(?![\p{L}\p{N}_])/iu,
     ],
   },
   {

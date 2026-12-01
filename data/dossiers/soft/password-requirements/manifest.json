@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
+  "id": "password-requirements",
+  "label": "Lösenordskrav vid registrering",
+  "capability": "password-requirements",
+  "codeFidelity": "rewritable",
+  "complexity": "simple",
+  "defaultForCapability": true,
+  "summary": "Render visible, live feedback about the active registration policy next to a controlled password field. The host supplies the same rules as its own validation. This component only reads the current field value to display the rules, and the auth provider owns submission and validation.",
+  "summarySv": "Visa lösenordskraven bredvid registreringsfältet. Besökaren ser vilka krav som uppfylls medan lösenordet skrivs.",
+  "envVars": [],
+  "dependencies": [],
+  "files": [
+    {
+      "path": "components/password-requirements.tsx",
+      "role": "client",
+      "injectionMode": "verbatim"
+    }
+  ],
+  "exposes": [
+    {
+      "name": "PasswordRequirements",
+      "type": "component",
+      "import": "@/components/password-requirements"
+    }
+  ],
+  "lastVerified": "2026-12-01",
+  "verificationStatus": "unverified"
+}

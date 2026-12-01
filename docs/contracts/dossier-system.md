@@ -64,9 +64,9 @@ Aktuell capability→grupp-vy:
 
 | #   | Grupp-id       | Svensk label        | Capabilities                                                                 |
 | --- | -------------- | ------------------- | ---------------------------------------------------------------------------- |
-| 1   | `data-content` | Data & innehåll     | `database`                                                                   |
-| 2   | `auth`         | Inloggning & konton | `auth` (en capability — clerk-auth default, supabase-auth leverantörssyskon) |
-| 3   | `commerce`     | Betalning & handel  | `payments`                                                                   |
+| 1   | `data-content` | Data & innehåll     | `database`, `record-csv-export`, `local-text-draft` |
+| 2   | `auth`         | Inloggning & konton | `auth` (clerk-auth default, supabase-auth som alternativ), `password-requirements` |
+| 3   | `commerce`     | Betalning & handel  | `payments`, `product-comparison` |
 | 4   | `contact`      | Kontakt & utskick   | `contact-form`, `newsletter-subscribe`, `booking`                            |
 | 5   | `ai`           | AI                  | `ai-chat`                                                                    |
 | 6   | `search-maps`  | Sök & karta         | `site-search`, `map-display`, `command-palette`                              |

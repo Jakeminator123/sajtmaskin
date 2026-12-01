@@ -50,6 +50,7 @@ import {
 } from "../capability-removal";
 import { resolveDossierCapabilitiesFromInferredCapabilities } from "../capability-dossier-bridge";
 import { detectFollowUpCapabilities, excludesImageGallery } from "@/lib/builder/follow-up-capability-detection";
+import { CAPABILITY_VOCABULARY } from "@/lib/builder/follow-up-capability-vocabulary";
 import { buildRoutePlan, collectExplicitRouteRemovals, normalizeRoutePath } from "../route-plan";
 import type { PlannedRoute } from "../route-plan";
 import {
@@ -230,7 +231,19 @@ export async function resolveOrchestrationBase(
     explicitDossierIds.includes("maplibre-map") ||
     rawCustomerDetection.capabilityIds.includes("map-display");
   const hasSavedMap = resolvedMode === "followUp" && fileEvidenceCapabilities.includes("map-display");
-  const speculativeMap = mapRequested || hasSavedMap ? [] : ["map-display"];
+  const catalogChoices = [...explicitDossierIds, ...(initBuildChoices?.dossierIds ?? [])]
+    .flatMap((id) => getDossierById(id)?.capability ?? []);
+  const supportedCustomerCapabilities = new Set([
+    ...rawCustomerDetection.capabilityIds,
+    ...catalogChoices,
+    ...(resolvedMode === "followUp" ? fileEvidenceCapabilities : []),
+  ]);
+  const speculativeDossiers = CAPABILITY_VOCABULARY
+    .filter(({ capability, requiresOrderEvidence }) =>
+      requiresOrderEvidence && !supportedCustomerCapabilities.has(capability),
+    )
+    .map(({ capability }) => capability);
+  if (!mapRequested && !hasSavedMap) speculativeDossiers.push("map-display");
   // The provider contract resolver understands the source and target of a
   // switch. It needs the original relation to keep the target or leave it unresolved.
   const providerPrompt = providerSwitchRemovedCapabilities.length > 0
@@ -254,7 +267,7 @@ export async function resolveOrchestrationBase(
     ...excluded.capabilities,
     ...activeRemovals,
     ...speculativeCapabilityIds,
-    ...speculativeMap,
+    ...speculativeDossiers,
     ...(excludeBriefGallery ? ["gallery-lightbox"] : []),
   ];
   let scopedBrief = filterRemovedCapabilitiesFromBriefSummary(
@@ -262,7 +275,7 @@ export async function resolveOrchestrationBase(
     [
       ...activeRemovals,
       ...speculativeCapabilityIds,
-      ...speculativeMap,
+      ...speculativeDossiers,
       ...(resolvedMode === "followUp" ? instructionOnlyCapabilities : []),
       ...(excludeBriefGallery ? ["gallery-lightbox"] : []),
       ...excluded.signals,
@@ -867,7 +880,7 @@ export async function resolveOrchestrationBase(
         capabilities: mergedCapsRaw.filter((id) => {
           const capability = normalizeCapabilityId(id);
           return !activeRemovals.includes(capability) &&
-            !speculativeMap.includes(capability) &&
+            !speculativeDossiers.includes(capability) &&
             !excluded.signals.has(id) && !excluded.capabilities.includes(capability) &&
             (resolvedMode === "init" || !instructionOnlyCapabilities.has(capability) ||
               explicitInstructionCapabilities.has(capability));
@@ -914,7 +927,7 @@ export async function resolveOrchestrationBase(
         // F2-mute: keep F3-only integrations parked (don't restore them into
         // the F2 dossier selection); they return when the project is in F3.
         previewPolicy: buildSpec.previewPolicy,
-        removedCapabilities: [...activeRemovals, ...speculativeMap],
+        removedCapabilities: [...activeRemovals, ...speculativeDossiers],
       });
       if (capabilityFloor.floorApplied) {
         emitFollowUpFreezeDrift("capabilities", {
@@ -940,7 +953,7 @@ export async function resolveOrchestrationBase(
       // dropped. F2/design rounds are untouched (can-only-grow stays). See
       // docs/architecture/llm-pipeline.md.
       if (input.lifecycleStage === "integrations") {
-        const inactiveCapabilities = new Set([...activeRemovals, ...speculativeMap]);
+        const inactiveCapabilities = new Set([...activeRemovals, ...speculativeDossiers]);
         const isRemovedCapability = (capability: string) =>
           inactiveCapabilities.has(normalizeCapabilityId(capability));
         const explicitCapabilities = [

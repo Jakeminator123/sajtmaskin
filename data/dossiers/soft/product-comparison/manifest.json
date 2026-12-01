@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
+  "id": "product-comparison",
+  "label": "Jämför produkter",
+  "capability": "product-comparison",
+  "codeFidelity": "rewritable",
+  "complexity": "simple",
+  "defaultForCapability": true,
+  "summary": "Let shoppers select two real catalog products and compare consistent attributes in a responsive table. The project supplies product IDs, display names, internal detail links and verified attribute values. Each choice can be replaced without affecting the cart.",
+  "summarySv": "Låt kunden välja två varor ur katalogen och jämföra till exempel pris, mått och material sida vid sida. Produkterna länkar till sina egna sidor.",
+  "envVars": [],
+  "dependencies": [],
+  "files": [
+    {
+      "path": "components/product-comparison.tsx",
+      "role": "client",
+      "injectionMode": "verbatim"
+    }
+  ],
+  "exposes": [
+    {
+      "name": "ProductComparison",
+      "type": "component",
+      "import": "@/components/product-comparison"
+    }
+  ],
+  "lastVerified": "2026-12-01",
+  "verificationStatus": "unverified"
+}
