@@ -12,6 +12,8 @@ import {
 } from "@/lib/openclaw/agent-action-consent";
 import { OPENCLAW_SURFACE_BODY_ATTR } from "@/lib/openclaw/surface-flag";
 import { resetAgentHistoryForTests } from "@/lib/openclaw/agent-history";
+import customerOrders from "@/lib/gen/eval/fixtures/byggkvalitet/data.json";
+import type { FrozenOrderVersion } from "@/lib/gen/eval/customer-order-fixtures";
 import { SajtagentProvider, useSajtagent } from "./SajtagentProvider";
 
 const fetchMock = vi.fn();
@@ -450,6 +452,34 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       expect(digest?.content).toContain("2 automatiska steg");
       // Servern får samma besked som kortet: åtgärden i svaret körs direkt.
       expect(JSON.parse(chatCalls[0]).buildConsent).toBe(true);
+    });
+
+    it("mäter byggmedgivandet direkt efter Tenns godkända panel i v3", async () => {
+      const { rerenderWith, chatCalls } = await mountWithMission(true);
+      const tenn = customerOrders.cases.find((site) => site.id === "tenn-ton")!;
+      const order = tenn.orders.find((entry) => entry.id === "f2")!;
+      const versions = tenn.runs.find((run) => run.id === "rerun")!.outcomes.flatMap<FrozenOrderVersion>((outcome) => outcome.resultVersions);
+      const v2 = versions.find((version) => version.label === "v2")!.id!;
+      const v3 = versions.find((version) => version.label === "v3")!.id!;
+      const turnId = "oc-1796151565059-7ev19t";
+      const actionId = "oc-1796151565061-p6v50i";
+      act(() => useOpenClawStore.setState({
+        messages: [
+          { id: turnId, role: "user", kind: "chat", content: order.text, timestamp: Date.now(), allowBuild: true },
+          { id: actionId, role: "assistant", kind: "chat", content: "Jag bygger panelen.", timestamp: Date.now(), delivery: "complete" },
+        ],
+      }));
+      expect(claimMissionAction(turnId, turnId)).toBe(true);
+      markMissionAwaitingResult(turnId, scopeKey, undefined, actionId);
+      rerenderWith({ activeVersionId: v2, activeVersionStatus: "generating", isAnyStreaming: true, digestEnabled: true });
+      rerenderWith({ activeVersionId: v3, activeVersionStatus: "promoted", isAnyStreaming: false, digestEnabled: true });
+      saveBuild(v3, { actionId, turnId, baseVersionId: v2 });
+      await waitFor(() => expect(chatCalls).toHaveLength(1));
+      const request = JSON.parse(chatCalls[0]);
+      const digest = request.messages.at(-1).content;
+      for (const observed of ["status: promoted", v3, v2, turnId, actionId]) expect(digest).toContain(observed);
+      // Characterization at the frozen Preview SHA. B changes this to false.
+      expect(request.buildConsent).toBe(true);
     });
 
     it("ger bara ett besked efter ett bygge användaren själv startade", async () => {

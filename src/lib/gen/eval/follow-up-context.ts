@@ -11,6 +11,8 @@ import {
 } from "@/lib/gen/prompt-wrapper-contract";
 import { prepareGenerationContext } from "@/lib/gen/orchestrate";
 import type { CodeFile } from "@/lib/gen/parser";
+import { frozenFollowUpOrders } from "./customer-order-fixtures";
+import { extractAppRoutePathsFromFilePaths } from "@/lib/gen/route-plan/path-utils";
 
 type FollowUpEvalCase = {
   id: string;
@@ -18,10 +20,17 @@ type FollowUpEvalCase = {
   previousFiles: CodeFile[];
   persistedScaffoldId: string;
   persistedVariantId: string;
+  projectTitle?: string;
+  engineModelId?: string;
+  existingRoutePaths?: string[];
   buildIntent: "website" | "template" | "app";
   expected: {
-    maxOptimizedMessageChars: number;
-    maxSystemPromptChars: number;
+    maxOptimizedMessageChars?: number;
+    maxSystemPromptChars?: number;
+    retainedScaffold?: string;
+    retainedVariant?: string;
+    contextFile?: string;
+    requireFullContext?: boolean;
     /** Files whose full content must reach the model for this request. */
     pinnedFiles?: string[];
     /** Contract text the system prompt must carry for this request. */
@@ -41,6 +50,7 @@ export type FollowUpEvalResult = {
   pinnedFiles: string[];
   scaffoldId: string | null;
   variantId: string | null;
+  targetSource?: string;
   issues: string[];
 };
 
@@ -223,7 +233,7 @@ async function runCase(testCase: FollowUpEvalCase): Promise<FollowUpEvalResult> 
     hasFollowUpBase: true,
     ignorePersistedScaffoldForMatch: false,
     promptStrategyMeta: promptOrchestration.strategyMeta,
-    existingRoutePaths: ["/"],
+    existingRoutePaths: testCase.existingRoutePaths ?? ["/"],
     existingShellRoutePaths: [],
     followUpCapabilityDetection,
     followUpIntent,
@@ -231,23 +241,39 @@ async function runCase(testCase: FollowUpEvalCase): Promise<FollowUpEvalResult> 
       scaffoldId: testCase.persistedScaffoldId,
       variantId: testCase.persistedVariantId,
       briefSummary: {
-        projectTitle: "Kaffekoppen",
-        styleKeywords: ["warm", "local"],
-        toneKeywords: ["friendly"],
+        projectTitle: testCase.projectTitle ?? "Kaffekoppen",
+        styleKeywords: testCase.projectTitle ? [] : ["warm", "local"],
+        toneKeywords: testCase.projectTitle ? [] : ["friendly"],
         qualityBar: "premium",
       },
       buildSpec: {
         qualityTarget: "premium",
       },
     },
-    engineModelId: "gpt-5.4",
+    engineModelId: testCase.engineModelId ?? "gpt-5.4",
     snapshotVariantId: testCase.persistedVariantId,
     priorQualityTarget: "premium",
   });
   orchestrationInput.embeddingScaffoldMatch = false;
   const generationInput = await prepareGenerationContext(orchestrationInput);
   const issues: string[] = [];
-  if (optimizedMessage.length > testCase.expected.maxOptimizedMessageChars) {
+  let targetSource: string | undefined;
+  if (testCase.expected.contextFile) {
+    const target = testCase.expected.contextFile;
+    const file = testCase.previousFiles.find((entry) => entry.path === target);
+    const summary = fileContextDecision.fileContext.summary;
+    if (!file || !summary.includes(target)) issues.push(`target file missing from context: ${target}`);
+    const hasBody = Boolean(file && summary.includes(file.content));
+    if (testCase.expected.requireFullContext && !hasBody) issues.push(`source body missing: ${target}`);
+    targetSource = `${target} (${hasBody ? "full" : summary.includes(target) ? "listed" : "missing"})`;
+  }
+  if (testCase.expected.retainedScaffold && generationInput.resolvedScaffold?.id !== testCase.expected.retainedScaffold) {
+    issues.push(`expected saved scaffold ${testCase.expected.retainedScaffold}, got ${generationInput.resolvedScaffold?.id ?? "none"}`);
+  }
+  if (testCase.expected.retainedVariant && generationInput.variantId !== testCase.expected.retainedVariant) {
+    issues.push(`expected saved variant ${testCase.expected.retainedVariant}, got ${generationInput.variantId ?? "none"}`);
+  }
+  if (testCase.expected.maxOptimizedMessageChars !== undefined && optimizedMessage.length > testCase.expected.maxOptimizedMessageChars) {
     issues.push(
       `optimizedMessage ${optimizedMessage.length} > ${testCase.expected.maxOptimizedMessageChars}`,
     );
@@ -260,7 +286,7 @@ async function runCase(testCase: FollowUpEvalCase): Promise<FollowUpEvalResult> 
       issues.push(`system prompt lacks «${snippet.slice(0, 40)}…»`);
     }
   }
-  if (generationInput.promptSize.total.chars > testCase.expected.maxSystemPromptChars) {
+  if (testCase.expected.maxSystemPromptChars !== undefined && generationInput.promptSize.total.chars > testCase.expected.maxSystemPromptChars) {
     issues.push(
       `systemPrompt ${generationInput.promptSize.total.chars} > ${testCase.expected.maxSystemPromptChars}`,
     );
@@ -277,13 +303,31 @@ async function runCase(testCase: FollowUpEvalCase): Promise<FollowUpEvalResult> 
     pinnedFiles: fileContextDecision.pinnedFiles,
     scaffoldId: generationInput.resolvedScaffold?.id ?? null,
     variantId: generationInput.variantId ?? null,
+    targetSource,
     issues,
   };
 }
 
 export async function runFollowUpContextEval(): Promise<FollowUpEvalResult[]> {
   const results: FollowUpEvalResult[] = [];
-  for (const testCase of CASES) {
+  const fromSavedVersions: FollowUpEvalCase[] = frozenFollowUpOrders().map((order) => ({
+    id: order.id,
+    projectTitle: order.title,
+    engineModelId: order.model,
+    message: order.message,
+    previousFiles: order.previousFiles,
+    persistedScaffoldId: order.scaffold,
+    persistedVariantId: order.variant,
+    existingRoutePaths: extractAppRoutePathsFromFilePaths(order.previousFiles.map((file) => file.path)),
+    buildIntent: "website",
+    expected: {
+      retainedScaffold: order.scaffold,
+      retainedVariant: order.variant,
+      contextFile: order.contextFile,
+      requireFullContext: order.requireFullContext,
+    },
+  }));
+  for (const testCase of [...CASES, ...fromSavedVersions]) {
     results.push(await runCase(testCase));
   }
   return results;
@@ -293,12 +337,12 @@ export function formatFollowUpContextEvalReport(results: FollowUpEvalResult[]): 
   const lines = [
     "# Follow-up Context Eval",
     "",
-    "| Case | Status | FileCtx | System | Dynamic | Policy | Pins | Issues |",
-    "|---|---|---:|---:|---:|---|---|---|",
+    "| Case | Context checks | Scaffold | Variant | Target source | FileCtx | System | Dynamic | Policy | Pins | Issues |",
+    "|---|---|---|---|---|---:|---:|---:|---|---|---|",
   ];
   for (const result of results) {
     lines.push(
-      `| ${result.id} | ${result.passed ? "PASS" : "FAIL"} | ${result.optimizedMessageChars} | ${result.systemPromptChars} | ${result.dynamicContextChars} | ${result.fileContextPolicy}/${result.contextPolicy} | ${result.pinnedFiles.join(", ") || "-"} | ${result.issues.join("; ") || "-"} |`,
+      `| ${result.id} | ${result.passed ? "PASS" : "FAIL"} | ${result.scaffoldId ?? "-"} | ${result.variantId ?? "-"} | ${result.targetSource ?? "-"} | ${result.optimizedMessageChars} | ${result.systemPromptChars} | ${result.dynamicContextChars} | ${result.fileContextPolicy}/${result.contextPolicy} | ${result.pinnedFiles.join(", ") || "-"} | ${result.issues.join("; ") || "-"} |`,
     );
   }
   return lines.join("\n");
