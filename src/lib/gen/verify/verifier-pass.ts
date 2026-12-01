@@ -19,6 +19,7 @@ import {
 } from "@/lib/models/openai-capabilities";
 import { recordLlmUsage } from "@/lib/observability/llm-usage";
 import { incVerifierBlocking, recordPhaseDuration } from "@/lib/observability/metrics";
+import { findVerifiedDemoFormLocations } from "./verified-demo-forms";
 
 /** OpenAI structured-output strict mode requires no optional object keys — keep paths inside `detail`. */
 const VerifierFindingsSchema = z.object({
@@ -105,7 +106,13 @@ const EMPTY_VERIFIER_FINDINGS: VerifierFindings = {
  * Finding ids that we always want surfaced as `blocking` even if the model
  * placed them in `quality`. Keeps the contract stable when prompt drifts.
  */
-const FORCE_BLOCKING_IDS = new Set<string>(["navigation-placeholder-actions", "footer-dead-links"]);
+const FORM_DELIVERY_FINDING_ID = "form-delivery-not-wired";
+const FORM_DELIVERY_FINDING_SUFFIX = ": Form has no real delivery.";
+const FORCE_BLOCKING_IDS = new Set<string>([
+  "navigation-placeholder-actions",
+  "footer-dead-links",
+  FORM_DELIVERY_FINDING_ID,
+]);
 
 /**
  * Newsletter / member-status id classes the LLM may put in `blocking`
@@ -1419,7 +1426,7 @@ export function checkR3FClientBoundary(
  */
 const VERIFIER_DESIGN_STAGE_CLAUSE = `
 Stage: DESIGN PREVIEW. Forms, sign-in and payment flows are demos by contract in this stage; real delivery is built in a later integration stage. The exemptions below take precedence over the blocking rules that follow. Do NOT report (neither blocking nor quality):
-- A form, or a wrapper around it, marked \`data-demo-only\`.
+- Missing external delivery for a form marked \`data-demo-only\` on itself or an enclosing wrapper, when its submit really reaches local confirmation. A demo marker alone does not exempt a broken submit.
 - A submit, sign-in or pay control whose visible label or confirmation text says it is a demo or preview, and whose handler only shows a confirmation instead of sending anything.
 - A button or link whose only action is to open such a demo flow.
 Still report in this stage: links whose target does not exist, buttons or links with no handler or destination at all, controls rendered without a label, missing required props, undefined imports.
@@ -1446,6 +1453,7 @@ ${designStageClause}
 The following production-quality issues MUST be reported as blocking (not quality), because they break the user-facing contract of a marketing/SaaS site even when the build succeeds:
 - CTA / primary buttons or links that have no real destination (no \`href\`, \`href="#"\`, empty \`href\`, or no \`onClick\`). Use the id "navigation-placeholder-actions" and list the file + element labels in detail.
 - Footer links pointing to \`href="#"\` or empty href. Use the id "footer-dead-links" and list the file in detail.
+- A form that confirms submission but has no real delivery when real delivery is required. Use the id "${FORM_DELIVERY_FINDING_ID}" and one finding per form with detail exactly "path:line:column${FORM_DELIVERY_FINDING_SUFFIX}" (1-based position of the opening tag). A broken handler, missing confirmation, or dead submit control is a separate finding and must not use that id.
 Detail format discipline:
 - detail: max 2 sentences. Cite file path and element label or selector only. No advice/suggestions preamble. No reasoning prose. Bad: "I would suggest reviewing the navigation because the CTA seems weak". Good: "components/hero.tsx Button label='Boka demo'".
 Use those exact ids so downstream tooling can recognise them.`;
@@ -1515,6 +1523,10 @@ export async function runVerifierPass(
   }
 
   const system = buildVerifierSystemPrompt(opts.previewPolicy);
+  const demoFormLocations = opts.previewPolicy === "fidelity3" ? [] : findVerifiedDemoFormLocations(files);
+  const expectedDemoDetails = new Set(
+    demoFormLocations.map((location) => `${location}${FORM_DELIVERY_FINDING_SUFFIX}`),
+  );
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), cfg.timeoutMs);
@@ -1546,7 +1558,13 @@ export async function runVerifierPass(
       model: getOpenAIModel(modelId),
       schema: VerifierFindingsSchema,
       system,
-      prompt: `Review this generated project (snippets may be truncated):\n\n${snippet}`,
+      prompt: [
+        "Review this generated project (snippets may be truncated):",
+        ...(demoFormLocations.length > 0
+          ? [`Verified local demo confirmation at ${demoFormLocations.join(", ")}.`]
+          : []),
+        snippet,
+      ].join("\n\n"),
       maxOutputTokens: cfg.maxOutputTokens,
       abortSignal: controller.signal,
       // Bound retries — verifier is read-only and skipped on failure, so wasting
@@ -1568,10 +1586,12 @@ export async function runVerifierPass(
       applyVerifierSeverityMapping(result.object),
       files,
     );
+    const shouldKeep = (finding: { id: string; detail: string }) =>
+      finding.id !== FORM_DELIVERY_FINDING_ID || !expectedDemoDetails.has(finding.detail);
     return recordOnExit(
       {
-        blocking: [...deterministic.blocking, ...promoted.blocking],
-        quality: [...deterministic.quality, ...promoted.quality],
+        blocking: [...deterministic.blocking, ...promoted.blocking.filter(shouldKeep)],
+        quality: [...deterministic.quality, ...promoted.quality.filter(shouldKeep)],
       },
       "completed",
     );

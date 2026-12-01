@@ -143,10 +143,8 @@ export interface FinalizeResult {
   filesJson: string;
   contentForVersion: string;
   /**
-   * Plain-language account of the turn (`turn-summary.ts`), already appended
-   * to the persisted assistant message. Post-finalize streams it as the last
-   * `content` chunk so the live chat shows the same text the reload will.
-   * `null` when the model wrote its own prose or there was nothing to say.
+   * Full fallback or outcome-only suffix already appended to the persisted
+   * assistant message. Post-finalize emits the same text as `turn-summary`.
    */
   turnSummary?: string | null;
   preflight: PreviewPreflightSummary;

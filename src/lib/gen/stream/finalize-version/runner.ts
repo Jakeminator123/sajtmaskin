@@ -64,7 +64,7 @@ import {
 } from "./persist-side-effects";
 import { persistTelemetryRecord } from "./persist-telemetry";
 import {
-  buildTurnSummary,
+  buildTurnSummaryReceipt,
   composePersistedAssistantContent,
   parseTurnSummaryFiles,
 } from "../turn-summary";
@@ -577,13 +577,13 @@ export async function finalizeAndSaveVersion(
   // Plain-language account for the chat message only. `contentForVersion`
   // and `filesJson` stay the repaired files. Prefer prose that still sits on
   // the rebuilt text; otherwise recover an adequate explanation from the raw
-  // stream. Append the deterministic summary only when neither explains, and
+  // stream. Keep merge and verifier outcomes alongside any explanation, and
   // keep a trailing stream warning once (Bugbot on #1292).
   const turnSummaryFiles = parseTurnSummaryFiles(filesJson);
   const { content: contentForMessage, turnSummary } = composePersistedAssistantContent({
     rawContent: accumulatedContent,
     rebuiltContent: contentForVersion,
-    fallbackSummary: buildTurnSummary({
+    ...buildTurnSummaryReceipt({
       generationMode: buildSpec?.generationMode === "followUp" ? "followUp" : "init",
       repairPassIndex,
       userPrompt: originalPrompt ?? null,

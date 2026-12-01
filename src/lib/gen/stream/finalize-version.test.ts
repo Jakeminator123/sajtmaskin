@@ -730,6 +730,38 @@ export default function Page() {
       expect(call?.[1] as string).not.toContain("Klart — jag har byggt");
     });
 
+    it.each([false, true])("returns remaining verifier findings for persistence and the stream (model prose: %s)", async (withProse) => {
+      const explanation = "Jag har byggt en landningssida med hero och tjänster för Acme.";
+      const detail = "Headerlänken till priser saknar fortfarande mål.";
+      runVerifierPass.mockResolvedValue({
+        blocking: [{ id: "navigation-placeholder-actions", detail }],
+        quality: [],
+        llmAvailability: "completed",
+      });
+
+      const result = await finalizeAndSaveVersion({
+        accumulatedContent: withProse ? `${explanation}\n\n${codeOnly}` : codeOnly,
+        chatId: "chat_1",
+        model: "gpt-5.4",
+        buildSpec: baseBuildSpec({ verificationPolicy: "strict" }),
+        resolvedScaffold: null,
+        urlMap: {},
+        startedAt: Date.now() - 500,
+      });
+
+      const persisted = addAssistantMessageAndCreateDraftVersion.mock.calls[0]?.[1] as string;
+      expect(result.turnSummary).toContain("Min automatiska kontroll hittade en sak");
+      expect(result.turnSummary).toContain(detail);
+      expect(persisted.trimEnd().endsWith(result.turnSummary as string)).toBe(true);
+      expect(result.contentForVersion).not.toContain(detail);
+      if (withProse) {
+        expect(persisted.split(explanation)).toHaveLength(2);
+        expect(result.turnSummary).not.toContain("Klart — jag har byggt");
+      } else {
+        expect(result.turnSummary).toContain("Klart — jag har byggt");
+      }
+    });
+
     it("keeps the original Swedish explanation once when repaired files drop the raw prose", async () => {
       const explanation = [
         "Jag har byggt en landningssida med hero, tjänster och kontaktformulär.",

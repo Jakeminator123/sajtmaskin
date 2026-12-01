@@ -361,12 +361,21 @@ function joinSwedish(items: ReadonlyArray<string>): string {
   return `${items.slice(0, -1).join(", ")} och ${items[items.length - 1]}`;
 }
 
+function formatSummary(sentences: string[], technical: string[]): string {
+  const body = sentences.join(" ");
+  return technical.length > 0
+    ? `${body}\n\n${TURN_SUMMARY_TECHNICAL_PREFIX} ${technical.join(" ")}`
+    : body;
+}
+
 /**
- * Build the summary. Returns `null` when there is nothing meaningful to say
- * (no files at all), so callers can skip the append instead of persisting an
- * empty paragraph.
+ * Build the fallback and the outcome-only suffix used when the model already
+ * explained the change. Both carry the same merge and verifier results.
  */
-export function buildTurnSummary(input: TurnSummaryInput): string | null {
+export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
+  fallbackSummary: string | null;
+  outcomeSummary: string | null;
+} {
   const {
     generationMode,
     repairPassIndex = 0,
@@ -381,11 +390,17 @@ export function buildTurnSummary(input: TurnSummaryInput): string | null {
     unresolvedFindings,
   } = input;
 
-  if (!files || files.length === 0) return null;
+  if (!files || files.length === 0) return { fallbackSummary: null, outcomeSummary: null };
 
   const changes = summarizeVersionChanges(files, previousFiles);
   const sentences: string[] = [];
   const technical: string[] = [];
+  const outcomeSentences: string[] = [];
+  const outcomeTechnical: string[] = [];
+  const addOutcome = (sentence: string) => {
+    sentences.push(sentence);
+    outcomeSentences.push(sentence);
+  };
   const dossiers = uniqueLabels(dossierLabels);
   const dossierPhrase =
     dossiers.length === 1 ? `byggblocket ${dossiers[0]}` : `byggblocken ${joinSwedish(dossiers)}`;
@@ -441,7 +456,7 @@ export function buildTurnSummary(input: TurnSummaryInput): string | null {
     ...(rejectedStructural ?? []).map((entry) => basename(entry.file)),
   ]);
   if (kept.length > 0) {
-    sentences.push(
+    addOutcome(
       `Obs: jag behöll den tidigare versionen av ${joinSwedish(kept)} eftersom den nya såg ut att ta bort befintligt innehåll — säg till om du faktiskt vill ha bort det.`,
     );
   }
@@ -454,13 +469,15 @@ export function buildTurnSummary(input: TurnSummaryInput): string | null {
   // an automatic repair pass keeps its one-line receipt.
   const unresolved = isRepair ? [] : unresolvedFindingTexts(unresolvedFindings);
   if (unresolved.length > 0) {
-    sentences.push(unresolvedFindingsSentence(unresolved.length));
-    technical.push(unresolvedFindingsDetail(unresolved));
+    addOutcome(unresolvedFindingsSentence(unresolved.length));
+    const detail = unresolvedFindingsDetail(unresolved);
+    technical.push(detail);
+    outcomeTechnical.push(detail);
   }
 
   // The receipt knows the version is saved, not that the preview shows it.
   if (previewBlocked) {
-    sentences.push(
+    addOutcome(
       "Förhandsvisningen kunde inte startas för den här versionen — jag behöver rätta koden först.",
     );
   } else if (isInit) {
@@ -475,10 +492,14 @@ export function buildTurnSummary(input: TurnSummaryInput): string | null {
     );
   }
 
-  const body = sentences.join(" ");
-  return technical.length > 0
-    ? `${body}\n\n${TURN_SUMMARY_TECHNICAL_PREFIX} ${technical.join(" ")}`
-    : body;
+  return {
+    fallbackSummary: formatSummary(sentences, technical),
+    outcomeSummary: outcomeSentences.length > 0 ? formatSummary(outcomeSentences, outcomeTechnical) : null,
+  };
+}
+
+export function buildTurnSummary(input: TurnSummaryInput): string | null {
+  return buildTurnSummaryReceipt(input).fallbackSummary;
 }
 
 /**
@@ -511,24 +532,25 @@ function attachStreamWarningOnce(body: string, warning: string | null): string {
 }
 
 /**
- * Chat message = explanation (final prose, else adequate raw prose, else the
- * fallback) kept apart from the rebuilt files. A trailing stream warning is
- * attached once. File bytes stay in `rebuiltContent`.
+ * Keep the explanation (final prose, recovered raw prose, or fallback) apart
+ * from the rebuilt files. Append runtime outcomes even when there is prose.
+ * Attach a trailing stream warning once.
  */
 export function composePersistedAssistantContent(input: {
   rawContent: string;
   rebuiltContent: string;
   fallbackSummary: string | null;
+  outcomeSummary?: string | null;
 }): { content: string; turnSummary: string | null } {
   const raw = splitTrailingStreamWarning(String(input.rawContent ?? ""));
   const rebuilt = splitTrailingStreamWarning(String(input.rebuiltContent ?? ""));
   const finalProse = extractUsefulModelProse(rebuilt.body);
   const recoveredProse = finalProse ? null : extractUsefulModelProse(raw.body);
-  const turnSummary = finalProse || recoveredProse ? null : input.fallbackSummary;
+  const turnSummary = finalProse || recoveredProse ? input.outcomeSummary ?? null : input.fallbackSummary;
 
   let body = rebuilt.body;
   if (!finalProse && recoveredProse) body = joinExplanationAndFiles(recoveredProse, rebuilt.body);
-  else if (!finalProse) body = appendTurnSummary(rebuilt.body, turnSummary);
+  body = appendTurnSummary(body, turnSummary);
 
   return {
     content: attachStreamWarningOnce(body, rebuilt.warning ?? raw.warning),

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseCodeProject } from "@/lib/gen/parser";
+import { buildTurnSummary } from "@/lib/gen/stream/turn-summary";
 
 const generateObject = vi.hoisted(() => vi.fn());
 const recordLlmUsage = vi.hoisted(() => vi.fn());
@@ -47,6 +49,44 @@ const CLEAN_PAGE = pageProject(
   `export default function Page() {\n  return <main><h1>Hej</h1></main>;\n}`,
 );
 
+const FORMS_PAGE = pageProject(`"use client";
+import { toast } from "sonner";
+
+export default function Page() {
+  function confirmDemo(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    toast.success("Bokningen mottagen (demo)");
+  }
+  return (
+    <main>
+      <section data-demo-only>
+        <form onSubmit={confirmDemo} aria-label="Boka (demo)">
+          <label>E-post <input name="email" type="email" required /></label>
+          <button type="submit">Boka</button>
+        </form>
+        <form aria-label="Kontakta oss">
+          <label>Meddelande <input name="message" required /></label>
+          <button type="submit">Skicka</button>
+        </form>
+      </section>
+      <button type="button">Se priser</button>
+    </main>
+  );
+}`);
+
+const DEMO_DELIVERY = {
+  id: "form-delivery-not-wired",
+  detail: "app/page.tsx:12:9: Form has no real delivery.",
+};
+const BROKEN_DELIVERY = {
+  id: "form-delivery-not-wired",
+  detail: "app/page.tsx:16:9: Form has no real delivery.",
+};
+const BROKEN_CTA = {
+  id: "navigation-placeholder-actions",
+  detail: 'app/page.tsx button label="Se priser" has no handler.',
+};
+
 describe("runVerifierPass LLM availability receipt", () => {
   const previousKey = process.env.OPENAI_API_KEY;
   const previousVerifier = process.env.SAJTMASKIN_VERIFIER_PASS;
@@ -79,6 +119,40 @@ describe("runVerifierPass LLM availability receipt", () => {
     expect(result.llmAvailability).toBe("completed");
     expect(result.blocking).toEqual([]);
   });
+
+  it.each(["fidelity2", "fidelity3"])(
+    "replays misleading delivery findings against the actual form and includes unresolved findings in the receipt (%s)",
+    async (previewPolicy) => {
+      generateObject.mockResolvedValueOnce({
+        object: { blocking: [DEMO_DELIVERY, BROKEN_DELIVERY], quality: [BROKEN_CTA] },
+        usage: { inputTokens: 120, outputTokens: 80 },
+      });
+
+      const result = await runVerifierPass(FORMS_PAGE, { resolvedTier: "pro", previewPolicy });
+      const receipt = buildTurnSummary({
+        generationMode: "init",
+        files: parseCodeProject(FORMS_PAGE).files,
+        unresolvedFindings: result.blocking,
+      });
+
+      expect(result.llmAvailability).toBe("completed");
+      expect(result.quality).toEqual([]);
+      expect(result.blocking).toContainEqual(BROKEN_DELIVERY);
+      expect(result.blocking).toContainEqual(BROKEN_CTA);
+      expect(receipt).toContain(BROKEN_DELIVERY.detail);
+      expect(receipt).toContain(BROKEN_CTA.detail);
+      if (previewPolicy === "fidelity2") {
+        expect(result.blocking).toEqual([BROKEN_DELIVERY, BROKEN_CTA]);
+        expect(receipt).not.toContain(DEMO_DELIVERY.detail);
+        expect(generateObject).toHaveBeenCalledWith(expect.objectContaining({
+          prompt: expect.stringContaining("Verified local demo confirmation at app/page.tsx:12:9."),
+        }));
+      } else {
+        expect(result.blocking).toEqual([DEMO_DELIVERY, BROKEN_DELIVERY, BROKEN_CTA]);
+        expect(receipt).toContain(DEMO_DELIVERY.detail);
+      }
+    },
+  );
 
   it("does not treat a provider/timeout failure as a clean LLM review", async () => {
     generateObject.mockRejectedValueOnce(new Error("timeout / provider error"));
