@@ -159,7 +159,7 @@ export async function POST(req: Request) {
       const designVariantOptions = pinned ? [pinned.id] : candidates.map(({ id }) => id);
       const buildChoicesExtras = {
         ...briefBuildChoicesCacheExtras(buildChoices),
-        ...(designVariantOptions.length > 0 && { designVariantOptions }),
+        ...(designVariantOptions.length > 0 && { designVariantOptions: JSON.stringify(designVariantOptions) }),
       };
       const buildChoicesHints = [
         formatBriefBuildChoicesForPrompt(buildChoices, buildVariantHintsForBrief(scaffold, pinned, prompt)),

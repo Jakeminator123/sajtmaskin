@@ -2404,7 +2404,7 @@ function OpenClawQuickEditCard({
             <ActionCardStatus tone="error">
               {actionError ?? "Kunde inte genomföra ändringen."}
             </ActionCardStatus>
-            {retryable && quickEditGranted ? <ActionCardButton onClick={handleApprove}>Försök igen</ActionCardButton> : null}
+            {retryable && quickEditGranted ? <ActionCardButton kind="primary" onClick={handleApprove}>Försök igen</ActionCardButton> : null}
           </>
         ) : null}
       </div>

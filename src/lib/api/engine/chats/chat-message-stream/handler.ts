@@ -557,7 +557,7 @@ export async function handleMessageStreamRequest(
         // clear-redesign keeps its delta-brief/scaffold-unlock semantics on
         // turn 2.
         const followUpIntentMessage =
-          followUpClarificationAnswer?.sourceUserMessage ?? message;
+          followUpClarificationAnswer?.sourceUserMessage ?? readOriginalCustomerPrompt(parsedMeta, message);
         // Backoffice 2.0 fas 6: strategy-aware classification. Default
         // manifest config is "keyword", so this resolves to the exact same
         // deterministic result as before; only an explicit `small-llm` opt-in

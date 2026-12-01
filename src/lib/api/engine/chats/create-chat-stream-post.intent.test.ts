@@ -251,6 +251,27 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
     expect(hints).toContain("Color mode: auto");
   });
 
+  it("uses the customer's own order for matching and brief while preserving the agent's engineering plan", async () => {
+    const originalCustomerPrompt = "Gör en portfolio för en vävateljé, helt fritt från bokning och e-handel.";
+    const proposedMessage = "Lägg till onlinebokning och sätt en köpknapp i verkstadsportfolion.";
+    vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce(null as never);
+    vi.mocked(resolveConfiguredEnvKeys).mockResolvedValueOnce(new Set());
+    await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: proposedMessage, meta: { buildMethod: "freeform", buildOrder: {
+        originalCustomerPrompt, agentCustomerTurnId: "customer-turn", agentActionId: "agent-action",
+      } } }),
+    }));
+    expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].prompt).toBe(originalCustomerPrompt);
+    const input = vi.mocked(resolveOrchestrationBase).mock.calls[0][0];
+    expect(input).toMatchObject({
+      originalCustomerPrompt, rawPrompt: originalCustomerPrompt, scaffoldMatchPrompt: originalCustomerPrompt,
+      capabilitiesPrompt: originalCustomerPrompt, routePlanPrompt: originalCustomerPrompt,
+    });
+    expect(input.prompt).toContain(proposedMessage);
+  });
+
   it.each([false, true])("rejects a missing/unowned project before paid work (planMode=%s)", async (planMode) => {
     vi.mocked(resolveAppProjectIdForRequest).mockResolvedValueOnce(null);
     const response = await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {

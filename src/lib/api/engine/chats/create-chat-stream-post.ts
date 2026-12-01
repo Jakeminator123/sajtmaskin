@@ -269,13 +269,14 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         }
         const message = pendingMessage ?? submittedMessage;
         const studioOrder = splitStudioPageCopy(message);
-        const customerMessage = studioOrder?.customerPrompt ?? message;
+        const proposedMessage = studioOrder?.customerPrompt ?? message;
         const { attachments, projectId, system, modelId = DEFAULT_MODEL_ID, thinking, imageGenerations,
           materializeImages, chatPrivacy, meta } = options;
         const requestAttachments = normalizeRequestAttachments(attachments);
         let parsedMeta = parseChatRequestMeta(meta);
         const explicitOriginal = readOriginalCustomerPrompt(parsedMeta, "");
-        const originalCustomerPrompt = explicitOriginal || customerMessage;
+        const customerMessage = explicitOriginal || proposedMessage;
+        const originalCustomerPrompt = customerMessage;
         // SM-133: första chatten gör ett tomt projekt startat. Pröva taket innan
         // brief, krediter och bygge; den låsta kontrollen vid INSERT stänger
         // fönstret mellan två flikar som startar samtidigt.
@@ -303,7 +304,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             });
         const auditHints = auditPayload ? deriveAuditInitHints(auditPayload) : null;
         const auditContext = auditPayload ? buildAuditBriefContext(auditPayload) : undefined;
-        const codegenMessage = auditPayload ? buildAuditCodegenPrompt(auditPayload) : customerMessage;
+        const codegenMessage = auditPayload ? buildAuditCodegenPrompt(auditPayload) : proposedMessage;
         if (auditHints) {
           parsedMeta = {
             ...parsedMeta,
