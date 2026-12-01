@@ -611,10 +611,10 @@ export function mergePackageJsonWithBaseline(
 
   const dependencies: Record<string, string> = { ...bDep, ...mDep };
   const devDependencies: Record<string, string> = { ...bDevDep, ...mDevDep };
-  // Import ranges are fallbacks. An added import must not replace the spec
-  // already declared in the inherited or explicitly emitted manifest.
+  // Keep actual manifest declarations. A synthetic runtime dependency is
+  // only a default until an import resolves through the dependency owner.
   for (const [name, version] of Object.entries(detected.dependencies)) {
-    if (!Object.hasOwn(dependencies, name) && !Object.hasOwn(devDependencies, name)) {
+    if (!Object.hasOwn(mDep, name) && !Object.hasOwn(devDependencies, name)) {
       dependencies[name] = version;
     }
   }

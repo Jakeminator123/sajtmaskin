@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
+import { getDossierById, getDossierFileContent } from "@/lib/gen/dossiers/registry";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import { runFinalizeFastPath } from "./fast-path";
 import { serializeProjectCandidateForVerifier } from "../finalize-merge";
@@ -110,12 +111,18 @@ const packageManifest = (outcome: Awaited<ReturnType<typeof runFinalizeFastPath>
 };
 
 describe("package declarations in ordinary F2 finalization", () => {
-  it("preserves the baseline Motion pin in a new project with an implicit manifest", async () => {
+  it("uses the dependency resolver for a selected dossier in a new project with no manifest", async () => {
+    const dossier = getDossierById("cmdk-command-palette")!;
+    const path = "components/command-palette.tsx";
+    const commandPalette = file(path, getDossierFileContent(dossier.class, dossier.id, path)!);
     const result = await runFinalizeFastPath({
       ...params("init"),
-      contentForVersion: serializeCodeProject([motionPage]),
+      selectedDossiers: [dossier],
+      contentForVersion: serializeCodeProject([page, commandPalette]),
     });
-    expect(packageManifest(result).parsed.dependencies["framer-motion"]).toBe("12.38.0");
+    const candidate = packageManifest(result);
+    expect(candidate.files.find((item) => item.path === path)?.content).toContain('from "cmdk"');
+    expect(candidate.parsed.dependencies.cmdk).toBe("^1");
   });
 
   it("keeps the existing manifest byte-for-byte when a Motion follow-up emits only the page", async () => {
