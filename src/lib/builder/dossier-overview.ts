@@ -13,6 +13,8 @@ import type { DossierLifecycleOverviewStatus } from "@/lib/gen/dossiers/lifecycl
 /**
  * Hard-dossier status model (PR 1 av Byggblock-ägarbeslutet 2026-07-13).
  *
+ * - `instruction-selected` — selected generation guidance with no file or
+ *   configuration from the dossier itself.
  * - `self-contained` — no separate integration build is required; this can
  *   apply to either class (for example keyless, client-only analytics).
  * - `planned` — requested but its real integration code is not in the
@@ -173,6 +175,12 @@ export function describeDossierStatus(
   dossierClass?: "hard" | "soft",
 ): DossierStatusDescriptor {
   switch (status) {
+    case "instruction-selected":
+      return {
+        label: "Vald instruktion",
+        tone: "neutral",
+        hint: "Byggblocket har valts som vägledning för den här versionen. Kontrollera resultatet i förhandsvisningen.",
+      };
     case "self-contained":
       return {
         label: "Ingår direkt",
@@ -218,6 +226,7 @@ export function describeDossierStatus(
 }
 
 const OVERVIEW_STATUS_VALUES: ReadonlySet<string> = new Set<DossierStatus>([
+  "instruction-selected",
   "self-contained",
   "planned",
   "blocked-build",
@@ -227,7 +236,7 @@ const OVERVIEW_STATUS_VALUES: ReadonlySet<string> = new Set<DossierStatus>([
 
 /**
  * Same words as {@link describeDossierStatus} when `status` is one of the
- * five overview values; otherwise the raw string is left alone (tool-event
+ * known overview values; otherwise the raw string is left alone (tool-event
  * copy such as "Kräver konfiguration" is not a lifecycle status).
  */
 export function labelForDossierOverviewStatus(

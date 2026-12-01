@@ -158,6 +158,7 @@ export function buildOwnEngineGenerationStreamMeta(
     briefSummary,
     selectedDossierIds,
     requestedCapabilities,
+    instructionDossierIds: orch.instructionDossierIds ?? [],
     mutedCapabilities,
     mutedDossierIds,
     mutedCapabilityLabels: describeCapabilityLabels(mutedCapabilities),

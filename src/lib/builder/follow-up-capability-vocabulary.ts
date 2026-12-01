@@ -184,7 +184,7 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
       // the common non-game uses ("tv-spel"-butik sales pitch, gaming news,
       // "spelade upp musiken"). Veto-driven prompt domain disambiguation.
       /(?<![\p{L}\p{N}_])(?:tv-?spel|video-?spel|dator-?spel|browser-?spel|webb-?spel)(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])(?:bygg(?:a)?\s+(?:ett|en|mitt)?\s*spel|skapa(?:r)?\s+(?:ett|en|mitt)?\s*spel|build\s+(?:a|me|my)?\s*game|create\s+(?:a|me|my)?\s*game)(?![\p{L}\p{N}_])/iu,
+      /(?<![\p{L}\p{N}_])(?:(?:bygg(?:a)?|skapa(?:r)?|lägg(?:a)?\s+(?:till|tillbaka))\s+(?:(?:ett|det|mitt|litet)\s+){0,2}spel(?:et)?|(?:build|create|add|restore)\s+(?:(?:a|the|me|my|small)\s+){0,2}game)(?![\p{L}\p{N}_])/iu,
       // Game-mechanic verbs that imply actual play — score/collision/win/lose
       // in active voice, not just "show scores on a page".
       /(?<![\p{L}\p{N}_])(?:keyboard-?controls?|tangentbords-?kontroller|pil-?tangenter|arrow-?keys|wasd)(?![\p{L}\p{N}_])/iu,
@@ -446,8 +446,8 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
     capability: "video-embed",
     patterns: [
       /(?<![\p{L}\p{N}_])(?:native-video-embed|video[-\s]embed|videoinbäddning(?:en)?|videospelare(?:n)?|video[-\s]player|bakgrunds[-\s]?(?:video|film)(?:en|n)?|videobakgrund(?:en)?|hero[-\s](?:video|film)|background[-\s]video|video[-\s]background|videogalleri(?:et)?|video[-\s]gallery)(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])(?:bädda\s+in|spela\s+upp|lägg\s+(?:in|till)|infoga|visa|använd|generera|skapa)\s+(?:(?:en|ett|den|det|vår|våra|min|mina|egna|bifogad(?:e)?|uppladdad(?:e)?|sparad(?:e)?|befintlig(?:a)?|kort)\s+){0,4}(?:video(?:n|r|rna)?|videoklipp(?:et)?|film(?:en|er|erna)?|mp4(?:-fil(?:en)?)?)(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])(?:embed|play|add|insert|show|use|generate|create)\s+(?:(?:a|an|the|our|my|own|uploaded|attached|saved|existing|short|promo|hero|background)\s+){0,4}(?:videos?|clips?|mp4)(?![\p{L}\p{N}_]|[-\s]+(?:games?|calls?|chat|conferencing|production|editing)(?![\p{L}\p{N}_]))/iu,
+      /(?<![\p{L}\p{N}_])(?:bädda\s+in|spela\s+upp|lägg\s+(?:in|till|tillbaka)|infoga|visa|använd|generera|skapa)\s+(?:(?:en|ett|den|det|vår|våra|min|mina|egna|bifogad(?:e)?|uppladdad(?:e)?|sparad(?:e)?|befintlig(?:a)?|kort)\s+){0,4}(?:video(?:n|r|rna)?|videoklipp(?:et)?|film(?:en|er|erna)?|mp4(?:-fil(?:en)?)?)(?![\p{L}\p{N}_])/iu,
+      /(?<![\p{L}\p{N}_])(?:embed|play|add|insert|show|use|generate|create|restore)\s+(?:(?:a|an|the|our|my|own|uploaded|attached|saved|existing|short|promo|hero|background)\s+){0,4}(?:videos?|clips?|mp4)(?![\p{L}\p{N}_]|[-\s]+(?:games?|calls?|chat|conferencing|production|editing)(?![\p{L}\p{N}_]))/iu,
       /https?:\/\/[^\s?#<>()"']+\.(?:mp4|webm|m4v|ogv|mov)(?=$|[?#\s<>()"'])/iu,
     ],
     vetoes: [

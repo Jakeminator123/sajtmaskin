@@ -109,6 +109,8 @@ export interface GenerationStreamMeta extends Record<string, unknown> {
   thinking: boolean;
   removedCapabilities?: string[];
   readdedCapabilities?: string[];
+  /** Explicit instruction-only dossiers selected in this turn. */
+  instructionDossierIds?: string[];
   /**
    * Integration capabilities the F2 mute deferred this round. Persisted onto
    * the orchestration snapshot so the Byggblock panel and the chat's final
