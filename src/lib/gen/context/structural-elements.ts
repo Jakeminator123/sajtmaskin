@@ -163,7 +163,8 @@ export function buildFileStructuralInventory(
  * - The response is judged as a whole. A kind that leaves one emitted file and
  *   arrives in another (a form moved from the page into its own component) was
  *   moved, not dropped. A kind is reported only when fewer emitted files hold
- *   it after the response than before.
+ *   it after the response than before. Each pass removes rejected files
+ *   from the count, since their replacements will never reach the snapshot.
  *
  * Files the response did not emit are kept as-is by the merge and never appear.
  */
@@ -197,18 +198,34 @@ export function detectDroppedElements(
   }
 
   const warnings: DroppedElementWarning[] = [];
-  for (const { path, previousElements, nextKinds } of perFile) {
-    const dropped = previousElements.filter(
-      (e) =>
-        !nextKinds.has(e.kind) &&
-        (filesHoldingKindAfter.get(e.kind) ?? 0) < (filesHoldingKindBefore.get(e.kind) ?? 0),
-    );
-    if (dropped.length > 0) {
-      warnings.push({ file: path, droppedElements: dropped, previousElements });
+  const rejectedPaths = new Set<string>();
+  for (;;) {
+    const warningCountBeforePass = warnings.length;
+    for (const { path, previousElements, nextKinds } of perFile) {
+      if (rejectedPaths.has(path)) continue;
+      const dropped = previousElements.filter(
+        (e) =>
+          !nextKinds.has(e.kind) &&
+          (filesHoldingKindAfter.get(e.kind) ?? 0) < (filesHoldingKindBefore.get(e.kind) ?? 0),
+      );
+      if (dropped.length > 0) warnings.push({ file: path, droppedElements: dropped, previousElements });
+    }
+    if (warnings.length === warningCountBeforePass) return warnings;
+
+    const rejectedThisPass = new Set(warnings.slice(warningCountBeforePass).map(({ file }) => file));
+    for (const { path, previousElements, nextKinds } of perFile) {
+      if (!rejectedThisPass.has(path)) continue;
+      rejectedPaths.add(path);
+      // A rejected replacement keeps its previous bytes. Remove that path's
+      // before/after contribution from subsequent comparisons.
+      for (const { kind } of previousElements) {
+        filesHoldingKindBefore.set(kind, (filesHoldingKindBefore.get(kind) ?? 0) - 1);
+      }
+      for (const kind of nextKinds) {
+        filesHoldingKindAfter.set(kind, (filesHoldingKindAfter.get(kind) ?? 0) - 1);
+      }
     }
   }
-
-  return warnings;
 }
 
 /**
