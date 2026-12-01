@@ -138,9 +138,9 @@ function rootLayoutMountsSonner(file: CodeFile, files: readonly CodeFile[]): boo
   return body.children.some((child) => {
     if (!ts.isJsxSelfClosingElement(child) || child.attributes.properties.length !== 0 ||
         !ts.isIdentifier(child.tagName)) return false;
-    const module = namedImportFrom(child.tagName, checker, "Toaster");
-    return module === "sonner" ||
-      (module === "@/components/ui/sonner" && hasCanonicalSonnerWrapper(file, files));
+    const importSource = namedImportFrom(child.tagName, checker, "Toaster");
+    return importSource === "sonner" ||
+      (importSource === "@/components/ui/sonner" && hasCanonicalSonnerWrapper(file, files));
   });
 }
 
