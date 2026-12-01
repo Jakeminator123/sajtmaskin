@@ -382,8 +382,8 @@ describe("resolveOrchestrationBase — instruction-only capabilities and the flo
   });
 
   it.each([
-    ["interactive-game", "interactive-game-loop", "Lägg till ett spel.", "Ta bort spelet."],
-    ["video-embed", "native-video-embed", "Bädda in en video.", "Ta bort videon."],
+    ["interactive-game", "interactive-game-loop", "Lägg till Pac-Man.", "Ta bort Pac-Man."],
+    ["video-embed", "native-video-embed", "Bädda in en video.", "Ta bort videon från startsidan."],
   ])("keeps the explicit %s instruction on its branch without re-injecting it", async (
     capability, dossierId, add, remove,
   ) => {
