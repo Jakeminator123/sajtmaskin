@@ -192,7 +192,7 @@ export async function resolveOrchestrationBase(
     generationMode ?? (isOrchestrationFollowUp ? "followUp" : "init");
   const initBuildChoices = resolvedMode === "init" && !input.importedRepoMode ? input.initBuildChoices : undefined;
   const excluded = resolveInitDossierExclusions(input.lifecycleStage === "integrations" ? undefined : initBuildChoices);
-  const capabilityRemovalPrompt = intentSourcePrompt;
+  const capabilityRemovalPrompt = input.originalCustomerPrompt ?? input.rawPrompt ?? intentSourcePrompt;
   const capabilityRemoval =
     resolvedMode === "followUp" && !semantic
       ? detectCapabilityRemoval(capabilityRemovalPrompt)
@@ -200,23 +200,35 @@ export async function resolveOrchestrationBase(
   const literalExclusions = detectLiteralCustomerExclusions(intentSourcePrompt);
   const readdedCapabilities = (semantic ? [...semantic.requestedIds] : capabilityRemoval.readdedCapabilities)
     .filter((id) => !literalExclusions.includes(id));
+  const instructionOnlyCapabilities = getInstructionOnlyCapabilities();
   const providerSwitchRemovedCapabilities =
     resolvedMode === "followUp"
-      ? resolveProviderSwitchRemovedCapabilities(featurePrompt)
+      ? resolveProviderSwitchRemovedCapabilities(capabilityRemovalPrompt)
       : [];
-  const removedCapabilities = Array.from(
-    new Set([
-      ...(input.followUpContract?.removedCapabilities ?? []).map(normalizeCapabilityId),
-      ...capabilityRemoval.removedCapabilities,
-      ...literalExclusions,
-      ...(literalExclusions.includes("ecommerce") && !readdedCapabilities.includes("payments") && !inferredCapabilities.needsPayments ? ["payments"] : []),
-      ...(semantic?.excludedIds ?? []),
-      ...providerSwitchRemovedCapabilities,
-    ]),
-  ).filter((capability) => !readdedCapabilities.includes(capability));
+  const customerRemovedCapabilities = [
+    ...capabilityRemoval.removedCapabilities,
+    ...literalExclusions,
+    ...(literalExclusions.includes("ecommerce") && !readdedCapabilities.includes("payments") && !inferredCapabilities.needsPayments ? ["payments"] : []),
+    ...(semantic?.excludedIds ?? []),
+  ].filter((capability) => !readdedCapabilities.includes(capability));
+  const removedCapabilities = [...new Set([
+    ...customerRemovedCapabilities,
+    ...providerSwitchRemovedCapabilities,
+  ])].filter((capability) => !readdedCapabilities.includes(capability));
+  // Persist the current action separately from the durable veto. Instruction
+  // dossiers are selected only on a fresh positive request and are branch-local.
+  const inheritedRemovals = (input.followUpContract?.removedCapabilities ?? [])
+    .map(normalizeCapabilityId)
+    .filter((capability) => !readdedCapabilities.includes(capability) && !instructionOnlyCapabilities.has(capability));
+  const activeRemovals = [...new Set([...removedCapabilities, ...inheritedRemovals])];
+  // The provider contract resolver understands the source and target of a
+  // switch. It needs the original relation to keep the target or leave it unresolved.
+  const providerPrompt = providerSwitchRemovedCapabilities.length > 0
+    ? capabilityRemovalPrompt
+    : semantic ? featurePrompt : input.originalCustomerPrompt ?? input.contractsPrompt ?? prompt;
   const capabilities = suppressRemovedInferredCapabilities(
-    suppressCustomerCapabilityFlags(inferredCapabilities, removedCapabilities),
-    [...removedCapabilities, ...excluded.capabilities],
+    suppressCustomerCapabilityFlags(inferredCapabilities, activeRemovals),
+    [...activeRemovals, ...excluded.capabilities],
   );
   // A speculative init brief can contradict the original request. Apply the
   // exclusion before route planning, dossier fallback and prompt composition.
@@ -230,16 +242,14 @@ export async function resolveOrchestrationBase(
     : [];
   const excludedFeatures = [
     ...excluded.capabilities,
-    ...removedCapabilities,
+    ...activeRemovals,
     ...speculativeCapabilityIds,
     ...(excludeBriefGallery ? ["gallery-lightbox"] : []),
   ];
-  const instructionOnlyCapabilities = getInstructionOnlyCapabilities();
-  const briefForScoping = inputBrief ? { ...inputBrief } as Record<string, unknown> : null;
-  const scopedBrief = filterRemovedCapabilitiesFromBriefSummary(
-    briefForScoping,
+  let scopedBrief = filterRemovedCapabilitiesFromBriefSummary(
+    inputBrief,
     [
-      ...removedCapabilities,
+      ...activeRemovals,
       ...speculativeCapabilityIds,
       ...(resolvedMode === "followUp" ? instructionOnlyCapabilities : []),
       ...(excludeBriefGallery ? ["gallery-lightbox"] : []),
@@ -248,7 +258,8 @@ export async function resolveOrchestrationBase(
   );
   // Structured customer intent is rendered once at higher priority as its
   // own order block. Keep it out of the speculative brief projection.
-  if (scopedBrief) {
+  if (scopedBrief && ("customerIntent" in scopedBrief || (semantic && Array.isArray(scopedBrief.requestedCapabilities)))) {
+    scopedBrief = { ...scopedBrief };
     delete scopedBrief.customerIntent;
     if (semantic && Array.isArray(scopedBrief.requestedCapabilities)) {
       scopedBrief.requestedCapabilities = scopedBrief.requestedCapabilities
@@ -277,7 +288,7 @@ export async function resolveOrchestrationBase(
     ]),
   ).filter(
     (capability) =>
-      !removedCapabilities.includes(capability.trim().toLowerCase()),
+      !activeRemovals.includes(capability.trim().toLowerCase()),
   );
   const f3ApprovedProviders = filterProvidersForRemovedCapabilities(
     Array.from(
@@ -286,7 +297,7 @@ export async function resolveOrchestrationBase(
         ...(isF3ApprovalRound ? input.dossierProviderHints ?? [] : []),
       ]),
     ),
-    removedCapabilities,
+    activeRemovals,
     input.followUpContract?.inheritedProviderContracts ?? [],
   );
   const capabilityRemovalHint = buildCapabilityRemovalHint(
@@ -471,7 +482,7 @@ export async function resolveOrchestrationBase(
     uiRecipes = await uiRecipesPromise;
   }
 
-  uiRecipes = filterRecipesForCustomerExclusions(uiRecipes, new Set(removedCapabilities));
+  uiRecipes = filterRecipesForCustomerExclusions(uiRecipes, new Set(activeRemovals));
 
   // P26 (OMTAG Fas 2·A guard): `build_intent_promoted` (website -> app) must
   // not fire on follow-ups when the user already has a persisted non-app
@@ -658,9 +669,7 @@ export async function resolveOrchestrationBase(
       // Use the same route-planning prompt + intent buildRoutePlan used so the
       // clamp and the planner agree on what counts as an intentional removal.
       const currentFeatureExclusions = getExcludedFeatureRoutePaths([
-        ...literalExclusions,
-        ...capabilityRemoval.removedCapabilities,
-        ...(semantic?.excludedIds ?? []),
+        ...customerRemovedCapabilities,
       ]);
       const explicitRouteRemovals = [
         ...collectExplicitRouteRemovals(
@@ -722,14 +731,14 @@ export async function resolveOrchestrationBase(
   );
   const preGenerationContracts = filterRemovedCapabilitiesFromContracts(
     inferPreGenerationContracts({
-      prompt: semantic ? featurePrompt : input.originalCustomerPrompt ?? input.contractsPrompt ?? prompt,
+      prompt: providerPrompt,
       buildIntent: effectiveBuildIntent,
       brief,
       capabilities,
       inheritedIntegrations: input.followUpContract?.inheritedProviderContracts,
       projectProviderEvidence,
     }),
-    removedCapabilities,
+    [...customerRemovedCapabilities, ...inheritedRemovals],
     excluded.ids.size ? excluded.excludesIntegration : undefined,
   );
   const deriveCurrentBuildSpec = () =>
@@ -787,6 +796,7 @@ export async function resolveOrchestrationBase(
       const rawDossierPrompt = semantic
         ? featurePrompt
         : input.originalCustomerPrompt ?? input.rawPrompt ?? input.capabilitiesPrompt ?? input.prompt;
+      const dossierProviderPrompt = providerSwitchRemovedCapabilities.length > 0 ? providerPrompt : rawDossierPrompt;
       const directDetection = detectFollowUpCapabilities(rawDossierPrompt, { mode: resolvedMode });
       const explicitCapabilityIds = semantic ? [...semantic.requestedIds] : directDetection.capabilityIds;
       const inferredCapabilityIds = resolveDossierCapabilitiesFromInferredCapabilities(capabilities, {
@@ -817,7 +827,7 @@ export async function resolveOrchestrationBase(
         ? detectRequestedDossierIds(intentSourcePrompt).flatMap((id) => getDossierById(id) ?? [])
         : [];
       const pinnedDossierIds = [...pickedDossiers, ...directlyRequestedDossiers, ...(semantic?.referencedDossiers ?? [])]
-        .filter(({ capability }) => !removedCapabilities.includes(normalizeCapabilityId(capability)))
+        .filter(({ capability }) => !activeRemovals.includes(normalizeCapabilityId(capability)))
         .map(({ id }) => id);
       const pickedCapabilities = [...pickedDossiers, ...directlyRequestedDossiers].map((entry) => entry.capability);
       // Physics uses the existing renderer dossier as its shell.
@@ -849,7 +859,7 @@ export async function resolveOrchestrationBase(
       const promptFilter = filterDossierCapabilitiesForPromptWithMutes({
         capabilities: mergedCapsRaw.filter((id) => {
           const capability = normalizeCapabilityId(id);
-          return !removedCapabilities.includes(capability) &&
+          return !activeRemovals.includes(capability) &&
             !excluded.signals.has(id) && !excluded.capabilities.includes(capability) &&
             (resolvedMode === "init" || !instructionOnlyCapabilities.has(capability) ||
               explicitInstructionCapabilities.has(capability));
@@ -879,7 +889,7 @@ export async function resolveOrchestrationBase(
           pinnedDossierIds,
           excludedDossierIds: excluded.ids,
           disableBriefFallback: true,
-          promptText: rawDossierPrompt,
+          promptText: dossierProviderPrompt,
           configuredEnvKeys: input.configuredEnvKeys,
         })
           .selected.filter((selected) => isExplicitDossierChoice(selected.reason))
@@ -896,7 +906,7 @@ export async function resolveOrchestrationBase(
         // F2-mute: keep F3-only integrations parked (don't restore them into
         // the F2 dossier selection); they return when the project is in F3.
         previewPolicy: buildSpec.previewPolicy,
-        removedCapabilities,
+        removedCapabilities: activeRemovals,
       });
       if (capabilityFloor.floorApplied) {
         emitFollowUpFreezeDrift("capabilities", {
@@ -922,17 +932,7 @@ export async function resolveOrchestrationBase(
       // dropped. F2/design rounds are untouched (can-only-grow stays). See
       // docs/architecture/llm-pipeline.md.
       if (input.lifecycleStage === "integrations") {
-        const durableRemovedCapabilities = (
-          input.followUpContract?.removedCapabilities ?? []
-        )
-          .map(normalizeCapabilityId)
-          .filter((capability) =>
-            !readdedCapabilities.includes(capability) && !instructionOnlyCapabilities.has(capability),
-          );
-        const inactiveCapabilities = new Set([
-          ...removedCapabilities,
-          ...durableRemovedCapabilities,
-        ]);
+        const inactiveCapabilities = new Set(activeRemovals);
         const isRemovedCapability = (capability: string) =>
           inactiveCapabilities.has(normalizeCapabilityId(capability));
         const explicitCapabilities = [
@@ -982,7 +982,7 @@ export async function resolveOrchestrationBase(
         .filter((hint): hint is string => typeof hint === "string" && hint.trim().length > 0)
         .join(" ");
       const dossierSelectionPromptText = [
-        rawDossierPrompt,
+        dossierProviderPrompt,
         providerHintText,
       ]
         .filter((part) => typeof part === "string" && part.trim().length > 0)
@@ -1006,7 +1006,7 @@ export async function resolveOrchestrationBase(
         //   F2 (prod 2026-08-11 chat 72cbc979…), fighting the local-demo contract.
         disableBriefFallback:
           Boolean(semantic) || input.lifecycleStage === "integrations" ||
-          removedCapabilities.length > 0 ||
+          activeRemovals.length > 0 ||
           excluded.ids.size > 0 ||
           mutedCapabilities.length > 0,
         // Lets sibling dossiers under one capability resolve on explicit
@@ -1120,7 +1120,7 @@ export async function resolveOrchestrationBase(
       ? {
           ...input.capabilityModifyHint,
           capabilityIds: input.capabilityModifyHint.capabilityIds.filter((id) =>
-            !removedCapabilities.includes(normalizeCapabilityId(id))),
+            !activeRemovals.includes(normalizeCapabilityId(id))),
         }
       : null,
   };

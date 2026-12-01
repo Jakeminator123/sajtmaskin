@@ -127,9 +127,33 @@ describe("grounded customer intentions", () => {
     });
     expect(result.capabilities).toMatchObject({ needsCalendar: true, needsGame: true, needsForms: false });
     expect(result.readdedCapabilities).toEqual(expect.arrayContaining(["booking", "interactive-game"]));
-    expect(result.removedCapabilities).toEqual(expect.arrayContaining(["fabricated-testimonials", "contact-form"]));
-    expect(result.removedCapabilities).not.toContain("booking");
+    expect(result.removedCapabilities).toEqual([]);
     expect(result.dossierRequestedCapabilities).toContain("booking");
+    expect(result.dossierRequestedCapabilities).not.toContain("contact-form");
+  });
+
+  it.each([
+    ["Använd Supabase som databas, utan inloggning.", "Use Supabase as the database", "utan inloggning"],
+    ["Byt från Supabase auth till databas.", "Use a database", "Byt från Supabase auth till databas"],
+  ])("keeps the explicit database target when auth is excluded in %s", async (text, description, evidence) => {
+    const intent: CustomerIntent = {
+      subject: null,
+      requested: [{ capability: "database", description, evidence: "databas" }],
+      excluded: [{ capability: "auth", description: "Remove authentication", evidence }],
+      preserve: [],
+      references: [],
+    };
+    const result = await resolve({
+      prompt: text,
+      originalCustomerPrompt: text,
+      customerIntent: intent,
+      generationMode: "followUp",
+      lifecycleStage: "integrations",
+    });
+    expect(result.preGenerationContracts.contracts.integrations).toEqual([
+      expect.objectContaining({ providerKey: "supabase", dossierCapability: "database", status: "chosen" }),
+    ]);
+    expect(result.preGenerationContracts.contracts.databaseProvider).toMatch(/supabase/i);
   });
 
   it("keeps recipe exclusions as a post-selection guard and preserves tabs", () => {
