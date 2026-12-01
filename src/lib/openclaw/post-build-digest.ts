@@ -1,4 +1,5 @@
 import { POST_BUILD_DIGEST_PREFIX } from "./agent-message-kind";
+import type { ParsedOpenClawMessage } from "./text-field-actions";
 
 /**
  * «Nästa bästa steg» efter ett bygge.
@@ -74,6 +75,20 @@ const STATUS_LABEL: Record<string, string> = {
 export function describePostBuildOutcome(versionId: string, versionStatus: TerminalStatus | "superseded", baseVersionId?: string): string {
   const base = baseVersionId ? ` Bygget utgick från ${baseVersionId}.` : "";
   return `Byggresultat för version ${versionId}. Versionen är ${STATUS_LABEL[versionStatus]}.${base}`;
+}
+
+export function rejectPostBuildAction(
+  parsed: Pick<ParsedOpenClawMessage, "action" | "actionError">,
+  repairAllowed: boolean,
+): boolean {
+  return parsed.action
+    ? parsed.action.type !== "request_repair" || !repairAllowed
+    : Boolean(parsed.actionError);
+}
+
+export function describeRejectedPostBuildAction(versionId?: string | null): string {
+  const subject = versionId ? `Byggresultat för version ${versionId}.` : "Byggresultat för kundturen.";
+  return `${subject} Sajtagenten avvisade den föreslagna åtgärden.`;
 }
 
 /** En byggsammanfattning kan bara föra vidare en verifierad reparation. */

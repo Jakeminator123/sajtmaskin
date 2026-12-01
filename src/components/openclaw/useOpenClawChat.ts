@@ -49,6 +49,8 @@ import {
 import { normalizeOpenClawClientMessages } from "@/lib/openclaw/message-validation";
 import { composerAllowsAgentBuild, hasScopedComposerChangeRestriction, isReadOnlyComposerRequest } from "@/lib/builder/composer-route";
 import { resolveAgentActionConsent } from "@/lib/openclaw/agent-action-consent";
+import { isPostBuildDigestTurn } from "@/lib/openclaw/agent-message-kind";
+import { describeRejectedPostBuildAction, rejectPostBuildAction } from "@/lib/openclaw/post-build-digest";
 import type { PostBuildRepairTarget } from "@/lib/openclaw/post-build-repair";
 import type { AgentProposalReference } from "@/lib/builder/composer-route-reference";
 import { resolveOpenClawReadTask, type OpenClawReadTask } from "@/lib/openclaw/read-task-input";
@@ -547,6 +549,12 @@ export function useOpenClawChat() {
           // not look like one and start a wake loop.
           updateAssistantMessage(placeholderId, OPENCLAW_EMPTY_REPLY_COPY);
         } else {
+          if (isPostBuildDigestTurn(userMsg) && rejectPostBuildAction(
+            parseOpenClawMessage(accumulated), buildConsent && Boolean(repairMission),
+          )) {
+            accumulated = describeRejectedPostBuildAction(target?.versionId);
+            updateAssistantMessage(placeholderId, accumulated);
+          }
           streamSucceeded = true;
         }
 

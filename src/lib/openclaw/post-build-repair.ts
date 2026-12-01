@@ -10,7 +10,7 @@ export async function readPostBuildRepairTarget(
   try {
     const response = await fetch(
       `${engineChatBaseUrl(chatId)}/versions?agentRepairVersionId=${encodeURIComponent(versionId)}`,
-      { cache: "no-store" },
+      { cache: "no-store", signal: AbortSignal.timeout(8_000) },
     );
     if (!response.ok) return null;
     const data = (await response.json()) as { agentRepair?: { versionId?: unknown; filesRevision?: unknown } | null };

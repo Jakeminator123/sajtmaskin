@@ -555,7 +555,9 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
     grantPowers();
     const bridge = makeBridge();
     registerBuilderBridge(bridge);
-    const reply = startBuildReply("sb-continue", { turnId: "d-mission", originatingTurnId: "u-mission" });
+    const reply = startBuildReply("sb-continue", {
+      turnId: "d-mission", originatingTurnId: "u-mission", builderTarget: { chatId: "chat_1", versionId: "v3" },
+    });
     act(() => {
       useOpenClawStore.setState({
         messages: [
@@ -569,10 +571,18 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
         ],
       });
     });
-    render(<OpenClawMessage msg={reply} />);
-    await act(async () => { await Promise.resolve(); });
-    expect(bridge.sendMessage).not.toHaveBeenCalled();
+    const { rerender } = render(<OpenClawMessage msg={reply} />);
+    const rejected = "Byggresultat för version v3. Sajtagenten avvisade den föreslagna åtgärden.";
+    expect(screen.getByText(rejected)).toBeTruthy();
+    expect(screen.queryByText("Jag startar bygget.")).toBeNull();
     expect(screen.queryByRole("button", { name: "Starta bygget" })).toBeNull();
+
+    // A legacy stored reply can still contain the original action and prose.
+    rerender(<OpenClawMessage msg={{ ...reply, hydrated: true }} />);
+    expect(screen.getByText(rejected)).toBeTruthy();
+    expect(screen.queryByText("Jag startar bygget.")).toBeNull();
+    expect(screen.queryByText("Tydligare hero")).toBeNull();
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
   });
 
   it("skickar en verifierad reparation med rätt filrevision och ett uttryckligt återförsök", async () => {

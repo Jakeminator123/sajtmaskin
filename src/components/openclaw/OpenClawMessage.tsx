@@ -90,6 +90,7 @@ import {
   resolveAgentActionConsent,
 } from "@/lib/openclaw/agent-action-consent";
 import { isPostBuildDigestTurn } from "@/lib/openclaw/agent-message-kind";
+import { describeRejectedPostBuildAction, rejectPostBuildAction } from "@/lib/openclaw/post-build-digest";
 import type { PostBuildRepairTarget } from "@/lib/openclaw/post-build-repair";
 import { useSmoothText } from "./useSmoothText";
 import {
@@ -324,25 +325,32 @@ export function OpenClawMessage({
   const answeredTurn = !isUser && msg.turnId
     ? useOpenClawStore.getState().messages.find((message) => message.id === msg.turnId)
     : undefined;
-  const isDigestReply = Boolean(!msg.hydrated && answeredTurn && isPostBuildDigestTurn(answeredTurn));
+  const isDigestReply = Boolean(answeredTurn && isPostBuildDigestTurn(answeredTurn));
   const postBuildRepair = isDigestReply ? answeredTurn?.postBuildRepair : undefined;
-  const action = !isUser && (!isDigestReply || (postBuildRepair && parsed.action?.type === "request_repair"))
-    ? parsed.action : null;
-  const rejectedActionReason = !isUser ? parsed.actionError : null;
+  // A verified repair can retain its read-only chip after hydration. Rejected
+  // live output is saved as plain text, and old non-repair actions are masked.
+  const rejectedDigestAction = isDigestReply && rejectPostBuildAction(parsed, Boolean(postBuildRepair || msg.hydrated));
+  const action = !isUser && !rejectedDigestAction ? parsed.action : null;
+  const rejectedActionReason = !isUser && !rejectedDigestAction ? parsed.actionError : null;
+  const visibleContent = isDigestReply && (streaming || msg.delivery === "streaming")
+    ? ""
+    : rejectedDigestAction
+      ? describeRejectedPostBuildAction(msg.builderTarget?.versionId)
+      : parsed.visibleContent;
   // Smooth typewriter reveal: gateway chunks arrive in bursts, so ease the
   // visible text toward the full content instead of jumping per chunk.
-  const displayedContent = useSmoothText(parsed.visibleContent, streaming && !isUser);
-  const isTyping = !isUser && (streaming || displayedContent.length < parsed.visibleContent.length);
+  const displayedContent = useSmoothText(visibleContent, streaming && !isUser);
+  const isTyping = !isUser && (streaming || displayedContent.length < visibleContent.length);
   // Terminal empty: finished stream, nothing visible, and no complete action.
   // A complete first block plus a truncated second must not show empty-state
   // next to the action card. Rejected blocks keep their error card.
   const isTerminalEmpty =
-    !isUser && !streaming && !parsed.visibleContent && !action && !rejectedActionReason;
+    !isUser && !streaming && !visibleContent && !action && !rejectedActionReason;
   // Utan `!rejectedActionReason` skulle ett action-block som avvisats och som
   // saknar synlig text rendera väntprickarna för alltid bredvid felkortet.
   const shouldRenderBubble = isUser
-    ? Boolean(parsed.visibleContent)
-    : Boolean(parsed.visibleContent) || isTerminalEmpty || (!action && !rejectedActionReason);
+    ? Boolean(visibleContent)
+    : Boolean(visibleContent) || isTerminalEmpty || (!action && !rejectedActionReason);
 
   // Armed-autonomy gate (Mode A): only auto-send when the power is actually
   // granted (OC_EDIT on + button pressed + armed autonomy ticked) AND the user
