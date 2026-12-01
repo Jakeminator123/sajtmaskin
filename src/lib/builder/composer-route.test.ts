@@ -23,6 +23,9 @@ describe("registerråd i den ordinarie komposern", () => {
 
   it.each([
     "Visa öppettiderna i en ny komponent på startsidan och spara ändringen.",
+    "Visa två rätter i menyn på startsidan.",
+    "Visa 2 komponenter i verktygsfältet på startsidan.",
+    "Visa två menyblock på startsidan.",
     "Föreslå en komponent och bygg den direkt på min startsida.",
     "Visa två menyblock och bygg det första på startsidan.",
     "Visa två menyblock från registret. Bygg det första på startsidan.",

@@ -8,7 +8,13 @@ const DISCOVERY_OPENER = new RegExp(
 );
 const REGISTRY_SUBJECT = uWordRegex("shadcn|register(?:post(?:er)?)?|registry|menyblock|menu blocks?|blockförslag|blockforslag|blockalternativ");
 const COMPARISON_SUBJECT = uWordRegex("meny(?:n|er|erna)?|menus?|komponent(?:er|alternativ)?|components?");
-const OPTIONS = uWordRegex("två|tva|tre|flera|alternativ|förslag|forslag|sätt|satt|two|three|options?|alternatives?|ways|[2-9]");
+const OPTIONS = uWordRegex("alternativ|förslag|forslag|sätt|satt|options?|alternatives?|suggestions?|ways");
+const COUNTED_BLOCKS = uWordRegex(
+  "(?:två|tva|tre|flera|two|three|several|[2-9])\\s+(?:(?:olika|different)\\s+)?(?:menyblock|menu blocks?|registerposter|registry items?)",
+);
+const SITE_PLACEMENT = uWordRegex(
+  "(?:på|on)\\s+(?:(?:min|vår|den|my|our|the)\\s+)?(?:startsidan|hemsidan|sajten|webbplatsen|home\\s?page|site|website)",
+);
 const REGISTRY_SOURCE = uWordRegex("(?:från|ur|from)\\s+(?:det\\s+|the\\s+)?(?:shadcn|registret|registry|@sajtmaskin)");
 const BUILD_CLAUSE = new RegExp(
   String.raw`(?:[.!?,;:]\s*|\s+(?:och|and|sedan|därefter|then)\s+)(?:(?:kan du|could you|please|sedan|därefter|then)\s+)?` +
@@ -35,7 +41,8 @@ export function registryAdviceKind(text: string): "compare" | "decline" | null {
   const discovery = DISCOVERY_OPENER.test(prompt);
   const alternatives = OPTIONS.test(prompt);
   if (!discovery && !SHOW_OPENER.test(prompt)) return null;
-  if (REGISTRY_SUBJECT.test(prompt) && (discovery || alternatives || REGISTRY_SOURCE.test(prompt))) {
+  const countedChoices = COUNTED_BLOCKS.test(prompt) && !SITE_PLACEMENT.test(prompt);
+  if (REGISTRY_SUBJECT.test(prompt) && (discovery || alternatives || countedChoices || REGISTRY_SOURCE.test(prompt))) {
     return "compare";
   }
   if (COMPARISON_SUBJECT.test(prompt) && (discovery || alternatives)) return "compare";
