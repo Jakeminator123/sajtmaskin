@@ -4,6 +4,7 @@ import {
   createTsxSourceFile,
   findUseClientDirective,
 } from "@/lib/gen/autofix/rules/import-binding-ast";
+import { collectRequiredUiComponents } from "@/lib/gen/export/project-scaffold-ui-reader";
 import type { CodeFile } from "@/lib/gen/parser";
 
 function attr(tag: ts.JsxOpeningLikeElement, name: string): ts.JsxAttribute | undefined {
@@ -64,15 +65,19 @@ function resolveSubmitHandler(tag: ts.JsxOpeningElement, checker: ts.TypeChecker
   if (fn && (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn))) return fn;
 }
 
-function isSonnerToast(identifier: ts.Identifier, checker: ts.TypeChecker): boolean {
+function namedImportFrom(
+  identifier: ts.Identifier,
+  checker: ts.TypeChecker,
+  exportName: "toast" | "Toaster",
+): string | undefined {
   const declarations = checker.getSymbolAtLocation(identifier)?.declarations;
-  if (declarations?.length !== 1) return false;
+  if (declarations?.length !== 1) return;
   const [binding] = declarations;
   if (!ts.isImportSpecifier(binding) || binding.isTypeOnly ||
-      (binding.propertyName ?? binding.name).text !== "toast") return false;
+      (binding.propertyName ?? binding.name).text !== exportName) return;
   const clause = binding.parent.parent;
-  return !clause.isTypeOnly && ts.isImportDeclaration(clause.parent) &&
-    ts.isStringLiteral(clause.parent.moduleSpecifier) && clause.parent.moduleSpecifier.text === "sonner";
+  if (!clause.isTypeOnly && ts.isImportDeclaration(clause.parent) &&
+      ts.isStringLiteral(clause.parent.moduleSpecifier)) return clause.parent.moduleSpecifier.text;
 }
 
 function ownsLocalConfirmation(tag: ts.JsxOpeningElement, checker: ts.TypeChecker): boolean {
@@ -92,15 +97,62 @@ function ownsLocalConfirmation(tag: ts.JsxOpeningElement, checker: ts.TypeChecke
   const callee = confirm.expression.expression;
   const [message] = confirm.expression.arguments;
   return ts.isPropertyAccessExpression(callee) && callee.name.text === "success" &&
-    ts.isIdentifier(callee.expression) && isSonnerToast(callee.expression, checker) &&
+    ts.isIdentifier(callee.expression) && namedImportFrom(callee.expression, checker, "toast") === "sonner" &&
     ts.isStringLiteralLike(message) && Boolean(message.text.trim());
 }
 
-/** Recognise the contract's native form + local toast pattern without guessing at arbitrary handlers. */
+function hasCanonicalSonnerWrapper(layout: CodeFile, files: readonly CodeFile[]): boolean {
+  const tsconfig = files.find((file) => file.path === "tsconfig.json");
+  if (!tsconfig) return false;
+  const { config, error } = ts.parseConfigFileTextToJson(tsconfig.path, tsconfig.content);
+  const options = config?.compilerOptions;
+  const aliases = options?.paths;
+  if (error || config?.extends || (options?.baseUrl !== undefined && options.baseUrl !== ".") ||
+      !aliases || Object.keys(aliases).length !== 1 ||
+      !Array.isArray(aliases["@/*"]) || aliases["@/*"].length !== 1 || aliases["@/*"][0] !== "./*") return false;
+  const matches = files.filter((file) => /^components\/ui\/sonner\.[cm]?[jt]sx?$/i.test(file.path));
+  if (matches.length !== 1 || matches[0].path !== "components/ui/sonner.tsx") return false;
+  const canonical = collectRequiredUiComponents([layout]).find((component) => component.filename === "sonner.tsx");
+  const normalized = (content: string) => content.replace(/\r\n/g, "\n").trim();
+  return Boolean(canonical && normalized(canonical.content) === normalized(matches[0].content));
+}
+
+/** Prove that the App Router root returns a real Toaster as a direct body child. */
+function rootLayoutMountsSonner(file: CodeFile, files: readonly CodeFile[]): boolean {
+  const source = createTsxSourceFile(file.path, file.content);
+  const layout = source.statements.find((statement): statement is ts.FunctionDeclaration =>
+    ts.isFunctionDeclaration(statement) &&
+    Boolean(statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword)),
+  );
+  if (!layout?.body || layout.asteriskToken || layout.body.statements.length !== 1) return false;
+  const [statement] = layout.body.statements;
+  if (!ts.isReturnStatement(statement)) return false;
+  let html = statement.expression;
+  while (html && ts.isParenthesizedExpression(html)) html = html.expression;
+  if (!html || !ts.isJsxElement(html) || html.openingElement.tagName.getText() !== "html") return false;
+  const body = html.children.find((child): child is ts.JsxElement =>
+    ts.isJsxElement(child) && child.openingElement.tagName.getText() === "body",
+  );
+  if (!body) return false;
+  const checker = createIsolatedSourceChecker(source);
+  return body.children.some((child) => {
+    if (!ts.isJsxSelfClosingElement(child) || child.attributes.properties.length !== 0 ||
+        !ts.isIdentifier(child.tagName)) return false;
+    const module = namedImportFrom(child.tagName, checker, "Toaster");
+    return module === "sonner" ||
+      (module === "@/components/ui/sonner" && hasCanonicalSonnerWrapper(file, files));
+  });
+}
+
+/** Recognise only the native local form pattern under a proven Sonner mount. */
 export function findVerifiedDemoFormLocations(files: readonly CodeFile[]): string[] {
+  const roots = files.filter((file) => /^(?:src\/)?app\/layout\.[jt]sx?$/i.test(file.path));
+  if (roots.length !== 1 || !rootLayoutMountsSonner(roots[0], files)) return [];
+  const appDirectory = roots[0].path.slice(0, roots[0].path.lastIndexOf("/") + 1);
   const locations: string[] = [];
   for (const file of files) {
-    if (!/\.[jt]sx$/i.test(file.path) || !file.content?.includes("data-demo-only")) continue;
+    if (!file.path.startsWith(appDirectory) || !/\.[jt]sx$/i.test(file.path) ||
+        !file.content?.includes("data-demo-only")) continue;
     const source = createTsxSourceFile(file.path, file.content);
     if (!findUseClientDirective(source)) continue;
     let checker: ts.TypeChecker | undefined;

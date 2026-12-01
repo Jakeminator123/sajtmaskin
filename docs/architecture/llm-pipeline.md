@@ -125,8 +125,9 @@ och [verifier-phase.ts](../../src/lib/gen/stream/finalize-version/verifier-phase
 Verifiern får veta vilket läge bygget är i. I designläget räcker lokal
 bekräftelse för ett formulär märkt `data-demo-only`. Verifiern kan stryka ett
 fynd om utebliven leverans när fyndets källposition matchar ett märkt formulär
-i en klientkomponent och hanteraren enbart avbryter standardsubmit och visar
-en toast från Sonner. Trasiga kontroller och övriga fynd
+i en klientkomponent under en App Router-rot som monterar Sonner Toaster.
+Hanteraren ska enbart avbryta standardsubmit och visa en Sonner-toast.
+Trasiga kontroller och övriga fynd
 rapporteras som vanligt. I integrationsläget krävs riktig leverans.
 
 På vanliga byggturer visas kvarstående verifierarfynd i chattkvittot, med
