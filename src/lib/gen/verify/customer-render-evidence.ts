@@ -181,8 +181,16 @@ export function createCustomerRenderPlan(params: {
   let ambiguousHours = false;
   for (const { text: clause, routes } of hoursClauses) {
     const groups = weekdayGroups(clause);
-    const switchWord = Array.from(clause.matchAll(/\b(?:till|to)\b/gi)).find(({ index }) =>
+    const switches = Array.from(clause.matchAll(/\b(?:till|to)\b/gi)).filter(({ index }) =>
       !groups.some((group) => group.start < index && index < group.end));
+    // More than one independent change needs its own old/new weekday binding.
+    // Taking everything after the first switch would attach unrelated ranges
+    // to the last weekday in the clause and block a correct render.
+    if (switches.length > 1) {
+      ambiguousHours = true;
+      continue;
+    }
+    const [switchWord] = switches;
     const old = switchWord ? clause.slice(0, switchWord.index) : "";
     const target = switchWord ? clause.slice(switchWord.index + switchWord[0].length) : clause;
     const oldGroups = weekdayGroups(old);

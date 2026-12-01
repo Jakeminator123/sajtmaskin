@@ -165,6 +165,19 @@ describe("evidence of a rendered customer change", () => {
     expect(check("Öppettider 10–18 Fredag 09–17").status).toBe("unverified");
   });
 
+  it("leaves two independent shifts in one clause unverified instead of blocking the correct render", () => {
+    const plan = createCustomerRenderPlan({
+      prompt: "Ändra öppettiderna på /kontakt för måndag från 09–17 till 10–18 och fredag från 09–17 till 08–16.",
+      isFollowUp: true,
+    });
+    const observations = (["desktop", "mobile"] as const).map((viewport) => observeCustomerRender(
+      plan, { route: "/kontakt", viewport }, { text: "Öppettider Måndag 10–18 Fredag 08–16", mailLinks: [] },
+    ));
+    expect(assessCustomerRender({ plan, observations, startRoute: "/" })).toMatchObject({
+      status: "unverified", checks: [],
+    });
+  });
+
   it("requires the whole ordered day group and accepts standard abbreviated labels", () => {
     const plan = createCustomerRenderPlan({
       prompt: "Ändra öppettider från tisdag till fredag 10–18 till tisdag–fredag 11–19 på /.",
