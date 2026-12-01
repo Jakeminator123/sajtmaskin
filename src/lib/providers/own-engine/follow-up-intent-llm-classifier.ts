@@ -63,6 +63,7 @@ const SYSTEM_PROMPT = [
   '- "capability-add": asks to ADD a feature/section that is a distinct capability (contact form, booking, 3D scene, payments, gallery).',
   '- "capability-modify": references an existing on-page element/feature and asks to change/transform it ("turn the dot into a coffee cup", "ändra den befintliga scenen").',
   '- "neutral": no classifiable signal.',
+  "Design and layout mentioned in a keep/preserve instruction are constraints. A redesign or new style must be separately requested. Preserve unrelated elements when an explicit redesign is requested.",
   "If multiple could apply, pick the most specific one. Prefer capability-modify over capability-add when the user points at something that already exists.",
 ].join("\n");
 
