@@ -12,7 +12,12 @@ vi.mock("@/lib/config", async (importOriginal) => {
 });
 
 import { resolveOrchestrationBase, type OrchestrationInput } from "./orchestrate";
-import type { FollowUpContract } from "./orchestration-snapshot";
+import { buildFollowUpBriefFromSnapshot, type FollowUpContract } from "./orchestration-snapshot";
+import {
+  buildInstructionDossierPart,
+  readInstructionDossierIds,
+  updateInstructionDossierIds,
+} from "./dossiers/instruction-selection";
 import type { InferredCapabilities } from "./capability-inference";
 
 const noCapabilities: InferredCapabilities = {
@@ -373,5 +378,61 @@ describe("resolveOrchestrationBase — instruction-only capabilities and the flo
 
     expect(base.dossierRequestedCapabilities).toContain("interactive-game");
     expect(selectedIds(base)).toContain("interactive-game-loop");
+    expect(base.instructionDossierIds).toEqual(["interactive-game-loop"]);
+  });
+
+  it.each([
+    ["interactive-game", "interactive-game-loop", "Lägg till ett spel.", "Ta bort spelet."],
+    ["video-embed", "native-video-embed", "Bädda in en video.", "Ta bort videon."],
+  ])("keeps the explicit %s instruction on its branch without re-injecting it", async (
+    capability, dossierId, add, remove,
+  ) => {
+    const savedBrief = buildFollowUpBriefFromSnapshot({
+      briefSummary: { projectTitle: "Äldre projekt", requestedCapabilities: [capability] },
+    });
+    expect(savedBrief).toEqual({ projectTitle: "Äldre projekt" });
+
+    const run = (prompt: string, removedCapabilities: string[] = []) =>
+      resolveOrchestrationBase(baseInput({
+        prompt,
+        rawPrompt: prompt,
+        capabilitiesPrompt: prompt,
+        lifecycleStage: "integrations",
+        brief: savedBrief,
+        followUpContract: {
+          ...followUpContract([capability]),
+          removedCapabilities,
+        },
+        previousFilePaths: ["app/page.tsx"],
+      }));
+
+    const chosen = await run(add);
+    expect(chosen.instructionDossierIds).toEqual([dossierId]);
+    const first = updateInstructionDossierIds([], chosen.instructionDossierIds, chosen.removedCapabilities);
+
+    const neutral = await run("Ta bort texten \"before the game begins\" från rubriken.");
+    expect(selectedIds(neutral)).not.toContain(dossierId);
+    expect(neutral.dossierRequestedCapabilities).not.toContain(capability);
+    const inherited = updateInstructionDossierIds(first, neutral.instructionDossierIds, neutral.removedCapabilities);
+    expect(inherited).toEqual([dossierId]);
+
+    const removed = await run(remove);
+    expect(removed.removedCapabilities).toContain(capability);
+    expect(selectedIds(removed)).not.toContain(dossierId);
+    const afterRemoval = updateInstructionDossierIds(inherited, removed.instructionDossierIds, removed.removedCapabilities);
+    expect(afterRemoval).toEqual([]);
+
+    const later = await run("Byt färg på rubriken.", [capability]);
+    expect(selectedIds(later)).not.toContain(dossierId);
+    expect(updateInstructionDossierIds(afterRemoval, later.instructionDossierIds, later.removedCapabilities)).toEqual([]);
+
+    const addedAgain = await run(add, [capability]);
+    expect(selectedIds(addedAgain)).toContain(dossierId);
+    expect(updateInstructionDossierIds(afterRemoval, addedAgain.instructionDossierIds, addedAgain.removedCapabilities))
+      .toEqual([dossierId]);
+
+    const storedBeforeRemoval = [buildInstructionDossierPart("old-branch", inherited)];
+    expect(readInstructionDossierIds(storedBeforeRemoval, "old-branch")).toEqual([dossierId]);
+    expect(readInstructionDossierIds(storedBeforeRemoval, "after-removal")).toEqual([]);
   });
 });

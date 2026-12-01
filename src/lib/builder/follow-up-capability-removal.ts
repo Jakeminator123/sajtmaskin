@@ -18,8 +18,8 @@
  * (stripe/betalning/checkout, auth/inloggning, analytics, …) and returns the
  * dossier capability ids the user asked to remove.
  *
- * Deliberately narrow — removal only shrinks *integration* capabilities
- * (the ones the floor protects and that ship server files / env wiring).
+ * Deliberately narrow — removal shrinks established integrations and
+ * explicit instruction-only selections (e.g. game or native video).
  * Visual/section removals ("ta bort hero-sektionen") are handled elsewhere
  * (route clamp / element preservation) and must NOT shrink a capability here.
  *
@@ -86,10 +86,16 @@ const NEGATION_RE =
 const UI_CONTROL_RE =
   /(?:knapp|button|länk|\blink\b|ikon|icon|selector|dropdown|drop-?down|väljare|meny|menu|sektion|section|sidan?\b|page|block\b|rubrik|heading|färg|colou?r|tema|theme|logo|logga|favicon)/iu;
 
+// The instruction target must be the feature itself. A bare "game" in
+// copy such as "remove the tagline 'before the game begins'" is incidental.
+const COPY_REMOVAL_TARGET_RE =
+  /["'“”‘’]|(?<![\p{L}\p{N}_])(?:text(?:en)?|copy|slogan(?:en)?|tagline|rubrik(?:en)?|heading|title|cit(?:at|atet)|quote)(?![\p{L}\p{N}_])/iu;
+
 interface RemovalCapabilityEntry {
   /** Must match a capability id declared by a dossier manifest in the runtime registry. */
   capability: string;
   patterns: RegExp[];
+  rejectCopyTarget?: boolean;
   /**
    * Optional veto patterns. If any matches the message the whole entry is
    * suppressed — mirrors the veto mechanism in `follow-up-capability-vocabulary.ts`
@@ -101,10 +107,8 @@ interface RemovalCapabilityEntry {
 }
 
 /**
- * Integration capabilities that a follow-up may explicitly shrink. Mirrors the
- * F3/integration families in the capability map; intentionally excludes visual
- * section capabilities (hero/pricing/testimonials/…) — those are layout edits,
- * not integration removals.
+ * Capabilities that a follow-up may explicitly remove. Visual section
+ * capabilities (hero/pricing/testimonials/…) belong to the layout edit path.
  */
 const REMOVAL_CAPABILITY_TERMS: RemovalCapabilityEntry[] = [
   {
@@ -152,6 +156,20 @@ const REMOVAL_CAPABILITY_TERMS: RemovalCapabilityEntry[] = [
     capability: "contact-form",
     patterns: [
       /(?<![\p{L}\p{N}_])(?:kontaktform(?:ulär(?:et)?)?|contact[-\s]?form|resend)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "interactive-game",
+    rejectCopyTarget: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:(?:webb-?|mini-?|quiz-?|minnes-?|interaktivt\s+)?spel(?:et|en)?|interactive-game(?:-loop)?|(?:mini-?)?games?)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "video-embed",
+    rejectCopyTarget: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:video(?:n|r|rna|s)?|videoklipp(?:et)?|video-embed|native-video-embed|videoinbäddning(?:en)?|videospelare(?:n)?|video[-\s]players?|(?:background|hero)[-\s]videos?|(?:bakgrunds|hero[-\s]?)(?:video|film)(?:n|en)?|videobakgrund(?:en)?)(?![\p{L}\p{N}_]|[-\s]+(?:games?|calls?|chat|editing)(?![\p{L}\p{N}_]))/iu,
     ],
   },
 ];
@@ -301,6 +319,9 @@ export function detectCapabilityRemoval(message: string): CapabilityRemovalDetec
           continue;
         }
         if (removalVerb === null) continue;
+        if (entry.rejectCopyTarget && COPY_REMOVAL_TARGET_RE.test(trimmed.slice(removalVerb, index))) {
+          continue;
+        }
         removalMatched = true;
         entryKeywords.push(matchedText);
       }

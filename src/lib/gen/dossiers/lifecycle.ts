@@ -9,15 +9,14 @@
  * The evidence axes are independent. In particular, `configured` is the
  * existing prompt signal (all required real project values are present), not a
  * readiness gate, and version verification is version-scoped rather than a
- * per-dossier fact. The resolver therefore preserves the existing five UI
- * statuses without inventing an ordered selected -> configured -> verified
- * state machine.
+ * per-dossier fact. An instruction-only selection also carries no evidence
+ * about the generated implementation.
  */
 import { normalizeDossierProjectPath, resolveDossierFilePath } from "./output-path";
-import { dossierRequiresF3, type DossierEntry } from "./types";
+import { dossierIsInstructionOnly, dossierRequiresF3, type DossierEntry } from "./types";
 
 export type DossierLifecycleOverviewStatus =
-  "self-contained" | "planned" | "blocked-build" | "built-demo" | "built-live";
+  "instruction-selected" | "self-contained" | "planned" | "blocked-build" | "built-demo" | "built-live";
 
 export interface DossierLifecycleRequirementEvidence {
   key: string;
@@ -165,10 +164,7 @@ function matchRequirement(
 }
 
 /**
- * Resolve the existing dossier-overview status from precomputed evidence.
- *
- * Precedence is intentionally identical to the API route's historical policy:
- * pending -> self-contained -> undetected/planned -> blocked -> demo/live.
+ * Resolve the dossier-overview status from precomputed evidence.
  */
 export function resolveDossierLifecycle(
   input: ResolveDossierLifecycleInput,
@@ -190,7 +186,9 @@ export function resolveDossierLifecycle(
 
   let overviewStatus: DossierLifecycleOverviewStatus;
   let missingBuildKeys: string[] = [];
-  if (input.pending) {
+  if (dossierIsInstructionOnly(entry)) {
+    overviewStatus = "instruction-selected";
+  } else if (input.pending) {
     overviewStatus = "planned";
   } else if (!requiresF3) {
     overviewStatus = "self-contained";
