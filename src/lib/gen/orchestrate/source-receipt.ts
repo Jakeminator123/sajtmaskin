@@ -42,6 +42,7 @@ export type SourceReceiptInput = {
    */
   variantTemplateImageSent?: boolean;
   uiRecipes?: ShadcnUiRecipe[];
+  reachedUiRecipeNames?: string[];
   dossierSelection?: DossierSelectionResult | null;
   mediaCatalog?: MediaCatalogItem[];
   designReferences?: DesignReferenceAsset[];
@@ -109,7 +110,8 @@ export function buildSourceReceipt(input: SourceReceiptInput): GenerationSource[
       origin: uiRecipeOrigin(recipe),
       reason: uiRecipeReason(recipe),
       authority: "mönster",
-      reachedPrompt: reachedPrompt(input.pruning, UI_RECIPE_BLOCK_KEYS),
+      reachedPrompt: input.reachedUiRecipeNames?.includes(recipe.name) ??
+        reachedPrompt(input.pruning, UI_RECIPE_BLOCK_KEYS),
     });
   }
 

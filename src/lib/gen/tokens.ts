@@ -3,6 +3,8 @@ export interface PromptBudgetBlock {
   text: string;
   priority: number;
   required?: boolean;
+  /** Smaller complete renderings in preference order. */
+  alternatives?: readonly string[];
 }
 
 export interface BudgetedSystemPromptResult {
@@ -12,6 +14,8 @@ export interface BudgetedSystemPromptResult {
   keptKeys: string[];
   /** Retained keys whose emitted text differs from the selected block. */
   truncatedKeys: string[];
+  /** Zero denotes the full rendering. Only nonzero indexes are stored. */
+  keptAlternativeIndexes: ReadonlyMap<string, number>;
   usedTokens: number;
   budgetTokens: number;
 }
@@ -80,6 +84,7 @@ export function buildBudgetedSystemPrompt(options: {
       droppedKeys: [],
       keptKeys: [],
       truncatedKeys: [],
+      keptAlternativeIndexes: new Map(),
       usedTokens: 0,
       budgetTokens,
     };
@@ -92,15 +97,18 @@ export function buildBudgetedSystemPrompt(options: {
 
   let remainingTokens = budgetTokens;
   const keptContentByIndex = new Map<number, string>();
+  const keptAlternativeIndexes = new Map<string, number>();
   const keptKeys: string[] = [];
 
   for (const block of sortedByPriority) {
-    const tokenCost = estimateTokens(block.text);
-
-    if (tokenCost <= remainingTokens) {
-      keptContentByIndex.set(block.index, block.text);
+    const renderings = [block.text, ...(block.alternatives ?? [])];
+    const alternativeIndex = renderings.findIndex((text) => estimateTokens(text) <= remainingTokens);
+    if (alternativeIndex >= 0) {
+      const text = renderings[alternativeIndex]!;
+      keptContentByIndex.set(block.index, text);
       keptKeys.push(block.key);
-      remainingTokens -= tokenCost;
+      if (alternativeIndex > 0) keptAlternativeIndexes.set(block.key, alternativeIndex);
+      remainingTokens -= estimateTokens(text);
       continue;
     }
 
@@ -150,6 +158,7 @@ export function buildBudgetedSystemPrompt(options: {
     droppedKeys,
     keptKeys,
     truncatedKeys,
+    keptAlternativeIndexes,
     usedTokens,
     budgetTokens,
   };

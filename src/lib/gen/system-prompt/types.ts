@@ -257,6 +257,7 @@ export type BuildDynamicContextResult = {
   pruning: DynamicContextPruning;
   blocks: DynamicContextBlockTrace[];
   variantId: string | null;
+  reachedUiRecipeNames: string[];
 };
 
 /** Internal: block shape consumed by the budget splitter. */

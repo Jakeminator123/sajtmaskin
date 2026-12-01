@@ -13,10 +13,7 @@ import { isDomainProfile } from "@/lib/builder/domain-inference";
 import { resolveGuidanceBlocks, type ColorPalette } from "../../guidance-resolvers";
 import type { Brief, DesignReferenceAsset, MediaCatalogItem } from "../types";
 import type { ShadcnUiRecipe } from "../../data/shadcn-ui-recipes";
-import {
-  MAX_UI_RECIPES_PER_GENERATION,
-  UI_RECIPE_EXCERPT_LIMITS,
-} from "../../data/shadcn-ui-recipe-limits";
+import { UI_RECIPE_EXCERPT_LIMITS } from "../../data/shadcn-ui-recipe-limits";
 
 function str(v: unknown): string {
   return typeof v === "string" ? v.trim() : "";
@@ -474,26 +471,27 @@ function excerptCode(code: string): string {
   return excerpt.length > maxChars ? `${excerpt.slice(0, maxChars)}\n// ... truncated` : excerpt;
 }
 
-export function renderUiRecipesBlock(uiRecipes: ShadcnUiRecipe[] | undefined): string[] {
-  if (!uiRecipes || uiRecipes.length === 0) return [];
-  const parts: string[] = [
+/** Heading followed by one fragment group per recipe, in resolver order. */
+export function renderUiRecipeGroups(uiRecipes: ShadcnUiRecipe[]): string[][] {
+  if (uiRecipes.length === 0) return [];
+  const heading = [
     "## UI Recipes",
     "",
     "Curated shadcn registry patterns for this request. Use them with `## Your Toolkit`: adapt the UX and imports to the generated project, but do not blindly paste entire blocks when a smaller composition is enough.",
     "",
   ];
 
-  for (const recipe of uiRecipes.slice(0, MAX_UI_RECIPES_PER_GENERATION)) {
+  const recipeGroups = uiRecipes.map((recipe) => {
     const deps = recipe.dependencies?.length ? recipe.dependencies.join(", ") : "";
     const registryDeps = recipe.registryDependencies?.length
       ? recipe.registryDependencies.join(", ")
       : "";
     const description = recipe.description ? ` — ${recipe.description}` : "";
-    parts.push(
+    const parts = [
       `### ${recipe.title || recipe.name} (\`${recipe.name}\`)`,
       "",
       `- Source: ${recipe.source}; type: ${recipe.itemType}; reason: ${recipe.reason}.${description}`,
-    );
+    ];
     if (registryDeps) parts.push(`- Registry dependencies: ${registryDeps}.`);
     if (deps) parts.push(`- npm dependencies if used: ${deps}.`);
 
@@ -520,9 +518,10 @@ export function renderUiRecipesBlock(uiRecipes: ShadcnUiRecipe[] | undefined): s
         parts.push("```", "");
       }
     }
-  }
+    return parts;
+  });
 
-  return parts;
+  return [heading, ...recipeGroups];
 }
 
 export function renderSeoBlock(brief: Brief | null | undefined): string[] {

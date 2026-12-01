@@ -381,6 +381,7 @@ export async function finalizeOrchestrationPrompts(
       ...(input.requestAttachments ?? []),
     ]),
     uiRecipes: base.uiRecipes,
+    reachedUiRecipeNames: dynamic.reachedUiRecipeNames,
     dossierSelection: base.dossierSelection,
     mediaCatalog,
     designReferences,
