@@ -23,9 +23,12 @@ const newChoices = [
   ["base-nextjs", "content-comparison", "Jämför två konfigurationer."],
 ] as const;
 
-async function resolveOrder(scaffoldId: string, prompt: string) {
-  // The create-chat stream derives this list from the original customer order.
-  const detected = detectFollowUpCapabilities(prompt, { mode: "init" });
+async function resolveOrder(
+  scaffoldId: string,
+  prompt: string,
+  extra: Partial<Parameters<typeof resolveOrchestrationBase>[0]> = {},
+) {
+  const detected = detectFollowUpCapabilities(prompt, { mode: extra.generationMode ?? "init" });
   return resolveOrchestrationBase({
     prompt,
     originalCustomerPrompt: prompt,
@@ -36,6 +39,7 @@ async function resolveOrder(scaffoldId: string, prompt: string) {
     requestedDossierCapabilities: detected.capabilityIds,
     requestedCapabilityTiers: detected.tierByCapability,
     embeddingScaffoldMatch: false,
+    ...extra,
   }, { includeRemoteUiRecipes: false });
 }
 
@@ -82,16 +86,19 @@ const flyingObject = [
 
 const plainPage = 'export default function Page() { return <main><h1>Vår verkstad</h1></main>; }';
 const threePackages = ["three", "@react-three/fiber", "@react-three/drei"];
+const newWebCapabilities = ["content-comparison", "reading-progress", "playable-piano"];
 
 function finalize(
   base: Awaited<ReturnType<typeof resolveOrder>>,
   page: string,
+  previousFiles?: CodeFile[],
 ) {
   const generatedFiles: CodeFile[] = [{ path: "app/page.tsx", language: "tsx", content: page }];
   const merge = mergeGeneratedProjectFiles({
     chatId: "web-scaffold-block-probe",
     originalFilesJson: JSON.stringify(generatedFiles),
     generatedFiles,
+    previousFiles,
     resolvedScaffold: base.resolvedScaffold,
     routePlan: base.routePlan,
     selectedDossiers: base.dossierSelection?.selected.map(({ entry }) => entry),
@@ -155,6 +162,66 @@ describe("valbara funktioner för webbscaffolds", () => {
       "@react-three/fiber": "9.8.2",
       "@react-three/drei": "10.7.9",
     });
+  });
+
+  it.each(["init", "followUp"] as const)("uses grounded customer intent during %s without a keyword", async (generationMode) => {
+    const evidence = "Visa Standard och Plus sida vid sida";
+    const prompt = evidence + " så kunden kan granska vad som ingår.";
+    expect(detectFollowUpCapabilities(prompt, { mode: generationMode }).capabilityIds)
+      .not.toContain("content-comparison");
+
+    const base = await resolveOrder("landing-page", prompt, {
+      generationMode,
+      customerIntent: {
+        subject: null,
+        requested: [{ capability: "content-comparison", description: "Compare two options side by side", evidence }],
+        excluded: [],
+        preserve: [],
+        references: [],
+      },
+    });
+    expect(base.dossierSelection?.byCapability["content-comparison"]).toEqual(["content-comparison"]);
+  });
+
+  it("omits unasked web files even if a stale brief suggests them", async () => {
+    const base = await resolveOrder("landing-page", "Gör en vanlig verkstadssida med adress och öppettider.", {
+      brief: { requestedCapabilities: newWebCapabilities },
+    });
+    expect(base.effectiveBrief?.requestedCapabilities).toEqual([]);
+    expect(base.dossierRequestedCapabilities).toEqual([]);
+    const result = finalize(base, plainPage);
+    for (const id of newWebCapabilities) {
+      expect(base.dossierSelection?.byCapability[id]).toBeUndefined();
+      expect(result.exported.map(({ path }) => path)).not.toContain("components/" + id + ".tsx");
+    }
+  });
+
+  it("keeps a delivered web file during a neutral follow-up without restoring phantom choices", async () => {
+    const previousFiles = finalize(await resolveOrder("landing-page", "Besökaren ska kunna spela på piano."), piano).exported;
+    const savedPiano = previousFiles.find(({ path }) => path === "components/playable-piano.tsx");
+    expect(savedPiano).toBeDefined();
+    const base = await resolveOrder("landing-page", "Byt rubrik.", {
+      generationMode: "followUp",
+      persistedScaffoldId: "landing-page",
+      previousFilesCount: previousFiles.length,
+      previousFilePaths: previousFiles.map(({ path }) => path),
+      brief: { requestedCapabilities: newWebCapabilities },
+      followUpContract: {
+        baseVersionId: "base",
+        snapshotBrief: null,
+        scaffoldId: "landing-page",
+        variantId: null,
+        routePlan: { existingRoutePaths: ["/"], existingShellRoutePaths: [] },
+        capabilities: newWebCapabilities,
+        qualityTarget: null,
+        previewSessionId: null,
+      },
+    });
+    expect(base.dossierSelection?.byCapability["playable-piano"]).toBeTruthy();
+    expect(base.dossierSelection?.byCapability["content-comparison"]).toBeUndefined();
+    expect(base.dossierSelection?.byCapability["reading-progress"]).toBeUndefined();
+    const result = finalize(base, piano.replace("Gnalten", "Fasett"), previousFiles);
+    expect(result.exported.find(({ path }) => path === savedPiano?.path)?.content).toBe(savedPiano?.content);
   });
 
   it("omits 3D for an order that only wants a piano", async () => {

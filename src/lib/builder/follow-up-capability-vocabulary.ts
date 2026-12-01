@@ -49,6 +49,8 @@
  */
 
 export interface CapabilityVocabularyEntry {
+  /** Require the original customer order, a catalog choice, or saved project files. */
+  requiresOrderEvidence?: true;
   /** Must match a capability id declared by a dossier manifest in the runtime registry. */
   capability: string;
   /** At least one pattern must match the message for the capability to detect. */
@@ -445,18 +447,21 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
 
   {
     capability: "content-comparison",
+    requiresOrderEvidence: true,
     patterns: [
       /(?<![\p{L}\p{N}_])(?:jämförelsetabell(?:en)?|jämförelsematris(?:en)?|comparison[-\s](?:table|matrix))(?![\p{L}\p{N}_])/iu,
     ],
   },
   {
     capability: "reading-progress",
+    requiresOrderEvidence: true,
     patterns: [
       /(?<![\p{L}\p{N}_])(?:läsförlopp(?:et)?|läsprogress(?:en)?|läsmätar(?:e|en)|reading[-\s]progress)(?![\p{L}\p{N}_])/iu,
     ],
   },
   {
     capability: "playable-piano",
+    requiresOrderEvidence: true,
     patterns: [
       /(?<![\p{L}\p{N}_])(?:(?:spelbart|interaktivt|digitalt|playable|interactive|virtual)[-\s]+piano(?:t)?|(?:spela|play)\s+(?:på\s+|the\s+)?piano(?:t)?)(?![\p{L}\p{N}_])/iu,
     ],
