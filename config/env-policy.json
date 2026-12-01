@@ -1288,7 +1288,7 @@
       "key": "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
       "classification": "environment_specific",
       "recommendedVercelTargets": ["preview"],
-      "notes": "Deployment-scoped override of matching.followUpIntent, so the shared manifest (and production) can stay on keyword. Values: keyword | small-llm. small-llm lets the match_classifier model label each follow-up, with the keyword classifier as fail-safe; every call stores llmIntent and keywordIntent in llm_usage.meta so the disagreement rate can be measured. Unset, empty or unrecognised = manifest value."
+      "notes": "Deployment-scoped override of matching.followUpIntent. Set small-llm only on the intended Preview deployment for a trial. Values: keyword | small-llm. Successful match_classifier responses store llmIntent and keywordIntent in llm_usage.meta, even without token counts. Failures use the keyword classifier and record ok=false with keywordIntent. Unset, empty or unrecognised = manifest value."
     },
     {
       "key": "ADMIN_CREDENTIALS",

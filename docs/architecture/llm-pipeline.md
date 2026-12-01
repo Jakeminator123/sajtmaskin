@@ -122,13 +122,17 @@ får aldrig skriva över persisterade env-bytes. Modell-emissioner och
 deterministiska tillskott hålls isär. Ägare: [fast-path.ts](../../src/lib/gen/stream/finalize-version/fast-path.ts)
 och [verifier-phase.ts](../../src/lib/gen/stream/finalize-version/verifier-phase.ts).
 
-Verifiern får veta vilket läge bygget är i. I designläget är ett flöde som är
-tydligt märkt som demo (till exempel ett formulär med `data-demo-only`) det
-avtalade beteendet och rapporteras inte; länkar utan mål, knappar utan
-funktion eller text och saknade props rapporteras som vanligt. I
-integrationsläget gäller inget sådant undantag. Fynd som finns kvar efter
-rättningsförsöket nämns i chattkvittot, med detaljerna i den tekniska delen.
-Kvittot skrivs bara när modellen inte själv har förklarat ändringen. Ägare:
+Verifiern får veta vilket läge bygget är i. I designläget räcker lokal
+bekräftelse för ett formulär märkt `data-demo-only`. Verifiern kan stryka ett
+fynd om utebliven leverans när fyndets källposition matchar ett märkt formulär
+med det lokala submit- och toastmönstret. Trasiga kontroller och övriga fynd
+rapporteras som vanligt. I integrationsläget krävs riktig leverans.
+
+På vanliga byggturer visas kvarstående verifierarfynd i chattkvittot, med
+detaljerna i dess tekniska del. Finns modellprosa kompletteras den med
+kvarstående fynd, behållna filer eller blockerad förhandsvisning när det
+behövs. Samma tillägg sparas i meddelandet och skickas som `turn-summary`.
+Ägare
 `buildVerifierSystemPrompt` i [verifier-pass.ts](../../src/lib/gen/verify/verifier-pass.ts)
 och [turn-summary.ts](../../src/lib/gen/stream/turn-summary.ts).
 

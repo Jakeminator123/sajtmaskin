@@ -81,18 +81,15 @@ export interface LlmClassifyFollowUpIntentOptions {
 
 /**
  * Comparison fields for the usage row. Both values come from the closed label
- * set, so free model text can never reach `meta`: an unexpected LLM label is
- * left out (the validation below then throws and the caller falls back).
+ * set, so free model text can never reach `meta`.
  */
 function intentComparisonMeta(
-  llmIntent: string | null,
+  llmIntent: FollowUpIntentMode | null,
   keywordIntent: FollowUpIntentMode | undefined,
 ): Record<string, string> | null {
   const meta: Record<string, string> = {};
-  if (llmIntent && FOLLOW_UP_INTENT_MODES.has(llmIntent as FollowUpIntentMode)) {
-    meta.llmIntent = llmIntent;
-  }
-  if (keywordIntent) meta.keywordIntent = keywordIntent;
+  if (llmIntent) meta.llmIntent = llmIntent;
+  if (keywordIntent && FOLLOW_UP_INTENT_MODES.has(keywordIntent)) meta.keywordIntent = keywordIntent;
   return Object.keys(meta).length > 0 ? meta : null;
 }
 
@@ -123,9 +120,7 @@ export async function llmClassifyFollowUpIntent(
   );
 
   const classifierStartedAt = Date.now();
-  // Ett API-anrop = EN rad. Valideringen nedan kan kasta EFTER att den lyckade
-  // raden skrivits, och då skulle catch-vägen skriva en andra rad för samma anrop.
-  let usageRecorded = false;
+  let responseUsage: unknown;
   try {
     const result = await generateObject({
       model,
@@ -142,20 +137,23 @@ export async function llmClassifyFollowUpIntent(
       ...workloadOpenAIProviderOptions(MATCH_CLASSIFIER_WORKLOAD_ID, modelId),
     });
 
+    responseUsage = result.usage;
     const intent = result.object.intent;
+    if (!FOLLOW_UP_INTENT_MODES.has(intent)) {
+      const error = new Error("[match_classifier] unexpected intent label");
+      error.name = "UnexpectedFollowUpIntent";
+      throw error;
+    }
+    const meta = intentComparisonMeta(intent, opts.keywordIntent);
     recordLlmUsage({
       phase: "classifier",
       workload: "match_classifier",
       model: modelId,
-      usage: result.usage,
+      usage: responseUsage,
+      retainWithoutTokens: Boolean(meta?.keywordIntent),
       durationMs: Date.now() - classifierStartedAt,
-      meta: intentComparisonMeta(intent, opts.keywordIntent),
+      meta,
     });
-    usageRecorded = true;
-
-    if (!FOLLOW_UP_INTENT_MODES.has(intent)) {
-      throw new Error(`[match_classifier] unexpected intent label: ${intent}`);
-    }
     return intent;
   } catch (err) {
     // Timeout, schemafel och providerfel har ändå kostat tokens (och AI SDK:s
@@ -163,21 +161,19 @@ export async function llmClassifyFollowUpIntent(
     // deterministiska klassificeraren; kostnaden ska ändå synas.
     const errorObject =
       err && typeof err === "object" ? (err as { usage?: unknown; name?: unknown }) : null;
-    if (!usageRecorded) {
-      recordLlmUsage({
-        phase: "classifier",
-        workload: "match_classifier",
-        model: modelId,
-        usage: errorObject?.usage,
-        durationMs: Date.now() - classifierStartedAt,
-        ok: false,
-        errorCode:
-          typeof errorObject?.name === "string" ? errorObject.name : "classifier_failed",
-        // The label the caller falls back to, so failed calls stay countable
-        // per keyword outcome.
-        meta: intentComparisonMeta(null, opts.keywordIntent),
-      });
-    }
+    recordLlmUsage({
+      phase: "classifier",
+      workload: "match_classifier",
+      model: modelId,
+      usage: responseUsage ?? errorObject?.usage,
+      durationMs: Date.now() - classifierStartedAt,
+      ok: false,
+      errorCode:
+        typeof errorObject?.name === "string" ? errorObject.name : "classifier_failed",
+      // The label the caller falls back to, so failed calls stay countable
+      // per keyword outcome.
+      meta: intentComparisonMeta(null, opts.keywordIntent),
+    });
     throw err;
   } finally {
     clearTimeout(timeoutId);

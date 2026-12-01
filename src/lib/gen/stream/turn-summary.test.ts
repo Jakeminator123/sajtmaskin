@@ -3,6 +3,7 @@ import { appendStreamWarning } from "@/lib/builder/stream-warning";
 import {
   appendTurnSummary,
   buildTurnSummary,
+  buildTurnSummaryReceipt,
   composePersistedAssistantContent,
   extractUsefulModelProse,
   hasModelProseSummary,
@@ -418,6 +419,24 @@ describe("composePersistedAssistantContent", () => {
     expect(content).not.toContain("ORIGINAL_UNREPAIRED_HERO");
     expect(content).toContain("REPAIRED_FINAL_HERO");
     expect(content).not.toContain("Klart — jag har byggt");
+  });
+
+  it("keeps protected merge results beside final model prose", () => {
+    const receipt = buildTurnSummaryReceipt({
+      generationMode: "followUp",
+      files: [file("app/page.tsx", "same")],
+      previousFiles: [file("app/page.tsx", "same")],
+      rejectedStructural: [{ file: "app/page.tsx" }],
+    });
+    const { content, turnSummary } = composePersistedAssistantContent({
+      rawContent: original,
+      rebuiltContent: `${EXPLANATION}\n\n${repaired}`,
+      ...receipt,
+    });
+    expect(turnSummary).toContain("behöll den tidigare versionen av page.tsx");
+    expect(turnSummary).not.toContain("inga filer behövde ändras");
+    expect(content.trimEnd().endsWith(turnSummary as string)).toBe(true);
+    expect(times(content, EXPLANATION)).toBe(1);
   });
 
   it("recovers adequate raw prose once and keeps a stream warning once", () => {
