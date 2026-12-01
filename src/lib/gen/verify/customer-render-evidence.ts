@@ -71,21 +71,27 @@ function namedRoutes(prompt: string): string[] {
 }
 
 const HOME_ROUTE_QUALIFIER = /\b(?:på|on|at)\s+(?:startsidan|(?:the\s+)?home\s?page)\b/gi;
+const CONTACT_ROUTE_QUALIFIER = /(?:^|\b(?:på|i|on|at|in)\s+)(?:kontaktsidan|(?:the\s+)?contact\s?page)\b/gi;
 const HOME_PAGE_NAME = /^(?:startsidan|(?:the\s+)?home\s?page)$/i;
 const CONTACT_PAGE_NAME = /^(?:kontaktsidan|(?:the\s+)?contact\s?page)$/i;
 const PAGE_ROUTE_TOKEN = /startsidan|kontaktsidan|(?:the\s+)?(?:home\s?page|contact\s?page)|["'\x60]?(?:\/[\p{L}\d][\p{L}\d/_-]*|\/)["'\x60]?/u.source;
-// Resolve names only in a page list, and leave the conjunction in that list
-// attached to the same customer instruction.
+// Keep both page names attached to the same instruction in a page list.
 const PAIRED_ROUTE_QUALIFIER = new RegExp(
   "(?:^|\\b(?:på|on|at)\\s+)(?:(?:både|bägge|both)\\s+)?(" + PAGE_ROUTE_TOKEN + ")" +
   "\\s+(?:och|and)\\s+(" + PAGE_ROUTE_TOKEN + ")(?=[\\s,.!?:;)]|$)", "giu",
 );
 
+function resolvedContactRoute(knownRoutes: readonly string[] | undefined): string | undefined {
+  const candidates = knownRoutes?.filter((route) => /^\/(?:kontakt(?:-oss)?|contact(?:-us)?)$/i.test(route)) ?? [];
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
+
 function namedFactRouteScope(text: string, contactRoute: string | undefined) {
   const pageNames = Array.from(text.matchAll(PAIRED_ROUTE_QUALIFIER)).flatMap((match) => [match[1], match[2]]);
   const includesHome = text.search(HOME_ROUTE_QUALIFIER) >= 0 || /\bstartsidans\b/i.test(text) ||
     pageNames.some((name) => HOME_PAGE_NAME.test(name));
-  const includesContact = pageNames.some((name) => CONTACT_PAGE_NAME.test(name));
+  const includesContact = text.trim().search(CONTACT_ROUTE_QUALIFIER) >= 0 ||
+    pageNames.some((name) => CONTACT_PAGE_NAME.test(name));
   return {
     routes: Array.from(new Set([
       ...(includesHome ? ["/"] : []),
@@ -99,7 +105,7 @@ function namedFactRouteScope(text: string, contactRoute: string | undefined) {
 function withoutPriceRouteQualifiers(text: string): string {
   // Routing clauses constrain the evidence's path, not the visible service
   // name or the syntax connecting a previous price to its replacement.
-  return text.replace(PAIRED_ROUTE_QUALIFIER, " ").replace(HOME_ROUTE_QUALIFIER, " ")
+  return text.replace(PAIRED_ROUTE_QUALIFIER, " ").replace(HOME_ROUTE_QUALIFIER, " ").replace(CONTACT_ROUTE_QUALIFIER, " ")
     .replace(/(?:^|\s+)(?:(?:på|i|on|at)\s+)?(?:\(\s*)?\/[\p{L}\d][\p{L}\d/_-]*(?=$|[\s,."'):;!?])\)?/giu, " ")
     .replace(/\s+(?:på|i|on|at)\s+\/(?=$|[\s,."'):;!?])/gi, " ");
 }
@@ -216,8 +222,8 @@ function splitFactCommands(sentence: string): string[] {
 function independentlyScopedFactClauses(
   prompt: string, knownRoutes: readonly string[] | undefined,
 ): Array<{ text: string; routes: string[]; unresolvedContactPage: boolean }> {
-  const contactCandidates = knownRoutes?.filter((route) => /^\/(?:kontakt(?:-oss)?|contact(?:-us)?)$/i.test(route)) ?? [];
-  const scopeFor = (text: string) => namedFactRouteScope(text, contactCandidates.length === 1 ? contactCandidates[0] : undefined);
+  const contactRoute = resolvedContactRoute(knownRoutes);
+  const scopeFor = (text: string) => namedFactRouteScope(text, contactRoute);
   const commandsBySentence = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u).map(splitFactCommands);
   const changeCommands = commandsBySentence.flat().filter((command) =>
     !PRESERVED_HOURS.test(command) && !scopeFor(command).unresolvedContactPage);
@@ -339,8 +345,13 @@ export function createCustomerRenderPlan(params: {
       checks.push({ kind: "price", value, context, routes, replaces: replaced === value ? [] : [replaced] });
     }
   }
+  const contactRoute = resolvedContactRoute(params.knownRoutes);
+  let unresolvedRequestedContactPage = false;
   for (const { address, source, requireMailto } of contactOrder.visible) {
-    checks.push({ kind: "requested_contact", value: address.toLowerCase(), routes: namedFactRouteScope(source, undefined).routes, requireMailto });
+    const { routes, unresolvedContactPage } = namedFactRouteScope(source, contactRoute);
+    unresolvedRequestedContactPage ||= unresolvedContactPage;
+    if (unresolvedContactPage && !routes.length) continue;
+    checks.push({ kind: "requested_contact", value: address.toLowerCase(), routes, requireMailto });
   }
   for (const value of preservedContactLiterals(prompt, preserveEvidence)) {
     if (contactOrder.suppresses(value) || contactOrder.visible.some(({ address }) => address.toLowerCase() === value)) continue;
@@ -357,7 +368,8 @@ export function createCustomerRenderPlan(params: {
         emailLiterals(last).length > 0) continue;
     checks.push({ kind: "requested_text", value: last, routes: namedRoutes(clause) });
   }
-  const unsupported = factClauses.some(({ unresolvedContactPage }) => unresolvedContactPage) || ambiguousHours ||
+  const unsupported = unresolvedRequestedContactPage ||
+    factClauses.some(({ unresolvedContactPage }) => unresolvedContactPage) || ambiguousHours ||
     (hoursClauses.length > 0 && !checks.some(({ kind }) => kind === "opening_hours")) ||
     ((preserveEvidence?.length || (PRESERVE.test(prompt) && CONTACT.test(prompt))) && checks.length === 0) ||
     (params.isFollowUp && Boolean(prompt.trim()) && checks.length === 0 && !motion);

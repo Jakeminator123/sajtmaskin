@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { formatCustomerContactOrderForPrompt, readCustomerContactOrder } from "@/lib/builder/customer-contact-order";
 import { collectCustomerRenderObservation } from "./customer-render-browser";
-import { assessCustomerRender, createCustomerRenderPlan, customerContactRegressed } from "./customer-render-evidence";
+import { assessCustomerRender, createCustomerRenderPlan, customerContactRegressed, observeCustomerRender } from "./customer-render-evidence";
 
 const address = "verkstad@tennochton.example";
 const tennInit = 'Bygg hela svenska startsidan för fiktiva Tenn & Ton, en liten verkstad i Malmö för analog ljudutrustning. Ge sajten ett eget redaktionellt uttryck inspirerat av restaurerade mätinstrument: varm elfenbensvit, mörkt kaffe, kopparaccent, monospaced detaljetiketter och tydlig typografi. En sida. Använd exakt en synlig huvudrubrik med texten "Ge din förstärkare ett andra liv". Ordmärket ska vara "Tenn & Ton". Menyn ska bestå av Tjänster, Så funkar det och Kontakt med ankare till faktiska sektioner. Knappen "Se hur vi jobbar" ska rulla till Så funkar det. Visa fakta i sina sektioner: felsökning från 399 kr, normalt besked inom 7–10 arbetsdagar, och kontakt via verkstad@tennochton.example. Visa en liten egen illustration av analog signal eller mätare om det hjälper designen. Håll allt på svenska och fungerande från mobil till desktop. Skapa inget formulär eller bokningssystem.';
@@ -54,6 +54,52 @@ describe("explicit public contact address", () => {
     expect(readCustomerContactOrder("Visa kontakt via sender@reference.example.").visible).toMatchObject([
       { address: "sender@reference.example" },
     ]);
+  });
+
+  it.each([
+    ["Visa kontakt via " + address + " på kontaktsidan.", ["/", "/kontakt"], ["/kontakt"]],
+    ["Visa kontakt via " + address + " på startsidan och kontaktsidan.", ["/", "/kontakt"], ["/", "/kontakt"]],
+    ["Show contact via " + address + " on both the contact page and the homepage.", ["/", "/contact"], ["/", "/contact"]],
+    ["On the contact page, show contact via " + address + ".", ["/", "/contact"], ["/contact"]],
+    ["Visa kontakt via " + address + " på /contact.", ["/", "/kontakt", "/contact"], ["/contact"]],
+  ] as const)("pins an expressly named contact page to its own route (%s)", (prompt, knownRoutes, expectedRoutes) => {
+    const plan = createCustomerRenderPlan({ prompt, isFollowUp: true, knownRoutes });
+    const check = (withContact: boolean, readContact = true) => assessCustomerRender({
+      plan, startRoute: "/",
+      observations: knownRoutes.filter((route) => readContact || route === "/").flatMap((route) =>
+        (["desktop", "mobile"] as const).map((viewport) => observeCustomerRender(plan, { route, viewport }, {
+          text: route === "/" || withContact ? "Tenn & Ton " + address : "Tenn & Ton",
+          mailLinks: route === "/" || withContact ? [address] : [],
+          visiblyLinkedAddresses: route === "/" || withContact ? [address] : [],
+        }))),
+    });
+    expect(check(false).status).toBe("mismatch");
+    expect(check(true).status).toBe("passed");
+    expect(check(false, false).status).toBe("unverified");
+    expect(plan.checks[0]?.routes).toEqual(expectedRoutes);
+  });
+
+  it.each([["/"], ["/", "/kontakt", "/contact"]])("leaves an unresolved contact page unverified (%s)", (...knownRoutes) => {
+    const plan = createCustomerRenderPlan({
+      prompt: "Visa kontakt via " + address + " på kontaktsidan.",
+      knownRoutes, isFollowUp: false,
+    });
+    const observations = knownRoutes.flatMap((route) => (["desktop", "mobile"] as const).map((viewport) =>
+      observeCustomerRender(plan, { route, viewport }, {
+        text: "Tenn & Ton " + address, mailLinks: [address], visiblyLinkedAddresses: [address],
+      })));
+    expect(assessCustomerRender({ plan, observations, startRoute: "/" }).status).toBe("unverified");
+  });
+
+  it("treats Kontakt as a section on a one-page site", () => {
+    const plan = createCustomerRenderPlan({
+      prompt: "En sida. Visa kontakt via " + address + " i sektionen Kontakt (#kontakt).",
+      knownRoutes: ["/"], isFollowUp: false,
+    });
+    const observations = (["desktop", "mobile"] as const).map((viewport) => observeCustomerRender(
+      plan, { route: "/", viewport }, { text: "Tenn & Ton " + address, mailLinks: [address], visiblyLinkedAddresses: [address] },
+    ));
+    expect(assessCustomerRender({ plan, observations, startRoute: "/" }).status).toBe("passed");
   });
 
   it("uses visible address text in the same usable mailto link, excluding metadata and hidden markup", async () => {

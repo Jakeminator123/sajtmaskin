@@ -35,7 +35,17 @@ export function readCustomerContactOrder(prompt: string, requestedQuotes: readon
   const required = new Map<string, CustomerContactRequirement>();
   const suppressed = new Set<string>();
   let suppressAll = false;
-  const clauses = order.split(/[\n;!?]+|[.]\s+(?=\p{L})/u).flatMap((clause) => clause.split(START_NEW_DIRECTIVE));
+  const clauses = order.split(/[\n;!?]+|[.]\s+(?=\p{L})/u).flatMap((clause) => {
+    const parts = clause.split(START_NEW_DIRECTIVE);
+    const [prefix, directive] = parts;
+    // A fronted place qualifier belongs to its directive after the comma:
+    // "On the contact page, show the email address".
+    if (directive && /^(?:på|i|on|at|in)\s+/i.test(prefix.trim()) &&
+        !literalAddresses(prefix).length && !DISPLAY.test(prefix) && !REMOVE.test(prefix) && !REPLACE.test(prefix)) {
+      return [prefix + ", " + directive, ...parts.slice(2)];
+    }
+    return parts;
+  });
 
   for (const clause of clauses) {
     const wording = clause.replace(EMAIL, " ");
