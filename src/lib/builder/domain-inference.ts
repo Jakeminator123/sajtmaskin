@@ -1,16 +1,14 @@
 /**
  * Canonical domain/site-type inference.
  *
- * Rules live in `config/domain-rules.json` — the single editable source for
- * domain keywords. This file builds runtime regexes from that JSON.
+ * Rules and shared domain keywords live in `config/domain-rules.json`.
  *
  * Consumed by:
  * - site-brief-generation.ts  (site-type hint for brief LLM prompt)
  * - scaffold-query-context.ts (maps `domainProfile` into scaffold keyword hints)
- * - capability-inference.ts   (hospitality veto on ecommerce)
  */
 
-import rulesJson from "@/../config/domain-rules.json";
+import { buildDomainKeywordPattern, domainRules } from "./domain-keywords";
 
 export const DOMAIN_PROFILES = [
   "restaurant",
@@ -35,40 +33,15 @@ interface DomainRule {
   pattern: RegExp;
 }
 
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/**
- * Unicode-aware "word boundary" via lookarounds on \p{L}/\p{N}.
- * JavaScript's `\b` is ASCII-only — `/\bcafé\b/i.test("ett café här")`
- * returns `false` because `é` is not in `\w`. Same trap hits keywords
- * that start or end with å/ä/ö/é (`café`, `kafé`, `öppettider`, `byrå`, …).
- * Mirrors the safe pattern used in `gen/scaffolds/matcher.ts`.
- */
-function buildRules(
-  json: Array<{
-    domain: string;
-    briefHint: string;
-    keywords_sv: string[];
-    keywords_en: string[];
-  }>,
-): DomainRule[] {
-  return json.map((entry) => {
-    const allKeywords = [...entry.keywords_sv, ...entry.keywords_en];
-    const alternation = allKeywords.map(escapeRegex).join("|");
-    return {
-      domain: entry.domain as DomainProfile,
-      briefHint: entry.briefHint,
-      pattern: new RegExp(
-        `(^|[^\\p{L}\\p{N}])(?:${alternation})(?=[^\\p{L}\\p{N}]|$)`,
-        "iu",
-      ),
-    };
-  });
-}
-
-const DOMAIN_RULES: DomainRule[] = buildRules(rulesJson);
+const DOMAIN_RULES: DomainRule[] = domainRules.map((entry) => ({
+  domain: entry.domain as DomainProfile,
+  briefHint: entry.briefHint,
+  pattern: buildDomainKeywordPattern([
+    ...entry.keywords_sv,
+    ...entry.keywords_en,
+    ...Object.values(entry.keywords_shared ?? {}).flat(),
+  ]),
+}));
 
 export function isDomainProfile(value: string): value is DomainProfile {
   return (DOMAIN_PROFILES as readonly string[]).includes(value);

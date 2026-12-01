@@ -74,6 +74,7 @@
         "src/lib/gen/static-core-loader.ts",
         "src/lib/gen/system-prompt/build-dynamic-context.ts",
         "src/lib/builder/domain-inference.ts",
+        "src/lib/builder/domain-keywords.ts",
         "src/lib/builder/prompt-heuristics.ts"
       ]
     },
@@ -303,10 +304,14 @@
       ]
     },
     "shadcn-audit": {
-      "summary": "Målstack och sökvägar för audit-skript mot shadcn-mirror-repon (bygg-/CI-verktyg, inte runtime i appen).",
-      "canonicalPaths": ["config/shadcn-mirror-audit-policy.json"],
+      "summary": "Redigera audit-policyn för shadcn-mirror-repon och läs en sammanfattning av communityregistret som byggaren använder.",
+      "canonicalPaths": ["config/shadcn-mirror-audit-policy.json", "config/community-registries.json"],
       "docsPaths": ["docs/ENV.md", "config/prompt-core/00-core-contract.md"],
-      "codeReaders": ["scripts/audit/audit-shadcn-mirror-repos.mjs"]
+      "codeReaders": [
+        "backoffice/pages/shadcn_audit.py",
+        "scripts/audit/audit-shadcn-mirror-repos.mjs",
+        "src/lib/shadcn/registry-search.ts"
+      ]
     },
     "Databashälsa": {
       "summary": "Read-only diagnos av Postgres-tabeller och index + APPLY-flöde för saknade index (idempotent CREATE INDEX IF NOT EXISTS, audit-loggat). Kör scripts/db/db-health-check.mjs via subprocess. Stödskript: scripts/db/add-performance-indexes.mjs (perf-migration). Ingen auto-applicering vid `npm run dev`; schemaändringar går via migrationsrunbooken.",

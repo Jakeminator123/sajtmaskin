@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sajtmaskin.local/docs/schemas/strict/domain-rules.schema.json",
   "title": "Sajtmaskin domain rules",
-  "description": "Editor validate-on-save contract for config/domain-rules.json. The runtime authority is src/lib/builder/domain-inference.ts, which builds Unicode-aware keyword regexes per domain from keywords_sv + keywords_en. This schema only guards the backoffice editor against schema-breaking edits; it does not run at runtime.",
+  "description": "Editor validate-on-save contract for config/domain-rules.json. The runtime authority is src/lib/builder/domain-inference.ts, which builds Unicode-aware keyword regexes per domain from keywords_sv, keywords_en and keywords_shared. This schema only guards the backoffice editor against schema-breaking edits; it does not run at runtime.",
   "type": "array",
   "minItems": 1,
   "items": {
@@ -11,9 +11,10 @@
     "required": ["domain", "briefHint", "keywords_sv", "keywords_en"],
     "anyOf": [
       { "properties": { "keywords_sv": { "minItems": 1 } } },
-      { "properties": { "keywords_en": { "minItems": 1 } } }
+      { "properties": { "keywords_en": { "minItems": 1 } } },
+      { "required": ["keywords_shared"] }
     ],
-    "description": "A single domain rule. At least one of keywords_sv/keywords_en must be non-empty (enforced via anyOf): the runtime spreads both into ONE alternation regex, so an all-empty rule compiles to `(?:)` — an empty alternation that matches almost any prompt and would shadow every later rule (a schema-valid but runtime-broken false-green).",
+    "description": "A single domain rule with at least one match term. A term in keywords_shared participates in domain inference and in its explicitly named ecommerce matchers.",
     "properties": {
       "domain": {
         "type": "string",
@@ -41,13 +42,33 @@
       "keywords_sv": {
         "type": "array",
         "items": { "type": "string", "minLength": 1 },
-        "description": "Swedish keywords spread together with keywords_en into one alternation regex. May be empty when a domain has no Swedish triggers, but at least one of keywords_sv/keywords_en must be non-empty (see the rule-level anyOf)."
+        "description": "Swedish keywords used only for domain inference."
       },
       "keywords_en": {
         "type": "array",
         "items": { "type": "string", "minLength": 1 },
-        "description": "English keywords spread together with keywords_sv into one alternation regex. May be empty when a domain has no English triggers, but at least one of keywords_sv/keywords_en must be non-empty (see the rule-level anyOf)."
+        "description": "English keywords used only for domain inference."
+      },
+      "keywords_shared": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+          "hospitality": { "$ref": "#/$defs/sharedKeywords" },
+          "scaffoldHospitality": { "$ref": "#/$defs/sharedKeywords" },
+          "ecommerceIntent": { "$ref": "#/$defs/sharedKeywords" },
+          "scaffoldEcommerce": { "$ref": "#/$defs/sharedKeywords" }
+        },
+        "description": "Hospitality feeds the capability and scaffold ecommerce vetoes. Scaffold hospitality extends that veto for scaffold selection. Ecommerce intent can override both vetoes. Scaffold ecommerce contributes to scoring without overriding either veto."
       }
+    }
+  },
+  "$defs": {
+    "sharedKeywords": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
     }
   }
 }

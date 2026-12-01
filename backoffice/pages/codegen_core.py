@@ -42,43 +42,79 @@ def fragment_path_errors(config_dir: Path, fragments: list[str]) -> list[str]:
     return errors
 
 
+_SHARED_DOMAIN_KEYWORD_COLUMNS = {
+    "hospitality": "Spärrar svaga butikssignaler i capability- och scaffoldmatchningen.",
+    "scaffoldHospitality": "Spärrar svaga butikssignaler i scaffoldmatchningen.",
+    "ecommerceIntent": "Stark butikssignal som kan häva båda spärrarna.",
+    "scaffoldEcommerce": "Ger poäng till butiksscaffold utan att häva spärren.",
+}
+
+
+def _domain_rule_rows(rules: list[dict]) -> list[dict]:
+    return [
+        {
+            "domain": rule.get("domain", ""),
+            "briefHint": rule.get("briefHint", ""),
+            "keywords_sv": ", ".join(rule.get("keywords_sv", [])),
+            "keywords_en": ", ".join(rule.get("keywords_en", [])),
+            **{
+                group: ", ".join(rule.get("keywords_shared", {}).get(group, []))
+                for group in _SHARED_DOMAIN_KEYWORD_COLUMNS
+            },
+        }
+        for rule in rules
+    ]
+
+
+def _domain_rules_from_rows(rows: list[dict]) -> list[dict]:
+    def words(value: str | None) -> list[str]:
+        return [word.strip() for word in (value or "").split(",") if word.strip()]
+
+    rules = []
+    for row in rows:
+        domain = (row.get("domain") or "").strip()
+        if not domain:
+            continue
+        rule = {
+            "domain": domain,
+            "briefHint": (row.get("briefHint") or "").strip(),
+            "keywords_sv": words(row.get("keywords_sv")),
+            "keywords_en": words(row.get("keywords_en")),
+        }
+        shared = {
+            group: keywords
+            for group in _SHARED_DOMAIN_KEYWORD_COLUMNS
+            if (keywords := words(row.get(group)))
+        }
+        if shared:
+            rule["keywords_shared"] = shared
+        rules.append(rule)
+    return rules
+
+
 def _section_domain_rules(ctx: BackofficeContext) -> None:
     st.subheader("Domain rules (`config/domain-rules.json`)")
     st.caption(
-        "Driver `domain-inference.ts`. Runtime bygger regex från `keywords_sv` + `keywords_en` "
-        "per domän för att klassificera prompter. Dev-server behöver startas om efter ändring."
+        "Alla ord i raden matchar domänen. Delade kolumner styr även butiksmatchning. "
+        "Dev-servern behöver startas om efter en ändring."
     )
     path = ctx.repo_root / "config" / "domain-rules.json"
     rules = read_json(path)
     if not (rules and isinstance(rules, list)):
         st.warning(f"Kunde inte läsa `{path.relative_to(ctx.repo_root)}`.")
         return
-    rows = [
-        {
-            "domain": r.get("domain", ""),
-            "briefHint": r.get("briefHint", ""),
-            "keywords_sv": ", ".join(r.get("keywords_sv", [])),
-            "keywords_en": ", ".join(r.get("keywords_en", [])),
-        }
-        for r in rules
-    ]
     edited = st.data_editor(
-        rows, width="stretch", num_rows="dynamic", key="codegen_core_domain_rules_editor",
+        _domain_rule_rows(rules),
+        width="stretch",
+        num_rows="dynamic",
+        key="codegen_core_domain_rules_editor",
+        column_config={
+            group: st.column_config.TextColumn(help=description)
+            for group, description in _SHARED_DOMAIN_KEYWORD_COLUMNS.items()
+        },
     )
     if st.button("Spara domain rules", key="codegen_core_save_domain_rules"):
-        out = []
-        for row in edited:
-            domain = (row.get("domain") or "").strip()
-            if not domain:
-                continue
-            out.append(
-                {
-                    "domain": domain,
-                    "briefHint": (row.get("briefHint") or "").strip(),
-                    "keywords_sv": [k.strip() for k in (row.get("keywords_sv") or "").split(",") if k.strip()],
-                    "keywords_en": [k.strip() for k in (row.get("keywords_en") or "").split(",") if k.strip()],
-                }
-            )
+        out = _domain_rules_from_rows(edited)
         schema_path = ctx.repo_root / "docs" / "schemas" / "strict" / "domain-rules.schema.json"
         errors = validate_json_against_schema(out, schema_path)
         if errors:
