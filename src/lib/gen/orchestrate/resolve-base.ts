@@ -657,13 +657,19 @@ export async function resolveOrchestrationBase(
       // Canonical route-removal signal (owner: route-plan/planning-helpers).
       // Use the same route-planning prompt + intent buildRoutePlan used so the
       // clamp and the planner agree on what counts as an intentional removal.
-      const explicitRouteRemovals = Array.from(
-        collectExplicitRouteRemovals(
+      const currentFeatureExclusions = getExcludedFeatureRoutePaths([
+        ...literalExclusions,
+        ...capabilityRemoval.removedCapabilities,
+        ...(semantic?.excludedIds ?? []),
+      ]);
+      const explicitRouteRemovals = [
+        ...collectExplicitRouteRemovals(
           routePlanPrompt ?? prompt,
           effectiveBuildIntent,
           frozenAllPaths,
         ),
-      );
+        ...[...excludedFeatureRoutePaths].filter((path) => currentFeatureExclusions.has(path)),
+      ];
       const routeClamp = enforceFollowUpRouteFreeze({
         resolvedMode,
         ignorePersistedScaffoldForMatch,

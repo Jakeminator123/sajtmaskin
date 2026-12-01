@@ -38,6 +38,9 @@ describe("grounded customer intentions", () => {
           { path: "/", name: "Studio" },
           { path: "/booking", name: "Book online" },
           { path: "/checkout", name: "Checkout" },
+          { path: "/varukorg", name: "Varukorg" },
+          { path: "/products", name: "Katalog" },
+          { path: "/contact", name: "Kontaktuppgifter" },
         ],
       },
       requestedDossierCapabilities: ["booking", "payments", "contact-form"],
@@ -51,7 +54,15 @@ describe("grounded customer intentions", () => {
     expect(result.removedCapabilities).toEqual(expect.arrayContaining([
       "booking", "ecommerce", "payments", "contact-form", "fabricated-testimonials",
     ]));
-    expect(result.routePlan.routes.map(({ path }) => path)).not.toContain("/booking");
+    const plannedPaths = result.routePlan.routes.map(({ path }) => path);
+    expect(plannedPaths).not.toContain("/booking");
+    expect(plannedPaths).not.toContain("/checkout");
+    expect(plannedPaths).not.toContain("/varukorg");
+    expect(result.effectiveBrief?.pages).toEqual([
+      { path: "/", name: "Studio" },
+      { path: "/products", name: "Katalog" },
+      { path: "/contact", name: "Kontaktuppgifter" },
+    ]);
     expect(result.capabilityHints).not.toContain("**Interactive Game");
   });
 
@@ -67,6 +78,25 @@ describe("grounded customer intentions", () => {
     });
     expect(result.dossierRequestedCapabilities).toEqual([]);
     expect(result.removedCapabilities).toEqual(expect.arrayContaining(["booking", "ecommerce", "contact-form", "fabricated-testimonials"]));
+  });
+
+  it("leaves an explicitly excluded transactional route out of the follow-up route floor", async () => {
+    const followUpContract = buildFollowUpContract({
+      snapshot: null,
+      persistedScaffoldId: null,
+      persistedVariantId: null,
+      existingRoutePaths: ["/", "/kassa", "/kontakt"],
+      existingShellRoutePaths: [],
+    });
+    const result = await resolve({
+      prompt: request,
+      customerIntent: noFeatureIntent,
+      generationMode: "followUp",
+      followUpContract,
+    });
+    const plannedPaths = result.routePlan.routes.map(({ path }) => path);
+    expect(plannedPaths).not.toContain("/kassa");
+    expect(plannedPaths).toContain("/kontakt");
   });
 
   it("restores explicitly requested capabilities on a later order", async () => {
