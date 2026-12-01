@@ -32,7 +32,7 @@ import { runAutoFix } from "@/lib/gen/autofix/pipeline";
 import { customerContactRegressed, requiredContactLiterals } from "@/lib/gen/verify/customer-render-evidence";
 import { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { validateAndFix } from "@/lib/gen/autofix/validate-and-fix";
-import { materializeImages } from "@/lib/gen/post-process/image-materializer";
+import { materializeImages, type MaterializeResult } from "@/lib/gen/post-process/image-materializer";
 import {
   addStockPhotoCredits,
   applyStockPhotoFallback,
@@ -327,6 +327,7 @@ export async function runFinalizeFastPath(params: {
   }
 
   // ── Phase 2: materialize images (deep path only) ────────────────────────
+  let stockPhotoCredits: MaterializeResult["credits"] | undefined;
   if (finalizePath.runDeepPath) {
     const imageStartedAt = Date.now();
     const maxReplacements = resolveImageMaterializationLimit(buildSpec);
@@ -345,7 +346,8 @@ export async function runFinalizeFastPath(params: {
         skippedCount: imgResult.skippedCount,
       };
       if (imgResult.replacedCount > 0) {
-        contentForVersion = addStockPhotoCredits(applyStockPhotoFallback(imgResult.content), imgResult.credits);
+        contentForVersion = applyStockPhotoFallback(imgResult.content);
+        stockPhotoCredits = imgResult.credits;
         devLogAppend("in-progress", {
           type: "image-materialization",
           chatId,
@@ -373,6 +375,7 @@ export async function runFinalizeFastPath(params: {
       reason: finalizePath.reason,
     });
   }
+  contentForVersion = addStockPhotoCredits(contentForVersion, stockPhotoCredits);
 
   // ── Phase 3: verifier pass (+ optional LLM-fixer rerun) ─────────────────
   const verifierTier = resolvedTier ?? "pro";
@@ -445,7 +448,8 @@ export async function runFinalizeFastPath(params: {
       const repairWithSavedPhotos = isCopyFollowUp
         ? preserveCopyEditPhotos(repairedContent, previousFiles ?? [], originalPrompt)
         : repairedContent;
-      const repairedFiles = parseCodeProject(repairWithSavedPhotos).files.filter((file) => !isEnvArtifactPath(file.path));
+      const repairedFiles = parseCodeProject(addStockPhotoCredits(repairWithSavedPhotos)).files
+        .filter((file) => !isEnvArtifactPath(file.path));
       const emittedFiles = updateEmittedFilesAfterRepair(
         preflightOutcome.emittedFiles, currentFiles, repairedFiles, source,
       );

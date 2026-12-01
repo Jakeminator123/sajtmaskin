@@ -209,6 +209,30 @@ describe("complete candidate before semantic verification", () => {
   );
   const resultPage = (outcome: Awaited<ReturnType<typeof runFinalizeFastPath>>) =>
     (JSON.parse(outcome.filesJson) as CodeFile[]).find((item) => item.path === page.path)!;
+  const photoFollowUp = (originalPrompt: string, generated: CodeFile) => {
+    const contentForVersion = serializeCodeProject([generated]);
+    const buildSpec = deriveBuildSpec({
+      prompt: originalPrompt,
+      generationMode: "followUp",
+      buildIntent: "website",
+      resolvedScaffold: null,
+      routePlan: {
+        provenance: { primarySource: "prompt", sources: ["prompt"] },
+        siteType: "one-page", reason: "fixture",
+        routes: [{ path: "/", name: "Home", intent: "Landing page", required: true }],
+      },
+      preGenerationContracts: {
+        contracts: { dataMode: "none", integrations: [], envVars: [] },
+        unresolvedDecisions: [],
+      },
+    });
+    return {
+      originalPrompt, contentForVersion, buildSpec,
+      finalizePath: resolveFinalizePathPolicy({
+        buildSpec, originalPrompt, accumulatedContent: contentForVersion, repairPassIndex: 0,
+      }),
+    };
+  };
 
   it.each(["matched", "zero", "broken", "invalid bytes", "missing credit"] as const)("persists Runa's primary image or a usable opening when the result is %s", async (scenario) => {
     const fetchMock = vi.fn(async (input: string | URL) => {
@@ -335,32 +359,12 @@ describe("complete candidate before semantic verification", () => {
         : linjePhoto, "690 kr");
       if (savedWithNextImage) priorPage.content = 'import Image from "next/image";\n' + priorPage.content;
       const changedPage = renderFixture(picture, "790 kr");
-      const contentForVersion = serializeCodeProject([changedPage]);
-      const buildSpec = deriveBuildSpec({
-        prompt: originalPrompt,
-        generationMode: "followUp",
-        buildIntent: "website",
-        resolvedScaffold: null,
-        routePlan: {
-          provenance: { primarySource: "prompt", sources: ["prompt"] },
-          siteType: "one-page", reason: "fixture",
-          routes: [{ path: "/", name: "Home", intent: "Landing page", required: true }],
-        },
-        preGenerationContracts: {
-          contracts: { dataMode: "none", integrations: [], envVars: [] },
-          unresolvedDecisions: [],
-        },
-      });
-      expect(buildSpec.changeScope).toBe("copy");
+      const request = photoFollowUp(originalPrompt, changedPage);
+      expect(request.buildSpec.changeScope).toBe("copy");
       const outcome = await runFinalizeFastPath({
         ...previous,
-        buildSpec,
-        finalizePath: resolveFinalizePathPolicy({
-          buildSpec, originalPrompt, accumulatedContent: contentForVersion, repairPassIndex: 0,
-        }),
-        originalPrompt,
+        ...request,
         previousFiles: previous.previousFiles!.map((item) => item.path === page.path ? priorPage : item),
-        contentForVersion,
       });
       const { content, path } = resultPage(outcome);
       expect(content).toContain("790 kr");
@@ -383,6 +387,7 @@ describe("complete candidate before semantic verification", () => {
   it.each([
     ["Använd Unsplash-ID Dwu85P9SOIk.", "/placeholder.svg?role=hero&preferred=Dwu85P9SOIk&text=choir+rehearsal"],
     ["Använd https://unsplash.com/photos/example-Dwu85P9SOIk.", "https://unsplash.com/photos/example-Dwu85P9SOIk"],
+    ["Använd Unsplash-ID Dwu85P9SOIk som herobild.", "/placeholder.svg?role=hero&text=wood+workshop"],
   ])(
     "resolves the customer's exact API photo ID without a search for %s", async (originalPrompt, src) => {
       const fetchMock = vi.fn(async (input: string | URL) => {
@@ -414,6 +419,68 @@ describe("complete candidate before semantic verification", () => {
       }
     },
   );
+
+  it("preserves an attached standalone credit through copy edits and clears it after a replacement or removal", async () => {
+    const orderId = "Dwu85P9SOIk";
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const { pathname } = new URL(input);
+      if (pathname === `/photos/${orderId}`) {
+        return Response.json(providerPhoto("owned", "A workshop"));
+      }
+      expect(pathname).toBe("/photo-owned");
+      return new Response(jpegHeader, { headers: { "content-type": "image/jpeg" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const standalone = '<img data-stock-photo-role="hero" src="/placeholder.svg?text=wood+workshop" alt="Verkstad" />';
+      const initial = await runFinalizeFastPath({
+        ...params("init"),
+        originalPrompt: `Använd Unsplash-ID ${orderId} som herobild`,
+        contentForVersion: serializeCodeProject([renderFixture(standalone, "690 kr")]),
+      });
+      const priorPage = resultPage(initial);
+      const saved = collectJsxImageSources({ name: priorPage.path, content: priorPage.content })[0];
+      expect(saved.url).toContain("/photo-owned");
+      expect(priorPage.content).toContain("https://unsplash.com/@anna");
+      expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+        `/photos/${orderId}`, "/photo-owned",
+      ]);
+      const previousFiles = JSON.parse(initial.filesJson) as CodeFile[];
+      const withoutCredit = renderFixture(standalone.replace("/placeholder.svg?text=wood+workshop", saved.url));
+      const copyEdit = await runFinalizeFastPath({
+        ...params("followup"),
+        ...photoFollowUp("Ändra priset till 790 kr", withoutCredit),
+        previousFiles,
+      });
+      const copy = resultPage(copyEdit);
+      expect(copy.content).toContain("790 kr");
+      expect(collectJsxImageSources({ name: copy.path, content: copy.content })[0].url).toBe(saved.url);
+      expect(copy.content.match(/data-stock-photo-credit=/g)).toHaveLength(1);
+      expect(copy.content).toContain("https://unsplash.com/@anna");
+
+      const newUrl = "https://example.com/new-customer-photo.jpg";
+      const replacementMarkup = `<img data-stock-photo-role="hero" src="${newUrl}" alt="Ny verkstadsbild" />`;
+      for (const [imageOrder, updated] of [
+        [`Byt bilden till ${newUrl}`, copy.content.replace(/<img\b[^>]*\/>/, replacementMarkup)],
+        ["Ta bort bilden", copy.content.replace(/<img\b[^>]*\/>/, "")],
+        [`Byt bilden till ${newUrl}`, copy.content.replace(/<img\b[^>]*\/>/, "").replace("</section>", `<div>${replacementMarkup}</div></section>`)],
+      ]) {
+        const outcome = await runFinalizeFastPath({
+          ...params("followup"),
+          ...photoFollowUp(`Ändra priset till 790 kr och ${imageOrder}`, file(page.path, updated)),
+          previousFiles,
+        });
+        const { path, content } = resultPage(outcome);
+        expect(content).toContain("790 kr");
+        expect(content).not.toContain("data-stock-photo-credit");
+        expect(collectJsxImageSources({ name: path, content })[0]?.url)
+          .toBe(imageOrder.startsWith("Byt") ? newUrl : undefined);
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it.each([
     {

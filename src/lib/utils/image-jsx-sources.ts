@@ -8,6 +8,7 @@ export type ImageLiteralSpan = {
 };
 
 export type ImageSlotContainer = { key: string; end: number };
+export type StockPhotoCreditSpan = ImageLiteralSpan & { source?: string; tag: "figcaption" | "span" };
 
 export type ImageSourceSpan = ImageLiteralSpan & {
   url: string;
@@ -29,6 +30,7 @@ export type ImageSourceSpan = ImageLiteralSpan & {
     propsEnd: number;
     creditAt?: number;
     hasCaption?: boolean;
+    credit?: StockPhotoCreditSpan;
     unoptimized?: ImageLiteralSpan;
   };
 };
@@ -54,9 +56,10 @@ function jsxAttribute(node: ts.JsxOpeningLikeElement, name: string): ts.JsxAttri
 /** Rewrite the image use site while leaving the value available to links and videos. */
 export function collectJsxImageSources(
   file: { name: string; content: string },
-  { includeStockSlots = false, containers }: {
+  { includeStockSlots = false, containers, stockCredits }: {
     includeStockSlots?: boolean;
     containers?: ImageSlotContainer[];
+    stockCredits?: StockPhotoCreditSpan[];
   } = {},
 ): ImageSourceSpan[] {
   const source = createTsxSourceFile(`/image-source.${file.name.split(".").pop()}`, file.content);
@@ -73,6 +76,10 @@ export function collectJsxImageSources(
     if (ts.isIdentifier(node)) identifiers.push(node);
     if (containers && ts.isJsxElement(node)) {
       containers.push({ key: containerKey(node), end: node.closingElement.getStart(source) });
+    }
+    if (stockCredits) {
+      const credit = readStockCredit(node);
+      if (credit) stockCredits.push(credit);
     }
     if (ts.isVariableDeclaration(node) && node.initializer && ts.isIdentifier(node.name) &&
         /(?:image|photo|picture|thumbnail|poster|logo)(?:url|src)?$/i.test(node.name.text)) {
@@ -186,6 +193,29 @@ export function collectJsxImageSources(
     return ts.isJsxElement(element.parent) ? containerKey(element.parent) + opening : opening;
   }
 
+  function readStockCredit(node: ts.Node): StockPhotoCreditSpan | undefined {
+    if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) return undefined;
+    const opening = ts.isJsxElement(node) ? node.openingElement : node;
+    const tag = opening.tagName.getText(source);
+    if (tag !== "figcaption" && tag !== "span") return undefined;
+    const marker = jsxAttribute(opening, "data-stock-photo-credit");
+    if (!marker) return undefined;
+    const value = expressionFor(marker);
+    return {
+      start: node.getStart(source),
+      end: node.end,
+      source: value && ts.isStringLiteralLike(value) ? value.text : undefined,
+      tag,
+    };
+  }
+
+  function creditedFragment(image: ts.JsxSelfClosingElement | ts.JsxElement) {
+    const parent = image.parent;
+    if (!ts.isJsxFragment(parent)) return undefined;
+    const children = parent.children.filter((child) => !ts.isJsxText(child) || child.text.trim());
+    return children.length === 2 && children.some(readStockCredit) ? parent : undefined;
+  }
+
   function fallbackFrame(element: ts.JsxOpeningLikeElement) {
     const image = ts.isJsxSelfClosingElement(element) ? element : element.parent;
     function presentational(node: ts.JsxChild): boolean {
@@ -194,7 +224,7 @@ export function collectJsxImageSources(
       if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) return false;
       const opening = ts.isJsxElement(node) ? node.openingElement : node;
       const name = opening.tagName.getText(source);
-      if ((name === "figcaption" || name === "span") && jsxAttribute(opening, "data-stock-photo-credit")) return true;
+      if (readStockCredit(node)) return true;
       if (["a", "button", "input", "select", "textarea", "summary", "iframe", "video", "audio"].includes(name) ||
           ["href", "onClick", "tabIndex", "role"].some((attr) => jsxAttribute(opening, attr))) return false;
       if (name === "figcaption") {
@@ -236,7 +266,8 @@ export function collectJsxImageSources(
     };
     const image = ts.isJsxSelfClosingElement(element) ? element : element.parent;
     const frame = fallbackFrame(element);
-    const photo = frame ?? image;
+    const credited = creditedFragment(image);
+    const photo = frame ?? credited ?? image;
     const parent = photo.parent;
     const props = element.attributes.properties.flatMap((prop) =>
       ts.isJsxAttribute(prop) && SAVED_PHOTO_PROPS.has(prop.name.getText(source))
@@ -260,6 +291,7 @@ export function collectJsxImageSources(
       creditAt: frame?.openingElement.end,
       hasCaption: frame?.children.some((child) =>
         ts.isJsxElement(child) && child.openingElement.tagName.getText(source) === "figcaption"),
+      credit: (frame ?? credited)?.children.map(readStockCredit).find(Boolean),
       unoptimized: unoptimized && { start: unoptimized.getStart(source), end: unoptimized.end },
     };
   }

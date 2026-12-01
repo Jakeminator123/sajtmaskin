@@ -1,4 +1,5 @@
 import { buildUnsplashSearchCandidates, chooseUnsplashOrientation } from "@/lib/images/unsplash-query-fallback";
+import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import {
   buildUnsplashUrl,
   isUsableUnsplashPhoto,
@@ -12,6 +13,15 @@ import { matchingVerifiedStockPhoto, type StockPhotoCredit } from "./verified-st
 export type StockPhotoRole = "hero" | "gallery-lead";
 export function readStockPhotoRole(value: string | undefined): StockPhotoRole | undefined {
   return value === "hero" || value === "gallery-lead" ? value : undefined;
+}
+
+const HERO_REQUEST = uWordRegex("hero(?:n|bild(?:en)?|[ -](?:bild(?:en)?|image|photo))?");
+const GALLERY_REQUEST = uWordRegex("gallery|galleri(?:et)?");
+
+export function requestedStockPhotoRole(order: string): StockPhotoRole | undefined {
+  if (HERO_REQUEST.test(order)) return "hero";
+  if (GALLERY_REQUEST.test(order)) return "gallery-lead";
+  return undefined;
 }
 
 // Transparent and self-contained so the authored typography, backdrop and CTA

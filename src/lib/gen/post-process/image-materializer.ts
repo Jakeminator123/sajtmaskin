@@ -12,7 +12,12 @@ import {
   type UnsplashSearchFailReason,
 } from "./unsplash-stock-photos";
 import type { StockPhotoCredit } from "./verified-stock-photos";
-import { readStockPhotoRole, resolvePriorityStockPhoto, STOCK_PHOTO_FALLBACK } from "./priority-stock-photo";
+import {
+  readStockPhotoRole,
+  requestedStockPhotoRole,
+  resolvePriorityStockPhoto,
+  STOCK_PHOTO_FALLBACK,
+} from "./priority-stock-photo";
 
 // Match complete quoted URL literals or the argument of an unquoted CSS url().
 // Each branch leaves the surrounding code intact, including CSS parentheses.
@@ -165,6 +170,9 @@ export async function materializeImages(
     credits: new Map(),
   });
   const accessKey = FEATURES.useUnsplash ? SECRETS.unsplashAccessKey ?? "" : "";
+  const requestedRole = options.explicitUnsplashId
+    ? requestedStockPhotoRole(options.originalPrompt ?? "")
+    : undefined;
   const matches: PlaceholderMatch[] = [];
 
   for (const match of content.matchAll(PLACEHOLDER_URL_RE)) {
@@ -172,8 +180,11 @@ export async function materializeImages(
     const start = match.index + match[0].indexOf(url);
     const params = parseParams(url.slice("/placeholder.svg?".length));
     const rawText = sanitizeQuery(params.text ?? "").slice(0, 160);
-    const explicitId = params.preferred === options.explicitUnsplashId ? options.explicitUnsplashId : undefined;
-    const role = readStockPhotoRole(params.role) ?? (explicitId ? "gallery-lead" : undefined);
+    const preferredIsExplicit = Boolean(options.explicitUnsplashId && params.preferred === options.explicitUnsplashId);
+    const role = readStockPhotoRole(params.role) ?? (preferredIsExplicit ? requestedRole ?? "gallery-lead" : undefined);
+    const explicitId = preferredIsExplicit && (!requestedRole || requestedRole === role)
+      ? options.explicitUnsplashId
+      : undefined;
     if (!role && (!accessKey || !isViableImageQuery(rawText))) continue;
     const width = parseDimension(params.width, role ? 1440 : 800);
     const height = parseDimension(params.height, role ? 900 : 600);
@@ -193,7 +204,7 @@ export async function materializeImages(
         mobileHeight: parseDimension(params.mobileHeight, 500),
         avoid: sanitizeQuery(params.avoid ?? "").slice(0, 100),
         mood: sanitizeQuery(params.mood ?? "").slice(0, 100),
-        preferred: params.preferred,
+        preferred: preferredIsExplicit && !explicitId ? undefined : params.preferred,
         explicitId,
         directUrl: directUrl ? directUrl.href : undefined,
       } : undefined,
@@ -202,6 +213,16 @@ export async function materializeImages(
 
   if (matches.length === 0) {
     return unchanged();
+  }
+
+  if (requestedRole) {
+    const roleMatches = matches.flatMap((match) => match.priority?.role === requestedRole
+      ? [{ match, priority: match.priority }]
+      : []);
+    const distinct = new Set(roleMatches.map(({ match }) => resolutionKey(match)));
+    if (distinct.size === 1) {
+      for (const { priority } of roleMatches) priority.explicitId = options.explicitUnsplashId;
+    }
   }
 
   const maxReplacements = Math.max(

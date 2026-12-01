@@ -5,13 +5,15 @@ import {
   type ImageLiteralSpan,
   type ImageSlotContainer,
   type ImageSourceSpan,
+  type StockPhotoCreditSpan,
 } from "@/lib/utils/image-jsx-sources";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
-import { readStockPhotoRole, STOCK_PHOTO_FALLBACK } from "./priority-stock-photo";
+import { readStockPhotoRole, requestedStockPhotoRole, STOCK_PHOTO_FALLBACK } from "./priority-stock-photo";
 import { readExplicitUnsplashPhotoId, trustedUnsplashUrl } from "./unsplash-stock-photos";
 import type { StockPhotoCredit } from "./verified-stock-photos";
 
 type LiteralEdit = { span: ImageLiteralSpan; value?: string; raw?: string };
+type StockSlot = NonNullable<ImageSourceSpan["stockSlot"]>;
 const JSX_FILE = /\.[jt]sx?$/i;
 
 function rewrite(content: string, edits: LiteralEdit[]): string {
@@ -29,24 +31,29 @@ function editJsx(
     file: { name: string; content: string },
     refs: ImageSourceSpan[],
     containers: ImageSlotContainer[],
+    credits: StockPhotoCreditSpan[],
   ) => LiteralEdit[] | string,
-  includeEmpty = false,
+  { includeContainers = false, includeCredits = false } = {},
 ): string {
-  if (!includeEmpty && !/<(?:img|Image)\b/.test(content)) return content;
+  const includesImageMarkup = (source: string) => /<(?:img|Image)\b/.test(source) ||
+    (includeCredits && source.includes("data-stock-photo-credit"));
+  if (!includeContainers && !includesImageMarkup(content)) return content;
   const project = parseCodeProject(content);
   function edited(name: string, source: string) {
     const file = { name, content: source };
     const containers: ImageSlotContainer[] = [];
+    const credits: StockPhotoCreditSpan[] = [];
     const refs = collectJsxImageSources(file, {
       includeStockSlots: true,
-      containers: includeEmpty ? containers : undefined,
+      containers: includeContainers ? containers : undefined,
+      stockCredits: includeCredits ? credits : undefined,
     });
-    const edits = editsFor(file, refs, containers);
+    const edits = editsFor(file, refs, containers, credits);
     return typeof edits === "string" ? edits : rewrite(source, edits);
   }
   if (!project.files.length) return edited("source.tsx", content);
   for (const file of project.files) {
-    if (!JSX_FILE.test(file.path) || (!includeEmpty && !/<(?:img|Image)\b/.test(file.content))) continue;
+    if (!JSX_FILE.test(file.path) || (!includeContainers && !includesImageMarkup(file.content))) continue;
     const next = edited(file.path, file.content);
     if (next !== file.content) content = replaceCodeProjectFileContent(content, file, next);
   }
@@ -60,6 +67,7 @@ export function markDirectPriorityStockPhotos(
 ) {
   const explicitId = readExplicitUnsplashPhotoId(originalPrompt);
   if (!content.includes("images.unsplash.com") && !explicitId) return content;
+  const requestedRole = explicitId ? requestedStockPhotoRole(originalPrompt) : undefined;
   const previous = new Map(previousFiles.map((file) => [file.path, file.content]));
   return editJsx(content, ({ name }, refs) => refs.flatMap((ref) => {
     const stock = ref.stockSlot;
@@ -69,7 +77,13 @@ export function markDirectPriorityStockPhotos(
     const direct = trustedUnsplashUrl(ref.url, "images.unsplash.com");
     if (explicitId && (ref.url === explicitId || direct?.pathname === `/photo-${explicitId}` ||
         readExplicitUnsplashPhotoId(ref.url) === explicitId)) {
-      const params = new URLSearchParams({ role: role ?? "gallery-lead", preferred: explicitId });
+      const params = new URLSearchParams({ role: role ?? requestedRole ?? "gallery-lead", preferred: explicitId });
+      return [{ span: ref, value: `/placeholder.svg?${params}` }];
+    }
+    if (requestedRole && role === requestedRole && ref.url.startsWith("/placeholder.svg?")) {
+      const params = new URLSearchParams(ref.url.slice("/placeholder.svg?".length));
+      if (params.get("role") === role) return [];
+      params.set("role", role);
       return [{ span: ref, value: `/placeholder.svg?${params}` }];
     }
     // Supplied links and the matching saved slot bypass the stock-photo adapter.
@@ -96,48 +110,67 @@ export function applyStockPhotoFallback(content: string) {
   }));
 }
 
-export function addStockPhotoCredits(content: string, credits: ReadonlyMap<string, StockPhotoCredit>) {
-  if (!credits.size) return content;
-  return editJsx(content, ({ content: file }, refs) => refs.flatMap((ref): LiteralEdit[] => {
-    const credit = credits.get(ref.url);
-    const slot = ref.stockSlot;
-    if (!credit || !slot) return [];
-    const { photo, creditAt, propsEnd } = slot;
-    const previous = file.slice(photo.start, photo.end);
-    const linked = "profile" in credit
-      ? `Foto: <a href={${JSON.stringify(credit.profile)}}>{${JSON.stringify(credit.name)}}</a> på <a href="https://unsplash.com/?utm_source=sajtmaskin&amp;utm_medium=referral">Unsplash</a>`
-      : `Foto: <a href={${JSON.stringify(credit.source)}}>{${JSON.stringify(credit.name)}}</a> · <a href={${JSON.stringify(credit.licenseUrl)}}>{${JSON.stringify(credit.license)}}</a>`;
-    const style = 'style={{ display: "block", position: "relative", zIndex: 1, background: "#111", color: "#fff", fontSize: "0.75rem", padding: "0.2rem 0.4rem" }}';
-    const alreadyCredited = previous.includes("data-stock-photo-credit");
+function creditMarkup(tag: "figcaption" | "span", source: string, credit: StockPhotoCredit): string {
+  const linked = "profile" in credit
+    ? `Foto: <a href={${JSON.stringify(credit.profile)}}>{${JSON.stringify(credit.name)}}</a> på <a href="https://unsplash.com/?utm_source=sajtmaskin&amp;utm_medium=referral">Unsplash</a>`
+    : `Foto: <a href={${JSON.stringify(credit.source)}}>{${JSON.stringify(credit.name)}}</a> · <a href={${JSON.stringify(credit.licenseUrl)}}>{${JSON.stringify(credit.license)}}</a>`;
+  const style = 'style={{ display: "block", position: "relative", zIndex: 1, background: "#111", color: "#fff", fontSize: "0.75rem", padding: "0.2rem 0.4rem" }}';
+  return `<${tag} data-stock-photo-credit={${JSON.stringify(source)}} ${style}>${linked}</${tag}>`;
+}
+
+function placeCredit(slot: StockSlot, markup: (tag: StockPhotoCreditSpan["tag"]) => string): LiteralEdit[] {
+  const { photo, creditAt, credit: existing } = slot;
+  if (existing) return [{ span: existing, raw: markup(existing.tag) }];
+  if (creditAt !== undefined) {
+    return [{
+      span: { start: creditAt, end: creditAt },
+      raw: markup(slot.hasCaption ? "span" : "figcaption"),
+    }];
+  }
+  return [
+    { span: { start: photo.start, end: photo.start }, raw: "<>" },
+    { span: { start: photo.end, end: photo.end }, raw: `${markup("span")}</>` },
+  ];
+}
+
+export function addStockPhotoCredits(content: string, credits?: ReadonlyMap<string, StockPhotoCredit>) {
+  const hasSavedCredits = content.includes("data-stock-photo-credit");
+  if (!credits?.size && !hasSavedCredits) return content;
+  return editJsx(content, (_file, refs, _containers, markers) => {
     const edits: LiteralEdit[] = [];
-    if (slot.tag === "Image") {
-      edits.push({
-        span: slot.unoptimized ?? { start: propsEnd, end: propsEnd },
-        raw: " unoptimized",
-      });
+    const retainedMarkers = new Set<number>();
+    for (const ref of refs) {
+      const slot = ref.stockSlot;
+      if (!slot) continue;
+      const { propsEnd, credit: existing } = slot;
+      const credit = credits?.get(ref.url);
+      if (!credit) {
+        if (existing && ref.url !== STOCK_PHOTO_FALLBACK && (!existing.source || existing.source === ref.url)) {
+          retainedMarkers.add(existing.start);
+        }
+        continue;
+      }
+      if (slot.tag === "Image") {
+        edits.push({
+          span: slot.unoptimized ?? { start: propsEnd, end: propsEnd },
+          raw: " unoptimized",
+        });
+      }
+      if (existing) retainedMarkers.add(existing.start);
+      edits.push(...placeCredit(slot, (tag) => creditMarkup(tag, ref.url, credit)));
     }
-    if (alreadyCredited) return edits;
-    if (creditAt !== undefined) {
-      const tag = slot.hasCaption ? "span" : "figcaption";
-      edits.push({
-        span: { start: creditAt, end: creditAt },
-        raw: `<${tag} data-stock-photo-credit ${style}>${linked}</${tag}>`,
-      });
-    } else {
-      edits.push(
-        { span: { start: photo.start, end: photo.start }, raw: "<>" },
-        { span: { start: photo.end, end: photo.end }, raw: `<span data-stock-photo-credit ${style}>${linked}</span></>` },
-      );
+    for (const marker of markers) {
+      if (!retainedMarkers.has(marker.start)) edits.push({ span: marker });
     }
     return edits;
-  }));
+  }, { includeCredits: hasSavedCredits });
 }
 
 const IMAGE_ACTION = uWordRegex("byt(?:a)?|ersätt(?:a)?|ändra|uppdatera|ta bort|lägg till|välj|använd|återställ|replace|swap|change|update|remove|add|choose|use");
 const IMAGE_TARGET = uWordRegex("bild(?:en|er|erna)?|foto(?:t|n|na)?|hero(?:n|bild(?:en)?)?|images?|pictures?|photos?|gallery|galleri|logo|logga(?:n)?|unsplash");
 const NEGATED_IMAGE_CHANGE = uWordRegex("ändra inte|byt inte|ersätt inte|uppdatera inte|rör inte|do not|don't|without changing");
 
-type PhotoRef = ImageSourceSpan & { stockSlot: NonNullable<ImageSourceSpan["stockSlot"]> };
+type PhotoRef = ImageSourceSpan & { stockSlot: StockSlot };
 
 function isPhotoRef(ref: ImageSourceSpan): ref is PhotoRef {
   return Boolean(ref.stockSlot);
@@ -191,8 +224,7 @@ export function preserveCopyEditPhotos(
       used.add(saved);
       const currentPhoto = ref.stockSlot;
       const savedPhoto = saved.stockSlot;
-      if (Boolean(currentPhoto.fallbackFrame) === Boolean(savedPhoto.fallbackFrame) &&
-          currentPhoto.tag === savedPhoto.tag) {
+      if (currentPhoto.tag === savedPhoto.tag) {
         const old = base.slice(savedPhoto.photo.start, savedPhoto.photo.end);
         if (candidate.slice(currentPhoto.photo.start, currentPhoto.photo.end) !== old) {
           edits.push({ span: currentPhoto.photo, raw: savedPicture(base, saved) });
@@ -207,6 +239,11 @@ export function preserveCopyEditPhotos(
         span: { start: currentPhoto.propsEnd, end: currentPhoto.propsEnd },
         raw: ` ${props.join(" ")}`,
       });
+      if (savedPhoto.credit) {
+        const credit = base.slice(savedPhoto.credit.start, savedPhoto.credit.end);
+        edits.push(...placeCredit(currentPhoto, (tag) =>
+          credit.replace(/^<(?:span|figcaption)\b/, `<${tag}`).replace(/<\/(?:span|figcaption)>$/, `</${tag}>`)));
+      }
     }
     for (const ref of before) {
       const slot = ref.stockSlot;
@@ -221,5 +258,5 @@ export function preserveCopyEditPhotos(
       edits.push({ span: { start: end, end }, raw: savedPicture(base, ref) });
     }
     return restoredNextImage ? fixNextImageImport(rewrite(candidate, edits)).code : edits;
-  }, true);
+  }, { includeContainers: true });
 }
