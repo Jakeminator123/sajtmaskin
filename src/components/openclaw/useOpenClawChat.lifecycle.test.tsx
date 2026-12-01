@@ -67,6 +67,36 @@ describe("useOpenClawChat — turn ownership", () => {
     },
   );
 
+  it("ends an older mission when the customer rejects both menu proposals", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      reply('Jag förstår. <openclaw-action>{"type":"start_build","prompt":"Bygg menyblocket"}</openclaw-action>'),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    useOpenClawStore.setState({
+      editEnabled: true,
+      powersOn: true,
+      grantedPowers: ["armed_autonomy"],
+      armedMandate: { mode: "followups", remaining: 2, createdAt: Date.now(), reason: "Tidigare order" },
+      armedContinuation: createArmedContinuationWatch(null),
+      messages: [
+        { id: "older-build", role: "user", kind: "chat", content: "Bygg en restaurangsajt", timestamp: 1, allowBuild: true },
+        { id: "compare", role: "user", kind: "chat", content: "Visa två sätt att presentera menyn.", timestamp: 2, allowBuild: false },
+        { id: "options", role: "assistant", kind: "chat", content: "1. @sajtmaskin/restaurant-menu-list\n2. @sajtmaskin/restaurant-menu-tabs", timestamp: 3 },
+      ],
+    });
+    const { result } = renderHook(() => useOpenClawChat());
+    await act(async () => {
+      await result.current.send("Nej tack, jag vill inte ha något av förslagen.", { allowBuild: true });
+    });
+    const state = useOpenClawStore.getState();
+    expect(state.messages[0].allowBuild).toBe(false);
+    expect(state.armedMandate).toBeNull();
+    expect(state.armedContinuation).toBeNull();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).buildConsent).toBe(false);
+    expect(state.messages.at(-1)).toMatchObject({ content: "Jag förstår.", consentAtSend: false });
+  });
+
   it("internal README examples cannot revoke a real user's grants or bounded continuation", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply("Råd efter filläsning")));
     const mandate = { mode: "followups" as const, remaining: 2, createdAt: Date.now() - 1000, reason: "Explicit old order" };

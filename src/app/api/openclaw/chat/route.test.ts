@@ -162,8 +162,13 @@ it("sends the gateway an accurate Auto role and movable builder views", async ()
 it.each([
   ["Visa två menyblock för en kvällskrog", "shadcn__read_registry_item"],
   ["Nej tack, jag avstår båda", "Kunden avstår från förslagen"],
+  ["Nej tack, jag vill inte ha något av förslagen.", "Kunden avstår från förslagen"],
 ])("dispatches registry advice or refusal to the real agent route as read-only (%s)", async (content, marker) => {
-  const messages = [{ role: "user", content }];
+  const messages = marker.startsWith("Kunden avstår") ? [
+    { role: "user", content: "Visa två sätt att presentera menyn." },
+    { role: "assistant", content: "1. @sajtmaskin/restaurant-menu-list\n2. @sajtmaskin/restaurant-menu-tabs" },
+    { role: "user", content },
+  ] : [{ role: "user", content }];
   mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
   const response = await POST(request(JSON.stringify({
     messages,

@@ -1,21 +1,44 @@
 import { uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
 
-const ADVICE_OPENER = new RegExp(
-  String.raw`^(?:(?:kan|skulle|vill) du\s+|(?:could|can|would) you\s+)?` +
-  uWord("visa|sök|sok|hitta|jämför|jamfor|föreslå|foresla|presentera|rekommendera|show|find|search|compare|suggest|recommend"),
+const ASK_POLITELY = String.raw`^(?:(?:kan|skulle|vill) du\s+|(?:could|can|would) you\s+)?`;
+const SHOW_OPENER = new RegExp(ASK_POLITELY + uWord("visa|show"), "iu");
+const DISCOVERY_OPENER = new RegExp(
+  ASK_POLITELY + uWord("sök|sok|hitta|jämför|jamfor|föreslå|foresla|presentera|rekommendera|find|search|compare|suggest|recommend"),
   "iu",
 );
-const REGISTRY_SUBJECT = uWordRegex("shadcn|register(?:post(?:er)?)?|registry|menyblock|menu blocks?|komponent(?:er|alternativ)?|components?|blockförslag|blockforslag|blockalternativ");
-const MENU_COMPARISON = uWordRegex("meny(?:n|er|erna)?|menus?");
+const REGISTRY_SUBJECT = uWordRegex("shadcn|register(?:post(?:er)?)?|registry|menyblock|menu blocks?|blockförslag|blockforslag|blockalternativ");
+const COMPARISON_SUBJECT = uWordRegex("meny(?:n|er|erna)?|menus?|komponent(?:er|alternativ)?|components?");
 const OPTIONS = uWordRegex("två|tva|tre|flera|alternativ|förslag|forslag|sätt|satt|two|three|options?|alternatives?|ways|[2-9]");
-const DECLINE = /^(?:(?:nej(?: tack)?|no(?: thanks)?)[,.!]?\s*)?(?:inget av (?:dem|de två|förslagen|alternativen|blocken)|inga av (?:förslagen|alternativen)|ingendera|ingen av dem|varken det ena eller det andra|(?:jag )?(?:avstår|avstar|avböjer|avbojer|skippar) (?:båda|bada|förslagen|alternativen)|neither(?: of (?:them|the (?:options|suggestions)))?)[.!\s]*$/iu;
+const REGISTRY_SOURCE = uWordRegex("(?:från|ur|from)\\s+(?:det\\s+|the\\s+)?(?:shadcn|registret|registry|@sajtmaskin)");
+const BUILD_CLAUSE = new RegExp(
+  String.raw`(?:[.!?,;:]\s*|\s+(?:och|and|sedan|därefter|then)\s+)(?:(?:kan du|could you|please|sedan|därefter|then)\s+)?` +
+    uWord("bygg|bygg om|lägg till|lagg till|ändra|andra|byt|inför|implementera|genomför|spara|build|add|change|replace|implement|save") +
+    String.raw`(?!\s+(?:inte|inget|ingen|inga|not|nothing|no)\b)`,
+  "iu",
+);
+
+const DECLINED_OPTIONS = "(?:dem|de två|de båda|förslagen|alternativen|blocken)";
+const DECLINE = new RegExp(
+  String.raw`^(?:(?:nej(?:,? tack)?|no(?:,? thanks)?)[,.!]?\s*)?` +
+  String.raw`(?:inget av ${DECLINED_OPTIONS}|inga av (?:förslagen|alternativen)|ingendera|ingen av dem|varken det ena eller det andra|` +
+  String.raw`(?:jag )?(?:avstår|avstar|avböjer|avbojer|skippar) (?:båda|bada|förslagen|alternativen)|` +
+  String.raw`(?:jag )?vill inte (?:ha|använda|välja) (?:något|någon|några) av ${DECLINED_OPTIONS}|` +
+  String.raw`neither(?: of (?:them|the (?:options|suggestions)))?)[.!\s]*$`,
+  "iu",
+);
 
 export function registryAdviceKind(text: string): "compare" | "decline" | null {
   const prompt = text.trim();
   if (DECLINE.test(prompt)) return "decline";
-  if (ADVICE_OPENER.test(prompt) && (
-    REGISTRY_SUBJECT.test(prompt) || (MENU_COMPARISON.test(prompt) && OPTIONS.test(prompt))
-  )) return "compare";
+  if (BUILD_CLAUSE.test(prompt)) return null;
+
+  const discovery = DISCOVERY_OPENER.test(prompt);
+  const alternatives = OPTIONS.test(prompt);
+  if (!discovery && !SHOW_OPENER.test(prompt)) return null;
+  if (REGISTRY_SUBJECT.test(prompt) && (discovery || alternatives || REGISTRY_SOURCE.test(prompt))) {
+    return "compare";
+  }
+  if (COMPARISON_SUBJECT.test(prompt) && (discovery || alternatives)) return "compare";
   return null;
 }
 
