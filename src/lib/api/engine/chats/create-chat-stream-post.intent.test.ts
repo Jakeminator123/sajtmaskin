@@ -162,10 +162,11 @@ beforeEach(() => {
 });
 
 describe("create handler — actual scaffold/variant hints before the brief", () => {
-  it.each(["sketch copy only", "saved legacy order", "explicit request", "explicit selection"] as const)(
+  it.each(["sketch copy only", "sketch booking keyword", "saved legacy order", "explicit request", "explicit selection"] as const)(
     "resolves the Bankkollen init from customer requirements and choices: %s",
     async (scenario) => {
       const idea = "En sajt som heter Bankkollen där besökare kan jämföra och betygsätta banker.";
+      const sketchBookingKeyword = scenario === "sketch booking keyword";
       const outline = {
         mode: "comparison" as const,
         headline: "Bankkollen – jämför banker och sätt ditt eget betyg",
@@ -173,7 +174,9 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
         collectionTitle: "Tre exempelbanker – så når du kundservice",
         items: [
           { name: "Exempelbank A – i appen", detail: "Ställ din fråga i appens chatt." },
-          { name: "Exempelbank B – på kontoret", detail: "Boka ett möte på ett kontor eller ring kundservice." },
+          { name: "Exempelbank B – på kontoret", detail: sketchBookingKeyword
+            ? "Boka tid på kontoret hos banken eller ring kundservice."
+            : "Boka ett möte på ett kontor eller ring kundservice." },
           { name: "Exempelbank C – på distans", detail: "Välj chatt eller ett bokat videomöte med en rådgivare." },
         ],
       };
@@ -195,7 +198,7 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
         "Använd Geist för rubriker och Geist för brödtext.",
         "Besökare får lämna omdömen utan konto.",
       ].join("\n\n") : order.prompt;
-      expect(detectFollowUpCapabilities(message, { mode: "init" }).capabilityIds).toContain("booking");
+      expect(detectFollowUpCapabilities(message, { mode: "init" }).capabilityIds.includes("booking")).toBe(requested || sketchBookingKeyword);
       expect(buildRoutePlan({ prompt: message, resolvedScaffold: null, generationMode: "init", buildIntent: "website" })
         .routes.map(({ path }) => path)).toContain("/booking");
 
