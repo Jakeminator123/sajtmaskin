@@ -149,6 +149,14 @@ export async function handleMessageStreamRequest(
         let message = requestedMessage;
         let system = requestSystem;
         let parsedMeta = parseChatRequestMeta(meta);
+        const autofixOrder = parsedMeta.promptSourceKind === "autofix" ? parsedMeta.buildOrder : undefined;
+        const firstRepairOrder = meta?.postBuildRepairFilesRevision || meta?.postBuildRepairExecution
+          ? undefined : autofixOrder;
+        // Keep the original customer order as provenance. The existing technical
+        // repair prompt still controls what the engine repairs in this turn.
+        if (autofixOrder) {
+          parsedMeta = { ...parsedMeta, buildOrder: undefined, originalCustomerPrompt: undefined };
+        }
         const engineChat = await getEngineChatByIdForRequest(req, chatId, { sessionId });
         if (!engineChat) {
           return attachSessionCookie(
@@ -890,6 +898,7 @@ export async function handleMessageStreamRequest(
           metaPromptSourceKind === "autofix"
             ? [
                 { type: PROMPT_SOURCE_UI_PART_TYPE, sourceKind: "autofix" },
+                ...(firstRepairOrder ? [agentBuildOrderPart(firstRepairOrder)] : []),
                 ...(postBuildRepairRevision && repairExecution
                   ? [postBuildRepairAttemptPart(repairExecution, latestRepairBase.id, postBuildRepairRevision)]
                   : []),

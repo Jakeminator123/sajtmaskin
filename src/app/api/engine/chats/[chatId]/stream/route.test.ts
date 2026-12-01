@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import type { PostBuildRepairExecution } from "@/lib/openclaw/post-build-repair";
 
 const delegatedPost = vi.hoisted(() => vi.fn());
@@ -1157,9 +1158,10 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       agentCustomerTurnId: "turn-tenn", agentActionId: "repair-tenn", baseActionId: "build-tenn",
       attemptId: "repair-tenn", trigger: "automatic",
     } satisfies PostBuildRepairExecution;
+    let messages: Array<{ id: string; role: string; ui_parts: Record<string, unknown>[] }>;
 
     beforeEach(() => {
-      const messages = [
+      messages = [
         {
           id: "original-order", role: "user", ui_parts: [{
             type: "sajtagent-build-order", originalCustomerPrompt: "Visa en signalpanel.",
@@ -1183,18 +1185,19 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
     async function post({
       latestId = "v3", currentRevision = revision, baseRevision = revision,
-      proof = revision, execution = automatic,
+      proof = revision, execution = automatic, firstOrder,
     }: {
       latestId?: string; currentRevision?: string; baseRevision?: string;
-      proof?: string; execution?: PostBuildRepairExecution | null;
+      proof?: string; execution?: PostBuildRepairExecution | null; firstOrder?: AgentBuildOrder;
     } = {}) {
       readPostBuildRepairEvidence.mockResolvedValue(proof
         ? { filesRevision: proof, diagnosis: "CURRENT_B: app/page.tsx saknar SignalPanel." }
         : null);
+      const baseVersionId = firstOrder ? "v2" : "v3";
       const latest = { id: latestId, files_revision: currentRevision, message_id: "build-result" };
       getVersionsByChat.mockResolvedValue([latest]);
       resolveFollowUpPreviousBase.mockResolvedValue({
-        versionId: "v3", filesRevision: baseRevision, selectedDossierEnvKeys: [], files,
+        versionId: baseVersionId, filesRevision: baseRevision, selectedDossierEnvKeys: [], files,
       });
       const { sendMessageSchema } = await vi.importActual<typeof import("@/lib/validations/chat-schemas")>("@/lib/validations/chat-schemas");
       sendMessageSchemaSafeParse.mockImplementationOnce((body) => sendMessageSchema.safeParse(body));
@@ -1203,8 +1206,11 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
         body: JSON.stringify({
           message: "AUTO-FIX REQUEST — TARGETED REPAIR\nOLDER_A: ändra rubrikens typsnitt.",
           meta: {
-            engineBaseVersionId: "v3", promptSourceKind: "autofix", postBuildRepairFilesRevision: revision,
-            ...(execution && { postBuildRepairExecution: execution }),
+            engineBaseVersionId: baseVersionId, promptSourceKind: "autofix",
+            ...(firstOrder ? { buildOrder: firstOrder } : {
+              postBuildRepairFilesRevision: revision,
+              ...(execution && { postBuildRepairExecution: execution }),
+            }),
           },
         }),
       }), { params: Promise.resolve({ chatId: "chat_1" }) });
@@ -1235,6 +1241,38 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(prepareCredits).not.toHaveBeenCalled();
       expect(addMessage).not.toHaveBeenCalled();
       expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("runs verified repair after an initial request_repair with the saved customer origin", async () => {
+      messages.length = 0;
+      const order = {
+        originalCustomerPrompt: "Visa en signalpanel.",
+        agentCustomerTurnId: automatic.agentCustomerTurnId,
+        agentActionId: automatic.baseActionId,
+      };
+      const first = await post({ latestId: "v2", firstOrder: order });
+      expect(first.status).toBe(200);
+      await readSseEvents(first);
+      expect(messages).toContainEqual(expect.objectContaining({
+        role: "user",
+        ui_parts: expect.arrayContaining([
+          expect.objectContaining({ type: "prompt-source" }),
+          { type: "sajtagent-build-order", ...order },
+        ]),
+      }));
+      const firstPrompt = createGenerationPipeline.mock.calls[0][0].prompt;
+      expect(firstPrompt).toContain("OLDER_A");
+      expect(firstPrompt).not.toContain(order.originalCustomerPrompt);
+
+      // Complete the engine's first result and read the authored version as its new head.
+      messages.push({ id: "build-result", role: "assistant", ui_parts: [] });
+      resetChatGenerationLocksForTests();
+      const verified = await post();
+      expect(verified.status).toBe(200);
+      await readSseEvents(verified);
+      const verifiedPrompt = createGenerationPipeline.mock.calls[1][0].prompt;
+      expect(verifiedPrompt).toContain("CURRENT_B");
+      expect(verifiedPrompt).not.toContain("OLDER_A");
     });
 
     it("runs the verified failed file revision with only its server diagnosis and stores the original identity", async () => {

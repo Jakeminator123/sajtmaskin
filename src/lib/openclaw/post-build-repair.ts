@@ -13,24 +13,33 @@ export type PostBuildRepairExecution = {
   trigger: "automatic" | "explicit";
 };
 
-export async function readPostBuildRepairTarget(
+type PostBuildRepairCheck =
+  | { kind: "verified"; target: PostBuildRepairTarget }
+  | { kind: "pending" | "unavailable" };
+
+export async function checkPostBuildRepairTarget(
   chatId: string,
   versionId: string,
-): Promise<PostBuildRepairTarget | null> {
+): Promise<PostBuildRepairCheck> {
   try {
     const response = await fetch(
       `${engineChatBaseUrl(chatId)}/versions?agentRepairVersionId=${encodeURIComponent(versionId)}`,
       { cache: "no-store", signal: AbortSignal.timeout(8_000) },
     );
-    if (!response.ok) return null;
+    if (!response.ok) {
+      return { kind: response.status >= 500 || response.status === 408 || response.status === 429
+        ? "pending" : "unavailable" };
+    }
     const data = (await response.json()) as {
-      agentRepair?: { versionId?: unknown; filesRevision?: unknown; diagnosis?: unknown } | null;
+      agentRepair?: { status?: unknown; versionId?: unknown; filesRevision?: unknown; diagnosis?: unknown } | null;
     };
     const repair = data.agentRepair;
-    if (repair?.versionId !== versionId || typeof repair.filesRevision !== "string" || !repair.filesRevision ||
-        typeof repair.diagnosis !== "string" || !repair.diagnosis.trim()) return null;
-    return { chatId, versionId, filesRevision: repair.filesRevision, diagnosis: repair.diagnosis };
+    if (repair?.versionId !== versionId || repair.status === "unavailable") return { kind: "unavailable" };
+    if (repair.status === "pending") return { kind: "pending" };
+    if (repair.status !== "verified" || typeof repair.filesRevision !== "string" || !repair.filesRevision ||
+        typeof repair.diagnosis !== "string" || !repair.diagnosis.trim()) return { kind: "unavailable" };
+    return { kind: "verified", target: { chatId, versionId, filesRevision: repair.filesRevision, diagnosis: repair.diagnosis } };
   } catch {
-    return null;
+    return { kind: "pending" };
   }
 }

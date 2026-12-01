@@ -585,6 +585,38 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
     expect(bridge.sendMessage).not.toHaveBeenCalled();
   });
 
+  it("skickar ursprunglig kundorder med den första reparationsåtgärden", async () => {
+    grantPowers();
+    window.__SITEMASKIN_CONTEXT = { page: "builder", chatId: "chat_1", activeVersionId: "v2" };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ versions: [{ versionId: "v2" }] })));
+    const original = userTurn("original", "Laga signalpanelen.");
+    const reply = {
+      ...startBuildReply("first-repair", { turnId: original.id, originatingTurnId: original.id }),
+      content: 'Jag lagar panelen. <openclaw-action>{"type":"request_repair","label":"Laga panelen","reason":"Panelen laddar inte"}</openclaw-action>',
+    };
+    const dispatched = vi.fn<(payload: AutoFixPayload) => void>();
+    const listen = (event: Event) => dispatched((event as CustomEvent<AutoFixPayload>).detail);
+    window.addEventListener(AUTO_FIX_EVENT_NAME, listen);
+    try {
+      useOpenClawStore.setState({ messages: [original, reply] });
+      render(<OpenClawMessage msg={reply} />);
+      await waitFor(() => expect(dispatched).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        chatId: "chat_1",
+        versionId: "v2",
+        buildOrder: {
+          originalCustomerPrompt: original.content,
+          agentCustomerTurnId: original.id,
+          agentActionId: reply.id,
+        },
+        meta: { agentCustomerTurnId: original.id, agentActionId: reply.id },
+      })));
+    } finally {
+      window.removeEventListener(AUTO_FIX_EVENT_NAME, listen);
+      delete window.__SITEMASKIN_CONTEXT;
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("skickar en verifierad reparation med rätt filrevision och ett uttryckligt återförsök", async () => {
     grantPowers();
     window.__SITEMASKIN_CONTEXT = { page: "builder", chatId: "chat_1", activeVersionId: "v3" };

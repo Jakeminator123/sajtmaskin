@@ -249,6 +249,29 @@ describe("useAutoFix", () => {
     expect(onComplete).toHaveBeenCalledWith(null);
   });
 
+  it("preserves the first customer repair order through the autofix send", async () => {
+    const sendMessage = vi.fn(async () => STARTED);
+    const { result } = renderHook(() => useAutoFix(sendMessage));
+    const buildOrder = {
+      originalCustomerPrompt: "Visa en signalpanel.",
+      agentCustomerTurnId: "turn-tenn",
+      agentActionId: "first-repair",
+    };
+    await act(async () => {
+      result.current.autoFixHandlerRef.current({
+        chatId: "chat_1", versionId: "ver_failed", reasons: ["openclaw_requested_repair"], manual: true,
+        meta: { agentCustomerTurnId: buildOrder.agentCustomerTurnId, agentActionId: buildOrder.agentActionId },
+        buildOrder,
+      });
+      await vi.runAllTimersAsync();
+    });
+
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("AUTO-FIX REQUEST"),
+      expect.objectContaining({ buildOrder, engineBaseVersionIdOverride: "ver_failed" }),
+    );
+  });
+
   it("pins autofix follow-ups to the failing version and preserves scaffold retry overrides", async () => {
     const sendMessage = vi.fn(async () => STARTED);
     const { result } = renderHook(() => useAutoFix(sendMessage));

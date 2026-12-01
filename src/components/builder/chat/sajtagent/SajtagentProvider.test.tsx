@@ -406,12 +406,24 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       };
     }
 
-    async function mountWithMission(digestEnabled: boolean, verified = true) {
+    async function mountWithMission(
+      digestEnabled: boolean,
+      verified = true,
+      pendingChecks = 0,
+    ) {
       document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
       const chatCalls: string[] = [];
       const fallback = editEnabledFetch(chatCalls);
+      const readRepair = vi.fn(() => {
+        const versionId = "v2";
+        if (pendingChecks-- > 0) return Response.json({ agentRepair: { status: "pending", versionId } });
+        return Response.json({ agentRepair: verified
+          ? { status: "verified", versionId, filesRevision: "rev-v2", diagnosis: "Typecheck saknar signalpanelen." }
+          : { status: "unavailable", versionId },
+        });
+      });
       fetchMock.mockImplementation((input, init) => String(input).includes("agentRepairVersionId=v2")
-        ? Response.json({ agentRepair: verified ? { versionId: "v2", filesRevision: "rev-v2", diagnosis: "Typecheck saknar signalpanelen." } : null })
+        ? readRepair()
         : fallback(input, init));
       const utils = renderProvider("chat_1", { digestEnabled, activeVersionStatus: "ready" });
       await waitFor(() => expect(utils.seen.at(-1)).toBe(true));
@@ -425,7 +437,7 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
           ],
         });
       });
-      return { ...utils, chatCalls };
+      return { ...utils, chatCalls, readRepair };
     }
 
     function buildFinishes(
@@ -460,6 +472,55 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       });
       // Servern får samma besked som kortet: åtgärden i svaret körs direkt.
       expect(JSON.parse(chatCalls[0])).toMatchObject({ buildConsent: true, repairOnly: true });
+    });
+
+    it("bevarar samma kundtur när verifierarens slutbesked når klienten före sparad diagnos", async () => {
+      const { rerenderWith, chatCalls, readRepair } = await mountWithMission(false, true, 1);
+      expect(claimMissionAction("u-mission", "u-mission")).toBe(true);
+      markMissionAwaitingResult("u-mission", scopeKey, undefined, "a-mission");
+
+      vi.useFakeTimers();
+      try {
+        await act(async () => buildFinishes(rerenderWith, false, "failed", { actionId: "a-mission", turnId: "u-mission" }));
+        expect(readRepair).toHaveBeenCalledTimes(1);
+        expect(hasMissionAwaitingResult(scopeKey)).toBe(true);
+        expect(chatCalls).toHaveLength(0);
+
+        await act(async () => vi.advanceTimersByTimeAsync(3_100));
+        expect(readRepair).toHaveBeenCalledTimes(2);
+        expect(chatCalls).toHaveLength(1);
+        const request = JSON.parse(chatCalls[0]);
+        expect(request).toMatchObject({ buildConsent: true, repairOnly: true });
+        expect(useOpenClawStore.getState().messages).toContainEqual(expect.objectContaining({
+          postBuildRepair: expect.objectContaining({ versionId: "v2", filesRevision: "rev-v2", baseActionId: "a-mission" }),
+        }));
+        expect(hasMissionAwaitingResult(scopeKey)).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("avslutar ett uteblivet reparationsbesked efter fem kontroller utan byggmedgivande", async () => {
+      const { rerenderWith, chatCalls, readRepair } = await mountWithMission(false, false, 10);
+      expect(claimMissionAction("u-mission", "u-mission")).toBe(true);
+      markMissionAwaitingResult("u-mission", scopeKey, undefined, "a-mission");
+
+      vi.useFakeTimers();
+      try {
+        await act(async () => buildFinishes(rerenderWith, false, "failed", { actionId: "a-mission", turnId: "u-mission" }));
+        for (let retry = 0; retry < 5; retry += 1) {
+          await act(async () => vi.advanceTimersByTimeAsync(3_100));
+        }
+        expect(readRepair).toHaveBeenCalledTimes(5);
+        expect(chatCalls).toHaveLength(0);
+        expect(hasMissionAwaitingResult(scopeKey)).toBe(false);
+        expect(useOpenClawStore.getState().messages).toContainEqual(expect.objectContaining({
+          builderTarget: { chatId: "chat_1", versionId: "v2" },
+          content: expect.stringContaining("Ett verifierat reparationsbesked hann inte komma."),
+        }));
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it.each(["promoted", "degraded", "failed"])("begränsar %s utan reparationsbevis till ett besked", async (status) => {
@@ -761,7 +822,7 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
       if (url.includes("agentRepairVersionId=v1")) {
-        return Response.json({ agentRepair: { versionId: "v1", filesRevision: "rev-v1", diagnosis: "Typecheck saknar signalpanelen." } });
+        return Response.json({ agentRepair: { status: "verified", versionId: "v1", filesRevision: "rev-v1", diagnosis: "Typecheck saknar signalpanelen." } });
       }
       if (url !== "/api/openclaw/chat") return fallback(input, init);
       chatCalls.push(String(init?.body));

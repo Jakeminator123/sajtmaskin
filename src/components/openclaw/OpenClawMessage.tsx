@@ -1902,11 +1902,15 @@ function OpenClawRepairRequestCard({
       return { ok: false, error: "Reparationens ursprungliga kundtur saknas." };
     }
     if (automatic && mission) markMissionAwaitingResult(mission.turnId, scopeKey, undefined, messageId);
+    const buildOrder = !postBuildRepair
+      ? resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId)
+      : null;
     const payload = {
       chatId: current.chatId,
       versionId: current.versionId,
       manual: true,
       reasons: ["openclaw_requested_repair"],
+      ...(buildOrder && { buildOrder }),
       meta: { agentActionId: messageId, agentCustomerTurnId },
     };
     if (!postBuildRepair || !agentCustomerTurnId) {

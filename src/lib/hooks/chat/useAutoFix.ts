@@ -708,6 +708,7 @@ export function useAutoFix(
 
                 const messageOptions: MessageOptions = {
                   engineBaseVersionIdOverride: payload.versionId,
+                  ...(payload.buildOrder && { buildOrder: payload.buildOrder }),
                   ...(payload.postBuildRepair && {
                     postBuildRepairFilesRevision: payload.postBuildRepair.filesRevision,
                     postBuildRepairExecution: payload.postBuildRepair.execution,

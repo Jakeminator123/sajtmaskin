@@ -38,6 +38,13 @@ type RepairVersion = {
   repaired_files_json?: string | null;
 };
 
+/** Live verifier events can lead the durable result for the same version. */
+export function isPostBuildRepairPending(version: RepairVersion): boolean {
+  return !version.repaired_files_json &&
+    (version.verification_state === "pending" || version.verification_state === "verifying" ||
+      version.verification_state === "repairing");
+}
+
 const MAX_DIAGNOSTICS = 8;
 const MAX_DIAGNOSTIC_LENGTH = 600;
 

@@ -130,6 +130,8 @@ export type AutoFixPayload = {
   chatId: string;
   versionId: string;
   reasons: string[];
+  /** A customer's original order when the agent's first action is a repair. */
+  buildOrder?: import("@/lib/openclaw/agent-build-order").AgentBuildOrder;
   postBuildRepair?: import("@/lib/openclaw/post-build-repair").PostBuildRepairEvidence & {
     execution: import("@/lib/openclaw/post-build-repair").PostBuildRepairExecution;
   };
