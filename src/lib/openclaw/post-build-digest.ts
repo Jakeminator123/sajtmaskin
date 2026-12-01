@@ -62,9 +62,10 @@ const STATUS_LABEL: Record<string, string> = {
   degraded: "klar men med anmärkningar",
   failed: "misslyckad",
   blocked: "stoppad av kontrollerna",
+  superseded: "ersatt av en nyare version",
 };
 
-export function describePostBuildOutcome(versionId: string, versionStatus: TerminalStatus, baseVersionId?: string): string {
+export function describePostBuildOutcome(versionId: string, versionStatus: TerminalStatus | "superseded", baseVersionId?: string): string {
   const base = baseVersionId ? ` Bygget utgick från ${baseVersionId}.` : "";
   return `Byggresultat för version ${versionId}. Versionen är ${STATUS_LABEL[versionStatus]}.${base}`;
 }

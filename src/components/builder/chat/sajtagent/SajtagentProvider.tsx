@@ -106,8 +106,9 @@ function ObserveSavedVersion({
   const { identity, status } = useVersionStatus({ chatId: receipt.chatId, versionId: receipt.versionId });
   useEffect(() => {
     if (identity?.chatId !== receipt.chatId || identity.versionId !== receipt.versionId || !status) return;
-    const token = mapVersionStatusToDisplay(status, { isLatest: false }).status;
-    if (isTerminalPostBuildStatus(token)) onStatus(digestKey(receipt), token);
+    // The preview mapper groups this terminal phase with an in-progress retry.
+    const token = status.phase === "superseded" ? "superseded" : mapVersionStatusToDisplay(status, { isLatest: false }).status;
+    if (token === "superseded" || isTerminalPostBuildStatus(token)) onStatus(digestKey(receipt), token);
   }, [identity, onStatus, receipt, status]);
   return null;
 }
@@ -483,7 +484,7 @@ export function SajtagentProvider({
       if (completedDigests.current.has(key)) continue;
       const isForeground = receipt.versionId === activeVersionId && activeVersionIsLatest;
       const status = isForeground ? activeVersionStatus : entry.status;
-      if (!isTerminalPostBuildStatus(status)) continue;
+      if (status !== "superseded" && !isTerminalPostBuildStatus(status)) continue;
       const missionResult = {
         messages: live.messages, scopeKey: live.scopeKey,
         actionId: receipt.actionId, versionId: receipt.versionId,
@@ -500,7 +501,8 @@ export function SajtagentProvider({
       const continuation = readOpenClawPowers().armedAutonomy ? peekMissionContinuation(missionResult) : null;
       const isCustomerTurnCurrent = entry.scopeKey === live.scopeKey && entry.customerTurnId === currentCustomer &&
         entry.builderStreamNumber === builderStream.current.number;
-      const canDispatch = isCustomerTurnCurrent && entry.attempts < BUILD_DIGEST_ATTEMPTS && decidePostBuildDigest({
+      const canDispatch = status !== "superseded" && isCustomerTurnCurrent &&
+        entry.attempts < BUILD_DIGEST_ATTEMPTS && decidePostBuildDigest({
         next: { chatId, activeVersionId, versionStatus: activeVersionStatus, versionIsLatest: activeVersionIsLatest, isStreaming: isAnyStreaming },
         enabled: digestEnabled || Boolean(continuation), agentStreaming,
         continuationActive: live.armedContinuation !== null, lastDigestVersionId: null,

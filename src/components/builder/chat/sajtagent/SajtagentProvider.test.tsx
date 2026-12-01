@@ -655,7 +655,10 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     expect(quickEditPosts).toHaveLength(1);
   });
 
-  it("reports distinct saved versions when B arrives before A and A settles after B", async () => {
+  it.each([
+    ["failed", "misslyckad"],
+    ["superseded", "ersatt av en nyare version"],
+  ])("reports and clears older A (%s) when B arrives and settles first", async (phase, expected) => {
     document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
     const chatCalls: string[] = [];
     const fallback = healthOkFetch(chatCalls);
@@ -687,10 +690,10 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     expect(JSON.parse(chatCalls[0]).messages.at(-1).content).toContain("Åtgärds-ID AB för kundtur TB");
     await act(async () => resolveOlder(Response.json({
       ok: true, versionId: "vA",
-      status: { runId: "va", phase: "failed", done: true, eventCount: 1, degradations: [], verificationBlocked: false },
+      status: { runId: "va", phase, done: true, eventCount: 1, degradations: [], verificationBlocked: false },
     })));
     await waitFor(() => expect(useOpenClawStore.getState().messages).toContainEqual(expect.objectContaining({
-      id: "build-outcome:vA", originatingTurnId: "TA", content: expect.stringContaining("misslyckad"),
+      id: "build-outcome:vA", originatingTurnId: "TA", content: expect.stringContaining(expected),
       builderTarget: { chatId: "chat_1", versionId: "vA" },
     })));
     saveBuild("vA", { actionId: "AA", turnId: "TA" });
