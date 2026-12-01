@@ -162,7 +162,7 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
     isFollowUp &&
     Boolean(buildSpec) &&
     buildSpec?.changeScope !== "redesign" &&
-    followUpIntent !== "clear-redesign";
+    followUpIntent !== "clear-redesign" && !options.redesigningVariant;
   const styleKeywords = strList(brief?.visualDirection?.styleKeywords);
   const toneKeywords = strList(brief?.toneAndVoice);
 
@@ -192,8 +192,8 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
   // only runs when buildDynamicContext is called outside the standard
   // orchestrate flow (e.g. legacy tests, snapshot rendering) — keeping it
   // sync avoids forcing this whole function async.
-  const selectedVariant =
-    resolvedVariant ??
+  const selectedVariant = resolvedVariant !== undefined ? resolvedVariant :
+    options.importedRepoMode ? null :
     pickScaffoldVariant({
       prompt: fallbackVariantPrompt,
       // Legacy/snapshot fallback has no canonical raw request. Preserve its
@@ -206,7 +206,8 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
       sessionSeed,
     });
 
-  const effectiveVariant = selectedVariant && !isFollowUp
+  const effectiveVariant = selectedVariant && (!isFollowUp ||
+    followUpIntent === "clear-redesign" || options.redesigningVariant)
     ? projectInitVariant(selectedVariant, options)
     : selectedVariant;
 
@@ -226,6 +227,16 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
       scaffoldId: resolvedScaffold?.id ?? null,
     }),
   );
+  if (options.variantChangeRequested) {
+    parts.push(
+      "- Apply the selected variant across the existing site's visual design. Preserve its content, facts, functionality and routes unless the user separately asks to change them.",
+    );
+  }
+  if (options.variantChangedAfterBrief) {
+    parts.push(
+      "- Use the final scaffold variant for composition and layout. Carry over the brief's customer requirements, palette and typography. Adapt its motif and styling to the final variant.",
+    );
+  }
   parts.push(
     ...renderBriefLockedDesignValuesBlock({
       brief,

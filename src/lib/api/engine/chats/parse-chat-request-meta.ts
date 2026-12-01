@@ -78,6 +78,8 @@ export interface ParsedChatRequestMeta {
   complexityHint: "simple" | "medium" | "complex" | null;
   themeColors: ThemeColors | null;
   brief: Record<string, unknown> | null;
+  /** Set internally by the redesign brief phase after it offers design options. */
+  variantBriefCandidateIds?: string[];
   designThemePreset: string | null;
   palette: PaletteState | null;
   promptAssistModel: string | null;

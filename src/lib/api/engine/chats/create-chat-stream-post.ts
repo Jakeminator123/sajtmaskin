@@ -108,11 +108,12 @@ import {
   createPreviewPrewarmLeaseKey,
   prewarmPreviewSession,
 } from "@/lib/gen/preview/preview-prewarm";
-import { getVariantById, pickScaffoldVariant } from "@/lib/gen/scaffold-variants";
-import { resolveVariantForStyleChoice } from "@/lib/gen/scaffold-variants/style-choice-variants";
 import { inferCapabilities } from "@/lib/gen/capability-inference";
 import {
   buildVariantHintsForBrief,
+  canonicalDesignRequest,
+  formatDesignVariantChoices,
+  prepareInitDesignChoices,
 } from "@/lib/gen/scaffold-variants/variant-hints";
 import {
   acquireChatGenerationLock,
@@ -423,15 +424,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         const clientBriefFromMeta = parsedMeta.brief;
         const assistModelHint = parsedMeta.promptAssistModel;
 
-        // Fast pre-match: keyword-only scaffold + variant (~1ms) to give Brief-LLM design hints.
-        // Intentionally NOT pickScaffoldVariantAsync — that would add a +500ms OpenAI embedding
-        // round-trip just for hint generation.
-        // The picked preMatchVariant.id is passed as orchestrationInput.variantHintId
-        // so Deep Brief can reuse the fast keyword hint. finalizeOrchestrationPrompts
-        // may re-pick against the finished brief unless Byggval Stil or a follow-up
-        // lock is present.
-        // Scaffold: Av → thin baseline for website/app, null for template,
-        // matching resolveOrchestrationBase before variants or hints are picked.
+        // Compare a shortlist inside the existing Deep Brief call. Explicit
+        // choices stay pinned, and Scaffold: Av offers no scaffold variants.
         const scaffoldModeIsOff = parsedMeta.scaffoldMode === "off";
         const preMatchScaffoldRaw = scaffoldModeIsOff
           ? metaBuildIntent === "template" ? null : getScaffoldById(SCAFFOLD_OFF_BASELINE_ID)
@@ -452,38 +446,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           parsedMeta.buildIntentExplicit || methodFixesIntent || parsedMeta.scaffoldMode === "manual"
           ? scaffoldForExplicitIntent(preMatchScaffoldRaw, metaBuildIntent)
           : preMatchScaffoldRaw;
-        const preMatchVariant = preMatchScaffold
-          ? // An explicit Byggval style pins the variant here too, so the Deep
-            // Brief's hints describe the same style codegen will be pinned to.
-            // Without it the brief could be told "corporate grid" while finalize
-            // pins the minimal variant.
-            //
-            // Only as accurate as `preMatchScaffold`: with site type on Auto that is
-            // a keyword-only guess, and orchestration may still land on a different
-            // scaffold via embeddings. Then these hints describe the right style on
-            // the wrong scaffold. Pre-existing for the keyword pick below too —
-            // closing it means making brief generation wait for the embedding
-            // scaffold resolution, which costs a round-trip on every init.
-            ((parsedMeta.initBuildChoices?.variantId
-              ? getVariantById(preMatchScaffold.id, parsedMeta.initBuildChoices.variantId)
-              : null) ??
-            resolveVariantForStyleChoice(preMatchScaffold.id, parsedMeta.styleChoiceHint) ??
-            pickScaffoldVariant({
-              prompt: customerMessage,
-              scaffoldId: preMatchScaffold.id,
-              // Byggval (init controls): structured style keywords steer the
-              // keyword pre-match so brief hints and the pinned variant agree
-              // with the user's chosen style.
-              styleKeywords: parsedMeta.styleKeywordsHint.length
-                ? parsedMeta.styleKeywordsHint
-                : undefined,
-              toneKeywords: parsedMeta.toneKeywordsHint.length
-                ? parsedMeta.toneKeywordsHint
-                : undefined,
-            }))
-          : null;
-        const variantHints = buildVariantHintsForBrief(preMatchScaffold, preMatchVariant);
-        const variantHintsText = formatBriefBuildChoicesForPrompt({
+        const designRequest = canonicalDesignRequest(parsedMeta, customerMessage);
+        const briefBuildChoices = {
           ...parsedMeta.initBuildChoices,
           buildIntent: parsedMeta.buildIntentExplicit && metaBuildIntent !== "template" ? metaBuildIntent : undefined,
           scaffoldId: parsedMeta.scaffoldMode === "manual" ? parsedMeta.scaffoldId ?? undefined : undefined,
@@ -495,7 +459,16 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           complexityHint: parsedMeta.complexityHint ?? undefined,
           designThemePreset: parsedMeta.designThemePreset ?? "off",
           themeColors: parsedMeta.themeColors,
-        }, variantHints);
+        };
+        const { pinned, candidates: designCandidates } = prepareInitDesignChoices(
+          preMatchScaffold, designRequest, briefBuildChoices,
+        );
+        const preMatchVariant = pinned ?? designCandidates[0] ?? null;
+        const variantHints = buildVariantHintsForBrief(preMatchScaffold, pinned, designRequest);
+        const variantHintsText = [
+          formatBriefBuildChoicesForPrompt(briefBuildChoices, variantHints),
+          formatDesignVariantChoices(designCandidates),
+        ].filter(Boolean).join("\n\n") || undefined;
         const initCapabilities = inferCapabilities(customerMessage);
         const initCapabilityDetection = mergeDossierIdCapabilities(
           detectFollowUpCapabilities(customerMessage, { mode: "init" }),
@@ -790,10 +763,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             // utan direktiv som codegen sedan får.
             customInstructions: trimmedSystemPrompt || undefined,
             businessFacts: planBusinessFacts,
-            // Pinna samma pre-match-variant som huvudflödet (pre-matchen läser
-            // styleKeywordsHint) så plan-orkestreringen inte async-väljer en
-            // annan variant än brief-hints/codegen.
             variantHintId: preMatchVariant?.id ?? null,
+            variantBriefCandidateIds: designCandidates.map(({ id }) => id),
             promptStrategyMeta: strategyMeta,
             // Bug 04#3 (2026-04-22 audit): plan mode skickade tidigare inte
             // engineModelId/lifecycleStage. Det gav divergent BuildSpec mellan
@@ -1016,13 +987,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             customInstructions: trimmedSystemPrompt || undefined,
             businessFacts,
             promptStrategyMeta: strategyMeta,
-            // Lock variant to the pre-match pick so brief-LLM hints (variantHints
-            // built above) and the final codegen variant agree. Without this the
-            // async embedding-driven picker in finalizeOrchestrationPrompts can
-            // land on a different variant after brief is ready, causing
-            // brief→codegen drift. If preMatchVariant is null, async picker runs.
-            // getVariantById fallback in orchestrate.ts re-picks if id is stale.
             variantHintId: preMatchVariant?.id ?? null,
+            variantBriefCandidateIds: designCandidates.map(({ id }) => id),
             // Q5a + MB-3: pass the generator-phase model id so deriveBuildSpec
             // scales tokenBudgets to the context window of the model that
             // actually generates (e.g. Opus 4.8's larger window on the anthropic

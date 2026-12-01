@@ -128,6 +128,22 @@ describe("selectVariantTemplateReference", () => {
     expect(decision.reference).toMatchObject({ templateId: "W0v7PBF5ev4" });
   });
 
+  it.each([
+    ["En vävstol i björk, med linnevarp och solvöga i närbild.", "iBPsMqPGRTZ"],
+    ["En svävande 3D-sfär som roterar vid skrollning, stor brutalistisk typografi.", "0brPGNpjNkt"],
+    ["Frostat glas med shader och videoklipp.", "ezmvVsZJxz8"],
+    ["Använd Modern Agency Website - Liquid Glass.", "ezmvVsZJxz8"],
+    ["Create a website", "zdiN8dHwaaT"],
+    ["Använd inga mallar i detta bygge. En svävande 3D-sfär vid skrollning.", null],
+    ["Använd MindSpace - SaaS Landing Page Template.", null],
+  ])("searches only permitted catalog references for %s", (prompt, id) => {
+    const decision = decideVariantTemplateReference(boldStartup, {
+      selectionContext: { prompt },
+      searchCatalog: true,
+    });
+    expect(decision.reference?.templateId ?? null).toBe(id);
+  });
+
   it.each(["Använd inga mallar.", "Without template inspiration.", "Undvik Brillance."])(
     "keeps a request veto even when the brief names the complete template: %s",
     (prompt) => {

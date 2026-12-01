@@ -82,7 +82,7 @@ export function formatBriefBuildChoicesForPrompt(
   ].join("\n") : undefined;
 
   let hints = preMatchedHints;
-  if (!hints && input.scaffoldId) {
+  if (hints === undefined && input.scaffoldId) {
     const scaffold = getScaffoldById(input.scaffoldId);
     const pinned =
       (input.variantId ? getVariantById(scaffold?.id, input.variantId) : null) ??

@@ -19,6 +19,13 @@ import {
 } from "@/lib/builder/brief-build-choices";
 import { formatBriefBuildChoicesForPrompt } from "@/lib/builder/brief-build-choices-format";
 import {
+  buildVariantHintsForBrief,
+  formatDesignVariantChoices,
+  prepareInitDesignChoices,
+} from "@/lib/gen/scaffold-variants/variant-hints";
+import { matchScaffold, scaffoldForExplicitIntent } from "@/lib/gen/scaffolds/matcher";
+import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
+import {
   buildBriefCacheKey,
   readBriefCache,
   writeBriefCache,
@@ -146,8 +153,18 @@ export async function POST(req: Request) {
         designThemePreset,
         themeColors,
       };
-      const buildChoicesExtras = briefBuildChoicesCacheExtras(buildChoices);
-      const buildChoicesHints = formatBriefBuildChoicesForPrompt(buildChoices);
+      const scaffoldMatch = scaffoldId ? getScaffoldById(scaffoldId) : matchScaffold(prompt, buildIntent);
+      const scaffold = buildIntent ? scaffoldForExplicitIntent(scaffoldMatch, buildIntent) : scaffoldMatch;
+      const { pinned, candidates } = prepareInitDesignChoices(scaffold, prompt, buildChoices);
+      const designVariantOptions = pinned ? [pinned.id] : candidates.map(({ id }) => id);
+      const buildChoicesExtras = {
+        ...briefBuildChoicesCacheExtras(buildChoices),
+        ...(designVariantOptions.length > 0 && { designVariantOptions }),
+      };
+      const buildChoicesHints = [
+        formatBriefBuildChoicesForPrompt(buildChoices, buildVariantHintsForBrief(scaffold, pinned, prompt)),
+        formatDesignVariantChoices(candidates),
+      ].filter(Boolean).join("\n\n") || undefined;
       const trace = buildBriefTrace({
         source: briefSource,
         prompt,

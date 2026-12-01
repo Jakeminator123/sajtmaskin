@@ -207,6 +207,8 @@ export interface OrchestrationInput {
   persistedVariantId?: string | null;
   /** Preliminary init pre-match. Unlike persistedVariantId, this is not an accepted follow-up lock. */
   variantHintId?: string | null;
+  /** Compatible options offered to the generation's Deep Brief design pass. */
+  variantBriefCandidateIds?: string[];
   /**
    * True when this is the first real code generation in a chat that already has a
    * persistedScaffoldId (e.g. after a contract gate turn). Allows init-only features
