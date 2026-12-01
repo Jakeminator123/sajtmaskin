@@ -1,6 +1,6 @@
 import type { BriefBuildChoicesInput } from "@/lib/builder/brief-build-choices";
 import type { ScaffoldVariant, ScaffoldVariantThemeTokens } from "./types";
-import type { ScaffoldManifest } from "../scaffolds/types";
+import { SCAFFOLD_OFF_BASELINE_ID, type ScaffoldManifest } from "../scaffolds/types";
 import { resolveExplicitDesignVariant, shortlistDesignVariants } from "./matcher";
 import { getVariantById } from "./registry";
 import { resolveVariantForStyleChoice } from "./style-choice-variants";
@@ -179,6 +179,7 @@ export function prepareInitDesignChoices(
   choices: BriefBuildChoicesInput,
 ) {
   const scaffoldId = scaffold?.id;
+  if (scaffoldId === SCAFFOLD_OFF_BASELINE_ID) return { pinned: null, candidates: [] };
   const pinned = (choices.variantId ? getVariantById(scaffoldId, choices.variantId) : null) ??
     resolveVariantForStyleChoice(scaffoldId, choices.styleChoiceHint) ??
     resolveExplicitDesignVariant(request, scaffoldId);

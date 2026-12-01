@@ -450,6 +450,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         const designRequest = canonicalDesignRequest(parsedMeta, customerMessage);
         const briefBuildChoices = {
           ...parsedMeta.initBuildChoices,
+          variantId: scaffoldModeIsOff ? undefined : parsedMeta.initBuildChoices?.variantId,
           buildIntent: parsedMeta.buildIntentExplicit && metaBuildIntent !== "template" ? metaBuildIntent : undefined,
           scaffoldId: parsedMeta.scaffoldMode === "manual" ? parsedMeta.scaffoldId ?? undefined : undefined,
           pageCountHint: parsedMeta.pageCountHint ?? undefined,

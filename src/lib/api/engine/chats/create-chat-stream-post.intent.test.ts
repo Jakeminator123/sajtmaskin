@@ -141,6 +141,7 @@ vi.mock("./create-chat-plan-mode-trace", () => ({
 
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { buildVariantHintsForBrief } from "@/lib/gen/scaffold-variants/variant-hints";
+import { getVariantById } from "@/lib/gen/scaffold-variants/registry";
 import { handleCreateChatStreamPost } from "./create-chat-stream-post";
 import { resolveAppProjectIdForRequest } from "@/lib/tenant";
 import { resolveConfiguredEnvKeys } from "./configured-env-keys";
@@ -233,12 +234,15 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
     },
   );
 
-  it("passes the same structured choices and auto color decision to the server brief", async () => {
+  it.each([
+    ["style choice", undefined, "warm-local"],
+    ["exact variant", "hero-fullbleed-bg", "hero-fullbleed-bg"],
+  ] as const)("passes the structured %s and auto color decision to the server brief", async (_label, variantId, expectedVariant) => {
     await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ message: landingPrompt, meta: {
         buildIntent: "website", buildIntentExplicit: true,
-        pageCountHint: 2, styleChoiceHint: "warm", complexityHint: "simple",
+        pageCountHint: 2, styleChoiceHint: "warm", complexityHint: "simple", variantId,
         designTheme: "orange",
       } }),
     }));
@@ -249,6 +253,11 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
     expect(hints).toContain("Complexity: simple");
     expect(hints).toContain("Color theme family: orange");
     expect(hints).toContain("Color mode: auto");
+    const [scaffold, pinned] = vi.mocked(buildVariantHintsForBrief).mock.calls[0];
+    expect(scaffold?.id).toBe("landing-page");
+    expect(pinned?.id).toBe(expectedVariant);
+    expect(hints).toContain(pinned?.signatureMotif);
+    expect(hints).not.toContain("Compare these design directions");
   });
 
   it("uses the customer's own order for matching and brief while preserving the agent's engineering plan", async () => {
@@ -318,7 +327,7 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
     [
       "website off",
       dashboardPrompt,
-      { scaffoldMode: "off", scaffoldId: "dashboard" },
+      { scaffoldMode: "off", scaffoldId: "dashboard", variantId: "neutral-core" },
       "projekt-bas-app",
     ],
     ["app off", dashboardPrompt, { buildIntent: "app", scaffoldMode: "off" }, "projekt-bas-app"],
@@ -348,6 +357,14 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
       "landing-page",
     ],
   ] as const)("%s", async (_label, message, selection, expectedScaffold) => {
+    vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce(null as never);
+    vi.mocked(resolveConfiguredEnvKeys).mockResolvedValueOnce(new Set());
+    vi.mocked(resolveOrchestrationBase).mockImplementationOnce(async (input) => {
+      const actual = await import("@/lib/gen/orchestrate/resolve-base");
+      return actual.resolveOrchestrationBase({ ...input, embeddingScaffoldMatch: false }, { includeRemoteUiRecipes: false });
+    });
+    vi.mocked(finalizeOrchestrationPrompts).mockRejectedValueOnce(new Error("keyless generation boundary"));
+
     await handleCreateChatStreamPost(
       new Request("https://example.com/api/engine/chats/stream", {
         method: "POST",
@@ -364,12 +381,32 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
       }),
     );
     expect(buildVariantHintsForBrief).toHaveBeenCalledTimes(1);
-    const [scaffold, variant] = vi.mocked(buildVariantHintsForBrief).mock.calls[0];
+    const [scaffold, pinned] = vi.mocked(buildVariantHintsForBrief).mock.calls[0];
     expect(scaffold?.id ?? null).toBe(expectedScaffold);
-    expect(variant?.scaffoldId ?? null).toBe(expectedScaffold);
+    expect(pinned).toBeNull();
     expect(tryGenerateServerAutoBrief).toHaveBeenCalledTimes(1);
-    const briefInput = vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0];
-    if (expectedScaffold) expect(briefInput.variantHints).toContain(scaffold!.label);
-    else expect(briefInput.variantHints).not.toContain("Scaffold variant hint");
+    const hints = vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].variantHints ?? "";
+    const offeredIds = Array.from(hints.matchAll(/^- variant:([a-z0-9-]+) ·/gm), (match) => match[1]!);
+    expect(finalizeOrchestrationPrompts).toHaveBeenCalledTimes(1);
+    const [base, input] = vi.mocked(finalizeOrchestrationPrompts).mock.calls[0];
+    expect(base.resolvedScaffold?.id ?? null).toBe(expectedScaffold);
+    expect(input.variantBriefCandidateIds).toEqual(offeredIds);
+    expect(input.variantHintId).toBe(offeredIds[0] ?? null);
+
+    if (selection.scaffoldMode === "off") {
+      expect(offeredIds).toEqual([]);
+      expect(hints).not.toContain("Scaffold variant hint");
+      expect(hints).not.toContain("Compare these design directions");
+      expect(hints).not.toContain("Selected variant");
+      return;
+    }
+
+    expect(offeredIds.length).toBeGreaterThanOrEqual(2);
+    expect(offeredIds.length).toBeLessThanOrEqual(3);
+    expect(new Set(offeredIds).size).toBe(offeredIds.length);
+    expect(hints).toContain("Compare these design directions");
+    for (const id of offeredIds) {
+      expect(getVariantById(scaffold?.id, id)?.scaffoldId).toBe(expectedScaffold);
+    }
   });
 });
