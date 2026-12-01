@@ -104,12 +104,40 @@ describe("optional scaffold dossiers", () => {
       capabilitiesPrompt: mapOrder,
     });
     expect(textBase.dossierSelection?.byCapability["map-display"]).toBeUndefined();
+    expect(textBase.dossierSelection?.byCapability["visual-3d"]).toBeUndefined();
+    expect(textBase.dossierRequestedCapabilities).toEqual([]);
+    expect(textBase.effectiveBrief?.requestedCapabilities).toEqual([]);
     const negative = assembleExport(textBase, false);
     expect(negative.finalized.map((file) => file.path)).not.toContain("components/map-display.tsx");
     expect(negative.exported.find((file) => file.path === "app/page.tsx")?.content).toContain(address);
     expect(negative.dependencies["maplibre-gl"]).toBeUndefined();
     expect(negative.dependencies.three).toBeUndefined();
     expect(negative.dependencies["@react-three/fiber"]).toBeUndefined();
+  });
+
+  it.each(["raw order", "picked dossier"])(
+    "keeps explicitly ordered visual 3D independent of the map choice (%s)", async (source) => {
+      const base = await resolveOrder(source === "raw order"
+        ? addressOnlyOrder + " Lägg till ett svävande 3D-objekt i WebGL i öppningen."
+        : addressOnlyOrder, {
+        brief: { requestedCapabilities: ["map-display", "visual-3d"] },
+        ...(source === "picked dossier" ? { initBuildChoices: { dossierIds: ["three-fiber-canvas"] } } : {}),
+      });
+      expect(base.dossierSelection?.byCapability["visual-3d"]).toEqual(["three-fiber-canvas"]);
+      expect(base.dossierSelection?.byCapability["map-display"]).toBeUndefined();
+      expect(base.effectiveBrief?.requestedCapabilities).toEqual(["visual-3d"]);
+      const exported = assembleExport(base, false);
+      expect(exported.dependencies.three).toBeDefined();
+      expect(exported.dependencies["maplibre-gl"]).toBeUndefined();
+    },
+  );
+
+  it("does not revive a stale brief capability when final filtering returns an empty list", async () => {
+    const base = await resolveOrder(addressOnlyOrder, {
+      brief: { requestedCapabilities: ["carousel"] },
+    });
+    expect(base.dossierRequestedCapabilities).toEqual([]);
+    expect(base.dossierSelection?.selected).toEqual([]);
   });
 
   it("keeps the existing explicit Byggblock route usable without map keywords", async () => {
