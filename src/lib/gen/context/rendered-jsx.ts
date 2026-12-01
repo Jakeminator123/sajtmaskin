@@ -7,6 +7,19 @@ interface Binding {
   scope: Bindings;
 }
 type Exit = "never" | "possible" | "always";
+type StaticLiteral = boolean | number | string | null | undefined;
+export type ReadJsxLiteral = (expression: ts.Expression) => StaticLiteral;
+export type JsxPresentation = "visible" | "hidden" | "unknown";
+export interface JsxRenderEvidence {
+  confirmed: boolean;
+  text: string;
+}
+
+type LogicalOperator = ts.SyntaxKind.AmpersandAmpersandToken | ts.SyntaxKind.BarBarToken | ts.SyntaxKind.QuestionQuestionToken;
+function isLogicalOperator(operator: ts.SyntaxKind): operator is LogicalOperator {
+  return operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.BarBarToken ||
+    operator === ts.SyntaxKind.QuestionQuestionToken;
+}
 
 function isConstInitializer(node: ts.Node): boolean {
   const declaration = node.parent;
@@ -14,7 +27,7 @@ function isConstInitializer(node: ts.Node): boolean {
     ts.isVariableDeclarationList(declaration.parent) && Boolean(declaration.parent.flags & ts.NodeFlags.Const);
 }
 
-function literalValue(node: ts.Expression, bindings: Bindings, seen = new Set<ts.Node>()): boolean | number | string | null | undefined {
+function literalValue(node: ts.Expression, bindings: Bindings, seen = new Set<ts.Node>()): StaticLiteral {
   if (seen.has(node)) return undefined;
   seen.add(node);
   if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) ||
@@ -39,6 +52,34 @@ function literalValue(node: ts.Expression, bindings: Bindings, seen = new Set<ts
   return undefined;
 }
 
+function logicalRight(operator: LogicalOperator, left: StaticLiteral): boolean {
+  if (operator === ts.SyntaxKind.AmpersandAmpersandToken) return Boolean(left);
+  if (operator === ts.SyntaxKind.BarBarToken) return !left;
+  return left === null;
+}
+
+function readDirectText(node: ts.Node | undefined, bindings: Bindings, seen = new Set<ts.Node>()): string[] {
+  if (!node || seen.has(node)) return [];
+  seen.add(node);
+  const from = (child: ts.Node | undefined) => readDirectText(child, bindings, seen);
+  if (ts.isJsxText(node)) return [node.text.trim()];
+  if (ts.isJsxExpression(node) || ts.isParenthesizedExpression(node)) return from(node.expression);
+  if (ts.isJsxFragment(node)) return node.children.flatMap(from);
+  if (ts.isConditionalExpression(node)) {
+    const test = literalValue(node.condition, bindings);
+    return test === undefined ? [] : from(test ? node.whenTrue : node.whenFalse);
+  }
+  if (ts.isBinaryExpression(node)) {
+    const operator = node.operatorToken.kind;
+    if (!isLogicalOperator(operator)) return [];
+    const left = literalValue(node.left, bindings);
+    return left === undefined ? [] : from(logicalRight(operator, left) ? node.right : node.left);
+  }
+  if (!ts.isExpression(node)) return [];
+  const text = literalValue(node, bindings);
+  return typeof text === "number" || typeof text === "string" ? [String(text)] : [];
+}
+
 function readLocalBindings(statements: readonly ts.Statement[], bindings: Map<string, Binding>) {
   for (const statement of statements) {
     if (ts.isFunctionDeclaration(statement) && statement.name) bindings.set(statement.name.text, { node: statement, scope: bindings });
@@ -60,15 +101,15 @@ function deleteShadowedBindings(name: ts.BindingName, bindings: Map<string, Bind
   }
 }
 
-/** Maps each opening tag to the exports that can render it, with true for an unconditional render edge. */
+/** Records potential JSX and a separate proof of rendered visibility for each export. */
 export function renderedJsxExports(
   source: ts.SourceFile,
-  isVisible: (opening: Opening) => boolean,
-): Map<Opening, Map<string, boolean>> {
+  readPresentation: (opening: Opening, literal: ReadJsxLiteral) => JsxPresentation,
+): Map<Opening, Map<string, JsxRenderEvidence>> {
   const declarations = new Map<string, Binding>();
   readLocalBindings(source.statements, declarations);
   const entries = new Map<string, ts.Node>();
-  const result = new Map<Opening, Map<string, boolean>>();
+  const result = new Map<Opening, Map<string, JsxRenderEvidence>>();
   for (const statement of source.statements) {
     const flags = ts.canHaveModifiers(statement) ? ts.getModifiers(statement) ?? [] : [];
     const exported = flags.some((flag) => flag.kind === ts.SyntaxKind.ExportKeyword);
@@ -153,15 +194,21 @@ export function renderedJsxExports(
         visitStatement(node, bindings, certain);
       } else if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
         const opening = ts.isJsxElement(node) ? node.openingElement : node;
-        if (!isVisible(opening)) return;
-        const names = result.get(opening) ?? new Map<string, boolean>();
-        names.set(name, certain || names.get(name) === true);
-        result.set(opening, names);
+        const visible = certain && readPresentation(opening, (value) => literalValue(value, bindings)) === "visible";
+        const names = result.get(opening) ?? new Map<string, JsxRenderEvidence>();
         const tag = opening.tagName;
-        if (ts.isIdentifier(tag)) visitBinding(bindings.get(tag.text), certain);
-        // Children passed to a component may be ignored by that component.
         const ordinaryTag = ts.isIdentifier(tag) && /^[a-z]/.test(tag.text);
-        if (ts.isJsxElement(node)) for (const child of node.children) visit(child, bindings, certain && ordinaryTag);
+        // Custom components can omit children, even when their invocation is visible.
+        const directChildren = ts.isJsxElement(node) ? node.children : [];
+        if (!names.get(name)?.confirmed) {
+          const text = visible && ordinaryTag
+            ? directChildren.flatMap((child) => readDirectText(child, bindings)).filter(Boolean).join(" ")
+            : "";
+          names.set(name, { confirmed: visible, text });
+        }
+        result.set(opening, names);
+        if (ts.isIdentifier(tag)) visitBinding(bindings.get(tag.text), visible);
+        for (const child of directChildren) visit(child, bindings, visible && ordinaryTag);
       } else if (ts.isConditionalExpression(node)) {
         const test = literalValue(node.condition, bindings);
         if (test === undefined) {
@@ -170,15 +217,13 @@ export function renderedJsxExports(
         } else {
           visit(test ? node.whenTrue : node.whenFalse, bindings, certain);
         }
-      } else if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
-          node.operatorToken.kind === ts.SyntaxKind.BarBarToken || node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)) {
+      } else if (ts.isBinaryExpression(node) && isLogicalOperator(node.operatorToken.kind)) {
         const operator = node.operatorToken.kind;
         const left = literalValue(node.left, bindings);
         if (left === undefined) {
           if (operator !== ts.SyntaxKind.AmpersandAmpersandToken) visit(node.left, bindings, false);
           visit(node.right, bindings, false);
-        } else if (operator === ts.SyntaxKind.AmpersandAmpersandToken ? Boolean(left) :
-          operator === ts.SyntaxKind.BarBarToken ? !left : left === null) {
+        } else if (logicalRight(operator, left)) {
           visit(node.right, bindings, certain);
         }
       } else if (ts.isCallExpression(node)) {
@@ -200,7 +245,10 @@ export function renderedJsxExports(
     for (const statement of source.statements) {
       if (!ts.isExpressionStatement(statement)) continue;
       function fragment(node: ts.Node) {
-        if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) result.set(node, new Map([["default", true]]));
+        if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+          const confirmed = readPresentation(node, (value) => literalValue(value, declarations)) === "visible";
+          result.set(node, new Map([["default", { confirmed, text: "" }]]));
+        }
         ts.forEachChild(node, fragment);
       }
       fragment(statement.expression);

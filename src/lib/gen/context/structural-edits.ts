@@ -2,7 +2,7 @@ import type { CustomerStructuralEdit } from "@/lib/builder/customer-intent";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import type { CodeFile } from "../parser";
 import {
-  buildStructuralSnapshot, isConfirmedMarkup, normalizeStructuralReference, type StructuralElement, type StructuralOccurrence,
+  buildStructuralSnapshot, isConfirmedMarkup, normalizeStructuralReference, readConfirmedMarkupText, type StructuralElement, type StructuralOccurrence,
   type StructuralSnapshot,
 } from "./structural-markup";
 
@@ -129,7 +129,7 @@ function matchingDestination(
   after: StructuralOccurrence,
   destination?: string | null,
 ): boolean {
-  if (!sameInstance(before, after) || before.route !== after.route || !after.route || !after.markup.visible) return false;
+  if (!sameInstance(before, after) || before.route !== after.route || !after.route) return false;
   const needsConfirmedRender = destination !== undefined || isConfirmedMarkup(before.context, before.markup);
   if (needsConfirmedRender && !isConfirmedMarkup(after.context, after.markup)) return false;
   const from = before.context.path;
@@ -154,14 +154,16 @@ function replacementPresent(target: StructuralTarget, before: StructuralSnapshot
   const { element, route } = target;
   const request = target.edit.destination!;
   const scope = nearestSection(element);
-  const itemsInScope = (snapshot: StructuralSnapshot, confirm: boolean) => (snapshot.contextsByRoute.get(route) ?? [])
+  const itemsInScope = (snapshot: StructuralSnapshot) => (snapshot.contextsByRoute.get(route) ?? [])
     .flatMap((context) => context.markup.filter((item) => {
-      if (!item.visible || (confirm && !isConfirmedMarkup(context, item))) return false;
+      if (!isConfirmedMarkup(context, item)) return false;
       if (scope.length) return scopeMatches([...item.regions, ...context.regions], scope);
       return context.chain.includes(element.context.path) && !item.section.length && !context.section.length;
-    }));
-  const original = itemsInScope(before, false);
-  const candidate = itemsInScope(after, true);
+    }).map((item) => ({
+      tag: item.tag, fingerprint: item.fingerprint, text: readConfirmedMarkupText(context, item),
+    })));
+  const original = itemsInScope(before);
+  const candidate = itemsInScope(after);
   type Item = (typeof candidate)[number];
   // Compare evidence at the old location. Contacts and images that were
   // already elsewhere in the page cannot fulfil the replacement.

@@ -299,6 +299,62 @@ describe("structural changes through normal project preparation and rendering", 
     expect(certainResult.receipt.outcomeSummary).toBeNull();
   });
 
+  it("does not treat hidden attributes or ARIA as removal of a video from source", () => {
+    const before = page('<main><video controls src="/welcome.mp4" /></main>');
+    for (const attr of ["hidden={(false)}", "hidden={Boolean(0)}", 'aria-hidden="true"', "hidden"]) {
+      const proposed = page('<main><video ' + attr + ' controls src="/welcome.mp4" /></main>');
+      const result = finalize([before], [proposed], removeVideo);
+      expect(result.html).toContain("<video");
+      expect(result.receipt.outcomeSummary).toContain("återstår att rätta");
+      if (attr !== "hidden") expect(result.html).not.toContain(' hidden=""');
+    }
+  });
+
+  it("requires a visibly mounted component to complete the ordered move", () => {
+    const form = '<form><input name="email" /></form>';
+    const before = page(form);
+    const child = page(form, "components/child.tsx");
+    const prefix = 'import Child from "@/components/child"; const maybeStyle = { display: "none" };';
+    const edit: CustomerStructuralEdit = {
+      action: "move", kind: "form", route: null, instance: null, destination: "underkomponent",
+      evidence: "Flytta formuläret till en underkomponent",
+    };
+    for (const ancestor of ['style={{ display: "none" }}', 'className="hidden"', "style={maybeStyle}"]) {
+      const proposed = page("<main><div " + ancestor + "><Child /></div></main>", undefined, prefix);
+      const result = finalize([before], [proposed, child], edit);
+      expect(result.files).toContainEqual(before);
+      expect(result.receipt.outcomeSummary).toContain("återstår att rätta");
+    }
+    const proposed = page('<main><div style={{ display: "block" }}><Child /></div></main>', undefined, prefix);
+    const result = finalize([before], [proposed, child], edit);
+    expect(result.html).toContain("<form>");
+    expect(result.receipt.outcomeSummary).toBeNull();
+  });
+
+  it("counts replacement text only in a reachable and visible branch", () => {
+    const before = page('<section id="kontakt"><form><input name="email" /></form></section>');
+    const edit: CustomerStructuralEdit = {
+      action: "replace", kind: "form", route: null, instance: null, destination: "telefonnummer och mejl",
+      evidence: "Ersätt formuläret med telefonnummer och mejl",
+    };
+    const contact = "031-123 45 67 kontakt@example.se";
+    const prefix = "const enabled = !false; const uncertain = Boolean(0);";
+    for (const test of ["false", "(false)", "uncertain"]) {
+      const proposed = page('<section id="kontakt"><div>{' + test + ' && <>' + contact + '</>}</div></section>', undefined, prefix);
+      expect(renderPage([proposed])).not.toContain(contact);
+      const result = finalize([before], [proposed], edit);
+      expect(result.html).toContain("<form>");
+      expect(result.receipt.outcomeSummary).toContain("återstår att rätta");
+    }
+    const hidden = page('<section id="kontakt"><div style={{ display: "none" }}>' + contact + '</div></section>');
+    expect(finalize([before], [hidden], edit).receipt.outcomeSummary).toContain("återstår att rätta");
+    const visible = page('<section id="kontakt"><div>{enabled && <>' + contact + '</>}</div></section>', undefined, prefix);
+    const result = finalize([before], [visible], edit);
+    expect(result.html).toContain(contact);
+    expect(result.html).not.toContain("<form>");
+    expect(result.receipt.outcomeSummary).toBeNull();
+  });
+
   it("requires new contact details at the form even when its footer already has both", () => {
     const form = '<form><input name="email" /></form>';
     const details = '<p>031-123 45 67</p><p>kontakt@example.se</p>';

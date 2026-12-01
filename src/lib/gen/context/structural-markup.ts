@@ -3,7 +3,7 @@ import type { CodeFile } from "../parser";
 import { createTsxSourceFile, isGuardablePath } from "../autofix/rules/import-binding-ast";
 import { resolveLocalImportPath, routeFromPageFile } from "../preview/utils";
 import { extractAppRoutePathsFromFilePaths } from "../route-plan/path-utils";
-import { renderedJsxExports } from "./rendered-jsx";
+import { renderedJsxExports, type JsxPresentation, type JsxRenderEvidence, type ReadJsxLiteral } from "./rendered-jsx";
 
 export interface StructuralElement {
   kind: string;
@@ -44,10 +44,8 @@ interface MarkupNode {
   fingerprint: string;
   start: number;
   end: number;
-  visible: boolean;
-  text: string;
   importBinding?: { source: string; name: string };
-  renderedBy: ReadonlyMap<string, boolean>;
+  renderedBy: ReadonlyMap<string, JsxRenderEvidence>;
 }
 
 export function isAutofixStubContent(content: string): boolean {
@@ -69,31 +67,85 @@ function staticAttribute(opening: Opening, key: string): string | undefined {
   return expression && ts.isStringLiteralLike(expression) ? expression.text : undefined;
 }
 
-function hidden(opening: Opening): boolean {
-  const flag = opening.attributes.properties.find((entry): entry is ts.JsxAttribute =>
-    ts.isJsxAttribute(entry) && ts.isIdentifier(entry.name) && entry.name.text === "hidden");
-  return staticAttribute(opening, "aria-hidden") === "true" || Boolean(flag &&
-    (!flag.initializer || !ts.isJsxExpression(flag.initializer) ||
-      flag.initializer.expression?.kind !== ts.SyntaxKind.FalseKeyword));
-}
+const HIDDEN_UTILITIES = new Set(["hidden", "invisible", "collapse", "sr-only", "opacity-0"]);
+const PRESENTATION_STYLE = new Set(["display", "visibility", "contentVisibility", "opacity"]);
 
-function visible(opening: Opening): boolean {
-  if (hidden(opening)) return false;
-  for (let ancestor: ts.Node | undefined = opening.parent; ancestor; ancestor = ancestor.parent) {
-    if (ts.isJsxElement(ancestor) && hidden(ancestor.openingElement)) return false;
+function inspectPresentation(opening: Opening, literal: ReadJsxLiteral): JsxPresentation {
+  if (ts.isIdentifier(opening.tagName) && /^(?:template|script|style)$/.test(opening.tagName.text)) return "hidden";
+  let uncertain = false;
+  function attrValue(entry: ts.JsxAttribute) {
+    const init = entry.initializer;
+    if (!init) return true;
+    if (ts.isStringLiteral(init)) return init.text;
+    return ts.isJsxExpression(init) && init.expression ? literal(init.expression) : undefined;
   }
-  return true;
+  for (const prop of opening.attributes.properties) {
+    if (ts.isJsxSpreadAttribute(prop)) {
+      uncertain = true;
+      continue;
+    }
+    if (!ts.isIdentifier(prop.name)) continue;
+    switch (prop.name.text) {
+      case "hidden": {
+        const value = attrValue(prop);
+        if (value) return "hidden";
+        if (value === undefined) uncertain = true;
+        break;
+      }
+      case "className": {
+        const value = attrValue(prop);
+        if (typeof value !== "string") {
+          if (value !== null) uncertain = true;
+          break;
+        }
+        for (const name of value.split(/\s+/)) {
+          const utility = name.split(":").at(-1)?.replace(/^!|!$/g, "");
+          if (!utility || !HIDDEN_UTILITIES.has(utility)) continue;
+          if (!name.includes(":")) return "hidden";
+          uncertain = true;
+        }
+        break;
+      }
+      case "style": {
+        const init = prop.initializer;
+        const expression = init && ts.isJsxExpression(init) ? init.expression : undefined;
+        if (expression && literal(expression) === null) break;
+        if (!expression || !ts.isObjectLiteralExpression(expression)) {
+          uncertain = true;
+          break;
+        }
+        for (const property of expression.properties) {
+          if (!ts.isPropertyAssignment(property) ||
+              (!ts.isIdentifier(property.name) && !ts.isStringLiteralLike(property.name))) {
+            uncertain = true;
+            continue;
+          }
+          if (!PRESENTATION_STYLE.has(property.name.text)) continue;
+          const value = literal(property.initializer);
+          if (value === undefined) uncertain = true;
+          if ((property.name.text === "display" && value === "none") ||
+              (property.name.text === "visibility" && (value === "hidden" || value === "collapse")) ||
+              (property.name.text === "contentVisibility" && value === "hidden") ||
+              (property.name.text === "opacity" && (value === 0 || value === "0"))) {
+            return "hidden";
+          }
+        }
+        break;
+      }
+    }
+  }
+  // aria-hidden changes the accessibility tree. It does not hide pixels.
+  return uncertain ? "unknown" : "visible";
 }
 
-function jsxText(node: ts.Node, direct = false): string {
+function jsxText(node: ts.Node): string {
   const parts: string[] = [];
   function visit(child: ts.Node) {
-    if (ts.isJsxElement(child) && hidden(child.openingElement)) return;
     if (ts.isJsxText(child)) parts.push(child.text.trim());
     if (ts.isJsxExpression(child) && child.expression && ts.isStringLiteralLike(child.expression)) {
       parts.push(child.expression.text);
     }
-    if (!ts.isJsxAttribute(child) && !(direct && child !== node && ts.isJsxElement(child))) ts.forEachChild(child, visit);
+    if (!ts.isJsxAttribute(child)) ts.forEachChild(child, visit);
   }
   visit(node);
   return parts.filter(Boolean).join(" ");
@@ -164,7 +216,7 @@ export function extractMarkup(filePath: string, content: string): MarkupNode[] {
   if (!content.includes("<") || !isGuardablePath(filePath) || isAutofixStubContent(content)) return [];
   const source = createTsxSourceFile(/\.js$/i.test(filePath) ? filePath + "x" : filePath, content);
   const bindings = importedBindings(source);
-  const renderedBy = renderedJsxExports(source, (opening) => !hidden(opening));
+  const renderedBy = renderedJsxExports(source, inspectPresentation);
   const markup: MarkupNode[] = [];
   function visit(node: ts.Node) {
     if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ts.isIdentifier(node.tagName)) {
@@ -192,18 +244,15 @@ export function extractMarkup(filePath: string, content: string): MarkupNode[] {
       const fingerprint = identity.length
         ? tag + ":" + identity.sort().join("|")
         : element ? whole.getText(source).replace(/\s+/g, " ").replace(/>\s+</g, "><") : "";
-      let text: string | undefined;
       let location: ReturnType<typeof ancestorScopes> | undefined;
       const getLocation = () => location ??= ancestorScopes(node);
       markup.push({
         tag, element, anchors, fingerprint, start: whole.pos, end: whole.end,
-        get visible() { return visible(node); },
-        get text() { return text ??= jsxText(whole, true); },
         get scopes() { return getLocation().scopes; },
         get regions() { return getLocation().regions; },
         get section() { return getLocation().regions.slice(0, 1); },
         importBinding: bindings.get(tag),
-        renderedBy: renderedBy.get(node) ?? new Map<string, boolean>(),
+        renderedBy: renderedBy.get(node) ?? new Map<string, JsxRenderEvidence>(),
       });
     }
     ts.forEachChild(node, visit);
@@ -237,7 +286,11 @@ export interface StructuralSnapshot {
 }
 
 export function isConfirmedMarkup(context: RenderContext, markup: MarkupNode): boolean {
-  return context.certain && markup.visible && markup.renderedBy.get(context.exportName) === true;
+  return context.certain && markup.renderedBy.get(context.exportName)?.confirmed === true;
+}
+
+export function readConfirmedMarkupText(context: RenderContext, markup: MarkupNode): string {
+  return isConfirmedMarkup(context, markup) ? markup.renderedBy.get(context.exportName)?.text ?? "" : "";
 }
 
 /** Follows imported components actually used as JSX, including Next layouts. */
@@ -264,7 +317,7 @@ export function buildStructuralSnapshot(
     const { path, chain, scopes, anchors, section } = context;
     const edges = context.markup.flatMap((markup) => {
       const binding = markup.importBinding;
-      if (!binding || !markup.visible) return [];
+      if (!binding) return [];
       const target = resolveLocalImportPath(markupByPath, path, binding.source);
       return target ? [{ target, markup, exportName: binding.name, child: (markupByPath.get(target) ?? []).filter((node) =>
         node.renderedBy.has(binding.name)) }] : [];
