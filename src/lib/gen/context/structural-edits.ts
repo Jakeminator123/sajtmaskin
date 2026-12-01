@@ -129,7 +129,7 @@ function matchingDestination(
   after: StructuralOccurrence,
   destination?: string | null,
 ): boolean {
-  if (!sameInstance(before, after) || before.route !== after.route || !after.route) return false;
+  if (!sameInstance(before, after) || before.route !== after.route || !after.route || !after.markup.visible) return false;
   const from = before.context.path;
   const to = after.context.path;
   if (!destination) {
@@ -148,24 +148,46 @@ const EMAIL = /[\w.%+-]+@[\w.-]+\.[a-z]{2,}/giu;
 const PHONE = /(?:\+?\d[\s().-]*){7,15}/gu;
 const STILL_IMAGE = uWordRegex("stillbild|foto(?:grafi)?|bild|photo|image");
 
-function replacementPresent(before: StructuralOccurrence, after: StructuralSnapshot, route: string, request: string): boolean {
-  const contexts = after.contextsByRoute.get(route) ?? [];
-  const scope = nearestSection(before);
-  const items = contexts.flatMap(({ path, chain, scopes }) => (after.markupByPath.get(path) ?? []).filter((item) =>
-    item.visible && (scope.length ? scopeMatches([...item.scopes, ...scopes], scope) : chain.includes(before.context.path)),
-  ));
+function replacementPresent(target: StructuralTarget, before: StructuralSnapshot, after: StructuralSnapshot): boolean {
+  const { element, route } = target;
+  const request = target.edit.destination!;
+  const scope = nearestSection(element);
+  const itemsInScope = (snapshot: StructuralSnapshot) => (snapshot.contextsByRoute.get(route) ?? [])
+    .flatMap((context) => context.markup.filter((item) => {
+      if (!item.visible) return false;
+      if (scope.length) return scopeMatches([...item.regions, ...context.regions], scope);
+      return context.chain.includes(element.context.path) && !item.section.length && !context.section.length;
+    }));
+  const original = itemsInScope(before);
+  const candidate = itemsInScope(after);
+  type Item = (typeof candidate)[number];
+  // Compare evidence at the old location. Contacts and images that were
+  // already elsewhere in the page cannot fulfil the replacement.
+  function addedEvidence(values: (item: Item) => string[]): string[] {
+    const remaining = new Map<string, number>();
+    for (const value of original.flatMap(values)) remaining.set(value, (remaining.get(value) ?? 0) + 1);
+    return candidate.flatMap(values).filter((value) => {
+      const count = remaining.get(value) ?? 0;
+      if (!count) return true;
+      remaining.set(value, count - 1);
+      return false;
+    });
+  }
   const emails = request.match(EMAIL) ?? [];
   const phones = (request.match(PHONE) ?? []).map((phone) => phone.replace(/\D/g, ""));
   const expectEmail = emails.length > 0 || /(?:e-post|mejl|email|mailadress|mail address)/iu.test(request);
   const expectPhone = phones.length > 0 || /(?:telefon|phone)/iu.test(request);
   if (expectEmail || expectPhone) {
-    const visibleEmail = items.flatMap(({ text }) => text.match(EMAIL) ?? []).map((email) => email.toLowerCase());
-    const visiblePhone = items.flatMap(({ text }) => text.match(PHONE) ?? []).map((phone) => phone.replace(/\D/g, ""));
+    const visibleEmail = addedEvidence(({ text }) => (text.match(EMAIL) ?? []).map((email) => email.toLowerCase()));
+    const visiblePhone = addedEvidence(({ text }) => (text.match(PHONE) ?? []).map((phone) => phone.replace(/\D/g, "")));
     return (!expectEmail || (emails.length ? emails.every((email) => visibleEmail.includes(email.toLowerCase())) : visibleEmail.length > 0)) &&
       (!expectPhone || (phones.length ? phones.every((phone) => visiblePhone.includes(phone)) : visiblePhone.length > 0));
   }
-  if (STILL_IMAGE.test(request)) return items.some(({ tag }) => /^(?:img|image|picture)$/i.test(tag));
-  return items.some(({ text }) => referenceMatches(text, normalizeStructuralReference(request)));
+  if (STILL_IMAGE.test(request)) {
+    return addedEvidence(({ tag, fingerprint }) => /^(?:img|image)$/i.test(tag) && fingerprint ? [fingerprint] : []).length > 0;
+  }
+  const reference = normalizeStructuralReference(request);
+  return addedEvidence(({ text }) => referenceMatches(text, reference) ? [reference] : []).length > 0;
 }
 
 type ProjectFile = Pick<CodeFile, "path" | "content">;
@@ -211,7 +233,7 @@ function assessStructuralChanges(
       }
     }
     if (target?.edit.action === "remove" || (target?.edit.action === "replace" &&
-        replacementPresent(old, after, target.route, target.edit.destination!))) {
+        replacementPresent(target, before, after))) {
       // The exact instance still appearing elsewhere on this route is
       // relocation. Keep its receipt pending for a remove or replace order.
       const survives = after.occurrences.some((next) => !matched.has(next) && sameInstance(old, next) &&

@@ -29,14 +29,14 @@ function renderPage(files: CodeFile[], path = "app/page.tsx"): string {
   function load(path: string): { default: ComponentType } {
     const source = sources.get(path)!;
     const { code: compiled } = transformSync(source, { loader: "tsx", jsx: "automatic", format: "cjs" });
-    const module = { exports: {} as { default: ComponentType } };
-    new Function("module", "exports", "require", compiled)(module, module.exports, (source: string) => {
+    const compiledModule = { exports: {} as { default: ComponentType } };
+    new Function("module", "exports", "require", compiled)(compiledModule, compiledModule.exports, (source: string) => {
       if (source === "react/jsx-runtime") return jsxRuntime;
       const dependency = resolveLocalImportPath(sources, path, source);
       if (!dependency) throw new Error("Missing render dependency: " + source);
       return load(dependency);
     });
-    return module.exports;
+    return compiledModule.exports;
   }
   return renderToStaticMarkup(createElement(load(path).default));
 }
@@ -229,6 +229,59 @@ describe("structural changes through normal project preparation and rendering", 
     });
     expect(html).toContain("<form>");
     expect(receipt.outcomeSummary).toContain("återstår att rätta");
+  });
+
+  it("uses the section ID when two identical videos share a CSS class", () => {
+    const video = (id: string) => '<section id="' + id + '" className="media"><video src="/shared.mp4" /></section>';
+    const before = page("<main>" + video("trailer") + video("intro") + "</main>");
+    const edit = { ...removeVideo, instance: "intro", evidence: "Ta bort intro-videon på startsidan" };
+    const wrong = finalize([before], [page("<main>" + video("intro") + "</main>")], edit);
+    expect(wrong.files).toEqual([before]);
+    expect(wrong.html).toContain('id="trailer"');
+    expect(wrong.receipt.outcomeSummary).toContain("återstår att rätta");
+    const right = finalize([before], [page("<main>" + video("trailer") + "</main>")], edit);
+    expect(right.html).toContain('id="trailer"');
+    expect(right.html).not.toContain('id="intro"');
+    expect(right.receipt.outcomeSummary).toBeNull();
+  });
+
+  it("requires the moved child to render from the route's actual export", () => {
+    const form = '<form><input name="email" /></form>';
+    const before = page(form);
+    const child = page(form, "components/child.tsx");
+    const prefix = 'import Child from "@/components/child";\nfunction Wrapper() { return <Child />; }';
+    const edit: CustomerStructuralEdit = {
+      action: "move", kind: "form", route: null, instance: null, destination: "underkomponent",
+      evidence: "Flytta formuläret till en underkomponent",
+    };
+    for (const markup of ["<main>Tom</main>", "<main>{false && <Wrapper />}</main>", "<main hidden><Wrapper /></main>"]) {
+      const wrong = finalize([before], [page(markup, undefined, prefix), child], edit);
+      expect(wrong.files).toContainEqual(before);
+      expect(wrong.html).toContain("<form>");
+      expect(wrong.receipt.outcomeSummary).toContain("återstår att rätta");
+    }
+    const right = finalize([before], [page("<main><Wrapper /></main>", undefined, prefix), child], edit);
+    expect(right.html).toContain("<form>");
+    expect(right.receipt.outcomeSummary).toBeNull();
+  });
+
+  it("requires new contact details at the form even when its footer already has both", () => {
+    const form = '<form><input name="email" /></form>';
+    const details = '<p>031-123 45 67</p><p>kontakt@example.se</p>';
+    const footer = "<footer>" + details + "</footer>";
+    const before = page("<main>" + form + footer + "</main>");
+    const edit: CustomerStructuralEdit = {
+      action: "replace", kind: "form", route: null, instance: null, destination: "telefonnummer och mejl",
+      evidence: "Ersätt formuläret med telefonnummer och mejl",
+    };
+    const wrong = finalize([before], [page("<main>" + footer + "</main>")], edit);
+    expect(wrong.files).toEqual([before]);
+    expect(wrong.html).toContain("<form>");
+    expect(wrong.receipt.outcomeSummary).toContain("återstår att rätta");
+    const right = finalize([before], [page("<main>" + details + footer + "</main>")], edit);
+    expect(right.html).toContain("<main>" + details);
+    expect(right.html).not.toContain("<form>");
+    expect(right.receipt.outcomeSummary).toBeNull();
   });
 
   it("reports an incomplete replacement and keeps the original form", () => {
