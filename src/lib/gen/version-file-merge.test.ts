@@ -33,3 +33,171 @@ describe("pure version file merge", () => {
     ]);
   });
 });
+
+describe("shrink guard judged on the whole response", () => {
+  const guard = { rejectSignificantShrinks: true, rejectDroppedStructuralElements: true };
+  const tsx = (path: string, content: string) => ({ path, content, language: "tsx" });
+  const byPath = (files: Array<{ path: string; content: string }>, path: string) =>
+    files.find((file) => file.path === path)?.content;
+  const section = (name: string, filler: number) =>
+    `export function ${name}() { return <section>${"x".repeat(filler)}</section>; }`;
+
+  // Prod chat 92c84c88, v6: sections moved from the founder component into the
+  // page. The component came back at 48 % of its size and was held back while
+  // the page and eight new files were saved.
+  it("accepts a file that shrank because its content moved elsewhere in the response", () => {
+    const previous = [
+      tsx("app/page.tsx", section("Page", 1000)),
+      tsx("components/founder-profile.tsx", section("FounderProfile", 2000)),
+    ];
+    const page = tsx("app/page.tsx", section("Page", 2600));
+    const founder = tsx("components/founder-profile.tsx", section("FounderProfile", 700));
+
+    const result = mergeVersionFilesWithWarnings(previous, [page, founder], guard);
+
+    expect(byPath(result.files, "components/founder-profile.tsx")).toBe(founder.content);
+    expect(byPath(result.files, "app/page.tsx")).toBe(page.content);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("still keeps the previous file when the shrunk file is cut off", () => {
+    const previous = [
+      tsx("app/page.tsx", section("Page", 1000)),
+      tsx("components/founder-profile.tsx", section("FounderProfile", 2000)),
+    ];
+    const page = tsx("app/page.tsx", section("Page", 2600));
+    const cutOff = tsx(
+      "components/founder-profile.tsx",
+      `export function FounderProfile() { return <section>${"x".repeat(700)}`,
+    );
+
+    const result = mergeVersionFilesWithWarnings(previous, [page, cutOff], guard);
+
+    expect(byPath(result.files, "components/founder-profile.tsx")).toBe(previous[1].content);
+    expect(result.warnings).toEqual([
+      expect.objectContaining({ type: "significant-shrink", file: "components/founder-profile.tsx" }),
+    ]);
+  });
+
+  it("still keeps the previous file when the response as a whole lost content", () => {
+    const previous = [
+      tsx("app/page.tsx", section("Page", 1000)),
+      tsx("components/founder-profile.tsx", section("FounderProfile", 2000)),
+    ];
+    const page = tsx("app/page.tsx", section("Page", 1000));
+    const founder = tsx("components/founder-profile.tsx", section("FounderProfile", 700));
+
+    const result = mergeVersionFilesWithWarnings(previous, [page, founder], guard);
+
+    expect(byPath(result.files, "components/founder-profile.tsx")).toBe(previous[1].content);
+    expect(result.warnings).toEqual([
+      expect.objectContaining({ type: "significant-shrink", file: "components/founder-profile.tsx" }),
+    ]);
+  });
+
+  it("only warns, as before, when rejection is not asked for", () => {
+    const previous = [tsx("components/founder-profile.tsx", section("FounderProfile", 2000))];
+    const founder = tsx("components/founder-profile.tsx", section("FounderProfile", 700));
+
+    const result = mergeVersionFilesWithWarnings(previous, [founder]);
+
+    expect(byPath(result.files, "components/founder-profile.tsx")).toBe(founder.content);
+    expect(result.warnings).toEqual([
+      expect.objectContaining({ type: "significant-shrink", file: "components/founder-profile.tsx" }),
+    ]);
+  });
+});
+
+describe("structural element guard", () => {
+  const guard = { rejectSignificantShrinks: true, rejectDroppedStructuralElements: true };
+  const tsx = (path: string, content: string) => ({ path, content, language: "tsx" });
+  const byPath = (files: Array<{ path: string; content: string }>, path: string) =>
+    files.find((file) => file.path === path)?.content;
+
+  // Prod chat 92c84c88, v7: the old page carried a decorative `hero-grid`
+  // class. The rewritten page had a hero too, named through id/aria instead of
+  // a class, and was discarded as "hero section dropped" — together with the
+  // logo story the owner had just asked for.
+  it("keeps a rewritten page whose hero is no longer named in a class", () => {
+    const previous = [
+      tsx(
+        "app/page.tsx",
+        `<main><section id="start"><div className="hero-grid absolute inset-0" /><h1>Konsultstöd</h1></section></main>`,
+      ),
+    ];
+    const rewritten = tsx(
+      "app/page.tsx",
+      `<main><section id="start" aria-labelledby="hero-title"><h1 id="hero-title">Berget</h1></section><section id="berattelsen"><h2>Mer än en logotyp</h2></section></main>`,
+    );
+
+    const result = mergeVersionFilesWithWarnings(previous, [rewritten], guard);
+
+    expect(byPath(result.files, "app/page.tsx")).toBe(rewritten.content);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("does not treat a word like play in an identifier as a removed element", () => {
+    const previous = [tsx("components/intro.tsx", `<button aria-label="Play intro">Start</button>`)];
+    const rewritten = tsx("components/intro.tsx", `<button aria-label="Starta introt">Start</button>`);
+
+    const result = mergeVersionFilesWithWarnings(previous, [rewritten], guard);
+
+    expect(byPath(result.files, "components/intro.tsx")).toBe(rewritten.content);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("still keeps the previous file when a response removes a real element", () => {
+    const previous = [tsx("app/page.tsx", `<main><video src="/intro.mp4" /><h1>Titel</h1></main>`)];
+    const rewritten = tsx("app/page.tsx", `<main><h1>Titel</h1><p>Ny text om verksamheten.</p></main>`);
+
+    const result = mergeVersionFilesWithWarnings(previous, [rewritten], guard);
+
+    expect(byPath(result.files, "app/page.tsx")).toBe(previous[0].content);
+    expect(result.warnings).toEqual([
+      expect.objectContaining({
+        type: "structural-elements-dropped",
+        file: "app/page.tsx",
+        droppedElements: [{ kind: "video", label: "<video> element" }],
+      }),
+    ]);
+  });
+
+  it("accepts an element that moves into another file of the same response", () => {
+    const previous = [
+      tsx("app/page.tsx", `<main><h1>Kontakt</h1><form><input name="email" /></form></main>`),
+    ];
+    const page = tsx("app/page.tsx", `<main><h1>Kontakt</h1><ContactForm /></main>`);
+    const form = tsx("components/contact-form.tsx", `<form><input name="email" /><button>Skicka</button></form>`);
+
+    const result = mergeVersionFilesWithWarnings(previous, [page, form], guard);
+
+    expect(byPath(result.files, "app/page.tsx")).toBe(page.content);
+    expect(byPath(result.files, "components/contact-form.tsx")).toBe(form.content);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("is not fooled by the same kind of element in a file the response did not touch", () => {
+    const previous = [
+      tsx("app/page.tsx", `<main><h1>Kontakt</h1><form><input name="email" /></form></main>`),
+      tsx("components/site-footer.tsx", `<footer><form><input name="newsletter" /></form></footer>`),
+    ];
+    const page = tsx("app/page.tsx", `<main><h1>Kontakt</h1><p>Ring oss i stället.</p></main>`);
+
+    const result = mergeVersionFilesWithWarnings(previous, [page], guard);
+
+    expect(byPath(result.files, "app/page.tsx")).toBe(previous[0].content);
+    expect(result.warnings).toEqual([
+      expect.objectContaining({ type: "structural-elements-dropped", file: "app/page.tsx" }),
+    ]);
+  });
+
+  it("leaves the element check off unless asked for", () => {
+    const previous = [tsx("app/page.tsx", `<main><video src="/intro.mp4" /><h1>Titel</h1></main>`)];
+    const rewritten = tsx("app/page.tsx", `<main><h1>Titel</h1><p>Ny text om verksamheten.</p></main>`);
+
+    const result = mergeVersionFilesWithWarnings(previous, [rewritten]);
+
+    expect(byPath(result.files, "app/page.tsx")).toBe(rewritten.content);
+    expect(result.warnings).toEqual([]);
+  });
+});

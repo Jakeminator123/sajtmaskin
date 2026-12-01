@@ -84,6 +84,21 @@ export function isAutofixStubContent(content: string): boolean {
   return /autofix-stub:|data-autofix-stub/.test(content);
 }
 
+/**
+ * True for kinds that are inferred from a NAME (a word in a class attribute or
+ * an identifier) instead of from a real element in the markup.
+ *
+ * Such a kind is a useful hint in the prompt inventory, but it is not evidence
+ * that anything was removed: `className="hero-grid"` is a background pattern,
+ * and a rewritten hero that carries `aria-labelledby="hero-title"` has no
+ * "hero" class at all. Prod chat 92c84c88 (2026-11-26) lost a complete,
+ * requested start page that way, twice. The merge guard must therefore never
+ * reject a file on these kinds — see {@link detectDroppedElements}.
+ */
+export function isNameInferredStructuralKind(kind: string): boolean {
+  return kind.startsWith("section-") || kind === "play-button-ui";
+}
+
 export function extractStructuralElements(content: string): StructuralElement[] {
   // An autofix stub is a placeholder, not content to protect. Reporting no
   // elements keeps it out of both the prompt inventory and the merge guard.
@@ -148,33 +163,61 @@ export function buildFileStructuralInventory(
 }
 
 /**
- * Compares structural elements between previous and new file versions.
- * Returns warnings for elements that existed before but are missing now.
+ * Finds elements that one response really removed from the project.
+ *
+ * `newFiles` is everything the response emitted; `previousFiles` is the
+ * project before it. Two rules keep the answer honest:
+ *
+ * - Only kinds backed by real markup count. Name-inferred kinds
+ *   ({@link isNameInferredStructuralKind}) are never reported.
+ * - The response is judged as a whole. A kind that leaves one emitted file and
+ *   arrives in another (a form moved from the page into its own component) was
+ *   moved, not dropped. A kind is reported only when fewer emitted files hold
+ *   it after the response than before.
+ *
+ * Files the response did not emit are kept as-is by the merge and never appear.
  */
 export function detectDroppedElements(
   previousFiles: CodeFile[],
   newFiles: CodeFile[],
 ): DroppedElementWarning[] {
-  const newByPath = new Map(newFiles.map((f) => [f.path, f]));
+  const previousByPath = new Map(previousFiles.map((f) => [f.path, f]));
+  const emitted = new Map(newFiles.map((f) => [f.path, f]));
+
+  const markupElements = (content: string | undefined): StructuralElement[] =>
+    content === undefined
+      ? []
+      : extractStructuralElements(content).filter((e) => !isNameInferredStructuralKind(e.kind));
+
+  const filesHoldingKindBefore = new Map<string, number>();
+  const filesHoldingKindAfter = new Map<string, number>();
+  const perFile: Array<{
+    path: string;
+    previousElements: StructuralElement[];
+    nextKinds: Set<string>;
+  }> = [];
+
+  for (const [path, next] of emitted) {
+    const previousElements = markupElements(previousByPath.get(path)?.content);
+    const nextKinds = new Set(markupElements(next.content).map((e) => e.kind));
+    for (const element of previousElements) {
+      filesHoldingKindBefore.set(element.kind, (filesHoldingKindBefore.get(element.kind) ?? 0) + 1);
+    }
+    for (const kind of nextKinds) {
+      filesHoldingKindAfter.set(kind, (filesHoldingKindAfter.get(kind) ?? 0) + 1);
+    }
+    perFile.push({ path, previousElements, nextKinds });
+  }
+
   const warnings: DroppedElementWarning[] = [];
-
-  for (const prev of previousFiles) {
-    const next = newByPath.get(prev.path);
-    if (!next) continue;
-
-    const prevElements = extractStructuralElements(prev.content);
-    if (prevElements.length === 0) continue;
-
-    const nextElements = extractStructuralElements(next.content);
-    const nextKinds = new Set(nextElements.map((e) => e.kind));
-
-    const dropped = prevElements.filter((e) => !nextKinds.has(e.kind));
+  for (const { path, previousElements, nextKinds } of perFile) {
+    const dropped = previousElements.filter(
+      (e) =>
+        !nextKinds.has(e.kind) &&
+        (filesHoldingKindAfter.get(e.kind) ?? 0) < (filesHoldingKindBefore.get(e.kind) ?? 0),
+    );
     if (dropped.length > 0) {
-      warnings.push({
-        file: prev.path,
-        droppedElements: dropped,
-        previousElements: prevElements,
-      });
+      warnings.push({ file: path, droppedElements: dropped, previousElements });
     }
   }
 
