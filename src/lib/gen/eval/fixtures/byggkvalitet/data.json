@@ -1,0 +1,961 @@
+{
+  "schemaVersion": 1,
+  "previewSha": "597760aa92cbec93ac4b9dc96cd2351ecb286c83",
+  "sources": {
+    "originalReport": "Tre användarsajter på preview, 1 december 2026",
+    "historicalArchive": "jamforelse",
+    "previewPullRequests": [
+      1872,
+      1873
+    ]
+  },
+  "cases": [
+    {
+      "id": "tenn-ton",
+      "title": "Tenn & Ton",
+      "orders": [
+        {
+          "id": "init",
+          "text": "Bygg hela svenska startsidan för fiktiva Tenn & Ton, en liten verkstad i Malmö för analog ljudutrustning. Ge sajten ett eget redaktionellt uttryck inspirerat av restaurerade mätinstrument: varm elfenbensvit, mörkt kaffe, kopparaccent, monospaced detaljetiketter och tydlig typografi. En sida. Använd exakt en synlig huvudrubrik med texten \"Ge din förstärkare ett andra liv\". Ordmärket ska vara \"Tenn & Ton\". Menyn ska bestå av Tjänster, Så funkar det och Kontakt med ankare till faktiska sektioner. Knappen \"Se hur vi jobbar\" ska rulla till Så funkar det. Visa fakta i sina sektioner: felsökning från 399 kr, normalt besked inom 7–10 arbetsdagar, och kontakt via verkstad@tennochton.example. Visa en liten egen illustration av analog signal eller mätare om det hjälper designen. Håll allt på svenska och fungerande från mobil till desktop. Skapa inget formulär eller bokningssystem.",
+          "baseVersion": null,
+          "provenance": "original",
+          "sha256": "f78de58ae7f5b1ca85be43d21a5b38cb080c56977c70e7f6025d5e20b6cde38b"
+        },
+        {
+          "id": "f1",
+          "text": "Byt exakt den synliga huvudrubriken från \"Ge din förstärkare ett andra liv\" till \"När ljudet får nytt liv\". Ändra bara den synliga huvudrubriken. Behåll allt annat.",
+          "baseVersion": "v1",
+          "provenance": "original",
+          "sha256": "2a74dbe4f981158dcf82f1ee2263a04f0b04ecc5160cc61446b07cb23065a2cc",
+          "contextFile": "app/page.tsx",
+          "requireFullContext": true
+        },
+        {
+          "id": "f2",
+          "text": "Förädla bara startsidans öppningssektion till en modern, redaktionell tolkning av en restaurerad analog mätpanel. Låt rubrik och text stå till vänster och en egen signalillustration stå till höger på desktop. Stapla naturligt på mobil. Lägg i signalillustrationen två tydliga kontroller \"Före service\" och \"Efter service\" som faktiskt byter kurva och läsbart statusläge med mus och tangentbord. Använd befintlig kod, SVG och CSS utan nya npm-beroenden. Sätt den synliga huvudrubriken exakt till \"När ljudet får nytt liv\" i samma öppningssektion eftersom förra ändringen inte sparades. Behåll ordmärket Tenn & Ton, menyn och ankaren, \"Se hur vi jobbar\", 399 kr, 7–10 arbetsdagar och verkstad@tennochton.example. Lämna övriga sektioners innehåll och form orörda.",
+          "baseVersion": "v2",
+          "provenance": "original",
+          "sha256": "02dc1fb3f0090ce77b39f021aa8e9dd2fcbf3b5331e4e3762d381eb9c9720e40",
+          "contextFile": "app/page.tsx",
+          "requireFullContext": true
+        }
+      ],
+      "settings": {
+        "method": "freeform",
+        "intent": "website",
+        "mode": "auto",
+        "model": "gpt-6.2-sol",
+        "modelProfile": "max",
+        "thinking": true,
+        "deepBrief": true,
+        "engine": "own",
+        "scaffold": "landing-page",
+        "pages": 1,
+        "deepBriefModel": "gpt-6.2-sol",
+        "variant": "warm-editorial",
+        "reasoningBudget": null
+      },
+      "sources": [
+        "tenn-ton/kontext.md",
+        "tenn-ton/fore-korlogg.md",
+        "tenn-ton/efter-korlogg.md"
+      ],
+      "runs": [
+        {
+          "id": "original",
+          "previewSha": "de5dfa01d3d55363b9a4d9168389c4124537179a",
+          "outcomes": [
+            {
+              "orderId": "init",
+              "baseVersion": null,
+              "resultVersions": [
+                {
+                  "label": "v1",
+                  "id": "239ae324-3139-46f7-b3e4-8c789915d730",
+                  "fileRevision": null
+                }
+              ],
+              "saved": true,
+              "visible": "Rubrik, pris, ledtid och kontakt synliga.",
+              "protectedDesign": null,
+              "builds": 1,
+              "elapsed": {
+                "seconds": 204,
+                "measure": "från order till render",
+                "approximate": true
+              }
+            },
+            {
+              "orderId": "f1",
+              "baseVersion": "v1",
+              "resultVersions": [],
+              "saved": false,
+              "visible": "Den nya huvudrubriken sparades inte.",
+              "protectedDesign": null,
+              "builds": 0,
+              "elapsed": null,
+              "attempts": 1,
+              "notes": "Snabbändringen avvisades under föregående verifiering."
+            },
+            {
+              "orderId": "f2",
+              "baseVersion": "v1",
+              "resultVersions": [
+                {
+                  "label": "v2",
+                  "id": "2d06e306-c144-4525-9e4e-ecf5477f1d37",
+                  "fileRevision": null
+                }
+              ],
+              "saved": true,
+              "visible": "Panelen växlade med klick och mellanslag. Mejllänken försvann.",
+              "protectedDesign": "Kontaktsektionen ändrades trots bevarandekravet.",
+              "builds": 1,
+              "elapsed": {
+                "seconds": 154,
+                "measure": "från order till render",
+                "approximate": true
+              }
+            }
+          ]
+        },
+        {
+          "id": "rerun",
+          "previewSha": "e9c19184b8ef8398f4dd9bb4c8e50d9a571c6763",
+          "outcomes": [
+            {
+              "orderId": "init",
+              "baseVersion": null,
+              "resultVersions": [
+                {
+                  "label": "v1",
+                  "id": "d3c30587-d1c5-4ed6-8cce-f8e906db24f7",
+                  "fileRevision": "d5212baf9aa9e1a43b9f0f753bdfef68",
+                  "replayFilesSha256": "d98e3852a9471357cd5ba66fd3b49615365fb7a53927fe53e983584fcbec251b"
+                }
+              ],
+              "saved": true,
+              "visible": "Rubriken syntes. Kontaktadressen fanns endast i JSON-LD.",
+              "protectedDesign": null,
+              "builds": 1,
+              "elapsed": {
+                "seconds": 281.651,
+                "measure": "från order till godkännande",
+                "approximate": false
+              }
+            },
+            {
+              "orderId": "f1",
+              "baseVersion": "v1",
+              "resultVersions": [
+                {
+                  "label": "v2",
+                  "id": "f98e0146-aa5e-4af7-9bc1-74682fafc10f",
+                  "fileRevision": "4c756cb65f79fb58464e17cf001ce0a8",
+                  "replayFilesSha256": "409ea23862ddfcf47098fde929b7e5b7a5cfa04553ef553ec58497cf691b5094"
+                }
+              ],
+              "saved": true,
+              "visible": "Ny huvudrubrik renderades.",
+              "protectedDesign": "Enbart huvudrubrikens text i app/page.tsx ändrades.",
+              "builds": 0,
+              "elapsed": {
+                "seconds": 19.794,
+                "measure": "från order till sparad snabbändring",
+                "approximate": false
+              }
+            },
+            {
+              "orderId": "f2",
+              "baseVersion": "v2",
+              "resultVersions": [
+                {
+                  "label": "v3",
+                  "id": "76a59352-5cbe-4766-824e-c56e4f045a24",
+                  "fileRevision": "3dc8d9bfe96393879b3f33b1a6d93f34",
+                  "replayFilesSha256": "6f99728fb06728dd9e0c37e9f0cfda5ac402b607dda30777d35c56368c86e943"
+                },
+                {
+                  "label": "v4",
+                  "id": "24e42ab0-3416-49c5-a342-af2e8e965569",
+                  "fileRevision": "4819b57ea363bf15d38dc81a650418cb",
+                  "replayFilesSha256": "46fadf3a33778893479db37a2fd3093136582449094a060231f5ff857dc4a603"
+                }
+              ],
+              "saved": true,
+              "visible": "Båda versionerna visade panelväxling och kontakt. Mus, touch och tangentbord fungerade efter hydrering.",
+              "protectedDesign": "Utanför öppningen låg källmarkup och CSS fast i v3. V4 bytte ordmärke, tjänsterubrik och pris till Inter vid 1280 px. Vid 375 px låg Fraunces kvar och bildfilerna var identiska.",
+              "builds": 2,
+              "elapsed": {
+                "seconds": 340.834,
+                "measure": "från order till godkänd v4",
+                "approximate": false
+              },
+              "firstPassingElapsed": {
+                "seconds": 216.219,
+                "measure": "från order till godkänd v3",
+                "approximate": false
+              },
+              "extraBuilds": 1,
+              "extraElapsed": {
+                "seconds": 124.615,
+                "measure": "från godkänd v3 till godkänd v4",
+                "approximate": false
+              },
+              "notes": "V4 tillkom automatiskt i samma kundtur efter godkänd v3. Antal runtimeberoenden låg kvar på 28."
+            }
+          ],
+          "notes": "F1 skickades efter att servern godkänt v1. I originalet skickades exakt samma order tidigare och avvisades.",
+          "meteredModelUsage": {
+            "pricedCalls": 16,
+            "unpricedCalls": 0,
+            "microUsd": 924890,
+            "extraBuildMicroUsd": 211046
+          }
+        }
+      ],
+      "evidence": [
+        {
+          "path": "images/tenn-ton-original-v2-desktop.png",
+          "runId": "original",
+          "version": "v2",
+          "route": "/",
+          "device": "desktop",
+          "imageWidth": 1280,
+          "imageHeight": 900,
+          "sha256": "7e7406c75934fba5a7b0df1c83a34898b98139b3a8b39e6956bd1ee7817d9a1d",
+          "provenance": "Tidigare Fly-postcheck. Ursprunglig JPEG återgiven med oförändrade dimensioner i PNG."
+        },
+        {
+          "path": "images/tenn-ton-original-v2-mobile.png",
+          "runId": "original",
+          "version": "v2",
+          "route": "/",
+          "device": "mobile",
+          "imageWidth": 375,
+          "imageHeight": 667,
+          "sha256": "d458af5ccecd945286632084e6cfa8fa2a5c4662ad41c7926124d122f741e6b1",
+          "provenance": "Tidigare Fly-postcheck. Ursprunglig JPEG återgiven med oförändrade dimensioner i PNG."
+        },
+        {
+          "path": "images/tenn-ton-rerun-v3-desktop.png",
+          "runId": "rerun",
+          "version": "v3",
+          "route": "/",
+          "device": "desktop",
+          "imageWidth": 1280,
+          "imageHeight": 900,
+          "sha256": "59c2eb6e77ab5ab066f80f24dc97994b23b3f637641c457b53df5a98c9374801",
+          "provenance": "Fly i Chromium. Första godkända panelversionen."
+        },
+        {
+          "path": "images/tenn-ton-rerun-v3-mobile.png",
+          "runId": "rerun",
+          "version": "v3",
+          "route": "/",
+          "device": "mobile",
+          "imageWidth": 375,
+          "imageHeight": 667,
+          "sha256": "de4ba4c9e2e22bff5a47e02332803aba659b9f2a156e35b467e0f2cbe1e84827",
+          "provenance": "Fly i Chromium. Första godkända panelversionen."
+        },
+        {
+          "path": "images/tenn-ton-rerun-v4-desktop.png",
+          "runId": "rerun",
+          "version": "v4",
+          "route": "/",
+          "device": "desktop",
+          "imageWidth": 1280,
+          "imageHeight": 900,
+          "sha256": "34dbcee76756cfe8cebc2527751174ef13c980a0d53be0f9dcf2384d12c34ef5",
+          "provenance": "Fly i Chromium. Andra byggåtgärden på samma order."
+        },
+        {
+          "path": "images/tenn-ton-rerun-v4-mobile.png",
+          "runId": "rerun",
+          "version": "v4",
+          "route": "/",
+          "device": "mobile",
+          "imageWidth": 375,
+          "imageHeight": 667,
+          "sha256": "de4ba4c9e2e22bff5a47e02332803aba659b9f2a156e35b467e0f2cbe1e84827",
+          "provenance": "Fly i Chromium. Andra byggåtgärden på samma order."
+        }
+      ]
+    },
+    {
+      "id": "linje-eker",
+      "title": "Linje & Eker",
+      "orders": [
+        {
+          "id": "init",
+          "text": "Skapa en komplett svensk webbplats för den fiktiva cykelverkstaden Linje & Eker. Webbplatsen ska ha exakt två sidor: startsidan / och en separat sida /besok med menylänkarna Hem och Besök. Visa samma två konkreta uppgifter tydligt på båda sidor: Pendlarservice 690 kr och öppettider tisdag–fredag 10–18. De ska stå i startsidans tjänstekort och i besökssidans verkstadsinformation. Ge sidan en redaktionell verkstadskänsla med varm benvit bakgrund, koboltblå detaljer och responsiv typografi. En tydlig länk till Besök från startsidan och tillbaka hem från Besök. Inga bokningsflöden eller externa integrationer.",
+          "baseVersion": null,
+          "provenance": "original",
+          "sha256": "4e74552b5848ae90833cc6b0df987bb2b06012ff9916779405c6eb16fc6a10aa"
+        },
+        {
+          "id": "f1",
+          "text": "Vi har ändrat våra villkor. Ändra Pendlarservice från 690 kr till 790 kr och öppettiderna från tisdag–fredag 10–18 till tisdag–fredag 11–19. Uppdatera båda uppgifterna på både startsidan och den separata sidan Besök, så ingen gammal uppgift ligger kvar. Behåll struktur, design, bilder och länkar exakt som nu. Gör bara de här ändringarna.",
+          "baseVersion": "v1",
+          "provenance": "original",
+          "sha256": "ac1545c8ed94e17c5ee382fde7ccb59dd12603c751430ebc974db16dd1328d77",
+          "contextFile": "lib/workshop.ts",
+          "requireFullContext": true
+        },
+        {
+          "id": "f2",
+          "text": "Lägg till en kort utfällbar fråga på sidan Besök. Frågan ska heta ”Kan jag lämna cykeln utan bokning?” och svaret ska vara ”Ja, du kan lämna cykeln under våra öppettider.” Använd en tydlig kontroll som går att öppna och stänga även med tangentbord. Låt frågan vara stängd från början. Ingen förändring på startsidan. Behåll 790 kr, tisdag–fredag 11–19, befintliga bilder, navigation och övrigt innehåll.",
+          "baseVersion": "v2",
+          "provenance": "original",
+          "sha256": "dca39b60edf2dc55a7f62a50395aa39137f7e036d8f48097fb72ff9e341374b6",
+          "contextFile": "app/besok/page.tsx",
+          "requireFullContext": false
+        }
+      ],
+      "settings": {
+        "method": "freeform",
+        "intent": "website",
+        "mode": "auto",
+        "model": "gpt-6.2-sol",
+        "modelProfile": "max",
+        "thinking": true,
+        "deepBrief": true,
+        "engine": "own",
+        "scaffold": "landing-page",
+        "pages": 2,
+        "variant": "warm-local",
+        "reasoningBudget": null
+      },
+      "assets": [
+        {
+          "runId": "rerun",
+          "versions": [
+            "v1",
+            "v2",
+            "v3"
+          ],
+          "file": "app/page.tsx",
+          "role": "huvudfoto",
+          "source": "https://images.unsplash.com/photo-1485965120184-e220f721d03e"
+        }
+      ],
+      "sources": [
+        "linje-eker/fore-korlogg.md",
+        "linje-eker/efter-korlogg.md"
+      ],
+      "runs": [
+        {
+          "id": "original",
+          "previewSha": "de5dfa01d3d55363b9a4d9168389c4124537179a",
+          "outcomes": [
+            {
+              "orderId": "init",
+              "baseVersion": null,
+              "resultVersions": [
+                {
+                  "label": "v1",
+                  "id": null,
+                  "fileRevision": null
+                }
+              ],
+              "saved": true,
+              "visible": "Rätt ursprungsfakta på båda rutterna.",
+              "protectedDesign": null,
+              "builds": 1,
+              "elapsed": {
+                "seconds": 164,
+                "measure": "från order till render",
+                "approximate": true
+              }
+            },
+            {
+              "orderId": "f1",
+              "baseVersion": "v1",
+              "resultVersions": [
+                {
+                  "label": "v2",
+                  "id": "be76faa5-2084-4983-b5fc-de08247c4308",
+                  "fileRevision": null
+                }
+              ],
+              "saved": true,
+              "visible": "Pris och öppettider ändrades på båda rutterna.",
+              "protectedDesign": "Bildadresser, navigation, färg, typsnitt och övrig text bevarades.",
+              "builds": 1,
+              "elapsed": {
+                "seconds": 58,
+                "measure": "från order till render",
+                "approximate": true
+              }
+            },
+            {
+              "orderId": "f2",
+              "baseVersion": "v2",
+              "resultVersions": [],
+              "saved": false,
+              "visible": "FAQ saknades på Besök.",
+              "protectedDesign": null,
+              "builds": 0,
+              "elapsed": null,
+              "attempts": 1,
+              "notes": "Snabbändringen avvisades under verifiering. Klarsvaret uppgav ändå att frågan var sparad."
+            }
+          ]
+        },
+        {
+          "id": "rerun",
+          "previewSha": "e9c19184b8ef8398f4dd9bb4c8e50d9a571c6763",
+          "outcomes": [
+            {
+              "orderId": "init",
+              "baseVersion": null,
+              "resultVersions": [
+                {
+                  "label": "v1",
+                  "id": "e50dfdef-73ec-48e1-91b5-b8fc4d6f0340",
+                  "fileRevision": "4cdd3b00be7d3151bbfaf7d9014991b1",
+                  "replayFilesSha256": "f037c53add98044bc3e3b757b4715f7f53c522f9c27c13408f472cff651efbc8"
+                }
+              ],
+              "saved": true,
+              "visible": "Rätt ursprungsfakta på båda rutterna.",
+              "protectedDesign": null,
+              "builds": 1,
+              "elapsed": {
+                "seconds": 160.47,
+                "measure": "från order till sparning",
+                "approximate": false
+              }
+            },
+            {
+              "orderId": "f1",
+              "baseVersion": "v1",
+              "resultVersions": [
+                {
+                  "label": "v2",
+                  "id": "8e92075e-3e34-4b56-a9f7-f59ae9c6c1da",
+                  "fileRevision": "834c813be03e295f3ec03f80d6dd7f09",
+                  "variant": "warm-editorial",
+                  "replayFilesSha256": "562f0bc27c99079667a35b4658b379026122427262037b4ce3cfeb9609512d3b"
+                }
+              ],
+              "saved": true,
+              "visible": "790 kr och tisdag–fredag 11–19 på båda rutterna.",
+              "protectedDesign": "Enbart lib/workshop.ts ändrades. Telemetrin bytte variant till warm-editorial.",
+              "builds": 1,
+              "elapsed": {
+                "seconds": 58.682,
+                "measure": "från order till sparning",
+                "approximate": false
+              }
+            },
+            {
+              "orderId": "f2",
+              "baseVersion": "v2",
+              "resultVersions": [
+                {
+                  "label": "v3",
+                  "id": "c630e2c3-8fb1-49a7-9aa8-c64fdee0931f",
+                  "fileRevision": "82bd4923a1db0399b5ede334f9769daf",
+                  "replayFilesSha256": "c12dd77fad1b28729fdc728f4690b0c56ee20186ec01c23f87c9727e38cbae60"
+                }
+              ],
+              "saved": true,
+              "visible": "FAQ på Besök fungerade med mus, Enter och mellanslag.",
+              "protectedDesign": "Enbart app/besok/page.tsx ändrades. Startsida och paketmanifest var identiska med v2.",
+              "builds": 0,
+              "elapsed": {
+                "seconds": 101.546,
+                "measure": "från order till sparad snabbändring",
+                "approximate": false
+              },
+              "attempts": 2,
+              "notes": "Första försöket avvisades. Samma kort sparade vid uttryckligt Försök igen."
+            }
+          ],
+          "meteredModelUsage": {
+            "pricedCalls": 11,
+            "unpricedCalls": 0,
+            "microUsd": 409724
+          }
+        }
+      ],
+      "evidence": [
+        {
+          "path": "images/linje-eker-original-v2-desktop.png",
+          "runId": "original",
+          "version": "v2",
+          "route": "/",
+          "device": "desktop",
+          "imageWidth": 1440,
+          "imageHeight": 900,
+          "sha256": "7527fa7380f20d5923f0261a91287cdb09c0a3d9f262c9fe075d4da85381dbf2",
+          "provenance": "Fly. Förekörningens sista sparade version."
+        },
+        {
+          "path": "images/linje-eker-original-v2-mobile.png",
+          "runId": "original",
+          "version": "v2",
+          "route": "/",
+          "device": "mobile",
+          "imageWidth": 390,
+          "imageHeight": 844,
+          "sha256": "a9f64f2b9716236763dbd8d943be7a9389f6b0a4a509f295c8ea1fac8eccf165",
+          "provenance": "Fly. Förekörningens sista sparade version."
+        },
+        {
+          "path": "images/linje-eker-rerun-v1-desktop.png",
+          "runId": "rerun",
+          "version": "v1",
+          "route": "/",
+          "device": "desktop",
+          "imageWidth": 1440,
+          "imageHeight": 900,
+          "sha256": "ea0d5ab429e86aa13c038976d760b7edf73ccd32cddf6b704082dc3f6ad36775",
+          "provenance": "Fly. Omgångens första sparade bild före faktaändringen."
+        },
+        {
+          "path": "images/linje-eker-rerun-v1-mobile.png",
+          "runId": "rerun",
+          "version": "v1",
+          "route": "/",
+          "device": "mobile",
+          "imageWidth": 390,
+          "imageHeight": 844,
+          "sha256": "663846dc0e5029eefb892773609e06152b18403dc4b16a6051c4071862636a96",
+          "provenance": "Fly. Omgångens första sparade bild före faktaändringen."
+        },
+        {
+          "path": "images/linje-eker-rerun-v3-desktop.png",
+          "runId": "rerun",
+          "version": "v3",
+          "route": "/",
+          "device": "desktop",
+          "imageWidth": 1440,
+          "imageHeight": 900,
+          "sha256": "b542a15387da706d6dd97c095f0f2d64ec5af3452d67cd8091adaecf080f644e",
+          "provenance": "Fly. Efter faktaändring och FAQ som endast ändrade Besök."
+        },
+        {
+          "path": "images/linje-eker-rerun-v3-mobile.png",
+          "runId": "rerun",
+          "version": "v3",
+          "route": "/",
+          "device": "mobile",
+          "imageWidth": 390,
+          "imageHeight": 844,
+          "sha256": "aba7f15749974c3f1e778487b0cf090766cbf9f6ddcc4330b0a70a31b314d893",
+          "provenance": "Fly. Efter faktaändring och FAQ som endast ändrade Besök."
+        },
+        {
+          "path": "images/linje-eker-rerun-v3-besok-desktop.png",
+          "runId": "rerun",
+          "version": "v3",
+          "route": "/besok",
+          "device": "desktop",
+          "imageWidth": 1440,
+          "imageHeight": 900,
+          "sha256": "dda753612a0029fec7bee2d10dd664063159e2b9053b07594cdc58c03c3265a3",
+          "provenance": "Fly. FAQ visas på Besök."
+        },
+        {
+          "path": "images/linje-eker-rerun-v3-besok-mobile.png",
+          "runId": "rerun",
+          "version": "v3",
+          "route": "/besok",
+          "device": "mobile",
+          "imageWidth": 390,
+          "imageHeight": 844,
+          "sha256": "c7c5c4c9572691e9597d3330b8ce687c94f41466d1b97dae50269edcdb58cac5",
+          "provenance": "Fly. FAQ visas på Besök."
+        }
+      ]
+    },
+    {
+      "id": "atelje-lyktrutan",
+      "title": "Ateljé Lyktrutan",
+      "orders": [
+        {
+          "id": "init",
+          "text": "Bygg en komplett svensk webbplats på en enda sida för den fiktiva lampverkstaden Ateljé Lyktrutan i Malmö. Ge den ett samtida verkstadsuttryck med mörkt bläckblå grund, varm mässing, distinkt typografi och en egen enkel grafisk lampillustration. Huvudrubriken ska vara Ljus som får leva längre. Huvudknappen Se priser ska länka till prislistan. Visa exakt tre exempelpriser: Felsökning 390 kr, Sladdbyte 590 kr och Restaurering från 990 kr. Visa vad de tre tjänsterna innebär i en mening var, och länka Kontakt till en kort kontaktsektion med hej@lyktrutan.example. Håll allt på samma sida, mobilvänligt och fritt från påhittade omdömen, onlinebokning och e-handel. Välj tekniken själv.",
+          "baseVersion": null,
+          "provenance": "original",
+          "sha256": "556e03b85193cc724cdf3b9a031b85cd713a52e6adc93076be7e22cc924cf402"
+        },
+        {
+          "id": "f1",
+          "text": "Lägg till ett litet interaktivt filter precis över befintliga prislistan. Valen ska heta Alla, Reparation och Restaurering. Alla visar alla tre tjänster, Reparation visar endast Felsökning och Sladdbyte och Restaurering endast Restaurering. Gör valet tydligt, responsivt och tangentbordsstyrt. Använd projektets befintliga shadcn Tabs och en diskret lucide-react-ikon för varje tjänst om de finns tillgängliga. Lägg inte till några nya npm-paket. Behåll färgtema, sidstruktur, rubrik, texter, priser och länkar i övrigt. Genomför ändringen nu.",
+          "baseVersion": "v1",
+          "provenance": "original",
+          "sha256": "75a6cdde56fd553349e6bc151a591eb23e57088033ccdea92c94f30ded86c2b9",
+          "contextFile": "app/page.tsx",
+          "requireFullContext": true
+        },
+        {
+          "id": "f2",
+          "text": "Förfina bara huvudlänken Se priser. När pekaren förs över den ska en diskret mässingsfärgad ljusreflex svepa över länken en gång på ungefär en halv sekund. Den ska kunna spela igen när pekaren lämnar och kommer tillbaka. Behåll en synlig fokusmarkering, låt länken fortsätta gå till prislistan och ge en stilla reflex vid reducerad rörelse. Använd framer-motion för den här effekten om paketet redan finns i projektet, annars CSS, och installera inga npm-paket. Behåll de tre filtren, ikonerna, priserna och resten av sidan. Genomför ändringen nu.",
+          "baseVersion": "v2",
+          "provenance": "original",
+          "sha256": "79f262647ae0b87fbdf1123725a2d7e628b5a7dbe23a1d0e87c08469d87a4d25",
+          "contextFile": "app/page.tsx",
+          "requireFullContext": true
+        }
+      ],
+      "settings": {
+        "method": "freeform",
+        "intent": "website",
+        "mode": "auto",
+        "model": "gpt-6.2-sol",
+        "modelProfile": "max",
+        "thinking": true,
+        "deepBrief": true,
+        "engine": "own",
+        "scaffold": "landing-page",
+        "pages": 1,
+        "variant": "futuristic-investment-landing",
+        "reasoningBudget": null
+      },
+      "sources": [
+        "atelje-lyktrutan/fore-korlogg.md",
+        "atelje-lyktrutan/efter-korlogg.md"
+      ],
+      "runs": [
+        {
+          "id": "original",
+          "previewSha": "de5dfa01d3d55363b9a4d9168389c4124537179a",
+          "outcomes": [
+            {
+              "orderId": "init",
+              "baseVersion": null,
+              "resultVersions": [
+                {
+                  "label": "v1",
+                  "id": "5d1c976a-215c-45b7-b768-8d19ef0cdc30",
+                  "fileRevision": null
+                }
+              ],
+              "saved": true,
+              "visible": "Lampa, priser och ankare syntes. Ingen synlig bokning.",
+              "protectedDesign": null,
+              "builds": 1,
+              "elapsed": {
+                "seconds": 228,
+                "measure": "från order till render",
+                "approximate": true
+              },
+              "notes": "Cal.com-dossier och paket valdes trots bortval. Kalenderkomponenten monterades aldrig."
+            },
+            {
+              "orderId": "f1",
+              "baseVersion": "v1",
+              "resultVersions": [
+                {
+                  "label": "v2",
+                  "id": "41883e0e-54e8-4702-a0ad-4cae2666a12a",
+                  "fileRevision": null
+                }
+              ],
+              "saved": true,
+              "visible": "Tre filterlägen fungerade med vanliga knappar.",
+              "protectedDesign": "Priser, rubriker och länkar bevarades.",
+              "builds": 1,
+              "elapsed": {
+                "seconds": 164,
+                "measure": "från order till render",
+                "approximate": true
+              }
+            },
+            {
+              "orderId": "f2",
+              "baseVersion": "v2",
+              "resultVersions": [
+                {
+                  "label": "v3",
+                  "id": "2e4a3bfe-20df-44fa-8177-aaaf6285ebc2",
+                  "fileRevision": null
+                }
+              ],
+              "saved": true,
+              "visible": "Reflex och prisankare fungerade. Reflexen byggdes i CSS trots befintligt Motion.",
+              "protectedDesign": "Enbart app/globals.css ändrades.",
+              "builds": 1,
+              "elapsed": {
+                "seconds": 58,
+                "measure": "från order till render",
+                "approximate": true
+              }
+            }
+          ]
+        },
+        {
+          "id": "rerun",
+          "previewSha": "e9c19184b8ef8398f4dd9bb4c8e50d9a571c6763",
+          "outcomes": [
+            {
+              "orderId": "init",
+              "baseVersion": null,
+              "resultVersions": [
+                {
+                  "label": "v1",
+                  "id": "c5852b7c-ba31-4c71-b4c2-fc0d14e6827e",
+                  "fileRevision": "5eab49e4ac7edf8be05f4f3328fcd9a6",
+                  "replayFilesSha256": "dcbd80196528de30596b3049586390642e327ed3db7c6e37a6a15926f5654a3a"
+                }
+              ],
+              "saved": true,
+              "visible": "Startsidan renderades. Cal.com uteblev.",
+              "protectedDesign": null,
+              "builds": 1,
+              "elapsed": {
+                "seconds": 111.7,
+                "measure": "modellgenerering",
+                "approximate": false
+              }
+            },
+            {
+              "orderId": "f1",
+              "baseVersion": "v1",
+              "resultVersions": [
+                {
+                  "label": "v2",
+                  "id": "eb14afa7-08c9-4b9c-9e0d-0b1364f8ace0",
+                  "fileRevision": "64c5013ead226b0bc5e802ad9868ce62",
+                  "replayFilesSha256": "efef27b1c13b0580049a4f1a163b1ad79023a57b852e2810a9f87d1b22095a48"
+                }
+              ],
+              "saved": true,
+              "visible": "Knapparna gav 3, 2 och 1 tjänst. Lucide-ikoner renderades.",
+              "protectedDesign": null,
+              "builds": 1,
+              "elapsed": {
+                "seconds": 55.3,
+                "measure": "modellgenerering",
+                "approximate": false
+              }
+            },
+            {
+              "orderId": "f2",
+              "baseVersion": "v2",
+              "resultVersions": [
+                {
+                  "label": "v3",
+                  "id": "5ff9cae5-c068-46a6-b4cf-d92d7a6d496a",
+                  "fileRevision": "d61f3053f0087353ba60c489e0312629",
+                  "replayFilesSha256": "f5ab1fc900aec2d48ef9edcbdab4ac727885a95b626c1dd568df123ef89829db"
+                }
+              ],
+              "saved": true,
+              "visible": "Motion drev cirka 0,5 s reflex med återinträde, fokusmarkering och fungerande ankare. Reducerad rörelse gav stilla reflex.",
+              "protectedDesign": "Filter och priser fungerade. Befintlig paketversion 12.38.0 vidgades till ^12.",
+              "builds": 1,
+              "elapsed": {
+                "seconds": 255.356,
+                "measure": "från order till godkännande",
+                "approximate": false
+              },
+              "modelElapsed": {
+                "seconds": 56.4,
+                "measure": "modellgenerering",
+                "approximate": false
+              }
+            }
+          ],
+          "notes": "Första mobilsvaret saknade CSS. Omladdning och versionsbundna granskningsbilder fungerade.",
+          "meteredModelUsage": {
+            "pricedCalls": 12,
+            "unpricedCalls": 0,
+            "microUsd": 668642
+          }
+        }
+      ],
+      "evidence": [
+        {
+          "path": "images/atelje-lyktrutan-original-v3-desktop.png",
+          "runId": "original",
+          "version": "v3",
+          "route": "/",
+          "device": "desktop",
+          "imageWidth": 1280,
+          "imageHeight": 900,
+          "sha256": "11c5bdd686048e5422ecb1888ee34e5152628d351e8ac12a4e42cf6e748a58b5",
+          "provenance": "Fly. Den ursprungliga slutversionen."
+        },
+        {
+          "path": "images/atelje-lyktrutan-original-v3-mobile.png",
+          "runId": "original",
+          "version": "v3",
+          "route": "/",
+          "device": "mobile",
+          "imageWidth": 375,
+          "imageHeight": 667,
+          "sha256": "d412a8cb333f3d2395fa5b57ced52a83d9fe8d8fae7139abe7701fbb56b90261",
+          "provenance": "Fly. Den ursprungliga slutversionen."
+        },
+        {
+          "path": "images/atelje-lyktrutan-rerun-v3-desktop.png",
+          "runId": "rerun",
+          "version": "v3",
+          "route": "/",
+          "device": "desktop",
+          "imageWidth": 1280,
+          "imageHeight": 900,
+          "sha256": "0d122e4d2afcb627be80b90b63371f9c00e58fc2745be33ef581ccb9caaba721",
+          "provenance": "Fly. Versionsbundna bilder efter laddning av CSS."
+        },
+        {
+          "path": "images/atelje-lyktrutan-rerun-v3-mobile.png",
+          "runId": "rerun",
+          "version": "v3",
+          "route": "/",
+          "device": "mobile",
+          "imageWidth": 375,
+          "imageHeight": 667,
+          "sha256": "d6422cbd9258d0ac6726182da809d7a2993254a6f9d1f9c830dd7ac5832449ed",
+          "provenance": "Fly. Versionsbundna bilder efter laddning av CSS."
+        }
+      ]
+    },
+    {
+      "id": "runa",
+      "title": "Runa Signal",
+      "orders": [
+        {
+          "id": "init",
+          "text": "Bygg en svensk landningssida för Runa Signal, en tjänst för små körer att planera repetitioner. Välj stilvariant bold-startup. Använd varmvit bakgrund, plommonfärgade rubriker och fotografier från repetitionsrum. Visa tre funktioner, en veckovy och en knapp ”Se veckovyn” som fungerar. Utelämna siffersektioner, kundloggor och påståenden om användarantal.",
+          "baseVersion": null,
+          "provenance": "original",
+          "sha256": "700e0480d3765fb79bb940df5bc52d88deb0b77ce3d5068ca9066e2aa2161786"
+        }
+      ],
+      "settings": {
+        "method": "freeform",
+        "intent": "website",
+        "engine": "own",
+        "mode": null,
+        "model": "gpt-6.2-sol",
+        "modelProfile": "max",
+        "thinking": null,
+        "deepBrief": null,
+        "scaffold": "landing-page",
+        "scaffoldSelection": "manual",
+        "requestedVariant": "bold-startup",
+        "variant": "futuristic-investment-landing",
+        "variantSelection": "hash",
+        "inspirationTemplate": "tnZGzubtsTc",
+        "layoutMode": "inspirational",
+        "contextSize": "normal",
+        "reasoningBudget": null
+      },
+      "assets": [
+        {
+          "runId": "original",
+          "versions": [
+            "v1"
+          ],
+          "file": "app/page.tsx",
+          "role": "huvudfoto",
+          "source": "https://images.unsplash.com/photo-1507692049790-de58290a4334"
+        }
+      ],
+      "sources": [
+        "docs/plans/active/2026-11-30-initgenerering/prov/provprotokoll.md",
+        "docs/plans/active/2026-11-30-initgenerering/prov/resultat.md"
+      ],
+      "runs": [
+        {
+          "id": "original",
+          "previewSha": null,
+          "outcomes": [
+            {
+              "orderId": "init",
+              "baseVersion": null,
+              "resultVersions": [
+                {
+                  "label": "v1",
+                  "id": "212d70c3-1801-4167-ac94-e437067b5199",
+                  "fileRevision": "d9dd66984a166c48e2216c0231e95bdb",
+                  "replayFilesSha256": "477b5fd2cfd113115f33a342b465a3e9539b3ea82ff29662da1d767e8cdb0a68"
+                }
+              ],
+              "saved": true,
+              "visible": "Veckovyn gick att öppna. Huvudbilden visade konsertpublik i stället för repetitionsrum.",
+              "protectedDesign": null,
+              "builds": 1,
+              "elapsed": null,
+              "notes": "Koden använde ett direkt Unsplash-ID. Den exakta driftsatta Git-revisionen och tiden är okända."
+            }
+          ]
+        }
+      ],
+      "evidence": [
+        {
+          "path": "images/runa-original-v1-desktop.png",
+          "runId": "original",
+          "version": "v1",
+          "route": "/",
+          "device": "desktop",
+          "imageWidth": 2179,
+          "imageHeight": 1530,
+          "sha256": "c4e7c099babca4809d425583ad3e2f44c5426683e65e33f1005e87d9f3f6bebb",
+          "provenance": "Historiskt spårad bild från initprovet. Bildfilen inkluderar yta utanför den uppmätta 1280 px-vyn."
+        }
+      ],
+      "evidenceGaps": [
+        "Ingen versionsbunden mobilbild hittades i initprovets leverans."
+      ]
+    },
+    {
+      "id": "gnalten",
+      "title": "Gnalten",
+      "orders": [
+        {
+          "id": "init",
+          "text": "Bygg en upplevelsesajt för Gnalten med ett spelbart piano och ett flygande, tredimensionellt objekt. Låt besökaren spela piano direkt på sidan. Ge utformningen, rörelsen och kompositionen ett eget konstnärligt uttryck.",
+          "baseVersion": null,
+          "provenance": "reconstruction",
+          "sha256": "275300550e18138238ec63e6cec032eb6e9102c2b45ae7a3676abeb8701fe6ce"
+        }
+      ],
+      "settings": {
+        "model": "gpt-6-astra",
+        "modelProfile": null,
+        "reasoningBudget": null,
+        "scaffold": "landing-page",
+        "variant": "futuristic-investment-landing",
+        "inspirationTemplate": "tnZGzubtsTc",
+        "uiRecipes": [
+          "@magicui/animated-list"
+        ]
+      },
+      "sources": [
+        "docs/plans/active/2026-12-01-byggkvalitet-och-kundorder/00-master-plan.md#gnalten-som-jämförelsefall"
+      ],
+      "runs": [
+        {
+          "id": "reported",
+          "previewSha": null,
+          "outcomes": [
+            {
+              "orderId": "init",
+              "baseVersion": null,
+              "resultVersions": [],
+              "saved": null,
+              "visible": null,
+              "protectedDesign": null,
+              "builds": null,
+              "elapsed": null,
+              "notes": "Granskaren beskrev egna komponenter och ett piano med webbläsarens ljud-API. Den historiska förhandsvisningen uppgavs ge 404."
+            }
+          ],
+          "observedDate": "2026-11-01"
+        }
+      ],
+      "evidence": [],
+      "evidenceGaps": [
+        "Originalordern uppgavs vara 865 tecken. Den rekonstruerade texten återger bara kända krav.",
+        "Version, bildbevis och effektiv reasoningbudget saknas."
+      ]
+    }
+  ]
+}

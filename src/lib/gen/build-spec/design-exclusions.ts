@@ -1,0 +1,62 @@
+import { isTermFullyNegated } from "@/lib/builder/prompt-negation";
+import type { CustomerDesignDecision } from "@/lib/builder/design-plan";
+
+// Presentation vocabulary includes a restaurant's "Boka bord" CTA, even
+// though that wording alone is not a request for an appointment provider.
+const BOOKING_DIRECTION = /(?<![\p{L}\p{N}])(?:boka|(?:online|tids|bords)?bokning(?:ar(?:na)?|en|s(?:formulär(?:et)?|knapp(?:en)?|kalender(?:n)?|sida(?:n)?|system(?:et)?|flöde(?:t)?|funktion(?:en)?))?|reservera|reservations?|reservations?form|reserve|bookings?|appointments?|book\s+(?:now|online|a(?:n)?\s+(?:table|room|appointment)|your\s+\w+)|cal\.com)(?![\p{L}\p{N}])/iu;
+
+export function proposesBooking(value: unknown): boolean {
+  return typeof value === "string" && BOOKING_DIRECTION.test(value) && !isTermFullyNegated(value, BOOKING_DIRECTION);
+}
+
+// In descriptions, booking may be the customer's business rather than a
+// feature of this website. Instructions and CTA copy still need projection.
+const DESCRIPTIVE_FIELDS = new Set(["oneSentencePitch", "tagline", "targetAudience", "purpose", "metaDescription", "projectTitle", "siteName"]);
+const UI_INSTRUCTION = /^(?:boka|reservera|book|reserve)\s|(?<!\p{L})(?:knapp\p{L}*|cta|button|widget|(?:boknings|booking |reservation )form\p{L}*|lägg till|skapa|placera|implementera|visa|add|create|implement|show|display|place|enable)(?!\p{L})|(?:besökare|gäster|visitors|guests)\s+(?:kan|ska|can|should)\s+(?:boka|book|reserve)/iu;
+const COPY_CLAUSES = /(?<=[.!?;])\s+|\n+|(?:\s+[–—-]\s+|,\s*|\s+(?:och|and)\s+)(?=(?:boka|reservera|book|reserve|lägg till|skapa|placera|add|create|show)\s)/iu;
+const OWNED_FIELDS = new Set(["brandName", "path", "avoid", "customerIntent", "requestedCapabilities", "designCompositions"]);
+
+function projectBookingFreeBrief(brief: Record<string, unknown> | null, excluded: readonly string[]) {
+  if (!brief || !excluded.includes("booking")) return brief;
+
+  function project(value: unknown, key: string): unknown {
+    // The feature registry, route planner and composition resolver project
+    // their own structured fields; "avoid" already negates its contents.
+    if (OWNED_FIELDS.has(key)) return value;
+    if (typeof value === "string") {
+      if (!proposesBooking(value)) return value;
+      const keep = (sentence: string) => !proposesBooking(sentence) ||
+        (DESCRIPTIVE_FIELDS.has(key) && !UI_INSTRUCTION.test(sentence.trim()));
+      const clauses = value.split(COPY_CLAUSES);
+      const kept = clauses.filter(keep);
+      return kept.length === clauses.length ? value : kept.join(" ") || undefined;
+    }
+    if (Array.isArray(value)) {
+      return value.map((entry) => project(entry, key)).filter((entry) => entry !== undefined);
+    }
+    if (value && typeof value === "object") {
+      const record = value as Record<string, unknown>;
+      if (key === "sections" && (proposesBooking(record.type) || proposesBooking(record.heading))) return undefined;
+      return Object.fromEntries(Object.entries(record).flatMap(([field, entry]) => {
+        const kept = project(entry, field);
+        return kept === undefined ? [] : [[field, kept]];
+      }));
+    }
+    return value;
+  }
+  return project(brief, "") as Record<string, unknown>;
+}
+
+/** Project speculative brief values once for planning, codegen and stream metadata. */
+export function projectDesignBrief(
+  brief: Record<string, unknown> | null, excluded: readonly string[], decisions: readonly CustomerDesignDecision[],
+) {
+  const projected = projectBookingFreeBrief(brief, excluded);
+  const visual = projected?.visualDirection;
+  if (!visual || typeof visual !== "object" || !decisions.some(({ aspect }) =>
+      aspect === "typography" || aspect === "palette")) return projected;
+  const direction = { ...visual } as Record<string, unknown>;
+  if (decisions.some(({ aspect }) => aspect === "typography")) delete direction.typography;
+  if (decisions.some(({ aspect }) => aspect === "palette")) delete direction.colorPalette;
+  return { ...projected, visualDirection: direction };
+}

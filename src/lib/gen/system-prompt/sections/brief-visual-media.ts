@@ -11,6 +11,7 @@ import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { ThemeColors, ThemePalette } from "@/lib/builder/theme-presets";
 import { isDomainProfile } from "@/lib/builder/domain-inference";
 import { resolveGuidanceBlocks, type ColorPalette } from "../../guidance-resolvers";
+import { proposesBooking } from "../../build-spec/design-exclusions";
 import type { Brief, DesignReferenceAsset, MediaCatalogItem } from "../types";
 import type { ShadcnUiRecipe } from "../../data/shadcn-ui-recipes";
 import { UI_RECIPE_EXCERPT_LIMITS } from "../../data/shadcn-ui-recipe-limits";
@@ -299,6 +300,7 @@ export function renderGuidanceBlocks(params: {
   themeOverride: ThemeColors | null | undefined;
   toneKeywords: string[];
   styleKeywords: string[];
+  excludedCapabilities?: readonly string[];
 }): string[] {
   const { userPrompt, intent, brief, themeOverride, toneKeywords, styleKeywords } = params;
   // ── Guidance blocks (domain, motion, quality bar) ────────────────────────
@@ -350,19 +352,22 @@ export function renderGuidanceBlocks(params: {
       "",
     );
   }
-  if (guidance.domainStructureHints.length > 0) {
+  const keepHint = (hint: string) => !params.excludedCapabilities?.includes("booking") || !proposesBooking(hint);
+  const structure = guidance.domainStructureHints.filter(keepHint);
+  const contracts = guidance.domainContractHints.filter(keepHint);
+  if (structure.length > 0) {
     parts.push(
       "## Structure Hints",
       "",
-      ...guidance.domainStructureHints.map((h) => `- ${h}`),
+      ...structure.map((h) => `- ${h}`),
       "",
     );
   }
-  if (guidance.domainContractHints.length > 0) {
+  if (contracts.length > 0) {
     parts.push(
       "## Contract & Backend Hints",
       "",
-      ...guidance.domainContractHints.map((h) => `- ${h}`),
+      ...contracts.map((h) => `- ${h}`),
       "",
     );
   }

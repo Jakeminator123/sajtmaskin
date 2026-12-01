@@ -7,6 +7,7 @@ import {
 } from "@/lib/builder/design-plan";
 import { readCustomerIntentForPrompt } from "@/lib/builder/customer-intent";
 import { formatVersionDesignPlan, resolveBuildDesignPlan } from "./design-plan";
+import { projectDesignBrief } from "./design-exclusions";
 
 const imageLed: DesignComposition = {
   direction: "image-led",
@@ -43,6 +44,22 @@ const basic = {
 const initial = { ...basic, assets: [...basic.assets], routes: ["/"], excludedCapabilities: ["booking"] };
 
 describe("version design plans", () => {
+  it("keeps facts, independent instructions and negative copy across nested brief fields", () => {
+    const brief = {
+      brandName: "Boka Bord AB", oneSentencePitch: "Vi utvecklar bokningssystem. Boka bord på sajten.",
+      tagline: "Säsongsmeny vid vattnet – boka bord redan i dag.",
+      imagery: { styleNotes: ["Använd varmt ljus. Lägg till en booking widget."] },
+      seo: { metaDescription: "Ingen bokning på sajten. Boka bord till kvällens meny." },
+      uiNotes: { accessibility: ["Visa menyn.", "Gör bokningsknappen grön."] },
+      avoid: ["Boka bord-knappar"],
+    };
+    expect(projectDesignBrief(brief, [], [])).toBe(brief);
+    expect(projectDesignBrief(brief, ["booking"], [])).toEqual({
+      brandName: "Boka Bord AB", oneSentencePitch: "Vi utvecklar bokningssystem.", tagline: "Säsongsmeny vid vattnet",
+      imagery: { styleNotes: ["Använd varmt ljus."] }, seo: { metaDescription: "Ingen bokning på sajten." },
+      uiNotes: { accessibility: ["Visa menyn."] }, avoid: ["Boka bord-knappar"],
+    });
+  });
   it("uses the chosen composition with one revision and keeps the same customer action and assets", () => {
     const choice: CustomerDesignDecision = {
       action: "change",
@@ -78,6 +95,25 @@ describe("version design plans", () => {
     const prompt = formatVersionDesignPlan(retained, { inherit: true, currentDecisions: [] });
     expect(prompt).toContain("Keep their typography, palette, media, composition and section order");
     expect(prompt).toContain('"booking"');
+  });
+
+  it("keeps a requested booking action and preserves independent choices when booking is removed", () => {
+    const option = { ...typeLed, primaryAction: "Boka bord", signature: "En Boka bord-knapp",
+      sectionOrder: ["Meny", "Boka bord", "Öppettider"] };
+    const brief = { ...initial.brief, primaryCallToAction: "Boka bord", designCompositions: [option] };
+    const booked = resolveBuildDesignPlan({ ...initial, brief, excludedCapabilities: [] });
+    expect(booked?.composition).toEqual(option);
+    const noBooking = resolveBuildDesignPlan({ ...initial, brief, priorPlan: booked, mode: "followUp",
+      considerCompositions: false });
+    expect(noBooking?.composition).toMatchObject({ direction: "type-led", opening: typeLed.opening,
+      sectionOrder: ["Meny", "Öppettider"], mobile: typeLed.mobile });
+    expect(noBooking?.composition?.signature).not.toContain("Boka bord");
+    expect(noBooking?.primaryAction).toBeNull();
+    expect(noBooking?.revision).not.toBe(booked?.revision);
+    const withMenu = resolveBuildDesignPlan({ ...initial, brief: { ...brief,
+      designCompositions: [{ ...option, primaryAction: "Se menyn" }] } });
+    expect(withMenu?.primaryAction).toBe("Se menyn");
+    expect(withMenu?.composition?.primaryAction).toBe("Se menyn");
   });
 
   it("uses saved files as the source for legacy versions with no recorded choices", () => {

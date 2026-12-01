@@ -19,7 +19,7 @@ const inferredFlags = {
 export function detectLiteralCustomerExclusions(prompt: string): string[] {
   return [
     ...(hasFullyNegatedEcommerceIntent(prompt) ? ["ecommerce"] : []),
-    ...(isTermFullyNegated(prompt, /\b(?:onlinebokning|tidsbokning|booking|reservations?)\b/i) ? ["booking"] : []),
+    ...(isTermFullyNegated(prompt, /\b(?:onlinebokning|tidsbokning|bokning|booking|reservations?)\b/i) ? ["booking"] : []),
     ...(isTermFullyNegated(prompt, /\b(?:kontaktformulär(?:et)?|formulär(?:et)?|contact form|forms?)\b/iu) ? ["contact-form"] : []),
     ...(isTermFullyNegated(prompt, /(?:påhittad[e]?|fabricerad[e]?|fabricated|invented|made-up)\s+(?:omdömen|recensioner|testimonials|reviews)/iu) ? ["fabricated-testimonials"] : []),
   ];

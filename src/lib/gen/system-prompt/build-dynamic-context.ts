@@ -369,6 +369,7 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
   parts.push(...renderDesignReferencesBlock(designReferences));
   parts.push(
     ...renderGuidanceBlocks({
+      excludedCapabilities: buildSpec?.designPlan?.excludedCapabilities,
       userPrompt,
       intent,
       brief,
