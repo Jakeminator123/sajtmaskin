@@ -49,10 +49,13 @@ class ThreeCanvasErrorBoundary extends Component<
   }
 }
 
-function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(false);
+function usePrefersReducedMotion(): boolean | null {
+  const [reduced, setReduced] = useState<boolean | null>(null);
   useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return;
+    if (!window.matchMedia) {
+      setReduced(false);
+      return;
+    }
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
     const handler = () => setReduced(mq.matches);
     handler();
@@ -113,7 +116,7 @@ export function ThreeCanvasShell({
     ? { role: "img", "aria-label": ariaLabel }
     : { "aria-hidden": true as const };
 
-  if (canvasLost || isLowEnd || (reducedMotion && decorative)) {
+  if (reducedMotion === null || canvasLost || isLowEnd || (reducedMotion && decorative)) {
     return (
       <div className={className} {...ariaProps}>
         {fallback}
