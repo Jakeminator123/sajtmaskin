@@ -620,8 +620,9 @@ export function createOwnEngineGenerationStream(
         safeEnqueue(
           enc.encode(
             formatSSEEvent("error", {
-              message:
-                "Genereringen stoppades innan sparning eftersom minst en fil såg ut som en delsnutt i stället för en komplett fil.",
+              message: previousFiles?.length
+                ? "Minst en fil var ofullständig. Uppföljningen sparades inte och din tidigare version finns kvar."
+                : "Genereringen stoppades innan sparning eftersom minst en fil såg ut som en delsnutt i stället för en komplett fil.",
             }),
           ),
         );

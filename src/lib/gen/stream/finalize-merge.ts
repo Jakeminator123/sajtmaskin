@@ -4,7 +4,7 @@ import { checkCrossFileImports } from "@/lib/gen/autofix/rules/cross-file-import
 import { fixTypeOnlyModuleDefaultImports } from "@/lib/gen/autofix/rules/type-only-module-default-import-fixer";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { isEnvArtifactPath } from "@/lib/integrations/stub-env-filter";
-import { mergeVersionFilesWithWarnings } from "@/lib/gen/version-file-merge";
+import { mergeVersionFilesWithWarnings, type MergeResult } from "@/lib/gen/version-file-merge";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { warnLog } from "@/lib/utils/debug";
 import { deriveFollowUpStateFromInputs } from "@/lib/gen/follow-up-predicate";
@@ -119,7 +119,9 @@ export interface MergeGeneratedProjectFilesParams {
 
 export interface MergeGeneratedProjectFilesResult {
   filesJson: string;
-  /** Files rejected by shrink-guard — surfaced to user so they know why edits were dropped. */
+  /** A tentative candidate with these findings must be repaired before it can be saved. */
+  incompleteFiles?: MergeResult["incompleteFiles"];
+  /** Retained for the finalized generation output contract. */
   rejectedShrinks: Array<{ file: string; previousSize: number; newSize: number }>;
   /**
    * Files reverted by the structural-elements guard (Element Preservation Guard).
@@ -387,9 +389,29 @@ export function mergeGeneratedProjectFiles({
 
   if (hasMergeablePrevious) {
     const mergeResult = mergeVersionFilesWithWarnings(previousFiles!, generatedFiles, {
-      rejectSignificantShrinks: true,
+      checkCompleteness: true,
       rejectDroppedStructuralElements: true,
     });
+    if (mergeResult.warnings.length > 0) {
+      devLogAppend("in-progress", {
+        type: "merge-warnings",
+        chatId,
+        warnings: mergeResult.warnings,
+      });
+    }
+    if (mergeResult.incompleteFiles?.length) {
+      // Supply the complete proposal as repair context. Policy, stubs and other
+      // transforms run only once a genuinely complete candidate is available.
+      return {
+        filesJson: JSON.stringify(mergeResult.files),
+        incompleteFiles: mergeResult.incompleteFiles,
+        rejectedShrinks: [],
+        rejectedStructural: [],
+        scaffoldDefaultsBlocked: [],
+        missingEmittedEssentials: [],
+        crossFileStubs: [],
+      };
+    }
     const preservedVerbatim = capturePreservedDossierVerbatimSnapshot({
       previousFiles: previousFiles!,
       preservedDossiers: effectivePreservedDossiers,
@@ -410,22 +432,12 @@ export function mergeGeneratedProjectFiles({
       snapshot: preservedVerbatim,
     });
     const mergedFiles = preservedPrepass.files;
-    const rejectedShrinks = mergeResult.warnings
-      .filter((w) => w.type === "significant-shrink")
-      .map((w) => ({ file: w.file, previousSize: w.previousSize, newSize: w.newSize }));
     const rejectedStructural = mergeResult.warnings
       .filter((w) => w.type === "structural-elements-dropped")
       .map((w) => ({
         file: w.file,
         droppedElements: w.droppedElements ?? [],
       }));
-    if (mergeResult.warnings.length > 0) {
-      devLogAppend("in-progress", {
-        type: "merge-warnings",
-        chatId,
-        warnings: mergeResult.warnings,
-      });
-    }
     if (rejectedStructural.length > 0) {
       // Element Preservation Guard fired: log loud so the silent
       // "byt hero till intro" follow-up bug is observable server-side too.
@@ -542,7 +554,7 @@ export function mergeGeneratedProjectFiles({
 
     return {
       filesJson: JSON.stringify(finalDossierResult.files),
-      rejectedShrinks,
+      rejectedShrinks: [],
       rejectedStructural,
       scaffoldDefaultsBlocked: [],
       missingEmittedEssentials: [],

@@ -317,7 +317,7 @@ describe("runLlmFixer merge behavior", () => {
     expect(result.fixedContent).not.toContain("// ... unchanged");
   });
 
-  it("logs partial-response telemetry when incomplete files are excluded", async () => {
+  it("reports incomplete repair files and keeps the original response atomic", async () => {
     const originalLong = "export const longText = `" + "a".repeat(300) + "`;";
     const original = [
       '```ts file="app/page.ts"',
@@ -326,7 +326,10 @@ describe("runLlmFixer merge behavior", () => {
     ].join("\n");
     const llmOutput = [
       '```ts file="app/page.ts"',
-      "export const longText = `short`;",
+      "export const longText = `unclosed;",
+      "```",
+      '```ts file="components/new.ts"',
+      "export const newComponent = true;",
       "```",
     ].join("\n");
     streamTextMock.mockReturnValue({
@@ -338,12 +341,14 @@ describe("runLlmFixer merge behavior", () => {
     expect(result.success).toBe(false);
     expect(result.partial).toBe(true);
     expect(result.incompleteFiles).toHaveLength(1);
-    expect(result.incompleteFiles[0]?.reason).toContain("shrink_below_50pct");
+    expect(result.incompleteFiles[0]?.reason).toBe("invalid_syntax");
+    expect(result.fixedFiles).toEqual([]);
+    expect(result.fixedContent).toBe(original);
     expect(devLogAppendMock).toHaveBeenCalledWith(
       "in-progress",
       expect.objectContaining({
         type: "llm_fixer_partial_response",
-        totalFixedFilesAttempted: 1,
+        totalFixedFilesAttempted: 2,
       }),
     );
   });
