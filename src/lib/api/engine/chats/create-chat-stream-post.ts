@@ -28,6 +28,7 @@ import {
   shouldRunServerAutoBrief,
 } from "@/lib/builder/server-auto-brief-policy";
 import { tryGenerateServerAutoBrief, type BriefTrace } from "@/lib/builder/site-brief-generation";
+import { splitStudioPageCopy, STUDIO_PAGE_COPY_GUIDANCE } from "@/lib/builder/studio-page-outline";
 import { resolveAppProjectIdForRequest } from "@/lib/tenant";
 import {
   checkProjectCapForFirstChat,
@@ -264,6 +265,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           options = restored.data;
         }
         const message = pendingMessage ?? submittedMessage;
+        const studioOrder = splitStudioPageCopy(message);
+        const customerMessage = studioOrder?.customerPrompt ?? message;
         const { attachments, projectId, system, modelId = DEFAULT_MODEL_ID, thinking, imageGenerations,
           materializeImages, chatPrivacy, meta } = options;
         const requestAttachments = normalizeRequestAttachments(attachments);
@@ -295,7 +298,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             });
         const auditHints = auditPayload ? deriveAuditInitHints(auditPayload) : null;
         const auditContext = auditPayload ? buildAuditBriefContext(auditPayload) : undefined;
-        const codegenMessage = auditPayload ? buildAuditCodegenPrompt(auditPayload) : message;
+        const codegenMessage = auditPayload ? buildAuditCodegenPrompt(auditPayload) : customerMessage;
         if (auditHints) {
           parsedMeta = {
             ...parsedMeta,
@@ -343,8 +346,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           promptSourcePreservePayload: metaPromptSourcePreservePayload,
         });
         const strategyMeta = promptOrchestration.strategyMeta;
-        let optimizedMessage = promptOrchestration.finalMessage;
-        const trimmedSystemPrompt = typeof system === "string" ? system.trim() : "";
+        // Content approved in the sketch reaches the model without becoming input to feature and route detection.
+        let optimizedMessage = [promptOrchestration.finalMessage, studioOrder?.pageCopy].filter(Boolean).join("\n\n");
+        const trimmedSystemPrompt = [system?.trim(), studioOrder && STUDIO_PAGE_COPY_GUIDANCE].filter(Boolean).join("\n\n");
         const hasSystemPrompt = Boolean(trimmedSystemPrompt);
         const resolvedThinking =
           typeof thinking === "boolean" ? thinking : getDefaultThinkingEnabled();
@@ -429,7 +433,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           ? metaBuildIntent === "template" ? null : getScaffoldById(SCAFFOLD_OFF_BASELINE_ID)
           : parsedMeta.scaffoldMode === "manual" && parsedMeta.scaffoldId
             ? getScaffoldById(parsedMeta.scaffoldId)
-            : matchScaffold(message, metaBuildIntent);
+            : matchScaffold(customerMessage, metaBuildIntent);
         // Same intent guard orchestration applies (`resolve-base`). Without it an
         // explicit Hemsida choice could still let app vocabulary steer the Deep
         // Brief toward `dashboard`, while orchestration rejects that scaffold and
@@ -461,7 +465,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
               : null) ??
             resolveVariantForStyleChoice(preMatchScaffold.id, parsedMeta.styleChoiceHint) ??
             pickScaffoldVariant({
-              prompt: message,
+              prompt: customerMessage,
               scaffoldId: preMatchScaffold.id,
               // Byggval (init controls): structured style keywords steer the
               // keyword pre-match so brief hints and the pinned variant agree
@@ -488,10 +492,10 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           designThemePreset: parsedMeta.designThemePreset ?? "off",
           themeColors: parsedMeta.themeColors,
         }, variantHints);
-        const initCapabilities = inferCapabilities(message);
+        const initCapabilities = inferCapabilities(customerMessage);
         const initCapabilityDetection = mergeDossierIdCapabilities(
-          detectFollowUpCapabilities(message, { mode: "init" }),
-          message,
+          detectFollowUpCapabilities(customerMessage, { mode: "init" }),
+          customerMessage,
           (id) => getDossierById(id)?.capability ?? null,
         );
         let serverAutoBrief: Record<string, unknown> | null = null;
@@ -504,13 +508,13 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             promptSourcePreservePayload: metaPromptSourcePreservePayload,
             promptType: strategyMeta.promptType,
             orchestrationReason: strategyMeta.reason,
-            prompt: message,
+            prompt: customerMessage,
             buildIntent: metaBuildIntent,
           })
         ) {
           const autoBriefStartedAt = Date.now();
           const generated = await tryGenerateServerAutoBrief({
-            prompt: message,
+            prompt: customerMessage,
             modelTier: resolvedModelTier,
             assistModelHint,
             imageGenerations: resolvedImageGenerations,
@@ -730,18 +734,18 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           const planOrchestrationStartedAt = Date.now();
           const planOrchestration = await prepareGenerationContext({
             prompt: optimizedMessage,
-            rawPrompt: message,
+            rawPrompt: customerMessage,
             // 2026-04-22 follow-up audit: plan mode saknade tidigare samma
             // rå-signalpaket som huvudflödet fick i fix 07#1 — route-plan,
             // BuildSpec, contracts, capability- och scaffold-match drevs av
             // wrappad `optimizedMessage` i plan-LLM:n medan senare codegen
             // fick rå `message`. Det riskerade planner-vs-codegen-drift när
             // filkontext/bilagor i wrappen drog klassifiering åt annat håll.
-            routePlanPrompt: message,
-            buildSpecPrompt: message,
-            contractsPrompt: message,
-            scaffoldMatchPrompt: message,
-            capabilitiesPrompt: message,
+            routePlanPrompt: customerMessage,
+            buildSpecPrompt: customerMessage,
+            contractsPrompt: customerMessage,
+            scaffoldMatchPrompt: customerMessage,
+            capabilitiesPrompt: customerMessage,
             capabilities: initCapabilities,
             requestedDossierCapabilities: initCapabilityDetection.capabilityIds,
             requestedCapabilityTiers: initCapabilityDetection.tierByCapability,
@@ -946,7 +950,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
 
           const orchestrationInput = {
             prompt: optimizedMessage,
-            rawPrompt: message,
+            rawPrompt: customerMessage,
             // Bug 07#1 (2026-04-22 audit): init tappade tidigare alla rå-prompt-
             // fält som follow-up skickar explicit. Det innebar att route-plan,
             // build-spec och contract-inferens i init gick på `optimizedMessage`
@@ -954,14 +958,14 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             // på rå `message`. Samma användaravsikt kunde därför få olika
             // BuildSpec/route/contract-beslut beroende på mode. Spegla follow-
             // upens rå-källor så signalerna blir konsekventa.
-            routePlanPrompt: message,
-            buildSpecPrompt: message,
-            contractsPrompt: message,
-            scaffoldMatchPrompt: message,
+            routePlanPrompt: customerMessage,
+            buildSpecPrompt: customerMessage,
+            contractsPrompt: customerMessage,
+            scaffoldMatchPrompt: customerMessage,
             // QW-1: capability inference (needsAuth/needsEcommerce/needsCharts…)
             // är keyword-baserad. Använd rå user-message så bifogade text-utdrag
             // (PDFs/.docx) inte triggar capabilities som skuggar prompt-intent.
-            capabilitiesPrompt: message,
+            capabilitiesPrompt: customerMessage,
             requestedDossierCapabilities: initCapabilityDetection.capabilityIds,
             requestedCapabilityTiers: initCapabilityDetection.tierByCapability,
             buildIntent: engineIntent,

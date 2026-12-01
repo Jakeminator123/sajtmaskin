@@ -6,6 +6,7 @@ import { debugLog, errorLog } from "@/lib/utils/debug";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { flushPendingUsageWrites, getLlmUsageContext, runWithLlmUsageContext, setLlmUsageContext } from "@/lib/observability/llm-usage";
 import { normalizeAssistModel } from "@/lib/builder/prompt-assist";
+import { splitStudioPageCopy } from "@/lib/builder/studio-page-outline";
 import {
   buildBriefTrace,
   briefRequestSchema,
@@ -110,7 +111,7 @@ export async function POST(req: Request) {
       }
 
       const {
-        prompt,
+        prompt: submittedPrompt,
         provider,
         model,
         temperature,
@@ -129,6 +130,7 @@ export async function POST(req: Request) {
         designThemePreset,
         themeColors,
       } = parsed.data;
+      const prompt = splitStudioPageCopy(submittedPrompt)?.customerPrompt ?? submittedPrompt;
       const normalizedModel = normalizeAssistModel(model);
       const briefSource = source?.trim() || "unspecified_client";
       const buildChoices: BriefBuildChoicesInput = {
