@@ -28,6 +28,7 @@ export type ImageSourceSpan = ImageLiteralSpan & {
     props: ImageLiteralSpan[];
     propsEnd: number;
     creditAt?: number;
+    hasCaption?: boolean;
     unoptimized?: ImageLiteralSpan;
   };
 };
@@ -193,7 +194,7 @@ export function collectJsxImageSources(
       if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) return false;
       const opening = ts.isJsxElement(node) ? node.openingElement : node;
       const name = opening.tagName.getText(source);
-      if (name === "figcaption" && jsxAttribute(opening, "data-stock-photo-credit")) return true;
+      if ((name === "figcaption" || name === "span") && jsxAttribute(opening, "data-stock-photo-credit")) return true;
       if (["a", "button", "input", "select", "textarea", "summary", "iframe", "video", "audio"].includes(name) ||
           ["href", "onClick", "tabIndex", "role"].some((attr) => jsxAttribute(opening, attr))) return false;
       if (name === "figcaption") {
@@ -257,6 +258,8 @@ export function collectJsxImageSources(
       props,
       propsEnd: element.attributes.end,
       creditAt: frame?.openingElement.end,
+      hasCaption: frame?.children.some((child) =>
+        ts.isJsxElement(child) && child.openingElement.tagName.getText(source) === "figcaption"),
       unoptimized: unoptimized && { start: unoptimized.getStart(source), end: unoptimized.end },
     };
   }

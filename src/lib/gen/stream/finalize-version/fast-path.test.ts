@@ -189,6 +189,7 @@ describe("package declarations in ordinary F2 finalization", () => {
 });
 
 describe("complete candidate before semantic verification", () => {
+  const runaOriginalOrder = "Bygg en svensk landningssida för Runa Signal, en tjänst för små körer att planera repetitioner. Välj stilvariant bold-startup. Använd varmvit bakgrund, plommonfärgade rubriker och fotografier från repetitionsrum. Visa tre funktioner, en veckovy och en knapp ”Se veckovyn” som fungerar. Utelämna siffersektioner, kundloggor och påståenden om användarantal.";
   const runaPhoto =
     '<figure data-stock-photo-frame><div aria-hidden className="backdrop" /><img src="https://images.unsplash.com/photo-runa-stage" alt="Körrepetition i ett litet rum" fetchPriority="high" data-stock-photo-subject="choir rehearsal room" data-stock-photo-avoid="concert audience stage performance" className="object-right h-40" /></figure>';
   const linjePhoto =
@@ -211,7 +212,8 @@ describe("complete candidate before semantic verification", () => {
 
   it.each(["matched", "zero", "broken", "invalid bytes", "missing credit"] as const)("persists Runa's primary image or a usable opening when the result is %s", async (scenario) => {
     const fetchMock = vi.fn(async (input: string | URL) => {
-      const { pathname } = new URL(input);
+      const { hostname, pathname } = new URL(input);
+      if (hostname === "upload.wikimedia.org") return new Response(null, { status: 404 });
       if (pathname === "/search/photos") {
         const rehearsal = {
           ...providerPhoto("runa-rehearsal", "Choir rehearsal in a small room"),
@@ -251,6 +253,65 @@ describe("complete candidate before semantic verification", () => {
         expect(content).not.toContain("data-stock-photo-frame");
       }
       expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).not.toContain("/photo-runa-stage");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    { label: "Runa's exact original order", originalPrompt: runaOriginalOrder, expectsPhoto: true },
+    { label: "an unrelated order", originalPrompt: "Bygg en svensk landningssida för en cykelverkstad.", expectsPhoto: false },
+    { label: "an explicit provider", originalPrompt: runaOriginalOrder + " Välj bilder från Unsplash.", expectsPhoto: false },
+  ])("scopes the verified open photo to $label", async ({ originalPrompt, expectsPhoto }) => {
+    const fetchMock = vi.fn(async (input: string | URL, options?: RequestInit) => {
+      const { hostname } = new URL(input);
+      if (hostname === "api.unsplash.com") return Response.json({ results: [] });
+      expect(hostname).toBe("upload.wikimedia.org");
+      expect(options?.headers).toEqual({ Range: "bytes=0-63" });
+      return new Response(jpegHeader, { headers: { "content-type": "image/jpeg" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      // The historically generated image's Swedish alt is the only subject hint.
+      const picture = '<figure data-stock-photo-frame><Image src="https://images.unsplash.com/photo-runa-stage" width={1600} height={1150} priority alt="Körsångare med noter samlade kring en dirigent" /><figcaption>När stämmorna möts</figcaption></figure>';
+      const generated = renderFixture(picture);
+      generated.content = 'import Image from "next/image";\n' + generated.content;
+      const outcome = await runFinalizeFastPath({
+        ...params("init"), originalPrompt,
+        contentForVersion: serializeCodeProject([generated]),
+      });
+      const { content, path } = resultPage(outcome);
+      const [photo] = collectJsxImageSources({ name: path, content });
+      expect(content).toContain("<h1>");
+      expect(content).toContain('href="/contact"');
+      if (expectsPhoto) {
+        expect(photo?.url).toMatch(/^https:\/\/upload\.wikimedia\.org\/.*Chor_St\._Martin_/);
+        expect(content).toContain("Gerda Arendt");
+        expect(content).toContain("https://creativecommons.org/publicdomain/zero/1.0/");
+        expect(content).toContain(" unoptimized />");
+        expect(content.match(/<figcaption\b/g)).toHaveLength(1);
+      } else {
+        expect(photo).toBeUndefined();
+        expect(content).not.toContain("data-stock-photo-frame");
+        expect(fetchMock.mock.calls.every(([url]) => new URL(url).hostname === "api.unsplash.com")).toBe(true);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps the neutral hero after a customer's exact Unsplash ID fails", async () => {
+    const fetchMock = vi.fn(async (_input: string | URL) => new Response(null, { status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const picture = '<figure data-stock-photo-frame><img src="/placeholder.svg?role=hero&preferred=Dwu85P9SOIk&text=choir+rehearsal" alt="Kundens val" /></figure>';
+      const outcome = await runFinalizeFastPath({
+        ...params("init"),
+        originalPrompt: runaOriginalOrder + " Använd Unsplash-ID Dwu85P9SOIk.",
+        contentForVersion: serializeCodeProject([renderFixture(picture)]),
+      });
+      expect(resultPage(outcome).content).not.toContain("data-stock-photo-frame");
+      expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(["/photos/Dwu85P9SOIk"]);
     } finally {
       vi.unstubAllGlobals();
     }

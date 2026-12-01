@@ -6,6 +6,8 @@ import {
   searchUnsplash,
   type UnsplashPhoto,
 } from "./unsplash-stock-photos";
+import { hasStockPhotoBytes } from "./stock-photo-probe";
+import { matchingVerifiedStockPhoto, type StockPhotoCredit } from "./verified-stock-photos";
 
 export type StockPhotoRole = "hero" | "gallery-lead";
 export function readStockPhotoRole(value: string | undefined): StockPhotoRole | undefined {
@@ -29,6 +31,13 @@ type PriorityStockPhoto = {
   preferred?: string;
   explicitId?: string;
   directUrl?: string;
+};
+
+type PhotoSelection = {
+  url: string;
+  query: string;
+  credit: StockPhotoCredit;
+  downloadLocation?: string;
 };
 
 const STOP_WORDS = new Set(["the", "and", "with", "for", "from", "photo", "image", "picture", "showing"]);
@@ -68,14 +77,19 @@ function rankPhoto(photo: UnsplashPhoto, intent: PriorityStockPhoto): number {
   return coverage * 10 + retained + Math.min(moodMatches, 2) * 0.25 + (matchedDirect ? 0.1 : 0);
 }
 
-/** Rank the provider's metadata and crop feasibility. The rendered live review owns pixel evidence. */
-export async function resolvePriorityStockPhoto(intent: PriorityStockPhoto, accessKey: string) {
-  if (intent.explicitId) {
-    const photo = await lookupUnsplashPhoto(intent.explicitId, accessKey);
-    if (!photo?.credit) return null;
-    const url = buildUnsplashUrl(photo.rawUrl, Math.max(intent.width, intent.mobileWidth));
-    return await isUsableUnsplashPhoto(url) ? { photo, url, query: intent.explicitId } : null;
-  }
+async function availableUnsplashPhoto(
+  photo: UnsplashPhoto | null,
+  intent: PriorityStockPhoto,
+  query: string,
+): Promise<PhotoSelection | null> {
+  if (!photo?.credit) return null;
+  // Keep the source uncropped so responsive object-fit can use the full composition.
+  const url = buildUnsplashUrl(photo.rawUrl, Math.max(intent.width, intent.mobileWidth));
+  if (!await isUsableUnsplashPhoto(url)) return null;
+  return { url, query, credit: photo.credit, downloadLocation: photo.downloadLocation };
+}
+
+async function findUnsplashPhoto(intent: PriorityStockPhoto, accessKey: string) {
   const query = buildUnsplashSearchCandidates(intent.subject)[0];
   if (!query || !accessKey) return null;
   const [preferred, search] = await Promise.all([
@@ -92,10 +106,27 @@ export async function resolvePriorityStockPhoto(intent: PriorityStockPhoto, acce
     .filter(({ score }) => score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, 3);
-  const viable = await Promise.all(ranked.map(async ({ photo }) => {
-    // Keep the source uncropped so responsive object-fit can use the full composition.
-    const url = buildUnsplashUrl(photo.rawUrl, Math.max(intent.width, intent.mobileWidth));
-    return await isUsableUnsplashPhoto(url) ? { photo, url, query } : null;
-  }));
+  const viable = await Promise.all(ranked.map(({ photo }) => availableUnsplashPhoto(photo, intent, query)));
   return viable.find((photo) => photo !== null) ?? null;
+}
+
+/** Match provider metadata, then consider a manually verified open photo. */
+export async function resolvePriorityStockPhoto(
+  intent: PriorityStockPhoto,
+  accessKey: string,
+  order: string,
+): Promise<PhotoSelection | null> {
+  if (intent.explicitId) {
+    const photo = await lookupUnsplashPhoto(intent.explicitId, accessKey);
+    return availableUnsplashPhoto(photo, intent, intent.explicitId);
+  }
+  const selected = await findUnsplashPhoto(intent, accessKey);
+  if (selected) return selected;
+  if (intent.role !== "hero") return null;
+  const verified = matchingVerifiedStockPhoto(intent.subject, order, [
+    { width: intent.width, height: intent.height },
+    { width: intent.mobileWidth, height: intent.mobileHeight },
+  ]);
+  if (!verified || !await hasStockPhotoBytes(new URL(verified.url))) return null;
+  return { url: verified.url, query: verified.subject, credit: verified.credit };
 }

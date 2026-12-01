@@ -336,6 +336,7 @@ export async function runFinalizeFastPath(params: {
       const imgResult = await materializeImages(candidates, {
         maxReplacements,
         explicitUnsplashId: readExplicitUnsplashPhotoId(originalPrompt ?? ""),
+        originalPrompt,
       });
       const imageCounts = {
         replacedCount: imgResult.replacedCount,

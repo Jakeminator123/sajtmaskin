@@ -8,7 +8,8 @@ import {
 } from "@/lib/utils/image-jsx-sources";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import { readStockPhotoRole, STOCK_PHOTO_FALLBACK } from "./priority-stock-photo";
-import { readExplicitUnsplashPhotoId, trustedUnsplashUrl, type UnsplashCredit } from "./unsplash-stock-photos";
+import { readExplicitUnsplashPhotoId, trustedUnsplashUrl } from "./unsplash-stock-photos";
+import type { StockPhotoCredit } from "./verified-stock-photos";
 
 type LiteralEdit = { span: ImageLiteralSpan; value?: string; raw?: string };
 const JSX_FILE = /\.[jt]sx?$/i;
@@ -95,7 +96,7 @@ export function applyStockPhotoFallback(content: string) {
   }));
 }
 
-export function addStockPhotoCredits(content: string, credits: ReadonlyMap<string, UnsplashCredit>) {
+export function addStockPhotoCredits(content: string, credits: ReadonlyMap<string, StockPhotoCredit>) {
   if (!credits.size) return content;
   return editJsx(content, ({ content: file }, refs) => refs.flatMap((ref): LiteralEdit[] => {
     const credit = credits.get(ref.url);
@@ -103,8 +104,10 @@ export function addStockPhotoCredits(content: string, credits: ReadonlyMap<strin
     if (!credit || !slot) return [];
     const { photo, creditAt, propsEnd } = slot;
     const previous = file.slice(photo.start, photo.end);
-    const linked = `Foto: <a href={${JSON.stringify(credit.profile)}}>{${JSON.stringify(credit.name)}}</a> på <a href="https://unsplash.com/?utm_source=sajtmaskin&amp;utm_medium=referral">Unsplash</a>`;
-    const style = 'style={{ position: "relative", zIndex: 1, background: "#111", color: "#fff", fontSize: "0.75rem", padding: "0.2rem 0.4rem" }}';
+    const linked = "profile" in credit
+      ? `Foto: <a href={${JSON.stringify(credit.profile)}}>{${JSON.stringify(credit.name)}}</a> på <a href="https://unsplash.com/?utm_source=sajtmaskin&amp;utm_medium=referral">Unsplash</a>`
+      : `Foto: <a href={${JSON.stringify(credit.source)}}>{${JSON.stringify(credit.name)}}</a> · <a href={${JSON.stringify(credit.licenseUrl)}}>{${JSON.stringify(credit.license)}}</a>`;
+    const style = 'style={{ display: "block", position: "relative", zIndex: 1, background: "#111", color: "#fff", fontSize: "0.75rem", padding: "0.2rem 0.4rem" }}';
     const alreadyCredited = previous.includes("data-stock-photo-credit");
     const edits: LiteralEdit[] = [];
     if (slot.tag === "Image") {
@@ -115,9 +118,10 @@ export function addStockPhotoCredits(content: string, credits: ReadonlyMap<strin
     }
     if (alreadyCredited) return edits;
     if (creditAt !== undefined) {
+      const tag = slot.hasCaption ? "span" : "figcaption";
       edits.push({
         span: { start: creditAt, end: creditAt },
-        raw: `<figcaption data-stock-photo-credit ${style}>${linked}</figcaption>`,
+        raw: `<${tag} data-stock-photo-credit ${style}>${linked}</${tag}>`,
       });
     } else {
       edits.push(

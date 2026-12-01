@@ -9,9 +9,9 @@ import {
   searchUnsplash,
   trackUnsplashDownload,
   trustedUnsplashUrl,
-  type UnsplashCredit,
   type UnsplashSearchFailReason,
 } from "./unsplash-stock-photos";
+import type { StockPhotoCredit } from "./verified-stock-photos";
 import { readStockPhotoRole, resolvePriorityStockPhoto, STOCK_PHOTO_FALLBACK } from "./priority-stock-photo";
 
 // Match complete quoted URL literals or the argument of an unquoted CSS url().
@@ -87,12 +87,13 @@ export interface MaterializeResult {
   queries: string[];
   /** URLs that were freshly resolved from Unsplash -- safe to skip HEAD-check. */
   resolvedUrls: Set<string>;
-  credits: Map<string, UnsplashCredit>;
+  credits: Map<string, StockPhotoCredit>;
 }
 
 export interface MaterializeImagesOptions {
   maxReplacements?: number;
   explicitUnsplashId?: string;
+  originalPrompt?: string;
 }
 
 export const DEFAULT_IMAGE_MATERIALIZATION_LIMIT = 3;
@@ -103,7 +104,7 @@ type ImageResolution = {
   url: string;
   queryUsed: string;
   source: "search" | "fallback";
-  credit?: UnsplashCredit;
+  credit?: StockPhotoCredit;
 };
 
 type PlaceholderMatch = {
@@ -243,13 +244,13 @@ export async function materializeImages(
     async ({ cacheKey, match }) => {
       if (match.priority) {
         const selected = prioritySearchKeys.has(cacheKey)
-          ? await resolvePriorityStockPhoto(match.priority, accessKey)
+          ? await resolvePriorityStockPhoto(match.priority, accessKey, options.originalPrompt ?? "")
           : null;
-        if (selected?.photo.downloadLocation) {
-          trackUnsplashDownload(selected.photo.downloadLocation, accessKey);
+        if (selected?.downloadLocation) {
+          trackUnsplashDownload(selected.downloadLocation, accessKey);
         }
         seen.set(cacheKey, selected
-          ? { url: selected.url, queryUsed: selected.query, source: "search", credit: selected.photo.credit }
+          ? { url: selected.url, queryUsed: selected.query, source: "search", credit: selected.credit }
           : { url: STOCK_PHOTO_FALLBACK, queryUsed: match.text, source: "fallback" });
         return;
       }
@@ -345,7 +346,7 @@ export async function materializeImages(
     queries,
     resolvedUrls: new Set([...seen.values()]
       .filter((resolution) => resolution.source === "search").map((resolution) => resolution.url)),
-    credits: new Map<string, UnsplashCredit>([...seen.values()]
+    credits: new Map<string, StockPhotoCredit>([...seen.values()]
       .flatMap(({ url, credit }) => credit ? [[url, credit]] : [])),
   };
 }
