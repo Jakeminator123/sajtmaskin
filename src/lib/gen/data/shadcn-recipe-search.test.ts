@@ -16,6 +16,7 @@ import {
   detectSectionTypes,
   fetchOfficialIndexForResolver,
   isShadcnResolverSearchEnabled,
+  loadCommunitySeedEntries,
   type CommunityRegistryDescriptor,
   type CommunitySeedEntry,
 } from "./shadcn-recipe-search";
@@ -266,6 +267,40 @@ describe("detectSectionTypes", () => {
     ];
     for (const { prompt, section } of probes) {
       expect(detectSectionTypes(prompt), prompt).toContain(section);
+    }
+  });
+
+  it("detects an about section from phrases, not from the bare word", () => {
+    expect(detectSectionTypes("En sida med Om oss och kontakt")).toContain("about");
+    expect(detectSectionTypes("Add an About us page")).toContain("about");
+    expect(detectSectionTypes("a site about dogs")).not.toContain("about");
+    expect(detectSectionTypes("Skriv om texten på startsidan")).not.toContain("about");
+  });
+
+  it("covers every @shadcnblocks section key in the seed, so no seeded pool is unreachable", () => {
+    const seed = loadCommunitySeedEntries().find((entry) => entry.namespace === "@shadcnblocks");
+    const sectionKeys = Object.keys(seed?.sectionMappings ?? {});
+    expect(sectionKeys.length).toBeGreaterThan(0);
+    const promptBySection: Record<string, string> = {
+      hero: "hero",
+      features: "feature",
+      pricing: "pricing",
+      testimonials: "testimonial",
+      cta: "call to action",
+      faq: "faq",
+      footer: "footer",
+      navbar: "navbar",
+      contact: "kontakt",
+      about: "om oss",
+      stats: "statistik",
+      team: "teamet",
+      "logo-cloud": "kundloggor",
+      integrations: "integrationer",
+    };
+    for (const key of sectionKeys) {
+      const prompt = promptBySection[key];
+      expect(prompt, `no probe for seeded section "${key}"`).toBeDefined();
+      expect(detectSectionTypes(prompt!), key).toContain(key);
     }
   });
 });

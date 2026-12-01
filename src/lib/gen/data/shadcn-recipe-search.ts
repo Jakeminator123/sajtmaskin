@@ -131,6 +131,8 @@ export function detectSectionTypes(prompt: string): string[] {
     { terms: ["footer", "sidfot"], sectionType: "footer" },
     { terms: ["navbar", "navigation", "header", "meny"], sectionType: "navbar" },
     { terms: ["contact", "kontakt", "skicka meddelande"], sectionType: "contact" },
+    // Phrases only: bare "about"/"om" are ordinary words ("a site about dogs").
+    { terms: ["about us", "about section", "om oss", "om företaget"], sectionType: "about" },
     { terms: ["stats", "statistik", "siffror", "metrics", "kpi"], sectionType: "stats" },
     { terms: ["team", "teamet", "medarbetare"], sectionType: "team" },
     {
