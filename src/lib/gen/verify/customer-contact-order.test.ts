@@ -57,6 +57,10 @@ describe("explicit public contact address", () => {
     "Byt kontaktmejlen från: " + address,
     "Ändra e-postadressen, nuvarande: " + address,
     "Byt kontaktmejlen: " + address + " är den gamla adressen.",
+    "Byt kontaktmejlen: info@firman.se fungerar inte längre",
+    "Byt kontaktmejlen: " + address + ", använd inte den.",
+    "Byt kontaktmejlen, fel adress: " + address,
+    "Ändra inte e-postadressen: " + address,
     "Byt e-postadressen: " + address + " eller hej@firman.se",
   ])("leaves an old or ambiguous address out of the replacement requirements (%s)", (prompt) => {
     expect(readCustomerContactOrder(prompt).visible).toEqual([]);

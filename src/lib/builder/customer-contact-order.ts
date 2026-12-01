@@ -10,7 +10,9 @@ const CONTACT_VIA = /\b(?:kontakt via|kontakt(?:a)? oss (?:via|på)|contact (?:u
 const DISPLAY = /(?<![\p{L}\d])(?:visa|skriv ut|publicera|länka|lägg till|render|display|show|list|include|make visible)\b/iu;
 const CLICKABLE = /klickbar|clickable|mailto:|länka|link to/i;
 const REPLACE = /(?<![\p{L}\d])(?:byt|ersätt|ändra|replace|change|update)\b/iu;
+const NEGATED_REPLACE = /(?<![\p{L}\d])(?:(?:byt|ersätt|ändra)\s+(?:inte|aldrig)|(?:do not|don['’]t|never)\s+(?:replace|change|update))(?![\p{L}\d])/iu;
 const OLD_CONTACT_VALUE = /(?<![\p{L}\d])(?:från|from|gammal|gamla|tidigare|nuvarande|befintlig(?:a|t)?|old|previous|current|existing)(?![\p{L}\d])/iu;
+const DISCARDED_CONTACT_VALUE = /(?<![\p{L}\d])(?:(?:fungerar|gäller|används|använd)\s+inte|fel\s+adress|(?:felaktig|ogiltig|kasserad)(?:a|e)?|wrong|invalid|obsolete|discarded|no\s+longer\s+(?:works?|valid|in\s+use)|(?:does\s+not|doesn['’]t)\s+work|(?:do\s+not|don['’]t)\s+use)(?![\p{L}\d])/iu;
 const CONTACT_DESTINATION_COLON = /:\s*(?:mailto:\s*)?["'“”<]?\s*$/iu;
 const REMOVE = /(?<![\p{L}\d])(?:ta bort|dölj|sluta visa|visa inte|utelämna|remove|delete|hide|omit|do not show|don['’]t show|no visible)\b/iu;
 const STRUCTURED_ONLY = /(?:\b(?:bara|endast|enbart|only|exclusively)\b[^!?;\n]{0,90}\b(?:json[- ]?ld|structured data)\b|\b(?:json[- ]?ld|structured data)\b[^!?;\n]{0,35}\b(?:only|endast|enbart)\b)/i;
@@ -70,6 +72,7 @@ export function readCustomerContactOrder(prompt: string, requestedQuotes: readon
 
     let selected = addresses;
     if (REPLACE.test(wording) && isContact) {
+      if (NEGATED_REPLACE.test(wording)) continue;
       // Only a stated destination is a replacement. A lone old value is not a request to show it.
       const replacement = Array.from(clause.matchAll(/\b(?:till|to|med|with)\s+/gi)).at(-1);
       const destinations = replacement ? literalAddresses(clause.slice(replacement.index + replacement[0].length)) : [];
@@ -79,7 +82,8 @@ export function readCustomerContactOrder(prompt: string, requestedQuotes: readon
         const [address] = addresses;
         if (addresses.length !== 1 || !address) continue;
         const prefix = clause.slice(0, clause.indexOf(address));
-        if (!CONTACT_DESTINATION_COLON.test(prefix) || OLD_CONTACT_VALUE.test(wording)) continue;
+        if (!CONTACT_DESTINATION_COLON.test(prefix) ||
+            OLD_CONTACT_VALUE.test(wording) || DISCARDED_CONTACT_VALUE.test(wording)) continue;
       }
       const upcoming = new Set(selected.map((value) => value.toLowerCase()));
       for (const previous of addresses.map((value) => value.toLowerCase())) {

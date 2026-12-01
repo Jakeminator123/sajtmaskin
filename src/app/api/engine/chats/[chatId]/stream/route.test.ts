@@ -1931,6 +1931,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     "Gör om från grunden med mörk editorial stil och ny layout.",
     "I stället för att behålla nuvarande design vill jag ha en helt ny stil.",
     "I stället för att behålla nuvarande design: byt till mörkt tema.",
+    "I stället för att behålla vår nuvarande design vill jag ha en helt ny stil.",
   ])("unlocks the scaffold and routes the generated delta-brief into orchestration (%s)", async (message) => {
     // Snapshot carries a recognizable base brief so the assertion can prove the
     // fresh delta — not the snapshot fallback — is what reaches orchestrate.

@@ -141,6 +141,7 @@ const PRESERVATION_VERB = uWordRegex(
 const NEGATION_AFTER_PRESERVATION = /^\s+(?:inte|aldrig)(?![\p{L}\p{N}_])/iu;
 const PRESERVED_DESIGN_TARGET = /^\s+(?:(?:den|det|samma|nuvarande|befintliga|sajtens|sidans|the|current|existing|same|overall|site|website|visual)\s+)*(?:design(?:en)?|utseende(?:t)?|layout(?:en)?|tema(?:t)?|theme|stil(?:en)?|style|look)(?![\p{L}\p{N}_])/iu;
 const PRESERVATION_ALTERNATIVE_PREFIX = /(?<![\p{L}\p{N}_])(?:i\s*stället\s+för\s+att|hellre\s+än\s+att|instead\s+of|rather\s+than)\s+$/iu;
+const REQUEST_AFTER_ALTERNATIVE = /:\s*|\s+(?=(?:(?:vill|behöver|önskar)\s+(?:jag|vi)|(?:jag|vi)\s+(?:vill|behöver|önskar)|(?:i|we)\s+(?:want|need|prefer|would\s+like)|(?:i|we)'d\s+like)\b)/iu;
 
 // A conjunction starts a new scope only when it introduces another command.
 // A single command can still target a coordinated list ("ändra priser och design").
@@ -182,11 +183,11 @@ function collectRedesignScopes(message: string): { actionScopes: string[]; rejec
     const beforeVerb = clause.slice(0, preservation.index);
     const afterVerb = clause.slice(preservation.index + preservation[0].length);
     const alternative = PRESERVATION_ALTERNATIVE_PREFIX.exec(beforeVerb);
-    const designTarget = PRESERVED_DESIGN_TARGET.exec(afterVerb);
-    if (alternative && designTarget) {
-      // Discard the rejected alternative while keeping any request on either side.
+    if (alternative) {
+      // Separate the rejected alternative from the main clause, regardless of its target.
       addActionScope(beforeVerb.slice(0, alternative.index));
-      addActionScope(afterVerb.slice(designTarget[0].length));
+      const boundary = REQUEST_AFTER_ALTERNATIVE.exec(afterVerb) ?? PRESERVED_DESIGN_TARGET.exec(afterVerb);
+      if (boundary) addActionScope(afterVerb.slice(boundary.index + boundary[0].length));
       continue;
     }
 

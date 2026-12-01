@@ -90,6 +90,8 @@ describe("follow-up clarification intent classification", () => {
     "Behåll inte den nuvarande designen.",
     "Jag vill inte behålla nuvarande design, gör om hela sajten.",
     "I stället för att behålla nuvarande design vill jag ha en helt ny stil.",
+    "I stället för att behålla vår nuvarande design och vårt tema vill jag ha en helt ny stil.",
+    "I stället för att behålla nuvarande design, ge mig ett nytt utseende.",
     "I stället för att behålla nuvarande design: byt till mörkt tema.",
     "Jag vill ha en helt ny stil i stället för att behålla nuvarande design.",
     "Instead of keeping the current design, I want a new look.",
