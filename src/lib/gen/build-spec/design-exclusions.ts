@@ -12,9 +12,22 @@ export function proposesBooking(value: unknown): boolean {
 // In descriptions, booking may be the customer's business rather than a
 // feature of this website. Instructions and CTA copy still need projection.
 const DESCRIPTIVE_FIELDS = new Set(["oneSentencePitch", "tagline", "targetAudience", "purpose", "metaDescription", "projectTitle", "siteName"]);
-const UI_INSTRUCTION = /^(?:boka|reservera|book|reserve)\s|(?<!\p{L})(?:knapp\p{L}*|cta|button|widget|(?:boknings|booking |reservation )form\p{L}*|lägg till|skapa|placera|implementera|visa|add|create|implement|show|display|place|enable)(?!\p{L})|(?:besökare|gäster|visitors|guests)\s+(?:kan|ska|can|should)\s+(?:boka|book|reserve)/iu;
+const UI_INSTRUCTION = /(?<!\p{L})(?:knapp\p{L}*|cta|button|widget|(?:boknings|booking |reservation )form\p{L}*|lägg till|skapa|placera|implementera|visa|add|create|implement|show|display|place|enable)(?!\p{L})/iu;
+// In a pitch, recognize CTA copy both on its own and after an introductory
+// label. A guest-facing promise can qualify the action ("kan enkelt boka").
+const BOOKING_CTA = /(?:^|:\s*)[“”"«»']?(?:boka|reservera|book|reserve)\s/iu;
+const VISITOR_BOOKING = /(?<!\p{L})(?:besökare|gäster|kunder|du|visitors|guests|customers|you)\s+(?:kan|ska|can|should)\s+(?:[\p{L}-]+\s+){0,4}(?:boka|reservera|book|reserve)(?!\p{L})/iu;
+const BOOKING_VERB = /(?<!\p{L})(?:boka|reservera|book|reserve)(?!\p{L})/iu;
+const WEB_DESTINATION = /(?<!\p{L})(?:på (?:webben|(?:vår |den här )?(?:webbplats(?:en)?|hemsida(?:n)?|sajt(?:en)?))|här på sidan|online|on (?:this|our|the) (?:website|site))(?!\p{L})/iu;
+const EXTERNAL_CUSTOMER = /^(?:vår kund|våra kunder|our (?:clients?|customers?))(?!\p{L})|(?<!\p{L})(?:på|on) (?:kundens|kundernas|deras|their) (?:egen |egna |own )?(?:webbplats|hemsida|sajt|website|site)(?!\p{L})/iu;
 const COPY_CLAUSES = /(?<=[.!?;])\s+|\n+|(?:\s+[–—-]\s+|,\s*|\s+(?:och|and)\s+)(?=(?:boka|reservera|book|reserve|lägg till|skapa|placera|add|create|show)\s)/iu;
 const OWNED_FIELDS = new Set(["brandName", "path", "avoid", "customerIntent", "requestedCapabilities", "designCompositions"]);
+
+function isBookingInterfaceCopy(sentence: string) {
+  if (UI_INSTRUCTION.test(sentence) || BOOKING_CTA.test(sentence)) return true;
+  return !EXTERNAL_CUSTOMER.test(sentence) &&
+    (VISITOR_BOOKING.test(sentence) || (BOOKING_VERB.test(sentence) && WEB_DESTINATION.test(sentence)));
+}
 
 function projectBookingFreeBrief(brief: Record<string, unknown> | null, excluded: readonly string[]) {
   if (!brief || !excluded.includes("booking")) return brief;
@@ -26,7 +39,7 @@ function projectBookingFreeBrief(brief: Record<string, unknown> | null, excluded
     if (typeof value === "string") {
       if (!proposesBooking(value)) return value;
       const keep = (sentence: string) => !proposesBooking(sentence) ||
-        (DESCRIPTIVE_FIELDS.has(key) && !UI_INSTRUCTION.test(sentence.trim()));
+        (DESCRIPTIVE_FIELDS.has(key) && !isBookingInterfaceCopy(sentence.trim()));
       const clauses = value.split(COPY_CLAUSES);
       const kept = clauses.filter(keep);
       return kept.length === clauses.length ? value : kept.join(" ") || undefined;

@@ -101,8 +101,11 @@ const output = execFileSync(
     const option = { direction: "image-led", opening: "Placera bokningsformuläret överst i restaurangbilden",
       primaryAction: "Boka bord", visualRole: "Bokningsknappen dominerar fotot", mobile: "Helskärmsbild före rubriken i mobilen",
       sectionOrder: ["Meny", "Boka bord"], rhythm: "Leda ögat mot bokningsformuläret", signature: "En Boka bord-knapp" };
+    const business = "Vi utvecklar bokningssystem åt restauranger.";
+    const customerFact = "Vår kund Kajkrogen berättar att gäster kan boka bord på deras egen webbplats.";
+    const pitchActions = ["Boka bord till kvällens meny.", "För kvällens meny: Boka bord på webben.", "Gäster kan enkelt boka bord på webben."];
     const badBrief = { brandName: "Kajkrogen", domainProfile: "restaurant", primaryCallToAction: "Boka bord",
-      oneSentencePitch: "Vi utvecklar bokningssystem åt restauranger. Boka bord till kvällens meny.",
+      oneSentencePitch: [business, ...pitchActions, customerFact].join(" "),
       uiNotes: { interactions: ["Knapp i menyn: Boka bord.", "Öppna veckans meny."], components: ["Bokningsknapp"] },
       avoid: ["Boka bord-knappar"],
       imagery: { needsImages: true, suggestedSubjects: ["Matsalen i kvällsljus"] },
@@ -122,6 +125,9 @@ const output = execFileSync(
         proposesBooking: ["Placera bokningsformuläret", '"Boka bord"', "Knapp i menyn: Boka bord.",
           "Boka bord till kvällens meny.", "a single Reserve / Boka bord button", "contact, booking/reservation, opening hours"].some(
           (line) => final.engineSystemPrompt.toLowerCase().includes(line.toLowerCase())),
+        pitchActionsInPrompt: pitchActions.filter(line => final.engineSystemPrompt.includes(line)),
+        factsInPrompt: [business, customerFact].filter(line => final.engineSystemPrompt.includes(line)),
+        pitchActionsInMetadata: pitchActions.filter(line => JSON.stringify(meta).includes(line)),
         keptBusiness: base.effectiveBrief.oneSentencePitch,
         keptInteraction: base.effectiveBrief.uiNotes.interactions,
         keptVeto: base.effectiveBrief.avoid,
@@ -131,6 +137,9 @@ const output = execFileSync(
         oldMobile: final.engineSystemPrompt.includes(option.mobile) };
     }
     const ordered = await run(initial);
+    const positiveRequest = "Gäster ska kunna boka bord på webben.";
+    const allowed = await run({ ...initial, prompt: positiveRequest, rawPrompt: positiveRequest,
+      brief: { ...badBrief, avoid: [] } });
     const prior = { ...ordered.plan, primaryAction: "Boka bord", composition: option };
     const facts = "Ändra fredagens öppettid till 20.00.";
     const follow = { ...initial, generationMode: "followUp", prompt: facts, rawPrompt: facts, customerIntent: null,
@@ -144,7 +153,7 @@ const output = execFileSync(
     const older = await run({ ...follow, priorDesignPlan: null });
     const redesigned = await run({ ...follow, rawPrompt: change, prompt: change, followUpIntent: "clear-refine",
       customerIntent: { ...intent, designDecisions: [refine] } });
-    console.log(JSON.stringify({ result, designChecks: { ordered, upgraded, older, redesigned } }));
+    console.log(JSON.stringify({ result, designChecks: { ordered, upgraded, older, redesigned, allowed } }));
   })().catch(error => { console.error(error); process.exitCode = 1; });
 `,
     JSON.stringify(inputs),
@@ -168,16 +177,29 @@ describe("design and content precedence in the final init system prompt", () => 
       expect(turn.plan.excludedCapabilities).toContain("booking");
       expect(turn.briefCTA).not.toBe("Boka bord");
       expect(turn.proposesBooking).toBe(false);
-      expect(turn.keptBusiness).toBe("Vi utvecklar bokningssystem åt restauranger.");
+      const facts = ["Vi utvecklar bokningssystem åt restauranger.", "Vår kund Kajkrogen berättar att gäster kan boka bord på deras egen webbplats."];
+      expect(turn.keptBusiness).toBe(facts.join(" "));
+      expect(turn.factsInPrompt).toEqual(facts);
+      expect(turn.pitchActionsInPrompt).toEqual([]);
+      expect(turn.pitchActionsInMetadata).toEqual([]);
       expect(turn.keptInteraction).toEqual(["Öppna veckans meny."]);
       expect(turn.keptVeto).toContain("Boka bord-knappar");
     }
     expect(designChecks.ordered.keepsFont).toBe(true);
     expect(designChecks.ordered.sseBlueprint).toContain("Vi utvecklar bokningssystem åt restauranger.");
+    expect(designChecks.ordered.sseBlueprint).toContain("Vår kund Kajkrogen berättar att gäster kan boka bord på deras egen webbplats.");
     expect(designChecks.ordered.sseBlueprint).not.toContain("Boka bord till kvällens meny.");
     expect(designChecks.ordered.sseBlueprint).not.toContain("rubriker Inter");
     expect(designChecks.ordered.locksWrongFont).toBe(false);
     expect(designChecks.ordered.plan.composition.sectionOrder).toContain("Meny");
+  });
+
+  it("keeps explicitly requested booking in the final pitch and stream blueprint", () => {
+    const allowed = designChecks.allowed;
+    expect(allowed.plan.excludedCapabilities).not.toContain("booking");
+    expect(allowed.briefCTA).toBe("Boka bord");
+    expect(allowed.pitchActionsInPrompt).toHaveLength(3);
+    expect(allowed.pitchActionsInMetadata).toEqual(allowed.pitchActionsInPrompt);
   });
 
   it("revises the mobile and visual direction together after a scoped composition change", () => {
