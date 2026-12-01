@@ -97,6 +97,9 @@ vi.mock("@/lib/gen/verify/verifier-pass", () => ({
   parseUndefinedJsxSymbolFinding: () => null,
   parseImportRepairRefsFromFinding: () => [] as Array<{ file: string; symbol: string }>,
   checkUndefinedJsxSymbols: () => [],
+  // The runner leaves this marker out of the chat receipt ("the review could
+  // not run" is not a finding about the site).
+  VERIFIER_LLM_UNAVAILABLE_FINDING_ID: "verifier-llm-unavailable",
   // Confirmation-rerun availability receipt. Legacy mocks omit the field and
   // stay completed (same helper as production).
   didVerifierLlmComplete: (result: { llmAvailability?: string }) =>
@@ -725,6 +728,38 @@ export default function Page() {
       expect(result.turnSummary).toBeNull();
       const call = addAssistantMessageAndCreateDraftVersion.mock.calls[0];
       expect(call?.[1] as string).not.toContain("Klart — jag har byggt");
+    });
+
+    it.each([false, true])("returns remaining verifier findings for persistence and the stream (model prose: %s)", async (withProse) => {
+      const explanation = "Jag har byggt en landningssida med hero och tjänster för Acme.";
+      const detail = "Headerlänken till priser saknar fortfarande mål.";
+      runVerifierPass.mockResolvedValue({
+        blocking: [{ id: "navigation-placeholder-actions", detail }],
+        quality: [],
+        llmAvailability: "completed",
+      });
+
+      const result = await finalizeAndSaveVersion({
+        accumulatedContent: withProse ? `${explanation}\n\n${codeOnly}` : codeOnly,
+        chatId: "chat_1",
+        model: "gpt-5.4",
+        buildSpec: baseBuildSpec({ verificationPolicy: "strict" }),
+        resolvedScaffold: null,
+        urlMap: {},
+        startedAt: Date.now() - 500,
+      });
+
+      const persisted = addAssistantMessageAndCreateDraftVersion.mock.calls[0]?.[1] as string;
+      expect(result.turnSummary).toContain("Min automatiska kontroll hittade en sak");
+      expect(result.turnSummary).toContain(detail);
+      expect(persisted.trimEnd().endsWith(result.turnSummary as string)).toBe(true);
+      expect(result.contentForVersion).not.toContain(detail);
+      if (withProse) {
+        expect(persisted.split(explanation)).toHaveLength(2);
+        expect(result.turnSummary).not.toContain("Klart — jag har byggt");
+      } else {
+        expect(result.turnSummary).toContain("Klart — jag har byggt");
+      }
     });
 
     it("keeps the original Swedish explanation once when repaired files drop the raw prose", async () => {
@@ -1844,7 +1879,7 @@ export default function Page() {
           path: "src/app/page.tsx",
         }),
       ]),
-      { rejectSignificantShrinks: true, rejectDroppedStructuralElements: true },
+      { checkCompleteness: true, rejectDroppedStructuralElements: true },
     );
   });
 
@@ -2646,6 +2681,188 @@ export default function Page() {
     });
     // When the fixer succeeds, the version should NOT be marked verifier-blocked.
     expect(failVersionVerification).not.toHaveBeenCalled();
+  });
+
+  describe("follow-up file completeness", () => {
+    const page = parseCodeProject(BASIC_GENERATED_CONTENT).files[0];
+    const shorterPage = {
+      ...page,
+      content: [
+        "export default function Page() { return <main>",
+        "<h1>Acme works with independent shops</h1>",
+        "<p>Open your store, send customers an appointment link, and follow each booking from one shared calendar.</p>",
+        "<p>Our team helps you import existing bookings and teaches your colleagues how to update opening hours.</p>",
+        '<a href="/contact">Book a call with Acme</a>',
+        "</main>; }",
+      ].join("\n"),
+    };
+    const previousPage = {
+      ...page,
+      content: shorterPage.content.replace(
+        "</main>",
+        `<section><h2>Old directory</h2><p>${"Archived details for shops that no longer use Acme. ".repeat(20)}</p></section></main>`,
+      ),
+    };
+    const newFile = {
+      path: "components/new-banner.tsx", language: "tsx",
+      content: "export function NewBanner() { return <aside>News</aside>; }",
+    };
+    const previousBanner = {
+      path: "components/banner.tsx", language: "tsx",
+      content: "export function Banner() { return <aside>Original</aside>; }",
+    };
+    const baseParams = {
+      chatId: "chat_1",
+      model: "gpt-5.4",
+      resolvedScaffold: null,
+      urlMap: {},
+      previousFiles: [previousPage, previousBanner],
+      previousVersionId: "ver_previous",
+    };
+
+    beforeEach(async () => {
+      const actualMerge = await vi.importActual<typeof import("@/lib/gen/version-file-merge")>(
+        "@/lib/gen/version-file-merge",
+      );
+      mergeVersionFilesWithWarnings.mockImplementation(actualMerge.mergeVersionFilesWithWarnings);
+    });
+
+    it("persists an intentional deletion within a file alongside a new file despite net shrink", async () => {
+      const result = await finalizeAndSaveVersion({
+        ...baseParams,
+        accumulatedContent: mockFinalizeEmissions([shorterPage, newFile]),
+        startedAt: Date.now() - 500,
+      });
+
+      expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(result.filesJson)).toEqual(expect.arrayContaining([shorterPage, newFile, previousBanner]));
+      expect(result.rejectedShrinks).toEqual([]);
+      expect(runLlmFixer).not.toHaveBeenCalled();
+    });
+
+    it.each(["existing", "new"] as const)(
+      "keeps the previous saved version when the %s file is cut off and repair fails",
+      async (kind) => {
+        const cutOff = {
+          ...(kind === "existing" ? previousBanner : newFile),
+          content: "export function Banner() { return <aside>",
+        };
+        const independent = { ...newFile, path: "components/independent.tsx" };
+
+        await expect(finalizeAndSaveVersion({
+          ...baseParams,
+          accumulatedContent: mockFinalizeEmissions([shorterPage, independent, cutOff]),
+          startedAt: Date.now() - 500,
+        })).rejects.toMatchObject({
+          name: "PartialFileOutputError",
+          issues: [`${cutOff.path}: invalid_syntax`],
+        });
+
+        expect(runLlmFixer).toHaveBeenCalledWith(
+          expect.stringContaining(independent.path),
+          expect.any(Array),
+          expect.objectContaining({ requiredFiles: [cutOff.path] }),
+        );
+        expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+      },
+    );
+
+    it("preserves valid siblings and new files when the incomplete file can be repaired", async () => {
+      const cutOff = { ...previousBanner, content: "export function Banner() { return <aside>" };
+      const repaired = { ...previousBanner, content: previousBanner.content.replace("Original", "Repaired") };
+      const accumulatedContent = mockFinalizeEmissions([shorterPage, newFile, cutOff]);
+      runAutoFix.mockImplementation(async (content: string) => ({
+        fixedContent: content, fixes: [], warnings: [], dependencies: [],
+      }));
+      runLlmFixer.mockResolvedValueOnce({
+        fixedContent: serializeCodeProject([repaired]),
+        fixedFiles: [repaired.path],
+        missingFiles: [],
+        incompleteFiles: [],
+        partial: false,
+        success: true,
+        durationMs: 1200,
+      });
+
+      const result = await finalizeAndSaveVersion({
+        ...baseParams,
+        accumulatedContent,
+        startedAt: Date.now() - 500,
+      });
+
+      expect(JSON.parse(result.filesJson)).toEqual(expect.arrayContaining([shorterPage, newFile, repaired]));
+      expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledTimes(1);
+    });
+
+    it("cannot lose a new file whose fence never closes before autofix parses it", async () => {
+      const accumulatedContent = [
+        serializeCodeProject([shorterPage]),
+        '```tsx file="components/new-banner.tsx"\nexport function Banner() { return <aside>',
+      ].join("\n\n");
+
+      await expect(finalizeAndSaveVersion({
+        ...baseParams,
+        accumulatedContent,
+        startedAt: Date.now() - 500,
+      })).rejects.toMatchObject({
+        name: "PartialFileOutputError",
+        issues: ["components/new-banner.tsx: unclosed file fence"],
+      });
+
+      expect(runAutoFix).not.toHaveBeenCalled();
+      expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+    });
+
+    it("keeps the previous version when a new page follows an unclosed Markdown file", async () => {
+      const accumulatedContent = [
+        '```markdown file="README.md"',
+        "# Ny",
+        serializeCodeProject([shorterPage, newFile]),
+      ].join("\n");
+
+      expect(parseCodeProject(accumulatedContent).files).toEqual([shorterPage, newFile]);
+      await expect(finalizeAndSaveVersion({
+        ...baseParams,
+        accumulatedContent,
+        startedAt: Date.now() - 500,
+      })).rejects.toMatchObject({
+        name: "PartialFileOutputError",
+        issues: ["README.md: unclosed file fence"],
+      });
+      expect(runAutoFix).not.toHaveBeenCalled();
+      expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+    });
+
+    it("persists a Markdown file with fenced examples alongside the new page", async () => {
+      const readme = {
+        path: "README.md", language: "markdown", content: [
+          "# Ny",
+          "```sh",
+          "npm run dev",
+          "```",
+          "````markdown",
+          '```tsx file="app/sample-only/page.tsx"',
+          "export default function Sample() { return null; }",
+          "```",
+          "````",
+          "Exemplen beskriver hur appen fungerar.",
+        ].join("\n"),
+      };
+      const accumulatedContent = mockFinalizeEmissions([readme, shorterPage, newFile]);
+      expect(parseCodeProject(accumulatedContent).files).toEqual([readme, shorterPage, newFile]);
+
+      const result = await finalizeAndSaveVersion({
+        ...baseParams,
+        accumulatedContent,
+        startedAt: Date.now() - 500,
+      });
+
+      const persistedFiles = JSON.parse(result.filesJson) as CodeFile[];
+      expect(persistedFiles).toEqual(expect.arrayContaining([readme, shorterPage, newFile, previousBanner]));
+      expect(persistedFiles.some((file) => file.path === "app/sample-only/page.tsx")).toBe(false);
+      expect(runLlmFixer).not.toHaveBeenCalled();
+      expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("fails before persist when preflight detects partial file output", async () => {

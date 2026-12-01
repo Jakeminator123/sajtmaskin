@@ -1,4 +1,6 @@
+import ts from "typescript";
 import type { CodeFile } from "../parser";
+import { createTsxSourceFile, isGuardablePath } from "../autofix/rules/import-binding-ast";
 
 /**
  * Identifies high-value UI elements in JSX/TSX source code.
@@ -26,37 +28,26 @@ export interface DroppedElementWarning {
   previousElements: StructuralElement[];
 }
 
-const JSX_MEDIA_ELEMENTS: ReadonlyArray<{
-  pattern: RegExp;
-  kind: string;
-  label: string;
-}> = [
-  { pattern: /<video[\s>]/i, kind: "video", label: "<video> element" },
-  { pattern: /<iframe[\s>]/i, kind: "iframe", label: "<iframe> embed" },
-  { pattern: /<canvas[\s>]/i, kind: "canvas", label: "<canvas> element" },
-  { pattern: /<audio[\s>]/i, kind: "audio", label: "<audio> element" },
-  { pattern: /<map[\s>]/i, kind: "map", label: "<map> element" },
-  { pattern: /<object[\s>]/i, kind: "object", label: "<object> embed" },
-  { pattern: /<embed[\s>]/i, kind: "embed", label: "<embed> element" },
+const JSX_ELEMENT_KINDS: ReadonlyArray<StructuralElement & { tag: string }> = [
+  { tag: "video", kind: "video", label: "<video> element" },
+  { tag: "iframe", kind: "iframe", label: "<iframe> embed" },
+  { tag: "canvas", kind: "canvas", label: "<canvas> element" },
+  { tag: "audio", kind: "audio", label: "<audio> element" },
+  { tag: "map", kind: "map", label: "<map> element" },
+  { tag: "object", kind: "object", label: "<object> embed" },
+  { tag: "embed", kind: "embed", label: "<embed> element" },
+  { tag: "form", kind: "form", label: "form" },
+  { tag: "Canvas", kind: "r3f-canvas", label: "React Three Fiber <Canvas>" },
+  { tag: "Physics", kind: "rapier-physics", label: "Rapier <Physics>" },
 ];
 
-const JSX_INTERACTIVE_PATTERNS: ReadonlyArray<{
-  pattern: RegExp;
-  kind: string;
-  label: string;
-}> = [
-  { pattern: /<form[\s>]/i, kind: "form", label: "form" },
-  { pattern: /<Canvas[\s>]/, kind: "r3f-canvas", label: "React Three Fiber <Canvas>" },
-  { pattern: /<Physics[\s>]/, kind: "rapier-physics", label: "Rapier <Physics>" },
+const VIDEO_COMPONENTS = [
+  "VideoPlayer", "VideoSection", "VideoEmbed", "VideoPlaceholder",
+  "MediaPlayer", "HeroVideo", "VideoHero", "PlayerOverlay", "PlayButton",
 ];
 
 const SECTION_LANDMARK_RE =
   /(?:className|class)=["'][^"']*?\b(hero|about|contact|gallery|pricing|testimonial|team|faq|feature|service|portfolio|cta|footer|header|banner|showcase|menu|reservation|booking|video|media|player)\b/gi;
-
-const COMPONENT_MEDIA_RE =
-  /(?:<(?:VideoPlayer|VideoSection|VideoEmbed|VideoPlaceholder|MediaPlayer|HeroVideo|VideoHero|PlayerOverlay|PlayButton)[\s>])/;
-
-const SVG_BLOCK_RE = /<svg[\s>][\s\S]{200,}?<\/svg>/i;
 
 /**
  * Play-control heuristic. The leading boundary is load-bearing: the previous
@@ -84,35 +75,50 @@ export function isAutofixStubContent(content: string): boolean {
   return /autofix-stub:|data-autofix-stub/.test(content);
 }
 
-export function extractStructuralElements(content: string): StructuralElement[] {
-  // An autofix stub is a placeholder, not content to protect. Reporting no
-  // elements keeps it out of both the prompt inventory and the merge guard.
+/** Count actual JSX tags, never examples in strings, comments or markup text. */
+function extractMarkupElements(content: string, filePath: string): StructuralElement[] {
+  if (!content.includes("<") || !isGuardablePath(filePath) || isAutofixStubContent(content)) {
+    return [];
+  }
+  // Next.js supports JSX in .js source as well as .jsx.
+  const source = createTsxSourceFile(/\.js$/i.test(filePath) ? `${filePath}x` : filePath, content);
+  const tags = new Set<string>();
+  let largeSvg = false;
+
+  const visit = (node: ts.Node): void => {
+    if (
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+      ts.isIdentifier(node.tagName)
+    ) {
+      const tag = node.tagName.text;
+      tags.add(tag);
+      if (tag === "svg" && ts.isJsxOpeningElement(node) && ts.isJsxElement(node.parent)) {
+        const closingStart = node.parent.closingElement.getStart(source);
+        largeSvg ||= closingStart - node.tagName.end > 200;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+
+  const elements = JSX_ELEMENT_KINDS.filter(({ tag }) => tags.has(tag)).map(({ kind, label }) => ({ kind, label }));
+  if (VIDEO_COMPONENTS.some((tag) => tags.has(tag))) {
+    elements.push({ kind: "video-component", label: "video/media component" });
+  }
+  if (largeSvg) elements.push({ kind: "svg-block", label: "inline SVG illustration" });
+  return elements;
+}
+
+export function extractStructuralElements(content: string, filePath = "component.tsx"): StructuralElement[] {
   if (isAutofixStubContent(content)) return [];
 
-  const found: StructuralElement[] = [];
-  const seen = new Set<string>();
-
+  const found = extractMarkupElements(content, filePath);
+  const seen = new Set(found.map((element) => element.kind));
   const add = (kind: string, label: string) => {
     if (seen.has(kind)) return;
     seen.add(kind);
     found.push({ kind, label });
   };
-
-  for (const { pattern, kind, label } of JSX_MEDIA_ELEMENTS) {
-    if (pattern.test(content)) add(kind, label);
-  }
-
-  for (const { pattern, kind, label } of JSX_INTERACTIVE_PATTERNS) {
-    if (pattern.test(content)) add(kind, label);
-  }
-
-  if (COMPONENT_MEDIA_RE.test(content)) {
-    add("video-component", "video/media component");
-  }
-
-  if (SVG_BLOCK_RE.test(content)) {
-    add("svg-block", "inline SVG illustration");
-  }
 
   if (
     !seen.has("video") &&
@@ -139,7 +145,7 @@ export function buildFileStructuralInventory(
   const result: FileStructuralInventory[] = [];
   for (const file of files) {
     if (!file.path.match(/\.(tsx|jsx|ts|js|css)$/)) continue;
-    const elements = extractStructuralElements(file.content);
+    const elements = extractStructuralElements(file.content, file.path);
     if (elements.length > 0) {
       result.push({ path: file.path, elements });
     }
@@ -148,37 +154,78 @@ export function buildFileStructuralInventory(
 }
 
 /**
- * Compares structural elements between previous and new file versions.
- * Returns warnings for elements that existed before but are missing now.
+ * Finds elements that one response really removed from the project.
+ *
+ * `newFiles` is everything the response emitted; `previousFiles` is the
+ * project before it. Two rules keep the answer honest:
+ *
+ * - Only JSX elements count. Class names, identifiers and example text are inventory hints.
+ * - The response is judged as a whole. A kind that leaves one emitted file and
+ *   arrives in another (a form moved from the page into its own component) was
+ *   moved, not dropped. A kind is reported only when fewer emitted files hold
+ *   it after the response than before. Each pass removes rejected files
+ *   from the count, since their replacements will never reach the snapshot.
+ *
+ * Files the response did not emit are kept as-is by the merge and never appear.
  */
 export function detectDroppedElements(
   previousFiles: CodeFile[],
   newFiles: CodeFile[],
 ): DroppedElementWarning[] {
-  const newByPath = new Map(newFiles.map((f) => [f.path, f]));
-  const warnings: DroppedElementWarning[] = [];
+  const previousByPath = new Map(previousFiles.map((f) => [f.path, f]));
+  const emitted = new Map(newFiles.map((f) => [f.path, f]));
 
-  for (const prev of previousFiles) {
-    const next = newByPath.get(prev.path);
-    if (!next) continue;
+  const filesHoldingKindBefore = new Map<string, number>();
+  const filesHoldingKindAfter = new Map<string, number>();
+  const perFile: Array<{
+    path: string;
+    previousElements: StructuralElement[];
+    nextKinds: Set<string>;
+  }> = [];
 
-    const prevElements = extractStructuralElements(prev.content);
-    if (prevElements.length === 0) continue;
-
-    const nextElements = extractStructuralElements(next.content);
-    const nextKinds = new Set(nextElements.map((e) => e.kind));
-
-    const dropped = prevElements.filter((e) => !nextKinds.has(e.kind));
-    if (dropped.length > 0) {
-      warnings.push({
-        file: prev.path,
-        droppedElements: dropped,
-        previousElements: prevElements,
-      });
+  for (const [path, next] of emitted) {
+    const previous = previousByPath.get(path);
+    if (previous?.content === next.content) continue;
+    const previousElements = previous ? extractMarkupElements(previous.content, path) : [];
+    const nextKinds = new Set(extractMarkupElements(next.content, path).map((e) => e.kind));
+    for (const element of previousElements) {
+      filesHoldingKindBefore.set(element.kind, (filesHoldingKindBefore.get(element.kind) ?? 0) + 1);
     }
+    for (const kind of nextKinds) {
+      filesHoldingKindAfter.set(kind, (filesHoldingKindAfter.get(kind) ?? 0) + 1);
+    }
+    perFile.push({ path, previousElements, nextKinds });
   }
 
-  return warnings;
+  const warnings: DroppedElementWarning[] = [];
+  const rejectedPaths = new Set<string>();
+  for (;;) {
+    const warningCountBeforePass = warnings.length;
+    for (const { path, previousElements, nextKinds } of perFile) {
+      if (rejectedPaths.has(path)) continue;
+      const dropped = previousElements.filter(
+        (e) =>
+          !nextKinds.has(e.kind) &&
+          (filesHoldingKindAfter.get(e.kind) ?? 0) < (filesHoldingKindBefore.get(e.kind) ?? 0),
+      );
+      if (dropped.length > 0) warnings.push({ file: path, droppedElements: dropped, previousElements });
+    }
+    if (warnings.length === warningCountBeforePass) return warnings;
+
+    const rejectedThisPass = new Set(warnings.slice(warningCountBeforePass).map(({ file }) => file));
+    for (const { path, previousElements, nextKinds } of perFile) {
+      if (!rejectedThisPass.has(path)) continue;
+      rejectedPaths.add(path);
+      // A rejected replacement keeps its previous bytes. Remove that path's
+      // before/after contribution from subsequent comparisons.
+      for (const { kind } of previousElements) {
+        filesHoldingKindBefore.set(kind, (filesHoldingKindBefore.get(kind) ?? 0) - 1);
+      }
+      for (const kind of nextKinds) {
+        filesHoldingKindAfter.set(kind, (filesHoldingKindAfter.get(kind) ?? 0) - 1);
+      }
+    }
+  }
 }
 
 /**

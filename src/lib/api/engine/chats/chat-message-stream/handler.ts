@@ -5,6 +5,7 @@
  * brief, and generation work.
  */
 import { runWithGenerationWork } from "@/lib/gen/stream/generation-work";
+import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { NextResponse } from "next/server";
 import { ensureSessionIdFromRequest } from "@/lib/auth/session";
 import {
@@ -74,6 +75,8 @@ import { createCommitCreditsOnce } from "../credits-handler";
 import { buildFollowUpFileContextDecision } from "../follow-up-file-context";
 import { parseChatRequestMeta } from "../parse-chat-request-meta";
 import { buildStreamErrorResponse } from "../stream-error-response";
+import { readCustomerIntentForPrompt, readOriginalCustomerPrompt } from "@/lib/builder/customer-intent";
+import { tryGenerateCustomerIntent } from "@/lib/builder/site-brief-generation";
 import { runCodegenTurn } from "./codegen-turn";
 import { runClearRedesignDeltaBriefPhase } from "./delta-brief-phase";
 import {
@@ -554,7 +557,7 @@ export async function handleMessageStreamRequest(
         // clear-redesign keeps its delta-brief/scaffold-unlock semantics on
         // turn 2.
         const followUpIntentMessage =
-          followUpClarificationAnswer?.sourceUserMessage ?? message;
+          followUpClarificationAnswer?.sourceUserMessage ?? readOriginalCustomerPrompt(parsedMeta, message);
         // Backoffice 2.0 fas 6: strategy-aware classification. Default
         // manifest config is "keyword", so this resolves to the exact same
         // deterministic result as before; only an explicit `small-llm` opt-in
@@ -646,7 +649,7 @@ export async function handleMessageStreamRequest(
           parsedMeta,
         });
         metaBrief = deltaBriefPhase.brief;
-
+        let versionExcerptBudget = 0;
         if (hasFollowUpBase) {
           const followUpFileContext = buildFollowUpFileContextDecision({
             message: followUpIntentMessage,
@@ -655,6 +658,10 @@ export async function handleMessageStreamRequest(
             skipIntentClassification,
           });
           const fileCtx = followUpFileContext.fileContext;
+          if (!skipIntentClassification) {
+            // Current source has first claim on the file-context budget.
+            versionExcerptBudget = followUpFileContext.maxChars - fileCtx.summary.length - 2;
+          }
 
           // OMTAG Fas 2·A / E1: follow-up rules live in the system prompt's
           // `## Generation Mode: Follow-Up` block (intro.ts). Previously this
@@ -768,6 +775,22 @@ export async function handleMessageStreamRequest(
           scaffoldId: metaScaffoldId,
         });
 
+        const explicitOriginal = readOriginalCustomerPrompt(parsedMeta, "");
+        const originalCustomerPrompt = explicitOriginal || followUpIntentMessage;
+        const isPlanContinuation = !hasFollowUpBase && !metaPlanMode && Boolean(persistedScaffoldId);
+        const customerIntent = metaPromptSourceTechnical || confirmedHeroOrder ||
+          (!explicitOriginal && (metaPromptSourcePreservePayload || isPlanContinuation))
+          ? null
+          : readCustomerIntentForPrompt(
+              deltaBriefPhase.skipReason === "structured_prompt" ? null : deltaBriefPhase.brief?.customerIntent,
+              originalCustomerPrompt,
+            ) ?? await tryGenerateCustomerIntent({
+              originalCustomerPrompt,
+              modelTier: resolvedModelTier,
+              assistModelHint: metaPromptAssistModel,
+              signal: req.signal,
+            });
+
         if (metaPlanMode) {
           return runPlanModeTurn({
             chatId,
@@ -775,6 +798,8 @@ export async function handleMessageStreamRequest(
             message,
             optimizedMessage,
             followUpIntentMessage,
+            originalCustomerPrompt,
+            customerIntent,
             metaBuildIntent,
             metaScaffoldMode,
             parsedMeta,
@@ -811,7 +836,7 @@ export async function handleMessageStreamRequest(
         const userUiParts =
           metaPromptSourceKind === "autofix"
             ? [{ type: PROMPT_SOURCE_UI_PART_TYPE, sourceKind: "autofix" }]
-            : undefined;
+            : parsedMeta.buildOrder ? [agentBuildOrderPart(parsedMeta.buildOrder)] : undefined;
         await chatRepo.addMessage(engineChat.id, "user", message, undefined, userUiParts);
 
         // PHASE B — atomic F3-marker consume at the persistence boundary
@@ -852,8 +877,10 @@ export async function handleMessageStreamRequest(
           engineChat,
           message,
           system,
-          optimizedMessage,
+          optimizedMessage: appendAgentBuildReferences(optimizedMessage, parsedMeta.buildOrder ?? null),
           followUpIntentMessage,
+          originalCustomerPrompt,
+          customerIntent,
           metaBuildIntent,
           metaBuildMethod,
           metaPromptSourceKind,
@@ -873,6 +900,8 @@ export async function handleMessageStreamRequest(
           promptOrchestration,
           previousFiles,
           previousVersionId: hasFollowUpBase ? previousBase.versionId : null,
+          previousFilesRevision: hasFollowUpBase ? previousBase.filesRevision : null,
+          versionExcerptBudget,
           previousSelectedDossierEnvKeys: hasFollowUpBase
             ? previousBase.selectedDossierEnvKeys
             : undefined,

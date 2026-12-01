@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodeFile } from "../parser";
 import blobManifest from "../../templates/template-blob-manifest.json";
 import boldStartup from "../../../../config/scaffold-variants/landing-page/bold-startup.json";
+import warmLocal from "../../../../config/scaffold-variants/landing-page/warm-local.json";
 import cleanUtility from "../../../../config/scaffold-variants/app-shell/clean-utility.json";
 import {
   classifyVariantTemplateCandidate,
@@ -37,6 +38,23 @@ const hitWithExcerpt = (excerpt: string) => () => ({
 });
 
 describe("selectVariantTemplateReference", () => {
+  const restaurantOrder =
+    "Skapa en varm hemsida för vår lokala italienska restaurang med meny, öppettider, adress och bordsbokning.";
+
+  it.each([false, true])("matches the real Swedish restaurant order using its content (catalog=%s)", (searchCatalog) => {
+    const options = { searchCatalog };
+    const choose = (prompt: string) => decideVariantTemplateReference(warmLocal, {
+      ...options,
+      selectionContext: { prompt },
+    });
+    expect(choose(restaurantOrder).reference?.templateId).toBe("GN3Z2rw5BZz");
+    expect(choose("Skapa vår hemsida.").reference?.selectionReason).toContain("matches=0");
+    expect(choose("Skapa vår hemsida om marsvinsskötsel.").status).toBe("abstained");
+    expect(choose(`Använd Interior Design Landing. ${restaurantOrder}`).reference?.templateId).toBe("iBPsMqPGRTZ");
+    expect(choose(`Använd inga mallar. ${restaurantOrder}`).status).toBe("abstained");
+    expect(choose(`Undvik Foodie wagon. ${restaurantOrder}`).reference?.templateId).not.toBe("GN3Z2rw5BZz");
+  });
+
   // Fixtures: `Vt3PtqfiHkh`, `XOMN4texeRO`, `iBPsMqPGRTZ`, `ALfQrxyrJ8b`,
   // `zoQPxUaTqvE`, `fUqrRFEXLnm` are `hit`; `8QhCJAwn16K` (MindSpace) and
   // `8Y9E0cStKrW` (Flowly) are curator-`disabled` since K1.
@@ -126,6 +144,22 @@ describe("selectVariantTemplateReference", () => {
       selectionContext: { brief: { visualDirection: { avoid: ["Brillance"], example: "YoYo" } } },
     });
     expect(decision.reference).toMatchObject({ templateId: "W0v7PBF5ev4" });
+  });
+
+  it.each([
+    ["En vävstol i björk, med linnevarp och solvöga i närbild.", "iBPsMqPGRTZ"],
+    ["En svävande 3D-sfär som roterar vid skrollning, stor brutalistisk typografi.", "0brPGNpjNkt"],
+    ["Frostat glas med shader och videoklipp.", "ezmvVsZJxz8"],
+    ["Använd Modern Agency Website - Liquid Glass.", "ezmvVsZJxz8"],
+    ["Create a website", "zdiN8dHwaaT"],
+    ["Använd inga mallar i detta bygge. En svävande 3D-sfär vid skrollning.", null],
+    ["Använd MindSpace - SaaS Landing Page Template.", null],
+  ])("searches only permitted catalog references for %s", (prompt, id) => {
+    const decision = decideVariantTemplateReference(boldStartup, {
+      selectionContext: { prompt },
+      searchCatalog: true,
+    });
+    expect(decision.reference?.templateId ?? null).toBe(id);
   });
 
   it.each(["Använd inga mallar.", "Without template inspiration.", "Undvik Brillance."])(

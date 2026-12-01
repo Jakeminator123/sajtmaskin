@@ -14,6 +14,7 @@ import {
   shouldEnforceCampaignAdviceQuota,
   shouldRecordCampaignFollowupInScope,
 } from "@/lib/kostnadsfri/agent-campaign-script";
+import { describeQuickEditReceipt } from "@/lib/openclaw/quick-edit-receipt";
 import { collectOpenClawClientContext } from "@/lib/openclaw/client-context";
 import {
   consumeGatewayStream,
@@ -81,10 +82,15 @@ export interface OpenClawSendOptions {
    * turn the user typed.
    */
   mission?: { rootTurnId: string };
+  /** Pin a machine turn to its actual file/build source, even if the UI moved. */
+  builderTarget?: import("@/lib/openclaw/builder-target").OpenClawBuilderTarget;
+  originatingTurnId?: string;
   /** Existing advice selected by the user, bound to its original chat/version. */
   proposalReference?: AgentProposalReference;
   /** Positive transport acceptance, independent of the eventual model reply. */
   onDispatchAccepted?: () => void;
+  /** Keep rejected automatic digests out of the conversation while their receipt is retried. */
+  hideUnacceptedResponse?: boolean;
   /**
    * Whether this turn may arm or disarm autonomy. Only a message the user
    * actually typed carries that consent — the machine-generated continuation
@@ -192,7 +198,10 @@ export function useOpenClawChat() {
         return;
       }
 
-      const clientContext = collectOpenClawClientContext();
+      const target = options?.builderTarget;
+      const clientContext = target
+        ? { page: "builder", chatId: target.chatId, activeVersionId: target.versionId }
+        : collectOpenClawClientContext();
       const builderChatId = options?.builderChatId;
       if (builderChatId && (
         !useOpenClawStore.getState().scopeKey.endsWith(`::${builderChatId}`) ||
@@ -356,7 +365,9 @@ export function useOpenClawChat() {
         // kontext som `collectOpenClawClientContext()` ger modellen. Quick-
         // edit-kortet använder detta så ett förslag appliceras mot versionen
         // modellen såg, inte mot vad som råkar vara aktivt vid godkännandet.
-        builderTarget: readActiveBuilderTarget(),
+        builderTarget: target ?? readActiveBuilderTarget(),
+        turnId: userMsg.id,
+        originatingTurnId: options?.internal ? (options.originatingTurnId ?? missionRootTurnId ?? undefined) : userMsg.id,
       });
       const turn: ActiveTurn = {
         scopeKey: live.scopeKey,
@@ -377,11 +388,18 @@ export function useOpenClawChat() {
         ? `\n\n[Valt agentförslag – underlag för den här turen]\n${JSON.stringify(reference)}\nUtgå enbart från denna valda del. Om något är oklart, fråga. Om åtgärden körs direkt eller visas som ett förslag står under [BYGGMEDGIVANDE].`
         : "";
       const apiMessages = normalizeOpenClawClientMessages(
-        nextConversation.map((m) => ({ role: m.role, content: m.content + (m.id === userMsg.id ? selectedContext : "") })),
+        nextConversation.map((m) => ({
+          role: m.role,
+          content: m.content + (m.id === userMsg.id ? selectedContext : "") +
+            (m.quickEditReceipt && m.quickEditReceipt.actionId === m.id
+              ? `\n\n[Utfall för åtgärd i den här turen] ${describeQuickEditReceipt(m.quickEditReceipt)}`
+              : ""),
+        })),
       );
 
       let accumulated = "";
       let streamSucceeded = false;
+      let dispatchAccepted = false;
       try {
         const responsePromise = fetch("/api/openclaw/chat", {
           method: "POST",
@@ -418,7 +436,19 @@ export function useOpenClawChat() {
           return;
         }
 
-        if (res.ok && res.body && dispatchOutcome !== "not-started") options?.onDispatchAccepted?.();
+        if (res.ok && res.body && dispatchOutcome !== "not-started") {
+          const versionId = res.headers.get("x-sajtmaskin-version-id");
+          const filesRevision = res.headers.get("x-sajtmaskin-files-revision");
+          if (builderChatId && versionId) {
+            useOpenClawStore.setState((state) => ({
+              messages: state.messages.map((message) => message.id === placeholderId
+                ? { ...message, builderTarget: { chatId: builderChatId, versionId, filesRevision } }
+                : message),
+            }));
+          }
+          dispatchAccepted = true;
+          options?.onDispatchAccepted?.();
+        }
 
         if (!res.ok || !res.body) {
           const errText = await res.text().catch(() => "");
@@ -567,10 +597,13 @@ export function useOpenClawChat() {
       } finally {
         if (ownsTurn()) {
           activeTurnRef.current = null;
-          setAssistantDelivery(
-            placeholderId,
-            streamSucceeded ? "complete" : "interrupted",
-          );
+          if (options?.hideUnacceptedResponse && !dispatchAccepted) {
+            useOpenClawStore.setState((state) => ({
+              messages: state.messages.filter((message) => message.id !== userMsg.id && message.id !== placeholderId),
+            }));
+          } else {
+            setAssistantDelivery(placeholderId, streamSucceeded ? "complete" : "interrupted");
+          }
           turn.onSettled?.(useOpenClawStore.getState().messages);
           setStreaming(false);
         }

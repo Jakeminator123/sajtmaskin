@@ -2,10 +2,10 @@ import { isTermFullyNegated } from "@/lib/builder/prompt-negation";
 import type { ScaffoldVariant } from "../scaffold-variants";
 import type { DynamicContextOptions } from "./types";
 
-// Only search curated English variant prose. User content and gallery subjects
+// Only search curated variant prose. User content and gallery subjects
 // are never edited. Text geometry, image cropping, credits and type survive.
 const PALETTE_CUE =
-  /#[\da-f]{3,8}\b|\b(?:oklch|palette|dark|light|pastel|neon|black|white|charcoal|ivory|cream|beige|slate|navy|indigo|teal|cyan|magenta|violet|purple|blue|green|pink|red|orange|yellow|gold|amber|cobalt|coral|peach|sand|lavender|monochrome|monochromatic|sepia|grayscale|rainbow)\b/i;
+  /#[\da-f]{3,8}\b|\b(?:oklch|palette|dark|light|pastel|neon|black|white|charcoal|ivory|cream|beige|slate|navy|indigo|teal|cyan|magenta|violet|purple|blue|green|pink|red|orange|yellow|gold|amber|cobalt|coral|peach|sand|lavender|monochrome|monochromatic|sepia|grayscale|rainbow)\b|(?<!\p{L})(?:mörk[ta]?|ljus[ta]?|mörkläge|ljusläge|färgpalett\p{L}*|(?:varm|ben|kol|rost|mörk|ljus)?(?:vit|svart|grå|blå|grön|röd|gul|lila|rosa|brun|plommon)\p{L}*|guld\p{L}*|turkos\p{L}*|brons\p{L}*)(?!\p{L})/iu;
 const RAW_COLOR =
   /#[\da-f]{3,8}\b|\b(?:oklch|rgba?|hsla?)\(|(?<!\p{L})(?:(?:varm|ben|kol|rost|mörk|ljus)?(?:vit|svart|grå|blå|grön|röd|gul|lila|rosa|brun|plommon|ljus|mörk)\p{L}*|beige|orange|turkos|violett|silver|guld|white|black|grey|gray|green|blue|red|yellow|purple|pink|plum|brown|ivory|cream|charcoal|rust|navy|teal|cyan|magenta|amber|gold|lavender|light|dark)(?!\p{L})/iu;
 const RAW_COLOR_ROLE =
@@ -54,6 +54,9 @@ export function projectInitVariant(
   }: DynamicContextOptions,
 ): ScaffoldVariant {
   const palette = brief?.visualDirection?.colorPalette;
+  const typography = brief?.visualDirection?.typography;
+  const fontWasSpecified = Boolean(typography?.headings || typography?.body ||
+    /(?<!\p{L})(?:typsnitt\p{L}*|font family|fonts?)(?!\p{L})/iu.test(userPrompt));
   const hasPalette = Boolean(
     lockedColorPalette ||
     (colorModeHint && colorModeHint !== variant.colorMode) ||
@@ -94,6 +97,7 @@ export function projectInitVariant(
   const patterns = variant.signaturePatterns;
   return {
     ...variant,
+    ...(fontWasSpecified && { fontPairings: [] }),
     signatureMotif: keep(variant.signatureMotif) ? variant.signatureMotif : "",
     description: variant.description && keep(variant.description) ? variant.description : undefined,
     promptHints: variant.promptHints.filter(keep),

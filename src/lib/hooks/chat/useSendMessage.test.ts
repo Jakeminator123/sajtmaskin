@@ -469,6 +469,30 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
     expect(meta.promptSourcePreservePayload).toBeUndefined();
   });
 
+  it("sends the original order alongside the agent proposal and emits only the version finalized by this turn", async () => {
+    const buildOrder = { originalCustomerPrompt: "Behåll mejlen. Gör om loggan.", agentCustomerTurnId: "kund", agentActionId: "order" };
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body));
+      return sseResponse();
+    });
+    const saved = vi.fn();
+    window.addEventListener("sajtmaskin:builder-version-saved", saved);
+    try {
+      const { result } = createHarness({ activeVersionId: "base" });
+      handleSseStream.mockResolvedValue({ versionIdFromStream: "base" });
+      const carried = await send(result, "Ändra typografin.", { buildOrder });
+      expect(capturedBody).toMatchObject({ message: "Ändra typografin.", meta: { buildOrder } });
+      expect(carried).not.toHaveProperty("versionId");
+      expect(saved).not.toHaveBeenCalled();
+      handleSseStream.mockResolvedValue({ versionIdFromStream: "new", savedVersionId: "new" });
+      const confirmed = await send(result, "Ändra typografin.", { buildOrder });
+      expect(confirmed).toMatchObject({ status: "started", versionId: "new" });
+      expect(saved.mock.calls[0]?.[0].detail).toEqual({ chatId: "chat_1", baseVersionId: "base", versionId: "new", actionId: "order", turnId: "kund" });
+    } finally {
+      window.removeEventListener("sajtmaskin:builder-version-saved", saved);
+    }
+  });
+
   it("still forwards promptMeta.promptSourceKind for an autofix send", async () => {
     fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
       capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;

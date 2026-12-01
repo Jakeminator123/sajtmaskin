@@ -44,6 +44,36 @@ describe("buildFollowUpFileContextDecision", () => {
     expect(decision.fileContext.summary).toContain("### app/layout.tsx");
   });
 
+  it("includes the shared header and footer imported by a pinned layout ahead of secondary routes", () => {
+    const files: CodeFile[] = [
+      ...previousFiles.filter((file) => file.path !== "app/layout.tsx"),
+      {
+        path: "app/layout.tsx",
+        language: "tsx",
+        content: [
+          'import { SiteHeader } from "@/components/site-header";',
+          'import { Footer } from "@/components/footer";',
+          "export default function Layout({ children }) { return <><SiteHeader />{children}<Footer /></>; }",
+        ].join("\n"),
+      },
+      { path: "components/site-header.tsx", language: "tsx", content: "export function SiteHeader(){return <header>Nord</header>}" },
+      ...["about", "contact", "pricing"].map((slug) => ({
+        path: `app/${slug}/page.tsx`, language: "tsx", content: "export default function Page(){return <main/>}",
+      })),
+    ];
+    const decision = buildFollowUpFileContextDecision({
+      message: "Gör bakgrunden mörkare och ändra färgerna.",
+      previousFiles: files,
+      followUpIntent: "clear-refine",
+    });
+
+    expect(decision.pinnedFiles).toContain("app/layout.tsx");
+    const headings = [...decision.fileContext.summary.matchAll(/^### (.+)$/gm)].map((match) => match[1]);
+    expect(headings).toContain("components/site-header.tsx");
+    expect(headings).toContain("components/footer.tsx");
+    expect(headings).not.toContain("app/pricing/page.tsx");
+  });
+
   it("pins the failing file when the message cites a typecheck target", () => {
     const decision = buildFollowUpFileContextDecision({
       message: [

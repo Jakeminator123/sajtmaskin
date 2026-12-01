@@ -71,8 +71,8 @@ export const WEBSITE_ROUTE_PATTERNS: RoutePatternEntry[] = [
   { match: /\b(team\s+page|employees|staff\s+page|medarbetare\s*sida|our team|vårt team)\b/i, path: "/team", name: "Team", intent: "Introduce people behind the company or product." },
   { match: /\b(testimonial|reviews|recensioner|omdömen)\b/i, path: "/testimonials", name: "Testimonials", intent: "Show social proof and customer outcomes." },
   { match: /\b(shop|store|butik|products|product|catalog|katalog)\b/i, path: "/products", name: "Products", intent: "Show product catalog or product overview." },
-  { match: /\b(cart|varukorg)\b/i, path: "/cart", name: "Cart", intent: "Show selected products before checkout." },
-  { match: /\b(checkout|kassa)\b/i, path: "/checkout", name: "Checkout", intent: "Complete the purchase flow." },
+  { match: /\b(cart|varukorg)\b/i, path: "/cart", name: "Cart", requiresCapability: "ecommerce", equivalentPaths: ["/varukorg"], intent: "Show selected products before checkout." },
+  { match: /\b(checkout|kassa)\b/i, path: "/checkout", name: "Checkout", requiresCapability: "ecommerce", equivalentPaths: ["/kassa"], intent: "Complete the purchase flow." },
 ];
 
 export const APP_ROUTE_PATTERNS: RoutePatternEntry[] = [

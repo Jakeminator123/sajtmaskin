@@ -16,6 +16,7 @@ import { MODEL_LABELS, canonicalizeModelId, canonicalModelIdToOwnModelId, getBui
 import { debugLog } from "@/lib/utils/debug";
 import { STREAM_SAFETY_TIMEOUT_DEFAULT_MS } from "./constants";
 import type { MessageOptions, ChatMessagingParams } from "./types";
+import { dispatchBuilderVersionSaved } from "@/lib/builder/builder-version-saved-event";
 import {
   appendAttachmentPrompt,
   appendModelInfoPart,
@@ -114,7 +115,8 @@ export function useCreateChat(
   const pendingCreateKeyRef = useRef<string | null>(null);
 
   const createNewChat = useCallback(
-    async (initialMessage: string, options: MessageOptions = {}, systemPromptOverride?: string) => {
+    async (initialMessage: string, options: MessageOptions = {}, systemPromptOverride?: string,
+      onVersionSaved?: (id: string) => void) => {
       if (isCreatingChat || createChatInFlightRef.current) return false;
       if (!initialMessage?.trim()) {
         toast.error("Please enter a message to start a new chat");
@@ -238,7 +240,9 @@ export function useCreateChat(
       const userMessageId = `user-${now}`;
       const assistantMessageId = `assistant-${now}`;
       const canonicalTier = canonicalizeModelId(selectedModelTier) ?? "max";
+      let createdChatId: string | null = null;
       const setCreatedChatId = (id: string | null) => {
+        createdChatId = id;
         if (id) onChatCreated?.(id, { modelTier: canonicalTier, imageGenerations: enableImageGenerations });
         setChatId(id);
       };
@@ -515,6 +519,7 @@ export function useCreateChat(
         const thinkingForTier = enableThinking;
         const trimmedSystemPrompt = effectiveSystemPrompt?.trim();
         const promptMeta: Record<string, unknown> = {
+          ...(options.buildOrder && { buildOrder: options.buildOrder }),
           ...readInitCompositionChoices(initChoicesMeta),
           promptOriginal: initialMessage,
           promptFormatted: formattedMessage,
@@ -660,6 +665,7 @@ export function useCreateChat(
         // Byggval nollställs först när en riktig version landat — awaitingInput
         // och planartefakt behåller valen till det första bygget.
         let createdVersionId: string | null = null;
+        let savedVersionId: string | undefined;
         if (contentType.includes("text/event-stream")) {
           const streamResult = await handleSseStream(
             response,
@@ -703,6 +709,7 @@ export function useCreateChat(
           );
           streamController.signal.throwIfAborted();
           createdVersionId = streamResult.versionIdFromStream;
+          savedVersionId = streamResult.savedVersionId;
         } else {
           const data = await response.json();
           streamController.signal.throwIfAborted();
@@ -717,6 +724,7 @@ export function useCreateChat(
           const nonStreamResult = await handleNonStreamingCreate(data);
           streamController.signal.throwIfAborted();
           createdVersionId = nonStreamResult.versionId;
+          if (typeof data.versionId === "string" && !data.awaitingInput) savedVersionId = data.versionId;
         }
         // Brief consumed by server — clear only on success so retries can reuse it.
         if (pendingBriefRef?.current) {
@@ -726,6 +734,14 @@ export function useCreateChat(
         // clarifying rounds keep scaffold, style, tone, pages, and color mode.
         if (createdVersionId) {
           resetInitBuildChoices();
+        }
+        if (savedVersionId && createdChatId) {
+          onVersionSaved?.(savedVersionId);
+          dispatchBuilderVersionSaved({
+            chatId: createdChatId, versionId: savedVersionId,
+            actionId: options.buildOrder?.agentActionId ?? options.agentActionId,
+            turnId: options.buildOrder?.agentCustomerTurnId ?? options.agentCustomerTurnId,
+          });
         }
         clearPendingBuilderDraft();
       } catch (error) {

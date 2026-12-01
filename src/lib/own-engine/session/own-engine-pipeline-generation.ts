@@ -42,6 +42,7 @@ export type OwnEnginePipelineAndGenerationInput = {
   commitCredits: () => Promise<void>;
   previousFiles?: CodeFile[];
   previousVersionId?: string | null;
+  previousFilesRevision?: string | null;
   previousSelectedDossierEnvKeys?: string[];
   targetVersionId?: string | null;
   includeIntegrationSignals?: boolean;
@@ -111,6 +112,7 @@ export function createOwnEnginePipelineAndGenerationStream(
     commitCredits: input.commitCredits,
     previousFiles: input.previousFiles,
     previousVersionId: input.previousVersionId,
+    previousFilesRevision: input.previousFilesRevision,
     previousSelectedDossierEnvKeys: input.previousSelectedDossierEnvKeys,
     lineageHash: input.generationInput.lineageHash,
     targetVersionId: input.targetVersionId,

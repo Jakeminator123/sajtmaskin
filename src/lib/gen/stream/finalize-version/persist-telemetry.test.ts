@@ -128,6 +128,39 @@ describe("persistTelemetryRecord — dossier-val (Fas 0)", () => {
   });
 });
 
+// Prod chat 92c84c88: sammanfogningen behöll gamla startsidan två gånger, och
+// det gick bara att se i chattmeningen. Nu ska det gå att fråga efter med SQL.
+describe("persistTelemetryRecord — filer där modellens version kastades", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    createGenerationTelemetryRecord.mockResolvedValue({ id: "tel_1" });
+  });
+
+  it("skriver meta.mergeGuard med fil, skäl och vad som fällde den", async () => {
+    await persistTelemetryRecord(
+      makeParams({
+        rejectedShrinks: [{ file: "lib/data.ts", previousSize: 4000, newSize: 900 }],
+        rejectedStructural: [
+          { file: "app/page.tsx", droppedElements: [{ kind: "video" }, { kind: "form" }] },
+        ],
+      }),
+    );
+    expect(createGenerationTelemetryRecord.mock.calls[0][0].meta.mergeGuard).toEqual({
+      keptPreviousFiles: [
+        { file: "lib/data.ts", reason: "shrink", previousSize: 4000, newSize: 900 },
+        { file: "app/page.tsx", reason: "structural", droppedKinds: ["video", "form"] },
+      ],
+    });
+  });
+
+  it("utelämnar nyckeln när inget kastades", async () => {
+    await persistTelemetryRecord(makeParams({ rejectedShrinks: [], rejectedStructural: [] }));
+    await persistTelemetryRecord(makeParams());
+    expect(createGenerationTelemetryRecord.mock.calls[0][0].meta).not.toHaveProperty("mergeGuard");
+    expect(createGenerationTelemetryRecord.mock.calls[1][0].meta).not.toHaveProperty("mergeGuard");
+  });
+});
+
 describe("persistTelemetryRecord — per-fixer-utfall", () => {
   beforeEach(() => {
     vi.clearAllMocks();

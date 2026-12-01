@@ -6,6 +6,7 @@ import {
 import type { BuildSpec } from "@/lib/gen/build-spec";
 import type { VersionPostchecksInput } from "@/lib/gen/verify/server-verify/verify-run";
 import type { VersionPreviewReceipt } from "@/lib/gen/preview/ensure-version-preview";
+import { buildTurnSummaryReceipt, composePersistedAssistantContent } from "@/lib/gen/stream/turn-summary";
 const emitBusEvent = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/logging/event-bus", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/logging/event-bus")>();
@@ -268,6 +269,42 @@ describe("runOwnEngineStreamPostFinalize (stream recovery)", () => {
 
     expect(formatSSEEventMock.mock.calls.some(([event]) => event === "done")).toBe(false);
     expect(onDoneEmitted).not.toHaveBeenCalled();
+  });
+
+  it("streams the same pending verifier notice as persistence before done", async () => {
+    const explanation = "Jag har byggt en landningssida med hero och tjänster för Acme.";
+    const detail = "Headerlänken till priser saknar fortfarande mål.";
+    const rebuilt = '```tsx file="app/page.tsx"\nexport default function Page() { return null; }\n```';
+    const message = composePersistedAssistantContent({
+      rawContent: `${explanation}\n\n${rebuilt}`,
+      rebuiltContent: rebuilt,
+      ...buildTurnSummaryReceipt({
+        generationMode: "init",
+        files: [{ path: "app/page.tsx", content: "export default function Page() { return null; }" }],
+        unresolvedFindings: [{ id: "navigation-placeholder-actions", detail }],
+      }),
+    });
+
+    await runOwnEngineStreamPostFinalize({
+      sse: { enc: new TextEncoder(), safeEnqueue: () => {} },
+      chatId: "chat_1",
+      finalized: { ...finalized, turnSummary: message.turnSummary } as never,
+      accumulatedContent: explanation,
+      toolSignaledProviders: new Set(),
+      engineStartedAt: Date.now(),
+      requestDeadlineEpochMs: 1_700_000_900_000,
+      commitCredits: async () => {},
+      buildSpec: billingOrderBuildSpec,
+    });
+
+    const events = formatSSEEventMock.mock.calls;
+    const index = events.findIndex(([name]) => name === "turn-summary");
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(events[index]).toEqual(["turn-summary", { text: message.turnSummary }]);
+    expect(index).toBeLessThan(events.findIndex(([name]) => name === "done"));
+    expect(message.turnSummary).toContain(detail);
+    expect(message.turnSummary).not.toContain(explanation);
+    expect(message.content.trimEnd().endsWith(message.turnSummary as string)).toBe(true);
   });
 
   it("parses accumulatedContent when recovery flag is set and saved files are empty", async () => {

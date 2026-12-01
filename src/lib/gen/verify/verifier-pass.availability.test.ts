@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fixLayoutProviders } from "@/lib/gen/autofix/rules/layout-provider-fixer";
+import { collectRequiredUiComponents } from "@/lib/gen/export/project-scaffold-ui-reader";
+import { parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
+import { buildTurnSummary } from "@/lib/gen/stream/turn-summary";
 
 const generateObject = vi.hoisted(() => vi.fn());
 const recordLlmUsage = vi.hoisted(() => vi.fn());
@@ -47,6 +51,79 @@ const CLEAN_PAGE = pageProject(
   `export default function Page() {\n  return <main><h1>Hej</h1></main>;\n}`,
 );
 
+const FORMS_PAGE = pageProject(`"use client";
+import { toast } from "sonner";
+
+export default function Page() {
+  const confirmDemo = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    toast.success("Bokningen mottagen (demo)");
+  };
+  return (
+    <main>
+      <section data-demo-only>
+        <form onSubmit={confirmDemo} aria-label="Boka (demo)">
+          <label>E-post <input name="email" type="email" required /></label>
+          <button type="submit">Boka</button>
+        </form>
+        <form aria-label="Kontakta oss">
+          <label>Meddelande <input name="message" required /></label>
+          <button type="submit">Skicka</button>
+        </form>
+      </section>
+      <button type="button">Se priser</button>
+    </main>
+  );
+}`);
+
+const ROOT_LAYOUT = {
+  path: "app/layout.tsx",
+  language: "tsx",
+  content: `export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return <html lang="sv"><body>{children}</body></html>;
+}`,
+};
+const APP_LAYOUT = fixLayoutProviders([ROOT_LAYOUT, ...parseCodeProject(FORMS_PAGE).files]).files[0];
+const [VENDORED_SONNER] = collectRequiredUiComponents([APP_LAYOUT]);
+const APP_TOASTER_FILES = [
+  APP_LAYOUT,
+  {
+    path: "tsconfig.json",
+    language: "json",
+    content: '{ "compilerOptions": { "paths": { "@/*": ["./*"] } } }',
+  },
+  {
+    path: "components/ui/sonner.tsx",
+    language: "tsx",
+    content: VENDORED_SONNER.content,
+  },
+];
+const APP_DIRECT_TOASTER = {
+  ...APP_LAYOUT,
+  content: APP_LAYOUT.content.replace('"@/components/ui/sonner"', '"sonner"'),
+};
+const PAGES_APP = {
+  path: "src/pages/_app.tsx",
+  language: "tsx",
+  content: `import type { AppProps } from "next/app";
+export default function App({ Component, pageProps }: AppProps) {
+  return <Component {...pageProps} />;
+}`,
+};
+
+const DEMO_DELIVERY = {
+  id: "form-delivery-not-wired",
+  detail: "app/page.tsx:12:9: Form has no real delivery.",
+};
+const BROKEN_DELIVERY = {
+  id: "form-delivery-not-wired",
+  detail: "app/page.tsx:16:9: Form has no real delivery.",
+};
+const BROKEN_CTA = {
+  id: "navigation-placeholder-actions",
+  detail: 'app/page.tsx button label="Se priser" has no handler.',
+};
+
 describe("runVerifierPass LLM availability receipt", () => {
   const previousKey = process.env.OPENAI_API_KEY;
   const previousVerifier = process.env.SAJTMASKIN_VERIFIER_PASS;
@@ -78,6 +155,111 @@ describe("runVerifierPass LLM availability receipt", () => {
 
     expect(result.llmAvailability).toBe("completed");
     expect(result.blocking).toEqual([]);
+  });
+
+  it.each([
+    { previewPolicy: "fidelity2", toaster: "vendored", files: APP_TOASTER_FILES },
+    { previewPolicy: "fidelity2", toaster: "direct", files: [APP_DIRECT_TOASTER] },
+    { previewPolicy: "fidelity3", toaster: "vendored", files: APP_TOASTER_FILES },
+  ])(
+    "replays misleading delivery findings in $previewPolicy with $toaster Toaster and reports unresolved findings",
+    async ({ previewPolicy, files }) => {
+      generateObject.mockResolvedValueOnce({
+        object: { blocking: [DEMO_DELIVERY, BROKEN_DELIVERY], quality: [BROKEN_CTA] },
+        usage: { inputTokens: 120, outputTokens: 80 },
+      });
+
+      const project = `${FORMS_PAGE}\n\n${serializeCodeProject(files)}`;
+      const result = await runVerifierPass(project, { resolvedTier: "pro", previewPolicy });
+      const receipt = buildTurnSummary({
+        generationMode: "init",
+        files: parseCodeProject(project).files,
+        unresolvedFindings: result.blocking,
+      });
+
+      expect(result.llmAvailability).toBe("completed");
+      expect(result.quality).toEqual([]);
+      expect(result.blocking).toContainEqual(BROKEN_DELIVERY);
+      expect(result.blocking).toContainEqual(BROKEN_CTA);
+      expect(receipt).toContain(BROKEN_DELIVERY.detail);
+      expect(receipt).toContain(BROKEN_CTA.detail);
+      if (previewPolicy === "fidelity2") {
+        expect(result.blocking).toEqual([BROKEN_DELIVERY, BROKEN_CTA]);
+        expect(receipt).not.toContain(DEMO_DELIVERY.detail);
+        expect(generateObject).toHaveBeenCalledWith(expect.objectContaining({
+          prompt: expect.stringContaining("Verified local demo confirmation at app/page.tsx:12:9."),
+        }));
+      } else {
+        expect(result.blocking).toEqual([DEMO_DELIVERY, BROKEN_DELIVERY, BROKEN_CTA]);
+        expect(receipt).toContain(DEMO_DELIVERY.detail);
+      }
+    },
+  );
+
+  it.each([
+    ["extra network request", FORMS_PAGE
+      .replace("const confirmDemo = (", "const confirmDemo = async (")
+      .replace('toast.success("Bokningen mottagen (demo)");', 'toast.success("Bokningen mottagen (demo)"); await fetch("/saknas");')],
+    ["side effect in toast arguments", FORMS_PAGE.replace(
+      'toast.success("Bokningen mottagen (demo)");', 'toast.success("Bokningen mottagen (demo)", fetch("/saknas"));',
+    )],
+    ["shadowed toast", FORMS_PAGE.replace(
+      "function Page()", "function Page({ toast }: { toast: { success: (message: string) => void } })",
+    )],
+    ["unbound toast", FORMS_PAGE.replace('import { toast } from "sonner";', "// No toast import")],
+    ["type-only toast", FORMS_PAGE.replace('import { toast } from "sonner";', 'import type { toast } from "sonner";')],
+    ["server component", FORMS_PAGE.replace('"use client";', '"use strict";')],
+  ])("retains the delivery finding for a marked form with %s", async (_label, project) => {
+    generateObject.mockResolvedValueOnce({
+      object: { blocking: [DEMO_DELIVERY], quality: [] },
+      usage: { inputTokens: 120, outputTokens: 80 },
+    });
+
+    const completeProject = `${project}\n\n${serializeCodeProject(APP_TOASTER_FILES)}`;
+    const result = await runVerifierPass(completeProject, { resolvedTier: "pro", previewPolicy: "fidelity2" });
+
+    expect(result.llmAvailability).toBe("completed");
+    expect(result.blocking).toContainEqual(DEMO_DELIVERY);
+    expect(generateObject).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: expect.not.stringContaining("Verified local demo confirmation"),
+    }));
+  });
+
+  it.each([
+    {
+      name: "an imported Pages route without Toaster in _app",
+      page: FORMS_PAGE.replace('file="app/page.tsx"', 'file="src/pages/index.tsx"'),
+      files: [PAGES_APP],
+      detail: DEMO_DELIVERY.detail.replace("app/page.tsx", "src/pages/index.tsx"),
+    },
+    {
+      name: "an App Router root with Toaster only behind a false conditional",
+      page: FORMS_PAGE,
+      files: [{ ...APP_DIRECT_TOASTER, content: APP_DIRECT_TOASTER.content.replace("<Toaster />", "{false && <Toaster />}") }],
+      detail: DEMO_DELIVERY.detail,
+    },
+    {
+      name: "an App Router root with a custom no-op Sonner wrapper",
+      page: FORMS_PAGE,
+      files: APP_TOASTER_FILES.map((file) => file.path === "components/ui/sonner.tsx"
+        ? { ...file, content: "export function Toaster() { return null; }" }
+        : file),
+      detail: DEMO_DELIVERY.detail,
+    },
+  ])("retains the reported delivery failure for $name", async ({ page, files, detail }) => {
+    const finding = { ...DEMO_DELIVERY, detail };
+    generateObject.mockResolvedValueOnce({ object: { blocking: [finding], quality: [] } });
+
+    const result = await runVerifierPass(`${page}\n\n${serializeCodeProject(files)}`, {
+      resolvedTier: "pro",
+      previewPolicy: "fidelity2",
+    });
+
+    expect(result.llmAvailability).toBe("completed");
+    expect(result.blocking).toContainEqual(finding);
+    expect(generateObject).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: expect.not.stringContaining("Verified local demo confirmation"),
+    }));
   });
 
   it("does not treat a provider/timeout failure as a clean LLM review", async () => {

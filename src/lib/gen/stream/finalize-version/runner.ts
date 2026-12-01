@@ -40,10 +40,15 @@ import {
 } from "../finalize-pipeline-contract";
 import { postFinalizeQualityGateIncludesTypecheck } from "../post-finalize-policies";
 import { hasBuildBreakingVerifierFindings } from "@/lib/gen/preview/should-start-preview";
+import { findUnclosedCodeProjectFile } from "@/lib/gen/parser";
+import { PartialFileOutputError } from "./errors";
 import { runFinalizeFastPath } from "./fast-path";
 import { getDossierById } from "@/lib/gen/dossiers/registry";
 import { selectDossiersForRequest } from "@/lib/gen/dossiers/select";
-import { resolveDossiersPresentInVersion } from "@/lib/gen/dossiers/version-presence";
+import {
+  resolveDossierIdsPresentInVersion,
+  resolveDossiersPresentInVersion,
+} from "@/lib/gen/dossiers/version-presence";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import type { GenerationFinalizeInput } from "@/lib/gen/generation-input-package";
 import { readProviderContractsFromSnapshot } from "@/lib/gen/orchestration-snapshot";
@@ -61,10 +66,11 @@ import {
 } from "./persist-side-effects";
 import { persistTelemetryRecord } from "./persist-telemetry";
 import {
-  buildTurnSummary,
+  buildTurnSummaryReceipt,
   composePersistedAssistantContent,
   parseTurnSummaryFiles,
 } from "../turn-summary";
+import { VERIFIER_LLM_UNAVAILABLE_FINDING_ID } from "@/lib/gen/verify/verifier-pass";
 import { attachVersionToPendingUsage, setLlmUsageContext } from "@/lib/observability/llm-usage";
 import { buildWarmPassTelemetry } from "./warm-pass-telemetry";
 import type {
@@ -289,6 +295,37 @@ export function resolveExistingDossierCoreFromStreamMeta(
   return { ...corePlan, removedDossiers };
 }
 
+/**
+ * Building blocks the chat receipt may name for this turn.
+ *
+ * A selection is not a change. Capabilities can only grow across follow-ups,
+ * so a block selected once stays selected on every later turn — and the
+ * receipt used to say "Jag lade till byggblocket …" each time, also for a
+ * block the site never contained (prod chat 92c84c88, five turns in a row).
+ *
+ * On a follow-up the receipt therefore names a block only when its files are
+ * in this version and were not in the previous one. The first build still
+ * names what was selected: there the sentence is "Den använder …".
+ */
+export function resolveTurnSummaryDossierLabels(input: {
+  isFollowUp: boolean;
+  selectedDossiers: ReadonlyArray<{ id: string; label: string }>;
+  files: ReadonlyArray<{ path: string }>;
+  previousFiles: ReadonlyArray<{ path?: unknown }> | null;
+}): string[] {
+  const previousPaths = (input.previousFiles ?? []).flatMap((file) =>
+    typeof file.path === "string" ? [file.path] : [],
+  );
+  if (!input.isFollowUp || previousPaths.length === 0) {
+    return input.selectedDossiers.map((dossier) => dossier.label);
+  }
+  const presentBefore = new Set(resolveDossierIdsPresentInVersion(previousPaths));
+  const presentNow = new Set(resolveDossierIdsPresentInVersion(input.files.map((file) => file.path)));
+  return input.selectedDossiers
+    .filter((dossier) => presentNow.has(dossier.id) && !presentBefore.has(dossier.id))
+    .map((dossier) => dossier.label);
+}
+
 export async function finalizeAndSaveVersion(
   params: FinalizeParams,
 ): Promise<FinalizeResult> {
@@ -319,6 +356,14 @@ export async function finalizeAndSaveVersion(
   } = params;
   const { buildSpec, routePlan, orchestrationContract, resolvedScaffold, lineageHash } =
     generationInput ?? params;
+  if (previousFiles?.length) {
+    // Autofix can reserialize only closed fences and lose a truncated new file.
+    const unclosedFile = findUnclosedCodeProjectFile(accumulatedContent);
+    if (unclosedFile) {
+      throw new PartialFileOutputError(chatId, resolvedScaffold?.id ?? null,
+        [`${unclosedFile}: unclosed file fence`]);
+    }
+  }
   // Modern calls use the selected entries directly. Only older calls without
   // the package normalize/replay metadata here, before autofix or persistence.
   const dossierContext = resolveFinalizeDossierContext(
@@ -542,23 +587,34 @@ export async function finalizeAndSaveVersion(
   // Plain-language account for the chat message only. `contentForVersion`
   // and `filesJson` stay the repaired files. Prefer prose that still sits on
   // the rebuilt text; otherwise recover an adequate explanation from the raw
-  // stream. Append the deterministic summary only when neither explains, and
+  // stream. Keep merge and verifier outcomes alongside any explanation, and
   // keep a trailing stream warning once (Bugbot on #1292).
+  const turnSummaryFiles = parseTurnSummaryFiles(filesJson);
   const { content: contentForMessage, turnSummary } = composePersistedAssistantContent({
     rawContent: accumulatedContent,
     rebuiltContent: contentForVersion,
-    fallbackSummary: buildTurnSummary({
+    ...buildTurnSummaryReceipt({
       generationMode: buildSpec?.generationMode === "followUp" ? "followUp" : "init",
       repairPassIndex,
       userPrompt: originalPrompt ?? null,
-      files: parseTurnSummaryFiles(filesJson),
+      files: turnSummaryFiles,
       previousFiles: previousFiles ?? null,
       routeNames: routePlan?.routes?.map((route) => route.name) ?? null,
-      dossierLabels: selectedDossiers.map((dossier) => dossier.label),
+      dossierLabels: resolveTurnSummaryDossierLabels({
+        isFollowUp: buildSpec?.generationMode === "followUp",
+        selectedDossiers,
+        files: turnSummaryFiles,
+        previousFiles: previousFiles ?? null,
+      }),
       autofixFixCount: autoFixFixCount,
       rejectedShrinks,
       rejectedStructural,
       previewBlocked: Boolean(previewBlockingReason),
+      // "The review could not run" is not something it found: leave that
+      // marker out, or a provider hiccup reads as a defect in the site.
+      unresolvedFindings: effectiveVerifierBlockingFindings.filter(
+        (finding) => finding.id !== VERIFIER_LLM_UNAVAILABLE_FINDING_ID,
+      ),
     }),
   });
   const { message: assistantMsg, version: initialVersion } = targetVersionId
@@ -579,6 +635,16 @@ export async function finalizeAndSaveVersion(
     : await chatRepo.addAssistantMessageAndCreateDraftVersion(chatId, contentForMessage, filesJson, {
         lifecycleStage: buildSpec?.previewPolicy === "fidelity3" ? "integrations" : "design",
         parentVersionId: lifecycleParentVersionId ?? null,
+        ...(previousVersionId ? { sourceVersionId: previousVersionId } : {}),
+        ...(params.previousFilesRevision ? { sourceFilesRevision: params.previousFilesRevision } : {}),
+        ...(orchestrationStreamMeta?.instructionDossierIds || orchestrationStreamMeta?.removedCapabilities
+          ? {
+              instructionDossierSelection: {
+                selectedIds: orchestrationStreamMeta.instructionDossierIds,
+                removedCapabilities: orchestrationStreamMeta.removedCapabilities,
+              },
+            }
+          : {}),
         thinking: thinkingForPersist,
         confirmedHeroOrder: generationInput?.confirmedHeroOrder,
         // Null when empty — the column means "no dossier declared env keys".
@@ -859,6 +925,8 @@ export async function finalizeAndSaveVersion(
     autoFixRisk,
     autoFixFixers: allAutoFixFixers,
     buttonContrastFindings: preflightResult.buttonContrastFindings ?? [],
+    rejectedShrinks,
+    rejectedStructural,
     verifierBlocked,
     verifierBlockingFindings: effectiveVerifierBlockingFindings,
     preflightIssueCount: preflightIssues.length,
@@ -867,6 +935,9 @@ export async function finalizeAndSaveVersion(
     buildSpec,
     resolvedTier,
     orchestrationStreamMeta,
+    ...(!targetVersionId && previousVersionId && params.previousFilesRevision
+      ? { customerRenderSource: { versionId: previousVersionId, filesRevision: params.previousFilesRevision } }
+      : {}),
     // Fas 0 telemetri-hygien: persistera vilka dossiers som faktiskt valdes
     // för denna generation så control-stats/backoffice kan korrelera
     // fel/pass mot dossier-användning. Tom lista skrivs inte (se persist).

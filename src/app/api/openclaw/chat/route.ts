@@ -330,6 +330,7 @@ export async function POST(req: NextRequest) {
     }
 
     let codeContextMode: OpenClawCodeContextMode = "none";
+    const versionHeaders: Record<string, string> = {};
 
     if ((!greeting || fastMode) && body.context && typeof body.context === "object") {
       const reviewChatId =
@@ -359,6 +360,12 @@ export async function POST(req: NextRequest) {
           : await getLatestEngineVersionForChatForRequest(req, reviewChatId).catch(
               () => null,
             );
+      if (scopedVersion) {
+        versionHeaders["x-sajtmaskin-version-id"] = scopedVersion.version.id;
+        if (scopedVersion.version.files_revision) {
+          versionHeaders["x-sajtmaskin-files-revision"] = scopedVersion.version.files_revision;
+        }
+      }
       if (labVoice && scopedUser && alinaUser && scopedVersion?.chat.project_id) {
         scopedUser = alinaVersionConversation(alinaUser.id, "builder", scopedVersion.chat.project_id,
           scopedVersion.chat.id, scopedVersion.version);
@@ -614,6 +621,7 @@ export async function POST(req: NextRequest) {
         return new Response(stream, { headers: {
           "Content-Type": "text/event-stream", "Cache-Control": "no-store",
           "X-Alina-Lane": modelRoute.lane,
+          ...versionHeaders,
         } });
       }
       const {response: upstream, route: effectiveRoute} = await dispatched;
@@ -644,6 +652,7 @@ export async function POST(req: NextRequest) {
           "Content-Type": "text/event-stream",
           "Cache-Control": "no-cache",
           Connection: "keep-alive",
+          ...versionHeaders,
           ...(labVoice && { "X-Alina-Lane": modelRoute.lane }),
         },
       });

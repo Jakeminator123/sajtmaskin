@@ -272,3 +272,20 @@ export function dossierRequiresF3(entry: Pick<DossierEntry, "envVars" | "files">
   }
   return (entry.files ?? []).some((file) => file.role === "server");
 }
+
+/**
+ * A dossier that puts nothing of its own into the generated project: no files,
+ * no env vars, no dependencies. Its whole effect is the instruction text it
+ * adds to the prompt of the turn it is selected in; what the model then writes
+ * lives on as ordinary project code. Derived from the dossier's own contract,
+ * like {@link dossierRequiresF3} — never keep a list of ids for this.
+ */
+export function dossierIsInstructionOnly(
+  entry: Pick<DossierEntry, "envVars" | "files" | "dependencies">,
+): boolean {
+  return (
+    (entry.files ?? []).length === 0 &&
+    (entry.envVars ?? []).length === 0 &&
+    (entry.dependencies ?? []).length === 0
+  );
+}

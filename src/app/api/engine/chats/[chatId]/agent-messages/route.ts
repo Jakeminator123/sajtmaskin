@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { quickEditReceiptSchema } from "@/lib/openclaw/quick-edit-receipt";
 import { withRateLimit } from "@/lib/rate-limit";
 import { getEngineChatByIdForRequest } from "@/lib/tenant";
 import {
@@ -32,9 +33,12 @@ const messageSchema = z.object({
       anchorBuilderMessageId: z.string().max(200).nullable().optional(),
       anchorBuilderMessageIndex: z.number().int().min(0).max(100_000).nullable().optional(),
       builderTarget: z
-        .object({ chatId: z.string().min(1), versionId: z.string().min(1) })
+        .object({ chatId: z.string().min(1), versionId: z.string().min(1), filesRevision: z.string().max(128).nullable().optional() })
         .nullable()
         .optional(),
+      turnId: z.string().min(1).max(120).optional(),
+      originatingTurnId: z.string().min(1).max(120).optional(),
+      quickEditReceipt: quickEditReceiptSchema.optional(),
     })
     .nullable()
     .optional(),

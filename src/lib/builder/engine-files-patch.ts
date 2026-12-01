@@ -27,6 +27,7 @@ export type QuickEditClientResult =
   | {
       ok: true;
       versionId: string;
+      baseFilesRevision?: string | null;
       changedFiles: string[];
       previewUrl: string | null;
       previewSessionId: string | null;
@@ -35,7 +36,7 @@ export type QuickEditClientResult =
       /** Source was saved; retry preview only, never re-apply the edit. */
       previewError?: string;
     }
-  | { ok: false; error: string; reason?: string };
+  | { ok: false; error: string; reason?: string; retryable?: boolean; baseFilesRevision?: string | null; uncertain?: boolean };
 
 /**
  * Shared Fast Edit Lane entrypoint. Both prompt-free tool surfaces (code view,
@@ -45,6 +46,7 @@ export type QuickEditClientResult =
 export async function quickEditChatFiles(params: {
   chatId: string;
   baseVersionId?: string;
+  baseFilesRevision?: string | null;
   engineLatestKnownVersionId?: string;
   ops: QuickEditClientOp[];
   summary?: string;
@@ -56,7 +58,7 @@ export async function quickEditChatFiles(params: {
    */
   guardSyntax?: boolean;
 }): Promise<QuickEditClientResult> {
-  const { chatId, baseVersionId, engineLatestKnownVersionId, ops, summary, guardSyntax } =
+  const { chatId, baseVersionId, baseFilesRevision, engineLatestKnownVersionId, ops, summary, guardSyntax } =
     params;
   try {
     const response = await fetch(`${engineChatBaseUrl(chatId)}/quick-edit`, {
@@ -64,6 +66,7 @@ export async function quickEditChatFiles(params: {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...(baseVersionId ? { baseVersionId } : {}),
+        ...(baseFilesRevision !== undefined ? { baseFilesRevision } : {}),
         ...(engineLatestKnownVersionId ? { engineLatestKnownVersionId } : {}),
         ...(summary ? { summary } : {}),
         ...(guardSyntax === false ? { guardSyntax: false } : {}),
@@ -82,6 +85,8 @@ export async function quickEditChatFiles(params: {
           previewError?: unknown;
           error?: string;
           reason?: string;
+          retryable?: boolean;
+          baseFilesRevision?: string | null;
         }
       | null;
     if (!response.ok || !data?.ok || !data.versionId) {
@@ -89,11 +94,15 @@ export async function quickEditChatFiles(params: {
         ok: false,
         error: data?.error || `HTTP ${response.status}`,
         reason: data?.reason,
+        ...((response.ok && !data?.reason || response.status >= 500 && !data?.retryable) ? { uncertain: true } : {}),
+        ...(data?.retryable ? { retryable: true } : {}),
+        ...(data?.baseFilesRevision !== undefined ? { baseFilesRevision: data.baseFilesRevision } : {}),
       };
     }
     return {
       ok: true,
       versionId: data.versionId,
+      ...(data.baseFilesRevision !== undefined ? { baseFilesRevision: data.baseFilesRevision } : {}),
       changedFiles: Array.isArray(data.changedFiles) ? data.changedFiles : [],
       previewUrl: data.previewUrl ?? null,
       previewSessionId: data.previewSessionId ?? null,
@@ -107,6 +116,7 @@ export async function quickEditChatFiles(params: {
     return {
       ok: false,
       error: e instanceof Error ? e.message : "Nätverksfel vid snabbredigering",
+      uncertain: true,
     };
   }
 }
@@ -136,6 +146,9 @@ export type PatchEngineChatFileResult =
 export function describeQuickEditHardError(result: { error: string; reason?: string }): string {
   if (result.reason === "integrations_base" || result.error === "integrations_base") {
     return "Den här versionen har integrationer. Be om ändringen i byggchatten så att den verifieras före publicering.";
+  }
+  if (result.reason === "stale_base_revision" || result.error === "stale_base_revision") {
+    return "Filerna i basversionen ändrades. Be Sajtagenten om ett nytt förslag för den aktuella versionen.";
   }
   if (result.error === "stale_base_version") {
     return "En nyare version finns redan. Ladda om för att fortsätta från den senaste versionen.";

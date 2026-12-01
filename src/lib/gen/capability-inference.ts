@@ -24,6 +24,11 @@
  * regex banks across these three files.
  */
 
+import {
+  buildDomainKeywordPattern,
+  HOSPITALITY_KEYWORDS,
+  STRONG_ECOMMERCE_INTENT,
+} from "@/lib/builder/domain-keywords";
 import { outsidePageSubject } from "@/lib/builder/page-subject";
 import { uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import {
@@ -36,6 +41,9 @@ import {
   isVisualOnlyFollowUpPrompt,
   negatedWindowRanges,
 } from "@/lib/builder/prompt-negation";
+
+const HOSPITALITY_VETO = buildDomainKeywordPattern(HOSPITALITY_KEYWORDS);
+const STRONG_ECOMMERCE_PATTERN = buildDomainKeywordPattern(STRONG_ECOMMERCE_INTENT);
 
 export interface InferredCapabilities {
   needsMotion: boolean;
@@ -496,22 +504,14 @@ export function inferCapabilities(message: string): InferredCapabilities {
   // framer-motion) still trigger when only parallax was matched.
   if (result.needsParallax) result.needsMotion = true;
 
-  if (result.needsEcommerce) {
-    // Unicode-aware boundaries: JS `\b` is ASCII-only, so `\bcafé\b` would
-    // never match `café ` (the `é` isn't a word char). Mirrors the pattern
-    // used in `gen/scaffolds/matcher.ts`. Note: this list is duplicated in
-    // `matcher.ts` (HOSPITALITY_SERVICE_KEYWORDS / STRONG_ECOMMERCE_INTENT)
-    // and `config/domain-rules.json`. Keep them in sync until the embedding
-    // migration replaces keyword lookup.
-    const hospitalityVeto =
-      /(^|[^\p{L}\p{N}])(?:restaurang|restaurant|café|cafe|kafé|bistro|hotell|hotel|spa|salong|salon|klinik|clinic|bakeri|bageri|bakery|pizzeria|catering|matrestaurang|boka bord|book a table|meny|menu|öppettider|opening hours)(?=[^\p{L}\p{N}]|$)/iu;
-    const strongEcommerceIntent =
-      /(^|[^\p{L}\p{N}])(?:webshop|webbshop|e-handel|ecommerce|e-commerce|varukorg|kundvagn|cart|checkout|kassa|storefront|nätbutik|online store)(?=[^\p{L}\p{N}]|$)/iu;
-    // Domain context can be the page's subject even when product vocabulary
-    // belongs to a requested content feature outside that subject.
-    if (hospitalityVeto.test(message) && !strongEcommerceIntent.test(prompt)) {
-      result.needsEcommerce = false;
-    }
+  // Domain context includes the page subject, while store intent must come
+  // from the structural prompt.
+  if (
+    result.needsEcommerce &&
+    HOSPITALITY_VETO.test(message) &&
+    !STRONG_ECOMMERCE_PATTERN.test(prompt)
+  ) {
+    result.needsEcommerce = false;
   }
 
   return result;

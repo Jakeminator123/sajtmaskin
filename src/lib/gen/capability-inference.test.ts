@@ -144,6 +144,9 @@ describe("inferCapabilities", () => {
   it.each([
     ["Build a website about a restaurant with a product gallery", false],
     ["Build a website about a salon with a product gallery", false],
+    ["Build a website about a café with a product gallery", false],
+    ["Build a website about a dentist with a product gallery", true],
+    ["Build a website about a café with a product gallery and checkout", true],
     ["Build a website about a restaurant with a webshop and a product gallery", true],
   ] as const)("retains domain context for ecommerce in %s", (prompt, expected) => {
     expect(inferCapabilities(prompt).needsEcommerce).toBe(expected);

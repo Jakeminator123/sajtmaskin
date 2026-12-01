@@ -4,9 +4,11 @@
  * signals without duplicating the full optimized prompt.
  */
 import type { BuildSpecQualityTarget } from "./build-spec";
+import { customerIntentSchema } from "@/lib/builder/customer-intent";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import { filterProvidersForRemovedCapabilities } from "./capability-removal";
-import { getDossierById } from "./dossiers/registry";
+import { getDossierById, getInstructionOnlyCapabilities } from "./dossiers/registry";
+import { normalizeCapabilityId } from "./dossiers/select";
 import { PROMPT_WRAPPER_HEADINGS, wrapWithSection } from "./prompt-wrapper-contract";
 import {
   normalizePlanIntegrationContract,
@@ -109,6 +111,13 @@ export function sanitizeOrchestrationSnapshotForStorage(
   // (for example buildSpec/integrations) consume the key budget.
   const capabilitySignalsWritten = new Set<string>();
   if (depth === 0) {
+    if ("customerIntent" in input) {
+      const intent = customerIntentSchema.safeParse(input.customerIntent);
+      out.customerIntent = intent.success ? intent.data : null;
+      out.customerIntentVersionId = intent.success && typeof input.customerIntentVersionId === "string"
+        ? truncateString(input.customerIntentVersionId)
+        : null;
+    }
     for (const key of PROTECTED_TOP_LEVEL_KEYS) {
       if (!(key in input)) continue;
       const value = input[key];
@@ -147,7 +156,7 @@ export function sanitizeOrchestrationSnapshotForStorage(
   if (keyCount.n > MAX_KEYS) return out;
   for (const [k, v] of Object.entries(input)) {
     // Per-run block decisions live in version telemetry. The continuity snapshot caps arrays.
-    if (depth === 0 && k === "dynamicContextPruning") continue;
+    if (depth === 0 && (k === "dynamicContextPruning" || k === "customerIntent" || k === "customerIntentVersionId")) continue;
     if (depth === 0 && PROTECTED_TOP_LEVEL_KEY_SET.has(k)) continue;
     if (depth === 0 && (capabilitySignalsWritten.has(k) || k === "contractIntegrations")) continue;
     if (keyCount.n > MAX_KEYS) break;
@@ -197,6 +206,7 @@ export function buildPersistedOrchestrationSnapshot(params: {
 }): Record<string, unknown> {
   const base = sanitizeOrchestrationSnapshotForStorage({
     ...params.streamMeta,
+    customerIntentVersionId: params.versionId,
     lastVersionId: params.versionId,
     lastChatId: params.chatId,
     buildIntent: params.buildIntent ?? null,
@@ -652,9 +662,17 @@ export function buildFollowUpBriefFromSnapshot(
   const summary = extractBriefSummaryFromSnapshot(snapshot);
   if (!summary) return null;
   const out: Record<string, unknown> = {};
-  if (summary.requestedCapabilities && summary.requestedCapabilities.length > 0) {
-    out.requestedCapabilities = summary.requestedCapabilities;
-  }
+  // A saved brief can nominate a dossier again even when the floor drops it.
+  // Reuse durable capabilities only, and respect explicit removals in old briefs.
+  const excludedCapabilities = new Set([
+    ...getInstructionOnlyCapabilities(),
+    ...readRemovedCapabilitiesFromSnapshot(snapshot).map(normalizeCapabilityId),
+  ]);
+  const requestedCapabilities = (summary.requestedCapabilities ?? []).filter(
+    (capability) =>
+      typeof capability === "string" && !excludedCapabilities.has(normalizeCapabilityId(capability)),
+  );
+  if (requestedCapabilities.length > 0) out.requestedCapabilities = requestedCapabilities;
   // 2026-04-22 follow-up audit: snapshot sparar `domainProfile` som object
   // `{ domain, industry }` (se `extractBriefSummary` i
   // `own-engine-build-session.ts`), men `system-prompt/` deklarerar

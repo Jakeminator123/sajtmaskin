@@ -43,7 +43,8 @@ import { debugLog } from "@/lib/utils/debug";
 import { SCAFFOLD_PROTECTED_PATHS } from "../scaffolds/protected-paths";
 import { pickScaffoldVariant } from "../scaffold-variants";
 import { BUILD_INTENT_GUIDANCE } from "../intent-guidance";
-import { buildBudgetedSystemPrompt, type PromptBudgetBlock } from "../tokens";
+import { buildBudgetedSystemPrompt } from "../tokens";
+import { MAX_UI_RECIPES_PER_GENERATION } from "../data/shadcn-ui-recipe-limits";
 import { splitContextIntoBudgetBlocks, DEFAULT_DYNAMIC_CONTEXT_BUDGET_TOKENS } from "./budget";
 import type { BuildDynamicContextResult, DynamicContextOptions } from "./types";
 import {
@@ -84,7 +85,7 @@ import {
   renderLockedColorPaletteBlock,
   renderMediaCatalogBlock,
   renderSeoBlock,
-  renderUiRecipesBlock,
+  renderUiRecipeGroups,
   renderVisualIdentityBlock,
 } from "./sections/brief-visual-media";
 
@@ -161,7 +162,7 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
     isFollowUp &&
     Boolean(buildSpec) &&
     buildSpec?.changeScope !== "redesign" &&
-    followUpIntent !== "clear-redesign";
+    followUpIntent !== "clear-redesign" && !options.redesigningVariant;
   const styleKeywords = strList(brief?.visualDirection?.styleKeywords);
   const toneKeywords = strList(brief?.toneAndVoice);
 
@@ -191,8 +192,8 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
   // only runs when buildDynamicContext is called outside the standard
   // orchestrate flow (e.g. legacy tests, snapshot rendering) — keeping it
   // sync avoids forcing this whole function async.
-  const selectedVariant =
-    resolvedVariant ??
+  const selectedVariant = resolvedVariant !== undefined ? resolvedVariant :
+    options.importedRepoMode ? null :
     pickScaffoldVariant({
       prompt: fallbackVariantPrompt,
       // Legacy/snapshot fallback has no canonical raw request. Preserve its
@@ -205,7 +206,8 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
       sessionSeed,
     });
 
-  const effectiveVariant = selectedVariant && !isFollowUp
+  const effectiveVariant = selectedVariant && (!isFollowUp ||
+    followUpIntent === "clear-redesign" || options.redesigningVariant)
     ? projectInitVariant(selectedVariant, options)
     : selectedVariant;
 
@@ -225,6 +227,16 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
       scaffoldId: resolvedScaffold?.id ?? null,
     }),
   );
+  if (options.variantChangeRequested) {
+    parts.push(
+      "- Apply the selected variant across the existing site's visual design. Preserve its content, facts, functionality and routes unless the user separately asks to change them.",
+    );
+  }
+  if (options.variantChangedAfterBrief) {
+    parts.push(
+      "- Use the final scaffold variant for composition and layout. Carry over the brief's customer requirements, palette and typography. Adapt its motif and styling to the final variant.",
+    );
+  }
   parts.push(
     ...renderBriefLockedDesignValuesBlock({
       brief,
@@ -361,13 +373,23 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
   );
   parts.push(...renderImageryBlock({ brief, styleKeywords }));
   parts.push(...renderMediaCatalogBlock(mediaCatalog));
-  parts.push(...renderUiRecipesBlock(uiRecipes));
+  const renderedRecipes = uiRecipes?.slice(0, MAX_UI_RECIPES_PER_GENERATION) ?? [];
+  const recipeGroups = renderUiRecipeGroups(renderedRecipes);
+  parts.push(...recipeGroups.flat());
   parts.push(...renderSeoBlock(brief));
 
   // User prompt text is carried by the **user** message in the chat/completions
   // request — do not duplicate it here as a second "original request" block.
 
   const contextBlocks = splitContextIntoBudgetBlocks(parts);
+  const recipeBlock = contextBlocks.find((block) => block.key === "ui_recipes");
+  if (recipeBlock) {
+    const alternatives: string[] = [];
+    for (let groupCount = recipeGroups.length - 1; groupCount > 1; groupCount--) {
+      alternatives.push(recipeGroups.slice(0, groupCount).flat().join("\n").trim());
+    }
+    recipeBlock.alternatives = alternatives;
+  }
   const budgetTokens = Math.max(
     900,
     buildSpec?.tokenBudgets.systemContextTokens ?? DEFAULT_DYNAMIC_CONTEXT_BUDGET_TOKENS,
@@ -375,11 +397,12 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
   const budgeted = buildBudgetedSystemPrompt({
     staticCore: "",
     separator: "",
-    dynamicBlocks: contextBlocks as PromptBudgetBlock[],
+    dynamicBlocks: contextBlocks,
     dynamicBudgetTokens: budgetTokens,
   });
   const context = budgeted.dynamicContext;
   const keptKeys = new Set(budgeted.keptKeys);
+  const omittedRecipes = budgeted.keptAlternativeIndexes.get("ui_recipes") ?? 0;
   const blockTrace = contextBlocks.map((block) => ({
     key: block.key,
     title: block.title,
@@ -415,5 +438,8 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
     },
     blocks: blockTrace,
     variantId: effectiveVariant?.id ?? null,
+    reachedUiRecipeNames: keptKeys.has("ui_recipes")
+      ? renderedRecipes.slice(0, renderedRecipes.length - omittedRecipes).map(({ name }) => name)
+      : [],
   };
 }

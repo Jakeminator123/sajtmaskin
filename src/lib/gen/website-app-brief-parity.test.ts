@@ -21,6 +21,7 @@ vi.mock("./data/shadcn-ui-recipes", () => ({
 import { resolveOrchestrationBase } from "./orchestrate";
 import type { InferredCapabilities } from "./capability-inference";
 import { resolveShadcnUiRecipes } from "./data/shadcn-ui-recipes";
+import { MAX_UI_RECIPES_PER_GENERATION } from "./data/shadcn-ui-recipe-limits";
 import { searchScaffoldsWithDiagnostics } from "./scaffolds/scaffold-search";
 import { shouldRunServerAutoBrief } from "@/lib/builder/server-auto-brief-policy";
 
@@ -154,7 +155,10 @@ describe("B8 — orkestreringen berikar korta hemsideprompter", () => {
 
     expect(mockedResolveShadcnUiRecipes).toHaveBeenCalledTimes(1);
     expect(mockedResolveShadcnUiRecipes).toHaveBeenCalledWith(
-      expect.objectContaining({ prompt: SHORT_WEBSITE_PROMPT, maxRecipes: 3 }),
+      expect.objectContaining({
+        prompt: SHORT_WEBSITE_PROMPT,
+        maxRecipes: MAX_UI_RECIPES_PER_GENERATION,
+      }),
     );
   });
 

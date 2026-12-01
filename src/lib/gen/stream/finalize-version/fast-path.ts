@@ -29,6 +29,7 @@ import type { CanonicalModelId } from "@/lib/models/catalog";
 import type { RoutePlan } from "@/lib/gen/route-plan";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import { runAutoFix } from "@/lib/gen/autofix/pipeline";
+import { customerContactRegressed, preservedContactLiterals } from "@/lib/gen/verify/customer-render-evidence";
 import { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { validateAndFix } from "@/lib/gen/autofix/validate-and-fix";
 import { materializeImages } from "@/lib/gen/post-process/image-materializer";
@@ -358,6 +359,7 @@ export async function runFinalizeFastPath(params: {
 
   // ── Phase 3: verifier pass (+ optional LLM-fixer rerun) ─────────────────
   const verifierTier = resolvedTier ?? "pro";
+  const protectedContacts = preservedContactLiterals(originalPrompt ?? "");
   const verifierPolicy = resolveVerifierPassPolicy({
     buildSpec,
     finalizePath,
@@ -391,6 +393,7 @@ export async function runFinalizeFastPath(params: {
   let generationContentForVersion = preflightOutcome.contentForVersion;
   const verifierSkippedBySafeFixesOnly =
     verifierPolicy.run && finalizePath.reason !== "high_quality_profile" &&
+    !protectedContacts.length &&
     hasSafeOnlyFixes && !has3DSignal && !hasLlmFixesInValidate && !preflightOutcome.candidateChangedByPreflight;
   const verifierReason = verifierSkippedBySafeFixesOnly
     ? "safe_fixes_only"
@@ -413,6 +416,7 @@ export async function runFinalizeFastPath(params: {
     enabled: verifierPolicy.run && !verifierSkippedBySafeFixesOnly,
     reason: verifierReason,
     chatId, model, resolvedTier, verifierTier, buildSpec, resolvedScaffold,
+    protectedContacts,
     repairPassIndex, onProgress, repairLedger, repairScopeId,
     contentForVersion: serializeProjectCandidateForVerifier(JSON.parse(preflightOutcome.filesJson) as CodeFile[]),
     runAutoFix: (content) =>
@@ -432,10 +436,32 @@ export async function runFinalizeFastPath(params: {
         emittedFiles,
         importedRepoModeHint: preflightOutcome.importedRepoMode,
       });
-      const verifierContent = serializeProjectCandidateForVerifier(JSON.parse(prepared.filesJson) as CodeFile[]);
-      preflightOutcome = prepared;
-      generationContentForVersion = serializeProjectCandidateForVerifier(prepared.emittedFiles);
-      return verifierContent;
+      const preparedFiles = JSON.parse(prepared.filesJson) as CodeFile[];
+      const content = serializeProjectCandidateForVerifier(preparedFiles);
+      return {
+        content,
+        preflightRegressed: Boolean(prepared.previewBlockingReason && prepared.previewBlockingReason !== preflightOutcome.previewBlockingReason) ||
+          customerContactRegressed(originalPrompt ?? "", currentFiles, preparedFiles),
+        accept() {
+          // A repair of another file does not undo a change the first merge rejected.
+          const before = new Map(currentFiles.map((file) => [file.path, file.content]));
+          const after = new Map(preparedFiles.map((file) => [file.path, file.content]));
+          function retained<T extends { file: string }>(previous: T[], next: T[]): T[] {
+            const reported = new Set(next.map((issue) => issue.file));
+            const unchanged = previous.filter(({ file }) =>
+              !reported.has(file) && after.has(file) && after.get(file) === before.get(file),
+            );
+            return [...unchanged, ...next];
+          }
+          preflightOutcome = {
+            ...prepared,
+            rejectedShrinks: retained(preflightOutcome.rejectedShrinks, prepared.rejectedShrinks),
+            rejectedStructural: retained(preflightOutcome.rejectedStructural, prepared.rejectedStructural),
+          };
+          generationContentForVersion = serializeProjectCandidateForVerifier(prepared.emittedFiles);
+          return content;
+        },
+      };
     },
   });
   stepTelemetry.verifier = verifierOutcome.stepTelemetry;

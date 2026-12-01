@@ -90,6 +90,31 @@ export function createTsxSourceFile(filePath: string, code: string): ts.SourceFi
   );
 }
 
+/** Resolve lexical bindings in an in-memory source file without loading its dependencies. */
+export function createIsolatedSourceChecker(source: ts.SourceFile): ts.TypeChecker {
+  const host: ts.CompilerHost = {
+    getSourceFile: (name) => name === source.fileName ? source : undefined,
+    getDefaultLibFileName: () => "",
+    writeFile: () => undefined,
+    getCurrentDirectory: () => "/",
+    getCanonicalFileName: (name) => name,
+    fileExists: (name) => name === source.fileName,
+    readFile: (name) => name === source.fileName ? source.text : undefined,
+    useCaseSensitiveFileNames: () => true,
+    getNewLine: () => "\n",
+  };
+  return ts.createProgram([source.fileName], {
+    noLib: true, noResolve: true, allowJs: true, jsx: ts.JsxEmit.Preserve,
+  }, host).getTypeChecker();
+}
+
+export function findUseClientDirective(source: ts.SourceFile): ts.ExpressionStatement | undefined {
+  for (const statement of source.statements) {
+    if (!ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression)) break;
+    if (statement.expression.text === "use client") return statement;
+  }
+}
+
 /**
  * Counts hard syntactic (parse) errors via the TypeScript parser. Synchronous
  * and dependency-free (TS is a runtime dependency), so it works in

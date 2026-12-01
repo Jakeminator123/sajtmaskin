@@ -8,6 +8,9 @@ import {
 } from "@/lib/gen/orchestration-snapshot";
 import type { OrchestrationInput } from "@/lib/gen/orchestrate";
 import type { CodeFile } from "@/lib/gen/parser";
+import { resolveFollowUpDesignChange } from "@/lib/gen/scaffold-variants/matcher";
+import { canonicalDesignRequest } from "@/lib/gen/scaffold-variants/variant-hints";
+import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
 import { buildImportedRepoContractContext } from "@/lib/templates/imported-repo-contract";
 
 import type { ParsedChatRequestMeta } from "./parse-chat-request-meta";
@@ -18,6 +21,8 @@ export interface BuildFollowUpOrchestrationInputParams {
   mode: FollowUpOrchestrationInputMode;
   optimizedMessage: string;
   message: string;
+  originalCustomerPrompt?: string;
+  customerIntent?: OrchestrationInput["customerIntent"];
   buildIntent: BuildIntent;
   parsedMeta: Pick<
     ParsedChatRequestMeta,
@@ -38,7 +43,7 @@ export interface BuildFollowUpOrchestrationInputParams {
     | "complexityHint"
     | "buildIntentExplicit"
   > &
-    Partial<Pick<ParsedChatRequestMeta, "buildMethod" | "initBuildChoices">>;
+    Partial<Pick<ParsedChatRequestMeta, "buildMethod" | "initBuildChoices" | "variantBriefCandidateIds">>;
   resolvedImageGenerations: boolean;
   designReferences: OrchestrationInput["designReferences"];
   /**
@@ -139,11 +144,19 @@ function buildClearRedesignBriefFallbackFromSnapshot(
 
 function resolveFollowUpActiveBrief(
   params: BuildFollowUpOrchestrationInputParams,
+  activeScaffoldId: string | null,
 ): Record<string, unknown> | null {
   if (params.parsedMeta.brief) {
     return params.parsedMeta.brief;
   }
-  if (params.hasFollowUpBase && params.followUpIntent === "clear-redesign") {
+  const scaffold = !params.importedRepoMode && params.parsedMeta.scaffoldMode !== "off" && activeScaffoldId
+    ? getScaffoldById(activeScaffoldId)
+    : null;
+  if (params.hasFollowUpBase && (
+    params.followUpIntent === "clear-redesign" ||
+    params.ignorePersistedScaffoldForMatch ||
+    resolveFollowUpDesignChange(canonicalDesignRequest(params.parsedMeta, params.message), scaffold?.id)
+  )) {
     return buildClearRedesignBriefFallbackFromSnapshot(params.orchestrationSnapshot);
   }
   return buildFollowUpBriefFromSnapshot(params.orchestrationSnapshot);
@@ -204,6 +217,8 @@ export function buildFollowUpOrchestrationInput(
   const commonInput: OrchestrationInput = {
     prompt: params.optimizedMessage,
     rawPrompt: params.message,
+    originalCustomerPrompt: params.originalCustomerPrompt,
+    customerIntent: params.customerIntent,
     routePlanPrompt,
     buildSpecPrompt: params.message,
     contractsPrompt: params.message,
@@ -222,7 +237,8 @@ export function buildFollowUpOrchestrationInput(
         ? buildImportedRepoContractContext(params.previousFiles, params.orchestrationSnapshot)
         : undefined,
     ...(initBuildHints ?? {}),
-    brief: resolveFollowUpActiveBrief(params),
+    brief: resolveFollowUpActiveBrief(params, followUpContract.scaffoldId),
+    variantBriefCandidateIds: params.parsedMeta.variantBriefCandidateIds,
     themeColors: params.parsedMeta.themeColors,
     imageGenerations: params.resolvedImageGenerations,
     componentPalette: params.parsedMeta.palette,

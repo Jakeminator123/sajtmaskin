@@ -12,7 +12,7 @@ import { matchScaffold, matchScaffoldAuto } from "./matcher";
 const mockedSearchScaffoldsWithDiagnostics = vi.mocked(searchScaffoldsWithDiagnostics);
 
 describe("matchScaffold", () => {
-  it.each(["restaurant", "café", "salon"])("keeps a %s page subject in the domain veto across matching paths", async (domain) => {
+  it.each(["restaurant", "café", "salon", "dentist", "bakery"])("keeps a %s page subject in the domain veto across matching paths", async (domain) => {
     const prompt = `Build a website about a ${domain} with a product catalog`;
     expect(matchScaffold(prompt, "website")?.id).not.toBe("ecommerce");
     const keyword = await matchScaffoldAuto(prompt, "website", {

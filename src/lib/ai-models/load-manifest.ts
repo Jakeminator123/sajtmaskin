@@ -552,11 +552,46 @@ const MATCH_STRATEGY_DEFAULTS: Record<MatchPoint, MatchStrategy> = {
 };
 
 /**
+ * Deployment-scoped override for the `followUpIntent` strategy.
+ *
+ * The manifest is one file shared by every environment and reaches production
+ * at the next promote, so it cannot express "small-llm on staging only". This
+ * key lets one Vercel environment trial the classifier while the manifest (and
+ * therefore production) stays on `keyword`.
+ */
+export const MATCH_FOLLOW_UP_INTENT_ENV_KEY = "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT";
+
+// `embedding` is a valid manifest value but has no wired path for this point,
+// so accepting it here would only be a confusing spelling of `keyword`.
+const FOLLOW_UP_INTENT_ENV_STRATEGIES: readonly MatchStrategy[] = ["keyword", "small-llm"];
+
+/**
+ * Read on every call (no module-level cache) so a changed value applies to a
+ * warm serverless instance and tests can set it per case. Unset, empty or
+ * unrecognised values return `null`: a typo must leave the manifest in charge
+ * rather than silently pick a strategy nobody asked for.
+ *
+ * Parsed inline on purpose. This module is part of the dossier materializer's
+ * import closure, which the acceptance workflow watches file by file
+ * (`dossier-acceptance-workflow.test.ts`); pulling in a shared env helper for
+ * one trim would widen that contract.
+ */
+function readFollowUpIntentStrategyOverride(): MatchStrategy | null {
+  const raw = process.env[MATCH_FOLLOW_UP_INTENT_ENV_KEY]?.trim().toLowerCase();
+  return FOLLOW_UP_INTENT_ENV_STRATEGIES.find((strategy) => strategy === raw) ?? null;
+}
+
+/**
  * Resolve the configured matching strategy for a point, falling back to the
  * current-default method when the manifest omits it. Returns `keyword` /
- * `embedding` / `small-llm`.
+ * `embedding` / `small-llm`. Only `followUpIntent` honours an env override
+ * ({@link MATCH_FOLLOW_UP_INTENT_ENV_KEY}); every other point is manifest-only.
  */
 export function getMatchStrategy(point: MatchPoint): MatchStrategy {
+  if (point === "followUpIntent") {
+    const override = readFollowUpIntentStrategyOverride();
+    if (override) return override;
+  }
   const configured = getAiModelsManifest().matching?.[point];
   return configured ?? MATCH_STRATEGY_DEFAULTS[point];
 }

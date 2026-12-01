@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SelectedDossier } from "@/lib/gen/dossiers/types";
+import { buildInstructionDossierPart } from "@/lib/gen/dossiers/instruction-selection";
+import { getDossierById } from "@/lib/gen/dossiers/registry";
 import type { PlanIntegrationContract } from "@/lib/gen/plan/schema";
 import type { ProjectProviderEvidence } from "@/lib/gen/contract/project-provider-evidence";
 
@@ -88,13 +90,17 @@ vi.mock("@/lib/gen/dossiers/version-presence", () => ({
   },
 }));
 
-vi.mock("@/lib/gen/orchestration-snapshot", () => ({
-  extractBriefSummaryFromSnapshot,
-  readF3ApprovedFromSnapshot,
-  readMutedCapabilitiesFromSnapshot,
-  readMutedDossierIdsFromSnapshot,
-  readProviderContractsFromSnapshot,
-}));
+vi.mock("@/lib/gen/orchestration-snapshot", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/gen/orchestration-snapshot")>();
+  return {
+    ...actual,
+    extractBriefSummaryFromSnapshot,
+    readF3ApprovedFromSnapshot,
+    readMutedCapabilitiesFromSnapshot,
+    readMutedDossierIdsFromSnapshot,
+    readProviderContractsFromSnapshot,
+  };
+});
 
 vi.mock("@/lib/integrations/tier3-readiness-gate", () => ({
   deriveTier3BuildSpecForVersion,
@@ -285,6 +291,82 @@ describe("GET dossiers overview", () => {
     expect(res.status).toBe(404);
     // Must not silently fall back to preferred/latest for a requested-but-missing version.
     expect(resolveSelectedDossiersFromSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("reports selected instructions only from the opened version, even with a stale saved brief", async () => {
+    const selected = {
+      id: "ver_with_game", chat_id: "chat_1", lifecycle_stage: "design", message_id: "msg_with_game",
+    };
+    const removed = {
+      id: "ver_without_game", chat_id: "chat_1", lifecycle_stage: "design", message_id: "msg_without_game",
+    };
+    const legacy = {
+      id: "ver_legacy", chat_id: "chat_1", lifecycle_stage: "design", message_id: "msg_legacy",
+    };
+    const f3Fork = {
+      id: "ver_f3_fork", chat_id: "chat_1", lifecycle_stage: "integrations",
+      message_id: null, parent_version_id: selected.id,
+    };
+    getEngineChatByIdForRequest.mockResolvedValue({
+      id: "chat_1",
+      project_id: "proj_1",
+      orchestration_snapshot: {
+        requestedCapabilities: ["interactive-game"],
+        removedCapabilities: ["interactive-game", "payments"],
+      },
+      messages: [
+        {
+          id: "msg_with_game",
+          chat_id: "chat_1",
+          role: "assistant",
+          ui_parts: [buildInstructionDossierPart(selected.id, ["interactive-game-loop"])],
+        },
+        {
+          id: "msg_without_game",
+          chat_id: "chat_1",
+          role: "assistant",
+          ui_parts: [buildInstructionDossierPart(removed.id, [])],
+        },
+        {
+          id: "msg_legacy",
+          chat_id: "chat_1",
+          role: "user",
+          ui_parts: [buildInstructionDossierPart(legacy.id, ["interactive-game-loop"])],
+        },
+      ],
+    });
+    extractBriefSummaryFromSnapshot.mockReturnValue({
+      requestedCapabilities: ["interactive-game", "video-embed", "payments"],
+    });
+    resolveSelectedDossiersFromSnapshot.mockReturnValue([{
+      entry: getDossierById("interactive-game-loop")!,
+      configured: true,
+      reason: "capability-match",
+    }]);
+    deriveTier3BuildSpecForVersion.mockResolvedValue({ requirements: [] });
+    getEngineVersionForChatByIdForRequest.mockImplementation(async (_request, _chatId, versionId) => ({
+      version: [selected, removed, legacy, f3Fork].find((version) => version.id === versionId),
+    }));
+
+    const chosen = await GET(request(selected.id), ctx);
+    expect(chosen.status).toBe(200);
+    expect(await chosen.json()).toMatchObject({
+      versionId: selected.id,
+      counts: { total: 1, builtLive: 0, builtDemo: 0, planned: 0 },
+      dossiers: [{ id: "interactive-game-loop", status: "instruction-selected", requiresF3: false }],
+    });
+    const fork = await GET(request(f3Fork.id), ctx);
+    expect(fork.status).toBe(200);
+    expect(await fork.json()).toMatchObject({
+      versionId: f3Fork.id,
+      dossiers: [{ id: "interactive-game-loop", status: "instruction-selected" }],
+    });
+    for (const version of [removed, legacy]) {
+      const result = await GET(request(version.id), ctx);
+      expect(result.status).toBe(200);
+      expect(await result.json()).toMatchObject({ versionId: version.id, dossiers: [] });
+    }
+    expect(selectDossiersForRequest).not.toHaveBeenCalled();
   });
 
   it("marks a hard dossier blocked-build when detected but missing real BUILD env values", async () => {

@@ -41,6 +41,10 @@ export function handleDoneEvent(
   }
   const doneData =
     typeof data === "object" && data ? (data as Record<string, unknown>) : {};
+  const finalizedVersion = doneData.versionId ?? doneData.version_id;
+  if (typeof finalizedVersion === "string" && finalizedVersion && !doneData.awaitingInput) {
+    state.savedVersionId = finalizedVersion;
+  }
   const doneV0ProjectId =
     doneData.projectId || doneData.v0ProjectId || doneData.v0_project_id || null;
   if (doneV0ProjectId && !state.linkedProjectIdFromStream) {

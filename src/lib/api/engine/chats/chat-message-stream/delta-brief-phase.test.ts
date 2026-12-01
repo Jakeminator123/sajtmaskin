@@ -30,25 +30,14 @@ vi.mock("@/lib/gen/scaffolds/matcher", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/gen/scaffolds/matcher")>();
   return { ...actual, matchScaffold: vi.fn(actual.matchScaffold) };
 });
-vi.mock("@/lib/gen/scaffold-variants", () => ({
-  pickScaffoldVariant: vi.fn(() => ({
-    id: "variant-a",
-    scaffoldId: "landing-scaffold",
-    colorMode: "light",
-    signatureMotif: "gradient",
-    fontPairings: [],
-  })),
-}));
-vi.mock("@/lib/gen/scaffold-variants/variant-hints", () => ({
-  buildVariantHintsForBrief: vi.fn((scaffold, variant) =>
-    scaffold && variant ? { scaffoldLabel: "Landing" } : null,
-  ),
-  formatVariantHintsForPrompt: vi.fn(() => "VARIANT HINTS"),
-}));
+vi.mock("@/lib/gen/scaffold-variants/matcher", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/gen/scaffold-variants/matcher")>();
+  return { ...actual, shortlistDesignVariants: vi.fn(actual.shortlistDesignVariants) };
+});
 
 import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { matchScaffold } from "@/lib/gen/scaffolds/matcher";
-import { pickScaffoldVariant } from "@/lib/gen/scaffold-variants";
+import { shortlistDesignVariants } from "@/lib/gen/scaffold-variants/matcher";
 
 function engineChatFixture(overrides: Partial<ChatWithMessages> = {}): ChatWithMessages {
   return {
@@ -89,7 +78,26 @@ function basePhaseParams(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.mocked(tryGenerateServerAutoBrief).mockClear();
   vi.mocked(matchScaffold).mockClear();
-  vi.mocked(pickScaffoldVariant).mockClear();
+  vi.mocked(shortlistDesignVariants).mockClear();
+});
+
+it("runs a scoped delta brief for a named variant change on a legacy site", async () => {
+  const params = basePhaseParams({
+    engineChat: engineChatFixture({
+      orchestration_snapshot: { scaffoldId: "landing-page", variantId: "editorial-lux" },
+    }),
+    message: "Behåll texterna.",
+    followUpIntentMessage: "Behåll texterna.",
+    followUpIntent: "neutral",
+    parsedMeta: {
+      ...parsedMetaFixture(),
+      originalCustomerPrompt: "Byt från variant editorial-lux till variant hero-fullbleed-bg.",
+    },
+  });
+  const result = await runClearRedesignDeltaBriefPhase(params);
+  expect(result.brief).toEqual({ projectTitle: "Fixture" });
+  expect(shortlistDesignVariants).not.toHaveBeenCalled();
+  expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0]?.[0].variantHints).toContain("Signature motif");
 });
 
 describe("runClearRedesignDeltaBriefPhase — imported repo mode", () => {
@@ -129,7 +137,7 @@ describe("runClearRedesignDeltaBriefPhase — imported repo mode", () => {
           metaScaffoldId: parsedMeta.scaffoldId,
         }),
       );
-      const briefScaffoldId = vi.mocked(pickScaffoldVariant).mock.calls[0]?.[0].scaffoldId;
+      const briefScaffoldId = vi.mocked(shortlistDesignVariants).mock.calls[0]?.[0].scaffoldId;
       const ignorePersistedScaffoldForMatch = shouldIgnorePersistedScaffoldForMatch({
         hasPreviousFiles: true,
         followUpIntent: "clear-redesign",
@@ -194,7 +202,7 @@ describe("runClearRedesignDeltaBriefPhase — imported repo mode", () => {
     });
     expect(base.resolvedScaffold?.id).toBe("landing-page");
     expect(tryGenerateServerAutoBrief).not.toHaveBeenCalled();
-    expect(pickScaffoldVariant).not.toHaveBeenCalled();
+    expect(shortlistDesignVariants).not.toHaveBeenCalled();
     expect(parsedMeta.brief).toBeNull();
   });
 
@@ -234,15 +242,13 @@ describe("runClearRedesignDeltaBriefPhase — imported repo mode", () => {
       );
       expect(tryGenerateServerAutoBrief).toHaveBeenCalledTimes(1);
       if (expected) {
-        expect(pickScaffoldVariant).toHaveBeenCalledExactlyOnceWith({
+        expect(shortlistDesignVariants).toHaveBeenCalledExactlyOnceWith({
           prompt: message,
           scaffoldId: expected,
-        });
-        expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].variantHints).toBe(
-          "VARIANT HINTS",
-        );
+        }, null);
+        expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].variantHints).toContain("variant:");
       } else {
-        expect(pickScaffoldVariant).not.toHaveBeenCalled();
+        expect(shortlistDesignVariants).not.toHaveBeenCalled();
         expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].variantHints).toBeUndefined();
       }
       expect(parsedMeta.brief).toEqual({ projectTitle: "Fixture" });
@@ -258,7 +264,7 @@ describe("runClearRedesignDeltaBriefPhase — imported repo mode", () => {
     // The brief still runs — clear-redesign is the explicit rebuild signal —
     // but no Sajtmaskin scaffold is matched onto the imported repo.
     expect(matchScaffold).not.toHaveBeenCalled();
-    expect(pickScaffoldVariant).not.toHaveBeenCalled();
+    expect(shortlistDesignVariants).not.toHaveBeenCalled();
     expect(tryGenerateServerAutoBrief).toHaveBeenCalledTimes(1);
     expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0]).toMatchObject({
       variantHints: undefined,
@@ -277,9 +283,9 @@ describe("runClearRedesignDeltaBriefPhase — imported repo mode", () => {
     );
 
     expect(matchScaffold).toHaveBeenCalledTimes(1);
-    expect(pickScaffoldVariant).toHaveBeenCalledTimes(1);
+    expect(shortlistDesignVariants).toHaveBeenCalledTimes(1);
     expect(vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0]).toMatchObject({
-      variantHints: "VARIANT HINTS",
+      variantHints: expect.stringContaining("Compare these design directions"),
     });
   });
 

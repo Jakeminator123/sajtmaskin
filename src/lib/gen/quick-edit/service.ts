@@ -13,7 +13,7 @@ import {
 } from "@/lib/gen/preview/preview-session";
 import { isStructuralQuickEditPath } from "./guards";
 import { applyQuickEdits } from "./apply";
-import type { QuickEditFailureReason, QuickEditOp } from "./types";
+import { QuickEditBaseChangedError, type QuickEditFailureReason, type QuickEditOp } from "./types";
 
 export type QuickEditPreviewMode = "patched" | "restarted" | "booted" | "recreated" | "resumed";
 
@@ -62,6 +62,8 @@ export async function runQuickEdit(params: {
   chatId: string;
   baseVersion: Version;
   baseFiles: CodeFile[];
+  baseFilesRevision: string | null;
+  requirePreferredBase?: boolean;
   ops: QuickEditOp[];
   appProjectId: string | null;
   summary?: string;
@@ -148,10 +150,16 @@ export async function runQuickEdit(params: {
       {
         editKind: "quick_edit",
         parentVersionId,
+        sourceVersionId: baseVersion.id,
+        sourceFilesRevision: params.baseFilesRevision,
+        ...(params.requirePreferredBase ? { requirePreferredQuickEditBase: true } : {}),
         lifecycleStage,
         selectedDossierEnvKeys,
       },
     );
+  } catch (error) {
+    if (!(error instanceof QuickEditBaseChangedError)) throw error;
+    return { ok: false, reason: error.reason, message: error.reason };
   } finally {
     if (leaseRunId) {
       await releaseVersionLease(baseVersion.id, leaseRunId).catch((err) => {
@@ -182,48 +190,58 @@ export async function runQuickEdit(params: {
   let previewMode: QuickEditPreviewMode | null = null;
   let previewError: string | null = null;
 
-  // Deleted paths (page "−") are expressed to the patch lane via `removedPaths`
-  // so the live preview drops the route's file(s) — union-merge never deletes,
-  // so without this a removed page would linger. When the patch lane is off or
-  // there is no live session, the full (re)start below materializes the exact
-  // post-delete file set from `applied.files`, which is also correct.
-  const patch = await tryPatchPreviewSession({
-    chatId: params.chatId,
-    versionId: newVersionId,
-    filesRevision: persisted.version.files_revision,
-    expectedBaseVersionId: baseVersion.id,
-    changedFiles,
-    removedPaths: applied.removedPaths.length > 0 ? applied.removedPaths : undefined,
-  });
-
-  if (patch.ok) {
-    previewUrl = patch.previewUrl;
-    previewSessionId = patch.previewSessionId;
-    lifecycleToken = patch.lifecycleToken;
-    previewMode = patch.patchMode;
-  } else {
-    // Patch lane disabled or no live session to patch — (re)create a full
-    // preview for the new version so the user still sees the change.
-    const started = await startPreviewSession(applied.files, {
+  try {
+    // Deleted paths (page "−") are expressed to the patch lane via `removedPaths`
+    // so the live preview drops the route's file(s) — union-merge never deletes,
+    // so without this a removed page would linger. When the patch lane is off or
+    // there is no live session, the full (re)start below materializes the exact
+    // post-delete file set from `applied.files`, which is also correct.
+    const patch = await tryPatchPreviewSession({
       chatId: params.chatId,
-      appProjectId: params.appProjectId,
-      versionIdForSession: newVersionId,
-      filesRevisionForSession: persisted.version.files_revision,
-      lifecycleStage,
-      // Inherited from the base version so the rebuilt `.env.local` keeps the
-      // F2 dossier mock-seed (demo mode) the first boot had.
-      selectedDossierEnvKeys: selectedDossierEnvKeys ?? undefined,
-      skipRepair: true,
-      skipProjectScaffold: true,
+      versionId: newVersionId,
+      filesRevision: persisted.version.files_revision,
+      expectedBaseVersionId: baseVersion.id,
+      changedFiles,
+      removedPaths: applied.removedPaths.length > 0 ? applied.removedPaths : undefined,
     });
-    if (started.ok) {
-      previewUrl = started.result.previewUrl;
-      previewSessionId = started.result.previewSessionId;
-      lifecycleToken = started.result.lifecycleToken;
-      previewMode = started.result.startOutcome;
+
+    if (patch.ok) {
+      previewUrl = patch.previewUrl;
+      previewSessionId = patch.previewSessionId;
+      lifecycleToken = patch.lifecycleToken;
+      previewMode = patch.patchMode;
     } else {
-      previewError = started.error.message;
+      // Patch lane disabled or no live session to patch — (re)create a full
+      // preview for the new version so the user still sees the change.
+      const started = await startPreviewSession(applied.files, {
+        chatId: params.chatId,
+        appProjectId: params.appProjectId,
+        versionIdForSession: newVersionId,
+        filesRevisionForSession: persisted.version.files_revision,
+        lifecycleStage,
+        // Inherited from the base version so the rebuilt `.env.local` keeps the
+        // F2 dossier mock-seed (demo mode) the first boot had.
+        selectedDossierEnvKeys: selectedDossierEnvKeys ?? undefined,
+        skipRepair: true,
+        skipProjectScaffold: true,
+      });
+      if (started.ok) {
+        previewUrl = started.result.previewUrl;
+        previewSessionId = started.result.previewSessionId;
+        lifecycleToken = started.result.lifecycleToken;
+        previewMode = started.result.startOutcome;
+      } else {
+        previewError = started.error.message;
+      }
     }
+  } catch (error) {
+    // The edit was already committed. A preview failure cannot undo the save.
+    previewError = "Preview update failed after saving the edit";
+    warnLog("engine", "[quick-edit] preview update failed after save", {
+      chatId: params.chatId,
+      versionId: newVersionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 
   if (previewUrl && previewUrl.trim()) {

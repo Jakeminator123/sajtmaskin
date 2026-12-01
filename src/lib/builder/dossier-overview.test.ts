@@ -109,8 +109,13 @@ describe("describeDossierStatus", () => {
 });
 
 describe("labelForDossierOverviewStatus", () => {
-  it("reuses describeDossierStatus words for the five overview values", () => {
+  it("reuses describeDossierStatus words for each overview status", () => {
+    expect(describeDossierStatus("instruction-selected", "design")).toMatchObject({
+      label: "Vald instruktion",
+      tone: "neutral",
+    });
     const statuses = [
+      "instruction-selected",
       "self-contained",
       "planned",
       "blocked-build",

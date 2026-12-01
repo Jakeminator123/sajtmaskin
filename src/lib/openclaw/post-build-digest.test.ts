@@ -24,8 +24,7 @@ const afterBuild = {
   agentStreaming: false,
   continuationActive: false,
   lastDigestVersionId: null,
-  streamedSinceLastDigest: true,
-  versionIdAtStreamStart: "v1",
+  savedVersionId: "v2",
 };
 
 describe("decidePostBuildDigest", () => {
@@ -43,11 +42,11 @@ describe("decidePostBuildDigest", () => {
   it("väcker inte på sidladdning, navigering eller en ström som inte byggde något", () => {
     // Ingen ström sedd i chatten (sidladdning, chattöppning, versionsbyte).
     expect(
-      decidePostBuildDigest({ ...afterBuild, streamedSinceLastDigest: false, next: snap() }),
+      decidePostBuildDigest({ ...afterBuild, savedVersionId: null, next: snap() }),
     ).toEqual({ kind: "idle" });
     // Strömmen (plan, motfråga, 409/412, avbryt) lämnade versionen orörd.
     expect(
-      decidePostBuildDigest({ ...afterBuild, versionIdAtStreamStart: "v2", next: snap() }),
+      decidePostBuildDigest({ ...afterBuild, savedVersionId: "v1", next: snap() }),
     ).toEqual({ kind: "idle" });
   });
 

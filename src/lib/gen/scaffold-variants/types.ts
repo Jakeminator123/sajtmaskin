@@ -101,7 +101,7 @@ export interface PickScaffoldVariantInput {
 }
 
 export type VariantSelectionSource =
-  "style-choice" | "follow-up-lock" | "hint-fallback" | "explicit" | "keyword" | "embedding" | "hash";
+  "style-choice" | "follow-up-lock" | "brief-design" | "hint-fallback" | "explicit" | "keyword" | "embedding" | "hash";
 
 export type VariantTemplateDecisionReceipt =
   | { status: "selected"; templateId: string; reason: string }

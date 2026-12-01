@@ -224,6 +224,7 @@ type ProjectedFinding = {
  */
 const F3_ALWAYS_BLOCKING_CODES = new Set([
   "mobile_menu_failed",
+  "customer_order_mismatch",
   "runtime_crash",
   "preview_boot_page",
 ]);

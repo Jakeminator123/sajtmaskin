@@ -1,4 +1,6 @@
-import { render, waitFor } from "@testing-library/react";
+import { OpenClawMessage } from "@/components/openclaw/OpenClawMessage";
+import { BUILDER_VERSION_SAVED_EVENT, type BuilderVersionSavedDetail } from "@/lib/builder/builder-version-saved-event";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { act, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { revokeOpenClawBuildConsent, useOpenClawStore } from "@/lib/openclaw/openclaw-store";
@@ -14,9 +16,10 @@ import { SajtagentProvider, useSajtagent } from "./SajtagentProvider";
 
 const fetchMock = vi.fn();
 
-function Probe({ onValue }: { onValue: (available: boolean) => void }) {
+function Probe({ onValue, onAgent }: { onValue: (available: boolean) => void; onAgent: (agent: ReturnType<typeof useSajtagent>) => void }) {
   const value = useSajtagent();
   onValue(Boolean(value?.available));
+  onAgent(value);
   return null;
 }
 
@@ -30,11 +33,18 @@ type ProviderProps = {
   digestEnabled: boolean;
 };
 
+function saveBuild(versionId: string, origin?: Pick<BuilderVersionSavedDetail, "actionId" | "turnId" | "baseVersionId">) {
+  act(() => window.dispatchEvent(new CustomEvent(BUILDER_VERSION_SAVED_EVENT, {
+    detail: { chatId: "chat_1", versionId, ...origin },
+  })));
+}
+
 function renderProvider(
   chatId: string | null = "chat_1",
   overrides: Partial<ProviderProps> = {},
 ) {
   const seen: boolean[] = [];
+  let agent: ReturnType<typeof useSajtagent> = null;
   const build = (props: ProviderProps) => (
     <SajtagentProvider
       chatId={props.chatId}
@@ -46,7 +56,7 @@ function renderProvider(
       isAnyStreaming={props.isAnyStreaming}
       digestEnabled={props.digestEnabled}
     >
-      <Probe onValue={(available) => seen.push(available)} />
+      <Probe onValue={(available) => seen.push(available)} onAgent={(value) => { agent = value; }} />
     </SajtagentProvider>
   );
   const initial: ProviderProps = {
@@ -61,9 +71,16 @@ function renderProvider(
   return {
     ...utils,
     seen,
+    currentAgent: () => agent,
     rerenderWith: (next: Partial<ProviderProps>) =>
       utils.rerender(build({ ...initial, ...next })),
   };
+}
+
+function acceptedAgentResponse() {
+  return new Response('data: {"choices":[{"delta":{"content":"Versionen är sparad."}}]}\n\ndata: [DONE]\n\n', {
+    headers: { "Content-Type": "text/event-stream" },
+  });
 }
 
 function healthOkFetch(chatCalls: string[]) {
@@ -80,7 +97,7 @@ function healthOkFetch(chatCalls: string[]) {
     }
     if (url === "/api/openclaw/chat") {
       chatCalls.push(String(init?.body ?? ""));
-      return new Response("", { status: 503 });
+      return acceptedAgentResponse();
     }
     return new Response("{}", { status: 200 });
   };
@@ -121,7 +138,7 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       const view = render(<StrictMode>
         <SajtagentProvider chatId="chat_1" activeVersionId="v1" activeVersionStatus={null}
           activeVersionIsLatest isAnyStreaming={false} digestEnabled={false}>
-          <Probe onValue={() => {}} />
+          <Probe onValue={() => {}} onAgent={() => {}} />
         </SajtagentProvider>
       </StrictMode>);
       await act(async () => { await Promise.resolve(); });
@@ -234,9 +251,11 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     expect(useOpenClawStore.getState().editEnabled).toBe(true);
   });
 
-  it("löser read_files: hämtar filerna och skickar en [Filinnehåll]-tur, högst en gång per svar", async () => {
+  it("håller kvar read_files på ursprungsversionen när en annan version väljs under läsningen", async () => {
     document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
     const chatCalls: string[] = [];
+    let release!: () => void;
+    const waitForRead = new Promise<void>((resolve) => { release = resolve; });
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/api/openclaw/health")) {
@@ -250,6 +269,7 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       }
       if (url.includes("/files")) {
         expect(url).toContain("versionId=v1");
+        await waitForRead;
         return new Response(
           JSON.stringify({
             versionId: "v1",
@@ -268,7 +288,7 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       return new Response("{}", { status: 200 });
     });
 
-    const { seen } = renderProvider();
+    const { seen, rerenderWith } = renderProvider();
     await waitFor(() => expect(seen.at(-1)).toBe(true));
 
     act(() => {
@@ -293,6 +313,9 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       });
     });
 
+    await waitFor(() => expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/files"))).toBe(true));
+    rerenderWith({ activeVersionId: "v2" });
+    await act(async () => release());
     await waitFor(() => {
       const turn = useOpenClawStore
         .getState()
@@ -302,6 +325,8 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       expect(turn?.content).toContain("Filer som inte finns i versionen: nope.tsx.");
     });
     await waitFor(() => expect(chatCalls.length).toBe(1));
+    expect(JSON.parse(chatCalls[0]).context.activeVersionId).toBe("v1");
+    expect(useOpenClawStore.getState().messages.at(-1)?.originatingTurnId).toBe("u1");
 
     // Samma svar igen (omrendering) → ingen ny hämtning, ingen ny tur.
     await act(async () => {
@@ -312,7 +337,7 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     expect(chatCalls).toHaveLength(1);
   });
 
-  it("väcker en digest bara när en sedd ström gav en ny version", async () => {
+  it("väcker en digest bara efter ett sparat byggresultat", async () => {
     document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
     const chatCalls: string[] = [];
     fetchMock.mockImplementation(healthOkFetch(chatCalls));
@@ -342,6 +367,7 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     rerenderWith({ activeVersionId: "v2", activeVersionStatus: "generating", isAnyStreaming: true, digestEnabled: true });
     rerenderWith({ activeVersionId: "v3", activeVersionStatus: "ready", isAnyStreaming: false,
       digestEnabled: true, lastBuilderMessageId: "build-v3", builderMessageCount: 4 });
+    saveBuild("v3");
     await waitFor(() => expect(chatCalls).toHaveLength(1));
     expect(useOpenClawStore.getState().messages.slice(-2).map((row) =>
       [row.role, row.anchorBuilderMessageId, row.anchorBuilderMessageIndex],
@@ -401,17 +427,19 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       rerenderWith: (next: Partial<ProviderProps>) => void,
       digestEnabled: boolean,
       status = "failed",
+      origin?: Pick<BuilderVersionSavedDetail, "actionId" | "turnId" | "baseVersionId">,
     ) {
       rerenderWith({ activeVersionId: "v1", activeVersionStatus: "generating", isAnyStreaming: true, digestEnabled });
       rerenderWith({ activeVersionId: "v2", activeVersionStatus: status, isAnyStreaming: false, digestEnabled });
+      saveBuild("v2", origin);
     }
 
     it("för uppdraget vidare efter agentens eget bygge, även när kommentaren efter bygget är avstängd", async () => {
       const { rerenderWith, chatCalls } = await mountWithMission(false);
       expect(claimMissionAction("u-mission", "u-mission")).toBe(true);
-      markMissionAwaitingResult("u-mission", scopeKey);
+      markMissionAwaitingResult("u-mission", scopeKey, undefined, "a-mission");
 
-      buildFinishes(rerenderWith, false);
+      buildFinishes(rerenderWith, false, "failed", { actionId: "a-mission", turnId: "u-mission" });
 
       await waitFor(() => expect(chatCalls).toHaveLength(1));
       const digest = useOpenClawStore
@@ -453,10 +481,10 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     it("för inte vidare ett uppdrag som stoppats innan bygget blev klart", async () => {
       const { rerenderWith, chatCalls } = await mountWithMission(true);
       expect(claimMissionAction("u-mission", "u-mission")).toBe(true);
-      markMissionAwaitingResult("u-mission", scopeKey);
+      markMissionAwaitingResult("u-mission", scopeKey, undefined, "a-mission");
       act(() => revokeOpenClawBuildConsent());
 
-      buildFinishes(rerenderWith, true);
+      buildFinishes(rerenderWith, true, "failed", { actionId: "a-mission", turnId: "u-mission" });
 
       await waitFor(() => expect(chatCalls).toHaveLength(1));
       const digest = useOpenClawStore
@@ -469,10 +497,10 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     it("för inte uppdraget vidare utan befogenheten att agera", async () => {
       const { rerenderWith, chatCalls } = await mountWithMission(true);
       expect(claimMissionAction("u-mission", "u-mission")).toBe(true);
-      markMissionAwaitingResult("u-mission", scopeKey);
+      markMissionAwaitingResult("u-mission", scopeKey, undefined, "a-mission");
       act(() => useOpenClawStore.setState({ grantedPowers: ["quick_edit"] }));
 
-      buildFinishes(rerenderWith, true);
+      buildFinishes(rerenderWith, true, "failed", { actionId: "a-mission", turnId: "u-mission" });
 
       await waitFor(() => expect(chatCalls).toHaveLength(1));
       const digest = useOpenClawStore
@@ -563,6 +591,202 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     expect(String(fetchMock.mock.calls[0][0])).toBe("/api/openclaw/health");
   });
 
+  it("reports T1's promotion separately from the rejected T2 edit and keeps the rejection on reload", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    const baseFetch = healthOkFetch(chatCalls);
+    const quickEditPosts: unknown[] = [];
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/quick-edit")) {
+        quickEditPosts.push(JSON.parse(String(init?.body)));
+        return Response.json({
+          ok: false, reason: "base_busy", error: "Busy", retryable: true, baseFilesRevision: "rev-v1",
+        }, { status: 409, headers: { "Retry-After": "3" } });
+      }
+      return baseFetch(input, init);
+    });
+    const { seen, rerenderWith } = renderProvider("chat_1", { digestEnabled: true, activeVersionStatus: "verifying" });
+    await waitFor(() => expect(seen.at(-1)).toBe(true));
+    act(() => {
+      useOpenClawStore.setState({
+        editEnabled: true, powersOn: true, grantedPowers: ["quick_edit", "armed_autonomy"],
+        messages: [{ id: "T1", role: "user", allowBuild: true, content: "Bygg startsidan", timestamp: Date.now() }],
+      });
+      markMissionAwaitingResult("T1", useOpenClawStore.getState().scopeKey, undefined, "A1");
+    });
+    saveBuild("v1", { actionId: "A1", turnId: "T1", baseVersionId: "v0" });
+
+    const action = {
+      id: "T2-action", role: "assistant" as const, turnId: "T2", originatingTurnId: "T2", timestamp: Date.now(),
+      builderTarget: { chatId: "chat_1", versionId: "v1", filesRevision: "rev-v1" },
+      content: [
+        "Jag föreslår en ny rubrik.",
+        "<openclaw-action>",
+        JSON.stringify({ type: "apply_quick_edit", ops: [
+          { kind: "replace_text", path: "app/page.tsx", find: "Hej", replace: "Hallå" },
+        ] }),
+        "</openclaw-action>",
+      ].join("\n"),
+    };
+    act(() => {
+      useOpenClawStore.getState().addMessage({ id: "T2", role: "user", content: "Byt rubrik", timestamp: Date.now() });
+      useOpenClawStore.getState().addMessage(action);
+    });
+    const card = render(<OpenClawMessage msg={action} />);
+    fireEvent.click(screen.getByRole("button", { name: "Godkänn och genomför" }));
+    await screen.findByText(/Versionen verifieras just nu/);
+    expect(screen.getByRole("button", { name: "Försök igen" })).toBeTruthy();
+    expect(quickEditPosts).toEqual([expect.objectContaining({ baseVersionId: "v1", baseFilesRevision: "rev-v1" })]);
+
+    rerenderWith({ activeVersionId: "v1", activeVersionStatus: "promoted" });
+    await waitFor(() => expect(useOpenClawStore.getState().messages).toContainEqual(expect.objectContaining({
+      id: "build-outcome:v1", originatingTurnId: "T1", builderTarget: { chatId: "chat_1", versionId: "v1" },
+      content: expect.stringContaining("klar och godkänd"),
+    })));
+    expect(chatCalls).toHaveLength(0);
+    const rejected = useOpenClawStore.getState().messages.find((message) => message.id === action.id);
+    expect(rejected?.quickEditReceipt).toMatchObject({
+      turnId: "T2", actionId: action.id, baseVersionId: "v1", outcome: { status: "rejected" },
+    });
+
+    card.rerender(<OpenClawMessage msg={{ ...rejected!, hydrated: true }} />);
+    expect(screen.getByText(/Snabbändringen på v1 genomfördes inte/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Försök igen" })).toBeNull();
+    expect(quickEditPosts).toHaveLength(1);
+  });
+
+  it.each([
+    ["failed", "misslyckad"],
+    ["superseded", "ersatt av en nyare version"],
+  ])("reports and clears older A (%s) when B arrives and settles first", async (phase, expected) => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    const fallback = healthOkFetch(chatCalls);
+    let resolveOlder!: (response: Response) => void;
+    const olderStatus = new Promise<Response>((resolve) => { resolveOlder = resolve; });
+    fetchMock.mockImplementation((input, init) => String(input).includes("/version-status?versionId=vA")
+      ? olderStatus
+      : fallback(input, init));
+    const { seen } = renderProvider("chat_1", {
+      activeVersionId: "vB", activeVersionStatus: "ready", digestEnabled: true,
+    });
+    await waitFor(() => expect(seen.at(-1)).toBe(true));
+    act(() => {
+      useOpenClawStore.setState({
+        isStreaming: true, editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"],
+        messages: [
+          { id: "TA", role: "user", allowBuild: true, content: "Bygg startsidan", timestamp: Date.now() },
+          { id: "TB", role: "user", allowBuild: true, content: "Bygg kontaktsidan", timestamp: Date.now() },
+        ],
+      });
+      markMissionAwaitingResult("TB", useOpenClawStore.getState().scopeKey, undefined, "AB");
+    });
+    saveBuild("vB", { actionId: "AB", turnId: "TB" });
+    saveBuild("vA", { actionId: "AA", turnId: "TA", baseVersionId: "v0" });
+    expect(chatCalls).toHaveLength(0);
+    act(() => useOpenClawStore.getState().setStreaming(false));
+    await waitFor(() => expect(chatCalls).toHaveLength(1));
+    expect(JSON.parse(chatCalls[0])).toMatchObject({ buildConsent: true, context: { activeVersionId: "vB" } });
+    expect(JSON.parse(chatCalls[0]).messages.at(-1).content).toContain("Åtgärds-ID AB för kundtur TB");
+    await act(async () => resolveOlder(Response.json({
+      ok: true, versionId: "vA",
+      status: { runId: "va", phase, done: true, eventCount: 1, degradations: [], verificationBlocked: false },
+    })));
+    await waitFor(() => expect(useOpenClawStore.getState().messages).toContainEqual(expect.objectContaining({
+      id: "build-outcome:vA", originatingTurnId: "TA", content: expect.stringContaining(expected),
+      builderTarget: { chatId: "chat_1", versionId: "vA" },
+    })));
+    saveBuild("vA", { actionId: "AA", turnId: "TA" });
+    expect(useOpenClawStore.getState().messages.filter((message) => message.id === "build-outcome:vA")).toHaveLength(1);
+    expect(chatCalls).toHaveLength(1);
+  });
+
+  it("keeps a mission after HTTP 503 and consumes it only after dispatch accepts the retry", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    const fallback = healthOkFetch([]);
+    fetchMock.mockImplementation((input, init) => {
+      if (String(input) !== "/api/openclaw/chat") return fallback(input, init);
+      chatCalls.push(String(init?.body));
+      return chatCalls.length === 1 ? new Response("", { status: 503 }) : acceptedAgentResponse();
+    });
+    const { seen } = renderProvider("chat_1", { activeVersionStatus: "ready", digestEnabled: false });
+    await waitFor(() => expect(seen.at(-1)).toBe(true));
+    const scopeKey = useOpenClawStore.getState().scopeKey;
+    vi.useFakeTimers();
+    try {
+      act(() => useOpenClawStore.setState({
+        editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"],
+        messages: [{ id: "T1", role: "user", allowBuild: true, content: "Bygg startsidan", timestamp: Date.now() }],
+      }));
+      markMissionAwaitingResult("T1", scopeKey, undefined, "A1");
+      saveBuild("v1", { actionId: "A1", turnId: "T1" });
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(chatCalls).toHaveLength(1);
+      expect(hasMissionAwaitingResult(scopeKey)).toBe(true);
+      expect(useOpenClawStore.getState().messages.map((message) => message.id)).toEqual(["T1"]);
+
+      await act(async () => vi.advanceTimersByTimeAsync(3_100));
+      expect(chatCalls).toHaveLength(2);
+      expect(JSON.parse(chatCalls[1])).toMatchObject({ buildConsent: true, context: { chatId: "chat_1", activeVersionId: "v1" } });
+      expect(hasMissionAwaitingResult(scopeKey)).toBe(false);
+      expect(useOpenClawStore.getState().messages.filter((message) => message.content.startsWith("[Byggresultat]"))).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports the earlier version without reviving automation after a native builder order that only plans", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    fetchMock.mockImplementation(healthOkFetch(chatCalls));
+    const { seen, rerenderWith } = renderProvider("chat_1", { activeVersionStatus: "verifying", digestEnabled: false });
+    await waitFor(() => expect(seen.at(-1)).toBe(true));
+    act(() => useOpenClawStore.setState({
+      editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"],
+      messages: [{ id: "T1", role: "user", allowBuild: true, content: "Bygg startsidan", timestamp: Date.now() }],
+    }));
+    markMissionAwaitingResult("T1", useOpenClawStore.getState().scopeKey, undefined, "A1");
+    saveBuild("v1", { actionId: "A1", turnId: "T1" });
+    rerenderWith({ isAnyStreaming: true });
+    rerenderWith({ activeVersionStatus: "promoted" });
+    await waitFor(() => expect(useOpenClawStore.getState().messages).toContainEqual(expect.objectContaining({
+      id: "build-outcome:v1", originatingTurnId: "T1", content: expect.stringContaining("klar och godkänd"),
+    })));
+    expect(chatCalls).toHaveLength(0);
+  });
+
+  it("keeps a failed dispatch out of another chat and lets that chat send manually", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    const fallback = healthOkFetch([]);
+    fetchMock.mockImplementation((input, init) => {
+      if (String(input) !== "/api/openclaw/chat") return fallback(input, init);
+      chatCalls.push(String(init?.body));
+      return chatCalls.length === 1 ? new Response("", { status: 503 }) : acceptedAgentResponse();
+    });
+    const { seen, rerenderWith, currentAgent } = renderProvider("chat_1", { activeVersionStatus: "ready", digestEnabled: true });
+    await waitFor(() => expect(seen.at(-1)).toBe(true));
+    vi.useFakeTimers();
+    try {
+      saveBuild("v1");
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(chatCalls).toHaveLength(1);
+      act(() => useOpenClawStore.setState({ scopeKey: "/builder::builder::chat_2", messages: [] }));
+      rerenderWith({ chatId: "chat_2", activeVersionId: "v2" });
+      await act(async () => vi.advanceTimersByTimeAsync(3_100));
+      expect(chatCalls).toHaveLength(1);
+      await act(async () => currentAgent()?.send("Hur ändrar jag färg på rubriken?"));
+      expect(chatCalls).toHaveLength(2);
+      const manual = JSON.parse(chatCalls[1]);
+      expect(manual.buildConsent).toBe(false);
+      expect(manual.messages.at(-1).content).toBe("Hur ändrar jag färg på rubriken?");
+      expect(manual.messages).not.toContainEqual(expect.objectContaining({ content: expect.stringContaining("[Byggresultat]") }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("skickar byggsammanfattningen när ett samtidigt agentsvar blir klart", async () => {
     document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
     const chatCalls: string[] = [];
@@ -572,6 +796,7 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     act(() => { useOpenClawStore.getState().setStreaming(true); });
     rerenderWith({ activeVersionId: "v1", isAnyStreaming: true, digestEnabled: true });
     rerenderWith({ activeVersionId: "v2", activeVersionStatus: "ready", isAnyStreaming: false, digestEnabled: true });
+    saveBuild("v2");
     expect(chatCalls).toHaveLength(0);
     act(() => { useOpenClawStore.getState().setStreaming(false); });
     await waitFor(() => expect(chatCalls).toHaveLength(1));

@@ -3,6 +3,7 @@
  * `chat-message-stream-post.ts`.
  */
 import { resolveBuildIntentForMethod } from "@/lib/builder/build-intent";
+import { readOriginalCustomerPrompt } from "@/lib/builder/customer-intent";
 import { siteBriefSchema, tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { OPENCLAW } from "@/lib/config";
 import type { ChatWithMessages } from "@/lib/db/chat-repository-pg";
@@ -17,9 +18,11 @@ import {
   enforceFollowUpScaffoldFreeze,
   resolveFollowUpFrozenBuildIntent,
 } from "@/lib/gen/orchestrate/follow-up-freeze";
-import { pickScaffoldVariant } from "@/lib/gen/scaffold-variants";
+import { resolveFollowUpDesignChange, shortlistDesignVariants } from "@/lib/gen/scaffold-variants/matcher";
 import {
   buildVariantHintsForBrief,
+  canonicalDesignRequest,
+  formatDesignVariantChoices,
   formatVariantHintsForPrompt,
 } from "@/lib/gen/scaffold-variants/variant-hints";
 import { matchScaffold, scaffoldForExplicitIntent } from "@/lib/gen/scaffolds/matcher";
@@ -119,7 +122,26 @@ export async function runClearRedesignDeltaBriefPhase(params: {
     parsedMeta,
   } = params;
   let metaBrief: Record<string, unknown> | null = null;
-  if (followUpIntent === "clear-redesign" && hasFollowUpBase) {
+  const designRequest = canonicalDesignRequest(parsedMeta, followUpIntentMessage);
+  const persistedScaffoldIdForDelta = importedRepoMode ? null : engineChat.scaffold_id;
+  const deltaContract = buildFollowUpContract({
+    snapshot: engineChat.orchestration_snapshot as Record<string, unknown> | null,
+    persistedScaffoldId: persistedScaffoldIdForDelta,
+  });
+  const activeScaffoldId = persistedScaffoldIdForDelta ?? deltaContract.scaffoldId;
+  const activeScaffold = !importedRepoMode && metaScaffoldMode !== "off" && activeScaffoldId
+    ? getScaffoldById(activeScaffoldId)
+    : null;
+  const variantChange = resolveFollowUpDesignChange(designRequest, activeScaffold?.id);
+  const deltaIgnoreScaffold = shouldIgnorePersistedScaffoldForMatch({
+    hasPreviousFiles: hasFollowUpBase,
+    followUpIntent,
+    message: designRequest,
+    scaffoldMode: metaScaffoldMode,
+    scaffoldId: metaScaffoldId,
+  });
+  if ((followUpIntent === "clear-redesign" || (!importedRepoMode && deltaIgnoreScaffold) || variantChange) &&
+    hasFollowUpBase) {
     // OpenClaw prepared-prompt fast lane. The tag only counts when the brief
     // target is the message that was actually sent this turn — on a
     // contract-gate retry `followUpIntentMessage` is the ORIGINAL gated
@@ -149,19 +171,7 @@ export async function runClearRedesignDeltaBriefPhase(params: {
     // the keyword `matchScaffold` fallback below would otherwise inject a
     // Sajtmaskin scaffold's stack hints into a brief for a repo with its own
     // structure and package versions.
-    const persistedScaffoldIdForDelta = importedRepoMode ? null : engineChat.scaffold_id;
-    const deltaIgnoreScaffold = shouldIgnorePersistedScaffoldForMatch({
-      hasPreviousFiles: true,
-      followUpIntent,
-      message: followUpIntentMessage,
-      scaffoldMode: metaScaffoldMode,
-      scaffoldId: metaScaffoldId,
-    });
     const buildIntent = parsedMeta.buildIntent;
-    const deltaContract = buildFollowUpContract({
-      snapshot: engineChat.orchestration_snapshot as Record<string, unknown> | null,
-      persistedScaffoldId: persistedScaffoldIdForDelta,
-    });
     const deltaPreMatchScaffoldRaw = importedRepoMode
       ? null
       : metaScaffoldMode === "manual" && metaScaffoldId
@@ -195,21 +205,17 @@ export async function runClearRedesignDeltaBriefPhase(params: {
       frozenBuildIntent || parsedMeta.buildIntentExplicit || methodFixesIntent || metaScaffoldMode === "manual"
         ? scaffoldForExplicitIntent(frozenScaffold, frozenBuildIntent ?? buildIntent)
         : frozenScaffold;
-    // Keyword-only pre-match for delta hint (~1ms). Final embedding-driven
-    // pick happens in resolveOrchestrationBase later. See create-chat-stream-post.ts.
-    const deltaPreMatchVariant = deltaPreMatchScaffold
-      ? pickScaffoldVariant({
-          prompt: followUpIntentMessage,
-          scaffoldId: deltaPreMatchScaffold.id,
-        })
+    const pinnedVariant = variantChange?.variant?.scaffoldId === deltaPreMatchScaffold?.id
+      ? variantChange?.variant ?? null
       : null;
-    const deltaVariantHints = buildVariantHintsForBrief(
-      deltaPreMatchScaffold,
-      deltaPreMatchVariant,
-    );
+    const designCandidates = pinnedVariant || !deltaPreMatchScaffold ? [] : shortlistDesignVariants({
+      prompt: designRequest,
+      scaffoldId: deltaPreMatchScaffold?.id,
+    }, deltaContract.variantId);
+    const deltaVariantHints = buildVariantHintsForBrief(deltaPreMatchScaffold, pinnedVariant, designRequest);
     const deltaVariantHintsText = deltaVariantHints
       ? formatVariantHintsForPrompt(deltaVariantHints)
-      : undefined;
+      : formatDesignVariantChoices(designCandidates);
 
     const snapshotBriefSummary = extractBriefSummaryFromSnapshot(
       engineChat.orchestration_snapshot as Record<string, unknown> | null,
@@ -221,6 +227,7 @@ export async function runClearRedesignDeltaBriefPhase(params: {
     const deltaBriefStartedAt = Date.now();
     const deltaBriefResult = await tryGenerateServerAutoBrief({
       prompt: followUpIntentMessage,
+      originalCustomerPrompt: readOriginalCustomerPrompt(parsedMeta, followUpIntentMessage),
       modelTier: resolvedModelTier,
       assistModelHint: metaPromptAssistModel,
       imageGenerations: resolvedImageGenerations,
@@ -237,6 +244,7 @@ export async function runClearRedesignDeltaBriefPhase(params: {
       // snapshot fallback; clear-redesign failures now use a non-style
       // fallback in buildFollowUpOrchestrationInput.
       parsedMeta.brief = metaBrief;
+      parsedMeta.variantBriefCandidateIds = designCandidates.map(({ id }) => id);
       debugLog("orchestration", "Delta-brief generated for clear-redesign follow-up", {
         chatId,
         durationMs: Date.now() - deltaBriefStartedAt,

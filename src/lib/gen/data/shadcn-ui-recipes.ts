@@ -21,6 +21,7 @@ import {
   type CommunitySearchPlan,
   type ShadcnUiRecipeCandidate,
 } from "./shadcn-recipe-search";
+import { MAX_UI_RECIPES_PER_GENERATION } from "./shadcn-ui-recipe-limits";
 
 const FETCH_TIMEOUT_MS = 2_000;
 const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -443,7 +444,7 @@ export async function resolveShadcnUiRecipes(params: {
   prompt: string;
   maxRecipes?: number;
 }): Promise<ShadcnUiRecipe[]> {
-  const maxRecipes = params.maxRecipes ?? 3;
+  const maxRecipes = params.maxRecipes ?? MAX_UI_RECIPES_PER_GENERATION;
   if (maxRecipes <= 0) return [];
 
   let candidates: ShadcnUiRecipeCandidate[] | null = null;
@@ -478,12 +479,14 @@ export async function resolveShadcnUiRecipes(params: {
   };
 
   // Search-driven section/effect plans are richer, purpose-built community
-  // blocks. Reserve one of the default recipe slots so generic official hits
-  // (e.g. card/card-demo/tabs for "pricing") cannot crowd them out. Keep
-  // official recipes first in the returned prompt order, and preserve the
-  // historical official-first behavior when maxRecipes=1.
-  const reservedCommunitySlots =
-    communityPlans && communityPlans.length > 0 && maxRecipes > 1 ? 1 : 0;
+  // blocks. Reserve up to half of the recipe slots (never more than there are
+  // plans) so generic official hits (e.g. card/card-demo/tabs for "pricing")
+  // cannot crowd them out: one slot of three, two of five. Keep official
+  // recipes first in the returned prompt order, and preserve the historical
+  // official-first behavior when maxRecipes=1.
+  const reservedCommunitySlots = communityPlans
+    ? Math.min(communityPlans.length, Math.floor(maxRecipes / 2))
+    : 0;
   await fillOfficialUntil(maxRecipes - reservedCommunitySlots);
 
   if (recipes.length < maxRecipes) {

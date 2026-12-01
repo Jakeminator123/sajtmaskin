@@ -30,7 +30,8 @@ import {
   type OpenClawMessage,
 } from "@/lib/openclaw/openclaw-store";
 import {
-  hasMissionAwaitingResult,
+  bindMissionResultVersion,
+  peekMissionContinuation,
   takeMissionContinuation,
 } from "@/lib/openclaw/agent-action-consent";
 import { hydrateAgentHistory, persistAgentMessages } from "@/lib/openclaw/agent-history";
@@ -38,8 +39,12 @@ import { hydrateOpenClawPowersForChat } from "@/lib/openclaw/persist-openclaw-po
 import {
   buildPostBuildDigestPrompt,
   decidePostBuildDigest,
-  type PostBuildDigestSnapshot,
+  describePostBuildOutcome,
+  isTerminalPostBuildStatus,
 } from "@/lib/openclaw/post-build-digest";
+import { mapVersionStatusToDisplay } from "@/lib/builder/version-status-display";
+import { useVersionStatus } from "@/lib/hooks/chat/useVersionStatus";
+import { BUILDER_VERSION_SAVED_EVENT, type BuilderVersionSavedDetail } from "@/lib/builder/builder-version-saved-event";
 import { useOpenClawChat, type OpenClawSendOptions } from "@/components/openclaw/useOpenClawChat";
 import { useOpenClawArmedContinuation } from "@/components/openclaw/useOpenClawArmedContinuation";
 import { parseOpenClawMessage } from "@/lib/openclaw/text-field-actions";
@@ -68,6 +73,44 @@ export interface SajtagentContextValue {
   clearConversation: () => void;
   armedMandate: ArmedMandate | null;
   campaignScript: KostnadsfriCampaignScriptState | null;
+}
+
+const BUILD_DIGEST_RETRY_MS = 3_000;
+const BUILD_DIGEST_ATTEMPTS = 3;
+
+type QueuedBuildDigest = {
+  receipt: BuilderVersionSavedDetail;
+  scopeKey: string | null;
+  customerTurnId: string | null;
+  builderStreamNumber: number;
+  status: string | null;
+  attempts: number;
+  retryAt: number;
+};
+
+function digestKey({ chatId, versionId }: BuilderVersionSavedDetail) {
+  return `${chatId}:${versionId}`;
+}
+
+function latestCustomerTurnId(messages: readonly OpenClawMessage[]) {
+  return messages.findLast((message) => message.role === "user" && classifyAgentMessage(message) === "chat")?.id ?? null;
+}
+
+function ObserveSavedVersion({
+  receipt,
+  onStatus,
+}: {
+  receipt: BuilderVersionSavedDetail;
+  onStatus: (key: string, status: string) => void;
+}) {
+  const { identity, status } = useVersionStatus({ chatId: receipt.chatId, versionId: receipt.versionId });
+  useEffect(() => {
+    if (identity?.chatId !== receipt.chatId || identity.versionId !== receipt.versionId || !status) return;
+    // The preview mapper groups this terminal phase with an in-progress retry.
+    const token = status.phase === "superseded" ? "superseded" : mapVersionStatusToDisplay(status, { isLatest: false }).status;
+    if (token === "superseded" || isTerminalPostBuildStatus(token)) onStatus(digestKey(receipt), token);
+  }, [identity, onStatus, receipt, status]);
+  return null;
 }
 
 const SajtagentContext = createContext<SajtagentContextValue | null>(null);
@@ -284,6 +327,7 @@ export function SajtagentProvider({
   }, [activeVersionId]);
   const agentStreaming = chat.isStreaming;
   const agentMessages = chat.messages;
+  const latestCustomer = latestCustomerTurnId(agentMessages);
   // Nycklat på senaste radens id, inte på hela listan: strömchunkar till samma
   // svar ska inte starta om effekten, men en NY rad (användaren skrev igen)
   // avbryter en pågående hämtning — då gäller den nya frågan.
@@ -293,7 +337,7 @@ export function SajtagentProvider({
     agentMessagesRef.current = agentMessages;
   }, [agentMessages]);
   useEffect(() => {
-    if (agentStreaming || !chatId || !lastAgentMessageId) return;
+    if (agentStreaming || !chatId || !scopeMatchesChat || !lastAgentMessageId) return;
     const agentMessagesNow = agentMessagesRef.current;
     const last = agentMessagesNow[agentMessagesNow.length - 1];
     if (!last || last.id !== lastAgentMessageId) return;
@@ -317,10 +361,14 @@ export function SajtagentProvider({
     if (readRoundsRef.current.userMessageId !== lastUserChatId) {
       readRoundsRef.current = { userMessageId: lastUserChatId, rounds: 0, limitSent: false };
     }
+    const versionId = last.builderTarget?.versionId ?? activeVersionIdRef.current;
+    if (!versionId || (last.builderTarget && last.builderTarget.chatId !== chatId)) return;
     const internalOptions: OpenClawSendOptions = {
       allowArming: false,
       countTowardCampaignQuota: false,
       internal: true,
+      builderTarget: { chatId, versionId, filesRevision: last.builderTarget?.filesRevision },
+      originatingTurnId: last.originatingTurnId ?? lastUserChatId ?? undefined,
     };
     if (readRoundsRef.current.rounds >= READ_FILES_MAX_ROUNDS) {
       // Taket sägs en gång per fråga; därefter ignoreras fler läsförfrågningar
@@ -333,20 +381,22 @@ export function SajtagentProvider({
       return;
     }
 
-    const versionId = last.builderTarget?.versionId ?? activeVersionIdRef.current;
     let cancelled = false;
     inFlightReadIdRef.current = last.id;
     void (async () => {
       let files: ReadableFile[] = [];
       try {
-        const url = versionId
-          ? `${engineChatBaseUrl(chatId)}/files?versionId=${encodeURIComponent(versionId)}`
-          : `${engineChatBaseUrl(chatId)}/files`;
+        const url = `${engineChatBaseUrl(chatId)}/files?versionId=${encodeURIComponent(versionId)}`;
         const res = await fetch(url);
         const data = (await res.json().catch(() => null)) as {
           files?: Array<{ name?: unknown; content?: unknown }>;
+          versionId?: string;
+          filesRevision?: string | null;
         } | null;
-        if (res.ok && Array.isArray(data?.files)) {
+        const expectedRevision = last.builderTarget?.filesRevision;
+        if (res.ok && Array.isArray(data?.files) && (!data.versionId || data.versionId === versionId) &&
+            (expectedRevision === undefined || expectedRevision === data.filesRevision)) {
+          internalOptions.builderTarget = { chatId, versionId, filesRevision: data.filesRevision };
           files = data.files
             .filter(
               (file): file is { name: string; content: string } =>
@@ -359,7 +409,7 @@ export function SajtagentProvider({
       } finally {
         if (inFlightReadIdRef.current === last.id) inFlightReadIdRef.current = null;
       }
-      if (cancelled || chatIdRef.current !== chatId) return;
+      if (cancelled || chatIdRef.current !== chatId || !useOpenClawStore.getState().scopeKey.endsWith(`::${chatId}`)) return;
       const turn = buildReadFilesTurn(selectRequestedFiles(files, action.paths));
       // Hanterat och räknat först när turen faktiskt nått servern: ett utskick
       // som aldrig startade (agenten hann börja strömma igen) lämnar svaret
@@ -369,112 +419,150 @@ export function SajtagentProvider({
         onDispatchOutcome: (outcome) => {
           if (outcome === "not-started") return;
           handledReadIdsRef.current.add(last.id);
-          readRoundsRef.current.rounds += 1;
+          if (readRoundsRef.current.userMessageId === lastUserChatId) readRoundsRef.current.rounds += 1;
         },
       });
     })();
     return () => {
       cancelled = true;
     };
-  }, [lastAgentMessageId, agentStreaming, chatId]);
+  }, [lastAgentMessageId, agentStreaming, chatId, scopeMatchesChat]);
 
-  // «Nästa bästa steg» efter ett bygge (E6). Ren beslutsmodul; här finns bara
-  // strömkanterna och utskicket. En väckning kräver att en builder-ström setts
-  // i chatten och att den gav en ny version — samma regel som continuation.
-  const lastDigestVersionIdRef = useRef<string | null>(null);
-  const streamTrackRef = useRef<{
-    chatId: string | null;
-    wasStreaming: boolean;
-    streamed: boolean;
-    versionIdAtStreamStart: string | null;
-    /** Klientklocka när strömmen startade — binder resultatet till agentens åtgärd. */
-    streamStartedAt: number | null;
-  }>({
-    chatId,
-    wasStreaming: false,
-    streamed: false,
-    versionIdAtStreamStart: null,
-    streamStartedAt: null,
-  });
+  // Keep each persisted version until its exact result is accepted or displayed.
+  const [queuedDigests, setQueuedDigests] = useState<ReadonlyMap<string, QueuedBuildDigest>>(() => new Map());
+  const completedDigests = useRef(new Set<string>());
+  const digestInFlight = useRef(false);
+  const builderStream = useRef({ chatId, isStreaming: isAnyStreaming, number: 0 });
   useEffect(() => {
-    const track = streamTrackRef.current;
-    if (track.chatId !== chatId) {
-      track.chatId = chatId;
-      track.wasStreaming = false;
-      track.streamed = false;
-      track.versionIdAtStreamStart = null;
-      track.streamStartedAt = null;
-      lastDigestVersionIdRef.current = null;
-    }
-    if (isAnyStreaming && !track.wasStreaming) {
-      track.streamed = true;
-      track.versionIdAtStreamStart = activeVersionId;
-      track.streamStartedAt = Date.now();
-    }
-    track.wasStreaming = isAnyStreaming;
-
-    if (!available) return;
-    const next: PostBuildDigestSnapshot = {
-      chatId,
-      activeVersionId,
-      versionStatus: activeVersionStatus,
-      versionIsLatest: activeVersionIsLatest,
-      isStreaming: isAnyStreaming,
+    const stream = builderStream.current;
+    if (stream.chatId !== chatId || (!stream.isStreaming && isAnyStreaming)) stream.number += 1;
+    stream.chatId = chatId;
+    stream.isStreaming = isAnyStreaming;
+  }, [chatId, isAnyStreaming]);
+  useEffect(() => {
+    const onSaved = (event: Event) => {
+      const receipt = (event as CustomEvent<BuilderVersionSavedDetail>).detail;
+      if (!receipt?.versionId || !receipt.chatId) return;
+      const key = digestKey(receipt);
+      if (completedDigests.current.has(key)) return;
+      const live = useOpenClawStore.getState();
+      const scopeKey = live.scopeKey.endsWith(`::${receipt.chatId}`) ? live.scopeKey : null;
+      if (scopeKey && receipt.actionId && receipt.turnId) {
+        bindMissionResultVersion(receipt.turnId, scopeKey, receipt.actionId, receipt.versionId);
+      }
+      const entry: QueuedBuildDigest = {
+        receipt, scopeKey,
+        customerTurnId: receipt.turnId ?? (scopeKey ? latestCustomerTurnId(live.messages) : null),
+        builderStreamNumber: builderStream.current.number,
+        status: null, attempts: 0, retryAt: 0,
+      };
+      setQueuedDigests((queue) => queue.has(key) ? queue : new Map(queue).set(key, entry));
     };
+    window.addEventListener(BUILDER_VERSION_SAVED_EVENT, onSaved);
+    return () => window.removeEventListener(BUILDER_VERSION_SAVED_EVENT, onSaved);
+  }, []);
+
+  const visibleDigests = useMemo(() => available && scopeMatchesChat
+    ? [...queuedDigests.values()].filter(({ receipt }) => receipt.chatId === chatId && (digestEnabled || receipt.actionId))
+    : [], [available, chatId, digestEnabled, queuedDigests, scopeMatchesChat]);
+  const observeDigestStatus = useCallback((key: string, status: string) => {
+    setQueuedDigests((queue) => {
+      const entry = queue.get(key);
+      return !entry || entry.status === status ? queue : new Map(queue).set(key, { ...entry, status });
+    });
+  }, []);
+
+  useEffect(() => {
+    if (isAnyStreaming || agentStreaming || digestInFlight.current) return;
     const live = useOpenClawStore.getState();
-    // Continuation owns this build result. Do not enqueue a second summary
-    // once its own agent reply settles and releases the streaming lock.
-    if (!isAnyStreaming && live.armedContinuation) {
-      track.streamed = false;
+    if (live.isStreaming || !chatId || !live.scopeKey.endsWith(`::${chatId}`)) return;
+    const currentCustomer = latestCustomerTurnId(live.messages);
+    let retryAt = Infinity;
+    for (const entry of visibleDigests) {
+      const { receipt } = entry;
+      const key = digestKey(receipt);
+      if (completedDigests.current.has(key)) continue;
+      const isForeground = receipt.versionId === activeVersionId && activeVersionIsLatest;
+      const status = isForeground ? activeVersionStatus : entry.status;
+      if (status !== "superseded" && !isTerminalPostBuildStatus(status)) continue;
+      const missionResult = {
+        messages: live.messages, scopeKey: live.scopeKey,
+        actionId: receipt.actionId, versionId: receipt.versionId,
+      };
+      const complete = () => {
+        takeMissionContinuation(missionResult);
+        completedDigests.current.add(key);
+        setQueuedDigests((queue) => {
+          const next = new Map(queue);
+          next.delete(key);
+          return next;
+        });
+      };
+      const continuation = readOpenClawPowers().armedAutonomy ? peekMissionContinuation(missionResult) : null;
+      const isCustomerTurnCurrent = entry.scopeKey === live.scopeKey && entry.customerTurnId === currentCustomer &&
+        entry.builderStreamNumber === builderStream.current.number;
+      const canDispatch = status !== "superseded" && isCustomerTurnCurrent &&
+        entry.attempts < BUILD_DIGEST_ATTEMPTS && decidePostBuildDigest({
+        next: { chatId, activeVersionId, versionStatus: activeVersionStatus, versionIsLatest: activeVersionIsLatest, isStreaming: isAnyStreaming },
+        enabled: digestEnabled || Boolean(continuation), agentStreaming,
+        continuationActive: live.armedContinuation !== null, lastDigestVersionId: null,
+        savedVersionId: receipt.versionId,
+      }).kind === "digest";
+      if (!canDispatch) {
+        const owner = live.messages.find((message) => message.id === receipt.actionId);
+        const row: OpenClawMessage = {
+          id: `build-outcome:${receipt.versionId}`,
+          role: "assistant", kind: "chat", timestamp: Date.now(),
+          content: describePostBuildOutcome(receipt.versionId, status, receipt.baseVersionId),
+          builderTarget: { chatId, versionId: receipt.versionId },
+          turnId: receipt.turnId,
+          originatingTurnId: receipt.turnId,
+          anchorBuilderMessageId: owner?.anchorBuilderMessageId ?? lastBuilderMessageId,
+          anchorBuilderMessageIndex: owner?.anchorBuilderMessageIndex ?? builderMessageCount,
+        };
+        useOpenClawStore.getState().addMessage(row);
+        void persistAgentMessages(chatId, [row]);
+        complete();
+        continue;
+      }
+      if (Date.now() < entry.retryAt) {
+        retryAt = Math.min(retryAt, entry.retryAt);
+        continue;
+      }
+      digestInFlight.current = true;
+      let accepted = false;
+      const settled = () => {
+        digestInFlight.current = false;
+        setQueuedDigests((queue) => {
+          const pending = queue.get(key);
+          if (accepted) return new Map(queue); // The next ready result can be sent now.
+          return pending ? new Map(queue).set(key, {
+            ...pending, attempts: pending.attempts + 1, retryAt: Date.now() + BUILD_DIGEST_RETRY_MS,
+          }) : queue;
+        });
+      };
+      void sendRef.current(
+        buildPostBuildDigestPrompt({ ...receipt, versionStatus: status, continuation }),
+        {
+          allowArming: false, countTowardCampaignQuota: false, internal: true, hideUnacceptedResponse: true,
+          builderTarget: { chatId, versionId: receipt.versionId },
+          originatingTurnId: receipt.turnId,
+          ...(continuation ? { mission: { rootTurnId: continuation.missionTurnId } } : {}),
+          onDispatchAccepted: () => {
+            if (useOpenClawStore.getState().scopeKey !== live.scopeKey) return;
+            accepted = true;
+            complete();
+          },
+        },
+      ).then(settled, settled);
       return;
     }
-    // Ett uppdrag som väntar på sitt byggresultat väcker agenten även när
-    // användaren stängt av kommentaren efter bygget: agenten startade bygget
-    // och måste få se hur det gick.
-    const decision = decidePostBuildDigest({
-      next,
-      enabled: digestEnabled || hasMissionAwaitingResult(live.scopeKey),
-      agentStreaming: live.isStreaming,
-      continuationActive: live.armedContinuation !== null,
-      lastDigestVersionId: lastDigestVersionIdRef.current,
-      streamedSinceLastDigest: track.streamed,
-      versionIdAtStreamStart: track.versionIdAtStreamStart,
-    });
-    if (decision.kind !== "digest") return;
-    lastDigestVersionIdRef.current = decision.versionId;
-    track.streamed = false;
-    // Orkestrering: startade agenten själv det här bygget inom ett uppdrag med
-    // steg kvar får svaret agera direkt (laga, fortsätta). Ett bygge användaren
-    // beställde själv ger alltid bara ett besked.
-    // Väntan förbrukas av det här byggresultatet även när befogenheten att
-    // agera är avstängd. Annars låg den kvar, och ett senare bygge i samma
-    // chatt kunde ärva uppdraget när befogenheten slogs på igen.
-    const taken = takeMissionContinuation({
-      messages: live.messages,
-      scopeKey: live.scopeKey,
-      streamStartedAt: track.streamStartedAt,
-    });
-    const continuation = readOpenClawPowers().armedAutonomy ? taken : null;
-    // Kommentaren är avstängd och det fanns inget uppdrag att föra vidare.
-    if (!digestEnabled && !continuation) return;
-    void sendRef.current(
-      buildPostBuildDigestPrompt({ versionStatus: decision.versionStatus, continuation }),
-      {
-        allowArming: false,
-        countTowardCampaignQuota: false,
-        internal: true,
-        ...(continuation ? { mission: { rootTurnId: continuation.missionTurnId } } : {}),
-      },
-    );
+    if (!Number.isFinite(retryAt)) return;
+    const timer = setTimeout(() => setQueuedDigests((queue) => new Map(queue)), Math.max(0, retryAt - Date.now()));
+    return () => clearTimeout(timer);
   }, [
-    available,
-    chatId,
-    activeVersionId,
-    activeVersionStatus,
-    activeVersionIsLatest,
-    isAnyStreaming,
-    digestEnabled,
-    agentStreaming,
+    chatId, activeVersionId, activeVersionStatus, activeVersionIsLatest, isAnyStreaming,
+    digestEnabled, agentStreaming, visibleDigests, latestCustomer, lastBuilderMessageId, builderMessageCount,
   ]);
 
   const value = useMemo<SajtagentContextValue>(
@@ -496,5 +584,12 @@ export function SajtagentProvider({
     [available, configured, healthStatus, chatId, fastModeReady, fastChats, setFastMode, chat.messages, chat.isStreaming, chat.stop, chat.clearConversation, send, armedMandate, campaignScript],
   );
 
-  return <SajtagentContext.Provider value={value}>{children}</SajtagentContext.Provider>;
+  return (
+    <SajtagentContext.Provider value={value}>
+      {children}
+      {visibleDigests.map((entry) => entry.receipt.versionId === activeVersionId && activeVersionIsLatest
+        ? null
+        : <ObserveSavedVersion key={digestKey(entry.receipt)} receipt={entry.receipt} onStatus={observeDigestStatus} />)}
+    </SajtagentContext.Provider>
+  );
 }

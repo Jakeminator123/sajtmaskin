@@ -1185,6 +1185,19 @@ describe("extractBriefSummaryFromSnapshot — capability/domain extraction", () 
     expect(out?.domainProfile).toEqual({ domain: "ecommerce", industry: "retail" });
   });
 
+  it("does not reactivate instruction-only or removed dossiers from a saved brief", () => {
+    const snapshot = {
+      requestedCapabilities: [],
+      removedCapabilities: [" AUTH "],
+      briefSummary: {
+        requestedCapabilities: ["INTERACTIVE-GAME", " video-embed ", "supabase-auth", "gallery-lightbox"],
+      },
+    };
+    expect(buildFollowUpBriefFromSnapshot(snapshot)).toEqual({
+      requestedCapabilities: ["gallery-lightbox"],
+    });
+  });
+
   it("treats requestedCapabilities-only briefSummary as has-content", () => {
     const out = extractBriefSummaryFromSnapshot({
       briefSummary: { requestedCapabilities: ["auth"] },

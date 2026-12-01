@@ -2,7 +2,7 @@
 // grunden"), not preservation — they must not open a negation window (Codex P2
 // on #447).
 const NEGATION_TERM_RE =
-  /(?<![\p{L}\p{N}_])(?:lägg\s+inte\s+till|lägg\s+inte|inte(?!\s+bara)|ingen|inget|inga|utan|undvik|utelämna|omit|exclude|do\s+not|don't|dont|no|without|avoid|not(?!\s+(?:just|only)))(?![\p{L}\p{N}_])/giu;
+  /(?<![\p{L}\p{N}_])(?:lägg\s+inte\s+till|lägg\s+inte|inte(?!\s+bara)|ingen|inget|inga|fritt\s+från|utan|undvik|utelämna|omit|exclude|do\s+not|don't|dont|no|without|avoid|not(?!\s+(?:just|only)))(?![\p{L}\p{N}_])/giu;
 
 const REDESIGN_TERMS: RegExp[] = [
   /(?<![\p{L}\p{N}_])(?:redesign|omdesign|gör\s+om|designa\s+om|ny\s+design|redesigna)(?![\p{L}\p{N}_])/iu,
@@ -222,6 +222,10 @@ export function hasNegatedPaymentIntent(prompt: string): boolean {
 
 export function hasNegatedEcommerceIntent(prompt: string): boolean {
   return hasNegatedTerms(prompt, ECOMMERCE_TERMS);
+}
+
+export function hasFullyNegatedEcommerceIntent(prompt: string): boolean {
+  return ECOMMERCE_TERMS.some((term) => isTermFullyNegated(prompt, term));
 }
 
 export function hasNegatedBackendIntent(prompt: string): boolean {

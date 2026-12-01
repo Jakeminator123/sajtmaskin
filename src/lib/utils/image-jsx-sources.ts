@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { createTsxSourceFile } from "@/lib/gen/autofix/rules/import-binding-ast";
+import { createIsolatedSourceChecker, createTsxSourceFile } from "@/lib/gen/autofix/rules/import-binding-ast";
 
 export type ImageSourceSpan = {
   url: string;
@@ -9,23 +9,6 @@ export type ImageSourceSpan = {
   attributeQuote?: string;
   legacyScalar?: true;
 };
-
-function isolatedChecker(source: ts.SourceFile): ts.TypeChecker {
-  const host: ts.CompilerHost = {
-    getSourceFile: (name) => name === source.fileName ? source : undefined,
-    getDefaultLibFileName: () => "",
-    writeFile: () => undefined,
-    getCurrentDirectory: () => "/",
-    getCanonicalFileName: (name) => name,
-    fileExists: (name) => name === source.fileName,
-    readFile: (name) => name === source.fileName ? source.text : undefined,
-    useCaseSensitiveFileNames: () => true,
-    getNewLine: () => "\n",
-  };
-  return ts.createProgram([source.fileName], {
-    noLib: true, noResolve: true, allowJs: true, jsx: ts.JsxEmit.Preserve,
-  }, host).getTypeChecker();
-}
 
 function unwrap(expression: ts.Expression): ts.Expression {
   while (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression)) {
@@ -66,7 +49,7 @@ export function collectJsxImageSources(file: { name: string; content: string }):
   let usages: Map<ts.Symbol, ts.Identifier[]> | undefined;
 
   function symbolAt(identifier: ts.Identifier) {
-    checker ??= isolatedChecker(source);
+    checker ??= createIsolatedSourceChecker(source);
     // In a shorthand or export specifier, resolve the underlying local value.
     if (ts.isShorthandPropertyAssignment(identifier.parent) && identifier.parent.name === identifier) {
       return checker.getShorthandAssignmentValueSymbol(identifier.parent);

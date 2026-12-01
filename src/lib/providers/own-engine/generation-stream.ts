@@ -109,6 +109,8 @@ export interface GenerationStreamMeta extends Record<string, unknown> {
   thinking: boolean;
   removedCapabilities?: string[];
   readdedCapabilities?: string[];
+  /** Explicit instruction-only dossiers selected in this turn. */
+  instructionDossierIds?: string[];
   /**
    * Integration capabilities the F2 mute deferred this round. Persisted onto
    * the orchestration snapshot so the Byggblock panel and the chat's final
@@ -158,6 +160,7 @@ export interface GenerationStreamParams {
   commitCredits: (target?: { chatId: string; versionId: string; campaignGenerationEligible?: boolean }) => Promise<void>;
   previousFiles?: CodeFile[];
   previousVersionId?: string | null;
+  previousFilesRevision?: string | null;
   previousSelectedDossierEnvKeys?: string[];
   /** SHA-256 of deterministic generation inputs (prompt lineage). */
   lineageHash?: string | null;
@@ -217,6 +220,7 @@ export function createOwnEngineGenerationStream(
     commitCredits,
     previousFiles,
     previousVersionId,
+    previousFilesRevision,
     previousSelectedDossierEnvKeys,
     lineageHash,
     targetVersionId,
@@ -620,8 +624,9 @@ export function createOwnEngineGenerationStream(
         safeEnqueue(
           enc.encode(
             formatSSEEvent("error", {
-              message:
-                "Genereringen stoppades innan sparning eftersom minst en fil såg ut som en delsnutt i stället för en komplett fil.",
+              message: previousFiles?.length
+                ? "Minst en fil var ofullständig. Uppföljningen sparades inte och din tidigare version finns kvar."
+                : "Genereringen stoppades innan sparning eftersom minst en fil såg ut som en delsnutt i stället för en komplett fil.",
             }),
           ),
         );
@@ -696,6 +701,7 @@ export function createOwnEngineGenerationStream(
         },
         previousFiles,
         previousVersionId,
+        previousFilesRevision,
         previousSelectedDossierEnvKeys,
         onProgress: emitProgress,
         lineageHash,

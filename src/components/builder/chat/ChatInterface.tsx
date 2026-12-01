@@ -877,23 +877,22 @@ export function ChatInterface({
       // attachments). Init sends never tag — the lane only skips the follow-up
       // delta-brief.
       const openClawState = useOpenClawStore.getState();
-      const openClawPromptSource = chatId
-        ? resolveOpenClawPreparedPromptSource({
-            editEnabled: readOpenClawPowers().any,
-            preparedFill: openClawState.preparedFill,
-            message: payload.finalMessage,
-            hasAttachments: Boolean(payload.finalAttachments?.length),
-            attachmentPrompt: payload.attachmentPrompt,
-          })
-        : null;
+      const preparedSource = resolveOpenClawPreparedPromptSource({
+        editEnabled: readOpenClawPowers().any,
+        preparedFill: openClawState.preparedFill,
+        message: payload.finalMessage,
+        hasAttachments: Boolean(payload.finalAttachments?.length),
+        attachmentPrompt: payload.attachmentPrompt,
+      });
       const msgOpts: MessageOptions = {
         attachments: payload.finalAttachments,
         attachmentPrompt: payload.attachmentPrompt,
         planMode: options.planMode,
         promptSourceMeta: options.promptSourceMeta,
-        promptSource: openClawPromptSource ?? undefined,
+        promptSource: chatId ? preparedSource ?? undefined : undefined,
+        ...(preparedSource && openClawState.preparedFill?.buildOrder && { buildOrder: openClawState.preparedFill.buildOrder }),
       };
-      const queued = chatId && options.mayQueue && !openClawPromptSource &&
+      const queued = chatId && options.mayQueue && !preparedSource &&
         queueUserBuild?.(chatId, payload.finalMessage, msgOpts);
       if (!queued && builderLocked) {
         toast("Byggkön kunde inte ta emot ändringen. Ditt utkast finns kvar.");

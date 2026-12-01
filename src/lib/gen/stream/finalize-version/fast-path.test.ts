@@ -182,6 +182,90 @@ describe("complete candidate before semantic verification", () => {
     expect(outcome.verifierBlockingFindings).toEqual([]);
   });
 
+  it.each(["worse", "unavailable", "new-build-blocker"] as const)(
+    "keeps the previous candidate and its findings when a partial repair is %s",
+    async (outcomeKind) => {
+      const first = { id: "navigation-placeholder-actions", detail: "app/page.tsx links to an empty target" };
+      const second = { id: "navigation-placeholder-actions", detail: "a second link has an empty target" };
+      const brokenImport = { id: "import-name-collision", detail: "lib/base.ts contains a conflicting import" };
+      const originalFindings = outcomeKind === "new-build-blocker"
+        ? [first, second, { id: brokenImport.id, detail: "app/footer.tsx contains a different conflicting import" }]
+        : [first];
+      runVerifierPass
+        .mockResolvedValueOnce({ blocking: originalFindings, quality: [], llmAvailability: "completed" })
+        .mockResolvedValueOnce({
+          blocking: outcomeKind === "worse" ? [first, brokenImport] : [brokenImport],
+          quality: [],
+          llmAvailability: outcomeKind === "unavailable" ? "unavailable" : "completed",
+        });
+      runLlmRepairGate.mockImplementationOnce(async ({ content }) => ({
+        result: {
+          success: false, partial: true, fixedFiles: ["lib/base.ts"], incompleteFiles: [],
+          missingFiles: ["app/page.tsx"], fixedContent: content.replace("A complete candidate", "Unconfirmed repair"),
+        },
+        fixerModel: "offline",
+      }));
+      const result = await runFinalizeFastPath(params("followup"));
+      const persisted = JSON.parse(result.filesJson) as CodeFile[];
+      expect(String(runVerifierPass.mock.calls[1]?.[0])).toContain("Unconfirmed repair");
+      expect(serializeProjectCandidateForVerifier(persisted)).toBe(runVerifierPass.mock.calls[0]?.[0]);
+      expect(result.verifierBlockingFindings).toEqual(originalFindings);
+      expect(result.contentForVersion).not.toContain("Unconfirmed repair");
+    },
+  );
+
+  it("retains a renderable candidate when a clean semantic rerun fails the repaired preview preflight", async () => {
+    const finding = { id: "semantic-fixture", detail: "lib/base.ts could improve its title" };
+    runVerifierPass.mockResolvedValueOnce({ blocking: [finding], quality: [], llmAvailability: "completed" });
+    runLlmRepairGate.mockImplementationOnce(async ({ content }) => ({
+      result: { success: true, partial: false, fixedContent: content.replace("A complete candidate", "Unrenderable candidate") },
+      fixerModel: "offline",
+    }));
+    const prepare = finalizePreflight.runFinalizePreflight;
+    const preparation = vi.spyOn(finalizePreflight, "runFinalizePreflight").mockImplementation(async (input) => {
+      const outcome = await prepare(input);
+      return outcome.filesJson.includes("Unrenderable candidate")
+        ? { ...outcome, previewBlockingReason: "Syntax error in repaired file" }
+        : outcome;
+    });
+    try {
+      const result = await runFinalizeFastPath(params("followup"));
+      expect(result.filesJson).not.toContain("Unrenderable candidate");
+      expect(result.verifierBlockingFindings).toEqual([finding]);
+      expect(result.previewBlockingReason).toBeNull();
+    } finally {
+      preparation.mockRestore();
+    }
+  });
+
+  it("keeps a guarded form in the receipt when an accepted repair changes a different file", async () => {
+    const contactPage = file("app/contact/page.tsx", [
+      "export default function Contact(){ return <main><h1>Contact</h1>",
+      "<form><label>Email<input type='email' /></label><button>Send enquiry</button></form></main>; }",
+    ].join("\n"));
+    const incoming = params("followup");
+    runVerifierPass.mockResolvedValueOnce({
+      blocking: [{ id: "semantic-fixture", detail: "lib/base.ts should say Repaired candidate." }],
+      quality: [], llmAvailability: "completed",
+    });
+    runLlmRepairGate.mockImplementationOnce(async ({ content }) => ({
+      result: { success: true, partial: false, fixedContent: content.replace("A complete candidate", "Repaired candidate") },
+      fixerModel: "offline",
+    }));
+
+    const result = await runFinalizeFastPath({
+      ...incoming,
+      previousFiles: [...incoming.previousFiles!, contactPage],
+      contentForVersion: serializeCodeProject([file(contactPage.path,
+        "export default function Contact(){ return <main><h1>Contact</h1><p>Call our team for an enquiry.</p></main>; }",
+      )]),
+    });
+    const persisted = JSON.parse(result.filesJson) as CodeFile[];
+    expect(persisted.find((entry) => entry.path === contactPage.path)?.content).toContain("<form>");
+    expect(persisted.find((entry) => entry.path === "lib/base.ts")?.content).toContain("Repaired candidate");
+    expect(result.rejectedStructural.map((warning) => warning.file)).toEqual([contactPage.path]);
+  });
+
   it("invalidates the raw safe-only skip when project preparation changes the candidate", async () => {
     const outcome = await runFinalizeFastPath({
       ...params("init"),

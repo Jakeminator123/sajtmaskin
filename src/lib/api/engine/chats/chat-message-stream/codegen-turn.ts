@@ -49,6 +49,7 @@ import type { createCommitCreditsOnce } from "../credits-handler";
 import { buildFollowUpOrchestrationInput } from "../follow-up-orchestration-input";
 import { describeInitHero, type ConfirmedHeroOrder } from "@/lib/builder/init-build-choices";
 import { buildBoundedChatHistory } from "../follow-up-history";
+import { buildFollowUpVersionContext } from "../follow-up-version-context";
 import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
 import type { F3ContinuationDecision } from "./f3-continuation-phase";
 import { buildQaShortCircuitStream, generateQaShortCircuitText } from "./qa-short-circuit";
@@ -65,6 +66,8 @@ export async function runCodegenTurn(params: {
   system: string | undefined;
   optimizedMessage: string;
   followUpIntentMessage: string;
+  originalCustomerPrompt?: string;
+  customerIntent?: import("@/lib/builder/customer-intent").CustomerIntent | null;
   metaBuildIntent: string | null;
   metaBuildMethod: string | null;
   metaPromptSourceKind: string | null;
@@ -92,6 +95,8 @@ export async function runCodegenTurn(params: {
   previousFiles: CodeFile[];
   /** Same resolved base as `previousFiles` — threaded into finalize, no latest re-read. */
   previousVersionId?: string | null;
+  previousFilesRevision?: string | null;
+  versionExcerptBudget?: number;
   previousSelectedDossierEnvKeys?: string[];
   hasFollowUpBase: boolean;
   existingRoutePaths: string[];
@@ -148,6 +153,8 @@ export async function runCodegenTurn(params: {
     promptOrchestration,
     previousFiles,
     previousVersionId,
+    previousFilesRevision,
+    versionExcerptBudget,
     previousSelectedDossierEnvKeys,
     hasFollowUpBase,
     existingRoutePaths,
@@ -168,7 +175,6 @@ export async function runCodegenTurn(params: {
     versionsQuerySucceeded,
     existingVersionsForChat,
   } = params;
-  const promptForLlm = optimizedMessage;
 
   const engineIntent = parsedMeta.buildIntent;
   const trimmedSystem = typeof system === "string" ? system.trim() : "";
@@ -274,6 +280,8 @@ export async function runCodegenTurn(params: {
     mode: "codegen",
     optimizedMessage,
     message: followUpIntentMessage,
+    originalCustomerPrompt: params.originalCustomerPrompt,
+    customerIntent: params.customerIntent,
     buildIntent: engineIntent,
     parsedMeta,
     resolvedImageGenerations,
@@ -465,6 +473,19 @@ export async function runCodegenTurn(params: {
   const promptLengths = getSystemPromptLengths(engineSystemPrompt);
   debugLog("prompt-cache", "System prompt lengths", promptLengths);
 
+  const versionContext = hasFollowUpBase && previousVersionId && !order
+    ? buildFollowUpVersionContext({
+        chatId,
+        activeVersionId: previousVersionId,
+        activeFilesRevision: previousFilesRevision,
+        versions: existingVersionsForChat,
+        messages: engineChat.messages,
+        activeFiles: previousFiles,
+        userRequest: followUpIntentMessage,
+        maxChars: versionExcerptBudget ?? 0,
+      })
+    : "";
+  const promptForLlm = versionContext ? versionContext + "\n\n" + optimizedMessage : optimizedMessage;
   const { compressed, urlMap } = compressUrls(promptForLlm);
   const enginePrompt = order
     ? `${compressed}\n\n${describeInitHero(order.choice)}`
@@ -557,6 +578,7 @@ export async function runCodegenTurn(params: {
     commitCredits: commitCreditsOnce,
     previousFiles: hasFollowUpBase ? previousFiles : undefined,
     previousVersionId: hasFollowUpBase ? (previousVersionId ?? null) : null,
+    previousFilesRevision: hasFollowUpBase ? previousFilesRevision : null,
     previousSelectedDossierEnvKeys: hasFollowUpBase
       ? previousSelectedDossierEnvKeys
       : undefined,

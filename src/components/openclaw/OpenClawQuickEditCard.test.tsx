@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { OpenClawMessage } from "./OpenClawMessage";
+import { OpenClawMessage, resetOpenClawActionLedgersForTests } from "./OpenClawMessage";
 import { useOpenClawStore, type OpenClawMessage as Msg } from "@/lib/openclaw/openclaw-store";
 import { quickEditChatFiles } from "@/lib/builder/engine-files-patch";
 import {
@@ -53,6 +53,7 @@ function grantQuickEdit() {
 }
 
 beforeEach(() => {
+  resetOpenClawActionLedgersForTests();
   window.__SITEMASKIN_CONTEXT = { chatId: "chat-1", activeVersionId: "v-1" };
 });
 
