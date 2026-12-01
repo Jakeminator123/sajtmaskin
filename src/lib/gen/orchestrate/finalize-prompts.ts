@@ -351,7 +351,19 @@ export async function finalizeOrchestrationPrompts(
   const colorThemeOverride = resolvedMode === "init"
     ? lockedColorPalette ?? getThemeColors(normalizedDesignTheme) ?? themeColors
     : themeColors;
-  const effectiveBrief = applyBriefColorPalette(brief, resolvedMode === "init" ? colorThemeOverride : null);
+  // The model's brief can suggest different values even when the customer
+  // explicitly locked a font or palette. Render the grounded choice once.
+  const decisions = base.buildSpec.designPlan?.sectionDecisions;
+  const visual = brief?.visualDirection;
+  let designBrief = brief;
+  if (visual && typeof visual === "object" && decisions?.some((decision) =>
+      decision.aspect === "typography" || decision.aspect === "palette")) {
+    const projected = { ...visual } as Record<string, unknown>;
+    if (decisions.some((decision) => decision.aspect === "typography")) delete projected.typography;
+    if (decisions.some((decision) => decision.aspect === "palette")) delete projected.colorPalette;
+    designBrief = { ...brief, visualDirection: projected };
+  }
+  const effectiveBrief = applyBriefColorPalette(designBrief, resolvedMode === "init" ? colorThemeOverride : null);
   const variantChangedAfterBrief = Boolean(
     brief && (!followingUp || variantLockReleased) && input.variantBriefCandidateIds?.length &&
     (briefVariantId ? briefVariantId !== resolvedVariant?.id :

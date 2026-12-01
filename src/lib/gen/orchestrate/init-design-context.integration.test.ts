@@ -70,6 +70,8 @@ const output = execFileSync(
     `
   const { resolveOrchestrationBase, finalizeOrchestrationPrompts } = require("./src/lib/gen/orchestrate.ts");
   const { buildFollowUpContract } = require("./src/lib/gen/orchestration-snapshot.ts");
+  const { buildVersionDesignPlanPart, readVersionDesignPlan } = require("./src/lib/builder/design-plan.ts");
+  const { buildOwnEngineGenerationStreamMeta } = require("./src/lib/own-engine/session/own-engine-build-session.ts");
   (async () => {
     const result = [];
     for (const item of JSON.parse(process.argv[1])) {
@@ -95,7 +97,46 @@ const output = execFileSync(
       const final = await finalizeOrchestrationPrompts(base, input);
       result.push({ variant: final.variantId, prompt: final.engineSystemPrompt, designPlan: base.buildSpec.designPlan });
     }
-    console.log(JSON.stringify(result));
+    const request = "Bygg en kvällskrog. Visa menyn och öppettiderna. Ingen bokning. Använd typsnittet Garamond.";
+    const option = { direction: "image-led", opening: "Placera bokningsformuläret överst i restaurangbilden",
+      primaryAction: "Boka bord", visualRole: "Bokningsknappen dominerar fotot", mobile: "Helskärmsbild före rubriken i mobilen",
+      sectionOrder: ["Meny", "Boka bord"], rhythm: "Leda ögat mot bokningsformuläret", signature: "En Boka bord-knapp" };
+    const badBrief = { brandName: "Kajkrogen", domainProfile: "restaurant", primaryCallToAction: "Boka bord",
+      imagery: { needsImages: true, suggestedSubjects: ["Matsalen i kvällsljus"] },
+      designCompositions: [option], visualDirection: { typography: { headings: "Inter", body: "Inter" } } };
+    const typography = { action: "change", aspect: "typography", route: null, section: null, direction: null,
+      evidence: "Använd typsnittet Garamond", description: "Använd Garamond" };
+    const intent = { subject: null, requested: [], excluded: [], preserve: [], references: [], designDecisions: [typography] };
+    const initial = { buildIntent: "website", generationMode: "init", scaffoldMode: "manual", scaffoldId: "landing-page",
+      buildMethod: "freeform", embeddingScaffoldMatch: false, prompt: request, rawPrompt: request, brief: badBrief, customerIntent: intent };
+    async function run(input) {
+      const base = await resolveOrchestrationBase(input, { includeRemoteUiRecipes: false });
+      const final = await finalizeOrchestrationPrompts(base, input);
+      const meta = buildOwnEngineGenerationStreamMeta({ orchestrationBase: base, buildSpec: base.buildSpec, strategyMeta: {},
+        metaBrief: input.brief, routeVariant: "follow-up" });
+      const plan = readVersionDesignPlan([buildVersionDesignPlanPart("v", meta.buildSpec.designPlan)], "v");
+      return { plan, matchesSse: final.engineSystemPrompt.includes(plan.revision), briefCTA: meta.briefSummary?.primaryCTA,
+        proposesBooking: ["Placera bokningsformuläret", "Boka bord", "contact, booking/reservation, opening hours"].some(
+          (line) => final.engineSystemPrompt.toLowerCase().includes(line.toLowerCase())),
+        locksWrongFont: final.engineSystemPrompt.includes("headings Inter, body Inter"),
+        keepsFont: final.engineSystemPrompt.includes("Garamond"),
+        oldMobile: final.engineSystemPrompt.includes(option.mobile) };
+    }
+    const ordered = await run(initial);
+    const prior = { ...ordered.plan, primaryAction: "Boka bord", composition: option };
+    const facts = "Ändra fredagens öppettid till 20.00.";
+    const follow = { ...initial, generationMode: "followUp", prompt: facts, rawPrompt: facts, customerIntent: null,
+      priorDesignPlan: prior, previousFilesCount: 2, previousFilePaths: ["app/page.tsx", "app/globals.css"],
+      existingRoutePaths: ["/"], followUpContract: buildFollowUpContract({ snapshot: { removedCapabilities: ["booking"] },
+      existingRoutePaths: ["/"], existingShellRoutePaths: [] }) };
+    const change = "Byt bara startsidans öppning till en typografisk komposition utan bild.";
+    const refine = { action: "change", aspect: "composition", route: "/", section: "öppning", direction: "type-led",
+      description: "En typografisk öppning utan bild", evidence: change };
+    const upgraded = await run(follow);
+    const older = await run({ ...follow, priorDesignPlan: null });
+    const redesigned = await run({ ...follow, rawPrompt: change, prompt: change, followUpIntent: "clear-refine",
+      customerIntent: { ...intent, designDecisions: [refine] } });
+    console.log(JSON.stringify({ result, designChecks: { ordered, upgraded, older, redesigned } }));
   })().catch(error => { console.error(error); process.exitCode = 1; });
 `,
     JSON.stringify(inputs),
@@ -108,10 +149,28 @@ const output = execFileSync(
 );
 const [raw, brief, locked, choir, bread, defaults, videoHero, photoHero, noHero, creative, factual, legacy]:
   Array<{ variant: string; prompt: string; designPlan?: DesignPlan }> =
-  JSON.parse(output.trimEnd().split("\n").at(-1)!);
+  JSON.parse(output.trimEnd().split("\n").at(-1)!).result;
+const { designChecks } = JSON.parse(output.trimEnd().split("\n").at(-1)!);
 const heroBuilds = [videoHero, photoHero, noHero];
 
 describe("design and content precedence in the final init system prompt", () => {
+  it("keeps a booking veto across contaminated model suggestions, a saved plan and an older base", () => {
+    for (const turn of [designChecks.ordered, designChecks.upgraded, designChecks.older]) {
+      expect(turn.matchesSse).toBe(true);
+      expect(turn.plan.excludedCapabilities).toContain("booking");
+      expect(turn.briefCTA).not.toBe("Boka bord");
+      expect(turn.proposesBooking).toBe(false);
+    }
+    expect(designChecks.ordered.keepsFont).toBe(true);
+    expect(designChecks.ordered.locksWrongFont).toBe(false);
+    expect(designChecks.ordered.plan.composition.sectionOrder).toContain("Meny");
+  });
+
+  it("revises the mobile and visual direction together after a scoped composition change", () => {
+    expect(designChecks.redesigned.plan.composition).toMatchObject({ direction: "type-led", sectionOrder: ["Meny"] });
+    expect(designChecks.redesigned.oldMobile).toBe(false);
+    expect(designChecks.redesigned.matchesSse).toBe(true);
+  });
   it("uses the chosen design revision and distinguishes freely suggested styling from a customer lock", () => {
     expect(creative.designPlan).toMatchObject({
       site: "Kajkrogen",

@@ -119,7 +119,7 @@ export function buildOwnEngineGenerationStreamMeta(
   const mutedCapabilities = orch.mutedCapabilities ?? [];
   const mutedDossierIds = orch.mutedDossierIds ?? [];
   const briefSummary = filterRemovedCapabilitiesFromBriefSummary(
-    extractBriefSummary(input.metaBrief),
+    extractBriefSummary(orch.effectiveBrief ?? input.metaBrief),
     removedCapabilities,
   );
   const meta: GenerationStreamMeta = {

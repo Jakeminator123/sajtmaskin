@@ -8,6 +8,7 @@ import {
 } from "@/lib/builder/design-plan";
 import type { InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
 import type { DesignReferenceAsset } from "../system-prompt";
+import { proposesBooking } from "./design-exclusions";
 
 type PlanContents = Omit<DesignPlan, "revision">;
 
@@ -83,6 +84,17 @@ function mergeDecisions(
   return [...decisions.values()].slice(-12);
 }
 
+function projectComposition(option: DesignComposition, fallback: DesignComposition, excludeBooking: boolean): DesignComposition {
+  if (!excludeBooking) return option;
+  const result = { ...option };
+  for (const field of ["opening", "primaryAction", "visualRole", "mobile", "rhythm", "signature"] as const) {
+    if (proposesBooking(option[field])) result[field] = fallback[field];
+  }
+  const sections = option.sectionOrder.filter((section) => !proposesBooking(section));
+  result.sectionOrder = sections.length ? sections : fallback.sectionOrder;
+  return result;
+}
+
 export function resolveBuildDesignPlan(input: {
   brief: Record<string, unknown> | null;
   priorPlan?: DesignPlan | null;
@@ -95,60 +107,84 @@ export function resolveBuildDesignPlan(input: {
   considerCompositions: boolean;
 }): DesignPlan | undefined {
   const prior = input.priorPlan;
-  const decisions = mergeDecisions(prior?.sectionDecisions ?? [], input.decisions);
   const exclusions = [...new Set(input.excludedCapabilities)]
     .filter((capability) => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(capability))
     .sort()
     .slice(0, 64);
+  const excludeBooking = exclusions.includes("booking");
+  const decisions = mergeDecisions(prior?.sectionDecisions ?? [], input.decisions)
+    .filter((decision) => !excludeBooking || decision.action === "remove" || !proposesBooking(decision.description));
   const routes = input.routes.flatMap((route) => {
     const parsed = designRouteSchema.safeParse(route);
     return parsed.success ? [parsed.data] : [];
   }).slice(0, 10);
-  const compositionChange = input.decisions.findLast(
+  const compositionChange = decisions.findLast(
     (decision) => decision.aspect === "composition" && decision.action === "change" && decision.direction &&
-      (!decision.route || decision.route === "/"),
+      (!decision.route || decision.route === "/") && input.decisions.includes(decision),
   );
-  const direction = compositionChange?.direction;
+  const direction = compositionChange?.direction ?? decisions.findLast((decision) =>
+    decision.aspect === "composition" && decision.action === "change" && (!decision.route || decision.route === "/")
+  )?.direction;
 
-  if (input.mode === "followUp" && !input.considerCompositions) {
-    if (prior && !input.decisions.length && JSON.stringify(exclusions) === JSON.stringify(prior.excludedCapabilities)) {
-      return prior;
-    }
-    const composition = prior?.composition && compositionChange && direction && direction !== prior.composition.direction
-      ? { ...prior.composition, direction, opening: compositionChange.description }
-      : prior?.composition ?? null;
+  const usable = (value: string | null) => excludeBooking && proposesBooking(value) ? null : value;
+  const inherit = input.mode === "followUp" && !input.considerCompositions;
+  const alternatives = compositionOptionsSchema.safeParse(input.brief?.designCompositions);
+  const provided = alternatives.success ? alternatives.data : [];
+  const optionAction = provided.map((option) => usable(option.primaryAction)).find((candidate) => candidate !== null);
+  const primaryAction = inherit && prior ? usable(prior.primaryAction) :
+    usable(text(input.brief?.primaryCallToAction)) ?? usable(prior?.primaryAction ?? null) ?? optionAction ?? null;
+  const action = primaryAction ?? "Guide visitors to the main requested content or action";
+  if (inherit) {
+    const saved = prior?.composition;
+    const sections = (saved?.sectionOrder ?? []).filter((section) => !excludeBooking || !proposesBooking(section));
+    const alternatives = fallbackCompositions(action, sections, true);
+    const targetDirection = direction ?? saved?.direction;
+    const fallback = alternatives.find((option) => option.direction === targetDirection);
+    const composition = fallback && compositionChange
+      ? { ...fallback, opening: compositionChange.description, sectionOrder: sections.length ? sections : fallback.sectionOrder }
+      : saved && fallback ? projectComposition(saved, fallback, excludeBooking) : null;
+    if (prior && !input.decisions.length && primaryAction === prior.primaryAction &&
+        JSON.stringify(composition) === JSON.stringify(prior.composition) &&
+        JSON.stringify(decisions) === JSON.stringify(prior.sectionDecisions) &&
+        JSON.stringify(exclusions) === JSON.stringify(prior.excludedCapabilities)) return prior;
     return sealDesignPlan({
       origin: input.decisions.some(({ action }) => action === "change") ? "customer" : prior?.origin ?? "version",
       composition,
       sectionDecisions: decisions,
       excludedCapabilities: exclusions,
       site: prior?.site ?? null,
-      primaryAction: prior?.primaryAction ?? null,
+      primaryAction,
       routes,
       assets: prior?.assets ?? [],
     });
   }
   if (!input.considerCompositions && !input.brief && !decisions.length && !exclusions.length) return undefined;
 
-  const primaryAction = text(input.brief?.primaryCallToAction);
-  const action = primaryAction ?? "Guide visitors to the main requested content or action";
   const customerAssets = (input.assets ?? []).slice(0, 6);
   const imagery = input.brief?.imagery as { needsImages?: unknown; suggestedSubjects?: unknown[] } | null | undefined;
   const subjects = Array.isArray(imagery?.suggestedSubjects) && imagery.needsImages === true
     ? imagery.suggestedSubjects.map(text).filter((value): value is string => value !== null).slice(0, 6)
     : [];
-  const alternatives = compositionOptionsSchema.safeParse(input.brief?.designCompositions);
-  const provided = alternatives.success ? alternatives.data : [];
+  const assets = [
+    ...customerAssets.flatMap(({ kind, label }) => {
+      const name = text(label);
+      return name ? [{ kind, label: name }] : [];
+    }),
+    ...subjects.map((label) => ({ kind: "brief" as const, label })),
+  ];
+  const effectiveAssets = assets.length ? assets : prior?.assets ?? [];
   const imageExcluded = input.initChoices?.heroChoice?.kind === "none" ||
-    input.decisions.some((decision) => decision.aspect === "imagery" && decision.action === "remove" &&
+    decisions.some((decision) => decision.aspect === "imagery" && decision.action === "remove" &&
       (!decision.route || decision.route === "/") && !decision.section);
-  const hasImage = customerAssets.some((asset) => asset.kind === "image") ||
-    subjects.length > 0 || direction === "image-led" || input.initChoices?.heroChoice?.kind === "image";
-  const fallback = fallbackCompositions(action, briefSections(input.brief), hasImage && !imageExcluded);
+  const hasImage = effectiveAssets.some(({ kind }) => kind === "image" || kind === "brief") ||
+    direction === "image-led" || input.initChoices?.heroChoice?.kind === "image";
+  const sections = briefSections(input.brief).filter((section) => !excludeBooking || !proposesBooking(section));
+  const fallback = fallbackCompositions(action, sections, hasImage && !imageExcluded);
   const unique = new Map<DesignComposition["direction"], DesignComposition>();
   for (const option of [...provided, ...fallback]) {
-    if (imageExcluded && option.direction === "image-led") continue;
-    if (!unique.has(option.direction)) unique.set(option.direction, { ...option, primaryAction: action });
+    if ((imageExcluded || !hasImage) && option.direction === "image-led") continue;
+    const baseline = fallback.find((item) => item.direction === option.direction) ?? fallback[0];
+    if (!unique.has(option.direction)) unique.set(option.direction, projectComposition({ ...option, primaryAction: action }, baseline, excludeBooking));
   }
   const explicitDirection = input.initChoices?.heroChoice?.kind === "image"
     ? "image-led"
@@ -159,16 +195,10 @@ export function resolveBuildDesignPlan(input: {
     composition: input.considerCompositions ? selected ?? null : null,
     sectionDecisions: decisions,
     excludedCapabilities: exclusions,
-    site: text(input.brief?.brandName) ?? text(input.brief?.projectTitle),
+    site: text(input.brief?.brandName) ?? text(input.brief?.projectTitle) ?? prior?.site ?? null,
     primaryAction,
     routes,
-    assets: [
-      ...customerAssets.flatMap(({ kind, label }) => {
-        const name = text(label);
-        return name ? [{ kind, label: name }] : [];
-      }),
-      ...subjects.map((label) => ({ kind: "brief" as const, label })),
-    ],
+    assets: effectiveAssets,
   });
 }
 
@@ -184,6 +214,7 @@ export function formatVersionDesignPlan(
       ? "The base version's rendered design and files govern every area outside this customer's order. Keep their typography, palette, media, composition and section order. Use the existing page and stylesheet as the source, including for versions without a recorded composition."
       : "Build the selected composition for this revision. Explicit current choices outrank design suggestions. Keep supplied facts and adapt the composition to the same customer action on both screen sizes.",
     "Keep every exclusion in this plan out of the site unless the customer explicitly asks to restore it.",
-    JSON.stringify({ ...design, sectionDecisions, currentDecisions: input.currentDecisions }, null, 2),
+    JSON.stringify({ ...design, sectionDecisions, currentDecisions: input.currentDecisions.filter((decision) =>
+      sectionDecisions.some((stored) => stored.evidence === decision.evidence && stored.description === decision.description)) }, null, 2),
   ].join("\n");
 }

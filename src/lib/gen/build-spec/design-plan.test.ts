@@ -80,6 +80,25 @@ describe("version design plans", () => {
     expect(prompt).toContain('"booking"');
   });
 
+  it("keeps a requested booking action and preserves independent choices when booking is removed", () => {
+    const option = { ...typeLed, primaryAction: "Boka bord", signature: "En Boka bord-knapp",
+      sectionOrder: ["Meny", "Boka bord", "Öppettider"] };
+    const brief = { ...initial.brief, primaryCallToAction: "Boka bord", designCompositions: [option] };
+    const booked = resolveBuildDesignPlan({ ...initial, brief, excludedCapabilities: [] });
+    expect(booked?.composition).toEqual(option);
+    const noBooking = resolveBuildDesignPlan({ ...initial, brief, priorPlan: booked, mode: "followUp",
+      considerCompositions: false });
+    expect(noBooking?.composition).toMatchObject({ direction: "type-led", opening: typeLed.opening,
+      sectionOrder: ["Meny", "Öppettider"], mobile: typeLed.mobile });
+    expect(noBooking?.composition?.signature).not.toContain("Boka bord");
+    expect(noBooking?.primaryAction).toBeNull();
+    expect(noBooking?.revision).not.toBe(booked?.revision);
+    const withMenu = resolveBuildDesignPlan({ ...initial, brief: { ...brief,
+      designCompositions: [{ ...option, primaryAction: "Se menyn" }] } });
+    expect(withMenu?.primaryAction).toBe("Se menyn");
+    expect(withMenu?.composition?.primaryAction).toBe("Se menyn");
+  });
+
   it("uses saved files as the source for legacy versions with no recorded choices", () => {
     const legacy = resolveBuildDesignPlan({
       ...initial, mode: "followUp", considerCompositions: false,
