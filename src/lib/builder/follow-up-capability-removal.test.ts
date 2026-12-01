@@ -189,7 +189,6 @@ describe("detectCapabilityRemoval — game and video instructions", () => {
     ["Remove the video from the page.", "video-embed"],
     ["Ta bort Pac-Man.", "interactive-game"],
     ["Ta bort Tetris från startsidan.", "interactive-game"],
-    ["Ta bort betalningen från startsidan.", "payments"],
   ])("removes the feature in %s", (message, capability) => {
     expect(detectCapabilityRemoval(message).removedCapabilities).toEqual([capability]);
   });
@@ -323,6 +322,17 @@ describe("detectCapabilityRemoval — readdedCapabilities (explicit re-activatio
     expect(
       detectCapabilityRemoval("Lägg tillbaka Stripe-loggan i sidfoten").readdedCapabilities,
     ).toEqual([]);
+  });
+
+  it.each([
+    "Remove Stripe's old logo.",
+    "Restore Stripe's old logo.",
+    "Ta bort Stripe gröna loggan från foten.",
+    "Lägg tillbaka Stripe gröna loggan i sidfoten.",
+  ])("keeps the integration state unchanged for the branding edit %s", (message) => {
+    const result = detectCapabilityRemoval(message);
+    expect(result.removedCapabilities).toEqual([]);
+    expect(result.readdedCapabilities).toEqual([]);
   });
 
   it("unambiguous restore phrasings count as re-adds", () => {

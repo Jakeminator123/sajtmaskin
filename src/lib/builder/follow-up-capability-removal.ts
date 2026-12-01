@@ -68,6 +68,10 @@ const READD_VERB_RE =
 const NEGATION_RE =
   /(?<![\p{L}\p{N}_])(?:inte|icke|ingen|inga|inget|ej|utan|aldrig|not|no|without|never|don'?t|doesn'?t|won'?t|stop)(?![\p{L}\p{N}_])/iu;
 
+// Integrations retain their existing veto for UI and branding edits.
+const INTEGRATION_UI_CONTROL_RE =
+  /(?:knapp|button|länk|\blink\b|ikon|icon|selector|dropdown|drop-?down|väljare|meny|menu|sektion|section|sidan?\b|page|block\b|rubrik|heading|färg|colou?r|tema|theme|logo|logga|favicon)/iu;
+
 // A control can immediately modify a capability ("checkout-knappen",
 // "Stripe logo") or be the named target ("knappen för videon"). A location
 // phrase such as "från startsidan" says where to remove the capability.
@@ -288,11 +292,13 @@ export function detectCapabilityRemoval(message: string): CapabilityRemovalDetec
         ) {
           continue;
         }
-        if (
-          UI_CONTROL_COMPOUND_RE.test(matchedText) ||
-          UI_CONTROL_SUFFIX_RE.test(trimmed.slice(index + matchedText.length)) ||
-          UI_CONTROL_PREFIX_RE.test(trimmed.slice(0, index))
-        ) continue;
+        const endOfMatch = index + matchedText.length;
+        const isControlEdit = entry.rejectCopyTarget
+          ? UI_CONTROL_COMPOUND_RE.test(matchedText) ||
+            UI_CONTROL_SUFFIX_RE.test(trimmed.slice(endOfMatch)) ||
+            UI_CONTROL_PREFIX_RE.test(trimmed.slice(0, index))
+          : INTEGRATION_UI_CONTROL_RE.test(trimmed.slice(index, endOfMatch + 16));
+        if (isControlEdit) continue;
         const removalVerb = nearestPreceding(removalPositions, index);
         const additiveVerb = nearestPreceding(additivePositions, index);
         if (
