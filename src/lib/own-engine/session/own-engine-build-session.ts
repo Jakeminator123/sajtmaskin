@@ -156,6 +156,7 @@ export function buildOwnEngineGenerationStreamMeta(
     systemPromptLength: input.engineSystemPromptLength,
     briefApplied: input.metaBriefApplied,
     briefSummary,
+    customerIntent: orch.customerIntent ?? null,
     selectedDossierIds,
     requestedCapabilities,
     instructionDossierIds: orch.instructionDossierIds ?? [],

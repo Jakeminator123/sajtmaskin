@@ -2,6 +2,7 @@
  * Public orchestration types — moved verbatim from `src/lib/gen/orchestrate.ts`
  * (structural split, no behavior change).
  */
+import type { CustomerIntent } from "@/lib/builder/customer-intent";
 import type { BuildIntent, BuildMethod } from "@/lib/builder/build-intent";
 import type { PromptStrategyMeta } from "@/lib/builder/prompt-orchestration";
 import type { PaletteState } from "@/lib/builder/palette";
@@ -41,6 +42,10 @@ export interface OrchestrationInput {
   /** Explicit init selections retained separately from the inferred result. */
   initBuildChoices?: InitBuildChoicesMeta;
   prompt: string;
+  /** Original customer wording, before any assistant or file-context rewrite. */
+  originalCustomerPrompt?: string;
+  /** Current order, grounded against originalCustomerPrompt by the server. */
+  customerIntent?: CustomerIntent | null;
   /**
    * User's original message before any wrapping/optimization. Used downstream
    * by `inferScaffoldRetrySuggestion` to avoid P26-poisoning where wrapped
@@ -356,6 +361,7 @@ export interface OrchestrationInput {
 }
 
 export interface OrchestrationBase {
+  customerIntent?: CustomerIntent | null;
   resolvedScaffold: ScaffoldManifest | null;
   scaffoldSelection?: ScaffoldSelectionMeta;
   orchestrationContract: OrchestrationContract;
@@ -461,6 +467,7 @@ export interface OrchestrationBase {
 }
 
 export interface FinalizedOrchestrationContext {
+  customerIntent?: CustomerIntent | null;
   effectiveBrief: Record<string, unknown> | null;
   engineSystemPrompt: string;
   dynamicContext: string;

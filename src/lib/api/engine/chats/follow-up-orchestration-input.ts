@@ -18,6 +18,8 @@ export interface BuildFollowUpOrchestrationInputParams {
   mode: FollowUpOrchestrationInputMode;
   optimizedMessage: string;
   message: string;
+  originalCustomerPrompt?: string;
+  customerIntent?: OrchestrationInput["customerIntent"];
   buildIntent: BuildIntent;
   parsedMeta: Pick<
     ParsedChatRequestMeta,
@@ -204,6 +206,8 @@ export function buildFollowUpOrchestrationInput(
   const commonInput: OrchestrationInput = {
     prompt: params.optimizedMessage,
     rawPrompt: params.message,
+    originalCustomerPrompt: params.originalCustomerPrompt,
+    customerIntent: params.customerIntent,
     routePlanPrompt,
     buildSpecPrompt: params.message,
     contractsPrompt: params.message,

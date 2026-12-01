@@ -66,6 +66,8 @@ export async function runCodegenTurn(params: {
   system: string | undefined;
   optimizedMessage: string;
   followUpIntentMessage: string;
+  originalCustomerPrompt?: string;
+  customerIntent?: import("@/lib/builder/customer-intent").CustomerIntent | null;
   metaBuildIntent: string | null;
   metaBuildMethod: string | null;
   metaPromptSourceKind: string | null;
@@ -278,6 +280,8 @@ export async function runCodegenTurn(params: {
     mode: "codegen",
     optimizedMessage,
     message: followUpIntentMessage,
+    originalCustomerPrompt: params.originalCustomerPrompt,
+    customerIntent: params.customerIntent,
     buildIntent: engineIntent,
     parsedMeta,
     resolvedImageGenerations,

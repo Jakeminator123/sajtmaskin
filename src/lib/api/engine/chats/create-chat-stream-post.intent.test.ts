@@ -70,6 +70,7 @@ vi.mock("@/lib/builder/server-auto-brief-policy", () => ({
   createServerAutoBriefSignal: (signal: AbortSignal) => signal,
 }));
 vi.mock("@/lib/builder/site-brief-generation", () => ({
+  tryGenerateCustomerIntent: vi.fn(async () => null),
   tryGenerateServerAutoBrief: vi.fn(async () => {
     throw new Error("keyless brief boundary");
   }),

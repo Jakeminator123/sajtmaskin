@@ -44,6 +44,8 @@ export async function runPlanModeTurn(params: {
   message: string;
   optimizedMessage: string;
   followUpIntentMessage: string;
+  originalCustomerPrompt?: string;
+  customerIntent?: import("@/lib/builder/customer-intent").CustomerIntent | null;
   metaBuildIntent: string | null;
   metaScaffoldMode: ScaffoldMode;
   parsedMeta: ParsedChatRequestMeta;
@@ -114,6 +116,8 @@ export async function runPlanModeTurn(params: {
       mode: "plan",
       optimizedMessage,
       message: followUpIntentMessage,
+      originalCustomerPrompt: params.originalCustomerPrompt,
+      customerIntent: params.customerIntent,
       buildIntent: parsedMeta.buildIntent,
       parsedMeta,
       resolvedImageGenerations,

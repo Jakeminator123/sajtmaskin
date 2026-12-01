@@ -3,6 +3,14 @@
  * dossier selection without building the full system prompt. Moved verbatim
  * from `src/lib/gen/orchestrate.ts` (structural split, no behavior change).
  */
+import { readCustomerIntentForPrompt } from "@/lib/builder/customer-intent";
+import {
+  detectLiteralCustomerExclusions,
+  filterRecipesForCustomerExclusions,
+  resolveCustomerCapabilityId,
+  resolveCustomerIntentSignals,
+  suppressCustomerCapabilityFlags,
+} from "./customer-intent";
 import { detectRequestedDossierIds } from "@/lib/builder/dossier-id-request";
 import { detectCapabilityRemoval } from "@/lib/builder/follow-up-capability-removal";
 import { getExcludedFeatureRoutePaths } from "../route-plan/route-patterns";
@@ -161,9 +169,13 @@ export async function resolveOrchestrationBase(
   // the raw user message, not the file-context-wrapped prompt. The wrapped
   // prompt carries previous file content on follow-ups and would otherwise
   // pin needsAuth/needsEcommerce to whatever the previous version imported.
-  const intentSourcePrompt = input.capabilitiesPrompt ?? prompt;
+  const intentSourcePrompt = input.originalCustomerPrompt ?? input.capabilitiesPrompt ?? input.rawPrompt ?? prompt;
+  const customerIntent = readCustomerIntentForPrompt(input.customerIntent, intentSourcePrompt);
+  const semantic = customerIntent ? resolveCustomerIntentSignals(customerIntent) : null;
+  const featurePrompt = semantic?.searchPrompt ?? intentSourcePrompt;
   const inferredCapabilities =
-    providedCapabilities ?? inferCapabilities(intentSourcePrompt);
+    semantic?.capabilities ??
+    ((!input.originalCustomerPrompt && providedCapabilities) || inferCapabilities(intentSourcePrompt));
   // OMTAG Fas 2·A / E2: a single predicate decides follow-up semantics.
   // When the caller passes an explicit `generationMode` (stream-post does),
   // respect it. Otherwise, fall back to the unified predicate using
@@ -180,25 +192,30 @@ export async function resolveOrchestrationBase(
     generationMode ?? (isOrchestrationFollowUp ? "followUp" : "init");
   const initBuildChoices = resolvedMode === "init" && !input.importedRepoMode ? input.initBuildChoices : undefined;
   const excluded = resolveInitDossierExclusions(input.lifecycleStage === "integrations" ? undefined : initBuildChoices);
-  const capabilityRemovalPrompt =
-    input.rawPrompt ?? input.capabilitiesPrompt ?? input.prompt ?? "";
+  const capabilityRemovalPrompt = intentSourcePrompt;
   const capabilityRemoval =
-    resolvedMode === "followUp"
+    resolvedMode === "followUp" && !semantic
       ? detectCapabilityRemoval(capabilityRemovalPrompt)
       : { removedCapabilities: [], readdedCapabilities: [], matchedKeywords: [] };
-  const readdedCapabilities = capabilityRemoval.readdedCapabilities;
+  const literalExclusions = detectLiteralCustomerExclusions(intentSourcePrompt);
+  const readdedCapabilities = (semantic ? [...semantic.requestedIds] : capabilityRemoval.readdedCapabilities)
+    .filter((id) => !literalExclusions.includes(id));
   const providerSwitchRemovedCapabilities =
     resolvedMode === "followUp"
-      ? resolveProviderSwitchRemovedCapabilities(capabilityRemovalPrompt)
+      ? resolveProviderSwitchRemovedCapabilities(featurePrompt)
       : [];
   const removedCapabilities = Array.from(
     new Set([
+      ...(input.followUpContract?.removedCapabilities ?? []).map(normalizeCapabilityId),
       ...capabilityRemoval.removedCapabilities,
+      ...literalExclusions,
+      ...(literalExclusions.includes("ecommerce") && !readdedCapabilities.includes("payments") && !inferredCapabilities.needsPayments ? ["payments"] : []),
+      ...(semantic?.excludedIds ?? []),
       ...providerSwitchRemovedCapabilities,
     ]),
   ).filter((capability) => !readdedCapabilities.includes(capability));
   const capabilities = suppressRemovedInferredCapabilities(
-    inferredCapabilities,
+    suppressCustomerCapabilityFlags(inferredCapabilities, removedCapabilities),
     [...removedCapabilities, ...excluded.capabilities],
   );
   // A speculative init brief can contradict the original request. Apply the
@@ -206,17 +223,38 @@ export async function resolveOrchestrationBase(
   const excludeBriefGallery = resolvedMode === "init" && input.lifecycleStage !== "integrations" &&
     !initBuildChoices?.dossierIds?.includes("gallery-lightbox") &&
     excludesImageGallery(capabilityRemovalPrompt);
-  const excludedFeatures = excludeBriefGallery ? [...excluded.capabilities, "gallery-lightbox"] : excluded.capabilities;
+  const speculativeCapabilityIds = semantic && Array.isArray(inputBrief?.requestedCapabilities)
+    ? inputBrief.requestedCapabilities
+        .flatMap((value: unknown) => typeof value === "string" ? resolveCustomerCapabilityId(value) ?? [] : [])
+        .filter((id: string) => !semantic.requestedIds.has(id) && !input.followUpContract?.capabilities.includes(id))
+    : [];
+  const excludedFeatures = [
+    ...excluded.capabilities,
+    ...removedCapabilities,
+    ...speculativeCapabilityIds,
+    ...(excludeBriefGallery ? ["gallery-lightbox"] : []),
+  ];
   const instructionOnlyCapabilities = getInstructionOnlyCapabilities();
+  const briefForScoping = inputBrief ? { ...inputBrief } as Record<string, unknown> : null;
   const scopedBrief = filterRemovedCapabilitiesFromBriefSummary(
-    inputBrief as Record<string, unknown> | null,
+    briefForScoping,
     [
       ...removedCapabilities,
+      ...speculativeCapabilityIds,
       ...(resolvedMode === "followUp" ? instructionOnlyCapabilities : []),
       ...(excludeBriefGallery ? ["gallery-lightbox"] : []),
       ...excluded.signals,
     ],
   );
+  // Structured customer intent is rendered once at higher priority as its
+  // own order block. Keep it out of the speculative brief projection.
+  if (scopedBrief) {
+    delete scopedBrief.customerIntent;
+    if (semantic && Array.isArray(scopedBrief.requestedCapabilities)) {
+      scopedBrief.requestedCapabilities = scopedBrief.requestedCapabilities
+        .filter((value) => typeof value === "string" && semantic.requestedIds.has(normalizeCapabilityId(value)));
+    }
+  }
   const { brief, excludedRoutePaths: excludedFeatureRoutePaths } = scopeExcludedFeaturePages(
     scopedBrief, getExcludedFeatureRoutePaths(excludedFeatures), excludedFeatures,
   );
@@ -284,7 +322,7 @@ export async function resolveOrchestrationBase(
     ? Promise.resolve([] as ShadcnUiRecipe[])
     : resolveShadcnUiRecipes({
         capabilities,
-        prompt: intentSourcePrompt,
+        prompt: featurePrompt,
         maxRecipes: MAX_UI_RECIPES_PER_GENERATION,
       }).catch(() => []);
   let uiRecipes: ShadcnUiRecipe[] = [];
@@ -432,6 +470,8 @@ export async function resolveOrchestrationBase(
   if (!resolvedUiRecipes) {
     uiRecipes = await uiRecipesPromise;
   }
+
+  uiRecipes = filterRecipesForCustomerExclusions(uiRecipes, new Set(removedCapabilities));
 
   // P26 (OMTAG Fas 2·A guard): `build_intent_promoted` (website -> app) must
   // not fire on follow-ups when the user already has a persisted non-app
@@ -676,14 +716,14 @@ export async function resolveOrchestrationBase(
   );
   const preGenerationContracts = filterRemovedCapabilitiesFromContracts(
     inferPreGenerationContracts({
-      prompt: input.contractsPrompt ?? prompt,
+      prompt: semantic ? featurePrompt : input.originalCustomerPrompt ?? input.contractsPrompt ?? prompt,
       buildIntent: effectiveBuildIntent,
       brief,
       capabilities,
       inheritedIntegrations: input.followUpContract?.inheritedProviderContracts,
       projectProviderEvidence,
     }),
-    capabilityRemoval.removedCapabilities,
+    removedCapabilities,
     excluded.ids.size ? excluded.excludesIntegration : undefined,
   );
   const deriveCurrentBuildSpec = () =>
@@ -738,9 +778,11 @@ export async function resolveOrchestrationBase(
   );
   if (FEATURES.useDossierPipeline) {
     try {
-      const rawDossierPrompt = input.rawPrompt ?? input.capabilitiesPrompt ?? input.prompt;
+      const rawDossierPrompt = semantic
+        ? featurePrompt
+        : input.originalCustomerPrompt ?? input.rawPrompt ?? input.capabilitiesPrompt ?? input.prompt;
       const directDetection = detectFollowUpCapabilities(rawDossierPrompt, { mode: resolvedMode });
-      const explicitCapabilityIds = directDetection.capabilityIds;
+      const explicitCapabilityIds = semantic ? [...semantic.requestedIds] : directDetection.capabilityIds;
       const inferredCapabilityIds = resolveDossierCapabilitiesFromInferredCapabilities(capabilities, {
         formsAreAuthOnly: !explicitCapabilityIds.includes("contact-form") && hasOnlyAuthenticationForms(rawDossierPrompt),
       });
@@ -765,12 +807,17 @@ export async function resolveOrchestrationBase(
           : [];
       const pickedDossiers = (initBuildChoices?.dossierIds ?? [])
         .map((id) => getDossierById(id)).filter((entry) => entry !== null);
-      const pinnedDossierIds = pickedDossiers.map((entry) => entry.id);
-      const pickedCapabilities = pickedDossiers.map((entry) => entry.capability);
+      const directlyRequestedDossiers = semantic
+        ? detectRequestedDossierIds(intentSourcePrompt).flatMap((id) => getDossierById(id) ?? [])
+        : [];
+      const pinnedDossierIds = [...pickedDossiers, ...directlyRequestedDossiers, ...(semantic?.referencedDossiers ?? [])]
+        .filter(({ capability }) => !removedCapabilities.includes(normalizeCapabilityId(capability)))
+        .map(({ id }) => id);
+      const pickedCapabilities = [...pickedDossiers, ...directlyRequestedDossiers].map((entry) => entry.capability);
       // Physics uses the existing renderer dossier as its shell.
       if (pickedCapabilities.includes("physics-3d")) pickedCapabilities.push("visual-3d");
       const explicitInstructionCapabilities = new Set([
-        ...(directDetection.referencesExistingCapability || input.capabilityModifyHint
+        ...(!semantic && (directDetection.referencesExistingCapability || input.capabilityModifyHint)
           ? []
           : explicitCapabilityIds),
         ...detectRequestedDossierIds(rawDossierPrompt).flatMap((id) => {
@@ -784,9 +831,9 @@ export async function resolveOrchestrationBase(
       ].map(normalizeCapabilityId).filter((id) => instructionOnlyCapabilities.has(id)));
       const mergedCapsRaw = Array.from(
         new Set([
-          ...briefCapsArray.map((c) => c.toLowerCase()),
+          ...(semantic ? explicitCapabilityIds : briefCapsArray.map((c) => c.toLowerCase())),
           ...inferredCapabilityIds,
-          ...callerProvidedCapabilityIds,
+          ...(!semantic || isF3ApprovalRound ? callerProvidedCapabilityIds : []),
           ...attachmentCapabilityIds,
           ...pickedCapabilities,
           ...(initBuildChoices?.heroChoice?.kind === "video" ? ["video-embed"] : []),
@@ -796,11 +843,12 @@ export async function resolveOrchestrationBase(
       const promptFilter = filterDossierCapabilitiesForPromptWithMutes({
         capabilities: mergedCapsRaw.filter((id) => {
           const capability = normalizeCapabilityId(id);
-          return !excluded.signals.has(id) && !excluded.capabilities.includes(capability) &&
+          return !removedCapabilities.includes(capability) &&
+            !excluded.signals.has(id) && !excluded.capabilities.includes(capability) &&
             (resolvedMode === "init" || !instructionOnlyCapabilities.has(capability) ||
               explicitInstructionCapabilities.has(capability));
         }),
-        explicitCapabilities: pickedCapabilities,
+        explicitCapabilities: [...pickedCapabilities, ...(semantic?.requestedIds ?? [])],
         prompt: rawDossierPrompt,
         previewPolicy: buildSpec.previewPolicy,
       });
@@ -825,7 +873,7 @@ export async function resolveOrchestrationBase(
           pinnedDossierIds,
           excludedDossierIds: excluded.ids,
           disableBriefFallback: true,
-          promptText: input.rawPrompt ?? input.capabilitiesPrompt ?? input.prompt,
+          promptText: rawDossierPrompt,
           configuredEnvKeys: input.configuredEnvKeys,
         })
           .selected.filter((selected) => isExplicitDossierChoice(selected.reason))
@@ -883,7 +931,8 @@ export async function resolveOrchestrationBase(
           inactiveCapabilities.has(normalizeCapabilityId(capability));
         const explicitCapabilities = [
           ...inferredCapabilityIds,
-          ...callerProvidedCapabilityIds,
+          ...(!semantic || isF3ApprovalRound ? callerProvidedCapabilityIds : []),
+          ...(semantic?.requestedIds ?? []),
           ...attachmentCapabilityIds,
           ...explicitInstructionCapabilities,
           // Durable approvals (review round 2, fix 5): capabilities the user
@@ -927,7 +976,7 @@ export async function resolveOrchestrationBase(
         .filter((hint): hint is string => typeof hint === "string" && hint.trim().length > 0)
         .join(" ");
       const dossierSelectionPromptText = [
-        input.rawPrompt ?? input.capabilitiesPrompt ?? input.prompt,
+        rawDossierPrompt,
         providerHintText,
       ]
         .filter((part) => typeof part === "string" && part.trim().length > 0)
@@ -950,7 +999,7 @@ export async function resolveOrchestrationBase(
         //   brief fallback would otherwise re-inject openai-chat/clerk-auth into
         //   F2 (prod 2026-08-11 chat 72cbc979…), fighting the local-demo contract.
         disableBriefFallback:
-          input.lifecycleStage === "integrations" ||
+          Boolean(semantic) || input.lifecycleStage === "integrations" ||
           removedCapabilities.length > 0 ||
           excluded.ids.size > 0 ||
           mutedCapabilities.length > 0,
@@ -1043,6 +1092,7 @@ export async function resolveOrchestrationBase(
     preGenerationContracts,
     capabilities,
     effectiveBrief: brief as Record<string, unknown> | null,
+    customerIntent,
     buildSpec,
     serializeMode: resolvedSerializeMode,
     uiRecipes,
@@ -1060,6 +1110,12 @@ export async function resolveOrchestrationBase(
     dossierIntegrationDecisions,
     requestedCapabilityTiers: input.requestedCapabilityTiers,
     scaffoldVariantId: resolvedMode === "followUp" ? input.persistedVariantId ?? null : null,
-    capabilityModifyHint: input.capabilityModifyHint ?? null,
+    capabilityModifyHint: input.capabilityModifyHint
+      ? {
+          ...input.capabilityModifyHint,
+          capabilityIds: input.capabilityModifyHint.capabilityIds.filter((id) =>
+            !removedCapabilities.includes(normalizeCapabilityId(id))),
+        }
+      : null,
   };
 }

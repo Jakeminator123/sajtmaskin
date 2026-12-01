@@ -165,6 +165,7 @@ vi.mock("@/lib/builder/server-auto-brief-policy", () => ({
 }));
 
 vi.mock("@/lib/builder/site-brief-generation", () => ({
+  tryGenerateCustomerIntent: vi.fn(async () => null),
   tryGenerateServerAutoBrief: vi.fn(async () => null),
 }));
 

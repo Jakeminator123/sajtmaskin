@@ -39,6 +39,12 @@ import { recordLlmUsage } from "@/lib/observability/llm-usage";
 import { debugLog } from "@/lib/utils/debug";
 import type { OpenAIReasoningEffort } from "@/lib/models/openai-capabilities";
 import { generateObject } from "ai";
+import {
+  CUSTOMER_INTENT_GUIDANCE,
+  customerIntentSchema,
+  readCustomerIntentForPrompt,
+  type CustomerIntent,
+} from "./customer-intent";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
@@ -233,6 +239,10 @@ export const siteBriefSchema = z.object({
   }),
 });
 
+// Only the provider output schema requires the new field. Stored and
+// OpenClaw-prepared briefs can predate the contract.
+export const siteBriefOutputSchema = siteBriefSchema.extend({ customerIntent: customerIntentSchema });
+
 /**
  * Fallback-schemat är medvetet tolerant — varje fält har ett `.default()` så en
  * osäker modell kan utelämna det. Men OpenAI:s strikta structured outputs kräver
@@ -284,6 +294,7 @@ export function briefGenerateObjectProviderOptions(
 }
 
 export const simplifiedBriefSchema = z.object({
+  customerIntent: customerIntentSchema.optional(),
   projectTitle: z.string(),
   brandName: z.string().default(""),
   oneSentencePitch: z.string(),
@@ -581,6 +592,8 @@ export async function generateSiteBriefObject(
     variantHints?: string;
     priorDesignContext?: string;
     auditContext?: string;
+    /** Original customer wording when prompt also contains a prepared specification. */
+    originalCustomerPrompt?: string;
     /** Extra fields hashed into the brief trace (Byggval cache identity). */
     extraHashFields?: Record<string, unknown>;
   },
@@ -596,19 +609,24 @@ export async function generateSiteBriefObject(
     priorDesignContext,
     auditContext,
     extraHashFields,
+    originalCustomerPrompt = prompt,
   } = input;
   const normalizedModel = normalizeAssistModel(input.normalizedModel);
   const resolvedProvider = resolvePromptAssistProvider(normalizedModel);
   const logProvider = resolvedProvider;
   const maxTokens = resolveMaxTokens(requestedMaxTokens);
-  const userPrompt = buildBriefUserPrompt(
+  const briefPrompt = buildBriefUserPrompt(
     prompt,
     imageGenerations,
     variantHints,
     priorDesignContext,
     auditContext,
   );
-  const promptLength = userPrompt?.length ?? 0;
+  const planningContext = originalCustomerPrompt.trim() === prompt.trim()
+    ? briefPrompt.slice(prompt.length).trim()
+    : briefPrompt;
+  const userPrompt = `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(originalCustomerPrompt)}\n\nSUPPLEMENTAL PLANNING CONTEXT:\n${planningContext}`;
+  const promptLength = briefPrompt.length;
   const dynamicMaxTokens =
     promptLength < 200
       ? Math.min(BRIEF_MAX_OUTPUT_TOKENS, 24_000)
@@ -625,7 +643,8 @@ export async function generateSiteBriefObject(
     temperature,
     maxTokens: requestedMaxTokens,
     extraHashFields: {
-      ...(extraHashFields ?? {}),
+      ...extraHashFields,
+      ...(originalCustomerPrompt.trim() === prompt.trim() ? {} : { originalCustomerPrompt }),
       auditContext: auditContext ?? null,
       variantHints: variantHints ?? null,
     },
@@ -674,15 +693,15 @@ export async function generateSiteBriefObject(
   };
   const fullBrief = (cap: number) => generateObject({
     ...common,
-    schema: siteBriefSchema,
-    system: BRIEF_SYSTEM_PROMPT,
+    schema: siteBriefOutputSchema,
+    system: `${BRIEF_SYSTEM_PROMPT}\n\nFor customerIntent, apply these rules:\n${CUSTOMER_INTENT_GUIDANCE}`,
     maxOutputTokens: cap,
     ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, false),
   });
   const simplifiedBrief = () => generateObject({
     ...common,
     schema: simplifiedBriefSchema,
-    system: BRIEF_SIMPLIFIED_SYSTEM_PROMPT,
+    system: `${BRIEF_SIMPLIFIED_SYSTEM_PROMPT}\n\nFor customerIntent, apply these rules:\n${CUSTOMER_INTENT_GUIDANCE}`,
     maxOutputTokens: Math.min(outputTokenCap, 40_960),
     ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, true),
   });
@@ -721,7 +740,9 @@ export async function generateSiteBriefObject(
     durationMs: Date.now() - attemptStartedAt,
     meta: { schema: usedSimplified ? "simplified" : "full" },
   });
-  const briefObject = result.object as Record<string, unknown>;
+  const { customerIntent: ungroundedIntent, ...briefFields } = result.object;
+  const customerIntent = readCustomerIntentForPrompt(ungroundedIntent, originalCustomerPrompt);
+  const briefObject = customerIntent ? { ...briefFields, customerIntent } : briefFields;
   const reasoningSummary = extractGenerateObjectReasoning(result);
   const pages = Array.isArray(briefObject.pages) ? briefObject.pages.length : 0;
   devLogAppend("latest", {
@@ -801,6 +822,7 @@ export function resolveServerAutoBriefPreferredModel(params: {
 
 export async function tryGenerateServerAutoBrief(params: {
   prompt: string;
+  originalCustomerPrompt?: string;
   modelTier?: BuildProfileId | null;
   assistModelHint?: string | null;
   imageGenerations: boolean;
@@ -822,6 +844,7 @@ export async function tryGenerateServerAutoBrief(params: {
   try {
     const { brief, normalizedModel, trace } = await generateSiteBriefObject({
       prompt: params.prompt,
+      originalCustomerPrompt: params.originalCustomerPrompt,
       normalizedModel: runnable,
       imageGenerations: params.imageGenerations,
       abortSignal: params.signal,
@@ -833,6 +856,60 @@ export async function tryGenerateServerAutoBrief(params: {
     return { brief, modelUsed: normalizedModel, trace };
   } catch (e) {
     console.warn("[server-auto-brief] Generation failed:", e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+/** Lightweight interpretation for orders that did not generate a current brief. */
+export async function tryGenerateCustomerIntent(params: {
+  originalCustomerPrompt: string;
+  modelTier?: BuildProfileId | null;
+  assistModelHint?: string | null;
+  signal?: AbortSignal;
+}): Promise<CustomerIntent | null> {
+  const prompt = params.originalCustomerPrompt.trim();
+  if (!prompt || prompt.length > MAX_AI_BRIEF_PROMPT_CHARS || params.signal?.aborted) return null;
+  const normalized = resolveRunnableBriefModel(resolveServerAutoBriefPreferredModel(params));
+  if (!normalized) {
+    debugLog("AI", "Customer intent fallback", { reason: "no_runnable_model" });
+    return null;
+  }
+
+  const provider = resolvePromptAssistProvider(normalized);
+  const modelId = provider === "anthropic"
+    ? `anthropic/${resolveAnthropicBriefModelId(normalized)}`
+    : normalized;
+  const startedAt = Date.now();
+  try {
+    const result = await generateObject({
+      model: createDirectModel(modelId),
+      schema: customerIntentSchema,
+      system: CUSTOMER_INTENT_GUIDANCE,
+      prompt: `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(prompt)}`,
+      maxOutputTokens: 2_500,
+      maxRetries: 0,
+      ...(provider === "openai" && supportsOpenAIReasoningSummary(normalized)
+        ? { providerOptions: { openai: { reasoningEffort: "low" } } }
+        : {}),
+      abortSignal: params.signal
+        ? AbortSignal.any([params.signal, AbortSignal.timeout(8_000)])
+        : AbortSignal.timeout(8_000),
+      ...getTemperatureConfig(normalized, 0),
+    });
+    recordLlmUsage({
+      phase: "brief",
+      workload: "customer_intent",
+      model: modelId,
+      usage: result.usage,
+      durationMs: Date.now() - startedAt,
+    });
+    const intent = readCustomerIntentForPrompt(result.object, prompt);
+    if (!intent) debugLog("AI", "Customer intent fallback", { reason: "ungrounded_output" });
+    return intent;
+  } catch (error) {
+    if (!params.signal?.aborted) {
+      console.warn("[customer-intent] Interpretation unavailable:", error instanceof Error ? error.name : "unknown");
+    }
     return null;
   }
 }

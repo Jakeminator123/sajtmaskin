@@ -75,6 +75,8 @@ import { createCommitCreditsOnce } from "../credits-handler";
 import { buildFollowUpFileContextDecision } from "../follow-up-file-context";
 import { parseChatRequestMeta } from "../parse-chat-request-meta";
 import { buildStreamErrorResponse } from "../stream-error-response";
+import { readCustomerIntentForPrompt, readOriginalCustomerPrompt } from "@/lib/builder/customer-intent";
+import { tryGenerateCustomerIntent } from "@/lib/builder/site-brief-generation";
 import { runCodegenTurn } from "./codegen-turn";
 import { runClearRedesignDeltaBriefPhase } from "./delta-brief-phase";
 import {
@@ -647,6 +649,21 @@ export async function handleMessageStreamRequest(
           parsedMeta,
         });
         metaBrief = deltaBriefPhase.brief;
+        const explicitOriginal = readOriginalCustomerPrompt(parsedMeta, "");
+        const originalCustomerPrompt = explicitOriginal || followUpIntentMessage;
+        const isPlanContinuation = !hasFollowUpBase && !metaPlanMode && Boolean(persistedScaffoldId);
+        const customerIntent = metaPromptSourceTechnical || confirmedHeroOrder ||
+          (!explicitOriginal && (metaPromptSourcePreservePayload || isPlanContinuation))
+          ? null
+          : readCustomerIntentForPrompt(
+              deltaBriefPhase.skipReason === "structured_prompt" ? null : deltaBriefPhase.brief?.customerIntent,
+              originalCustomerPrompt,
+            ) ?? await tryGenerateCustomerIntent({
+              originalCustomerPrompt,
+              modelTier: resolvedModelTier,
+              assistModelHint: metaPromptAssistModel,
+              signal: req.signal,
+            });
 
         let versionExcerptBudget = 0;
         if (hasFollowUpBase) {
@@ -781,6 +798,8 @@ export async function handleMessageStreamRequest(
             message,
             optimizedMessage,
             followUpIntentMessage,
+            originalCustomerPrompt,
+            customerIntent,
             metaBuildIntent,
             metaScaffoldMode,
             parsedMeta,
@@ -860,6 +879,8 @@ export async function handleMessageStreamRequest(
           system,
           optimizedMessage: appendAgentBuildReferences(optimizedMessage, parsedMeta.buildOrder ?? null),
           followUpIntentMessage,
+          originalCustomerPrompt,
+          customerIntent,
           metaBuildIntent,
           metaBuildMethod,
           metaPromptSourceKind,

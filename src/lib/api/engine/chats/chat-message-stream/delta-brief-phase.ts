@@ -3,6 +3,7 @@
  * `chat-message-stream-post.ts`.
  */
 import { resolveBuildIntentForMethod } from "@/lib/builder/build-intent";
+import { readOriginalCustomerPrompt } from "@/lib/builder/customer-intent";
 import { siteBriefSchema, tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
 import { OPENCLAW } from "@/lib/config";
 import type { ChatWithMessages } from "@/lib/db/chat-repository-pg";
@@ -221,6 +222,7 @@ export async function runClearRedesignDeltaBriefPhase(params: {
     const deltaBriefStartedAt = Date.now();
     const deltaBriefResult = await tryGenerateServerAutoBrief({
       prompt: followUpIntentMessage,
+      originalCustomerPrompt: readOriginalCustomerPrompt(parsedMeta, followUpIntentMessage),
       modelTier: resolvedModelTier,
       assistModelHint: metaPromptAssistModel,
       imageGenerations: resolvedImageGenerations,

@@ -27,7 +27,8 @@ import {
   createServerAutoBriefSignal,
   shouldRunServerAutoBrief,
 } from "@/lib/builder/server-auto-brief-policy";
-import { tryGenerateServerAutoBrief, type BriefTrace } from "@/lib/builder/site-brief-generation";
+import { readCustomerIntentForPrompt, readOriginalCustomerPrompt } from "@/lib/builder/customer-intent";
+import { tryGenerateCustomerIntent, tryGenerateServerAutoBrief, type BriefTrace } from "@/lib/builder/site-brief-generation";
 import { splitStudioPageCopy, STUDIO_PAGE_COPY_GUIDANCE } from "@/lib/builder/studio-page-outline";
 import { resolveAppProjectIdForRequest } from "@/lib/tenant";
 import {
@@ -272,6 +273,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           materializeImages, chatPrivacy, meta } = options;
         const requestAttachments = normalizeRequestAttachments(attachments);
         let parsedMeta = parseChatRequestMeta(meta);
+        const explicitOriginal = readOriginalCustomerPrompt(parsedMeta, "");
+        const originalCustomerPrompt = explicitOriginal || customerMessage;
         // SM-133: första chatten gör ett tomt projekt startat. Pröva taket innan
         // brief, krediter och bygge; den låsta kontrollen vid INSERT stänger
         // fönstret mellan två flikar som startar samtidigt.
@@ -516,6 +519,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           const autoBriefStartedAt = Date.now();
           const generated = await tryGenerateServerAutoBrief({
             prompt: customerMessage,
+            originalCustomerPrompt,
             modelTier: resolvedModelTier,
             assistModelHint,
             imageGenerations: resolvedImageGenerations,
@@ -555,6 +559,15 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             });
           }
         }
+        const customerIntent = !metaPromptSourceTechnical && (!metaPromptSourcePreservePayload || explicitOriginal) && !auditPayload
+          ? readCustomerIntentForPrompt(serverAutoBrief?.customerIntent, originalCustomerPrompt) ??
+            await tryGenerateCustomerIntent({
+              originalCustomerPrompt,
+              modelTier: resolvedModelTier,
+              assistModelHint,
+              signal: req.signal,
+            })
+          : null;
         let effectiveBrief = clientBriefFromMeta ?? serverAutoBrief;
         if (effectiveBrief && auditHints?.requestedCapabilities.length) {
           effectiveBrief = mergeRequestedCapabilities(
@@ -736,6 +749,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           const planOrchestration = await prepareGenerationContext({
             prompt: optimizedMessage,
             rawPrompt: customerMessage,
+            originalCustomerPrompt,
+            customerIntent,
             // 2026-04-22 follow-up audit: plan mode saknade tidigare samma
             // rå-signalpaket som huvudflödet fick i fix 07#1 — route-plan,
             // BuildSpec, contracts, capability- och scaffold-match drevs av
@@ -953,6 +968,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           const orchestrationInput = {
             prompt: optimizedMessage,
             rawPrompt: customerMessage,
+            originalCustomerPrompt,
+            customerIntent,
             // Bug 07#1 (2026-04-22 audit): init tappade tidigare alla rå-prompt-
             // fält som follow-up skickar explicit. Det innebar att route-plan,
             // build-spec och contract-inferens i init gick på `optimizedMessage`
