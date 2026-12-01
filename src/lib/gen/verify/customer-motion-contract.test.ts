@@ -23,6 +23,9 @@ describe("explicit customer motion orders", () => {
     expect(createCustomerMotionPlan("Ge headerloggan skimmer vid hover och skimmer vid fokus på /om."))
       .toMatchObject({ target: "brand", focus: "animated" });
     expect(createCustomerMotionPlan("Ta bort skimmer på loggan vid hover.")).toBeUndefined();
+    expect(createCustomerMotionPlan("Gör loggan i ett modernt snitt så den glimmrar till när man drar musen över den."))
+      .toMatchObject({ target: "brand" });
+    expect(createCustomerMotionPlan("Loggan ska inte glimra när jag drar musen över den.")).toBeUndefined();
     expect(createCustomerMotionPlan("Lägg till skimmer när man hovrar.")).toBeUndefined();
   });
 });

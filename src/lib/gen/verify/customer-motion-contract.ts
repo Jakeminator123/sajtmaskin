@@ -20,7 +20,7 @@ export type CustomerMotionEvidence = {
   anchor: MotionOutcome;
 };
 
-const HIGHLIGHT = /skimmer|skimra|ljusreflex|reflex|glimt|svep|shimmer|glint|light sweep/i;
+const HIGHLIGHT = /skimmer|skimm?ra|ljusreflex|reflex|glimt|glim(?:m?r|ma)|glittr|svep|shimmer|glint|light sweep/i;
 const INPUT = /hovr|hover|pekare|musen|mouse|tangentbord|keyboard|fokus|focus/i;
 const PRICE_TARGET = /prisankare|prislänk|prislistans? länk|(?:se|visa)(?: våra)? priser|price anchor|view prices|see prices/i;
 const BRAND_TARGET = /logga|logo|ordmärke|wordmark|headerbrand|varumärke(?:t|slänk)?|brand link/i;
@@ -29,7 +29,7 @@ export function createCustomerMotionPlan(prompt: string, route = "/"): CustomerM
   const hasPriceTarget = PRICE_TARGET.test(prompt);
   const hasBrandTarget = BRAND_TARGET.test(prompt);
   if (!HIGHLIGHT.test(prompt) || !INPUT.test(prompt) || hasPriceTarget === hasBrandTarget ||
-      /(?:ingen|undvik|ta bort|without|remove|disable|no)\s+(?:\S+\s+)?(?:ljusreflex|reflex|skimmer|shimmer|glint)/i.test(prompt)) return;
+      /(?:ingen|undvik|ta bort|ska inte|without|remove|disable|no)\s+(?:\S+\s+)?(?:ljusreflex|reflex|skimmer|skimm?ra|glim(?:m?r|ma)|glittr|shimmer|glint)/i.test(prompt)) return;
 
   const animatedFocus = /(?:reflex(?:en)?|skimmer|shimmer|glint|svep(?:et)?)\s+(?:även\s+)?(?:vid|med|on)\s+(?:tangentbords)?(?:fokus|focus|tangentbord|keyboard)|(?:fokus|focus|tangentbord|keyboard)\s+(?:ska\s+|should\s+)?(?:också\s+|also\s+)?(?:trigga|aktivera|animate|trigger|spela)/i.test(prompt);
   return {
