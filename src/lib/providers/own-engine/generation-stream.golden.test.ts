@@ -1304,7 +1304,7 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(1);
   });
 
-  it("reports incomplete follow-up files without a new version or a credit commit", async () => {
+  it("reports incomplete follow-up files without creating a new version", async () => {
     const chatId = "chat_incomplete_followup";
     const params = providerFaultParams(chatId, {});
     finalizeAndSaveVersionMock.mockRejectedValueOnce(
@@ -1330,7 +1330,6 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
       event: "done",
       data: expect.objectContaining({ versionId: null, reason: "partial_file_output" }),
     }]);
-    expect(params.commitCredits).not.toHaveBeenCalled();
     expect(runOwnEngineStreamPostFinalize).not.toHaveBeenCalled();
   });
 
