@@ -229,4 +229,3 @@ export function customerContactRegressed(
     return protectedContacts.some((email) => previous.includes(email) && !current.has(email));
   });
 }
-

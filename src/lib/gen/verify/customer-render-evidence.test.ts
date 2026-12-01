@@ -109,4 +109,3 @@ describe("evidence of a rendered customer change", () => {
     expect(customerSiteRoute("https://fly.example/site-id", "https://fly.example/site-identity")).toBeNull();
   });
 });
-
