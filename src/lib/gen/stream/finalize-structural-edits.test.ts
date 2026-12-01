@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { readCustomerIntentForPrompt, type CustomerStructuralEdit } from "@/lib/builder/customer-intent";
 import { countUnfulfilledStructuralEdits } from "@/lib/gen/context/structural-edits";
+import type { DossierEntry } from "@/lib/gen/dossiers";
 import { serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { resolveLocalImportPath } from "@/lib/gen/preview/utils";
 import { prepareGeneratedProjectCandidate } from "./finalize-merge";
@@ -40,14 +41,19 @@ function renderPage(files: CodeFile[], path = "app/page.tsx"): string {
   return renderToStaticMarkup(createElement(load(path).default));
 }
 
-function finalize(previousFiles: CodeFile[], emittedFiles: CodeFile[], edit: CustomerStructuralEdit) {
+function finalize(
+  previousFiles: CodeFile[],
+  emittedFiles: CodeFile[],
+  edit: CustomerStructuralEdit,
+  removedDossiers?: DossierEntry[],
+) {
   const intent = readCustomerIntentForPrompt({
     subject: null, requested: [], excluded: [], preserve: [], references: [], structuralEdits: [edit],
   }, edit.evidence);
   const structuralEdits = intent?.structuralEdits ?? [];
   const result = prepareGeneratedProjectCandidate({
     chatId: "follow-up-structural-acceptance", contentForVersion: serializeCodeProject(emittedFiles),
-    resolvedScaffold: null, previousFiles, structuralEdits,
+    resolvedScaffold: null, previousFiles, structuralEdits, removedDossiers,
   });
   const files = JSON.parse(result.filesJson) as CodeFile[];
   const receipt = buildTurnSummaryReceipt({
@@ -173,7 +179,12 @@ describe("structural changes through normal project preparation and rendering", 
     const before = page("<main><SharedVideo /></main>", undefined, shared);
     const other = page("<main><SharedVideo /></main>", "app/om/page.tsx", shared);
     const proposal = page("<main><h1>Bytt</h1></main>");
-    const { files, html, receipt } = finalize([before, other, component], [proposal], removeVideo);
+    const dossier: DossierEntry = {
+      id: "shared-video", class: "soft", label: "Delad video", capability: "video-embed",
+      summary: "Video som används på två sidor", defaultForCapability: false, codeFidelity: "verbatim",
+      complexity: "simple", files: [{ path: component.path, role: "shared" }], lastVerified: "2026-12-01",
+    };
+    const { files, html, receipt } = finalize([before, other, component], [proposal], removeVideo, [dossier]);
     expect(html).not.toContain("/delad.mp4");
     expect(renderPage(files, other.path)).toContain("/delad.mp4");
     expect(receipt.outcomeSummary).toBeNull();

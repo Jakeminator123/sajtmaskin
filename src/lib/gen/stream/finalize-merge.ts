@@ -6,6 +6,7 @@ import { fixTypeOnlyModuleDefaultImports } from "@/lib/gen/autofix/rules/type-on
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { isEnvArtifactPath } from "@/lib/integrations/stub-env-filter";
 import { mergeVersionFilesWithWarnings, type MergeResult } from "@/lib/gen/version-file-merge";
+import { buildStructuralSnapshot } from "@/lib/gen/context/structural-markup";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { warnLog } from "@/lib/utils/debug";
 import { deriveFollowUpStateFromInputs } from "@/lib/gen/follow-up-predicate";
@@ -505,9 +506,20 @@ export function mergeGeneratedProjectFiles({
       preservedVerbatim,
       chatId,
     });
+    // Merge metadata can still carry a whole-dossier removal for a scoped
+    // edit. Keep the entire dossier if a rendered route still uses its files.
+    const removableDossiers = removedDossiers ?? [];
+    const pathsStillRendered = structuralEdits?.length && removableDossiers.length
+      ? new Set(Array.from(buildStructuralSnapshot(verbatimResult1.files).contextsByRoute.values())
+        .flatMap((contexts) => contexts.map(({ path }) => dossierPathOwnershipIdentity(path))))
+      : null;
+    const unmountedDossiers = pathsStillRendered
+      ? removableDossiers.filter((dossier) => !(dossier.files ?? []).some((file) =>
+        pathsStillRendered.has(dossierPathOwnershipIdentity(mapDossierPathToOutput(file.path)))))
+      : removableDossiers;
     const removalResult = removeExplicitlyRemovedDossierFiles({
       files: verbatimResult1.files,
-      removedDossiers: removedDossiers ?? [],
+      removedDossiers: unmountedDossiers,
       selectedDossiers: selectedDossiers ?? [],
       preservedDossiers: effectivePreservedDossiers,
     });
@@ -515,7 +527,7 @@ export function mergeGeneratedProjectFiles({
       devLogAppend("in-progress", {
         type: "dossier-files-removed",
         chatId,
-        removedDossierIds: (removedDossiers ?? []).map((dossier) => dossier.id),
+        removedDossierIds: unmountedDossiers.map((dossier) => dossier.id),
         removedPaths: removalResult.removedPaths,
       });
     }
