@@ -286,9 +286,8 @@ export function buildFileContext(options: FileContextOptions): FileContext {
       pinnedSelection.push(match);
       seenPaths.add(path);
     }
-    const remaining = orderContentCandidates(
-      files.filter((f) => !seenPaths.has(f.path) && !isNonTextContentFile(f)),
-    );
+    const remaining = orderContentCandidates(files.filter((file) => !isNonTextContentFile(file)))
+      .filter((file) => !seenPaths.has(file.path));
     const contentBudget = maxChars - summary.length - 2;
     if (contentBudget > 300) {
       // Up to maxFilesWithContent text slots; pinned files are shown first and

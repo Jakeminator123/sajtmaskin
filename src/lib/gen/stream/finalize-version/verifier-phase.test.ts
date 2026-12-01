@@ -86,7 +86,7 @@ function baseParams(contentForVersion: string) {
     resolvedScaffold: null,
     repairPassIndex: 0,
     contentForVersion,
-    prepareCandidate: vi.fn(async (content: string) => content),
+    prepareCandidate: vi.fn(async (content: string) => ({ content, accept: () => content })),
     runAutoFix: vi.fn(async (content: string) => ({
       fixedContent: content,
       fixes: [],

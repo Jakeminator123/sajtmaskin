@@ -432,10 +432,30 @@ export async function runFinalizeFastPath(params: {
         emittedFiles,
         importedRepoModeHint: preflightOutcome.importedRepoMode,
       });
-      const verifierContent = serializeProjectCandidateForVerifier(JSON.parse(prepared.filesJson) as CodeFile[]);
-      preflightOutcome = prepared;
-      generationContentForVersion = serializeProjectCandidateForVerifier(prepared.emittedFiles);
-      return verifierContent;
+      const preparedFiles = JSON.parse(prepared.filesJson) as CodeFile[];
+      const content = serializeProjectCandidateForVerifier(preparedFiles);
+      return {
+        content,
+        accept() {
+          // A repair of another file does not undo a change the first merge rejected.
+          const before = new Map(currentFiles.map((file) => [file.path, file.content]));
+          const after = new Map(preparedFiles.map((file) => [file.path, file.content]));
+          function retained<T extends { file: string }>(previous: T[], next: T[]): T[] {
+            const reported = new Set(next.map((issue) => issue.file));
+            const unchanged = previous.filter(({ file }) =>
+              !reported.has(file) && after.has(file) && after.get(file) === before.get(file),
+            );
+            return [...unchanged, ...next];
+          }
+          preflightOutcome = {
+            ...prepared,
+            rejectedShrinks: retained(preflightOutcome.rejectedShrinks, prepared.rejectedShrinks),
+            rejectedStructural: retained(preflightOutcome.rejectedStructural, prepared.rejectedStructural),
+          };
+          generationContentForVersion = serializeProjectCandidateForVerifier(prepared.emittedFiles);
+          return content;
+        },
+      };
     },
   });
   stepTelemetry.verifier = verifierOutcome.stepTelemetry;
