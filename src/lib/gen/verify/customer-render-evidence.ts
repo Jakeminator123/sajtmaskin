@@ -73,17 +73,35 @@ function namedRoutes(prompt: string): string[] {
 }
 
 const HOME_ROUTE_QUALIFIER = /\b(?:på|on|at)\s+(?:startsidan|(?:the\s+)?home\s?page)\b/gi;
+const HOME_PAGE_NAME = /^(?:startsidan|(?:the\s+)?home\s?page)$/i;
+const CONTACT_PAGE_NAME = /^(?:kontaktsidan|(?:the\s+)?contact\s?page)$/i;
+const PAGE_ROUTE_TOKEN = /startsidan|kontaktsidan|(?:the\s+)?(?:home\s?page|contact\s?page)|["'\x60]?(?:\/[\p{L}\d][\p{L}\d/_-]*|\/)["'\x60]?/u.source;
+// Resolve names only in a page list, and leave the conjunction in that list
+// attached to the same customer instruction.
+const PAIRED_ROUTE_QUALIFIER = new RegExp(
+  "(?:^|\\b(?:på|on|at)\\s+)(?:(?:både|bägge|both)\\s+)?(" + PAGE_ROUTE_TOKEN + ")" +
+  "\\s+(?:och|and)\\s+(" + PAGE_ROUTE_TOKEN + ")(?=[\\s,.!?:;)]|$)", "giu",
+);
 
-function namedFactRoutes(text: string): string[] {
-  const routes = namedRoutes(text);
-  return text.search(HOME_ROUTE_QUALIFIER) >= 0 || /\bstartsidans\b/i.test(text)
-    ? Array.from(new Set(["/", ...routes])) : routes;
+function namedFactRouteScope(text: string, contactRoute: string | undefined) {
+  const pageNames = Array.from(text.matchAll(PAIRED_ROUTE_QUALIFIER)).flatMap((match) => [match[1], match[2]]);
+  const includesHome = text.search(HOME_ROUTE_QUALIFIER) >= 0 || /\bstartsidans\b/i.test(text) ||
+    pageNames.some((name) => HOME_PAGE_NAME.test(name));
+  const includesContact = pageNames.some((name) => CONTACT_PAGE_NAME.test(name));
+  return {
+    routes: Array.from(new Set([
+      ...(includesHome ? ["/"] : []),
+      ...namedRoutes(text),
+      ...(includesContact && contactRoute ? [contactRoute] : []),
+    ])),
+    unresolvedContactPage: includesContact && !contactRoute,
+  };
 }
 
 function withoutPriceRouteQualifiers(text: string): string {
   // Routing clauses constrain the evidence's path, not the visible service
   // name or the syntax connecting a previous price to its replacement.
-  return text.replace(HOME_ROUTE_QUALIFIER, " ")
+  return text.replace(PAIRED_ROUTE_QUALIFIER, " ").replace(HOME_ROUTE_QUALIFIER, " ")
     .replace(/(?:^|\s+)(?:(?:på|i|on|at)\s+)?(?:\(\s*)?\/[\p{L}\d][\p{L}\d/_-]*(?=$|[\s,."'):;!?])\)?/giu, " ")
     .replace(/\s+(?:på|i|on|at)\s+\/(?=$|[\s,."'):;!?])/gi, " ");
 }
@@ -199,27 +217,34 @@ function splitFactCommands(sentence: string): string[] {
 
 function independentlyScopedFactClauses(
   prompt: string, knownRoutes: readonly string[] | undefined,
-): Array<{ text: string; routes: string[] }> {
+): Array<{ text: string; routes: string[]; unresolvedContactPage: boolean }> {
+  const contactCandidates = knownRoutes?.filter((route) => /^\/(?:kontakt(?:-oss)?|contact(?:-us)?)$/i.test(route)) ?? [];
+  const scopeFor = (text: string) => namedFactRouteScope(text, contactCandidates.length === 1 ? contactCandidates[0] : undefined);
   const commandsBySentence = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u).map(splitFactCommands);
-  const changeCommands = commandsBySentence.flat().filter((command) => !PRESERVED_HOURS.test(command));
+  const changeCommands = commandsBySentence.flat().filter((command) =>
+    !PRESERVED_HOURS.test(command) && !scopeFor(command).unresolvedContactPage);
   const sharedNamedRoutes = Array.from(new Set(changeCommands.filter((part) =>
     /(?:båda|bägge|both)\s+(?:uppgift|fakta|ändring|sidor|rutt|facts?|changes?|pages?|routes?)/i.test(part),
-  ).flatMap(namedFactRoutes)));
+  ).flatMap((command) => scopeFor(command).routes)));
   const asksBothPages = changeCommands.some((command) =>
     /(?:båda|bägge|both)\s+(?:sidor|rutt|pages?|routes?)|på både.{0,80}(?:startsidan|hemsidan).{0,80}(?:sida|rutt)/i.test(command));
   const sharedRoutes = sharedNamedRoutes.length ? sharedNamedRoutes
     : asksBothPages && knownRoutes?.length === 2 ? Array.from(knownRoutes) : [];
   return commandsBySentence.flatMap((parts) => {
-    const routesByPart = parts.map(namedFactRoutes);
-    const tailRoutes = routesByPart.at(-1) ?? [];
+    const scopes = parts.map(scopeFor);
+    const tailScope = scopes.at(-1);
     const lastCommand = parts.at(-1) ?? "";
-    const coordinatedFacts = parts.length > 1 && tailRoutes.length > 1 && FACT_SUBJECT_START.test(lastCommand) &&
-      !PRESERVED_HOURS.test(lastCommand) && routesByPart.slice(0, -1).every((local) => local.length === 0);
-    return parts.map((text, index) => ({
-      text,
-      routes: routesByPart[index].length ? routesByPart[index] : sharedRoutes.length ? sharedRoutes
-        : coordinatedFacts ? tailRoutes : [],
-    }));
+    const coordinatedRoutes = parts.length > 1 && tailScope && tailScope.routes.length > 1 &&
+      !tailScope.unresolvedContactPage && FACT_SUBJECT_START.test(lastCommand) &&
+      !PRESERVED_HOURS.test(lastCommand) && scopes.slice(0, -1).every((scope) => scope.routes.length === 0)
+      ? tailScope.routes : [];
+    return parts.map((text, index) => {
+      const { routes, unresolvedContactPage } = scopes[index];
+      return {
+        text, unresolvedContactPage,
+        routes: routes.length || unresolvedContactPage ? routes : sharedRoutes.length ? sharedRoutes : coordinatedRoutes,
+      };
+    });
   });
 }
 
@@ -328,7 +353,8 @@ export function createCustomerRenderPlan(params: {
         emailLiterals(last).length > 0) continue;
     checks.push({ kind: "requested_text", value: last, routes: namedRoutes(clause) });
   }
-  const unsupported = ambiguousHours || (hoursClauses.length > 0 && !checks.some(({ kind }) => kind === "opening_hours")) ||
+  const unsupported = factClauses.some(({ unresolvedContactPage }) => unresolvedContactPage) || ambiguousHours ||
+    (hoursClauses.length > 0 && !checks.some(({ kind }) => kind === "opening_hours")) ||
     ((preserveEvidence?.length || (PRESERVE.test(prompt) && CONTACT.test(prompt))) && checks.length === 0) ||
     (params.isFollowUp && Boolean(prompt.trim()) && checks.length === 0 && !motion);
   return { checks: checks.slice(0, 8), unsupported: Boolean(unsupported || checks.length > 8), knownRoutes: params.knownRoutes, motion,

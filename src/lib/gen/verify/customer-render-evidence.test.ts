@@ -286,6 +286,48 @@ describe("evidence of a rendered customer change", () => {
     });
   });
 
+  it.each([
+    ["Ändra öppettiderna från 09–17 till 10–18 på både startsidan och /kontakt.", "/kontakt", undefined],
+    ["Ändra öppettiderna från 09–17 till 10–18 på både /kontakt och startsidan.", "/kontakt", undefined],
+    ["Change the opening hours from 09–17 to 10–18 on both the homepage and /kontakt.", "/kontakt", undefined],
+    ["Change the opening hours from 09–17 to 10–18 on both /kontakt and the home page.", "/kontakt", undefined],
+    ["Ändra öppettiderna från 09–17 till 10–18 på startsidan och kontaktsidan.", "/kontakt", ["/", "/kontakt"]],
+    ["Ändra öppettiderna från 09–17 till 10–18 på kontaktsidan och startsidan.", "/kontakt", ["/", "/kontakt"]],
+    ["Change the opening hours from 09–17 to 10–18 on the homepage and the contact page.", "/contact", ["/", "/contact"]],
+  ] as const)("checks both named pages regardless of order (%s)", (prompt, contact, knownRoutes) => {
+    const plan = createCustomerRenderPlan({ prompt, isFollowUp: true, knownRoutes });
+    expect(plan.checks[0]?.routes).toEqual(["/", contact]);
+    const assess = (home: string, secondary: string) => assessCustomerRender({
+      plan, startRoute: "/",
+      observations: ["/", contact].flatMap((route) => (["desktop", "mobile"] as const).map((viewport) =>
+        observeCustomerRender(plan, { route, viewport }, {
+          text: "Öppettider " + (route === "/" ? home : secondary), mailLinks: [],
+        }))),
+    });
+    expect(assess("10–18", "10–18").status).toBe("passed");
+    expect(assess("09–17", "10–18").status).toBe("mismatch");
+    expect(assess("10–18", "09–17").status).toBe("mismatch");
+  });
+
+  it("keeps a named contact page unverified when its route cannot be resolved", () => {
+    const plan = createCustomerRenderPlan({
+      prompt: "Ändra öppettiderna från 09–17 till 10–18 på startsidan och kontaktsidan.",
+      isFollowUp: true, knownRoutes: ["/", "/om"],
+    });
+    const observations = (["desktop", "mobile"] as const).map((viewport) => observeCustomerRender(
+      plan, { route: "/", viewport }, { text: "Öppettider 10–18", mailLinks: [] },
+    ));
+    expect(assessCustomerRender({ plan, observations, startRoute: "/" }).status).toBe("unverified");
+  });
+
+  it("removes the coordinated route qualifier from the visible price label", () => {
+    const plan = createCustomerRenderPlan({
+      prompt: "Ändra priset för Baspaket på både /kontakt och startsidan från 500 kr till 650 kr.",
+      isFollowUp: true,
+    });
+    expect(plan.checks).toMatchObject([{ kind: "price", context: "Baspaket", routes: ["/", "/kontakt"], value: "650" }]);
+  });
+
   it("requests active probing only for an explicitly ordered safe control", () => {
     expect(createCustomerRenderPlan({ prompt: "Lägg till ett fungerande filter i prislistan.", isFollowUp: true }).controlRoute)
       .toBe("/");
