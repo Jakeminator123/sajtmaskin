@@ -99,6 +99,57 @@ describe("evidence of a rendered customer change", () => {
     }).present).toEqual([false, false]);
   });
 
+  it("does not copy earlier opening-hours routes into a named service price", () => {
+    const plan = createCustomerRenderPlan({
+      prompt: "Ändra priset för Baspaket från 500 kr till 650 kr.",
+      isFollowUp: true,
+      knownRoutes: ["/kontakt", "/priser"],
+    });
+    const observe = (priceText: string) => ["/kontakt", "/priser"].flatMap((route) =>
+      (["desktop", "mobile"] as const).map((viewport) => observeCustomerRender(plan, { route, viewport }, {
+        text: route === "/kontakt" ? "Öppettider måndag 11–19" : priceText, mailLinks: [],
+      })),
+    );
+    const base = { plan, startRoute: "/", before: {
+      filesRevision: "prior", routesWithOpeningHours: [{ route: "/kontakt", viewport: "desktop" as const }],
+    } };
+    expect(assessCustomerRender({ ...base, observations: observe("Baspaket 650 kr") })).toMatchObject({
+      status: "passed", checks: [
+        { kind: "price", route: "/priser", viewport: "desktop", status: "present" },
+        { kind: "price", route: "/priser", viewport: "mobile", status: "present" },
+      ],
+    });
+    expect(assessCustomerRender({ ...base, observations: observe("Baspaket 500 kr") }).status).toBe("mismatch");
+    expect(assessCustomerRender({ ...base, observations: observe("Specialpaket 650 kr") }).status).toBe("unverified");
+  });
+
+  it("verifies the Linje & Eker price and hours independently on both explicit routes", () => {
+    const plan = createCustomerRenderPlan({
+      prompt: "Ändra Pendlarservice från 690 kr till 790 kr och öppettiderna från tisdag–fredag 10–18 till tisdag–fredag 11–19 på / och /besok.",
+      isFollowUp: true,
+    });
+    const observations = ["/", "/besok"].flatMap((route) => (["desktop", "mobile"] as const).map((viewport) =>
+      observeCustomerRender(plan, { route, viewport }, {
+        text: route === "/besok" ? "Pendlarservice 690 kr. Öppettider 11–19" : "Pendlarservice 790 kr. Öppettider 11–19",
+        mailLinks: [],
+      })));
+    expect(assessCustomerRender({ plan, observations, startRoute: "/" })).toMatchObject({
+      status: "mismatch",
+      checks: expect.arrayContaining([
+        { kind: "opening_hours", route: "/besok", viewport: "mobile", status: "present" },
+        { kind: "price", route: "/besok", viewport: "mobile", status: "missing" },
+        { kind: "price", route: "/", viewport: "desktop", status: "present" },
+      ]),
+    });
+  });
+
+  it("requests active probing only for an explicitly ordered safe control", () => {
+    expect(createCustomerRenderPlan({ prompt: "Lägg till ett fungerande filter i prislistan.", isFollowUp: true }).controlRoute)
+      .toBe("/");
+    expect(createCustomerRenderPlan({ prompt: "Ändra färgtemat. Behåll de tre filtren.", isFollowUp: true }).controlRoute)
+      .toBeUndefined();
+  });
+
   it("only credits a uniquely probed control in the same site route", () => {
     const evidence = { label: "Friluft", route: "/butik", pointer: "changed", keyboardReducedMotion: "changed" } as const;
     expect(provesCustomerControl(evidence, " Friluft ", "/butik")).toBe(true);

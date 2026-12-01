@@ -1,3 +1,5 @@
+import { assessCustomerMotion, createCustomerMotionPlan, type CustomerMotionEvidence, type CustomerMotionPlan } from "./customer-motion-contract";
+
 export type CustomerRenderCheck = {
   kind: "opening_hours" | "price" | "preserved_contact" | "requested_text";
   value: string;
@@ -11,6 +13,8 @@ export type CustomerRenderPlan = {
   checks: CustomerRenderCheck[];
   unsupported: boolean;
   knownRoutes?: readonly string[];
+  motion?: CustomerMotionPlan;
+  controlRoute?: string;
 };
 
 export type CustomerRenderObservation = {
@@ -19,6 +23,7 @@ export type CustomerRenderObservation = {
   /** Indices into this run's plan. Customer text never leaves the browser evidence. */
   present: boolean[];
   openingHours: boolean;
+  priceMatches?: number[];
 };
 
 export type CustomerRenderReceipt = {
@@ -30,6 +35,7 @@ export type CustomerRenderReceipt = {
     status: "present" | "missing" | "unobserved";
   }>;
   beforeRevision: string | null;
+  motion?: CustomerMotionEvidence;
   control?: { route: string; pointer: string; keyboardReducedMotion: string } | null;
   routesWithOpeningHours: Array<Pick<CustomerRenderObservation, "route" | "viewport">>;
 };
@@ -91,6 +97,12 @@ export function createCustomerRenderPlan(params: {
 }): CustomerRenderPlan {
   const { prompt, preserveEvidence } = params;
   const routes = namedRoutes(prompt);
+  const motion = createCustomerMotionPlan(prompt, routes[0]);
+  const activeControlRequested = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u).some((part) =>
+    !PRESERVE.test(part) &&
+    /lägg|gör|bygg|skapa|inför|byt|utöka|add|build|create|make|change|update/i.test(part) &&
+    /filter|tabbar|\btabs\b|(?:byt|växl|toggle|switch).{0,80}(?:knapp|button|kontroll|control)|(?:knapp|button|kontroll|control).{0,100}(?:byt|växl|toggle|switch)/i.test(part),
+  );
   const checks: CustomerRenderCheck[] = [];
   const hoursClauses = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u).filter((clause) => HOURS_INTENT.test(clause));
   if (hoursClauses.length) {
@@ -107,7 +119,8 @@ export function createCustomerRenderPlan(params: {
   for (const match of prompt.matchAll(PRICE_UPDATE)) {
     const [, old, target] = match;
     const prefix = prompt.slice(Math.max(0, match.index - 100), match.index);
-    const context = prefix.match(/(?:Ändra|Byt|Uppdatera|Change|Update)\s+([^.!?\n]{2,60})\s+$/i)?.[1]?.trim();
+    const context = prefix.match(/(?:Ändra|Byt|Uppdatera|Change|Update)\s+([^.!?\n]{2,60})\s+$/i)?.[1]
+      ?.trim().replace(/^(?:priset\s+(?:för|på)|(?:the\s+)?price\s+(?:of|for))\s+/i, "");
     if (!context) continue;
     const value = normalizedPrice(target);
     const replaced = normalizedPrice(old);
@@ -129,8 +142,9 @@ export function createCustomerRenderPlan(params: {
   }
   const unsupported = (hoursClauses.length > 0 && !checks.some(({ kind }) => kind === "opening_hours")) ||
     ((preserveEvidence?.length || (PRESERVE.test(prompt) && CONTACT.test(prompt))) && checks.length === 0) ||
-    (params.isFollowUp && Boolean(prompt.trim()) && checks.length === 0);
-  return { checks: checks.slice(0, 8), unsupported: Boolean(unsupported || checks.length > 8), knownRoutes: params.knownRoutes };
+    (params.isFollowUp && Boolean(prompt.trim()) && checks.length === 0 && !motion);
+  return { checks: checks.slice(0, 8), unsupported: Boolean(unsupported || checks.length > 8), knownRoutes: params.knownRoutes, motion,
+    ...(activeControlRequested ? { controlRoute: routes[0] ?? "/" } : {}) };
 }
 
 const normalizeVisible = (text: string) => text.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
@@ -143,18 +157,23 @@ export function observeCustomerRender(
   const text = normalizeVisible(visible.text);
   const hours = hourValuesOnPage(text);
   const prices = Array.from(text.matchAll(PRICE));
+  const priceMatches: number[] = [];
   // A contact can appear under a generic "E-post" label. An invisible mailto
   // or an address only in script/metadata must not satisfy the visible check.
   const contacts = new Set(emailLiterals([text, ...visible.mailLinks].join(" ")));
   return {
     ...target,
     openingHours: hours.length > 0,
-    present: plan.checks.map(({ kind, value, replaces, context }) => {
+    priceMatches,
+    present: plan.checks.map(({ kind, value, replaces, context }, index) => {
       if (kind === "opening_hours" || kind === "price") {
         const rendered = kind === "opening_hours" ? hours : prices.filter((match) => context &&
           text.slice(Math.max(0, match.index - 110), match.index + 60).includes(normalizeVisible(context)),
         ).map(([, price]) => normalizedPrice(price));
-        return rendered.includes(value) && !replaces?.some((old) => rendered.includes(old));
+        const current = rendered.includes(value);
+        const stale = replaces?.some((old) => rendered.includes(old));
+        if (kind === "price" && rendered.length > 0) priceMatches.push(index);
+        return current && !stale;
       }
       return kind === "preserved_contact" ? contacts.has(value) : text.includes(normalizeVisible(value));
     }),
@@ -165,6 +184,7 @@ export function assessCustomerRender(params: {
   plan: CustomerRenderPlan;
   observations: readonly CustomerRenderObservation[];
   startRoute: string;
+  motion?: CustomerMotionEvidence;
   before?: Pick<CustomerRenderReceipt, "routesWithOpeningHours"> & { filesRevision: string };
 }): CustomerRenderReceipt {
   const checks: CustomerRenderReceipt["checks"] = [];
@@ -174,12 +194,23 @@ export function assessCustomerRender(params: {
     .map(({ route, viewport }) => ({ route, viewport }));
   params.plan.checks.forEach((check, index) => {
     const routes = new Set(check.routes);
-    if (!routes.size && (check.kind === "opening_hours" || check.kind === "price")) {
+    if (!routes.size && check.kind === "opening_hours") {
       for (const row of params.before?.routesWithOpeningHours ?? []) routes.add(row.route);
       // A linked subpage still showing an old schedule is affected even when
       // the previous version predates render receipts.
-      if (check.kind === "opening_hours" || params.plan.checks.some((item) => item.kind === "opening_hours")) {
-        for (const row of routesWithOpeningHours) routes.add(row.route);
+      for (const row of routesWithOpeningHours) routes.add(row.route);
+    }
+    if (!routes.size && check.kind === "price") {
+      // Opening hours are independent of a named service's price. An implicit
+      // price route needs a concrete route-local old/new value for that service.
+      for (const row of params.observations) {
+        if (row.priceMatches?.includes(index)) routes.add(row.route);
+      }
+      if (!routes.size) {
+        for (const viewport of ["desktop", "mobile"] as const) {
+          checks.push({ kind: check.kind, route: params.startRoute, viewport, status: "unobserved" });
+        }
+        return;
       }
     }
     if (!routes.size && check.kind === "preserved_contact") {
@@ -207,10 +238,13 @@ export function assessCustomerRender(params: {
     (kind === "opening_hours" || kind === "price") && routes.length === 0);
   const knownRouteMissing = globalFact && params.plan.knownRoutes?.some((route) =>
     !find(route, "desktop") || !find(route, "mobile"));
-  const status = checks.some(({ status }) => status === "missing") ? "mismatch"
-    : knownRouteMissing || params.plan.unsupported || checks.length === 0 || checks.some(({ status }) => status === "unobserved")
+  const motionStatus = params.plan.motion ? assessCustomerMotion(params.plan.motion, params.motion) : null;
+  const status = motionStatus === "mismatch" || checks.some(({ status }) => status === "missing") ? "mismatch"
+    : motionStatus === "unverified" || knownRouteMissing || params.plan.unsupported ||
+      (checks.length === 0 && !params.plan.motion) || checks.some(({ status }) => status === "unobserved")
       ? "unverified" : "passed";
-  return { status, checks, beforeRevision: params.before?.filesRevision ?? null, routesWithOpeningHours };
+  return { status, checks, beforeRevision: params.before?.filesRevision ?? null,
+    ...(params.motion ? { motion: params.motion } : {}), routesWithOpeningHours };
 }
 
 export function customerContactRegressed(
