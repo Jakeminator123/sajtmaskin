@@ -5,7 +5,7 @@ import {
   type SiteTypeChoice,
 } from "@/lib/builder/init-build-choices";
 import type { GuidedBuildInput } from "@/lib/builder/guided-build-choices";
-import type { StudioPageOutline } from "@/lib/builder/studio-page-outline";
+import { formatStudioPageCopy, studioOutlineAction, type StudioPageOutline } from "@/lib/builder/studio-page-outline";
 import type { SiteVersion } from "./mock-data";
 
 export type StudioDesign = {
@@ -100,18 +100,14 @@ export function sketchOrder(version: SiteVersion, target: "site" | "app" | "auto
   const outline = includeOutline ? outlineFor(version, sketch) : undefined;
   const instructions = [
     sketch.idea,
-    ...(outline ? [
-      "Startsidan som kunden har sett i skissen: " + (sketch.headline ?? outline.headline) + ". " + outline.intro,
-      outline.collectionTitle + ". " + (outline.mode === "comparison" ? "Låt besökaren välja två alternativ och jämföra dem." : "Låt besökaren utforska alternativen.") +
-        " Dessa är illustrativa exempel: " + outline.items.map((item) => item.name + " – " + item.detail).join(" / ") +
-        ". Märk exempeldata tydligt. Hitta inte på kundbetyg eller finansiella uppgifter.",
-    ] : []),
+    ...(outline ? [studioOutlineAction(outline.mode)] : []),
     ...sketch.requests,
     ...(sketch.design ? [`Använd ${sketch.design.headingFont} för rubriker och ${sketch.design.bodyFont} för brödtext.`] : []),
     ...(sketch.headline ? [`Startsidan ska ha exakt rubriken ”${sketch.headline}”.`] : []),
     ...(sketch.access ? [sketch.access === "open"
       ? `Besökare får ${visitorAction} utan konto.`
       : `Besökare behöver logga in för att ${visitorAction}.`] : []),
+    ...(outline ? [formatStudioPageCopy({ ...outline, headline: sketch.headline ?? outline.headline })] : []),
   ];
   return { prompt: instructions.join("\n\n"), choices };
 }

@@ -8,7 +8,7 @@
 <!-- source-fingerprint: docs/schemas/strict/control-plane-registry.schema.json sha256:74ad77ab2059be1e -->
 <!-- source-fingerprint: docs/schemas/strict/db-health-check-report.schema.json sha256:cf2768d09f0d3090 -->
 <!-- source-fingerprint: docs/schemas/strict/db-perf-indexes-audit-line.schema.json sha256:e23bdd279264131f -->
-<!-- source-fingerprint: docs/schemas/strict/domain-rules.schema.json sha256:fade2032ef57bc1c -->
+<!-- source-fingerprint: docs/schemas/strict/domain-rules.schema.json sha256:a78dc8a3207878c5 -->
 <!-- source-fingerprint: docs/schemas/strict/dossier-stub-created.schema.json sha256:679b125ad148dea6 -->
 <!-- source-fingerprint: docs/schemas/strict/dossier-verbatim-restored.schema.json sha256:dbeaefe19ccead17 -->
 <!-- source-fingerprint: docs/schemas/strict/dossier.schema.json sha256:3332252a2974baa3 -->

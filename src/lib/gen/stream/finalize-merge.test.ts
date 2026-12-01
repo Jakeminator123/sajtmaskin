@@ -142,6 +142,7 @@ describe("existing dossier verbatim preservation", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    checkCrossFileImports.mockReset();
     getDossierFileContent.mockImplementation((_klass, _id, path) =>
       path === "components/middleware.ts" ? "new catalog middleware" : null,
     );
@@ -174,6 +175,8 @@ describe("existing dossier verbatim preservation", () => {
       selectedDossiers: [],
       preservedDossiers: [olderClerk],
     });
+    expect(result.incompleteFiles).toBeUndefined();
+    expect(checkCrossFileImports).toHaveBeenCalledTimes(1);
     const files = JSON.parse(result.filesJson) as Array<{ path: string; content: string }>;
     expect(files).toContainEqual(
       expect.objectContaining({ path: "middleware.ts", content: "older clerk middleware" }),

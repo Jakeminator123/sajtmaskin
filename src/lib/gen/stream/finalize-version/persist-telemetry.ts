@@ -91,6 +91,18 @@ export async function persistTelemetryRecord(params: {
    * failure occurs in real builds can be answered with SQL.
    */
   buttonContrastFindings?: ButtonContrastFinding[];
+  /**
+   * Files where the merge kept the previous version and discarded what the
+   * model wrote. Until 2026-11-30 this reached only the chat sentence and the
+   * SSE `done` event, so a prod investigation could not see that a requested
+   * page had been thrown away (chat 92c84c88). Persisted in `meta.mergeGuard`
+   * only when something was kept.
+   */
+  rejectedShrinks?: ReadonlyArray<{ file: string; previousSize: number; newSize: number }>;
+  rejectedStructural?: ReadonlyArray<{
+    file: string;
+    droppedElements: ReadonlyArray<{ kind: string }>;
+  }>;
   verifierBlocked: boolean;
   verifierBlockingFindings: Array<{ id: string; detail: string }>;
   preflightIssueCount: number;
@@ -135,6 +147,8 @@ export async function persistTelemetryRecord(params: {
     autoFixRisk,
     autoFixFixers,
     buttonContrastFindings,
+    rejectedShrinks,
+    rejectedStructural,
     verifierBlocked,
     verifierBlockingFindings,
     preflightIssueCount,
@@ -210,6 +224,23 @@ export async function persistTelemetryRecord(params: {
           .slice(0, 10)
           .map(({ file, line, tag, ratio }) => ({ file, line, tag, ratio })),
       };
+    }
+
+    const keptPreviousFiles = [
+      ...(rejectedShrinks ?? []).map(({ file, previousSize, newSize }) => ({
+        file,
+        reason: "shrink" as const,
+        previousSize,
+        newSize,
+      })),
+      ...(rejectedStructural ?? []).map(({ file, droppedElements }) => ({
+        file,
+        reason: "structural" as const,
+        droppedKinds: droppedElements.map((element) => element.kind),
+      })),
+    ];
+    if (keptPreviousFiles.length > 0) {
+      telemetryMeta.mergeGuard = { keptPreviousFiles: keptPreviousFiles.slice(0, 20) };
     }
 
     const sources = orchestrationStreamMeta?.sources;

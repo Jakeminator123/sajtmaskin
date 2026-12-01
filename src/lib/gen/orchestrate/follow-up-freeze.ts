@@ -8,6 +8,7 @@ import { normalizeRoutePath } from "../route-plan";
 import {
   normalizeDossierCapabilityIds,
   getF2MutedIntegrationCapabilities,
+  getInstructionOnlyCapabilities,
   normalizeCapabilityId,
 } from "../dossiers";
 import type { BuildSpec } from "../build-spec";
@@ -408,6 +409,20 @@ function normalizeCapabilityList(capabilities: readonly unknown[]): string[] {
  * floor restores them once the project is lifted to F3 (previewPolicy
  * `"fidelity3"`), so can-only-grow still holds across the lifecycle.
  * See `.cursor/rules/env-flow-f2-mute.mdc`.
+ *
+ * Instruction-only exception: a capability whose every dossier is
+ * instruction-only ({@link getInstructionOnlyCapabilities}) is never restored.
+ * The floor exists so that something established cannot be dropped silently,
+ * and such a capability establishes nothing of its own — no file, env key or
+ * dependency; whatever the model built from the instructions is ordinary
+ * project code that the follow-up already carries. Restoring it only re-sent
+ * the instructions into unrelated turns: in prod chat 92c84c88 one pasted
+ * slogan ("...before the game begins") set `interactive-game`, and five later
+ * turns about buttons and a language switcher were each told to build a
+ * playable game. Unlike the F2-mute this is a real drop, not a park: the
+ * capability leaves the persisted floor, so an affected chat heals on its next
+ * follow-up. A turn that asks for the thing still gets it, through the
+ * resolved set. See `followup-capabilities.stability.test.ts`.
  */
 export function enforceFollowUpCapabilityFloor(
   input: FollowUpCapabilityFloorInput,
@@ -434,6 +449,13 @@ export function enforceFollowUpCapabilityFloor(
       (capability) => !f2MutedIntegrationCapabilities.has(capability),
     );
   }
+  // Nothing of its own to lose, so nothing to restore (see the exception in
+  // the doc comment). Alias-normalized like the prompt filter, so a legacy id
+  // cannot slip past the check.
+  const instructionOnlyCapabilities = getInstructionOnlyCapabilities();
+  restoredCapabilities = restoredCapabilities.filter(
+    (capability) => !instructionOnlyCapabilities.has(normalizeCapabilityId(capability)),
+  );
   if (restoredCapabilities.length === 0) {
     return { capabilities: resolved, restoredCapabilities: [], floorApplied: false };
   }

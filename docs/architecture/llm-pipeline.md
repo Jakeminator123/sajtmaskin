@@ -122,6 +122,22 @@ får aldrig skriva över persisterade env-bytes. Modell-emissioner och
 deterministiska tillskott hålls isär. Ägare: [fast-path.ts](../../src/lib/gen/stream/finalize-version/fast-path.ts)
 och [verifier-phase.ts](../../src/lib/gen/stream/finalize-version/verifier-phase.ts).
 
+Verifiern får veta vilket läge bygget är i. I designläget räcker lokal
+bekräftelse för ett formulär märkt `data-demo-only`. Verifiern kan stryka ett
+fynd om utebliven leverans när fyndets källposition matchar ett märkt formulär
+i en klientkomponent under en App Router-rot som monterar Sonner Toaster.
+Hanteraren ska enbart avbryta standardsubmit och visa en Sonner-toast.
+Trasiga kontroller och övriga fynd
+rapporteras som vanligt. I integrationsläget krävs riktig leverans.
+
+På vanliga byggturer visas kvarstående verifierarfynd i chattkvittot, med
+detaljerna i dess tekniska del. Finns modellprosa kompletteras den med
+kvarstående fynd, behållna filer eller blockerad förhandsvisning när det
+behövs. Samma tillägg sparas i meddelandet och skickas som `turn-summary`.
+Ägare
+`buildVerifierSystemPrompt` i [verifier-pass.ts](../../src/lib/gen/verify/verifier-pass.ts)
+och [turn-summary.ts](../../src/lib/gen/stream/turn-summary.ts).
+
 [RepairGate](../../src/lib/gen/autofix/llm-repair-gate.ts) används för residual
 efter deterministiska kontroller; samma `RepairLedger` deduplicerar arbetet
 inom finalize. Warm-tsc och dossier-SDK-gränsen beskrivs i
@@ -147,7 +163,10 @@ Dossier-scopade `env.example` och pipeline-`.env.local` beskrivs i
 bevarande, redesign-upplåsning och F3-capability-scope. Scaffold och variant
 fryses normalt, routes är ett golv och capabilities bevaras. Explicit
 borttagning vinner över promptinferens, tidigare brief, filbevis och
-godkännanden; delade dossierpaths behålls för kvarvarande ägare.
+godkännanden; delade dossierpaths behålls för kvarvarande ägare. En capability
+vars alla dossiers bara är instruktioner (inga filer, env-nycklar eller
+beroenden) återställs inte av golvet: den har inget eget att tappa, och
+instruktionerna hör bara hemma i den runda som ber om saken.
 
 I F3 begränsas capability-golvet till aktuell beställning, durabla
 godkännanden och basversionens filbevis, även när resultatet är tomt.

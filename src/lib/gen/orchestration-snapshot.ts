@@ -6,7 +6,8 @@
 import type { BuildSpecQualityTarget } from "./build-spec";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import { filterProvidersForRemovedCapabilities } from "./capability-removal";
-import { getDossierById } from "./dossiers/registry";
+import { getDossierById, getInstructionOnlyCapabilities } from "./dossiers/registry";
+import { normalizeCapabilityId } from "./dossiers/select";
 import { PROMPT_WRAPPER_HEADINGS, wrapWithSection } from "./prompt-wrapper-contract";
 import {
   normalizePlanIntegrationContract,
@@ -652,9 +653,17 @@ export function buildFollowUpBriefFromSnapshot(
   const summary = extractBriefSummaryFromSnapshot(snapshot);
   if (!summary) return null;
   const out: Record<string, unknown> = {};
-  if (summary.requestedCapabilities && summary.requestedCapabilities.length > 0) {
-    out.requestedCapabilities = summary.requestedCapabilities;
-  }
+  // A saved brief can nominate a dossier again even when the floor drops it.
+  // Reuse durable capabilities only, and respect explicit removals in old briefs.
+  const excludedCapabilities = new Set([
+    ...getInstructionOnlyCapabilities(),
+    ...readRemovedCapabilitiesFromSnapshot(snapshot).map(normalizeCapabilityId),
+  ]);
+  const requestedCapabilities = (summary.requestedCapabilities ?? []).filter(
+    (capability) =>
+      typeof capability === "string" && !excludedCapabilities.has(normalizeCapabilityId(capability)),
+  );
+  if (requestedCapabilities.length > 0) out.requestedCapabilities = requestedCapabilities;
   // 2026-04-22 follow-up audit: snapshot sparar `domainProfile` som object
   // `{ domain, industry }` (se `extractBriefSummary` i
   // `own-engine-build-session.ts`), men `system-prompt/` deklarerar

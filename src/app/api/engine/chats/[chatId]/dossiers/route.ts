@@ -62,17 +62,26 @@ import {
   resolveSelectedDossiersWithVersionPresence,
 } from "@/lib/gen/dossiers/version-presence";
 import {
+  dossierIsInstructionOnly,
+  getInstructionOnlyCapabilities,
+  isDossierConfigured,
   isPlannedDossierCoveredByModelBuiltBlock,
+  normalizeCapabilityId,
   preferPendingIntegrationDossiers,
   resolveDossierLifecycle,
   resolvePendingIntegrationDossiers,
 } from "@/lib/gen/dossiers";
+import {
+  readInstructionDossierIds,
+  resolveInstructionDossierEntries,
+} from "@/lib/gen/dossiers/instruction-selection";
 import { getVersionFiles } from "@/lib/gen/version-manager";
 import type { SelectedDossier } from "@/lib/gen/dossiers/types";
 import {
   extractBriefSummaryFromSnapshot,
   readMutedCapabilitiesFromSnapshot,
   readProviderContractsFromSnapshot,
+  readRemovedCapabilitiesFromSnapshot,
 } from "@/lib/gen/orchestration-snapshot";
 import { buildDossierIntegrationPlan } from "@/lib/gen/contract/provider-compatibility";
 import { detectProjectProviderEvidence } from "@/lib/gen/contract/project-provider-evidence";
@@ -155,7 +164,7 @@ async function buildDossierOverview(
     : [];
   const presentDossierIds = new Set(presentInVersionDossiers.map((selected) => selected.entry.id));
   const initialSelectedDossiers = preferPendingIntegrationDossiers({
-    selected: snapshotAndPresenceDossiers,
+    selected: snapshotAndPresenceDossiers.filter(({ entry }) => !dossierIsInstructionOnly(entry)),
     pending: pendingDossiers,
     preserveDossierIds: presentDossierIds,
   });
@@ -191,12 +200,17 @@ async function buildDossierOverview(
   // for, so a newsletter requested in a follow-up ("koppla på Mailchimp")
   // showed up nowhere — the mute dropped it from the floor and the user got
   // no sign that it was registered at all.
+  const excludedPlannedCapabilities = new Set([
+    ...getInstructionOnlyCapabilities(),
+    ...readRemovedCapabilitiesFromSnapshot(chat.orchestration_snapshot).map(normalizeCapabilityId),
+  ]);
   const plannedCapabilities = [
     ...(briefSummary?.requestedCapabilities ?? []).filter(
       (capability): capability is string => typeof capability === "string",
     ),
     ...readMutedCapabilitiesFromSnapshot(chat.orchestration_snapshot),
-  ].map((capability) => capability.toLowerCase());
+  ].map((capability) => capability.trim().toLowerCase())
+    .filter((capability) => !excludedPlannedCapabilities.has(normalizeCapabilityId(capability)));
   const detectedCapabilities = provisionalSpec
     ? mapProviderKeysToDossierCapabilities(
         provisionalSpec.requirements.map((requirement) => requirement.key),
@@ -329,7 +343,39 @@ async function buildDossierOverview(
 
   const pendingDossierIds = new Set(pendingDossiers.map((pending) => pending.entry.id));
 
-  const dossiers: DossierOverviewEntry[] = selectedDossiers.map((selected) => {
+  // A file-less instruction has no materialization evidence. Use the
+  // record on the selected version's own assistant message, including for
+  // historical branches; neither the chat-wide floor nor the brief proves a choice.
+  const instructionSource =
+    version?.chat_id === chat.id &&
+    version.lifecycle_stage === "integrations" &&
+    !version.message_id &&
+    version.parent_version_id
+      // The deterministic F3 fork copies its design and creates no assistant message.
+      ? await getEngineVersionForChatByIdForRequest(request, chat.id, version.parent_version_id)
+      : null;
+  const instructionVersion = instructionSource?.version ?? version;
+  const instructionChat = instructionSource?.chat ?? requestedVersion?.chat ?? chat;
+  const versionMessage = instructionVersion?.chat_id === chat.id && instructionVersion.message_id
+    ? instructionChat.messages?.find((message) =>
+        message.id === instructionVersion.message_id &&
+        message.chat_id === chat.id &&
+        message.role === "assistant",
+      )
+    : undefined;
+  const instructionEntries = versionMessage && instructionVersion
+    ? resolveInstructionDossierEntries(readInstructionDossierIds(versionMessage.ui_parts, instructionVersion.id))
+    : [];
+  const visibleSelections: SelectedDossier[] = [
+    ...selectedDossiers.filter(({ entry }) => !dossierIsInstructionOnly(entry)),
+    ...instructionEntries.map((entry): SelectedDossier => ({
+      entry,
+      configured: isDossierConfigured(entry, configuredEnvKeys),
+      reason: "capability-match",
+    })),
+  ];
+
+  const dossiers: DossierOverviewEntry[] = visibleSelections.map((selected) => {
     const { entry } = selected;
     const lifecycle = resolveDossierLifecycle({
       entry,

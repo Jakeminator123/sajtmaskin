@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { buildSourceReceipt } from "../orchestrate/source-receipt";
+import type { ShadcnUiRecipe } from "../data/shadcn-ui-recipes";
+import { deriveBuildSpec } from "../build-spec";
 import type { VariantTemplateInspiration } from "../scaffold-variants";
 import { buildBudgetedSystemPrompt } from "../tokens";
 import { splitContextIntoBudgetBlocks } from "./budget";
+import { buildDynamicContext } from "./build-dynamic-context";
 import { renderBriefBlocks } from "./sections/brief-visual-media";
 import { renderCustomInstructionsBlock } from "./sections/session-contracts";
 import { renderScaffoldContextBlock, renderVariantTemplateInspirationBlock } from "./sections/scaffold-stack";
@@ -156,6 +159,75 @@ describe("splitContextIntoBudgetBlocks — F3 build plan", () => {
 });
 
 describe("source receipt — pruned källpaket stays listed", () => {
+  it("keeps complete fitting recipes and reports each omitted recipe under budget pressure", () => {
+    const uiRecipes: ShadcnUiRecipe[] = [
+      {
+        name: "short-hero",
+        source: "official",
+        itemType: "block",
+        reason: "hero match",
+        files: [{ path: "hero.tsx", content: "export function Hero() { return <section>Hero markup</section>; }" }],
+      },
+      {
+        name: "@tailark-oss/long-contact",
+        source: "community",
+        itemType: "community",
+        reason: "contact match",
+        files: [{ path: "contact.tsx", content: "export function Contact() { return <form>\n" +
+          "  <label className=\"block text-sm\">Long form field</label>\n".repeat(100) + "</form>; }" }],
+      },
+    ];
+    const userPrompt = "A landing page with a hero and a contact section.";
+    const buildSpec = deriveBuildSpec({
+      prompt: userPrompt,
+      buildIntent: "website",
+      generationMode: "init",
+      resolvedScaffold: null,
+      routePlan: {
+        provenance: { primarySource: "prompt", sources: ["prompt"] },
+        siteType: "one-page",
+        reason: "One-page landing site",
+        routes: [{ path: "/", name: "Home", intent: "Landing page", required: true }],
+      },
+      preGenerationContracts: {
+        contracts: { dataMode: "none", integrations: [], envVars: [] },
+        unresolvedDecisions: [],
+      },
+    });
+    const options = {
+      intent: "website" as const,
+      userPrompt,
+      buildSpec,
+      brief: {
+        mustHave: ["Customer-approved contact details"],
+        pages: [{ name: "Contact", path: "/contact", sections: [{ heading: "Office hours" }] }],
+      },
+    };
+    const baseline = buildDynamicContext({ ...options, uiRecipes: uiRecipes.slice(0, 1) });
+    const budget = baseline.blocks.filter(({ kept, priority }) => kept && priority >= 80)
+      .reduce((sum, block) => sum + block.estimatedTokens, 0) + 10;
+    const full = buildDynamicContext({ ...options, uiRecipes });
+    expect(full.reachedUiRecipeNames).toEqual(uiRecipes.map(({ name }) => name));
+
+    const constrained = buildDynamicContext({
+      ...options,
+      uiRecipes,
+      buildSpec: { ...buildSpec, tokenBudgets: { ...buildSpec.tokenBudgets, systemContextTokens: budget } },
+    });
+
+    expect(constrained.context).toContain("Customer-approved contact details");
+    expect(constrained.context).toContain("Office hours");
+    expect(constrained.context).toContain("<section>Hero markup</section>; }\n```");
+    expect(constrained.context).not.toContain("Long form field");
+    expect(constrained.pruning.truncatedBlockKeys).toContain("ui_recipes");
+    const receipt = buildSourceReceipt({
+      uiRecipes,
+      reachedUiRecipeNames: constrained.reachedUiRecipeNames,
+      pruning: constrained.pruning,
+    });
+    expect(receipt.map(({ reachedPrompt }) => reachedPrompt)).toEqual([true, false]);
+  });
+
   it("keeps a budget-pruned UI recipe in sources with reachedPrompt false", () => {
     const context = [
       "## Generation mode: init",

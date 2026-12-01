@@ -86,7 +86,7 @@ function baseParams(contentForVersion: string) {
     resolvedScaffold: null,
     repairPassIndex: 0,
     contentForVersion,
-    prepareCandidate: vi.fn(async (content: string) => content),
+    prepareCandidate: vi.fn(async (content: string) => ({ content, preflightRegressed: false, accept: () => content })),
     runAutoFix: vi.fn(async (content: string) => ({
       fixedContent: content,
       fixes: [],
@@ -994,6 +994,94 @@ describe("runVerifierPhase verifier-fixer RAG honesty (prod incident 2026-07-09)
         fixText: "verifier-fixer rewrote the offending file(s)",
       }),
     );
+  });
+
+  // Prod chat 92c84c88 (2026-11-26..30): the finding cites a second file only
+  // as context. The fixer repaired the header and — as its prompt tells it —
+  // returned only that file. The gate reported `partial`, the phase required
+  // `success`, and the repair was dropped untested in 13 versions out of 13.
+  const HEADER = fencedFile(
+    "components/site-header.tsx",
+    `export function SiteHeader() {
+  return <header><NavigatorButton /></header>;
+}`,
+  );
+  const HEADER_FIXED = fencedFile(
+    "components/site-header.tsx",
+    `export function SiteHeader() {
+  return <header><NavigatorButton>Business Navigator</NavigatorButton></header>;
+}`,
+  );
+  const missingChildrenFinding = {
+    id: "missing-required-prop",
+    detail:
+      "components/site-header.tsx: <NavigatorButton /> omits the required `children` prop declared in components/business-navigator.tsx.",
+  };
+
+  it("uses a repair that leaves out a file the finding only cites, and lets the rerun judge it", async () => {
+    runVerifierPass
+      .mockResolvedValueOnce({ blocking: [missingChildrenFinding], quality: [] })
+      .mockResolvedValueOnce({ blocking: [], quality: [] });
+    runLlmRepairGate.mockResolvedValueOnce({
+      result: {
+        fixedContent: HEADER_FIXED,
+        fixedFiles: ["components/site-header.tsx"],
+        missingFiles: ["components/business-navigator.tsx"],
+        incompleteFiles: [],
+        partial: true,
+        success: false,
+        aborted: false,
+        durationMs: 5,
+      },
+      fixerModel: "gpt-5.5",
+      deduped: false,
+    });
+    const input = baseParams(HEADER);
+    const progressEvents: Array<{ step: string; data: Record<string, unknown> }> = [];
+
+    const result = await runVerifierPhase({
+      ...input,
+      onProgress: (step, data) => progressEvents.push({ step, data }),
+    });
+
+    expect(runLlmRepairGate.mock.calls[0][0].requiredFiles).toEqual([
+      "components/site-header.tsx",
+      "components/business-navigator.tsx",
+    ]);
+    expect(input.prepareCandidate).toHaveBeenCalledWith(HEADER_FIXED, "llm");
+    expect(runVerifierPass).toHaveBeenCalledTimes(2);
+    expect(result.contentForVersion).toBe(HEADER_FIXED);
+    expect(result.verifierBlockingFindings).toEqual([]);
+    expect(progressEvents).toContainEqual({
+      step: "verifier",
+      data: expect.objectContaining({ phase: "fixed", findingsBefore: 1, findingsAfter: 0 }),
+    });
+  });
+
+  it("does not use a repair whose returned files were truncated", async () => {
+    runVerifierPass.mockResolvedValueOnce({ blocking: [missingChildrenFinding], quality: [] });
+    runLlmRepairGate.mockResolvedValueOnce({
+      result: {
+        fixedContent: HEADER,
+        fixedFiles: [],
+        missingFiles: ["components/site-header.tsx", "components/business-navigator.tsx"],
+        incompleteFiles: [{ path: "components/site-header.tsx", reason: "unbalanced_delimiters" }],
+        partial: true,
+        success: false,
+        aborted: false,
+        durationMs: 5,
+      },
+      fixerModel: "gpt-5.5",
+      deduped: false,
+    });
+    const input = baseParams(HEADER);
+
+    const result = await runVerifierPhase(input);
+
+    expect(input.prepareCandidate).not.toHaveBeenCalled();
+    expect(runVerifierPass).toHaveBeenCalledTimes(1);
+    expect(result.contentForVersion).toBe(HEADER);
+    expect(result.verifierBlockingFindings).toEqual([missingChildrenFinding]);
   });
 });
 

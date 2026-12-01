@@ -3,6 +3,7 @@ import { appendStreamWarning } from "@/lib/builder/stream-warning";
 import {
   appendTurnSummary,
   buildTurnSummary,
+  buildTurnSummaryReceipt,
   composePersistedAssistantContent,
   extractUsefulModelProse,
   hasModelProseSummary,
@@ -257,6 +258,55 @@ describe("buildTurnSummary", () => {
     expect(summary).toContain("Jag rättade ett småfel i koden automatiskt");
     expect(summary).not.toContain("1 småfel");
   });
+
+  it("names residual verifier findings without burying them as 'Klart'", () => {
+    const summary = buildTurnSummary({
+      generationMode: "followUp",
+      userPrompt: "fixa menyer",
+      files: [file("app/page.tsx", "new")],
+      previousFiles: [file("app/page.tsx", "old")],
+      unresolvedFindings: [
+        {
+          id: "navigation-placeholder-actions",
+          detail: "Headerlänkar pekar fortfarande på href=\"#\".",
+        },
+      ],
+    });
+    expect(summary).toContain("Min automatiska kontroll hittade en sak som jag inte lyckades rätta");
+    expect(summary).toContain("Kvar att rätta: Headerlänkar pekar fortfarande på href=\"#\".");
+  });
+
+  it("skips unresolved findings on automatic repair passes", () => {
+    const summary = buildTurnSummary({
+      generationMode: "followUp",
+      repairPassIndex: 1,
+      files: [file("app/page.tsx", "fixed")],
+      previousFiles: [file("app/page.tsx", "old")],
+      unresolvedFindings: [{ id: "footer-dead-links", detail: "Footern har döda länkar." }],
+    });
+    expect(summary).not.toContain("Min automatiska kontroll");
+    expect(summary).not.toContain("Kvar att rätta");
+  });
+
+  it("counts in correct Swedish and keeps file names in the details drawer", () => {
+    const summary = buildTurnSummary({
+      generationMode: "followUp",
+      files: [file("app/page.tsx", "new")],
+      previousFiles: [file("app/page.tsx", "old")],
+      unresolvedFindings: [
+        { id: "footer-dead-links", detail: "components/site-footer.tsx: /#filosofi saknar mål" },
+        { id: "missing-required-prop", detail: "components/site-header.tsx: knapp utan text." },
+        { id: "a", detail: "tredje" },
+        { id: "b", detail: "fjärde" },
+      ],
+    }) as string;
+    const [visible, technical] = summary.split("\n\n");
+    expect(visible).toContain("hittade 4 saker som jag inte lyckades rätta");
+    expect(visible).not.toContain("site-footer");
+    expect(technical).toContain(
+      "Kvar att rätta: (1) components/site-footer.tsx: /#filosofi saknar mål. (2) components/site-header.tsx: knapp utan text. (3) tredje. Och 1 till.",
+    );
+  });
 });
 
 describe("appendTurnSummary", () => {
@@ -369,6 +419,24 @@ describe("composePersistedAssistantContent", () => {
     expect(content).not.toContain("ORIGINAL_UNREPAIRED_HERO");
     expect(content).toContain("REPAIRED_FINAL_HERO");
     expect(content).not.toContain("Klart — jag har byggt");
+  });
+
+  it("keeps protected merge results beside final model prose", () => {
+    const receipt = buildTurnSummaryReceipt({
+      generationMode: "followUp",
+      files: [file("app/page.tsx", "same")],
+      previousFiles: [file("app/page.tsx", "same")],
+      rejectedStructural: [{ file: "app/page.tsx" }],
+    });
+    const { content, turnSummary } = composePersistedAssistantContent({
+      rawContent: original,
+      rebuiltContent: `${EXPLANATION}\n\n${repaired}`,
+      ...receipt,
+    });
+    expect(turnSummary).toContain("behöll den tidigare versionen av page.tsx");
+    expect(turnSummary).not.toContain("inga filer behövde ändras");
+    expect(content.trimEnd().endsWith(turnSummary as string)).toBe(true);
+    expect(times(content, EXPLANATION)).toBe(1);
   });
 
   it("recovers adequate raw prose once and keeps a stream warning once", () => {

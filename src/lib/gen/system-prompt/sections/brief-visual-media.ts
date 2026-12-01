@@ -13,6 +13,7 @@ import { isDomainProfile } from "@/lib/builder/domain-inference";
 import { resolveGuidanceBlocks, type ColorPalette } from "../../guidance-resolvers";
 import type { Brief, DesignReferenceAsset, MediaCatalogItem } from "../types";
 import type { ShadcnUiRecipe } from "../../data/shadcn-ui-recipes";
+import { UI_RECIPE_EXCERPT_LIMITS } from "../../data/shadcn-ui-recipe-limits";
 
 function str(v: unknown): string {
   return typeof v === "string" ? v.trim() : "";
@@ -454,41 +455,43 @@ function summarizeExports(code: string): string[] {
 }
 
 function excerptCode(code: string): string {
+  const { maxImportLines, maxBodyLines, maxLineChars, maxChars } = UI_RECIPE_EXCERPT_LIMITS;
   const lines = code.split("\n");
   const clipLine = (line: string) =>
-    line.length > 80 ? `${line.slice(0, 80)} // ... line truncated` : line;
+    line.length > maxLineChars ? `${line.slice(0, maxLineChars)} // ... line truncated` : line;
   const importLines = lines
     .filter((line) => line.trim().startsWith("import "))
-    .slice(0, 10)
+    .slice(0, maxImportLines)
     .map(clipLine);
   const bodyLines = lines
     .filter((line) => !line.trim().startsWith("import "))
-    .slice(0, 32)
+    .slice(0, maxBodyLines)
     .map(clipLine);
   const excerpt = [...importLines, "", ...bodyLines].join("\n").trim();
-  return excerpt.length > 2_400 ? `${excerpt.slice(0, 2_400)}\n// ... truncated` : excerpt;
+  return excerpt.length > maxChars ? `${excerpt.slice(0, maxChars)}\n// ... truncated` : excerpt;
 }
 
-export function renderUiRecipesBlock(uiRecipes: ShadcnUiRecipe[] | undefined): string[] {
-  if (!uiRecipes || uiRecipes.length === 0) return [];
-  const parts: string[] = [
+/** Heading followed by one fragment group per recipe, in resolver order. */
+export function renderUiRecipeGroups(uiRecipes: ShadcnUiRecipe[]): string[][] {
+  if (uiRecipes.length === 0) return [];
+  const heading = [
     "## UI Recipes",
     "",
     "Curated shadcn registry patterns for this request. Use them with `## Your Toolkit`: adapt the UX and imports to the generated project, but do not blindly paste entire blocks when a smaller composition is enough.",
     "",
   ];
 
-  for (const recipe of uiRecipes.slice(0, 3)) {
+  const recipeGroups = uiRecipes.map((recipe) => {
     const deps = recipe.dependencies?.length ? recipe.dependencies.join(", ") : "";
     const registryDeps = recipe.registryDependencies?.length
       ? recipe.registryDependencies.join(", ")
       : "";
     const description = recipe.description ? ` — ${recipe.description}` : "";
-    parts.push(
+    const parts = [
       `### ${recipe.title || recipe.name} (\`${recipe.name}\`)`,
       "",
       `- Source: ${recipe.source}; type: ${recipe.itemType}; reason: ${recipe.reason}.${description}`,
-    );
+    ];
     if (registryDeps) parts.push(`- Registry dependencies: ${registryDeps}.`);
     if (deps) parts.push(`- npm dependencies if used: ${deps}.`);
 
@@ -515,9 +518,10 @@ export function renderUiRecipesBlock(uiRecipes: ShadcnUiRecipe[] | undefined): s
         parts.push("```", "");
       }
     }
-  }
+    return parts;
+  });
 
-  return parts;
+  return [heading, ...recipeGroups];
 }
 
 export function renderSeoBlock(brief: Brief | null | undefined): string[] {

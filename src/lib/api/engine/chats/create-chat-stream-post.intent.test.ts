@@ -3,6 +3,10 @@
 // request intent, variants and hint formatting remain the production owners.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/lib/config", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/config")>();
+  return { ...actual, FEATURES: { ...actual.FEATURES, useDossierPipeline: true } };
+});
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_req: Request, _key: string, run: () => unknown) => run(),
 }));
@@ -143,6 +147,11 @@ import { resolveOrchestrationBase, finalizeOrchestrationPrompts, buildGeneration
 import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
 import { appendHydratedTextAttachmentExcerpts } from "@/lib/gen/attachment-text-hydrate";
 import { rehostAuditSourceImages } from "@/lib/media/rehost-remote-image";
+import { createInitialVersion } from "@/app/demo/_lib/mock-data";
+import { sketchOrder } from "@/app/demo/_lib/studio-order";
+import { buildInitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
+import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
+import { buildRoutePlan } from "@/lib/gen/route-plan";
 
 const landingPrompt = "Bygg en landing page med hero och call to action för ett lokalt företag";
 const dashboardPrompt = "Bygg en dashboard med analytics, charts, metrics, kpi och reports";
@@ -153,6 +162,76 @@ beforeEach(() => {
 });
 
 describe("create handler — actual scaffold/variant hints before the brief", () => {
+  it.each(["sketch copy only", "sketch booking keyword", "saved legacy order", "explicit request", "explicit selection"] as const)(
+    "resolves the Bankkollen init from customer requirements and choices: %s",
+    async (scenario) => {
+      const idea = "En sajt som heter Bankkollen där besökare kan jämföra och betygsätta banker.";
+      const sketchBookingKeyword = scenario === "sketch booking keyword";
+      const outline = {
+        mode: "comparison" as const,
+        headline: "Bankkollen – jämför banker och sätt ditt eget betyg",
+        intro: "Jämför hur du får hjälp hos de fiktiva exempelbankerna nedan.",
+        collectionTitle: "Tre exempelbanker – så når du kundservice",
+        items: [
+          { name: "Exempelbank A – i appen", detail: "Ställ din fråga i appens chatt." },
+          { name: "Exempelbank B – på kontoret", detail: sketchBookingKeyword
+            ? "Boka tid på kontoret hos banken eller ring kundservice."
+            : "Boka ett möte på ett kontor eller ring kundservice." },
+          { name: "Exempelbank C – på distans", detail: "Välj chatt eller ett bokat videomöte med en rådgivare." },
+        ],
+      };
+      const requested = scenario === "explicit request";
+      const selected = scenario === "explicit selection";
+      const version = createInitialVersion(idea, "auto");
+      const order = sketchOrder({ ...version, sketchChoices: {
+        idea, access: "open", pageOutline: outline,
+        requests: requested ? ["Lägg till en sida där besökare kan boka tid för rådgivning direkt på sajten."] : [],
+        features: selected ? [{ id: "calcom-booking", label: "Tidsbokning", status: "Vald" }] : [],
+        design: { id: "starter-neutral", label: "Neutral", scaffoldId: "base-nextjs", headingFont: "Geist", bodyFont: "Geist", dark: true, colors: {} },
+      } }, "site");
+      const message = scenario === "saved legacy order" ? [
+        idea,
+        `Startsidan som kunden har sett i skissen: ${outline.headline}. ${outline.intro}`,
+        `${outline.collectionTitle}. Låt besökaren välja två alternativ och jämföra dem. Dessa är illustrativa exempel: ` +
+          outline.items.map(({ name, detail }) => `${name} – ${detail}`).join(" / ") +
+          ". Märk exempeldata tydligt. Hitta inte på kundbetyg eller finansiella uppgifter.",
+        "Använd Geist för rubriker och Geist för brödtext.",
+        "Besökare får lämna omdömen utan konto.",
+      ].join("\n\n") : order.prompt;
+      expect(detectFollowUpCapabilities(message, { mode: "init" }).capabilityIds.includes("booking")).toBe(requested || sketchBookingKeyword);
+      expect(buildRoutePlan({ prompt: message, resolvedScaffold: null, generationMode: "init", buildIntent: "website" })
+        .routes.map(({ path }) => path)).toContain("/booking");
+
+      vi.mocked(tryGenerateServerAutoBrief).mockResolvedValueOnce(null as never);
+      vi.mocked(resolveConfiguredEnvKeys).mockResolvedValueOnce(new Set());
+      vi.mocked(resolveOrchestrationBase).mockImplementationOnce(async (input) => {
+        const actual = await import("@/lib/gen/orchestrate/resolve-base");
+        return actual.resolveOrchestrationBase({ ...input, embeddingScaffoldMatch: false }, { includeRemoteUiRecipes: false });
+      });
+      vi.mocked(finalizeOrchestrationPrompts).mockImplementationOnce(async () => { throw new Error("keyless generation boundary"); });
+      await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message, meta: { ...buildInitBuildChoicesMeta(order.choices), scaffoldMode: "manual", buildMethod: "freeform" } }),
+      }));
+
+      const briefPrompt = vi.mocked(tryGenerateServerAutoBrief).mock.calls[0][0].prompt;
+      expect(briefPrompt).toContain("Låt besökaren välja två alternativ och jämföra dem.");
+      expect(briefPrompt).toContain("Besökare får lämna omdömen utan konto.");
+      expect(briefPrompt).toContain("Använd Geist för rubriker och Geist för brödtext.");
+      expect(briefPrompt).not.toContain("Exempelbank");
+      const [base, input] = vi.mocked(finalizeOrchestrationPrompts).mock.calls[0];
+      expect(base.routePlan.routes.some(({ path }) => path === "/booking")).toBe(requested);
+      expect([...base.dossierRequestedCapabilities, ...(base.mutedCapabilities ?? [])].includes("booking")).toBe(requested || selected);
+      expect(input.initBuildChoices?.variantId).toBe("starter-neutral");
+      expect(input.initBuildChoices?.excludedDossierIds).toEqual(["clerk-auth", "supabase-auth"]);
+      expect(input.customInstructions).toContain("Only implement actions, pages and integrations if requested outside that copy or selected by the customer.");
+      for (const { name, detail } of outline.items) {
+        expect(input.prompt).toContain(name);
+        expect(input.prompt).toContain(detail);
+      }
+    },
+  );
+
   it("passes the same structured choices and auto color decision to the server brief", async () => {
     await handleCreateChatStreamPost(new Request("https://example.com/api/engine/chats/stream", {
       method: "POST", headers: { "content-type": "application/json" },

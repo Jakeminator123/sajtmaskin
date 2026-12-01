@@ -375,6 +375,8 @@ export interface OrchestrationBase {
    * legacy fallbacks; selected dossiers are a subset of this list.
    */
   dossierRequestedCapabilities: string[];
+  /** Explicit instruction selections for this version's Byggblock record. */
+  instructionDossierIds?: string[];
   /**
    * Integration capabilities the prompt asked for that the F2 mute removed
    * from this round (`filterDossierCapabilitiesForPromptWithMutes`). Empty in

@@ -57,6 +57,7 @@ function runParams() {
     chatId: "chat_1",
     baseVersion,
     baseFiles,
+    baseFilesRevision: "1".repeat(32),
     ops,
     appProjectId: null,
   };
@@ -136,6 +137,8 @@ describe("runQuickEdit — textändring blir en ny minorversion", () => {
     expect(options).toMatchObject({
       editKind: "quick_edit",
       parentVersionId: "ver_base",
+      sourceVersionId: "ver_base",
+      sourceFilesRevision: "1".repeat(32),
       lifecycleStage: "design",
     });
     // Den nya versionen bär den ändrade filen ...

@@ -49,7 +49,7 @@ import {
   suppressTier3StrippedImportFindings,
 } from "@/lib/gen/verify/verifier-pass";
 import { dropResolvedVerifierFindings } from "@/lib/gen/verify/stale-verifier-findings";
-import { classifyVerifierFindingSeverity } from "@/lib/gen/preview/should-start-preview";
+import { classifyVerifierFindingSeverity, isBuildBreakingFinding } from "@/lib/gen/preview/should-start-preview";
 import { runDeterministicImportRepair } from "@/lib/gen/autofix/deterministic-import-repair";
 import { appendErrorLogEvent } from "@/lib/logging/error-log-rag";
 import {
@@ -120,8 +120,9 @@ export async function runVerifierPhase(params: {
   resolvedScaffold: ScaffoldManifest | null;
   repairPassIndex: number;
   contentForVersion: string;
-  /** Rebuild the persisted candidate before judging any changed content. */
-  prepareCandidate: (content: string, source: "llm" | "mechanical") => Promise<string>;
+  /** Prepare a candidate for review. Only accept() publishes it to the caller. */
+  prepareCandidate: (content: string, source: "llm" | "mechanical") =>
+    Promise<{ content: string; preflightRegressed: boolean; accept: () => string }>;
   onProgress?: FinalizeProgressCallback;
   runAutoFix: (content: string) => Promise<AutoFixResult>;
   repairLedger?: RepairLedger;
@@ -165,7 +166,8 @@ export async function runVerifierPhase(params: {
   // Guarded on an actual change so the no-op path leaves content untouched.
   const domFixed = applyDeterministicDomJsxFix(contentForVersion, chatId);
   if (domFixed !== contentForVersion) {
-    contentForVersion = await prepareCandidate(domFixed, "mechanical");
+    const candidate = await prepareCandidate(domFixed, "mechanical");
+    if (!candidate.preflightRegressed) contentForVersion = candidate.accept();
   }
 
   const verifierStartedAt = Date.now();
@@ -175,8 +177,12 @@ export async function runVerifierPhase(params: {
     "error",
   );
   try {
+    // The stage rides along on every pass below: the review must judge a
+    // design preview by the design contract (labelled demo flows are expected).
+    const previewPolicy = params.buildSpec?.previewPolicy;
     const rawFindings = await runVerifierPass(contentForVersion, {
       resolvedTier: verifierTier,
+      previewPolicy,
     });
     devLogAppend("in-progress", {
       type: "verifier-pass",
@@ -240,7 +246,8 @@ export async function runVerifierPhase(params: {
             diagnostics,
             { previewPolicy: params.buildSpec?.previewPolicy },
           );
-          if (repair.fixed) {
+          const candidate = repair.fixed ? await prepareCandidate(repair.content, "mechanical") : null;
+          if (candidate && !candidate.preflightRegressed) {
             // Adopt the repaired content whenever the catalog committed a
             // change: `fixed` is receipt-guarded per file (post-injection
             // dedupe + parse-regression revert), and only KNOWN-module
@@ -248,7 +255,7 @@ export async function runVerifierPhase(params: {
             // finding mixing a fixable name (toast) with an unresolvable one
             // kept `staleCheck.dropped` empty, which used to throw the
             // correct imports away — the LLM gate then redid catalog work.
-            contentForVersion = await prepareCandidate(repair.content, "mechanical");
+            contentForVersion = candidate.accept();
             mechanicallyReprepared = true;
             // The stale-check stays fail-closed for the BLOCKING LIST:
             // `checkUndefinedJsxSymbols` only sees JSX tags, so toast/z/
@@ -384,7 +391,7 @@ export async function runVerifierPhase(params: {
       const timeout = setTimeout(() => abort.abort(), resolveVerifierRerunTimeoutMs());
       try {
         const confirmation = await runVerifierPass(contentForVersion, {
-          resolvedTier: verifierTier, abortSignal: abort.signal,
+          resolvedTier: verifierTier, abortSignal: abort.signal, previewPolicy,
         });
         verifierBlockingFindings = didVerifierLlmComplete(confirmation)
           ? dropResolvedVerifierFindings(
@@ -440,11 +447,24 @@ export async function runVerifierPhase(params: {
           ledger: repairLedger,
         });
         const repaired = repairGate.result;
+        // `requiredFiles` is every path a finding's sentence mentions, so it
+        // also holds files that are only cited as context ("… the prop
+        // declared in components/business-navigator.tsx"). The fixer prompt
+        // says "return only changed files", so a correct repair leaves those
+        // out and comes back `partial`. Requiring `success` here discarded
+        // 13 of 13 repairs in prod chat 92c84c88 without ever testing them.
+        // Complete files are a repair; the confirmation rerun below decides
+        // whether it helped. A response with truncated files stays unused.
+        const repairUsable =
+          repaired.success ||
+          (repaired.partial &&
+            repaired.fixedFiles.length > 0 &&
+            repaired.incompleteFiles.length === 0);
         let rerunBlockingCount: number | null = null;
         let rerunDurationMs: number | null = null;
-        if (repaired.success && repaired.fixedContent) {
+        if (repairUsable && repaired.fixedContent) {
           const reFixed = await runAutoFix(repaired.fixedContent);
-          contentForVersion = await prepareCandidate(reFixed.fixedContent, "llm");
+          const candidate = await prepareCandidate(reFixed.fixedContent, "llm");
 
           // Re-run the verifier ONCE on the fixed content to confirm the
           // LLM actually addressed the blocking finding. Without this we
@@ -465,9 +485,10 @@ export async function runVerifierPhase(params: {
             // Same policy filter as the first pass — without it a tier-3
             // finding that F2 suppressed up front would reappear here and
             // block the version after an otherwise successful fix.
-            const rerunPass = await runVerifierPass(contentForVersion, {
+            const rerunPass = await runVerifierPass(candidate.content, {
               resolvedTier: verifierTier,
               abortSignal: rerunAbort.signal,
+              previewPolicy,
             });
             // Provider/timeout/invalid structured output used to return only
             // deterministic findings (often []). That looked like “LLM found
@@ -490,13 +511,25 @@ export async function runVerifierPhase(params: {
               });
               const rerunStale = dropResolvedVerifierFindings(
                 rerunRaw.blocking,
-                parseCodeProject(contentForVersion).files,
+                parseCodeProject(candidate.content).files,
                 { classes: ["package-json"] },
               );
               const rerunFindings = { ...rerunRaw, blocking: rerunStale.kept };
               rerunDurationMs = Date.now() - rerunStartedAt;
               rerunBlockingCount = rerunFindings.blocking.length;
-              verifierBlockingFindings = rerunFindings.blocking;
+              const introducedBuildBlocker = rerunFindings.blocking.some((finding) =>
+                isBuildBreakingFinding(finding) && !findings.blocking.some((before) =>
+                  before.id === finding.id && before.detail === finding.detail,
+                ),
+              );
+              if (rerunBlockingCount < findings.blocking.length && !introducedBuildBlocker && !candidate.preflightRegressed) {
+                contentForVersion = candidate.accept();
+                verifierBlockingFindings = rerunFindings.blocking;
+                fixerImproved = true;
+              } else if (candidate.content === contentForVersion) {
+                // The rerun judged the same files that will be persisted.
+                verifierBlockingFindings = rerunFindings.blocking;
+              }
               devLogAppend("in-progress", {
                 type: "verifier_rerun_after_fix",
                 chatId,
@@ -532,11 +565,6 @@ export async function runVerifierPhase(params: {
         // even when re-run findings GREW from 2 → 3. Anchor `success` (and
         // `fixerImproved`) on the rerun count instead so telemetry matches
         // observable reality.
-        const fixerOutcomeSuccess =
-          repaired.success &&
-          rerunBlockingCount !== null &&
-          rerunBlockingCount < findings.blocking.length;
-        fixerImproved = fixerOutcomeSuccess;
         devLogAppend("in-progress", {
           type: "verifier-pass.fixer",
           chatId,
@@ -544,9 +572,11 @@ export async function runVerifierPhase(params: {
           findingsAfterRerun: rerunBlockingCount,
           rerunDurationMs,
           fixerImproved,
-          success: fixerOutcomeSuccess,
+          success: fixerImproved,
           partial: repaired.partial,
           repairGateSuccess: repaired.success,
+          repairUsed: fixerImproved,
+          omittedRequiredFiles: repaired.missingFiles,
           scaffoldId: resolvedScaffold?.id ?? null,
         });
         // Phase 3.1 producer — emit a "fixed" / "still-failing" row per
@@ -603,7 +633,7 @@ export async function runVerifierPhase(params: {
         // without guessing from copy. Status only — not a gate change.
         onProgress?.("verifier", {
           phase:
-            rerunBlockingCount === 0
+            fixerImproved && rerunBlockingCount === 0
               ? "fixed"
               : fixerImproved
                 ? "fix-partial"

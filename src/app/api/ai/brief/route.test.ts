@@ -28,10 +28,11 @@ vi.mock("@/lib/builder/site-brief-generation", async importOriginal => ({
 }));
 
 import { getLlmUsageContext } from "@/lib/observability/llm-usage";
+import { formatStudioPageCopy } from "@/lib/builder/studio-page-outline";
 import { POST } from "./route";
 
-function request() {
-  return new Request("http://localhost/api/ai/brief", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: "Testfika", model: "gpt-5.6-sol" }) });
+function request(prompt = "Testfika") {
+  return new Request("http://localhost/api/ai/brief", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, model: "gpt-5.6-sol" }) });
 }
 
 beforeEach(() => {
@@ -48,6 +49,17 @@ beforeEach(() => {
   }));
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+it("keeps illustrated third-party services out of the brief while preserving the requested comparison", async () => {
+  const prompt = "Jämför servicealternativ och låt gäster lämna omdömen.";
+  const pageCopy = formatStudioPageCopy({ mode: "comparison", headline: "Jämför alternativ", intro: "Välj två.", collectionTitle: "Exempel", items: [
+    { name: "Kontoret", detail: "Boka ett möte på kontoret." },
+    { name: "Telefonen", detail: "Ring kundservice." },
+  ] });
+  const response = await POST(request(`${prompt}\n\n${pageCopy}`));
+  expect(response.status).toBe(200);
+  expect(generateSiteBriefObject).toHaveBeenCalledWith(expect.objectContaining({ prompt }));
+});
 
 describe("brief cost receipt", () => {
   it("cannot turn a rejected receipt into an unbilled cache hit on the next request", async () => {

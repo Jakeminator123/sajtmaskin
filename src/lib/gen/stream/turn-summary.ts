@@ -24,10 +24,12 @@ import { appendStreamWarning, splitTrailingStreamWarning } from "@/lib/builder/s
  * quoted back. The receipt only knows that the version is SAVED: it never
  * says the change is visible — the preview may show it minutes later.
  * Honest about what was NOT applied (shrink guard, structural guard), about
- * a blocked preview, and, on the first build, about invented business facts.
- * File names and automatic repairs go in a trailing paragraph that starts
- * with `TURN_SUMMARY_TECHNICAL_PREFIX`; the chat folds it into the
- * details drawer. Stored as plain text, so old messages render as before.
+ * a blocked preview, about what the automatic check found and could not fix,
+ * and, on the first build, about invented business facts.
+ * File names, automatic repairs and the unfixed findings go in a trailing
+ * paragraph that starts with `TURN_SUMMARY_TECHNICAL_PREFIX`; the chat folds
+ * it into the details drawer. Stored as plain text, so old messages render
+ * as before.
  */
 
 /**
@@ -74,6 +76,19 @@ export type TurnSummaryInput = {
   rejectedStructural?: ReadonlyArray<{ file: string }> | null;
   /** Preview was blocked before boot (preflight). */
   previewBlocked?: boolean;
+  /**
+   * What the automatic check still reports after its fix loop. Without it
+   * the receipt said "Klart" 13 versions in a row while header and footer
+   * links stayed dead, and the owner asked for the same fix four times
+   * (prod chat 92c84c88, 2026-11-26..30).
+   *
+   * The caller passes real findings only. Nothing is filtered here: finding
+   * ids are free text chosen by the review model, so an id list cannot tell
+   * noise from defects. Noise is kept out at the source instead — the review
+   * is told what a design preview is allowed to leave unwired
+   * (`buildVerifierSystemPrompt`).
+   */
+  unresolvedFindings?: ReadonlyArray<{ id: string; detail: string }> | null;
 };
 
 /** Lenient `files_json` reader: bad JSON or a non-array yields no files (→ no summary). */
@@ -295,6 +310,45 @@ function smallFixesSentence(count: number): string {
   return `Jag rättade ${count === 1 ? "ett småfel" : `${count} småfel`} i koden automatiskt (sådant som saknade importer).`;
 }
 
+/** Findings spelled out in the technical paragraph before "Och N till". */
+const NAMED_FINDINGS_MAX = 3;
+/** A finding is free text from the check and can run to a paragraph. */
+const FINDING_DETAIL_MAX_CHARS = 160;
+
+/**
+ * One line per finding. Whitespace is collapsed because a detail can span
+ * several lines (bullet lists), and a blank line inside the technical
+ * paragraph would push the rest of it out of the details drawer.
+ */
+function unresolvedFindingTexts(
+  findings: ReadonlyArray<{ id: string; detail: string }> | null | undefined,
+): string[] {
+  return (findings ?? []).flatMap((finding) => {
+    const text = String(finding?.detail ?? "").replace(/\s+/g, " ").trim();
+    const fallback = String(finding?.id ?? "").trim();
+    return text || fallback ? [text || fallback] : [];
+  });
+}
+
+function unresolvedFindingsSentence(count: number): string {
+  return `Min automatiska kontroll hittade ${count === 1 ? "en sak" : `${count} saker`} som jag inte lyckades rätta — säg till om du vill att jag försöker igen.`;
+}
+
+function clipFindingText(text: string): string {
+  if (text.length > FINDING_DETAIL_MAX_CHARS) {
+    return `${text.slice(0, FINDING_DETAIL_MAX_CHARS).trimEnd()}…`;
+  }
+  return /[.!?…]$/.test(text) ? text : `${text}.`;
+}
+
+function unresolvedFindingsDetail(texts: ReadonlyArray<string>): string {
+  const named = texts.slice(0, NAMED_FINDINGS_MAX).map(clipFindingText);
+  const rest = texts.length - named.length;
+  const list =
+    named.length === 1 ? named[0] : named.map((text, i) => `(${i + 1}) ${text}`).join(" ");
+  return `Kvar att rätta: ${list}${rest > 0 ? ` Och ${rest} till.` : ""}`;
+}
+
 function uniqueLabels(labels: ReadonlyArray<string> | null | undefined): string[] {
   return Array.from(
     new Set((labels ?? []).map((label) => String(label ?? "").trim()).filter(Boolean)),
@@ -307,12 +361,21 @@ function joinSwedish(items: ReadonlyArray<string>): string {
   return `${items.slice(0, -1).join(", ")} och ${items[items.length - 1]}`;
 }
 
+function formatSummary(sentences: string[], technical: string[]): string {
+  const body = sentences.join(" ");
+  return technical.length > 0
+    ? `${body}\n\n${TURN_SUMMARY_TECHNICAL_PREFIX} ${technical.join(" ")}`
+    : body;
+}
+
 /**
- * Build the summary. Returns `null` when there is nothing meaningful to say
- * (no files at all), so callers can skip the append instead of persisting an
- * empty paragraph.
+ * Build the fallback and the outcome-only suffix used when the model already
+ * explained the change. Both carry the same merge and verifier results.
  */
-export function buildTurnSummary(input: TurnSummaryInput): string | null {
+export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
+  fallbackSummary: string | null;
+  outcomeSummary: string | null;
+} {
   const {
     generationMode,
     repairPassIndex = 0,
@@ -324,13 +387,20 @@ export function buildTurnSummary(input: TurnSummaryInput): string | null {
     rejectedShrinks,
     rejectedStructural,
     previewBlocked = false,
+    unresolvedFindings,
   } = input;
 
-  if (!files || files.length === 0) return null;
+  if (!files || files.length === 0) return { fallbackSummary: null, outcomeSummary: null };
 
   const changes = summarizeVersionChanges(files, previousFiles);
   const sentences: string[] = [];
   const technical: string[] = [];
+  const outcomeSentences: string[] = [];
+  const outcomeTechnical: string[] = [];
+  const addOutcome = (sentence: string) => {
+    sentences.push(sentence);
+    outcomeSentences.push(sentence);
+  };
   const dossiers = uniqueLabels(dossierLabels);
   const dossierPhrase =
     dossiers.length === 1 ? `byggblocket ${dossiers[0]}` : `byggblocken ${joinSwedish(dossiers)}`;
@@ -386,16 +456,28 @@ export function buildTurnSummary(input: TurnSummaryInput): string | null {
     ...(rejectedStructural ?? []).map((entry) => basename(entry.file)),
   ]);
   if (kept.length > 0) {
-    sentences.push(
+    addOutcome(
       `Obs: jag behöll den tidigare versionen av ${joinSwedish(kept)} eftersom den nya såg ut att ta bort befintligt innehåll — säg till om du faktiskt vill ha bort det.`,
     );
   }
 
   if (autofixFixCount > 0) technical.push(smallFixesSentence(autofixFixCount));
 
+  // After "what I kept" (which qualifies what changed) and before the preview
+  // sentence, so the receipt still ends on the next step. Only on a turn the
+  // owner asked for: the invitation to try again answers their request, and
+  // an automatic repair pass keeps its one-line receipt.
+  const unresolved = isRepair ? [] : unresolvedFindingTexts(unresolvedFindings);
+  if (unresolved.length > 0) {
+    addOutcome(unresolvedFindingsSentence(unresolved.length));
+    const detail = unresolvedFindingsDetail(unresolved);
+    technical.push(detail);
+    outcomeTechnical.push(detail);
+  }
+
   // The receipt knows the version is saved, not that the preview shows it.
   if (previewBlocked) {
-    sentences.push(
+    addOutcome(
       "Förhandsvisningen kunde inte startas för den här versionen — jag behöver rätta koden först.",
     );
   } else if (isInit) {
@@ -410,10 +492,14 @@ export function buildTurnSummary(input: TurnSummaryInput): string | null {
     );
   }
 
-  const body = sentences.join(" ");
-  return technical.length > 0
-    ? `${body}\n\n${TURN_SUMMARY_TECHNICAL_PREFIX} ${technical.join(" ")}`
-    : body;
+  return {
+    fallbackSummary: formatSummary(sentences, technical),
+    outcomeSummary: outcomeSentences.length > 0 ? formatSummary(outcomeSentences, outcomeTechnical) : null,
+  };
+}
+
+export function buildTurnSummary(input: TurnSummaryInput): string | null {
+  return buildTurnSummaryReceipt(input).fallbackSummary;
 }
 
 /**
@@ -446,24 +532,25 @@ function attachStreamWarningOnce(body: string, warning: string | null): string {
 }
 
 /**
- * Chat message = explanation (final prose, else adequate raw prose, else the
- * fallback) kept apart from the rebuilt files. A trailing stream warning is
- * attached once. File bytes stay in `rebuiltContent`.
+ * Keep the explanation (final prose, recovered raw prose, or fallback) apart
+ * from the rebuilt files. Append runtime outcomes even when there is prose.
+ * Attach a trailing stream warning once.
  */
 export function composePersistedAssistantContent(input: {
   rawContent: string;
   rebuiltContent: string;
   fallbackSummary: string | null;
+  outcomeSummary?: string | null;
 }): { content: string; turnSummary: string | null } {
   const raw = splitTrailingStreamWarning(String(input.rawContent ?? ""));
   const rebuilt = splitTrailingStreamWarning(String(input.rebuiltContent ?? ""));
   const finalProse = extractUsefulModelProse(rebuilt.body);
   const recoveredProse = finalProse ? null : extractUsefulModelProse(raw.body);
-  const turnSummary = finalProse || recoveredProse ? null : input.fallbackSummary;
+  const turnSummary = finalProse || recoveredProse ? input.outcomeSummary ?? null : input.fallbackSummary;
 
   let body = rebuilt.body;
   if (!finalProse && recoveredProse) body = joinExplanationAndFiles(recoveredProse, rebuilt.body);
-  else if (!finalProse) body = appendTurnSummary(rebuilt.body, turnSummary);
+  body = appendTurnSummary(body, turnSummary);
 
   return {
     content: attachStreamWarningOnce(body, rebuilt.warning ?? raw.warning),

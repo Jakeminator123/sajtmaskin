@@ -4,6 +4,7 @@ import { StudioCustomerPage } from "./studio-customer-page";
 import { applyFollowUp, createInitialVersion } from "../_lib/mock-data";
 import { comparisonDraft, sketchOrder } from "../_lib/studio-order";
 import { decodeSketch, saveSketch, sketchSnapshot } from "../_lib/studio-storage";
+import { splitStudioPageCopy } from "@/lib/builder/studio-page-outline";
 import { readAdviceReply } from "@/lib/openclaw/alina-advice";
 
 const idea = "En sajt där besökare kan jämföra och betygsätta banker.";
@@ -43,10 +44,17 @@ it("validerar Alinas visuella svar och bevarar den klickade skissen i den sparad
   saveSketch("test-sketch", changed, "site");
   const stored = decodeSketch(sketchSnapshot("test-sketch"))!.version;
   const order = sketchOrder(stored, "site");
-  expect(order.prompt).toContain("Bank B – Sparande och digital service");
-  expect(order.prompt).toContain("Min egen rubrik");
+  const copy = splitStudioPageCopy(order.prompt);
+  expect(copy?.customerPrompt).toContain("Min egen rubrik");
+  for (const bank of outline.items) {
+    expect(copy?.pageCopy).toContain(bank.name);
+    expect(copy?.pageCopy).toContain(bank.detail);
+    expect(copy?.customerPrompt).not.toContain(bank.name);
+  }
   expect(order.choices.excludedDossierIds).toContain("supabase-auth");
-  expect(sketchOrder(stored, "site", false).prompt).not.toContain("Bank B –");
+  const withoutOutline = sketchOrder(stored, "site", false).prompt;
+  expect(splitStudioPageCopy(withoutOutline)).toBeNull();
+  expect(withoutOutline).not.toContain("Bank B");
   const shorter = applyFollowUp(stored, "Kortare text", "hero");
   expect(shorter.sketchChoices?.pageOutline?.intro).toBe("Utforska bankerna sida vid sida.");
   expect(sketchOrder(shorter).prompt).toContain("Utforska bankerna sida vid sida.");

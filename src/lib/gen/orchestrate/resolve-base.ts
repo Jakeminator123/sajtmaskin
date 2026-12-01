@@ -3,6 +3,7 @@
  * dossier selection without building the full system prompt. Moved verbatim
  * from `src/lib/gen/orchestrate.ts` (structural split, no behavior change).
  */
+import { detectRequestedDossierIds } from "@/lib/builder/dossier-id-request";
 import { detectCapabilityRemoval } from "@/lib/builder/follow-up-capability-removal";
 import { getExcludedFeatureRoutePaths } from "../route-plan/route-patterns";
 import { scopeExcludedFeaturePages } from "../route-plan/planning-helpers";
@@ -59,8 +60,11 @@ import {
   resolveShadcnUiRecipes,
   type ShadcnUiRecipe,
 } from "../data/shadcn-ui-recipes";
+import { MAX_UI_RECIPES_PER_GENERATION } from "../data/shadcn-ui-recipe-limits";
 import {
+  dossierIsInstructionOnly,
   getDossierById,
+  getInstructionOnlyCapabilities,
   isExplicitDossierChoice,
   normalizeCapabilityId,
   resolveCapabilitiesPresentInVersion,
@@ -203,9 +207,15 @@ export async function resolveOrchestrationBase(
     !initBuildChoices?.dossierIds?.includes("gallery-lightbox") &&
     excludesImageGallery(capabilityRemovalPrompt);
   const excludedFeatures = excludeBriefGallery ? [...excluded.capabilities, "gallery-lightbox"] : excluded.capabilities;
+  const instructionOnlyCapabilities = getInstructionOnlyCapabilities();
   const scopedBrief = filterRemovedCapabilitiesFromBriefSummary(
     inputBrief as Record<string, unknown> | null,
-    [...removedCapabilities, ...(excludeBriefGallery ? ["gallery-lightbox"] : []), ...excluded.signals],
+    [
+      ...removedCapabilities,
+      ...(resolvedMode === "followUp" ? instructionOnlyCapabilities : []),
+      ...(excludeBriefGallery ? ["gallery-lightbox"] : []),
+      ...excluded.signals,
+    ],
   );
   const { brief, excludedRoutePaths: excludedFeatureRoutePaths } = scopeExcludedFeaturePages(
     scopedBrief, getExcludedFeatureRoutePaths(excludedFeatures), excludedFeatures,
@@ -275,7 +285,7 @@ export async function resolveOrchestrationBase(
     : resolveShadcnUiRecipes({
         capabilities,
         prompt: intentSourcePrompt,
-        maxRecipes: 3,
+        maxRecipes: MAX_UI_RECIPES_PER_GENERATION,
       }).catch(() => []);
   let uiRecipes: ShadcnUiRecipe[] = [];
   let resolvedUiRecipes = false;
@@ -717,6 +727,7 @@ export async function resolveOrchestrationBase(
   let dossierSelection: DossierSelectionResult | null = null;
   let dossierIntegrationDecisions: OrchestrationBase["dossierIntegrationDecisions"] = [];
   let dossierRequestedCapabilities: string[] = [];
+  let instructionDossierIds: string[] = [];
   let mutedCapabilities: string[] = [];
   let mutedDossierIds: string[] = [];
   // File evidence from the base version — one computation, two consumers: the
@@ -728,7 +739,8 @@ export async function resolveOrchestrationBase(
   if (FEATURES.useDossierPipeline) {
     try {
       const rawDossierPrompt = input.rawPrompt ?? input.capabilitiesPrompt ?? input.prompt;
-      const explicitCapabilityIds = detectFollowUpCapabilities(rawDossierPrompt, { mode: resolvedMode }).capabilityIds;
+      const directDetection = detectFollowUpCapabilities(rawDossierPrompt, { mode: resolvedMode });
+      const explicitCapabilityIds = directDetection.capabilityIds;
       const inferredCapabilityIds = resolveDossierCapabilitiesFromInferredCapabilities(capabilities, {
         formsAreAuthOnly: !explicitCapabilityIds.includes("contact-form") && hasOnlyAuthenticationForms(rawDossierPrompt),
       });
@@ -757,6 +769,19 @@ export async function resolveOrchestrationBase(
       const pickedCapabilities = pickedDossiers.map((entry) => entry.capability);
       // Physics uses the existing renderer dossier as its shell.
       if (pickedCapabilities.includes("physics-3d")) pickedCapabilities.push("visual-3d");
+      const explicitInstructionCapabilities = new Set([
+        ...(directDetection.referencesExistingCapability || input.capabilityModifyHint
+          ? []
+          : explicitCapabilityIds),
+        ...detectRequestedDossierIds(rawDossierPrompt).flatMap((id) => {
+          const entry = getDossierById(id);
+          return entry ? [entry.capability] : [];
+        }),
+        ...attachmentCapabilityIds,
+        ...pickedCapabilities,
+        ...readdedCapabilities,
+        ...(initBuildChoices?.heroChoice?.kind === "video" ? ["video-embed"] : []),
+      ].map(normalizeCapabilityId).filter((id) => instructionOnlyCapabilities.has(id)));
       const mergedCapsRaw = Array.from(
         new Set([
           ...briefCapsArray.map((c) => c.toLowerCase()),
@@ -765,10 +790,16 @@ export async function resolveOrchestrationBase(
           ...attachmentCapabilityIds,
           ...pickedCapabilities,
           ...(initBuildChoices?.heroChoice?.kind === "video" ? ["video-embed"] : []),
+          ...explicitInstructionCapabilities,
         ]),
       );
       const promptFilter = filterDossierCapabilitiesForPromptWithMutes({
-        capabilities: mergedCapsRaw.filter((id) => !excluded.signals.has(id) && !excluded.capabilities.includes(normalizeCapabilityId(id))),
+        capabilities: mergedCapsRaw.filter((id) => {
+          const capability = normalizeCapabilityId(id);
+          return !excluded.signals.has(id) && !excluded.capabilities.includes(capability) &&
+            (resolvedMode === "init" || !instructionOnlyCapabilities.has(capability) ||
+              explicitInstructionCapabilities.has(capability));
+        }),
         explicitCapabilities: pickedCapabilities,
         prompt: rawDossierPrompt,
         previewPolicy: buildSpec.previewPolicy,
@@ -841,7 +872,9 @@ export async function resolveOrchestrationBase(
           input.followUpContract?.removedCapabilities ?? []
         )
           .map(normalizeCapabilityId)
-          .filter((capability) => !readdedCapabilities.includes(capability));
+          .filter((capability) =>
+            !readdedCapabilities.includes(capability) && !instructionOnlyCapabilities.has(capability),
+          );
         const inactiveCapabilities = new Set([
           ...removedCapabilities,
           ...durableRemovedCapabilities,
@@ -852,12 +885,17 @@ export async function resolveOrchestrationBase(
           ...inferredCapabilityIds,
           ...callerProvidedCapabilityIds,
           ...attachmentCapabilityIds,
+          ...explicitInstructionCapabilities,
           // Durable approvals (review round 2, fix 5): capabilities the user
           // explicitly approved in an EARLIER F3 round, persisted on the
           // snapshot. Without these, approve → build-incomplete (no file
           // evidence yet) → the next round's scope drops the capability again.
           ...f3ApprovedCapabilities,
-        ].filter((capability) => !isRemovedCapability(capability));
+        ].filter((capability) => {
+          const id = normalizeCapabilityId(capability);
+          return !isRemovedCapability(id) &&
+            (!instructionOnlyCapabilities.has(id) || explicitInstructionCapabilities.has(id));
+        });
         const activeFileEvidenceCapabilities = fileEvidenceCapabilities.filter(
           (capability) => !isRemovedCapability(capability),
         );
@@ -936,6 +974,12 @@ export async function resolveOrchestrationBase(
       preGenerationContracts.contracts = integrationPlan.contracts;
       dossierSelection = integrationPlan.dossierSelection;
       dossierIntegrationDecisions = integrationPlan.decisions;
+      instructionDossierIds = dossierSelection.selected
+        .filter(({ entry }) =>
+          dossierIsInstructionOnly(entry) &&
+          explicitInstructionCapabilities.has(normalizeCapabilityId(entry.capability)),
+        )
+        .map(({ entry }) => entry.id);
       if (dossierSelection.selected.length > 0) {
         console.info("[orchestrate] dossiers_selected", {
           count: dossierSelection.selected.length,
@@ -1003,6 +1047,7 @@ export async function resolveOrchestrationBase(
     serializeMode: resolvedSerializeMode,
     uiRecipes,
     dossierRequestedCapabilities,
+    instructionDossierIds,
     mutedCapabilities,
     mutedDossierIds,
     fileEvidenceCapabilities,

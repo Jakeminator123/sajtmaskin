@@ -62,6 +62,7 @@ export async function runQuickEdit(params: {
   chatId: string;
   baseVersion: Version;
   baseFiles: CodeFile[];
+  baseFilesRevision: string | null;
   ops: QuickEditOp[];
   appProjectId: string | null;
   summary?: string;
@@ -148,6 +149,8 @@ export async function runQuickEdit(params: {
       {
         editKind: "quick_edit",
         parentVersionId,
+        sourceVersionId: baseVersion.id,
+        sourceFilesRevision: params.baseFilesRevision,
         lifecycleStage,
         selectedDossierEnvKeys,
       },

@@ -76,50 +76,132 @@ export function isNonTextContentFile(file: Pick<CodeFile, "path" | "content" | "
   return false;
 }
 
-function scoreFilePriority(path: string): number {
-  // Imported repos (v0-templates / ZIP imports) often keep the app under
-  // `src/` — score those files as if the prefix weren't there so the home
-  // page / layout / globals of a `src/app/` repo still lead the context.
-  const normalized = path.startsWith("src/") ? path.slice("src/".length) : path;
-  if (normalized === "app/page.tsx" || normalized === "pages/index.tsx") return 0;
-  if (normalized === "app/layout.tsx") return 1;
-  if (normalized === "app/globals.css") return 2;
-  if (normalized.startsWith("app/") || normalized.startsWith("pages/")) return 3;
-  if (normalized.startsWith("components/")) return 4;
-  return 5;
+/**
+ * Imported repos (v0-templates / ZIP imports) often keep the app under `src/`.
+ * Rank and resolve those files as if the prefix weren't there, so the home
+ * page / layout / globals of a `src/app/` repo still lead the context.
+ */
+function withoutSrcPrefix(path: string): string {
+  const normalized = path.replace(/\\/g, "/").replace(/^\.\//, "");
+  return normalized.startsWith("src/") ? normalized.slice("src/".length) : normalized;
 }
 
-function compareByPriority(a: CodeFile, b: CodeFile): number {
-  const priorityDelta = scoreFilePriority(a.path) - scoreFilePriority(b.path);
-  if (priorityDelta !== 0) return priorityDelta;
-  return a.path.localeCompare(b.path);
-}
+const LOCAL_IMPORT_RE = /from\s+["'](@\/[^"']+|\.{1,2}\/[^"']+)["']/g;
+const IMPORT_RESOLUTION_SUFFIXES = ["", ".tsx", ".ts", ".jsx", ".js", "/index.tsx", "/index.ts"];
 
-function buildContentSections(files: CodeFile[], maxChars: number): string {
-  const sections: string[] = ["## Current File Contents", ""];
-  let current = sections.join("\n");
-
-  for (const file of files) {
-    if (isNonTextContentFile(file)) continue;
-
-    const block = [
-      `### ${file.path}`,
-      "",
-      "```",
-      file.content,
-      "```",
-      "",
-    ].join("\n");
-
-    if ((current + block).length > maxChars) {
-      break;
+/** Project files a file imports directly, in import order. */
+function resolveLocalImports(file: CodeFile, knownPaths: ReadonlySet<string>): string[] {
+  const fromPath = withoutSrcPrefix(file.path);
+  const fromDir = fromPath.includes("/") ? fromPath.slice(0, fromPath.lastIndexOf("/")) : "";
+  const resolved: string[] = [];
+  for (const match of (file.content ?? "").matchAll(LOCAL_IMPORT_RE)) {
+    const specifier = match[1];
+    let base: string;
+    if (specifier.startsWith("@/")) {
+      base = specifier.slice(2);
+    } else {
+      const segments = fromDir ? fromDir.split("/") : [];
+      for (const part of specifier.split("/")) {
+        if (part === "." || part === "") continue;
+        if (part === "..") segments.pop();
+        else segments.push(part);
+      }
+      base = segments.join("/");
     }
+    const hit = IMPORT_RESOLUTION_SUFFIXES.map((suffix) => `${base}${suffix}`).find((candidate) =>
+      knownPaths.has(candidate),
+    );
+    if (hit && !resolved.includes(hit)) resolved.push(hit);
+  }
+  return resolved;
+}
 
-    sections.push(`### ${file.path}`, "", "```", file.content, "```", "");
-    current = sections.join("\n");
+/**
+ * Order in which files compete for a full-content slot.
+ *
+ * The model can only edit well what it can read. A follow-up that says "move
+ * the button in the header" used to reach the model without the header: slots
+ * went to `app/robots.ts`, `app/sitemap.ts` and an API route, because every
+ * file under `app/` outranked every component. The model then rewrote the
+ * header blind and the site lost its logo (prod chat 92c84c88, 2026-11-28).
+ *
+ * The order follows what a visitor sees, by structure and not by file name:
+ *
+ * 0–2  home page, root layout, global stylesheet
+ * 3    what the root layout imports — header, footer and providers, on every page
+ * 4    what the home page imports
+ * 5    other rendered files under `app/` / `pages/`
+ * 6    components
+ * 7    everything else (lib, hooks, config)
+ * 8    `app/` files that render nothing: route handlers, robots, sitemap
+ */
+export function orderContentCandidates(files: CodeFile[]): CodeFile[] {
+  const byPath = new Map(files.map((file) => [withoutSrcPrefix(file.path), file]));
+  const knownPaths = new Set(byPath.keys());
+  const importRank = new Map<string, { rank: number; index: number }>();
+  const rankImportsOf = (path: string, rank: number) => {
+    const file = byPath.get(path);
+    if (!file) return;
+    resolveLocalImports(file, knownPaths).forEach((imported, index) => {
+      if (!importRank.has(imported)) importRank.set(imported, { rank, index });
+    });
+  };
+  rankImportsOf("app/layout.tsx", 3);
+  rankImportsOf("app/page.tsx", 4);
+  rankImportsOf("pages/index.tsx", 4);
+
+  const rankOf = (path: string): { rank: number; index: number } => {
+    if (path === "app/page.tsx" || path === "pages/index.tsx") return { rank: 0, index: 0 };
+    if (path === "app/layout.tsx") return { rank: 1, index: 0 };
+    if (path === "app/globals.css") return { rank: 2, index: 0 };
+    const imported = importRank.get(path);
+    if (imported) return imported;
+    if (path.startsWith("app/") || path.startsWith("pages/")) {
+      return { rank: /\.(?:ts|js|mjs|cjs)$/.test(path) ? 8 : 5, index: 0 };
+    }
+    if (path.startsWith("components/")) return { rank: 6, index: 0 };
+    return { rank: 7, index: 0 };
+  };
+
+  return [...files].sort((a, b) => {
+    const left = rankOf(withoutSrcPrefix(a.path));
+    const right = rankOf(withoutSrcPrefix(b.path));
+    return left.rank - right.rank || left.index - right.index || a.path.localeCompare(b.path);
+  });
+}
+
+/**
+ * Pinned files first, then candidates in order until `maxFiles` are shown.
+ * A file that does not fit the remaining budget is skipped, not a stop sign:
+ * one large page must not hide every smaller file behind it.
+ */
+function buildContentSections(
+  pinned: CodeFile[],
+  candidates: CodeFile[],
+  maxFiles: number,
+  maxChars: number,
+): string {
+  const sections: string[] = ["## Current File Contents", ""];
+  let currentLength = sections.join("\n").length;
+  let shown = 0;
+
+  const tryAdd = (file: CodeFile) => {
+    if (isNonTextContentFile(file)) return;
+    const block = [`### ${file.path}`, "", "```", file.content, "```", ""];
+    const blockLength = block.join("\n").length + 1;
+    if (currentLength + blockLength > maxChars) return;
+    sections.push(...block);
+    currentLength += blockLength;
+    shown += 1;
+  };
+
+  for (const file of pinned) tryAdd(file);
+  for (const file of candidates) {
+    if (shown >= maxFiles) break;
+    tryAdd(file);
   }
 
-  return current.trim();
+  return shown > 0 ? sections.join("\n").trim() : "";
 }
 
 export function buildFileContext(options: FileContextOptions): FileContext {
@@ -204,18 +286,18 @@ export function buildFileContext(options: FileContextOptions): FileContext {
       pinnedSelection.push(match);
       seenPaths.add(path);
     }
-    const remaining = [...files]
-      .filter((f) => !seenPaths.has(f.path) && !isNonTextContentFile(f))
-      .sort(compareByPriority);
-    // Fill up to maxFilesWithContent text slots; pinned text files always fit.
-    const textSlotBudget = Math.max(0, maxFilesWithContent);
-    const prioritizedFiles = [
-      ...pinnedSelection,
-      ...remaining.slice(0, Math.max(0, textSlotBudget - pinnedSelection.length)),
-    ];
+    const remaining = orderContentCandidates(files.filter((file) => !isNonTextContentFile(file)))
+      .filter((file) => !seenPaths.has(file.path));
     const contentBudget = maxChars - summary.length - 2;
-    if (contentBudget > 300 && prioritizedFiles.length > 0) {
-      const contentSections = buildContentSections(prioritizedFiles, contentBudget);
+    if (contentBudget > 300) {
+      // Up to maxFilesWithContent text slots; pinned files are shown first and
+      // are not held back by the slot count.
+      const contentSections = buildContentSections(
+        pinnedSelection,
+        remaining,
+        Math.max(0, maxFilesWithContent),
+        contentBudget,
+      );
       if (contentSections) {
         summary = `${summary}\n\n${contentSections}`;
       }
