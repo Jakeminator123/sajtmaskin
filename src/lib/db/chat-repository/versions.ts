@@ -24,6 +24,8 @@ import {
   updateInstructionDossierIds,
 } from "@/lib/gen/dossiers/instruction-selection";
 
+import { QuickEditBaseChangedError } from "@/lib/gen/quick-edit/types";
+
 const MAX_VERSION_INSERT_RETRIES = 3;
 
 function readVersionAssistantParts(executor: typeof db, chatId: string, versionId: string) {
@@ -156,6 +158,8 @@ export async function addAssistantMessageAndCreateDraftVersion(
     /** Actual resolved file source, separate from the F3 anchor and minor-version group. */
     sourceVersionId?: string | null;
     sourceFilesRevision?: string | null;
+    /** When the caller requires the source to remain the preferred chat head. */
+    requirePreferredQuickEditBase?: boolean;
     instructionDossierSelection?: { selectedIds: unknown; removedCapabilities: unknown };
     /**
      * Selected dossiers' declared env keys, persisted on the version row so
@@ -186,6 +190,31 @@ export async function addAssistantMessageAndCreateDraftVersion(
     thinking,
   } = options;
   return database.transaction(async (tx) => {
+    const executor = tx as unknown as typeof db;
+    const sourceId = options.sourceVersionId;
+    const sourceRevision = options.sourceFilesRevision;
+    if (editKind === "quick_edit" && sourceId) {
+      // Match the chat -> version lock order used when allocating a version.
+      // Keeping both through the insert prevents a queued edit from forking
+      // a preferred head or persisting a snapshot read before verification.
+      await tx.select({ id: engineChats.id }).from(engineChats)
+        .where(eq(engineChats.id, chatId)).for("no key update");
+      const [source] = await readVersionAssistantParts(executor, chatId, sourceId)
+        .for("share", { of: engineVersions });
+      if (!source || (source.filesRevision ?? null) !== (sourceRevision ?? null)) {
+        throw new QuickEditBaseChangedError("stale_base_revision");
+      }
+      if (options.requirePreferredQuickEditBase) {
+        const versions = await tx.select({
+          id: engineVersions.id, versionNumber: engineVersions.versionNumber,
+          createdAt: engineVersions.createdAt, releaseState: engineVersions.releaseState,
+          verificationState: engineVersions.verificationState,
+        }).from(engineVersions).where(eq(engineVersions.chatId, chatId));
+        if (selectPreferredEngineVersion(versions)?.id !== sourceId) {
+          throw new QuickEditBaseChangedError("stale_base_version");
+        }
+      }
+    }
     const messageId = uuid();
     await tx.insert(engineMessages).values({
       id: messageId,
@@ -201,8 +230,6 @@ export async function addAssistantMessageAndCreateDraftVersion(
       .set({ updatedAt: new Date() })
       .where(eq(engineChats.id, chatId));
 
-    // Drizzle `tx` is a transaction-scoped client with the same insert/select surface as `db`.
-    const executor = tx as unknown as typeof db;
     const version = await insertDraftVersionRow(executor, {
       chatId,
       messageId,
@@ -225,8 +252,6 @@ export async function addAssistantMessageAndCreateDraftVersion(
         filesRevision: version.files_revision,
       });
     }
-    const sourceId = options.sourceVersionId;
-    const sourceRevision = options.sourceFilesRevision;
     const sourceQuery = sourceId ? readVersionAssistantParts(executor, chatId, sourceId) : null;
     // Keep a matched source stable through the version/assistant transaction.
     // Prompt assembly checks the revision again to catch later in-place edits.

@@ -692,6 +692,8 @@ export function useAutoFix(
 
                 const messageOptions: MessageOptions = {
                   engineBaseVersionIdOverride: payload.versionId,
+                  ...(typeof payload.meta?.agentActionId === "string" && { agentActionId: payload.meta.agentActionId }),
+                  ...(typeof payload.meta?.agentCustomerTurnId === "string" && { agentCustomerTurnId: payload.meta.agentCustomerTurnId }),
                   promptSourceMeta: {
                     sourceKind: "autofix",
                     isTechnical: true,

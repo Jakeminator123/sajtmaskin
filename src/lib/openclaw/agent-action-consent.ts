@@ -45,18 +45,6 @@ export const AGENT_MISSION_ACTION_BUDGET = 3;
  */
 export const AGENT_MISSION_RESULT_TTL_MS = 30 * 60 * 1000;
 
-/**
- * Byggströmmen som för uppdraget vidare måste ha startat i anslutning till
- * agentens åtgärd. Väntan markeras i samma stund som åtgärden skickas, så
- * strömmen startar alltid EFTER markeringen: direkt för ett direktbygge, några
- * sekunder senare för en reparation (den skickas som en händelse och samlar
- * först sitt underlag). Utanför fönstret hör strömmen till något annat — till
- * exempel ett bygge användaren själv startade efter en reparation som aldrig
- * kom igång. `LEAD` täcker bara klockans upplösning mellan två effekter.
- */
-export const AGENT_MISSION_STREAM_LEAD_MS = 2_000;
-export const AGENT_MISSION_STREAM_LAG_MS = 90_000;
-
 export type AgentActionDenial =
   /** Svaret hittades inte, eller ingen användartur föregår det. */
   | "no-user-turn"
@@ -83,7 +71,7 @@ export interface AgentActionConsent {
 const missionActionCounts = new Map<string, number>();
 /** Turer (riktiga eller interna) som redan besvarats med en automatisk åtgärd. */
 const answeredTurns = new Set<string>();
-let awaitingMissionResult: { missionTurnId: string; scopeKey: string; at: number } | null = null;
+let awaitingMissionResult: { missionTurnId: string; scopeKey: string; at: number; actionId?: string; versionId?: string } | null = null;
 
 function denied(
   denial: AgentActionDenial,
@@ -191,8 +179,19 @@ export function markMissionAwaitingResult(
   missionTurnId: string,
   scopeKey: string,
   now: number = Date.now(),
+  actionId?: string,
 ): void {
-  awaitingMissionResult = { missionTurnId, scopeKey, at: now };
+  awaitingMissionResult = { missionTurnId, scopeKey, at: now, actionId };
+}
+
+/** Bind a persistence receipt to the exact action that requested the build. */
+export function bindMissionResultVersion(
+  missionTurnId: string, scopeKey: string, actionId: string, versionId: string,
+): void {
+  const waiting = awaitingMissionResult;
+  if (waiting?.missionTurnId === missionTurnId && waiting.scopeKey === scopeKey && waiting.actionId === actionId && !waiting.versionId) {
+    waiting.versionId = versionId;
+  }
 }
 
 /**
@@ -208,8 +207,9 @@ export function hasMissionAwaitingResult(scopeKey: string, now: number = Date.no
 }
 
 /** Släpp väntan: bygget startade aldrig, avbröts, eller uppdraget återkallades. */
-export function clearMissionAwaitingResult(missionTurnId?: string): void {
-  if (!missionTurnId || awaitingMissionResult?.missionTurnId === missionTurnId) {
+export function clearMissionAwaitingResult(missionTurnId?: string, actionId?: string): void {
+  if ((!missionTurnId || awaitingMissionResult?.missionTurnId === missionTurnId) &&
+      (!actionId || awaitingMissionResult?.actionId === actionId)) {
     awaitingMissionResult = null;
   }
 }
@@ -222,26 +222,21 @@ export function clearMissionAwaitingResult(missionTurnId?: string): void {
 export function takeMissionContinuation(input: {
   messages: readonly OpenClawMessage[];
   scopeKey: string;
-  /** När byggströmmen som gav resultatet startade (klientklocka). */
-  streamStartedAt: number | null;
+  versionId: string;
+  actionId?: string;
   now?: number;
 }): { missionTurnId: string; remaining: number } | null {
   const waiting = awaitingMissionResult;
   if (!waiting) return null;
-  // En annan chatts väntan rörs inte: ett byggresultat här får inte tyst
-  // avsluta ett uppdrag där. Tidsgränsen och strömfönstret skyddar den chatten.
   if (waiting.scopeKey !== input.scopeKey) return null;
+  const matches = Boolean(waiting.actionId && waiting.actionId === input.actionId && waiting.versionId === input.versionId);
+  if (!matches) return null;
   awaitingMissionResult = null;
   const now = input.now ?? Date.now();
   if (now - waiting.at > AGENT_MISSION_RESULT_TTL_MS) return null;
-  if (
-    input.streamStartedAt === null ||
-    input.streamStartedAt < waiting.at - AGENT_MISSION_STREAM_LEAD_MS ||
-    input.streamStartedAt > waiting.at + AGENT_MISSION_STREAM_LAG_MS
-  ) {
-    return null;
-  }
-  if (!isLiveConsentTurn(input.messages.find((message) => message.id === waiting.missionTurnId))) {
+  const latestCustomer = input.messages.findLast((message) =>
+    message.role === "user" && classifyAgentMessage(message) === "chat");
+  if (latestCustomer?.id !== waiting.missionTurnId || !isLiveConsentTurn(latestCustomer)) {
     return null;
   }
   const remaining = remainingMissionActions(waiting.missionTurnId);

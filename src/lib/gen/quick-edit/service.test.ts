@@ -32,6 +32,7 @@ vi.mock("@/lib/utils/debug", () => ({
 }));
 
 import { runQuickEdit } from "./service";
+import { QuickEditBaseChangedError } from "./types";
 import type { Version } from "@/lib/db/chat-repository-pg";
 
 const baseVersion = {
@@ -51,6 +52,17 @@ const ops = [
     replace: "new",
   },
 ];
+
+it("returns a stale revision conflict and never touches preview when the repository declines the snapshot under lock", async () => {
+  acquireVersionLease.mockResolvedValueOnce({ runId: "owned" });
+  releaseVersionLease.mockResolvedValueOnce(true);
+  addAssistantMessageAndCreateDraftVersion.mockRejectedValueOnce(new QuickEditBaseChangedError("stale_base_revision"));
+  await expect(runQuickEdit(runParams())).resolves.toMatchObject({ ok: false, reason: "stale_base_revision" });
+  expect(releaseVersionLease).toHaveBeenCalledWith("ver_base", "owned");
+  expect(tryPatchPreviewSession).not.toHaveBeenCalled();
+  expect(startPreviewSession).not.toHaveBeenCalled();
+  vi.clearAllMocks();
+});
 
 function runParams() {
   return {

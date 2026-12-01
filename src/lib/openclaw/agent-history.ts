@@ -15,6 +15,7 @@ import { useOpenClawStore, type OpenClawMessage } from "@/lib/openclaw/openclaw-
 import { classifyAgentMessage, type AgentMessageKind } from "@/lib/openclaw/agent-message-kind";
 import { isBuilderWelcomeScope } from "@/lib/builder/studio-ui";
 import { isFirstBuildReference, isSocialMessage } from "@/lib/builder/composer-route";
+import { describeQuickEditReceipt, quickEditReceiptSchema, type QuickEditReceipt } from "./quick-edit-receipt";
 import { parseOpenClawMessage } from "./text-field-actions";
 
 export interface PersistedAgentMessage {
@@ -26,7 +27,10 @@ export interface PersistedAgentMessage {
   meta: {
     anchorBuilderMessageId?: string | null;
     anchorBuilderMessageIndex?: number | null;
-    builderTarget?: { chatId: string; versionId: string } | null;
+    builderTarget?: OpenClawMessage["builderTarget"];
+    turnId?: string;
+    originatingTurnId?: string;
+    quickEditReceipt?: QuickEditReceipt;
   } | null;
 }
 
@@ -41,6 +45,7 @@ const persistedIds = new Set<string>();
 // A normal project navigation never calls this function.
 let welcomeHistory: { chatId: string; messages: OpenClawMessage[] } | null = null;
 const unconfirmedWelcome = new Map<string, OpenClawMessage[]>();
+const unconfirmedReceipts = new Map<string, OpenClawMessage[]>();
 
 function studioWelcomeMessages(): OpenClawMessage[] {
   const state = useOpenClawStore.getState();
@@ -88,6 +93,11 @@ function clampContent(content: string): string {
     : content;
 }
 
+function hydrateQuickEditReceipt(row: PersistedAgentMessage): Pick<OpenClawMessage, "quickEditReceipt"> {
+  const parsed = quickEditReceiptSchema.safeParse(row.meta?.quickEditReceipt);
+  return parsed.success ? { quickEditReceipt: parsed.data } : {};
+}
+
 export function toStoreMessage(row: PersistedAgentMessage): OpenClawMessage {
   const createdAt = Date.parse(row.createdAt);
   return {
@@ -102,6 +112,9 @@ export function toStoreMessage(row: PersistedAgentMessage): OpenClawMessage {
         ? row.meta.anchorBuilderMessageIndex
         : undefined,
     builderTarget: row.meta?.builderTarget ?? null,
+    ...(row.meta?.turnId ? { turnId: row.meta.turnId } : {}),
+    ...(row.meta?.originatingTurnId ? { originatingTurnId: row.meta.originatingTurnId } : {}),
+    ...hydrateQuickEditReceipt(row),
     hydrated: true,
   };
 }
@@ -119,6 +132,9 @@ export function toPersistedPayload(message: OpenClawMessage): Omit<PersistedAgen
       anchorBuilderMessageId: message.anchorBuilderMessageId ?? null,
       anchorBuilderMessageIndex: message.anchorBuilderMessageIndex ?? null,
       builderTarget: message.builderTarget ?? null,
+      ...(message.turnId ? { turnId: message.turnId } : {}),
+      ...(message.originatingTurnId ? { originatingTurnId: message.originatingTurnId } : {}),
+      ...(message.quickEditReceipt ? { quickEditReceipt: message.quickEditReceipt } : {}),
     },
   };
 }
@@ -157,7 +173,17 @@ export async function hydrateAgentHistory(
     if (!isStillCurrent()) return 0;
     const rows = data.messages.filter(isPersistedAgentMessage);
     for (const row of rows) persistedIds.add(row.id);
-    const messages = rows.map(toStoreMessage);
+    const messageIds = new Set(rows.map((row) => row.id));
+    const receipts = new Map<string, QuickEditReceipt>();
+    const messages = rows.map(toStoreMessage).filter((message) => {
+      const receipt = message.quickEditReceipt;
+      if (!receipt || !messageIds.has(receipt.actionId) || receipt.actionId === message.id) return true;
+      receipts.set(receipt.actionId, receipt);
+      return false;
+    }).map((message) => {
+      const receipt = receipts.get(message.id);
+      return receipt ? { ...message, quickEditReceipt: receipt } : message;
+    });
     useOpenClawStore.getState().hydrateMessages(messages);
     return messages.length;
   } catch {
@@ -177,7 +203,7 @@ export async function persistAgentMessages(
   messages: readonly OpenClawMessage[],
 ): Promise<boolean> {
   const pending = unconfirmedWelcome.get(chatId) ?? [];
-  const ordered = new Map([...pending, ...messages.filter((message) => !message.hydrated)].map((message) => [message.id, message]));
+  const ordered = new Map([...pending, ...(unconfirmedReceipts.get(chatId) ?? []), ...messages.filter((message) => !message.hydrated)].map((message) => [message.id, message]));
   const fresh = [...ordered.values()].filter(
     (message) =>
       !persistedIds.has(message.id) && message.content.trim().length > 0,
@@ -193,11 +219,13 @@ export async function persistAgentMessages(
       // nästa anrop (nästa avslutade tur) skickar dem igen.
       for (const message of batch) persistedIds.delete(message.id);
       allPersisted = false;
-    } else if (unconfirmedWelcome.has(chatId)) {
+    } else {
       const confirmed = new Set(batch.map((message) => message.id));
-      const remaining = (unconfirmedWelcome.get(chatId) ?? []).filter((message) => !confirmed.has(message.id));
-      if (remaining.length) unconfirmedWelcome.set(chatId, remaining);
-      else unconfirmedWelcome.delete(chatId);
+      for (const queue of [unconfirmedWelcome, unconfirmedReceipts]) {
+        const remaining = (queue.get(chatId) ?? []).filter((message) => !confirmed.has(message.id));
+        if (remaining.length) queue.set(chatId, remaining);
+        else queue.delete(chatId);
+      }
     }
   }
   return allPersisted;
@@ -218,8 +246,34 @@ async function postBatch(chatId: string, batch: readonly OpenClawMessage[]): Pro
   }
 }
 
+/** A result is appended separately because the historical assistant row is immutable. */
+export function recordQuickEditReceipt(chatId: string, scopeKey: string, receipt: QuickEditReceipt): void {
+  const live = useOpenClawStore.getState();
+  const related = live.scopeKey === scopeKey ? live.messages.find((message) => message.id === receipt.actionId) : undefined;
+  if (related) {
+    useOpenClawStore.setState((state) => ({
+      messages: state.messages.map((message) => message.id === receipt.actionId ? { ...message, quickEditReceipt: receipt } : message),
+    }));
+  }
+  const row: OpenClawMessage = {
+    id: `${receipt.actionId.slice(0, 76)}:quick-edit:${crypto.randomUUID()}`,
+    timestamp: Date.now(),
+    role: "assistant",
+    content: describeQuickEditReceipt(receipt),
+    kind: "chat",
+    ...(related && {
+      anchorBuilderMessageId: related.anchorBuilderMessageId,
+      anchorBuilderMessageIndex: related.anchorBuilderMessageIndex,
+    }),
+    quickEditReceipt: receipt,
+  };
+  unconfirmedReceipts.set(chatId, [...(unconfirmedReceipts.get(chatId) ?? []), row]);
+  void persistAgentMessages(chatId, []);
+}
+
 export function resetAgentHistoryForTests(): void {
   welcomeHistory = null;
   unconfirmedWelcome.clear();
+  unconfirmedReceipts.clear();
   persistedIds.clear();
 }

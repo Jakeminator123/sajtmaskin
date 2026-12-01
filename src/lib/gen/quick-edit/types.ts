@@ -51,6 +51,12 @@ export type QuickEditOp =
       tagName: string;
     };
 
+export class QuickEditBaseChangedError extends Error {
+  constructor(public readonly reason: "stale_base_version" | "stale_base_revision") {
+    super(reason);
+  }
+}
+
 export type QuickEditFailureReason =
   | "no_base_files"
   | "empty_ops"
@@ -63,6 +69,8 @@ export type QuickEditFailureReason =
   | "integrations_base"
   /** Base version is owned by an active verify/repair lease — retry shortly (M#qe1). */
   | "base_busy"
+  | "stale_base_version"
+  | "stale_base_revision"
   /** Lease table / DB could not be proven — retry, never continue unlocked (L4). */
   | "lease_unavailable"
   /** `delete_jsx_node` against a file/locator that cannot carry a JSX node. */

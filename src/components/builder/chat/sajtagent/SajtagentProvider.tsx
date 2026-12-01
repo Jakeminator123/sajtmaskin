@@ -30,6 +30,7 @@ import {
   type OpenClawMessage,
 } from "@/lib/openclaw/openclaw-store";
 import {
+  bindMissionResultVersion,
   hasMissionAwaitingResult,
   takeMissionContinuation,
 } from "@/lib/openclaw/agent-action-consent";
@@ -38,8 +39,8 @@ import { hydrateOpenClawPowersForChat } from "@/lib/openclaw/persist-openclaw-po
 import {
   buildPostBuildDigestPrompt,
   decidePostBuildDigest,
-  type PostBuildDigestSnapshot,
 } from "@/lib/openclaw/post-build-digest";
+import { BUILDER_VERSION_SAVED_EVENT, type BuilderVersionSavedDetail } from "@/lib/builder/builder-version-saved-event";
 import { useOpenClawChat, type OpenClawSendOptions } from "@/components/openclaw/useOpenClawChat";
 import { useOpenClawArmedContinuation } from "@/components/openclaw/useOpenClawArmedContinuation";
 import { parseOpenClawMessage } from "@/lib/openclaw/text-field-actions";
@@ -293,7 +294,7 @@ export function SajtagentProvider({
     agentMessagesRef.current = agentMessages;
   }, [agentMessages]);
   useEffect(() => {
-    if (agentStreaming || !chatId || !lastAgentMessageId) return;
+    if (agentStreaming || !chatId || !scopeMatchesChat || !lastAgentMessageId) return;
     const agentMessagesNow = agentMessagesRef.current;
     const last = agentMessagesNow[agentMessagesNow.length - 1];
     if (!last || last.id !== lastAgentMessageId) return;
@@ -317,10 +318,14 @@ export function SajtagentProvider({
     if (readRoundsRef.current.userMessageId !== lastUserChatId) {
       readRoundsRef.current = { userMessageId: lastUserChatId, rounds: 0, limitSent: false };
     }
+    const versionId = last.builderTarget?.versionId ?? activeVersionIdRef.current;
+    if (!versionId || (last.builderTarget && last.builderTarget.chatId !== chatId)) return;
     const internalOptions: OpenClawSendOptions = {
       allowArming: false,
       countTowardCampaignQuota: false,
       internal: true,
+      builderTarget: { chatId, versionId, filesRevision: last.builderTarget?.filesRevision },
+      originatingTurnId: last.originatingTurnId ?? lastUserChatId ?? undefined,
     };
     if (readRoundsRef.current.rounds >= READ_FILES_MAX_ROUNDS) {
       // Taket sägs en gång per fråga; därefter ignoreras fler läsförfrågningar
@@ -333,20 +338,22 @@ export function SajtagentProvider({
       return;
     }
 
-    const versionId = last.builderTarget?.versionId ?? activeVersionIdRef.current;
     let cancelled = false;
     inFlightReadIdRef.current = last.id;
     void (async () => {
       let files: ReadableFile[] = [];
       try {
-        const url = versionId
-          ? `${engineChatBaseUrl(chatId)}/files?versionId=${encodeURIComponent(versionId)}`
-          : `${engineChatBaseUrl(chatId)}/files`;
+        const url = `${engineChatBaseUrl(chatId)}/files?versionId=${encodeURIComponent(versionId)}`;
         const res = await fetch(url);
         const data = (await res.json().catch(() => null)) as {
           files?: Array<{ name?: unknown; content?: unknown }>;
+          versionId?: string;
+          filesRevision?: string | null;
         } | null;
-        if (res.ok && Array.isArray(data?.files)) {
+        const expectedRevision = last.builderTarget?.filesRevision;
+        if (res.ok && Array.isArray(data?.files) && (!data.versionId || data.versionId === versionId) &&
+            (expectedRevision === undefined || expectedRevision === data.filesRevision)) {
+          internalOptions.builderTarget = { chatId, versionId, filesRevision: data.filesRevision };
           files = data.files
             .filter(
               (file): file is { name: string; content: string } =>
@@ -359,7 +366,7 @@ export function SajtagentProvider({
       } finally {
         if (inFlightReadIdRef.current === last.id) inFlightReadIdRef.current = null;
       }
-      if (cancelled || chatIdRef.current !== chatId) return;
+      if (cancelled || chatIdRef.current !== chatId || !useOpenClawStore.getState().scopeKey.endsWith(`::${chatId}`)) return;
       const turn = buildReadFilesTurn(selectRequestedFiles(files, action.paths));
       // Hanterat och räknat först när turen faktiskt nått servern: ett utskick
       // som aldrig startade (agenten hann börja strömma igen) lämnar svaret
@@ -369,112 +376,69 @@ export function SajtagentProvider({
         onDispatchOutcome: (outcome) => {
           if (outcome === "not-started") return;
           handledReadIdsRef.current.add(last.id);
-          readRoundsRef.current.rounds += 1;
+          if (readRoundsRef.current.userMessageId === lastUserChatId) readRoundsRef.current.rounds += 1;
         },
       });
     })();
     return () => {
       cancelled = true;
     };
-  }, [lastAgentMessageId, agentStreaming, chatId]);
+  }, [lastAgentMessageId, agentStreaming, chatId, scopeMatchesChat]);
 
-  // «Nästa bästa steg» efter ett bygge (E6). Ren beslutsmodul; här finns bara
-  // strömkanterna och utskicket. En väckning kräver att en builder-ström setts
-  // i chatten och att den gav en ny version — samma regel som continuation.
-  const lastDigestVersionIdRef = useRef<string | null>(null);
-  const streamTrackRef = useRef<{
-    chatId: string | null;
-    wasStreaming: boolean;
-    streamed: boolean;
-    versionIdAtStreamStart: string | null;
-    /** Klientklocka när strömmen startade — binder resultatet till agentens åtgärd. */
-    streamStartedAt: number | null;
-  }>({
-    chatId,
-    wasStreaming: false,
-    streamed: false,
-    versionIdAtStreamStart: null,
-    streamStartedAt: null,
-  });
+  // Use only receipts emitted when the builder stream actually saves a version.
+  // A later promotion, even while another user turn is running, belongs to that receipt.
+  const [savedBuild, setSavedBuild] = useState<BuilderVersionSavedDetail | null>(null);
+  const completedDigestRef = useRef<BuilderVersionSavedDetail | null>(null);
   useEffect(() => {
-    const track = streamTrackRef.current;
-    if (track.chatId !== chatId) {
-      track.chatId = chatId;
-      track.wasStreaming = false;
-      track.streamed = false;
-      track.versionIdAtStreamStart = null;
-      track.streamStartedAt = null;
-      lastDigestVersionIdRef.current = null;
-    }
-    if (isAnyStreaming && !track.wasStreaming) {
-      track.streamed = true;
-      track.versionIdAtStreamStart = activeVersionId;
-      track.streamStartedAt = Date.now();
-    }
-    track.wasStreaming = isAnyStreaming;
-
-    if (!available) return;
-    const next: PostBuildDigestSnapshot = {
-      chatId,
-      activeVersionId,
-      versionStatus: activeVersionStatus,
-      versionIsLatest: activeVersionIsLatest,
-      isStreaming: isAnyStreaming,
+    const onSaved = (event: Event) => {
+      const detail = (event as CustomEvent<BuilderVersionSavedDetail>).detail;
+      if (!detail?.versionId || !detail.chatId) return;
+      setSavedBuild(detail);
     };
+    window.addEventListener(BUILDER_VERSION_SAVED_EVENT, onSaved);
+    return () => window.removeEventListener(BUILDER_VERSION_SAVED_EVENT, onSaved);
+  }, []);
+  useEffect(() => {
+    if (!available || !scopeMatchesChat || !savedBuild || savedBuild.chatId !== chatId) return;
+    if (completedDigestRef.current?.chatId === chatId &&
+        completedDigestRef.current.versionId === savedBuild.versionId) return;
     const live = useOpenClawStore.getState();
-    // Continuation owns this build result. Do not enqueue a second summary
-    // once its own agent reply settles and releases the streaming lock.
-    if (!isAnyStreaming && live.armedContinuation) {
-      track.streamed = false;
-      return;
+    if (savedBuild.actionId && savedBuild.turnId) {
+      bindMissionResultVersion(savedBuild.turnId, live.scopeKey, savedBuild.actionId, savedBuild.versionId);
     }
-    // Ett uppdrag som väntar på sitt byggresultat väcker agenten även när
-    // användaren stängt av kommentaren efter bygget: agenten startade bygget
-    // och måste få se hur det gick.
     const decision = decidePostBuildDigest({
-      next,
+      next: { chatId, activeVersionId, versionStatus: activeVersionStatus, versionIsLatest: activeVersionIsLatest, isStreaming: isAnyStreaming },
       enabled: digestEnabled || hasMissionAwaitingResult(live.scopeKey),
       agentStreaming: live.isStreaming,
-      continuationActive: live.armedContinuation !== null,
-      lastDigestVersionId: lastDigestVersionIdRef.current,
-      streamedSinceLastDigest: track.streamed,
-      versionIdAtStreamStart: track.versionIdAtStreamStart,
+      continuationActive: false,
+      lastDigestVersionId: null,
+      savedVersionId: savedBuild.versionId,
     });
     if (decision.kind !== "digest") return;
-    lastDigestVersionIdRef.current = decision.versionId;
-    track.streamed = false;
-    // Orkestrering: startade agenten själv det här bygget inom ett uppdrag med
-    // steg kvar får svaret agera direkt (laga, fortsätta). Ett bygge användaren
-    // beställde själv ger alltid bara ett besked.
-    // Väntan förbrukas av det här byggresultatet även när befogenheten att
-    // agera är avstängd. Annars låg den kvar, och ett senare bygge i samma
-    // chatt kunde ärva uppdraget när befogenheten slogs på igen.
+    completedDigestRef.current = savedBuild;
     const taken = takeMissionContinuation({
       messages: live.messages,
       scopeKey: live.scopeKey,
-      streamStartedAt: track.streamStartedAt,
+      actionId: savedBuild.actionId,
+      versionId: savedBuild.versionId,
     });
+    if (live.armedContinuation) return;
     const continuation = readOpenClawPowers().armedAutonomy ? taken : null;
-    // Kommentaren är avstängd och det fanns inget uppdrag att föra vidare.
     if (!digestEnabled && !continuation) return;
     void sendRef.current(
-      buildPostBuildDigestPrompt({ versionStatus: decision.versionStatus, continuation }),
+      buildPostBuildDigestPrompt({ ...savedBuild, versionStatus: decision.versionStatus, continuation }),
       {
         allowArming: false,
         countTowardCampaignQuota: false,
         internal: true,
+        builderTarget: { chatId: savedBuild.chatId, versionId: savedBuild.versionId },
+        originatingTurnId: savedBuild.turnId,
         ...(continuation ? { mission: { rootTurnId: continuation.missionTurnId } } : {}),
       },
     );
   }, [
-    available,
-    chatId,
-    activeVersionId,
-    activeVersionStatus,
-    activeVersionIsLatest,
-    isAnyStreaming,
-    digestEnabled,
-    agentStreaming,
+    available, scopeMatchesChat, chatId, activeVersionId, activeVersionStatus, activeVersionIsLatest,
+    isAnyStreaming, digestEnabled, agentStreaming, savedBuild,
   ]);
 
   const value = useMemo<SajtagentContextValue>(
