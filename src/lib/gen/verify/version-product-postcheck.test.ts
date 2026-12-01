@@ -74,7 +74,7 @@ describe("wrapper and held core", () => {
     vi.stubEnv("VERCEL_ENV", "preview");
     const liveReview = {
       status: "skipped", reason: "pilot_incomplete_views",
-      pilot: { route: "/", designRevision: "a".repeat(64), functionStatus: "passed",
+      pilot: { evidenceRevision: 1, route: "/", designRevision: "a".repeat(64), functionStatus: "passed",
         designStatus: "unverified", viewports: ["desktop"] },
     };
     mocks.lookup.mockResolvedValue({ kind: "settled", runId: "product1", status: "passed" });

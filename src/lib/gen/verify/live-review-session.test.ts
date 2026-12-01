@@ -293,6 +293,35 @@ describe("finishLiveReviewSession", () => {
     expect(deleteScreenshotUrls).toHaveBeenCalledWith(screenshots);
   });
 
+  it.each([undefined, 1] as const)("refreshes the function verdict when using cached design (%s)", async (evidenceRevision) => {
+    const designPlan: DesignPlan = {
+      revision: "a".repeat(64), origin: "customer", composition: null, routes: ["/besok"],
+      site: null, primaryAction: null, sectionDecisions: [], excludedCapabilities: [], assets: [],
+    };
+    const cached: LiveReviewResult = {
+      ...completed,
+      screenshots: { desktopUrl: "https://example.test/desktop.jpg", mobileUrl: "https://example.test/mobile.jpg" },
+      pilot: { evidenceRevision, route: "/besok", designRevision: designPlan.revision,
+        functionStatus: "passed", designStatus: "passed", viewports: ["desktop", "mobile"] },
+    };
+    const beginPaidAttempt = vi.fn();
+    const result = await finishLiveReviewSession({ ...heldSession(), earlyResult: cached }, {
+      ...heldInput, designPlan, pilot: { route: "/besok", functionStatus: "mismatch" },
+    }, { beginPaidAttempt });
+    if (evidenceRevision) {
+      expect(result).toMatchObject({
+        status: "completed", decision: { verdict: "advisory" },
+        pilot: { functionStatus: "mismatch", designStatus: "passed" },
+      });
+    } else {
+      expect(result).toMatchObject({
+        status: "skipped", reason: "pilot_incomplete_views",
+        pilot: { functionStatus: "mismatch", designStatus: "unverified", viewports: [] },
+      });
+    }
+    expect(beginPaidAttempt).not.toHaveBeenCalled();
+  });
+
   it("passes the exact versionsholder to reservation before starting the critic", async () => {
     const session = heldSession();
     const beginPaidAttempt = vi.fn(async () => 1);

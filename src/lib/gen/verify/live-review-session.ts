@@ -20,16 +20,17 @@ import {
   type LiveReviewGrantRecord,
 } from "@/lib/openclaw/live-review-access";
 import { LIVE_REVIEW_CLAIM_WAIT_MS, LIVE_REVIEW_MAX_MODEL_ATTEMPTS, skippedLiveReviewResult } from "./live-review-claim";
-import { hasCompletePilotPair, maybeAttachLiveReview, shouldRunLiveReview, withPilotAssessment } from "./live-review";
+import { hasCompletePilotPair, maybeAttachLiveReview, shouldRunLiveReview, withFreshPilotFunction, withPilotAssessment } from "./live-review";
 import type { DesignPlan } from "@/lib/builder/design-plan";
-import type {
-  LiveReviewResult,
-  LiveReviewScreenshotSet,
-  ProductDomSummary,
-  ReviewFinding,
-  UserRequestPinSource,
-  PilotReviewInput,
-  LiveReviewBaseline,
+import {
+  PILOT_EVIDENCE_REVISION,
+  type LiveReviewResult,
+  type LiveReviewScreenshotSet,
+  type ProductDomSummary,
+  type ReviewFinding,
+  type UserRequestPinSource,
+  type PilotReviewInput,
+  type LiveReviewBaseline,
 } from "./live-review-types";
 
 export interface LiveReviewSession {
@@ -169,12 +170,14 @@ export async function finishLiveReviewSession(
 ): Promise<LiveReviewResult> {
   const withEvidence = (result: LiveReviewResult) => {
     if (!input.pilot) return result;
-    const screenshots = result.status === "completed" ? result.screenshots : input.screenshots;
-    if (result.status === "completed" && result.pilot?.designRevision === input.designPlan?.revision &&
-      result.pilot?.route === input.pilot.route && hasCompletePilotPair(screenshots)) return result;
+    if (result.status === "completed" && result.pilot?.evidenceRevision === PILOT_EVIDENCE_REVISION &&
+      result.pilot.designRevision === input.designPlan?.revision && result.pilot.route === input.pilot.route &&
+      hasCompletePilotPair(result.screenshots)) {
+      return withFreshPilotFunction(result, result.pilot, input.pilot.functionStatus);
+    }
     return withPilotAssessment(result.status === "completed"
       ? skippedLiveReviewResult("pilot_incomplete_views")
-      : result, { pilot: input.pilot, designPlan: input.designPlan, screenshots });
+      : result, { pilot: input.pilot, designPlan: input.designPlan, screenshots: input.screenshots });
   };
   if (session.earlyResult) return withEvidence(session.earlyResult);
 

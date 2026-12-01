@@ -34,7 +34,7 @@ import { formatProductPostcheckSkippedMessage, isNonFinalProductPostcheckSkipRea
 import { createCustomerRenderPlan, readObservedOpeningHours, type CustomerRenderReceipt } from "./customer-render-evidence";
 import { filesRevisionFromPostcheckMeta, isNonBlockingPreviewBootResult, productPostcheckResultFromVerdict, PRODUCT_POSTCHECK_SUMMARY_CATEGORY } from "./product-postcheck-verdict";
 import { pilotReviewRoute } from "./live-review-pilot";
-import { PilotReviewAssessmentSchema, type LiveReviewBaseline, type LiveReviewResult } from "./live-review-types";
+import { PILOT_EVIDENCE_REVISION, PilotReviewAssessmentSchema, type LiveReviewBaseline, type LiveReviewResult } from "./live-review-types";
 
 export type VersionProductPostcheckOutcome =
   | { kind: "result"; result: ProductPostcheckResult }
@@ -166,7 +166,8 @@ async function replay(versionId: string, runId: string, status: string, previewU
     } | null | undefined;
     if (meta?.verificationRunId === runId && meta.attestedPreviewSessionId === target.previewSessionId &&
       meta.attestedLifecycleToken === target.lifecycleToken && filesRevisionFromPostcheckMeta(meta) === target.filesRevision &&
-      PilotReviewAssessmentSchema.safeParse(meta.liveReview?.pilot).success) {
+      meta.liveReview?.pilot?.evidenceRevision === PILOT_EVIDENCE_REVISION &&
+      PilotReviewAssessmentSchema.safeParse(meta.liveReview.pilot).success) {
       result.liveReview = meta.liveReview;
     }
   }

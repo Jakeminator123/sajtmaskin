@@ -17,6 +17,7 @@ export const ReviewIssueSchema = z.object({
 
 const ResultStatusSchema = z.enum(["passed", "mismatch", "unverified"]);
 const ReviewViewportSchema = z.enum(["desktop", "mobile"]);
+export const PILOT_EVIDENCE_REVISION = 1;
 const DesignAssessmentSchema = z.object({
   status: ResultStatusSchema,
   observations: z.array(z.object({
@@ -40,6 +41,7 @@ export type ReviewIssue = z.infer<typeof ReviewIssueSchema>;
 export type ReviewDecision = z.infer<typeof ReviewDecisionSchema>;
 
 export const PilotReviewAssessmentSchema = z.object({
+  evidenceRevision: z.literal(PILOT_EVIDENCE_REVISION).optional(),
   route: z.string().startsWith("/").max(120),
   designRevision: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
   functionStatus: ResultStatusSchema,

@@ -146,6 +146,38 @@ describe("version-bound pilot review", () => {
       status: "completed", decision: { verdict: "advisory" }, pilot: { designStatus: "unverified" },
     });
   });
+
+  it.each([
+    { basis: "plan", sampled: false, designStatus: "unverified" },
+    { basis: "preservation", sampled: false, designStatus: "unverified" },
+    { basis: "plan", sampled: true, designStatus: "unverified" },
+    { basis: "preservation", sampled: true, designStatus: "passed" },
+  ])("holds protected type until compared at both widths (%j)", async ({ basis, sampled, designStatus }) => {
+    generateObject.mockResolvedValue({
+      object: {
+        verdict: "pass", confidence: 0.9, rationale: "Tjänster visas.",
+        design: { status: "passed", observations: [
+          { viewport: "desktop", basis, evidence: "Samma text och form i Tjänster." },
+          { viewport: "mobile", basis, evidence: "Samma text och form i Tjänster." },
+        ] },
+      },
+    });
+    const bundle = pilotBundle({
+      desktopUrl: "https://example.test/tenn-current-d.jpg",
+      mobileUrl: "https://example.test/tenn-current-m.jpg",
+      previousDesktopUrl: "https://example.test/tenn-base-d.jpg",
+      previousMobileUrl: "https://example.test/tenn-base-m.jpg",
+    });
+    if (sampled) {
+      const sample = { section: "Tjänster", label: "399 kr", family: "Fraunces, Georgia, serif" };
+      bundle.previousTypography = { desktop: [sample], mobile: [sample] };
+      bundle.pilot!.typography = { desktop: [sample], mobile: [sample] };
+    }
+    expect(await runLiveReview(bundle)).toMatchObject({
+      status: "completed", decision: { verdict: designStatus === "passed" ? "pass" : "advisory" },
+      pilot: { functionStatus: "passed", designStatus },
+    });
+  });
 });
 
 describe("isLiveReviewEnabled", () => {

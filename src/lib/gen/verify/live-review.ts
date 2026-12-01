@@ -20,6 +20,7 @@ import { extractBriefSummaryFromSnapshot } from "@/lib/gen/orchestration-snapsho
 import { isLiveReviewEnabled } from "@/lib/openclaw/live-review-access";
 import type { DesignPlan } from "@/lib/builder/design-plan";
 import {
+  PILOT_EVIDENCE_REVISION,
   ReviewDecisionSchema,
   tryParseReviewDecision,
   type LiveReviewResult,
@@ -34,7 +35,7 @@ import {
   type LiveReviewBaseline,
   type PilotTypography,
 } from "./live-review-types";
-import { findProtectedFontChange } from "./live-review-pilot";
+import { assessProtectedTypography } from "./live-review-pilot";
 
 export const LIVE_REVIEW_WORKLOAD_ID = "live_review";
 
@@ -686,24 +687,31 @@ export function withPilotAssessment(
   const hasBaseline = isAttachableScreenshotUrl(input.screenshots?.previousDesktopUrl) &&
     isAttachableScreenshotUrl(input.screenshots?.previousMobileUrl) &&
     input.screenshots?.previousDesktopUrl !== input.screenshots?.previousMobileUrl;
-  const fontChange = complete && hasBaseline ? findProtectedFontChange({
-    designPlan: input.designPlan, pilot: input.pilot, previous: input.previousTypography,
-  }) : null;
+  const protectedTypography = assessProtectedTypography({
+    designPlan: input.designPlan, pilot: input.pilot,
+    previous: hasBaseline ? input.previousTypography : undefined,
+  });
+  const fontChange = complete ? protectedTypography.change : undefined;
   const proposed = fontChange ? { status: "mismatch" as const,
     observations: [{ ...fontChange, basis: "preservation" as const }] } :
     result.status === "completed" ? result.decision.design : undefined;
   const cited = new Set(proposed?.observations.map((observation) => observation.viewport));
+  const preservationCited = new Set(proposed?.observations
+    .filter((observation) => observation.basis === "preservation").map((observation) => observation.viewport));
+  const comparePrevious = input.comparePrevious ?? input.pilot.comparePrevious;
   let designStatus: PilotReviewAssessment["designStatus"] = "unverified";
   if (complete && input.designPlan && proposed) {
     if (proposed.status === "mismatch" &&
       proposed.observations.some((observation) => observation.basis === "plan" || hasBaseline)) {
       designStatus = "mismatch";
     }
-    if (proposed.status === "passed" && cited.size === 2 && (!input.comparePrevious || hasBaseline)) {
+    if (proposed.status === "passed" && cited.size === 2 && protectedTypography.verified &&
+      (!comparePrevious || (hasBaseline && preservationCited.size === 2))) {
       designStatus = "passed";
     }
   }
-  const pilot = {
+  const pilot: PilotReviewAssessment = {
+    evidenceRevision: PILOT_EVIDENCE_REVISION,
     route: input.pilot.route,
     functionStatus: input.pilot.functionStatus,
     designRevision: input.designPlan?.revision ?? null,
@@ -721,6 +729,22 @@ export function withPilotAssessment(
       : "Underlaget räcker bara för ett delbesked. Se funktion och design var för sig.";
   }
   return { ...result, decision, pilot, ...(input.pilot.typography ? { typography: input.pilot.typography } : {}) };
+}
+
+export function withFreshPilotFunction(
+  result: Extract<LiveReviewResult, { status: "completed" }>,
+  pilot: PilotReviewAssessment,
+  functionStatus: PilotReviewAssessment["functionStatus"],
+): LiveReviewResult {
+  if (pilot.functionStatus === functionStatus) return result;
+  const rationale = functionStatus === "mismatch" ? "Den aktuella funktionskontrollen hittade en avvikelse." :
+    functionStatus === "passed" ? "Den aktuella funktionskontrollen är godkänd." :
+      "Den aktuella funktionskontrollen saknar tillräckligt underlag.";
+  return {
+    ...result,
+    pilot: { ...pilot, functionStatus },
+    decision: { ...result.decision, verdict: "advisory", rationale, reasoning: "" },
+  };
 }
 
 export async function runLiveReview(
@@ -847,8 +871,10 @@ export async function maybeAttachLiveReview(params: {
         chatId: params.chatId!, filesRevision: baseline.filesRevision!,
       })).catch(() => null)
     : null;
-  const hasRouteMatch = !params.pilot || priorRun?.result?.pilot?.route === params.pilot.route;
-  const priorWasCompleted = priorRun?.status === "completed" && hasRouteMatch;
+  const priorPilot = priorRun?.result?.pilot;
+  const hasPilotBaseline = priorPilot?.evidenceRevision === PILOT_EVIDENCE_REVISION &&
+    priorPilot.route === params.pilot?.route;
+  const priorWasCompleted = priorRun?.status === "completed" && (!params.pilot || hasPilotBaseline);
   const previous = {
     previousDesktopUrl: priorWasCompleted ? priorRun.desktopUrl : null,
     previousMobileUrl: priorWasCompleted ? priorRun.mobileUrl : null,
