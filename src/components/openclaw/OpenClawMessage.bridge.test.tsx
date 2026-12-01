@@ -590,7 +590,7 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
     window.__SITEMASKIN_CONTEXT = { page: "builder", chatId: "chat_1", activeVersionId: "v3" };
     const fetchVersions = vi.fn(async () => Response.json({ versions: [{ versionId: "v3" }] }));
     vi.stubGlobal("fetch", fetchVersions);
-    const repair = { chatId: "chat_1", versionId: "v3", filesRevision: "rev3" };
+    const repair = { chatId: "chat_1", versionId: "v3", filesRevision: "rev3", diagnosis: "Typecheck saknar signalpanelen." };
     const reply = {
       ...startBuildReply("repair-reply", { turnId: "digest", originatingTurnId: "original" }),
       content: 'Jag lagar det verifierade felet. <openclaw-action>{"type":"request_repair","label":"Laga panelen","reason":"Typecheck misslyckades"}</openclaw-action>',
@@ -615,7 +615,11 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
       render(<OpenClawMessage msg={reply} />);
       expect(await screen.findByText("Ingen sparad reparationsversion kunde bekräftas.")).toBeTruthy();
       await waitFor(() => expect(dispatched).toHaveLength(1));
-      expect(dispatched[0]).toMatchObject({ chatId: "chat_1", versionId: "v3", postBuildRepairFilesRevision: "rev3" });
+      expect(dispatched[0]).toMatchObject({
+        chatId: "chat_1", versionId: "v3",
+        postBuildRepair: { filesRevision: "rev3", diagnosis: repair.diagnosis },
+        meta: { agentActionId: "repair-reply", agentCustomerTurnId: "original" },
+      });
       fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
       expect(await screen.findByText("Reparationen sparades som version v4.")).toBeTruthy();
       expect(dispatched).toHaveLength(2);

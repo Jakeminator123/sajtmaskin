@@ -129,7 +129,7 @@ export type AutoFixPayload = {
   chatId: string;
   versionId: string;
   reasons: string[];
-  postBuildRepairFilesRevision?: string;
+  postBuildRepair?: import("@/lib/openclaw/post-build-repair").PostBuildRepairEvidence;
   /** Recheck a repair grant after async diagnostics and just before send. */
   canDispatch?: () => boolean;
   onComplete?: (outcome: SendMessageOutcome | null) => void;

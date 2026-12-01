@@ -576,10 +576,10 @@ export function SajtagentProvider({
           return;
         }
         await sendRef.current(
-          buildPostBuildDigestPrompt({ ...receipt, versionStatus: status, repairAllowed: Boolean(repair) }),
+          buildPostBuildDigestPrompt({ ...receipt, versionStatus: status, repairDiagnosis: repair?.diagnosis }),
           {
             allowArming: false, countTowardCampaignQuota: false, internal: true, hideUnacceptedResponse: true,
-            builderTarget: repair ?? { chatId, versionId: receipt.versionId },
+            builderTarget: { chatId, versionId: receipt.versionId, ...(repair && { filesRevision: repair.filesRevision }) },
             originatingTurnId: receipt.turnId,
             ...(repair && repairMission && { mission: { rootTurnId: repairMission.missionTurnId, repair } }),
             onDispatchAccepted: () => {

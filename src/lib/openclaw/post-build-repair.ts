@@ -1,7 +1,8 @@
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import type { OpenClawBuilderTarget } from "./builder-target";
 
-export type PostBuildRepairTarget = OpenClawBuilderTarget & { filesRevision: string };
+export type PostBuildRepairEvidence = { filesRevision: string; diagnosis: string };
+export type PostBuildRepairTarget = OpenClawBuilderTarget & PostBuildRepairEvidence;
 
 export async function readPostBuildRepairTarget(
   chatId: string,
@@ -13,10 +14,13 @@ export async function readPostBuildRepairTarget(
       { cache: "no-store", signal: AbortSignal.timeout(8_000) },
     );
     if (!response.ok) return null;
-    const data = (await response.json()) as { agentRepair?: { versionId?: unknown; filesRevision?: unknown } | null };
-    if (data.agentRepair?.versionId !== versionId || typeof data.agentRepair.filesRevision !== "string" ||
-        !data.agentRepair.filesRevision) return null;
-    return { chatId, versionId, filesRevision: data.agentRepair.filesRevision };
+    const data = (await response.json()) as {
+      agentRepair?: { versionId?: unknown; filesRevision?: unknown; diagnosis?: unknown } | null;
+    };
+    const repair = data.agentRepair;
+    if (repair?.versionId !== versionId || typeof repair.filesRevision !== "string" || !repair.filesRevision ||
+        typeof repair.diagnosis !== "string" || !repair.diagnosis.trim()) return null;
+    return { chatId, versionId, filesRevision: repair.filesRevision, diagnosis: repair.diagnosis };
   } catch {
     return null;
   }

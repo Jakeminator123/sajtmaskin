@@ -89,7 +89,7 @@ const QUICK_EDIT_SECTION = `Exakta småändringar (apply_quick_edit):
 export function buildAgentActionConsentPrompt(allowed: boolean, powers: OpenClawPowers, repairOnly = false): string {
   if (repairOnly) {
     return allowed && powers.armedAutonomy
-      ? "[BYGGMEDGIVANDE] Enbart request_repair får köras i den här turen, för det verifierade felet i byggresultatet. Beskriv felet och föreslå aldrig ett annat bygge, en snabbändring eller ett autoskick här."
+      ? "[BYGGMEDGIVANDE] Enbart request_repair får köras i den här turen, för det verifierade felet under [Verifierad diagnos] i byggresultatet. Beskriv enbart fyndet för den angivna filrevisionen."
       : "[BYGGMEDGIVANDE] NEJ för den här turen. Sammanfatta byggresultatet utan action-block.";
   }
   const actions = [

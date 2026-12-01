@@ -98,7 +98,7 @@ export function buildPostBuildDigestPrompt(input: {
   baseVersionId?: string;
   actionId?: string;
   turnId?: string;
-  repairAllowed?: boolean;
+  repairDiagnosis?: string | null;
 }): string {
   const label = STATUS_LABEL[input.versionStatus] ?? input.versionStatus;
   const target = input.versionId ? ` Versionen är ${input.versionId}.` : "";
@@ -107,7 +107,7 @@ export function buildPostBuildDigestPrompt(input: {
   const head = `${POST_BUILD_DIGEST_PREFIX} Builderturen är ${label} (status: ${input.versionStatus}).${target}${source}${attribution}` +
     " Beskriv bara utfallet för den här versionen och turen. Börja med att ange versionen när den finns." +
     " Håll dig till den angivna statusen och de uppgifter byggkontexten visar.";
-  if (!input.repairAllowed || !canConsiderPostBuildRepair(input.versionStatus)) {
+  if (!input.repairDiagnosis || !canConsiderPostBuildRepair(input.versionStatus)) {
     return head +
       " Läs byggkontexten och svara kort på svenska, max tre meningar." +
       " Beskriv utfallet och erbjud vid behov ett nästa steg som användaren kan be om." +
@@ -115,8 +115,8 @@ export function buildPostBuildDigestPrompt(input: {
   }
 
   return head +
-    " Granska det verifierade felet i [BUGGFYND] för den här versionen." +
-    " Om fynden visar vilket fel som blockerar den ursprungliga beställningen får du göra ett reparationsförsök." +
-    " Beskriv felet kort och lägg ett request_repair-block sist. Håll reparationen till det verifierade felet." +
-    " Om fynden är oklara eller saknas, förklara vad som blockerar utan action-block.";
+    " Granska enbart den verifierade diagnosen nedan för aktuell filrevision." +
+    " Om fyndet blockerar den ursprungliga beställningen, beskriv det kort och lägg ett request_repair-block sist." +
+    " Om fyndet är oklart, förklara vad som blockerar utan action-block." +
+    `\n\n[Verifierad diagnos]\n${input.repairDiagnosis}\n[/Verifierad diagnos]`;
 }

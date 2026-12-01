@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const delegatedPost = vi.hoisted(() => vi.fn());
 
-const { readPostBuildRepairRevision } = vi.hoisted(() => ({ readPostBuildRepairRevision: vi.fn() }));
-vi.mock("@/lib/openclaw/post-build-repair.server", () => ({ readPostBuildRepairRevision }));
+const { readPostBuildRepairEvidence } = vi.hoisted(() => ({ readPostBuildRepairEvidence: vi.fn() }));
+vi.mock("@/lib/openclaw/post-build-repair.server", () => ({ readPostBuildRepairEvidence }));
 
 vi.mock("@/lib/api/engine/chats/chat-message-stream-post", () => ({
   POST: delegatedPost,
@@ -1149,7 +1149,9 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     const files = [{ path: "src/app/page.tsx", content: "export default function Page() {return <main/>}" }];
 
     async function post({ latestId = "v3", currentRevision = revision, baseRevision = revision, proof = revision } = {}) {
-      readPostBuildRepairRevision.mockReset().mockResolvedValue(proof);
+      readPostBuildRepairEvidence.mockReset().mockResolvedValue(proof
+        ? { filesRevision: proof, diagnosis: "CURRENT_B: app/page.tsx saknar SignalPanel." }
+        : null);
       getVersionsByChat.mockResolvedValueOnce([{ id: latestId, files_revision: currentRevision }]);
       if (latestId === "v3" && currentRevision === revision && proof === revision) {
         resolveFollowUpPreviousBase.mockResolvedValueOnce({
@@ -1162,7 +1164,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       return POST(new Request("https://example.test/api/engine/chats/chat_1/stream", {
         method: "POST",
         body: JSON.stringify({
-          message: "AUTO-FIX REQUEST — TARGETED REPAIR",
+          message: "AUTO-FIX REQUEST — TARGETED REPAIR\nOLDER_A: ändra rubrikens typsnitt.",
           meta: { engineBaseVersionId: "v3", promptSourceKind: "autofix", postBuildRepairFilesRevision: revision },
         }),
       }), { params: Promise.resolve({ chatId: "chat_1" }) });
@@ -1187,6 +1189,9 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(response.status).toBe(200);
       await readSseEvents(response);
       expect(createGenerationPipeline).toHaveBeenCalledTimes(1);
+      const prompt = createGenerationPipeline.mock.calls[0][0].prompt;
+      expect(prompt).toContain("CURRENT_B");
+      expect(prompt).not.toContain("OLDER_A");
     });
   });
 

@@ -409,7 +409,7 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       const chatCalls: string[] = [];
       const fallback = editEnabledFetch(chatCalls);
       fetchMock.mockImplementation((input, init) => String(input).includes("agentRepairVersionId=v2")
-        ? Response.json({ agentRepair: verified ? { versionId: "v2", filesRevision: "rev-v2" } : null })
+        ? Response.json({ agentRepair: verified ? { versionId: "v2", filesRevision: "rev-v2", diagnosis: "Typecheck saknar signalpanelen." } : null })
         : fallback(input, init));
       const utils = renderProvider("chat_1", { digestEnabled, activeVersionStatus: "ready" });
       await waitFor(() => expect(utils.seen.at(-1)).toBe(true));
@@ -451,7 +451,8 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       expect(digest).toMatchObject({ kind: "internal", allowBuild: true, missionTurnId: "u-mission" });
       expect(digest?.content).toContain("status: failed");
       expect(digest?.content).toContain("request_repair");
-      expect(digest?.postBuildRepair).toEqual({ chatId: "chat_1", versionId: "v2", filesRevision: "rev-v2" });
+      expect(digest?.content).toContain("[Verifierad diagnos]\nTypecheck saknar signalpanelen.");
+      expect(digest?.postBuildRepair).toEqual({ chatId: "chat_1", versionId: "v2", filesRevision: "rev-v2", diagnosis: "Typecheck saknar signalpanelen." });
       // Servern får samma besked som kortet: åtgärden i svaret körs direkt.
       expect(JSON.parse(chatCalls[0])).toMatchObject({ buildConsent: true, repairOnly: true });
     });
@@ -725,7 +726,7 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
       if (url.includes("agentRepairVersionId=v1")) {
-        return Response.json({ agentRepair: { versionId: "v1", filesRevision: "rev-v1" } });
+        return Response.json({ agentRepair: { versionId: "v1", filesRevision: "rev-v1", diagnosis: "Typecheck saknar signalpanelen." } });
       }
       if (url !== "/api/openclaw/chat") return fallback(input, init);
       chatCalls.push(String(init?.body));

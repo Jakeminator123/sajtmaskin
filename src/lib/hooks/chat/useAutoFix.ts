@@ -562,6 +562,10 @@ export function useAutoFix(
         payload.onComplete?.(null);
         return;
       }
+      if (payload.postBuildRepair && !payload.postBuildRepair.diagnosis.trim()) {
+        payload.onComplete?.(null);
+        return;
+      }
       const isManual = payload.manual === true;
       void (async () => {
         // In-flight gate covers the WHOLE lifecycle (event accepted → scheduled
@@ -623,13 +627,14 @@ export function useAutoFix(
 
           if (!(await isLatestVersionPayload(payload))) return;
 
-          const enrichedPayload = await enrichAutoFixPayload(payload);
+          const enrichedPayload = payload.postBuildRepair ? payload : await enrichAutoFixPayload(payload);
           const prompt = buildAutoFixPrompt(enrichedPayload);
-          const scaffoldRetry =
-            enrichedPayload.repair?.scaffoldRetry
-            ?? (enrichedPayload.meta?.scaffoldRetry && typeof enrichedPayload.meta.scaffoldRetry === "object"
-              ? (enrichedPayload.meta.scaffoldRetry as Record<string, unknown>)
-              : null);
+          const scaffoldRetry = payload.postBuildRepair
+            ? null
+            : enrichedPayload.repair?.scaffoldRetry
+              ?? (enrichedPayload.meta?.scaffoldRetry && typeof enrichedPayload.meta.scaffoldRetry === "object"
+                ? (enrichedPayload.meta.scaffoldRetry as Record<string, unknown>)
+                : null);
           const retryScaffoldId =
             scaffoldRetry && typeof scaffoldRetry.suggestedScaffoldId === "string"
               ? scaffoldRetry.suggestedScaffoldId
@@ -703,7 +708,7 @@ export function useAutoFix(
 
                 const messageOptions: MessageOptions = {
                   engineBaseVersionIdOverride: payload.versionId,
-                  ...(payload.postBuildRepairFilesRevision && { postBuildRepairFilesRevision: payload.postBuildRepairFilesRevision }),
+                  ...(payload.postBuildRepair && { postBuildRepairFilesRevision: payload.postBuildRepair.filesRevision }),
                   ...(typeof payload.meta?.agentActionId === "string" && { agentActionId: payload.meta.agentActionId }),
                   ...(typeof payload.meta?.agentCustomerTurnId === "string" && { agentCustomerTurnId: payload.meta.agentCustomerTurnId }),
                   promptSourceMeta: {

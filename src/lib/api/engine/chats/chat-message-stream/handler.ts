@@ -1,4 +1,5 @@
-import { readPostBuildRepairRevision } from "@/lib/openclaw/post-build-repair.server";
+import { buildAutoFixPrompt } from "@/lib/hooks/chat/helpers-autofix-prompt";
+import { readPostBuildRepairEvidence } from "@/lib/openclaw/post-build-repair.server";
 /**
  * Follow-up chat stream handler (own-engine). Split out of the former
  * `chat-message-stream-post.ts` monolith — the phase/turn modules in this
@@ -130,7 +131,7 @@ export async function handleMessageStreamRequest(
         }
 
         const {
-          message,
+          message: requestedMessage,
           attachments,
           modelId,
           thinking,
@@ -141,6 +142,7 @@ export async function handleMessageStreamRequest(
           promptSource,
         } = validationResult.data;
         const requestAttachments = normalizeRequestAttachments(attachments);
+        let message = requestedMessage;
         let system = requestSystem;
         let parsedMeta = parseChatRequestMeta(meta);
         const engineChat = await getEngineChatByIdForRequest(req, chatId, { sessionId });
@@ -289,25 +291,28 @@ export async function handleMessageStreamRequest(
         // message is one of its quick-reply options, recover the ORIGINAL
         // detailed request — the option text alone must never become the
         // whole generation prompt.
-        const followUpClarificationAnswer = collectFollowUpClarificationAnswer(
-          engineChat.messages,
-          message,
-        );
-
         const requestedProjectChange = metaAppProjectId && engineChat.project_id !== metaAppProjectId;
         const heroCorrectionRevision = meta?.heroCorrectionFilesRevision;
         const postBuildRepairRevision = meta?.postBuildRepairFilesRevision;
         const latestRepairBase = existingVersionsForChat[0];
-        if (postBuildRepairRevision && (
-          requestedProjectChange || metaPromptSourceKind !== "autofix" || !latestRepairBase ||
-          latestRepairBase.id !== metaEngineBaseVersionId || latestRepairBase.files_revision !== postBuildRepairRevision ||
-          await readPostBuildRepairRevision(latestRepairBase).catch(() => null) !== postBuildRepairRevision
-        )) {
-          return attachSessionCookie(NextResponse.json({
-            error: "stale_post_build_repair",
-            message: "Det verifierade byggfelet hör inte längre till den senaste filrevisionen.",
-          }, { status: 409 }));
+        if (postBuildRepairRevision) {
+          const repair = !requestedProjectChange && metaPromptSourceKind === "autofix" && latestRepairBase &&
+              latestRepairBase.id === metaEngineBaseVersionId && latestRepairBase.files_revision === postBuildRepairRevision
+            ? await readPostBuildRepairEvidence(latestRepairBase)
+            : null;
+          if (!repair || repair.filesRevision !== postBuildRepairRevision) {
+            return attachSessionCookie(NextResponse.json({
+              error: "stale_post_build_repair",
+              message: "Det verifierade byggfelet hör inte längre till den senaste filrevisionen.",
+            }, { status: 409 }));
+          }
+          // Rebuild from the approved current diagnostic rather than trusting prose
+          // supplied by the agent or client as the repair instruction.
+          message = buildAutoFixPrompt({
+            chatId, versionId: latestRepairBase.id, reasons: ["verified_post_build_failure"], postBuildRepair: repair,
+          });
         }
+        const followUpClarificationAnswer = collectFollowUpClarificationAnswer(engineChat.messages, message);
         if (heroCorrectionRevision && requestedProjectChange) {
           return attachSessionCookie(NextResponse.json({ error: "Korrigeringen hör till ett annat projekt." }, { status: 403 }));
         }

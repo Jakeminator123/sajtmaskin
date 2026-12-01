@@ -934,6 +934,10 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
         meta: { advisoryChecks: ["typecheck"] },
       });
     }
+    const repairDiagnostics = gateResult.results
+      .filter((result) => !result.passed && result.advisory !== true && result.repairable !== false && result.output?.trim())
+      .slice(0, 5)
+      .map((result) => `${result.check}: ${result.output!.slice(0, 600)}`);
     await createEngineVersionErrorLogs([
       {
         chatId,
@@ -955,7 +959,7 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
             : "Server verify failed.",
         meta: advisoryPromoted
           ? { ...qualityGateMeta, filesRevision, advisory: true, failedChecks: ["typecheck"] }
-          : { ...qualityGateMeta, filesRevision },
+          : { ...qualityGateMeta, filesRevision, ...(repairDiagnostics.length && { repairDiagnostics }) },
       },
     ]).catch((err) => {
       console.warn("[server-verify] Failed to persist quality gate summary log:", err);

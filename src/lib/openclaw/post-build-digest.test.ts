@@ -100,15 +100,15 @@ describe("buildPostBuildDigestPrompt", () => {
   });
 
   it("ger ett rent besked utan uppdrag: sammanfattningen får aldrig starta nästa bygge", () => {
-    for (const repairAllowed of [undefined, false]) {
-      const prompt = buildPostBuildDigestPrompt({ versionStatus: "failed", repairAllowed });
+    for (const repairDiagnosis of [undefined, null]) {
+      const prompt = buildPostBuildDigestPrompt({ versionStatus: "failed", repairDiagnosis });
       expect(prompt).toContain("Starta inget bygge och fyll inget fält nu");
       expect(prompt).not.toContain("automatisk");
     }
   });
 
   it("tillåter en verifierad reparation av det senaste misslyckade bygget", () => {
-    const prompt = buildPostBuildDigestPrompt({ versionStatus: "failed", repairAllowed: true });
+    const prompt = buildPostBuildDigestPrompt({ versionStatus: "failed", repairDiagnosis: "Typecheck saknar SignalPanel." });
     expect(prompt).toContain("request_repair");
     expect(prompt).not.toContain("start_build");
     expect(parseArmingDirective(prompt)).toBeNull();
@@ -116,7 +116,7 @@ describe("buildPostBuildDigestPrompt", () => {
   });
 
   it.each(["ready", "promoted", "degraded"])("avslutar resultatet %s även om en reparation skulle begäras", (versionStatus) => {
-    const prompt = buildPostBuildDigestPrompt({ versionStatus, repairAllowed: true });
+    const prompt = buildPostBuildDigestPrompt({ versionStatus, repairDiagnosis: "Typecheck saknar SignalPanel." });
     expect(prompt).toContain("Svara utan action-block");
     expect(prompt).not.toContain("request_repair");
   });
@@ -129,7 +129,7 @@ describe("buildPostBuildDigestPrompt", () => {
     expect(
       decideOpenClawRoutingIntent({
         messages: user(
-          buildPostBuildDigestPrompt({ versionStatus: "failed", repairAllowed: true }),
+          buildPostBuildDigestPrompt({ versionStatus: "failed", repairDiagnosis: "Typecheck saknar SignalPanel." }),
         ),
       }),
     ).toBe("review");

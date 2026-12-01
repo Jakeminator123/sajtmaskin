@@ -1912,7 +1912,7 @@ function OpenClawRepairRequestCard({
 
     return new Promise<AgentActionResult>((resolve) => dispatchAutoFixEvent({
       ...payload,
-      postBuildRepairFilesRevision: postBuildRepair.filesRevision,
+      postBuildRepair: { filesRevision: postBuildRepair.filesRevision, diagnosis: postBuildRepair.diagnosis },
       canDispatch: canDispatchRepair,
       onComplete: (outcome) => {
         if (outcome?.status === "started" && outcome.versionId) {

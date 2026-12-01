@@ -132,7 +132,7 @@ describe("resolveAgentActionConsent", () => {
         kind: "internal",
         allowBuild: true,
         missionTurnId: "u1",
-        postBuildRepair: { chatId: "chat-1", versionId: "v1", filesRevision: "r1" },
+        postBuildRepair: { chatId: "chat-1", versionId: "v1", filesRevision: "r1", diagnosis: "Typecheck saknar signalpanelen." },
       }),
       msg("a2", "assistant", ""),
     ];
@@ -157,7 +157,7 @@ describe("resolveAgentActionConsent", () => {
         kind: "internal",
         allowBuild: true,
         missionTurnId: "u1",
-        postBuildRepair: { chatId: "chat-1", versionId: "v1", filesRevision: "r1" },
+        postBuildRepair: { chatId: "chat-1", versionId: "v1", filesRevision: "r1", diagnosis: "Typecheck saknar signalpanelen." },
       }),
       msg("a2", "assistant", ""),
     ];
