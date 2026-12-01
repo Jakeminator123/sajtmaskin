@@ -5,7 +5,7 @@
  */
 import { readCustomerIntentForPrompt } from "@/lib/builder/customer-intent";
 import { resolveBuildDesignPlan } from "../build-spec/design-plan";
-import { projectBookingFreeBrief } from "../build-spec/design-exclusions";
+import { projectDesignBrief } from "../build-spec/design-exclusions";
 import {
   detectLiteralCustomerExclusions,
   filterRecipesForCustomerExclusions,
@@ -269,7 +269,9 @@ export async function resolveOrchestrationBase(
     }
   }
   const { brief, excludedRoutePaths: excludedFeatureRoutePaths } = scopeExcludedFeaturePages(
-    projectBookingFreeBrief(scopedBrief, [...activeRemovals, ...excluded.capabilities]),
+    projectDesignBrief(scopedBrief, [...activeRemovals, ...excluded.capabilities], [
+      ...(input.priorDesignPlan?.sectionDecisions ?? []), ...(customerIntent?.designDecisions ?? []),
+    ]),
     getExcludedFeatureRoutePaths(excludedFeatures), excludedFeatures,
   );
   const removedDossiers = resolveDossiersPresentInVersion(

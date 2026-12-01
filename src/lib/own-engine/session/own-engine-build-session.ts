@@ -118,8 +118,9 @@ export function buildOwnEngineGenerationStreamMeta(
   const readdedCapabilities = orch.readdedCapabilities ?? [];
   const mutedCapabilities = orch.mutedCapabilities ?? [];
   const mutedDossierIds = orch.mutedDossierIds ?? [];
+  const effectiveBrief = orch.effectiveBrief ?? input.metaBrief;
   const briefSummary = filterRemovedCapabilitiesFromBriefSummary(
-    extractBriefSummary(orch.effectiveBrief ?? input.metaBrief),
+    extractBriefSummary(effectiveBrief),
     removedCapabilities,
   );
   const meta: GenerationStreamMeta = {
@@ -181,7 +182,7 @@ export function buildOwnEngineGenerationStreamMeta(
     meta.dynamicContextPruning = input.dynamicContextPruning;
   }
   if (input.routeVariant === "new-chat") {
-    const visibility = buildDeepBriefVisibility(input.metaBrief);
+    const visibility = buildDeepBriefVisibility(effectiveBrief);
     if (visibility.reasoning) meta.deepBriefReasoning = visibility.reasoning;
     if (visibility.blueprint) meta.deepBriefBlueprint = visibility.blueprint;
     (meta as Record<string, unknown>).chatPrivacy = input.chatPrivacy;

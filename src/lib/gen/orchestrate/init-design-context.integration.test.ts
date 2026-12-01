@@ -102,6 +102,9 @@ const output = execFileSync(
       primaryAction: "Boka bord", visualRole: "Bokningsknappen dominerar fotot", mobile: "Helskärmsbild före rubriken i mobilen",
       sectionOrder: ["Meny", "Boka bord"], rhythm: "Leda ögat mot bokningsformuläret", signature: "En Boka bord-knapp" };
     const badBrief = { brandName: "Kajkrogen", domainProfile: "restaurant", primaryCallToAction: "Boka bord",
+      oneSentencePitch: "Vi utvecklar bokningssystem åt restauranger. Boka bord till kvällens meny.",
+      uiNotes: { interactions: ["Knapp i menyn: Boka bord.", "Öppna veckans meny."], components: ["Bokningsknapp"] },
+      avoid: ["Boka bord-knappar"],
       imagery: { needsImages: true, suggestedSubjects: ["Matsalen i kvällsljus"] },
       designCompositions: [option], visualDirection: { typography: { headings: "Inter", body: "Inter" } } };
     const typography = { action: "change", aspect: "typography", route: null, section: null, direction: null,
@@ -113,11 +116,16 @@ const output = execFileSync(
       const base = await resolveOrchestrationBase(input, { includeRemoteUiRecipes: false });
       const final = await finalizeOrchestrationPrompts(base, input);
       const meta = buildOwnEngineGenerationStreamMeta({ orchestrationBase: base, buildSpec: base.buildSpec, strategyMeta: {},
-        metaBrief: input.brief, routeVariant: "follow-up" });
+        metaBrief: input.brief, routeVariant: input.generationMode === "init" ? "new-chat" : "follow-up" });
       const plan = readVersionDesignPlan([buildVersionDesignPlanPart("v", meta.buildSpec.designPlan)], "v");
       return { plan, matchesSse: final.engineSystemPrompt.includes(plan.revision), briefCTA: meta.briefSummary?.primaryCTA,
-        proposesBooking: ["Placera bokningsformuläret", "Boka bord", "contact, booking/reservation, opening hours"].some(
+        proposesBooking: ["Placera bokningsformuläret", '"Boka bord"', "Knapp i menyn: Boka bord.",
+          "Boka bord till kvällens meny.", "a single Reserve / Boka bord button", "contact, booking/reservation, opening hours"].some(
           (line) => final.engineSystemPrompt.toLowerCase().includes(line.toLowerCase())),
+        keptBusiness: base.effectiveBrief.oneSentencePitch,
+        keptInteraction: base.effectiveBrief.uiNotes.interactions,
+        keptVeto: base.effectiveBrief.avoid,
+        sseBlueprint: meta.deepBriefBlueprint,
         locksWrongFont: final.engineSystemPrompt.includes("headings Inter, body Inter"),
         keepsFont: final.engineSystemPrompt.includes("Garamond"),
         oldMobile: final.engineSystemPrompt.includes(option.mobile) };
@@ -160,8 +168,14 @@ describe("design and content precedence in the final init system prompt", () => 
       expect(turn.plan.excludedCapabilities).toContain("booking");
       expect(turn.briefCTA).not.toBe("Boka bord");
       expect(turn.proposesBooking).toBe(false);
+      expect(turn.keptBusiness).toBe("Vi utvecklar bokningssystem åt restauranger.");
+      expect(turn.keptInteraction).toEqual(["Öppna veckans meny."]);
+      expect(turn.keptVeto).toContain("Boka bord-knappar");
     }
     expect(designChecks.ordered.keepsFont).toBe(true);
+    expect(designChecks.ordered.sseBlueprint).toContain("Vi utvecklar bokningssystem åt restauranger.");
+    expect(designChecks.ordered.sseBlueprint).not.toContain("Boka bord till kvällens meny.");
+    expect(designChecks.ordered.sseBlueprint).not.toContain("rubriker Inter");
     expect(designChecks.ordered.locksWrongFont).toBe(false);
     expect(designChecks.ordered.plan.composition.sectionOrder).toContain("Meny");
   });
