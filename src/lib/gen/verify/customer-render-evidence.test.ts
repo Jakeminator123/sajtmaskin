@@ -185,6 +185,54 @@ describe("evidence of a rendered customer change", () => {
     expect(check("09–17", desktopOnly).status).toBe("unverified");
   });
 
+  it.each([
+    "Ändra öppettiderna på startsidan från 09–17 till 10–18, men behåll tiderna på /kontakt",
+    "Ändra öppettiderna på startsidan från 09–17 till 10–18 och behåll tiderna på /kontakt",
+    "Ändra öppettiderna på startsidan från 09–17 till 10–18, och ändra inte tiderna på /kontakt",
+    "Ändra öppettiderna på startsidan från 09–17 till 10–18, men låt tiderna på /kontakt vara oförändrade",
+    "Ändra öppettiderna på startsidan från 09–17 till 10–18, behåll tiderna på /kontakt",
+    "Change the opening hours on the home page from 09–17 to 10–18, but keep the hours on /kontakt",
+    "Change the opening hours on the home page from 09–17 to 10–18 and leave the hours on /kontakt as they are",
+    "Change the opening hours on the home page from 09–17 to 10–18, while the hours on /kontakt stay unchanged",
+  ])("separates changed and preserved hours within a single sentence (%s)", (prompt) => {
+    const plan = createCustomerRenderPlan({ prompt, isFollowUp: true });
+    const check = (home: string, contact: string, useBefore = true) => assessCustomerRender({
+      plan, startRoute: "/",
+      before: useBefore ? {
+        filesRevision: "prior",
+        routesWithOpeningHours: ["/", "/kontakt"].flatMap((route) => (["desktop", "mobile"] as const).map((viewport) => ({
+          route, viewport, observedHours: [{ value: "09:00:17:00" }],
+        }))),
+      } : undefined,
+      observations: ["/", "/kontakt"].flatMap((route) => (["desktop", "mobile"] as const).map((viewport) =>
+        observeCustomerRender(plan, { route, viewport }, {
+          text: "Öppettider " + (route === "/" ? home : contact), mailLinks: [],
+        }))),
+    });
+    expect(check("09–17", "09–17")).toMatchObject({
+      status: "mismatch",
+      checks: expect.arrayContaining([
+        { kind: "opening_hours", route: "/", viewport: "desktop", status: "missing" },
+        { kind: "preserved_opening_hours", route: "/kontakt", viewport: "mobile", status: "present" },
+      ]),
+    });
+    expect(check("10–18", "09–17").status).toBe("passed");
+    expect(check("10–18", "10–18")).toMatchObject({
+      status: "mismatch",
+      checks: expect.arrayContaining([
+        { kind: "opening_hours", route: "/", viewport: "desktop", status: "present" },
+        { kind: "preserved_opening_hours", route: "/kontakt", viewport: "mobile", status: "missing" },
+      ]),
+    });
+    expect(check("10–18", "10–18", false)).toMatchObject({
+      status: "unverified",
+      checks: expect.arrayContaining([
+        { kind: "opening_hours", route: "/", viewport: "desktop", status: "present" },
+        { kind: "preserved_opening_hours", route: "/kontakt", viewport: "mobile", status: "unobserved" },
+      ]),
+    });
+  });
+
   it("equates a preserved weekday range with matching individual day rows", () => {
     const plan = createCustomerRenderPlan({
       prompt: "Behåll öppettiderna på /kontakt.", isFollowUp: true,

@@ -54,7 +54,7 @@ const HOURS = /(?<![\d:.])([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s*[-–—−]\s*([
 const PRICE_UPDATE = /\bfrån\s+([\d .]+)\s*kr\s+till\s+([\d .]+)\s*kr\b/gi;
 const PRICE = /(?<!\d)(\d+(?:[. ]\d{3})*)\s*kr\b/gi;
 const HOURS_INTENT = /öppettid|opening hours|business hours/i;
-const PRESERVED_HOURS = /(?:\b(?:behåll|bevara|lämna|rör inte|ändra inte|keep|retain|preserve|do not change)\b|oförändra|unchanged)/i;
+const PRESERVED_HOURS = /(?:(?<![\p{L}\d])(?:behåll|bevara|lämna|rör inte|ändra inte|keep|retain|preserve|leave|do not change|don['’]t change)\b|oförändra|unchanged)/iu;
 const HOURS_REFERENCE = /\b(?:tiderna|samma tider|the (?:same )?hours)\b/i;
 const MAX_OBSERVED_OPENING_HOURS = 32;
 const PRESERVE = /(?:\b(?:behåll|bevara|låt|rör inte|ändra inte|keep|retain|preserve|leave|do not change)\b|oförändra|unchanged)/i;
@@ -170,22 +170,51 @@ export function readObservedOpeningHours(input: unknown): CustomerOpeningHours[]
   return result;
 }
 
+const FACT_COMMAND_START = /^(?:ändra|byt|uppdatera|sätt|behåll|bevara|lämna|rör inte|låt|change|update|set|keep|retain|preserve|leave|do not change|don['’]t change)\b/i;
+const FACT_SUBJECT_START = /^(?:öppettid|opening hours|business hours|pris(?:et|erna)?\b|(?:the\s+)?price\b)/i;
+const HOURS_SUBJECT_START = /^(?:tiderna\b|öppettid|(?:the\s+)?(?:opening |business )?hours\b)/i;
+const ADDITIVE_FACT_CONJUNCTION = /^(?:och|samt|and)$/i;
+
+function splitFactCommands(sentence: string): string[] {
+  const commands: string[] = [];
+  let start = 0;
+  // A conjunction or comma separates instructions only when a new command
+  // follows. A path or weekday after "och" stays in the same instruction.
+  const separators = /(?:,\s*|\s+)(och|samt|men|medan|däremot|samtidigt som|and|but|while|whereas|however)\b(?:,\s*|\s+)|,\s*/gi;
+  for (const match of sentence.matchAll(separators)) {
+    const nextStart = match.index + match[0].length;
+    const tail = sentence.slice(nextStart);
+    const conjunction = match[1];
+    const additive = conjunction && ADDITIVE_FACT_CONJUNCTION.test(conjunction);
+    const separateCommand = FACT_COMMAND_START.test(tail) ||
+      (additive && FACT_SUBJECT_START.test(tail)) ||
+      (conjunction && !additive && HOURS_SUBJECT_START.test(tail) && PRESERVED_HOURS.test(tail));
+    if (!separateCommand) continue;
+    commands.push(sentence.slice(start, match.index).trim());
+    start = nextStart;
+  }
+  commands.push(sentence.slice(start).trim());
+  return commands;
+}
+
 function independentlyScopedFactClauses(
   prompt: string, knownRoutes: readonly string[] | undefined,
 ): Array<{ text: string; routes: string[] }> {
-  const sentences = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u);
-  const sharedNamedRoutes = Array.from(new Set(sentences.filter((part) =>
+  const commandsBySentence = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u).map(splitFactCommands);
+  const changeCommands = commandsBySentence.flat().filter((command) => !PRESERVED_HOURS.test(command));
+  const sharedNamedRoutes = Array.from(new Set(changeCommands.filter((part) =>
     /(?:båda|bägge|both)\s+(?:uppgift|fakta|ändring|sidor|rutt|facts?|changes?|pages?|routes?)/i.test(part),
   ).flatMap(namedFactRoutes)));
-  const asksBothPages = /(?:båda|bägge|both)\s+(?:sidor|rutt|pages?|routes?)|på både.{0,80}(?:startsidan|hemsidan).{0,80}(?:sida|rutt)/i.test(prompt);
+  const asksBothPages = changeCommands.some((command) =>
+    /(?:båda|bägge|both)\s+(?:sidor|rutt|pages?|routes?)|på både.{0,80}(?:startsidan|hemsidan).{0,80}(?:sida|rutt)/i.test(command));
   const sharedRoutes = sharedNamedRoutes.length ? sharedNamedRoutes
     : asksBothPages && knownRoutes?.length === 2 ? Array.from(knownRoutes) : [];
-  return sentences.flatMap((sentence) => {
-    const parts = sentence.split(/\s+(?:och|samt|and)\s+(?=(?:(?:ändra|byt|uppdatera|change|update)\s+)?(?:öppettid|opening hours|business hours|pris(?:et|erna)?\b|(?:the\s+)?price\b|behåll|bevara|lämna|rör inte|ändra inte|låt|keep|retain|preserve|leave|do not change))/i);
+  return commandsBySentence.flatMap((parts) => {
     const routesByPart = parts.map(namedFactRoutes);
     const tailRoutes = routesByPart.at(-1) ?? [];
-    const coordinatedFacts = parts.length > 1 && tailRoutes.length > 1 && !PRESERVE.test(parts.at(-1) ?? "") &&
-      routesByPart.slice(0, -1).every((local) => local.length === 0);
+    const lastCommand = parts.at(-1) ?? "";
+    const coordinatedFacts = parts.length > 1 && tailRoutes.length > 1 && FACT_SUBJECT_START.test(lastCommand) &&
+      !PRESERVED_HOURS.test(lastCommand) && routesByPart.slice(0, -1).every((local) => local.length === 0);
     return parts.map((text, index) => ({
       text,
       routes: routesByPart[index].length ? routesByPart[index] : sharedRoutes.length ? sharedRoutes
