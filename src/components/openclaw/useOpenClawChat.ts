@@ -89,6 +89,8 @@ export interface OpenClawSendOptions {
   proposalReference?: AgentProposalReference;
   /** Positive transport acceptance, independent of the eventual model reply. */
   onDispatchAccepted?: () => void;
+  /** Keep rejected automatic digests out of the conversation while their receipt is retried. */
+  hideUnacceptedResponse?: boolean;
   /**
    * Whether this turn may arm or disarm autonomy. Only a message the user
    * actually typed carries that consent — the machine-generated continuation
@@ -397,6 +399,7 @@ export function useOpenClawChat() {
 
       let accumulated = "";
       let streamSucceeded = false;
+      let dispatchAccepted = false;
       try {
         const responsePromise = fetch("/api/openclaw/chat", {
           method: "POST",
@@ -443,6 +446,7 @@ export function useOpenClawChat() {
                 : message),
             }));
           }
+          dispatchAccepted = true;
           options?.onDispatchAccepted?.();
         }
 
@@ -593,10 +597,13 @@ export function useOpenClawChat() {
       } finally {
         if (ownsTurn()) {
           activeTurnRef.current = null;
-          setAssistantDelivery(
-            placeholderId,
-            streamSucceeded ? "complete" : "interrupted",
-          );
+          if (options?.hideUnacceptedResponse && !dispatchAccepted) {
+            useOpenClawStore.setState((state) => ({
+              messages: state.messages.filter((message) => message.id !== userMsg.id && message.id !== placeholderId),
+            }));
+          } else {
+            setAssistantDelivery(placeholderId, streamSucceeded ? "complete" : "interrupted");
+          }
           turn.onSettled?.(useOpenClawStore.getState().messages);
           setStreaming(false);
         }

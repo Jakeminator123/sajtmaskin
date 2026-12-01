@@ -37,7 +37,12 @@ export type PostBuildDigestDecision =
   | { kind: "idle" }
   | { kind: "digest"; versionId: string; versionStatus: string };
 
-const TERMINAL_STATUSES = new Set(["ready", "promoted", "degraded", "failed", "blocked"]);
+type TerminalStatus = "ready" | "promoted" | "degraded" | "failed" | "blocked";
+const TERMINAL_STATUSES = new Set<string>(["ready", "promoted", "degraded", "failed", "blocked"]);
+
+export function isTerminalPostBuildStatus(status: string | null): status is TerminalStatus {
+  return status !== null && TERMINAL_STATUSES.has(status);
+}
 
 export function decidePostBuildDigest(input: PostBuildDigestInput): PostBuildDigestDecision {
   const { next } = input;
@@ -45,7 +50,7 @@ export function decidePostBuildDigest(input: PostBuildDigestInput): PostBuildDig
   if (input.agentStreaming || input.continuationActive) return { kind: "idle" };
   if (!next.chatId || !next.activeVersionId || !next.versionStatus) return { kind: "idle" };
   if (next.isStreaming || !next.versionIsLatest) return { kind: "idle" };
-  if (!TERMINAL_STATUSES.has(next.versionStatus)) return { kind: "idle" };
+  if (!isTerminalPostBuildStatus(next.versionStatus)) return { kind: "idle" };
   if (input.lastDigestVersionId === next.activeVersionId) return { kind: "idle" };
   if (next.activeVersionId !== input.savedVersionId) return { kind: "idle" };
   return { kind: "digest", versionId: next.activeVersionId, versionStatus: next.versionStatus };
@@ -58,6 +63,11 @@ const STATUS_LABEL: Record<string, string> = {
   failed: "misslyckad",
   blocked: "stoppad av kontrollerna",
 };
+
+export function describePostBuildOutcome(versionId: string, versionStatus: TerminalStatus, baseVersionId?: string): string {
+  const base = baseVersionId ? ` Bygget utgick från ${baseVersionId}.` : "";
+  return `Byggresultat för version ${versionId}. Versionen är ${STATUS_LABEL[versionStatus]}.${base}`;
+}
 
 /**
  * Intern tur. Får inte tolkas som armering eller stopp (locked by test).

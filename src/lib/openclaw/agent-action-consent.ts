@@ -214,24 +214,24 @@ export function clearMissionAwaitingResult(missionTurnId?: string, actionId?: st
   }
 }
 
-/**
- * Avgör om sammanfattningen efter ett bygge får fortsätta uppdraget, och
- * förbrukar i så fall väntan (ett resultat ger högst en fortsättning).
- * `null` → vanlig sammanfattning utan åtgärd.
- */
-export function takeMissionContinuation(input: {
+type MissionResultInput = {
   messages: readonly OpenClawMessage[];
   scopeKey: string;
   versionId: string;
   actionId?: string;
   now?: number;
-}): { missionTurnId: string; remaining: number } | null {
+};
+
+function findWaitingMission(input: MissionResultInput) {
   const waiting = awaitingMissionResult;
+  return waiting?.scopeKey === input.scopeKey && waiting.actionId &&
+    waiting.actionId === input.actionId && waiting.versionId === input.versionId ? waiting : null;
+}
+
+/** Read permission before dispatch. A rejected request leaves the mission intact. */
+export function peekMissionContinuation(input: MissionResultInput): { missionTurnId: string; remaining: number } | null {
+  const waiting = findWaitingMission(input);
   if (!waiting) return null;
-  if (waiting.scopeKey !== input.scopeKey) return null;
-  const matches = Boolean(waiting.actionId && waiting.actionId === input.actionId && waiting.versionId === input.versionId);
-  if (!matches) return null;
-  awaitingMissionResult = null;
   const now = input.now ?? Date.now();
   if (now - waiting.at > AGENT_MISSION_RESULT_TTL_MS) return null;
   const latestCustomer = input.messages.findLast((message) =>
@@ -241,6 +241,13 @@ export function takeMissionContinuation(input: {
   }
   const remaining = remainingMissionActions(waiting.missionTurnId);
   return remaining > 0 ? { missionTurnId: waiting.missionTurnId, remaining } : null;
+}
+
+/** Settle only this exact action after the digest has been accepted or displayed. */
+export function takeMissionContinuation(input: MissionResultInput) {
+  const continuation = peekMissionContinuation(input);
+  if (findWaitingMission(input)) awaitingMissionResult = null;
+  return continuation;
 }
 
 /** Modulbunden bokföring överlever mellan tester — nollställ per test. */
