@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 
 import { formatCustomerContactOrderForPrompt, readCustomerContactOrder } from "@/lib/builder/customer-contact-order";
 import { collectCustomerRenderObservation } from "./customer-render-browser";
-import { assessCustomerRender, createCustomerRenderPlan, customerContactRegressed, observeCustomerRender } from "./customer-render-evidence";
+import {
+  assessCustomerRender, createCustomerRenderPlan, customerContactRegressed,
+  observeCustomerRender, requiredContactLiterals,
+} from "./customer-render-evidence";
 
 const address = "verkstad@tennochton.example";
 const tennInit = 'Bygg hela svenska startsidan för fiktiva Tenn & Ton, en liten verkstad i Malmö för analog ljudutrustning. Ge sajten ett eget redaktionellt uttryck inspirerat av restaurerade mätinstrument: varm elfenbensvit, mörkt kaffe, kopparaccent, monospaced detaljetiketter och tydlig typografi. En sida. Använd exakt en synlig huvudrubrik med texten "Ge din förstärkare ett andra liv". Ordmärket ska vara "Tenn & Ton". Menyn ska bestå av Tjänster, Så funkar det och Kontakt med ankare till faktiska sektioner. Knappen "Se hur vi jobbar" ska rulla till Så funkar det. Visa fakta i sina sektioner: felsökning från 399 kr, normalt besked inom 7–10 arbetsdagar, och kontakt via verkstad@tennochton.example. Visa en liten egen illustration av analog signal eller mätare om det hjälper designen. Håll allt på svenska och fungerande från mobil till desktop. Skapa inget formulär eller bokningssystem.';
@@ -26,9 +29,38 @@ describe("explicit public contact address", () => {
     const plan = createCustomerRenderPlan({ prompt, isFollowUp: true, preserveEvidence: [address] });
     expect(plan.checks).toContainEqual({ kind: "requested_contact", value: next, routes: ["/kontakt"], requireMailto: true });
     expect(plan.checks.some((check) => check.value === address)).toBe(false);
+    expect(requiredContactLiterals(prompt)).toEqual([next]);
     const current = [{ path: "components/footer.tsx", content: next }];
     expect(customerContactRegressed(prompt, current, [])).toBe(true);
     expect(customerContactRegressed(prompt, [{ path: "components/footer.tsx", content: address }], current)).toBe(false);
+  });
+
+  it.each([
+    "Byt kontaktmejlen",
+    "Ändra e-postadressen",
+  ])("tracks the address after a colon through render and repair (%s)", (directive) => {
+    const next = "hej@firman.se";
+    const prompt = directive + ": " + next;
+    expect(readCustomerContactOrder(prompt).visible).toMatchObject([{ address: next }]);
+    expect(formatCustomerContactOrderForPrompt(prompt)).toContain('Show "' + next + '"');
+    expect(requiredContactLiterals(prompt)).toEqual([next]);
+
+    const plan = createCustomerRenderPlan({ prompt, isFollowUp: true, knownRoutes: ["/"] });
+    expect(plan.checks).toContainEqual({ kind: "requested_contact", value: next, routes: [], requireMailto: false });
+    const observations = (["desktop", "mobile"] as const).map((viewport) => observeCustomerRender(
+      plan, { route: "/", viewport }, { text: "Kontakta oss på " + address, mailLinks: [] },
+    ));
+    expect(assessCustomerRender({ plan, observations, startRoute: "/" }).status).toBe("mismatch");
+  });
+
+  it.each([
+    "Byt kontaktmejlen från: " + address,
+    "Ändra e-postadressen, nuvarande: " + address,
+    "Byt kontaktmejlen: " + address + " är den gamla adressen.",
+    "Byt e-postadressen: " + address + " eller hej@firman.se",
+  ])("leaves an old or ambiguous address out of the replacement requirements (%s)", (prompt) => {
+    expect(readCustomerContactOrder(prompt).visible).toEqual([]);
+    expect(requiredContactLiterals(prompt)).toEqual([]);
   });
 
   it.each([

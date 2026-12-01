@@ -118,6 +118,8 @@ describe("explicit contact in generator prompts", () => {
   it.each([
     { mode: "init", original: "Bygg Tenn & Tons startsida och visa kontakt via verkstad@tennochton.example.", expected: "verkstad@tennochton.example" },
     { mode: "followUp", original: "Byt kontaktmejlen från verkstad@tennochton.example till service@tennochton.example som klickbar e-postadress.", expected: "service@tennochton.example" },
+    { mode: "followUp", original: "Byt kontaktmejlen: hej@firman.se", expected: "hej@firman.se" },
+    { mode: "followUp", original: "Ändra e-postadressen: hej@firman.se", expected: "hej@firman.se" },
   ] as const)("carries the exact original address through $mode assembly", async ({ mode, original, expected }) => {
     const input = {
       ...followUpInput(mode === "init" ? { previousFilesCount: 0 } : {}),

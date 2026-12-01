@@ -10,6 +10,10 @@ vi.mock("@/lib/capture/browser", () => ({
 }));
 
 const previewUrl = "https://p-0123456789abcdef0123.vm.sajtmaskin.com/chat_1";
+const socketBase = previewUrl.replace(/^https:/, "wss:");
+const documentId = "smd_11111111-1111-4111-8111-111111111111";
+const viewerId = "smv_22222222-2222-4222-8222-222222222222";
+const hmrQuery = "?id=" + documentId + "&__sm_viewer=" + viewerId;
 const signalOrder = 'Förädla bara startsidans öppningssektion till en modern, redaktionell tolkning av en restaurerad analog mätpanel. Låt rubrik och text stå till vänster och en egen signalillustration stå till höger på desktop. Stapla naturligt på mobil. Lägg i signalillustrationen två tydliga kontroller "Före service" och "Efter service" som faktiskt byter kurva och läsbart statusläge med mus och tangentbord. Använd befintlig kod, SVG och CSS utan nya npm-beroenden. Sätt den synliga huvudrubriken exakt till "När ljudet får nytt liv" i samma öppningssektion eftersom förra ändringen inte sparades. Behåll ordmärket Tenn & Ton, menyn och ankaren, "Se hur vi jobbar", 399 kr, 7–10 arbetsdagar och verkstad@tennochton.example. Lämna övriga sektioners innehåll och form orörda.';
 
 function probeBrowser(fixture: { reducedMotion?: (value: string | undefined) => void; wait?: (ms: number) => void } = {}) {
@@ -55,7 +59,12 @@ afterEach(() => {
 });
 
 describe("customer render interaction probes", () => {
-  it("only receives same-preview HMR before activation and closes both channels before input", async () => {
+  it.each([
+    "/_next/hmr" + hmrQuery,
+    "/_next/webpack-hmr" + hmrQuery,
+    "/_next/turbopack-hmr" + hmrQuery,
+    "/_next/hmr?id=web",
+  ])("only receives same-preview HMR before input (%s)", async (socketPath) => {
     const { browser, context } = probeBrowser();
     const opened = await openCustomerProbePage({ browser, previewUrl, route: "/", deadlineAt: Date.now() + 2_000,
       reducedMotion: "no-preference" });
@@ -63,22 +72,35 @@ describe("customer render interaction probes", () => {
     const socketGate = context.routeWebSocket.mock.calls[0]![1];
     const httpGate = context.route.mock.calls[0]![1]!;
     const upstream = { close: vi.fn(async () => {}), onMessage: vi.fn(), send: vi.fn() };
-    const socket = {
-      url: () => previewUrl.replace(/^https:/, "wss:") + "/_next/hmr?id=web",
+    const makeSocket = (url: string) => ({
+      url: () => url,
       protocols: () => [],
       close: vi.fn(async () => {}),
       connectToServer: vi.fn(() => upstream),
       onMessage: vi.fn(),
       send: vi.fn(),
-    };
-    const wrongPath = { ...socket, url: () => "wss://p-0123456789abcdef0123.vm.sajtmaskin.com/other/_next/hmr",
-      close: vi.fn(), connectToServer: vi.fn() };
-    const invalidHandshake = { ...socket, url: () => socket.url() + "&forward=other",
-      close: vi.fn(), connectToServer: vi.fn() };
-    await socketGate(wrongPath as never);
-    await socketGate(invalidHandshake as never);
-    expect(wrongPath.close).toHaveBeenCalledOnce();
-    expect(invalidHandshake.close).toHaveBeenCalledOnce();
+    });
+    const invalidUrls = [
+      socketBase.replace("0123456789abcdef0123", "1234567890abcdef0123") + "/_next/hmr" + hmrQuery,
+      socketBase.replace("/chat_1", "/other") + "/_next/hmr" + hmrQuery,
+      socketBase + "/_next/hmr/other" + hmrQuery,
+      socketBase + "/_next/%68mr" + hmrQuery,
+      socketBase + "/_next/%" + hmrQuery,
+      socketBase + "/_next/hmr" + hmrQuery + "&forward=other",
+      socketBase + "/_next/hmr" + hmrQuery + "&__sm_viewer=" + viewerId,
+      socketBase + "/_next/hmr" + hmrQuery + "&id=" + documentId,
+      socketBase + "/_next/hmr?id=" + documentId + "&__sm_viewer=invalid",
+      socketBase + "/_next/hmr?id=web&__sm_viewer=" + viewerId,
+      socketBase + "/_next/hmr?__sm_viewer=" + viewerId,
+    ];
+    for (const invalidUrl of invalidUrls) {
+      const invalid = makeSocket(invalidUrl);
+      await socketGate(invalid as never);
+      expect(invalid.close).toHaveBeenCalledOnce();
+      expect(invalid.connectToServer).not.toHaveBeenCalled();
+    }
+
+    const socket = makeSocket(socketBase + socketPath);
     await socketGate(socket as never);
     expect(socket.connectToServer).toHaveBeenCalledOnce();
     socket.onMessage.mock.calls[0]![0]("client payload");

@@ -10,6 +10,8 @@ const CONTACT_VIA = /\b(?:kontakt via|kontakt(?:a)? oss (?:via|på)|contact (?:u
 const DISPLAY = /(?<![\p{L}\d])(?:visa|skriv ut|publicera|länka|lägg till|render|display|show|list|include|make visible)\b/iu;
 const CLICKABLE = /klickbar|clickable|mailto:|länka|link to/i;
 const REPLACE = /(?<![\p{L}\d])(?:byt|ersätt|ändra|replace|change|update)\b/iu;
+const OLD_CONTACT_VALUE = /(?<![\p{L}\d])(?:från|from|gammal|gamla|tidigare|nuvarande|befintlig(?:a|t)?|old|previous|current|existing)(?![\p{L}\d])/iu;
+const CONTACT_DESTINATION_COLON = /:\s*(?:mailto:\s*)?["'“”<]?\s*$/iu;
 const REMOVE = /(?<![\p{L}\d])(?:ta bort|dölj|sluta visa|visa inte|utelämna|remove|delete|hide|omit|do not show|don['’]t show|no visible)\b/iu;
 const STRUCTURED_ONLY = /(?:\b(?:bara|endast|enbart|only|exclusively)\b[^!?;\n]{0,90}\b(?:json[- ]?ld|structured data)\b|\b(?:json[- ]?ld|structured data)\b[^!?;\n]{0,35}\b(?:only|endast|enbart)\b)/i;
 const OTHER_ROLE = /referens(?:sajt|text|material)?|\breference\b|\bexample snippet\b|\b(?:avsändar|sender|reply-to|admin(?:istratörs)?notis|internal notification|api[- ]?key|env(?: var|[- ]?nyckel))\b/i;
@@ -70,9 +72,15 @@ export function readCustomerContactOrder(prompt: string, requestedQuotes: readon
     if (REPLACE.test(wording) && isContact) {
       // Only a stated destination is a replacement. A lone old value is not a request to show it.
       const replacement = Array.from(clause.matchAll(/\b(?:till|to|med|with)\s+/gi)).at(-1);
-      if (!replacement) continue;
-      selected = literalAddresses(clause.slice(replacement.index + replacement[0].length));
-      if (!selected.length) continue;
+      const destinations = replacement ? literalAddresses(clause.slice(replacement.index + replacement[0].length)) : [];
+      if (destinations.length) {
+        selected = destinations;
+      } else {
+        const [address] = addresses;
+        if (addresses.length !== 1 || !address) continue;
+        const prefix = clause.slice(0, clause.indexOf(address));
+        if (!CONTACT_DESTINATION_COLON.test(prefix) || OLD_CONTACT_VALUE.test(wording)) continue;
+      }
       const upcoming = new Set(selected.map((value) => value.toLowerCase()));
       for (const previous of addresses.map((value) => value.toLowerCase())) {
         if (upcoming.has(previous)) continue;

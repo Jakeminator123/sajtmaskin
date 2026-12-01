@@ -140,6 +140,7 @@ const PRESERVATION_VERB = uWordRegex(
 );
 const NEGATION_AFTER_PRESERVATION = /^\s+(?:inte|aldrig)(?![\p{L}\p{N}_])/iu;
 const PRESERVED_DESIGN_TARGET = /^\s+(?:(?:den|det|samma|nuvarande|befintliga|sajtens|sidans|the|current|existing|same|overall|site|website|visual)\s+)*(?:design(?:en)?|utseende(?:t)?|layout(?:en)?|tema(?:t)?|theme|stil(?:en)?|style|look)(?![\p{L}\p{N}_])/iu;
+const PRESERVATION_ALTERNATIVE_PREFIX = /(?<![\p{L}\p{N}_])(?:i\s*stället\s+för\s+att|hellre\s+än\s+att|instead\s+of|rather\s+than)\s+$/iu;
 
 // A conjunction starts a new scope only when it introduces another command.
 // A single command can still target a coordinated list ("ändra priser och design").
@@ -167,18 +168,34 @@ function collectRedesignScopes(message: string): { actionScopes: string[]; rejec
 
   let rejectsExistingDesign = false;
   const actionScopes: string[] = [];
+  const addActionScope = (clause: string) => {
+    const request = clause.trim();
+    if (request && !hasNegatedRedesignIntent(request)) actionScopes.push(request);
+  };
   for (const clause of clauses) {
     const preservation = PRESERVATION_VERB.exec(clause);
-    if (preservation) {
-      const afterVerb = clause.slice(preservation.index + preservation[0].length);
-      const negative = NEGATION_AFTER_PRESERVATION.exec(afterVerb);
-      if ((negative || isTermFullyNegated(clause, PRESERVATION_VERB)) &&
-        PRESERVED_DESIGN_TARGET.test(negative ? afterVerb.slice(negative[0].length) : afterVerb)) {
-        rejectsExistingDesign = true;
-      }
+    if (!preservation) {
+      addActionScope(clause);
+      continue;
     }
-    const changeRequest = (preservation ? clause.slice(0, preservation.index) : clause).trim();
-    if (changeRequest && !hasNegatedRedesignIntent(changeRequest)) actionScopes.push(changeRequest);
+
+    const beforeVerb = clause.slice(0, preservation.index);
+    const afterVerb = clause.slice(preservation.index + preservation[0].length);
+    const alternative = PRESERVATION_ALTERNATIVE_PREFIX.exec(beforeVerb);
+    const designTarget = PRESERVED_DESIGN_TARGET.exec(afterVerb);
+    if (alternative && designTarget) {
+      // Discard the rejected alternative while keeping any request on either side.
+      addActionScope(beforeVerb.slice(0, alternative.index));
+      addActionScope(afterVerb.slice(designTarget[0].length));
+      continue;
+    }
+
+    const negative = NEGATION_AFTER_PRESERVATION.exec(afterVerb);
+    if ((negative || isTermFullyNegated(clause, PRESERVATION_VERB)) &&
+        PRESERVED_DESIGN_TARGET.test(negative ? afterVerb.slice(negative[0].length) : afterVerb)) {
+      rejectsExistingDesign = true;
+    }
+    addActionScope(beforeVerb);
   }
   return { actionScopes, rejectsExistingDesign };
 }

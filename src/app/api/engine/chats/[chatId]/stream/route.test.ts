@@ -1927,7 +1927,11 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
   // 5-4 / F1: the clear-redesign delta-brief is generated (tryGenerateServerAutoBrief)
   // but must actually reach orchestrate. Before the fix `metaBrief` was computed,
   // logged, then dropped — orchestrate fell back to the snapshot brief.
-  it("routes the freshly generated clear-redesign delta-brief into orchestration (F1)", async () => {
+  it.each([
+    "Gör om från grunden med mörk editorial stil och ny layout.",
+    "I stället för att behålla nuvarande design vill jag ha en helt ny stil.",
+    "I stället för att behålla nuvarande design: byt till mörkt tema.",
+  ])("unlocks the scaffold and routes the generated delta-brief into orchestration (%s)", async (message) => {
     // Snapshot carries a recognizable base brief so the assertion can prove the
     // fresh delta — not the snapshot fallback — is what reaches orchestrate.
     const snapshot = {
@@ -1964,7 +1968,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          message: "Gör om från grunden med mörk editorial stil och ny layout.",
+          message,
         }),
       }),
       { params: Promise.resolve({ chatId: "chat_1" }) },
@@ -1972,14 +1976,14 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
     expect(response.status).toBe(200);
     expect(tryGenerateServerAutoBrief).toHaveBeenCalledTimes(1);
-    expect(resolveOrchestrationBase).toHaveBeenCalled();
-    const orchestrationInput = resolveOrchestrationBase.mock.calls[0]?.[0] as {
-      brief: unknown;
-    };
-    // The fresh delta-brief must be the brief orchestrate sees…
-    expect(orchestrationInput.brief).toEqual(deltaBrief);
-    // …not the snapshot fallback (the F1 bug: delta computed, then discarded).
-    expect(orchestrationInput.brief).not.toEqual(buildFollowUpBriefFromSnapshot(snapshot));
+    expect(resolveOrchestrationBase).toHaveBeenCalledWith(
+      expect.objectContaining({
+        followUpIntent: "clear-redesign",
+        persistedScaffoldId: "scaffold_locked",
+        ignorePersistedScaffoldForMatch: true,
+        brief: deltaBrief,
+      }),
+    );
   });
 
   // Prod chat e8bd3ba6: a follow-up scope clarification threw away the user's

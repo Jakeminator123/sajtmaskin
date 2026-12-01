@@ -175,6 +175,24 @@ export function provesCustomerControl(
       (evidence.pointer === "changed" || evidence.keyboardReducedMotion === "changed")));
 }
 
+// These routes and minted IDs mirror preview-host/src/runtime/preview-proxy.js.
+const PREVIEW_HMR_ROUTES = ["/_next/hmr", "/_next/webpack-hmr", "/_next/turbopack-hmr"];
+const PREVIEW_HMR_UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const PREVIEW_HMR_DOCUMENT = new RegExp("^smd_" + PREVIEW_HMR_UUID + "$", "i");
+const PREVIEW_HMR_VIEWER = new RegExp("^smv_" + PREVIEW_HMR_UUID + "$", "i");
+
+function isPreviewHmrQuery(params: URLSearchParams): boolean {
+  const ids = params.getAll("id");
+  const viewers = params.getAll("__sm_viewer");
+  if (ids.length > 1 || viewers.length > 1 || params.size !== ids.length + viewers.length) return false;
+  const [id] = ids;
+  const [viewer] = viewers;
+  if (viewer !== undefined) {
+    return id !== undefined && PREVIEW_HMR_DOCUMENT.test(id) && PREVIEW_HMR_VIEWER.test(viewer);
+  }
+  return id === undefined || /^[a-z0-9._-]{1,128}$/i.test(id);
+}
+
 /** Same-origin GET/HEAD and receive-only preview HMR can prepare the DOM. */
 export async function openCustomerProbePage(input: {
   browser: Browser;
@@ -199,17 +217,18 @@ export async function openCustomerProbePage(input: {
       reducedMotion: input.reducedMotion,
     });
     await applyCaptureRequestGate(page);
-    const origin = new URL(input.previewUrl).origin;
+    const preview = new URL(input.previewUrl);
+    const origin = preview.origin;
+    const chatPath = preview.pathname.replace(/\/$/, "");
+    const hmrPaths = new Set(PREVIEW_HMR_ROUTES.map((path) => chatPath + path));
     const hostAllowed = buildCaptureHostGate();
     await page.context().routeWebSocket("**/*", async (socket) => {
       const url = new URL(socket.url());
       if (url.protocol !== "wss:" || socket.protocols().length || inputStarted ||
           !isTrustedCaptureDnsHost(url.hostname)) return socket.close();
-      const ids = url.searchParams.getAll("id");
-      if (ids.length > 1 || [...url.searchParams.keys()].some((key) => key !== "id") ||
-          (ids.length === 1 && !/^[a-z0-9._-]{1,128}$/i.test(ids[0]!))) return socket.close();
+      if (!isPreviewHmrQuery(url.searchParams)) return socket.close();
       url.protocol = "https:";
-      if (url.origin !== origin || customerSiteRoute(input.previewUrl, url.href) !== "/_next/hmr" ||
+      if (url.origin !== origin || !hmrPaths.has(url.pathname) ||
           !(await hostAllowed(url.hostname)) || inputStarted || sockets.length >= 4) return socket.close();
       // The preview needs server HMR frames to attach Next client handlers.
       // Application messages never travel upstream, even before activation.
