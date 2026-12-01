@@ -9,6 +9,8 @@ Egna detaljfiler behålls **bara** om kod/contract eller `*.stability.test.ts`
 
 ## Levererade initiativ
 
+**Testgranskning av 228 filer (2026-11-30).** [Rapporter och beslut per fil](2026-11-30-testgranskning-228-filer/README.md) från städningen i #1859 och #1860.
+
 **LLM-kedja och legacy (2026-10-18):** grundimplementation mergad i #1593,
 `e756410522a186d4656ee6a379a62cfd0ffb70d5`: typat byggunderlag, gemensam
 kandidat/eval, säkra legacyborttagningar och en serverkedja ersatte
