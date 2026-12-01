@@ -17,7 +17,7 @@ describe("pure version file merge", () => {
     });
   });
 
-  it("retains omitted files and rejects significant shrink without DB work", () => {
+  it("retains omitted files and reports significant shrink without DB work", () => {
     const previous = [
       { path: "app/page.tsx", content: "x".repeat(1000), language: "tsx" },
       { path: "lib/imported.ts", content: "export const imported = true;", language: "ts" },
@@ -25,17 +25,17 @@ describe("pure version file merge", () => {
     const result = mergeVersionFilesWithWarnings(
       previous,
       [{ path: "app/page.tsx", content: "short", language: "tsx" }],
-      { rejectSignificantShrinks: true },
+      { checkCompleteness: true },
     );
-    expect(result.files).toEqual(previous);
+    expect(result.files).toEqual([{ ...previous[0], content: "short" }, previous[1]]);
     expect(result.warnings).toEqual([
       { type: "significant-shrink", file: "app/page.tsx", previousSize: 1000, newSize: 5 },
     ]);
   });
 });
 
-describe("shrink guard judged on the whole response", () => {
-  const guard = { rejectSignificantShrinks: true, rejectDroppedStructuralElements: true };
+describe("size warnings and file completeness", () => {
+  const guard = { checkCompleteness: true, rejectDroppedStructuralElements: true };
   const tsx = (path: string, content: string) => ({ path, content, language: "tsx" });
   const byPath = (files: Array<{ path: string; content: string }>, path: string) =>
     files.find((file) => file.path === path)?.content;
@@ -57,10 +57,10 @@ describe("shrink guard judged on the whole response", () => {
 
     expect(byPath(result.files, "components/founder-profile.tsx")).toBe(founder.content);
     expect(byPath(result.files, "app/page.tsx")).toBe(page.content);
-    expect(result.warnings).toEqual([]);
+    expect(result.incompleteFiles).toBeUndefined();
   });
 
-  it("still keeps the previous file when the shrunk file is cut off", () => {
+  it("marks the whole candidate for repair when one file is cut off", () => {
     const previous = [
       tsx("app/page.tsx", section("Page", 1000)),
       tsx("components/founder-profile.tsx", section("FounderProfile", 2000)),
@@ -73,29 +73,44 @@ describe("shrink guard judged on the whole response", () => {
 
     const result = mergeVersionFilesWithWarnings(previous, [page, cutOff], guard);
 
-    expect(byPath(result.files, "components/founder-profile.tsx")).toBe(previous[1].content);
+    expect(result.incompleteFiles).toEqual([
+      { path: cutOff.path, reason: "invalid_syntax" },
+    ]);
+    expect(byPath(result.files, page.path)).toBe(page.content);
+    expect(byPath(result.files, cutOff.path)).toBe(cutOff.content);
     expect(result.warnings).toEqual([
       expect.objectContaining({ type: "significant-shrink", file: "components/founder-profile.tsx" }),
     ]);
   });
 
-  it("still keeps the previous file when the response as a whole lost content", () => {
+  it("accepts intentional removal despite a net drop, and preserves a new file and a small edit", () => {
     const previous = [
       tsx("app/page.tsx", section("Page", 1000)),
       tsx("components/founder-profile.tsx", section("FounderProfile", 2000)),
     ];
-    const page = tsx("app/page.tsx", section("Page", 1000));
+    const page = tsx("app/page.tsx", section("Page", 950));
     const founder = tsx("components/founder-profile.tsx", section("FounderProfile", 700));
+    const newFile = tsx("components/about.tsx", section("About", 12));
 
-    const result = mergeVersionFilesWithWarnings(previous, [page, founder], guard);
+    const result = mergeVersionFilesWithWarnings(previous, [page, founder, newFile], guard);
 
-    expect(byPath(result.files, "components/founder-profile.tsx")).toBe(previous[1].content);
+    expect(result.incompleteFiles).toBeUndefined();
+    expect(result.files).toEqual([page, newFile, founder]);
     expect(result.warnings).toEqual([
       expect.objectContaining({ type: "significant-shrink", file: "components/founder-profile.tsx" }),
     ]);
   });
 
-  it("only warns, as before, when rejection is not asked for", () => {
+  it("flags a new syntax-invalid file without any byte comparison", () => {
+    const page = tsx("app/page.tsx", section("Page", 50));
+    const truncated = tsx("components/new.tsx", "export const New = () => <div>");
+    const result = mergeVersionFilesWithWarnings([page], [truncated], guard);
+
+    expect(result.incompleteFiles).toEqual([{ path: truncated.path, reason: "invalid_syntax" }]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("only reports size when completeness checking is off", () => {
     const previous = [tsx("components/founder-profile.tsx", section("FounderProfile", 2000))];
     const founder = tsx("components/founder-profile.tsx", section("FounderProfile", 700));
 
@@ -109,7 +124,7 @@ describe("shrink guard judged on the whole response", () => {
 });
 
 describe("structural element guard", () => {
-  const guard = { rejectSignificantShrinks: true, rejectDroppedStructuralElements: true };
+  const guard = { checkCompleteness: true, rejectDroppedStructuralElements: true };
   const tsx = (path: string, content: string) => ({ path, content, language: "tsx" });
   const byPath = (files: Array<{ path: string; content: string }>, path: string) =>
     files.find((file) => file.path === path)?.content;

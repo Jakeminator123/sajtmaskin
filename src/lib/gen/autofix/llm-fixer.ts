@@ -4,7 +4,7 @@ import { AUTOFIX_MAX_OUTPUT_TOKENS, LLM_FIXER_TIMEOUT_MS } from "../defaults";
 import type { ReasoningEffort, ReasoningMode } from "../engine";
 import { toAnthropicEffort } from "../engine";
 import { getOpenAIModel, isAnthropicModel } from "../models";
-import { parseCodeProject, serializeCodeProject, type CodeFile } from "../parser";
+import { findUnclosedCodeProjectFile, parseCodeProject, serializeCodeProject, type CodeFile } from "../parser";
 import { detectTruncationSign } from "./file-completeness";
 import {
   FIXER_SYSTEM_PROMPT,
@@ -39,43 +39,6 @@ export interface FixerResult {
    */
   aborted?: boolean;
   durationMs: number;
-}
-
-/**
- * Detect partial / truncated files in LLM repair output BEFORE merging
- * them into the project. esbuild syntax-pass runs after merge, which is
- * too late — a truncated file with a missing `}` corrupts downstream
- * compilation while server-repair logs report "0 syntax errors remain".
- */
-function validateCompleteFiles(
-  originalByPath: Map<string, string>,
-  fixedFiles: CodeFile[],
-): { incomplete: Array<{ path: string; reason: string }> } {
-  const incomplete: Array<{ path: string; reason: string }> = [];
-
-  for (const fixed of fixedFiles) {
-    const path = fixed.path.trim();
-    if (!path) continue;
-    const orig = originalByPath.get(path);
-
-    // Reject substantial shrink; LLMs often skip "boring" middle parts.
-    if (orig && fixed.content.length < orig.length * 0.5 && orig.length > 200) {
-      incomplete.push({
-        path,
-        reason: `shrink_below_50pct (orig=${orig.length}, fixed=${fixed.content.length})`,
-      });
-      continue;
-    }
-
-    // Reject ellipsis / "rest unchanged" tail markers and unbalanced
-    // delimiters (the common "missing }" truncation).
-    const truncationSign = detectTruncationSign(fixed.content);
-    if (truncationSign) {
-      incomplete.push({ path, reason: truncationSign });
-      continue;
-    }
-  }
-  return { incomplete };
 }
 
 /** ~150 tok/s — a 110k output budget cannot finish inside LLM_FIXER_TIMEOUT_MS. */
@@ -232,8 +195,9 @@ export async function runLlmFixer(
     });
     usageRecorded = true;
     const fixedProject = parseCodeProject(fixedText);
+    const unclosedFile = findUnclosedCodeProjectFile(fixedText);
 
-    if (fixedProject.files.length === 0) {
+    if (fixedProject.files.length === 0 && !unclosedFile) {
       return {
         fixedContent: content,
         fixedFiles: [],
@@ -246,19 +210,18 @@ export async function runLlmFixer(
       };
     }
 
-    // Pre-merge completeness check. If the LLM returned partial files,
-    // exclude them so we don't corrupt the project with truncated code.
-    const originalProject = parseCodeProject(content);
-    const originalByPath = new Map(originalProject.files.map((f) => [f.path.trim(), f.content]));
-    const { incomplete } = validateCompleteFiles(originalByPath, fixedProject.files);
-    const incompletePathSet = new Set(incomplete.map((i) => i.path));
-    const acceptedFixedFiles = fixedProject.files.filter(
-      (f) => !incompletePathSet.has(f.path.trim()),
-    );
+    // A repair may legitimately omit files that need no change. An explicitly
+    // incomplete response cannot be applied, since its edits may depend on one another.
+    const incomplete: FixerResult["incompleteFiles"] = fixedProject.files.flatMap((file) => {
+      const reason = detectTruncationSign(file);
+      return reason ? [{ path: file.path, reason }] : [];
+    });
+    if (unclosedFile) incomplete.push({ path: unclosedFile, reason: "unclosed_file_fence" });
+    const acceptedFixedFiles = incomplete.length > 0 ? [] : fixedProject.files;
 
     if (incomplete.length > 0) {
       console.warn(
-        "[llm-fixer] excluded incomplete files from merge:",
+        "[llm-fixer] discarded repair response with incomplete files:",
         incomplete.map((i) => `${i.path} (${i.reason})`).join(", "),
       );
       devLogAppend("in-progress", {

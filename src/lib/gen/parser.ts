@@ -23,7 +23,11 @@ export interface CodeProject {
  *
  * `[^\n]*` after the file attribute tolerates extra attributes on the fence line.
  */
-const CODE_BLOCK_RE = /```(\w+)\s+file="([^"]+)"[^\n]*\n([\s\S]*?)\n```/g;
+const CODE_BLOCK_START_RE = /```(\w+)\s+file="([^"]+)"[^\n]*/;
+const CODE_BLOCK_RE = new RegExp(
+  CODE_BLOCK_START_RE.source + /\n([\s\S]*?)\n```(?!\w+\s+file=")/.source,
+  "g",
+);
 
 function resolveFilePath(rawPath: string): string | null {
   const path = rawPath.trim();
@@ -33,6 +37,16 @@ function resolveFilePath(rawPath: string): string | null {
   const sanitized = sanitizeFilePath(path);
   if (sanitized === "unnamed-file.txt" || !validateFilePath(sanitized).valid) return null;
   return sanitized;
+}
+
+/** An interrupted file fence may otherwise disappear from the parsed project. */
+export function findUnclosedCodeProjectFile(content: string): string | null {
+  let endOfClosedBlocks = 0;
+  for (const match of content.matchAll(CODE_BLOCK_RE)) {
+    endOfClosedBlocks = match.index + match[0].length;
+  }
+  const unclosed = CODE_BLOCK_START_RE.exec(content.slice(endOfClosedBlocks));
+  return unclosed ? resolveFilePath(unclosed[2]) : null;
 }
 
 /** Replace only the parsed file's own fence, treating its contents as literal text. */

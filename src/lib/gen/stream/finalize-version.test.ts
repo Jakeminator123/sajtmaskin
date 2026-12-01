@@ -1847,7 +1847,7 @@ export default function Page() {
           path: "src/app/page.tsx",
         }),
       ]),
-      { rejectSignificantShrinks: true, rejectDroppedStructuralElements: true },
+      { checkCompleteness: true, rejectDroppedStructuralElements: true },
     );
   });
 
@@ -2649,6 +2649,120 @@ export default function Page() {
     });
     // When the fixer succeeds, the version should NOT be marked verifier-blocked.
     expect(failVersionVerification).not.toHaveBeenCalled();
+  });
+
+  describe("follow-up file completeness", () => {
+    const page = parseCodeProject(BASIC_GENERATED_CONTENT).files[0];
+    const shorterPage = { ...page, content: "export default function Page() { return <main>Acme</main>; }" };
+    const newFile = {
+      path: "components/new-banner.tsx", language: "tsx",
+      content: "export function NewBanner() { return <aside>News</aside>; }",
+    };
+    const previousBanner = {
+      path: "components/banner.tsx", language: "tsx",
+      content: "export function Banner() { return <aside>Original</aside>; }",
+    };
+    const baseParams = {
+      chatId: "chat_1",
+      model: "gpt-5.4",
+      resolvedScaffold: null,
+      urlMap: {},
+      previousFiles: [page, previousBanner],
+      previousVersionId: "ver_previous",
+    };
+
+    beforeEach(async () => {
+      const actualMerge = await vi.importActual<typeof import("@/lib/gen/version-file-merge")>(
+        "@/lib/gen/version-file-merge",
+      );
+      mergeVersionFilesWithWarnings.mockImplementation(actualMerge.mergeVersionFilesWithWarnings);
+    });
+
+    it("persists an intentional deletion within a file alongside a new file despite net shrink", async () => {
+      const result = await finalizeAndSaveVersion({
+        ...baseParams,
+        accumulatedContent: mockFinalizeEmissions([shorterPage, newFile]),
+        startedAt: Date.now() - 500,
+      });
+
+      expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(result.filesJson)).toEqual(expect.arrayContaining([shorterPage, newFile, previousBanner]));
+      expect(result.rejectedShrinks).toEqual([]);
+      expect(runLlmFixer).not.toHaveBeenCalled();
+    });
+
+    it.each(["existing", "new"] as const)(
+      "keeps the previous saved version when the %s file is cut off and repair fails",
+      async (kind) => {
+        const cutOff = {
+          ...(kind === "existing" ? previousBanner : newFile),
+          content: "export function Banner() { return <aside>",
+        };
+        const independent = { ...newFile, path: "components/independent.tsx" };
+
+        await expect(finalizeAndSaveVersion({
+          ...baseParams,
+          accumulatedContent: mockFinalizeEmissions([shorterPage, independent, cutOff]),
+          startedAt: Date.now() - 500,
+        })).rejects.toMatchObject({
+          name: "PartialFileOutputError",
+          issues: [`${cutOff.path}: invalid_syntax`],
+        });
+
+        expect(runLlmFixer).toHaveBeenCalledWith(
+          expect.stringContaining(independent.path),
+          expect.any(Array),
+          expect.objectContaining({ requiredFiles: [cutOff.path] }),
+        );
+        expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+      },
+    );
+
+    it("preserves valid siblings and new files when the incomplete file can be repaired", async () => {
+      const cutOff = { ...previousBanner, content: "export function Banner() { return <aside>" };
+      const repaired = { ...previousBanner, content: previousBanner.content.replace("Original", "Repaired") };
+      const accumulatedContent = mockFinalizeEmissions([shorterPage, newFile, cutOff]);
+      runAutoFix.mockImplementation(async (content: string) => ({
+        fixedContent: content, fixes: [], warnings: [], dependencies: [],
+      }));
+      runLlmFixer.mockResolvedValueOnce({
+        fixedContent: serializeCodeProject([repaired]),
+        fixedFiles: [repaired.path],
+        missingFiles: [],
+        incompleteFiles: [],
+        partial: false,
+        success: true,
+        durationMs: 1200,
+      });
+
+      const result = await finalizeAndSaveVersion({
+        ...baseParams,
+        accumulatedContent,
+        startedAt: Date.now() - 500,
+      });
+
+      expect(JSON.parse(result.filesJson)).toEqual(expect.arrayContaining([shorterPage, newFile, repaired]));
+      expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledTimes(1);
+    });
+
+    it("cannot lose a new file whose fence never closes before autofix parses it", async () => {
+      const accumulatedContent = [
+        serializeCodeProject([shorterPage]),
+        '```tsx file="components/new-banner.tsx"\nexport function Banner() { return <aside>',
+      ].join("\n\n");
+
+      await expect(finalizeAndSaveVersion({
+        ...baseParams,
+        accumulatedContent,
+        startedAt: Date.now() - 500,
+      })).rejects.toMatchObject({
+        name: "PartialFileOutputError",
+        issues: ["components/new-banner.tsx: unclosed file fence"],
+      });
+
+      expect(runAutoFix).not.toHaveBeenCalled();
+      expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+    });
   });
 
   it("fails before persist when preflight detects partial file output", async () => {

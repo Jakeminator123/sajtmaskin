@@ -40,6 +40,8 @@ import {
 } from "../finalize-pipeline-contract";
 import { postFinalizeQualityGateIncludesTypecheck } from "../post-finalize-policies";
 import { hasBuildBreakingVerifierFindings } from "@/lib/gen/preview/should-start-preview";
+import { findUnclosedCodeProjectFile } from "@/lib/gen/parser";
+import { PartialFileOutputError } from "./errors";
 import { runFinalizeFastPath } from "./fast-path";
 import { getDossierById } from "@/lib/gen/dossiers/registry";
 import { selectDossiersForRequest } from "@/lib/gen/dossiers/select";
@@ -354,6 +356,14 @@ export async function finalizeAndSaveVersion(
   } = params;
   const { buildSpec, routePlan, orchestrationContract, resolvedScaffold, lineageHash } =
     generationInput ?? params;
+  if (previousFiles?.length) {
+    // Autofix can reserialize only closed fences and lose a truncated new file.
+    const unclosedFile = findUnclosedCodeProjectFile(accumulatedContent);
+    if (unclosedFile) {
+      throw new PartialFileOutputError(chatId, resolvedScaffold?.id ?? null,
+        [`${unclosedFile}: unclosed file fence`]);
+    }
+  }
   // Modern calls use the selected entries directly. Only older calls without
   // the package normalize/replay metadata here, before autofix or persistence.
   const dossierContext = resolveFinalizeDossierContext(

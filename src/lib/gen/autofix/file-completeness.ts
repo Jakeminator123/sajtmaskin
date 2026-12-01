@@ -1,104 +1,47 @@
-/**
- * Signs that a generated file was cut off or abbreviated.
- *
- * Shared by the LLM fixer (before it merges a repair) and the version merge
- * (before it accepts a file that came back much smaller). Pure on purpose:
- * the merge must stay free of model and database imports.
- */
+import { parse as parseCss } from "postcss";
+import ts from "typescript";
+import type { CodeFile } from "../parser";
+import { countParseErrors, isGuardablePath } from "./rules/import-binding-ast";
 
 const TAIL_PLACEHOLDER_RE =
-  /(\/\/\s*\.{3}|\/\*\s*(rest|remaining|unchanged|truncated)[^*]*\*\/|\.{3}\s*$|\/\/\s*rest\s+(of\s+)?(the\s+)?(code|file)\s+(unchanged|here)|\/\/\s*\(.*?unchanged.*?\))/i;
+  /^\s*(?:\{\s*)?(?:\/\/\s*(?:\.{3}\s*(?:unchanged\s*)?$|(?:\.{3}\s*)?(?:rest|remaining)\b[^\n]*\b(?:unchanged|omitted|here)\b)|\/\*\s*(?:\.{3}\s*\*\/|(?:\.{3}\s*)?(?:rest|remaining)\b[^*]*\b(?:unchanged|omitted|here)\b[^*]*\*\/))/im;
 
-export type TruncationSign = "ellipsis_or_rest_unchanged_tail" | "unbalanced_delimiters";
+export type TruncationSign = "ellipsis_or_rest_unchanged_tail" | "invalid_syntax";
 
-/**
- * `null` when the file looks complete. The delimiter check is naive (false
- * positives are possible inside regex literals) but catches the common
- * "missing }" truncation.
- */
-export function detectTruncationSign(content: string): TruncationSign | null {
-  const tail = content.trimEnd().slice(-160);
-  if (TAIL_PLACEHOLDER_RE.test(tail)) return "ellipsis_or_rest_unchanged_tail";
-  if (!hasBalancedDelimiters(content)) return "unbalanced_delimiters";
-  return null;
-}
+/** Check syntax and omission markers. File length cannot distinguish a cut from a deletion. */
+export function detectTruncationSign({
+  path,
+  content,
+}: Pick<CodeFile, "path" | "content">): TruncationSign | null {
+  const script = isGuardablePath(path);
+  const css = /\.css$/i.test(path);
+  const json = /\.jsonc?$/i.test(path);
+  if (!script && !css && !json) return null;
 
-export function hasBalancedDelimiters(src: string): boolean {
-  let brace = 0;
-  let paren = 0;
-  let bracket = 0;
-  let inSingle = false;
-  let inDouble = false;
-  let inBacktick = false;
-  let inLineComment = false;
-  let inBlockComment = false;
-  for (let i = 0; i < src.length; i++) {
-    const c = src[i];
-    const next = src[i + 1];
-    if (inLineComment) {
-      if (c === "\n") inLineComment = false;
-      continue;
-    }
-    if (inBlockComment) {
-      if (c === "*" && next === "/") {
-        inBlockComment = false;
-        i++;
-      }
-      continue;
-    }
-    if (inSingle) {
-      if (c === "\\") {
-        i++;
-        continue;
-      }
-      if (c === "'") inSingle = false;
-      continue;
-    }
-    if (inDouble) {
-      if (c === "\\") {
-        i++;
-        continue;
-      }
-      if (c === '"') inDouble = false;
-      continue;
-    }
-    if (inBacktick) {
-      if (c === "\\") {
-        i++;
-        continue;
-      }
-      if (c === "`") inBacktick = false;
-      continue;
-    }
-    if (c === "/" && next === "/") {
-      inLineComment = true;
-      i++;
-      continue;
-    }
-    if (c === "/" && next === "*") {
-      inBlockComment = true;
-      i++;
-      continue;
-    }
-    if (c === "'") {
-      inSingle = true;
-      continue;
-    }
-    if (c === '"') {
-      inDouble = true;
-      continue;
-    }
-    if (c === "`") {
-      inBacktick = true;
-      continue;
-    }
-    if (c === "{") brace++;
-    else if (c === "}") brace--;
-    else if (c === "(") paren++;
-    else if (c === ")") paren--;
-    else if (c === "[") bracket++;
-    else if (c === "]") bracket--;
-    if (brace < 0 || paren < 0 || bracket < 0) return false;
+  const tail = content.trimEnd().slice(-200);
+  if (TAIL_PLACEHOLDER_RE.test(tail) || /^\.\.\.\s*$/m.test(tail)) {
+    return "ellipsis_or_rest_unchanged_tail";
   }
-  return brace === 0 && paren === 0 && bracket === 0;
+  if (script) {
+    // Next.js also accepts JSX in .js source files.
+    const scriptPath = /\.js$/i.test(path) ? `${path}x` : path;
+    return countParseErrors(content, scriptPath) > 0 ? "invalid_syntax" : null;
+  }
+
+  try {
+    if (css) {
+      parseCss(content, { from: path });
+    } else if (path === "package.json") {
+      JSON.parse(content);
+    } else {
+      // TypeScript configs and .jsonc files can legitimately have comments and trailing commas.
+      const source = ts.parseJsonText(path, content) as ts.JsonSourceFile & {
+        parseDiagnostics: readonly ts.Diagnostic[];
+      };
+      if (source.parseDiagnostics.length > 0) return "invalid_syntax";
+    }
+    return null;
+  } catch {
+    return "invalid_syntax";
+  }
 }

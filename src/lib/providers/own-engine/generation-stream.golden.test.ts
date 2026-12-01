@@ -26,7 +26,8 @@ vi.mock("@/lib/db/chat-repository-pg", () => ({
   logGeneration: logGenerationMock,
 }));
 
-vi.mock("@/lib/gen/stream/finalize-version", () => ({
+vi.mock("@/lib/gen/stream/finalize-version", async () => ({
+  PartialFileOutputError: (await import("@/lib/gen/stream/finalize-version/errors")).PartialFileOutputError,
   EmptyGenerationError: class EmptyGenerationError extends Error {
     readonly chatId: string;
     readonly scaffoldId: string | null;
@@ -51,6 +52,7 @@ vi.mock("@/lib/utils/debug", () => ({
   errorLog: vi.fn(),
 }));
 
+import { PartialFileOutputError } from "@/lib/gen/stream/finalize-version/errors";
 import { createOwnEngineGenerationStream } from "./generation-stream";
 import { runOwnEngineStreamPostFinalize } from "./generation-stream-post-finalize";
 import { devLogAppend } from "@/lib/logging/dev-log";
@@ -1300,6 +1302,36 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     // marker failure; the version is already persisted and reconcilable only
     // after the marker succeeds on a later explicit retry.
     expect(finalizeAndSaveVersionMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports incomplete follow-up files without a new version or a credit commit", async () => {
+    const chatId = "chat_incomplete_followup";
+    const params = providerFaultParams(chatId, {});
+    finalizeAndSaveVersionMock.mockRejectedValueOnce(
+      new PartialFileOutputError(chatId, null, ["components/new.tsx: invalid_syntax"]),
+    );
+    const stream = createOwnEngineGenerationStream({
+      ...params,
+      previousFiles: [{ path: "app/page.tsx", language: "tsx", content: "export default () => <main>Saved</main>" }],
+      previousVersionId: "ver_previous",
+      pipelineStream: pipelineStreamFromSsePayload(
+        formatSSEEvent("content", { text: '```tsx file="components/new.tsx"\nexport const New = () => <div>\n```' }) +
+          formatSSEEvent("done", {}),
+      ),
+    });
+
+    const events = await collectSseEvents(stream);
+
+    expect(events).toContainEqual({
+      event: "error",
+      data: expect.objectContaining({ message: expect.stringContaining("tidigare version finns kvar") }),
+    });
+    expect(events.filter(({ event }) => event === "done")).toEqual([{
+      event: "done",
+      data: expect.objectContaining({ versionId: null, reason: "partial_file_output" }),
+    }]);
+    expect(params.commitCredits).not.toHaveBeenCalled();
+    expect(runOwnEngineStreamPostFinalize).not.toHaveBeenCalled();
   });
 
   it("stores a provider abort with partial files as a failed recovered version, never as site.done", async () => {

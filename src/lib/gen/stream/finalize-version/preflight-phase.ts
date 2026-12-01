@@ -185,19 +185,55 @@ export async function runPreflightPhase(params: {
   const parseMergePreflightStartedAt = Date.now();
   onProgress?.("parse_merge_preflight", { phase: "start" });
 
-  const mergeResult = prepareGeneratedProjectCandidate({
+  const mergeParams = {
     chatId,
-    contentForVersion,
-    emittedFiles,
     resolvedScaffold,
     previousFiles,
     selectedDossiers,
     preservedDossiers,
     removedDossiers,
     routePlan,
-  });
-  let filesJson = mergeResult.filesJson;
+  };
   const inputCandidateForVerification = serializeProjectCandidateForVerifier(parseCodeProject(contentForVersion).files);
+  let mergeResult = prepareGeneratedProjectCandidate({ ...mergeParams, contentForVersion, emittedFiles });
+
+  if (mergeResult.incompleteFiles?.length) {
+    const issues = mergeResult.incompleteFiles.map(({ path, reason }) => `${path}: ${reason}`);
+    const tentativeFiles = JSON.parse(mergeResult.filesJson) as CodeFile[];
+    const repair = await tryRepairPartialFileOutput({
+      contentForVersion: serializeProjectCandidateForVerifier(tentativeFiles),
+      chatId,
+      resolvedTier,
+      partialFileIssues: issues,
+      previewPolicy: buildSpec?.previewPolicy,
+      repairLedger,
+      repairScopeId,
+    });
+    const repairedFiles = parseCodeProject(repair.repairedContent ?? "").files.filter(
+      (file) => !isEnvArtifactPath(file.path),
+    );
+    const repairByPath = new Map(repairedFiles.map((file) => [file.path, file.content]));
+    const previousByPath = new Map(previousFiles?.map((file) => [file.path, file.content]));
+    if (mergeResult.incompleteFiles.some(({ path }) =>
+      !repairByPath.has(path) || repairByPath.get(path) === previousByPath.get(path)
+    )) {
+      throw new PartialFileOutputError(chatId, resolvedScaffold?.id ?? null, issues);
+    }
+
+    emittedFiles = updateEmittedFilesAfterRepair(emittedFiles, tentativeFiles, repairedFiles, "llm");
+    contentForVersion = serializeProjectCandidateForVerifier(emittedFiles);
+    mergeResult = prepareGeneratedProjectCandidate({
+      ...mergeParams,
+      emittedFiles,
+      contentForVersion: serializeCodeProject(mergeVersionFilesWithWarnings(tentativeFiles, repairedFiles).files),
+    });
+    if (mergeResult.incompleteFiles?.length) {
+      throw new PartialFileOutputError(chatId, resolvedScaffold?.id ?? null,
+        mergeResult.incompleteFiles.map(({ path, reason }) => `${path}: ${reason}`));
+    }
+  }
+
+  let filesJson = mergeResult.filesJson;
   const generatedFiles = emittedFiles;
   let rejectedShrinks = mergeResult.rejectedShrinks;
   let rejectedStructural = mergeResult.rejectedStructural;
@@ -428,6 +464,10 @@ export async function runPreflightPhase(params: {
         removedDossiers,
         routePlan,
       });
+      if (remergeResult.incompleteFiles?.length) {
+        throw new PartialFileOutputError(chatId, resolvedScaffold?.id ?? null,
+          remergeResult.incompleteFiles.map(({ path, reason }) => `${path}: ${reason}`));
+      }
       // Parsing deliberately excludes dot-env paths. Keep the authoritative
       // pre-repair artifacts even on init without a previous version fallback.
       filesJson = JSON.stringify(mergeVersionFilesWithWarnings(

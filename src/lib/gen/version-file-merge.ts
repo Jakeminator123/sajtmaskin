@@ -1,5 +1,5 @@
 import type { CodeFile } from "./parser";
-import { detectTruncationSign } from "./autofix/file-completeness";
+import { detectTruncationSign, type TruncationSign } from "./autofix/file-completeness";
 import { detectDroppedElements } from "./context/structural-elements";
 
 export interface MergeWarning {
@@ -13,6 +13,8 @@ export interface MergeWarning {
 export interface MergeResult {
   files: CodeFile[];
   warnings: MergeWarning[];
+  /** A tentative set for partial-file repair only when this contains findings. */
+  incompleteFiles?: Array<{ path: string; reason: TruncationSign }>;
 }
 
 /**
@@ -86,22 +88,20 @@ export function mergePackageJsonContent(prevContent: string, nextContent: string
  * Result is sorted by path for deterministic ordering.
  *
  * Special-case: `package.json` is always deep-merged (dependencies union)
- * regardless of `rejectSignificantShrinks`, because LLM scoped edits routinely
+ * because LLM scoped edits routinely
  * emit a partial package.json that would otherwise drop unrelated deps.
  *
- * Warns when a generated file is significantly smaller than the previous
- * version (potential token truncation). For package.json the warning is still
- * emitted for observability even though the content is preserved via deep merge.
+ * Reports significant shrink for observability. Completeness is evaluated
+ * independently so valid smaller replacements are applied together with siblings.
  */
 export function mergeVersionFilesWithWarnings(
   previousFiles: CodeFile[],
   newFiles: CodeFile[],
   options?: {
-    rejectSignificantShrinks?: boolean;
+    checkCompleteness?: boolean;
     rejectDroppedStructuralElements?: boolean;
   },
 ): MergeResult {
-  const rejectShrinks = options?.rejectSignificantShrinks === true;
   const rejectDroppedElements = options?.rejectDroppedStructuralElements === true;
   const merged = new Map<string, CodeFile>();
   const warnings: MergeWarning[] = [];
@@ -109,52 +109,33 @@ export function mergeVersionFilesWithWarnings(
   for (const f of previousFiles) {
     merged.set(f.path, f);
   }
-  const isSignificantlyShrunk = (f: CodeFile): boolean => {
-    const prev = merged.get(f.path);
-    return !!prev && f.content.length < prev.content.length * 0.5;
-  };
+  const incompleteFiles = options?.checkCompleteness
+    ? newFiles.flatMap((file) => {
+        if (merged.get(file.path)?.content === file.content) return [];
+        const reason = detectTruncationSign(file);
+        return reason ? [{ path: file.path, reason }] : [];
+      })
+    : [];
 
-  // Shrink guard, judged on the whole response. A file that comes back at
-  // less than half its size is usually truncation or an accidental cut, and
-  // the previous file is kept. But a response that moves content between
-  // files also shrinks one of them: prod chat 92c84c88 (v6) moved sections
-  // from a component into the page, the component was kept in its old form
-  // while its siblings were saved, and the turn landed half-applied.
-  // A shrunk file is therefore accepted when the response as a whole did not
-  // lose volume AND the file itself shows no sign of being cut off.
-  const emitted = newFiles.filter((f) => f.path !== "package.json");
-  const emittedSizeBefore = emitted.reduce(
-    (sum, f) => sum + (merged.get(f.path)?.content.length ?? 0),
-    0,
-  );
-  const emittedSizeAfter = emitted.reduce((sum, f) => sum + f.content.length, 0);
-  const responseKeptVolume = emittedSizeAfter >= emittedSizeBefore;
-  const shrinkIsExplained = (f: CodeFile): boolean =>
-    rejectShrinks && responseKeptVolume && detectTruncationSign(f.content) === null;
-  const isUnexplainedShrink = (f: CodeFile): boolean =>
-    isSignificantlyShrunk(f) && !shrinkIsExplained(f);
-
-  // Structural element guard: keep the previous file when a response really
-  // removes a high-value element (video, canvas, form, 3D, media component).
-  // The response is judged as a whole, on real markup only — see
-  // `detectDroppedElements`. Files held back by the shrink guard and
-  // package.json have their own rules and take no part.
+  // Incomplete candidates are only supplied to the repair lane. Leave their
+  // proposed bytes intact, including siblings that may move markup between files.
   const droppedByPath = new Map<string, Array<{ kind: string; label: string }>>();
-  if (rejectDroppedElements) {
-    const guarded = emitted.filter((f) => !isUnexplainedShrink(f));
-    for (const warning of detectDroppedElements(previousFiles, guarded)) {
+  if (rejectDroppedElements && incompleteFiles.length === 0) {
+    for (const warning of detectDroppedElements(
+      previousFiles,
+      newFiles.filter((file) => file.path !== "package.json"),
+    )) {
       droppedByPath.set(warning.file, warning.droppedElements);
     }
   }
 
   for (const f of newFiles) {
     const prev = merged.get(f.path);
-    const isShrunk = f.path === "package.json" ? isSignificantlyShrunk(f) : isUnexplainedShrink(f);
-    if (isShrunk) {
+    if (prev && f.content.length < prev.content.length * 0.5) {
       warnings.push({
         type: "significant-shrink",
         file: f.path,
-        previousSize: prev!.content.length,
+        previousSize: prev.content.length,
         newSize: f.content.length,
       });
     }
@@ -162,10 +143,6 @@ export function mergeVersionFilesWithWarnings(
     if (f.path === "package.json" && prev) {
       const mergedContent = mergePackageJsonContent(prev.content, f.content);
       merged.set(f.path, { ...f, content: mergedContent });
-      continue;
-    }
-
-    if (isShrunk && rejectShrinks) {
       continue;
     }
 
@@ -187,5 +164,6 @@ export function mergeVersionFilesWithWarnings(
   return {
     files: Array.from(merged.values()).sort((a, b) => a.path.localeCompare(b.path)),
     warnings,
+    ...(incompleteFiles.length > 0 ? { incompleteFiles } : {}),
   };
 }
