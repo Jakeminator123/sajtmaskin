@@ -109,6 +109,11 @@ const SELECTION_STOP_WORDS = new Set(
     "vill want web webbsida webbplats website with without anvand"
   ).split(" "),
 );
+// These occur throughout excerpts without describing theme or composition.
+// Accent folding also turns Swedish "vår" into the JavaScript keyword "var".
+const CODE_STOP_WORDS = new Set(
+  "class const default export false function import let null return true undefined var".split(" "),
+);
 
 function readManifestTemplates(): ManifestTemplate[] {
   const templates = (blobManifestData as { templates?: unknown }).templates;
@@ -198,7 +203,12 @@ function selectionTokens(words: string): Set<string> {
   return new Set(
     words
       .split(" ")
-      .filter((token) => (token.length >= 3 || token === "ai") && !SELECTION_STOP_WORDS.has(token)),
+      .filter((token) =>
+        (token.length >= 3 || token === "ai") && !SELECTION_STOP_WORDS.has(token) && !CODE_STOP_WORDS.has(token),
+      )
+      .map((token) => token
+        .replace(/^(?:restaurang(?:en|er|erna)?|restaurants)$/u, "restaurant")
+        .replace(/^(?:meny(?:n|er|erna)?|menus)$/u, "menu")),
   );
 }
 
