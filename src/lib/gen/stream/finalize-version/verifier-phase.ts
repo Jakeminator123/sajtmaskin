@@ -49,7 +49,7 @@ import {
   suppressTier3StrippedImportFindings,
 } from "@/lib/gen/verify/verifier-pass";
 import { dropResolvedVerifierFindings } from "@/lib/gen/verify/stale-verifier-findings";
-import { classifyVerifierFindingSeverity } from "@/lib/gen/preview/should-start-preview";
+import { classifyVerifierFindingSeverity, isBuildBreakingFinding } from "@/lib/gen/preview/should-start-preview";
 import { runDeterministicImportRepair } from "@/lib/gen/autofix/deterministic-import-repair";
 import { appendErrorLogEvent } from "@/lib/logging/error-log-rag";
 import {
@@ -122,7 +122,7 @@ export async function runVerifierPhase(params: {
   contentForVersion: string;
   /** Prepare a candidate for review. Only accept() publishes it to the caller. */
   prepareCandidate: (content: string, source: "llm" | "mechanical") =>
-    Promise<{ content: string; accept: () => string }>;
+    Promise<{ content: string; preflightRegressed: boolean; accept: () => string }>;
   onProgress?: FinalizeProgressCallback;
   runAutoFix: (content: string) => Promise<AutoFixResult>;
   repairLedger?: RepairLedger;
@@ -166,7 +166,8 @@ export async function runVerifierPhase(params: {
   // Guarded on an actual change so the no-op path leaves content untouched.
   const domFixed = applyDeterministicDomJsxFix(contentForVersion, chatId);
   if (domFixed !== contentForVersion) {
-    contentForVersion = (await prepareCandidate(domFixed, "mechanical")).accept();
+    const candidate = await prepareCandidate(domFixed, "mechanical");
+    if (!candidate.preflightRegressed) contentForVersion = candidate.accept();
   }
 
   const verifierStartedAt = Date.now();
@@ -245,7 +246,8 @@ export async function runVerifierPhase(params: {
             diagnostics,
             { previewPolicy: params.buildSpec?.previewPolicy },
           );
-          if (repair.fixed) {
+          const candidate = repair.fixed ? await prepareCandidate(repair.content, "mechanical") : null;
+          if (candidate && !candidate.preflightRegressed) {
             // Adopt the repaired content whenever the catalog committed a
             // change: `fixed` is receipt-guarded per file (post-injection
             // dedupe + parse-regression revert), and only KNOWN-module
@@ -253,7 +255,7 @@ export async function runVerifierPhase(params: {
             // finding mixing a fixable name (toast) with an unresolvable one
             // kept `staleCheck.dropped` empty, which used to throw the
             // correct imports away — the LLM gate then redid catalog work.
-            contentForVersion = (await prepareCandidate(repair.content, "mechanical")).accept();
+            contentForVersion = candidate.accept();
             mechanicallyReprepared = true;
             // The stale-check stays fail-closed for the BLOCKING LIST:
             // `checkUndefinedJsxSymbols` only sees JSX tags, so toast/z/
@@ -515,10 +517,12 @@ export async function runVerifierPhase(params: {
               const rerunFindings = { ...rerunRaw, blocking: rerunStale.kept };
               rerunDurationMs = Date.now() - rerunStartedAt;
               rerunBlockingCount = rerunFindings.blocking.length;
-              const introducedBuildBlocker =
-                classifyVerifierFindingSeverity(findings.blocking, previewPolicy) === "advisory" &&
-                classifyVerifierFindingSeverity(rerunFindings.blocking, previewPolicy) === "blocking";
-              if (rerunBlockingCount < findings.blocking.length && !introducedBuildBlocker) {
+              const introducedBuildBlocker = rerunFindings.blocking.some((finding) =>
+                isBuildBreakingFinding(finding) && !findings.blocking.some((before) =>
+                  before.id === finding.id && before.detail === finding.detail,
+                ),
+              );
+              if (rerunBlockingCount < findings.blocking.length && !introducedBuildBlocker && !candidate.preflightRegressed) {
                 contentForVersion = candidate.accept();
                 verifierBlockingFindings = rerunFindings.blocking;
                 fixerImproved = true;
@@ -629,7 +633,7 @@ export async function runVerifierPhase(params: {
         // without guessing from copy. Status only — not a gate change.
         onProgress?.("verifier", {
           phase:
-            rerunBlockingCount === 0
+            fixerImproved && rerunBlockingCount === 0
               ? "fixed"
               : fixerImproved
                 ? "fix-partial"

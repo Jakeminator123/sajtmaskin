@@ -221,7 +221,7 @@ describe("create handler — actual scaffold/variant hints before the brief", ()
       expect(briefPrompt).not.toContain("Exempelbank");
       const [base, input] = vi.mocked(finalizeOrchestrationPrompts).mock.calls[0];
       expect(base.routePlan.routes.some(({ path }) => path === "/booking")).toBe(requested);
-      expect([...base.dossierRequestedCapabilities, ...base.mutedCapabilities].includes("booking")).toBe(requested || selected);
+      expect([...base.dossierRequestedCapabilities, ...(base.mutedCapabilities ?? [])].includes("booking")).toBe(requested || selected);
       expect(input.initBuildChoices?.variantId).toBe("starter-neutral");
       expect(input.initBuildChoices?.excludedDossierIds).toEqual(["clerk-auth", "supabase-auth"]);
       expect(input.customInstructions).toContain("Only implement actions, pages and integrations if requested outside that copy or selected by the customer.");

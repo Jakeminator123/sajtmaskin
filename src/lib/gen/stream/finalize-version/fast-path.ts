@@ -436,6 +436,7 @@ export async function runFinalizeFastPath(params: {
       const content = serializeProjectCandidateForVerifier(preparedFiles);
       return {
         content,
+        preflightRegressed: Boolean(prepared.previewBlockingReason && prepared.previewBlockingReason !== preflightOutcome.previewBlockingReason),
         accept() {
           // A repair of another file does not undo a change the first merge rejected.
           const before = new Map(currentFiles.map((file) => [file.path, file.content]));

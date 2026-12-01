@@ -188,7 +188,9 @@ describe("complete candidate before semantic verification", () => {
       const first = { id: "navigation-placeholder-actions", detail: "app/page.tsx links to an empty target" };
       const second = { id: "navigation-placeholder-actions", detail: "a second link has an empty target" };
       const brokenImport = { id: "import-name-collision", detail: "lib/base.ts contains a conflicting import" };
-      const originalFindings = outcomeKind === "new-build-blocker" ? [first, second] : [first];
+      const originalFindings = outcomeKind === "new-build-blocker"
+        ? [first, second, { id: brokenImport.id, detail: "app/footer.tsx contains a different conflicting import" }]
+        : [first];
       runVerifierPass
         .mockResolvedValueOnce({ blocking: originalFindings, quality: [], llmAvailability: "completed" })
         .mockResolvedValueOnce({
@@ -211,6 +213,30 @@ describe("complete candidate before semantic verification", () => {
       expect(result.contentForVersion).not.toContain("Unconfirmed repair");
     },
   );
+
+  it("retains a renderable candidate when a clean semantic rerun fails the repaired preview preflight", async () => {
+    const finding = { id: "semantic-fixture", detail: "lib/base.ts could improve its title" };
+    runVerifierPass.mockResolvedValueOnce({ blocking: [finding], quality: [], llmAvailability: "completed" });
+    runLlmRepairGate.mockImplementationOnce(async ({ content }) => ({
+      result: { success: true, partial: false, fixedContent: content.replace("A complete candidate", "Unrenderable candidate") },
+      fixerModel: "offline",
+    }));
+    const prepare = finalizePreflight.runFinalizePreflight;
+    const preparation = vi.spyOn(finalizePreflight, "runFinalizePreflight").mockImplementation(async (input) => {
+      const outcome = await prepare(input);
+      return outcome.filesJson.includes("Unrenderable candidate")
+        ? { ...outcome, previewBlockingReason: "Syntax error in repaired file" }
+        : outcome;
+    });
+    try {
+      const result = await runFinalizeFastPath(params("followup"));
+      expect(result.filesJson).not.toContain("Unrenderable candidate");
+      expect(result.verifierBlockingFindings).toEqual([finding]);
+      expect(result.previewBlockingReason).toBeNull();
+    } finally {
+      preparation.mockRestore();
+    }
+  });
 
   it("keeps a guarded form in the receipt when an accepted repair changes a different file", async () => {
     const contactPage = file("app/contact/page.tsx", [
