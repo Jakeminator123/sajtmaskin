@@ -41,6 +41,7 @@ export interface LiveReviewSession {
    * även när åtkomst finns).
    */
   allowed: boolean;
+  pilotGranted?: boolean;
   claim: ClaimedLiveReview | null;
   earlyResult: LiveReviewResult | null;
   chatId: string;
@@ -74,6 +75,7 @@ export async function beginLiveReviewSession(
     filesRevision: string | null | undefined;
     userId: string;
     grant?: LiveReviewGrantRecord | null;
+    pilotRequested?: boolean;
     held: LiveReviewHeldContext;
     deadlineAt: number;
   },
@@ -82,10 +84,11 @@ export async function beginLiveReviewSession(
   const flagEnabled = deps.flagEnabled ?? isLiveReviewEnabled();
   const editEnabled = deps.editEnabled ?? OPENCLAW.editEnabled;
   const autoGrantEnabled = deps.autoGrantEnabled ?? isLiveReviewAutoGrantEnabled();
+  const readPilotGrant = input.pilotRequested === true && flagEnabled && editEnabled;
   const grant =
     input.grant !== undefined
       ? input.grant
-      : autoGrantEnabled
+      : autoGrantEnabled && !readPilotGrant
         ? null
         : await (deps.readGrant ?? readLiveReviewGrant)(input.chatId);
   const access = resolveLiveReviewAccess({
@@ -97,6 +100,7 @@ export async function beginLiveReviewSession(
   const base = {
     captureEnabled: false,
     allowed: access.allow,
+    pilotGranted: readPilotGrant && grant?.powersOn === true && grant.granted.includes("live_review"),
     claim: null,
     earlyResult: null as LiveReviewResult | null,
     chatId: input.chatId,

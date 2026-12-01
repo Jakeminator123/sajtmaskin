@@ -21,7 +21,7 @@ vi.mock("@/lib/config", () => ({ OPENCLAW: { editEnabled: true } }));
 import { LIVE_REVIEW_MAX_MODEL_ATTEMPTS, skippedLiveReviewResult } from "./live-review-claim";
 import { beginLiveReviewSession, finishLiveReviewSession, type LiveReviewSession } from "./live-review-session";
 import type { ClaimedLiveReview, LiveReviewHeldContext } from "@/lib/db/services/live-review-runs";
-import type { LiveReviewResult } from "./live-review-types";
+import { PILOT_EVIDENCE_REVISION, type LiveReviewResult } from "./live-review-types";
 import type { DesignPlan } from "@/lib/builder/design-plan";
 
 const FUTURE = Date.now() + 900_000;
@@ -151,10 +151,28 @@ describe("beginLiveReviewSession", () => {
     );
     expect(session.captureEnabled).toBe(true);
     expect(session.allowed).toBe(true);
+    expect(session.pilotGranted).toBe(false);
     expect(session.claim?.kind).toBe("acquired");
     expect(readGrant).not.toHaveBeenCalled();
     expect(claimRun).toHaveBeenCalledTimes(1);
   });
+
+  it.each([null, { powersOn: false, granted: ["live_review"] as const }, GRANT])(
+    "keeps routine auto-grant and requires the approved pilot chat's persisted grant (%j)",
+    async (grant) => {
+      const readGrant = vi.fn(async () => grant);
+      const session = await beginLiveReviewSession({
+        ...HELD, filesRevision: "rev_a", userId: "user_1", held: HELD, deadlineAt: FUTURE, pilotRequested: true,
+      }, {
+        flagEnabled: true, editEnabled: true, autoGrantEnabled: true, readGrant,
+        claimRun: async () => acquired(),
+      });
+      expect(readGrant).toHaveBeenCalledWith(HELD.chatId);
+      expect(session.allowed).toBe(true);
+      expect(session.captureEnabled).toBe(true);
+      expect(session.pilotGranted).toBe(grant?.powersOn === true);
+    },
+  );
 
   it("förfalskad grant i request räknas inte — bara persistad grant", async () => {
     const session = await beginLiveReviewSession(
@@ -265,7 +283,7 @@ describe("beginLiveReviewSession", () => {
 describe("finishLiveReviewSession", () => {
   const heldSession = (): LiveReviewSession => ({
         deadlineAt: FUTURE,
-    captureEnabled: true, allowed: true, claim: acquired(), earlyResult: null,
+    captureEnabled: true, allowed: true, pilotGranted: true, claim: acquired(), earlyResult: null,
     chatId: HELD.chatId, versionId: HELD.versionId, filesRevision: HELD.filesRevision, userId: "user_1", held: HELD,
   });
   const heldInput = { skipped: false, findings: [], screenshots: null, domSummary: null,
@@ -293,7 +311,7 @@ describe("finishLiveReviewSession", () => {
     expect(deleteScreenshotUrls).toHaveBeenCalledWith(screenshots);
   });
 
-  it.each([undefined, 1] as const)("refreshes the function verdict when using cached design (%s)", async (evidenceRevision) => {
+  it.each([undefined, 1, PILOT_EVIDENCE_REVISION] as const)("refreshes the function verdict when using cached design (%s)", async (evidenceRevision) => {
     const designPlan: DesignPlan = {
       revision: "a".repeat(64), origin: "customer", composition: null, routes: ["/besok"],
       site: null, primaryAction: null, sectionDecisions: [], excludedCapabilities: [], assets: [],
@@ -308,7 +326,7 @@ describe("finishLiveReviewSession", () => {
     const result = await finishLiveReviewSession({ ...heldSession(), earlyResult: cached }, {
       ...heldInput, designPlan, pilot: { route: "/besok", functionStatus: "mismatch" },
     }, { beginPaidAttempt });
-    if (evidenceRevision) {
+    if (evidenceRevision === PILOT_EVIDENCE_REVISION) {
       expect(result).toMatchObject({
         status: "completed", decision: { verdict: "advisory" },
         pilot: { functionStatus: "mismatch", designStatus: "passed" },

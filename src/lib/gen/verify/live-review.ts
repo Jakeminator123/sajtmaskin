@@ -470,7 +470,7 @@ function bundleAsPrompt(bundle: ReviewBundle): string {
       [`briefSummary:\n${bundle.briefSummary || "(saknas)"}`]),
     ...(bundle.pilot ? [
       `pilotEvidence: both views show ${bundle.pilot.route}. The product postcheck recorded function status ${bundle.pilot.functionStatus}. Preserve that independent function status.`,
-      `computedTypography: ${JSON.stringify(bundle.pilot.typography ?? {})}`,
+      `typographyEvidence (CSS declarations and browser-rendered fonts): ${JSON.stringify(bundle.pilot.typography ?? {})}`,
       `baselineComputedTypography: ${JSON.stringify(bundle.previousTypography ?? {})}`,
     ] : []),
     `changedFiles: ${bundle.changedFiles.join(", ") || "(inga)"}`,
@@ -726,7 +726,9 @@ export function withPilotAssessment(
     decision.reasoning = "";
     decision.rationale = designStatus === "mismatch"
       ? "Det finns en belagd designavvikelse i den valda vyn."
-      : "Underlaget räcker bara för ett delbesked. Se funktion och design var för sig.";
+      : !protectedTypography.verified
+        ? "De renderade typsnitten kunde inte jämföras för hela den skyddade ytan i båda vyerna."
+        : "Underlaget räcker bara för ett delbesked. Se funktion och design var för sig.";
   }
   return { ...result, decision, pilot, ...(input.pilot.typography ? { typography: input.pilot.typography } : {}) };
 }

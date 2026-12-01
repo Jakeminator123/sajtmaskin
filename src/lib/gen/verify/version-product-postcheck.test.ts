@@ -38,6 +38,7 @@ vi.mock("./live-review", () => ({
   resolveUserRequestForVersion: () => ({ text: "canonical", source: "version_message_id" }),
 }));
 import { runHeldVersionProductPostcheck, runVersionProductPostcheck } from "./version-product-postcheck";
+import { PILOT_EVIDENCE_REVISION } from "./live-review-types";
 import { FEATURES } from "@/lib/config";
 import { buildVersionDesignPlanPart, type DesignPlan } from "@/lib/builder/design-plan";
 function setF2ProductPostcheck(value: boolean) {
@@ -74,7 +75,7 @@ describe("wrapper and held core", () => {
     vi.stubEnv("VERCEL_ENV", "preview");
     const liveReview = {
       status: "skipped", reason: "pilot_incomplete_views",
-      pilot: { evidenceRevision: 1, route: "/", designRevision: "a".repeat(64), functionStatus: "passed",
+      pilot: { evidenceRevision: PILOT_EVIDENCE_REVISION, route: "/", designRevision: "a".repeat(64), functionStatus: "passed",
         designStatus: "unverified", viewports: ["desktop"] },
     };
     mocks.lookup.mockResolvedValue({ kind: "settled", runId: "product1", status: "passed" });
@@ -91,6 +92,8 @@ describe("wrapper and held core", () => {
 
   it("passes the exact result version's stored design to the Preview pilot and selects its route", async () => {
     vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS", "c0, c1, c2");
+    mocks.begin.mockResolvedValue({ captureEnabled: true, allowed: true, pilotGranted: true, claim: null, earlyResult: null });
     const plan: DesignPlan = {
       revision: "a".repeat(64), origin: "customer", composition: null, site: null, primaryAction: null,
       routes: ["/besok"], excludedCapabilities: [], assets: [],
@@ -107,12 +110,29 @@ describe("wrapper and held core", () => {
     mocks.crawl.mockResolvedValue({ ...clean, customerRender: { status: "passed" } });
 
     await runVersionProductPostcheck(input);
+    expect(mocks.begin).toHaveBeenCalledWith(expect.objectContaining({ pilotRequested: true }));
     expect(mocks.crawl).toHaveBeenCalledWith(expect.objectContaining({ liveReviewPilotRoute: "/besok" }));
     expect(mocks.finish).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       designPlan: plan, briefSummary: "", pilot: {
         route: "/besok", functionStatus: "passed", comparePrevious: false,
       },
     }));
+  });
+
+  it.each([
+    { environment: "preview", ids: "", pilotGranted: true, requested: false },
+    { environment: "preview", ids: "c10, c2", pilotGranted: true, requested: false },
+    { environment: "preview", ids: "c1", pilotGranted: false, requested: true },
+    { environment: "production", ids: "c1", pilotGranted: true, requested: false },
+  ])("keeps ordinary review without specialized pilot capture (%j)", async ({ environment, ids, pilotGranted, requested }) => {
+    vi.stubEnv("VERCEL_ENV", environment);
+    vi.stubEnv("SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS", ids);
+    mocks.begin.mockResolvedValue({ captureEnabled: true, allowed: true, pilotGranted, claim: null, earlyResult: null });
+    await runVersionProductPostcheck(input);
+    expect(mocks.begin).toHaveBeenCalledWith(expect.objectContaining({ pilotRequested: requested }));
+    expect(mocks.crawl).toHaveBeenCalledWith(expect.objectContaining({ captureEnabled: true, liveReviewAllowed: true }));
+    expect(mocks.crawl.mock.calls[0]?.[0]).not.toHaveProperty("liveReviewPilotRoute");
+    expect(mocks.finish.mock.calls[0]?.[1]).not.toHaveProperty("pilot");
   });
   it.each(["prior-revision", "unrelated-revision"])("requires an attested predecessor summary (%s) for preserved hours", async (attestedFilesRevision) => {
     const before = { route: "/kontakt", viewport: "mobile", observedHours: [{ value: "09:00:17:00", weekdays: [0] }] };

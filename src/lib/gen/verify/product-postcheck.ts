@@ -2277,7 +2277,7 @@ export async function runProductPostcheck(params: {
             viewport, versionId: params.versionId, chatId: params.chatId, deadlineAt: pilotDeadline,
           });
           if (!jpeg || customerSiteRoute(previewUrl, target.url()) !== pilotRoute) return null;
-          const typography = await collectPilotTypography(target);
+          const typography = await collectPilotTypography(target, pilotDeadline);
           if (customerSiteRoute(previewUrl, target.url()) !== pilotRoute) return null;
           pilotTypography[viewport] = typography;
           return jpeg;

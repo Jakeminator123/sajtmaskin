@@ -119,10 +119,13 @@ export async function waitForPilotView(page: Page, input: {
   }
 }
 
-export async function collectPilotTypography(page: Page): Promise<NonNullable<PilotTypography["desktop"]>> {
-  return page.evaluate(() => {
-    const samples: Array<{ section: string; label: string; family: string }> = [];
-    for (const element of document.querySelectorAll<HTMLElement>("header a, h1, h2, h3, main strong, main span")) {
+const TYPOGRAPHY_SELECTOR = "header a, h1, h2, h3, main strong, main span";
+type TypographySamples = NonNullable<PilotTypography["desktop"]>;
+
+function readTypographyNodes(page: Page) {
+  return page.evaluate((selector) => {
+    const samples: Array<{ index: number; section: string; label: string; family: string; font: string }> = [];
+    for (const [index, element] of Array.from(document.querySelectorAll<HTMLElement>(selector)).entries()) {
       if (samples.length >= 30) break;
       const style = getComputedStyle(element);
       if (!element.getClientRects().length || !element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
@@ -135,11 +138,50 @@ export async function collectPilotTypography(page: Page): Promise<NonNullable<Pi
       const family = style.fontFamily.trim();
       if (!family || samples.some((sample) => sample.section === section && sample.label === label)) continue;
       const primaryFamily = family.match(/^(?:"[^"]+"|'[^']+'|[^,]+)/)?.[0];
-      if (!primaryFamily || !document.fonts.check(`${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${primaryFamily}`, label)) continue;
-      samples.push({ section, label, family: family.slice(0, 100) });
+      if (!primaryFamily) continue;
+      const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${primaryFamily}`;
+      if (!document.fonts.check(font, label)) continue;
+      samples.push({ index, section, label, family: family.slice(0, 100), font });
     }
     return samples;
-  }).catch(() => []);
+  }, TYPOGRAPHY_SELECTOR);
+}
+
+async function readRenderedTypography(page: Page): Promise<TypographySamples> {
+  const samples = await readTypographyNodes(page);
+  if (!samples.length) return [];
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send("DOM.enable");
+    await session.send("CSS.enable");
+    const { root } = await session.send("DOM.getDocument", { depth: 0 });
+    const { nodeIds } = await session.send("DOM.querySelectorAll", { nodeId: root.nodeId, selector: TYPOGRAPHY_SELECTOR });
+    const measured = await Promise.all(samples.map(async ({ index, section, label, family }) => {
+      const nodeId = nodeIds[index];
+      const usage = nodeId ? await session.send("CSS.getPlatformFontsForNode", { nodeId }).catch(() => null) : null;
+      const names = usage?.fonts.filter(({ glyphCount }) => glyphCount > 0)
+        .map(({ postScriptName, familyName }) => (postScriptName || familyName).trim().slice(0, 100)).filter(Boolean);
+      return { section, label, family, ...(names?.length ? { renderedFonts: [...new Set(names)].sort() } : {}) };
+    }));
+    // Keep an ordinal-to-node measurement only while the same sample set is mounted.
+    const after = await readTypographyNodes(page);
+    return JSON.stringify(after) === JSON.stringify(samples) ? measured : [];
+  } finally {
+    await session.detach().catch(() => undefined);
+  }
+}
+
+/** CSS can keep the requested name while Chromium draws the text with a fallback. */
+export async function collectPilotTypography(page: Page, deadlineAt = Infinity): Promise<TypographySamples> {
+  const timeoutMs = Math.min(3_000, deadlineAt - Date.now());
+  if (timeoutMs <= 0) return [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<TypographySamples>((resolve) => { timer = setTimeout(() => resolve([]), timeoutMs); });
+    return await Promise.race([readRenderedTypography(page).catch(() => []), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function assessProtectedTypography(input: {
@@ -148,7 +190,7 @@ export function assessProtectedTypography(input: {
   previous?: PilotTypography;
 }): { verified: boolean; change?: { viewport: "desktop" | "mobile"; evidence: string } } {
   const normal = (value: string) => value.normalize("NFC").trim().toLowerCase();
-  const primaryFamily = (value: string) => normal((value.split(",")[0] ?? "").replace(/["']/g, ""));
+  const rendered = (fonts?: readonly string[]) => [...new Set(fonts?.map(normal).filter(Boolean))].sort();
   const decisions = input.designPlan?.sectionDecisions.filter((decision) =>
     decision.aspect === "typography" && (!decision.route || decision.route === input.pilot.route)) ?? [];
   const changes = decisions.filter((decision) => decision.action === "change");
@@ -165,16 +207,18 @@ export function assessProtectedTypography(input: {
       for (const prior of protectedSamples) {
         const current = input.pilot.typography?.[viewport]?.find((sample) =>
           normal(sample.section) === normal(prior.section) && normal(sample.label) === normal(prior.label));
-        if (!current || !primaryFamily(current.family) || !primaryFamily(prior.family)) {
+        const beforeFonts = rendered(prior.renderedFonts);
+        const currentFonts = rendered(current?.renderedFonts);
+        if (!current || !beforeFonts.length || !currentFonts.length) {
           verified = false;
           continue;
         }
-        if (primaryFamily(current.family) !== primaryFamily(prior.family)) {
+        if (beforeFonts.join("\n") !== currentFonts.join("\n")) {
           return {
             verified: false,
             change: {
               viewport,
-              evidence: `Beräknat typsnitt för ${current.label} i ${current.section}: ${prior.family} → ${current.family}.`.slice(0, 400),
+              evidence: `Renderade typsnitt för ${current.label} i ${current.section}: ${prior.renderedFonts?.join(", ")} → ${current.renderedFonts?.join(", ")}.`.slice(0, 400),
             },
           };
         }

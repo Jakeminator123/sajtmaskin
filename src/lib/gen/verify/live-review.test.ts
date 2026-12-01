@@ -97,9 +97,9 @@ describe("version-bound pilot review", () => {
       previousDesktopUrl: "https://example.test/tenn-v3-d.jpg",
       previousMobileUrl: "https://example.test/tenn-v3-m.jpg",
     });
-    const before = { section: "Tjänster", label: "399 kr", family: "Fraunces, Georgia, serif" };
+    const before = { section: "Tjänster", label: "399 kr", family: "Fraunces, Georgia, serif", renderedFonts: ["Fraunces-Regular"] };
     bundle.previousTypography = { desktop: [before], mobile: [before] };
-    bundle.pilot!.typography = { desktop: [{ ...before, family: "Inter, Arial, sans-serif" }], mobile: [before] };
+    bundle.pilot!.typography = { desktop: [{ ...before, renderedFonts: ["Inter-Regular"] }], mobile: [before] };
     const result = await runLiveReview(bundle);
     expect(result).toMatchObject({
       status: "completed", decision: { verdict: "advisory", design: { status: "mismatch", observations: [{
@@ -168,15 +168,18 @@ describe("version-bound pilot review", () => {
       previousDesktopUrl: "https://example.test/tenn-base-d.jpg",
       previousMobileUrl: "https://example.test/tenn-base-m.jpg",
     });
-    if (sampled) {
-      const sample = { section: "Tjänster", label: "399 kr", family: "Fraunces, Georgia, serif" };
-      bundle.previousTypography = { desktop: [sample], mobile: [sample] };
-      bundle.pilot!.typography = { desktop: [sample], mobile: [sample] };
-    }
-    expect(await runLiveReview(bundle)).toMatchObject({
+    const sample = { section: "Tjänster", label: "399 kr", family: "system-ui, sans-serif" };
+    const measured = { ...sample, renderedFonts: ["SegoeUI"] };
+    bundle.previousTypography = { desktop: [measured], mobile: [measured] };
+    bundle.pilot!.typography = { desktop: [measured], mobile: [sampled ? measured : sample] };
+    const result = await runLiveReview(bundle);
+    expect(result).toMatchObject({
       status: "completed", decision: { verdict: designStatus === "passed" ? "pass" : "advisory" },
       pilot: { functionStatus: "passed", designStatus },
     });
+    if (!sampled) {
+      expect(result).toMatchObject({ decision: { rationale: expect.stringMatching(/renderade typsnitten/) } });
+    }
   });
 });
 

@@ -336,8 +336,11 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
       result.attestation = target;
       return await commit(result);
     }
+    const pilotRequested = process.env.VERCEL_ENV === "preview" &&
+      process.env.SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS?.split(",").some((id) => id.trim() === input.chatId) === true;
     liveReviewSession = reviewAllowed ? await beginLiveReviewSession({ chatId: input.chatId, versionId: input.versionId,
-      filesRevision: input.held.filesRevision, userId: input.userId, held: input.held, deadlineAt: workDeadlineAt }) : null;
+      filesRevision: input.held.filesRevision, userId: input.userId, held: input.held, deadlineAt: workDeadlineAt,
+      pilotRequested }) : null;
     if (!(await current())) return await discard();
     // Use the actual version's user message and prior receipt, never the latest
     // prompt or a different checkout's render. Legacy versions can be unobserved.
@@ -362,9 +365,7 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
       isFollowUp: version.version_number > 1,
       knownRoutes: knownCustomerPageRoutes(version.files_json),
     }) : undefined;
-    // The existing Live Review feature flag and persisted access rules still
-    // apply. Staging opts into paired coverage without a new client capability.
-    const liveReviewPilotRoute = liveReviewSession?.allowed && process.env.VERCEL_ENV === "preview"
+    const liveReviewPilotRoute = pilotRequested && liveReviewSession?.pilotGranted
       ? pilotReviewRoute(customerRenderPlan, designPlan)
       : undefined;
     if (!(await current())) return await discard();
