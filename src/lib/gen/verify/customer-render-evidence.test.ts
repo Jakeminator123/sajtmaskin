@@ -123,6 +123,42 @@ describe("evidence of a rendered customer change", () => {
     expect(assessCustomerRender({ ...base, observations: observe("Specialpaket 650 kr") }).status).toBe("unverified");
   });
 
+  it.each([
+    "Ändra öppettiderna på startsidan från 09–17 till 10–18. Behåll tiderna på /kontakt.",
+    "Ändra öppettiderna på startsidan från 09–17 till 10–18 och behåll tiderna på /kontakt.",
+  ])("keeps an explicit homepage change scoped to / and leaves /kontakt out of the change (%s)", (prompt) => {
+    const plan = createCustomerRenderPlan({ prompt, isFollowUp: true, knownRoutes: ["/", "/kontakt"] });
+    const check = (home: string, contact: string) => assessCustomerRender({
+      plan, startRoute: "/", before: { filesRevision: "prior", routesWithOpeningHours: [{ route: "/kontakt", viewport: "desktop" }] },
+      observations: ["/", "/kontakt"].flatMap((route) => (["desktop", "mobile"] as const).map((viewport) =>
+        observeCustomerRender(plan, { route, viewport }, {
+          text: "Öppettider " + (route === "/" ? home : contact), mailLinks: [],
+        }))),
+    });
+    const correct = check("10–18", "09–17");
+    expect(correct.status).toBe("passed");
+    expect(correct.checks.map(({ route }) => route)).toEqual(["/", "/"]);
+    expect(check("09–17", "10–18").status).toBe("mismatch");
+  });
+
+  it.each([
+    "Ändra priset för Baspaket på /priser från 500 kr till 650 kr.",
+    "Ändra priset på /priser för Baspaket från 500 kr till 650 kr.",
+    "Ändra priset för Baspaket från 500 kr på /priser till 650 kr.",
+    "Ändra priset för Baspaket från 500 kr till 650 kr på /priser.",
+  ])("uses the routing qualifier as scope while matching the visible service name (%s)", (prompt) => {
+    const plan = createCustomerRenderPlan({ prompt, isFollowUp: true });
+    expect(plan.checks).toMatchObject([{ kind: "price", context: "Baspaket", routes: ["/priser"], value: "650" }]);
+    const check = (price: number) => assessCustomerRender({
+      plan, startRoute: "/", observations: ["/priser", "/kontakt"].flatMap((route) =>
+        (["desktop", "mobile"] as const).map((viewport) => observeCustomerRender(plan, { route, viewport }, {
+          text: "Baspaket " + (route === "/priser" ? price : 650) + " kr", mailLinks: [],
+        }))),
+    });
+    expect(check(650).status).toBe("passed");
+    expect(check(500).status).toBe("mismatch");
+  });
+
   it("verifies the Linje & Eker price and hours independently on both explicit routes", () => {
     const plan = createCustomerRenderPlan({
       prompt: "Ändra Pendlarservice från 690 kr till 790 kr och öppettiderna från tisdag–fredag 10–18 till tisdag–fredag 11–19 på / och /besok.",

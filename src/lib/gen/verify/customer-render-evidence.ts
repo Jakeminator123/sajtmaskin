@@ -62,6 +62,22 @@ function namedRoutes(prompt: string): string[] {
   ))).slice(0, 7);
 }
 
+const HOME_ROUTE_QUALIFIER = /\b(?:på|on|at)\s+(?:startsidan|(?:the\s+)?home\s?page)\b/gi;
+
+function namedFactRoutes(text: string): string[] {
+  const routes = namedRoutes(text);
+  return text.search(HOME_ROUTE_QUALIFIER) >= 0 || /\bstartsidans\b/i.test(text)
+    ? Array.from(new Set(["/", ...routes])) : routes;
+}
+
+function withoutPriceRouteQualifiers(text: string): string {
+  // Routing clauses constrain the evidence's path, not the visible service
+  // name or the syntax connecting a previous price to its replacement.
+  return text.replace(HOME_ROUTE_QUALIFIER, " ")
+    .replace(/(?:^|\s+)(?:(?:på|i|on|at)\s+)?(?:\(\s*)?\/[\p{L}\d][\p{L}\d/_-]*(?=$|[\s,."'):;!?])\)?/giu, " ")
+    .replace(/\s+(?:på|i|on|at)\s+\/(?=$|[\s,."'):;!?])/gi, " ");
+}
+
 function normalizedTime(match: RegExpMatchArray): string {
   return [match[1].padStart(2, "0"), match[2] ?? "00", match[3].padStart(2, "0"), match[4] ?? "00"].join(":");
 }
@@ -131,15 +147,15 @@ function independentlyScopedFactClauses(
   const sentences = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u);
   const sharedNamedRoutes = Array.from(new Set(sentences.filter((part) =>
     /(?:båda|bägge|both)\s+(?:uppgift|fakta|ändring|sidor|rutt|facts?|changes?|pages?|routes?)/i.test(part),
-  ).flatMap(namedRoutes)));
+  ).flatMap(namedFactRoutes)));
   const asksBothPages = /(?:båda|bägge|both)\s+(?:sidor|rutt|pages?|routes?)|på både.{0,80}(?:startsidan|hemsidan).{0,80}(?:sida|rutt)/i.test(prompt);
   const sharedRoutes = sharedNamedRoutes.length ? sharedNamedRoutes
     : asksBothPages && knownRoutes?.length === 2 ? Array.from(knownRoutes) : [];
   return sentences.flatMap((sentence) => {
-    const parts = sentence.split(/\s+(?:och|samt|and)\s+(?=(?:(?:ändra|byt|uppdatera|change|update)\s+)?(?:öppettid|opening hours|business hours|pris(?:et|erna)?\b|(?:the\s+)?price\b))/i);
-    const routesByPart = parts.map(namedRoutes);
+    const parts = sentence.split(/\s+(?:och|samt|and)\s+(?=(?:(?:ändra|byt|uppdatera|change|update)\s+)?(?:öppettid|opening hours|business hours|pris(?:et|erna)?\b|(?:the\s+)?price\b|behåll|bevara|lämna|keep|retain|preserve|leave))/i);
+    const routesByPart = parts.map(namedFactRoutes);
     const tailRoutes = routesByPart.at(-1) ?? [];
-    const coordinatedFacts = parts.length > 1 && tailRoutes.length > 1 &&
+    const coordinatedFacts = parts.length > 1 && tailRoutes.length > 1 && !PRESERVE.test(parts.at(-1) ?? "") &&
       routesByPart.slice(0, -1).every((local) => local.length === 0);
     return parts.map((text, index) => ({
       text,
@@ -214,7 +230,8 @@ export function createCustomerRenderPlan(params: {
         replaces: relevantOld.map((previous) => previous.value).filter((range) => range !== value) });
     }
   }
-  for (const { text: clause, routes } of factClauses) {
+  for (const { text, routes } of factClauses) {
+    const clause = withoutPriceRouteQualifiers(text);
     for (const match of clause.matchAll(PRICE_UPDATE)) {
       const [, old, target] = match;
       const prefix = clause.slice(Math.max(0, match.index - 100), match.index);
