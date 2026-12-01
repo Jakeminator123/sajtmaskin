@@ -3,6 +3,7 @@ import {
   failVersionVerification,
   saveRepairedFiles,
   getChat,
+  getVersionById,
   markVersionSupersededByRepair,
   renewVersionLease,
   resetVersionVerificationToPending,
@@ -32,6 +33,8 @@ import {
 // below reaches both the legacy surfaces and the UI projection.
 import "@/lib/logging/event-bus-subscribers";
 import "@/lib/logging/event-bus-error-log-sink";
+import { customerContactRegressed } from "../customer-render-evidence";
+import { resolveUserRequestForVersion } from "../version-customer-order";
 import { resolveSameSignalGateChecks } from "../quality-gate-checks";
 import { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { readServerRepairBudget, type ServerRepairBudgetSnapshot, type ServerRepairBudgetTarget } from "@/lib/db/services/server-repair-budget";
@@ -289,6 +292,14 @@ export async function tryServerRepairLoop(params: {
     verbatimRepo: repairVerbatimRepo,
   });
   const initialContent = serializeCodeProject(exportable);
+  const originatingChat = await getChat(chatId).catch(() => null);
+  const orderVersion = originatingChat?.messages?.length
+    ? await getVersionById(versionId).catch(() => null) : null;
+  const originalCustomerOrder = orderVersion?.chat_id === chatId
+    ? resolveUserRequestForVersion({ messages: originatingChat?.messages ?? [],
+        versionMessageId: orderVersion.message_id, versionCreatedAt: orderVersion.created_at,
+        versionId, allowLatestFallback: false }).text
+    : "";
 
   async function tryPromoteAfterGate(
     projectContent: string,
@@ -327,6 +338,10 @@ export async function tryServerRepairLoop(params: {
       fallbackFiles: codeFiles,
     });
     const repairedFiles = reinjection.files;
+    if (customerContactRegressed(originalCustomerOrder, codeFiles, repairedFiles)) {
+      warnLog("engine", "Server repair would remove an explicitly preserved contact", { chatId, versionId, method });
+      return { promoted: false };
+    }
     if (previewPolicy === "fidelity3" && f3Readiness) {
       const repairedFilesJson = JSON.stringify(repairedFiles);
       const repairedRevision = resolveSnapshotFilesRevision({
@@ -629,7 +644,6 @@ export async function tryServerRepairLoop(params: {
     return { promoted };
   }
 
-  const originatingChat = await getChat(chatId).catch(() => null);
   const originatingTier = resolveChatModelTier(originatingChat);
   // Bug 01#3 (2026-04-22 audit): fallback till default-tier (pro) när chat-
   // modellen inte mappar till en känd canonical tier. Tidigare blev fixerModel

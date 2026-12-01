@@ -935,6 +935,9 @@ export async function finalizeAndSaveVersion(
     buildSpec,
     resolvedTier,
     orchestrationStreamMeta,
+    ...(!targetVersionId && previousVersionId && params.previousFilesRevision
+      ? { customerRenderSource: { versionId: previousVersionId, filesRevision: params.previousFilesRevision } }
+      : {}),
     // Fas 0 telemetri-hygien: persistera vilka dossiers som faktiskt valdes
     // för denna generation så control-stats/backoffice kan korrelera
     // fel/pass mot dossier-användning. Tom lista skrivs inte (se persist).

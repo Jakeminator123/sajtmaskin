@@ -560,6 +560,7 @@ export function buildProductPostcheckLogItems(
     meta: {
       ...attestationMeta,
       ...(result.heroMediaCheck ? { heroMediaCheck: result.heroMediaCheck } : {}),
+      ...(result.customerRender ? { customerRender: result.customerRender } : {}),
       warningCount: warnings.length,
       // Routens rapporterade antal vs vad som faktiskt persisteras här. En
       // diff mellan talen pekar direkt på var fynd försvann (9-vs-7-klassen).

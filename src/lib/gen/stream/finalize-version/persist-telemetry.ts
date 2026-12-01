@@ -111,6 +111,7 @@ export async function persistTelemetryRecord(params: {
   buildSpec?: BuildSpec | null;
   resolvedTier?: CanonicalModelId;
   orchestrationStreamMeta: Record<string, unknown> | null | undefined;
+  customerRenderSource?: { versionId: string; filesRevision: string };
   /**
    * Fas 0 telemetri-hygien: id:n för de dossiers som faktiskt valdes för
    * denna generation. Persisteras i `meta.selectedDossierIds` (ingen ny
@@ -167,6 +168,7 @@ export async function persistTelemetryRecord(params: {
       streamMs: Math.max(0, streamMs),
       postStreamSteps: finalizeStepTelemetry,
       repairPassIndex,
+      ...(params.customerRenderSource ? { customerRenderSource: params.customerRenderSource } : {}),
       autofix: {
         fixCount: autoFixFixCount,
         warningCount: autoFixWarningCount,
