@@ -3,6 +3,7 @@
  * resolved orchestration base. Moved verbatim from
  * `src/lib/gen/orchestrate.ts` (structural split, no behavior change).
  */
+import { formatCustomerContactOrderForPrompt } from "@/lib/builder/customer-contact-order";
 import { formatCustomerIntentForPrompt } from "@/lib/builder/customer-intent";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import { applyBriefColorPalette } from "@/lib/builder/brief-build-choices";
@@ -406,7 +407,11 @@ export async function finalizeOrchestrationPrompts(
   const originalOrderContext = input.originalCustomerPrompt && input.originalCustomerPrompt !== input.rawPrompt
     ? `## Original customer order\nThe customer's wording governs where the prepared specification differs.\n${JSON.stringify(input.originalCustomerPrompt)}`
     : undefined;
-  const dynamicContext = [originalOrderContext, customerOrderContext, dynamic.context].filter(Boolean).join("\n\n");
+  const contactOrderContext = formatCustomerContactOrderForPrompt(
+    input.originalCustomerPrompt ?? input.rawPrompt ?? "",
+    base.customerIntent?.requested.map(({ evidence }) => evidence),
+  );
+  const dynamicContext = [originalOrderContext, customerOrderContext, contactOrderContext, dynamic.context].filter(Boolean).join("\n\n");
   const engineSystemPrompt = composeEngineSystemPrompt(dynamicContext);
   const variantTemplateAddendumState = variantTemplateInspiration
     ? resolveVariantTemplateAddendum(variantTemplateInspiration.templateId).state

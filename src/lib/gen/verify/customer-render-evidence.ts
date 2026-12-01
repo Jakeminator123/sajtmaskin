@@ -1,3 +1,4 @@
+import { emailLiterals, readCustomerContactOrder } from "@/lib/builder/customer-contact-order";
 import { assessCustomerMotion, createCustomerMotionPlan, type CustomerMotionEvidence, type CustomerMotionPlan } from "./customer-motion-contract";
 
 export type CustomerRenderCheck = {
@@ -5,16 +6,20 @@ export type CustomerRenderCheck = {
   routes: string[];
   weekdays?: number[];
 } & (
-  | { kind: "preserved_opening_hours"; value?: never; replaces?: never; context?: never }
+  | { kind: "preserved_opening_hours"; value?: never; replaces?: never; context?: never; requireMailto?: never }
   | {
-      kind: "opening_hours" | "price" | "preserved_contact" | "requested_text";
+      kind: "opening_hours" | "price" | "preserved_price" | "preserved_lead_time" |
+        "preserved_contact" | "requested_contact" | "requested_text" | "requested_h1";
       value: string;
       replaces?: string[];
       context?: string;
+      requireMailto?: boolean;
     }
 );
 
 type CustomerOpeningHours = { value: string; weekdays?: number[] };
+
+export type CustomerControlResult = "svg_curve" | "readable_status" | "svg_curve_and_status";
 
 export type CustomerRenderPlan = {
   checks: CustomerRenderCheck[];
@@ -22,6 +27,8 @@ export type CustomerRenderPlan = {
   knownRoutes?: readonly string[];
   motion?: CustomerMotionPlan;
   controlRoute?: string;
+  controlLabels?: readonly string[];
+  controlResult?: CustomerControlResult;
 };
 
 export type CustomerRenderObservation = {
@@ -33,6 +40,8 @@ export type CustomerRenderObservation = {
   observedHours?: CustomerOpeningHours[];
   priceMatches?: number[];
   unobservedHoursChecks?: number[];
+  unobservedContactChecks?: number[];
+  unobservedFactChecks?: number[];
 };
 
 export type CustomerRenderReceipt = {
@@ -49,7 +58,6 @@ export type CustomerRenderReceipt = {
   routesWithOpeningHours: Array<Pick<CustomerRenderObservation, "route" | "viewport" | "observedHours">>;
 };
 
-const EMAIL = /[a-z0-9.!#$%&'*+/=?^_{}|~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+/gi;
 const HOURS = /(?<![\d:.])([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s*[-–—−]\s*([01]?\d|2[0-3])(?:[:.]([0-5]\d))?(?!\d|[:.]\d)/g;
 const PRICE_UPDATE = /\bfrån\s+([\d .]+)\s*kr\s+till\s+([\d .]+)\s*kr\b/gi;
 const PRICE = /(?<!\d)(\d+(?:[. ]\d{3})*)\s*kr\b/gi;
@@ -61,10 +69,6 @@ const PRESERVE = /(?:\b(?:behåll|bevara|låt|rör inte|ändra inte|keep|retain|
 const TEXT_CHANGE = /ändra|uppdatera|byt|ersätt|lägg till|skriv|change|update|replace|add|write/i;
 const CONTACT = /kontakt|e-?post|mejl|mail|contact/i;
 
-function emailLiterals(value: string): string[] {
-  return Array.from(new Set(Array.from(value.matchAll(EMAIL), ([email]) => email.toLowerCase())));
-}
-
 function namedRoutes(prompt: string): string[] {
   return Array.from(new Set(Array.from(
     prompt.matchAll(/(?:^|[\s("'`])((?:\/[\p{L}\d][\p{L}\d/_-]*|\/)(?=[\s,."'`):;!?]|$))/gu),
@@ -73,21 +77,27 @@ function namedRoutes(prompt: string): string[] {
 }
 
 const HOME_ROUTE_QUALIFIER = /\b(?:på|on|at)\s+(?:startsidan|(?:the\s+)?home\s?page)\b/gi;
+const CONTACT_ROUTE_QUALIFIER = /(?:^|\b(?:på|i|on|at|in)\s+)(?:kontaktsidan|(?:the\s+)?contact\s?page)\b/gi;
 const HOME_PAGE_NAME = /^(?:startsidan|(?:the\s+)?home\s?page)$/i;
 const CONTACT_PAGE_NAME = /^(?:kontaktsidan|(?:the\s+)?contact\s?page)$/i;
 const PAGE_ROUTE_TOKEN = /startsidan|kontaktsidan|(?:the\s+)?(?:home\s?page|contact\s?page)|["'\x60]?(?:\/[\p{L}\d][\p{L}\d/_-]*|\/)["'\x60]?/u.source;
-// Resolve names only in a page list, and leave the conjunction in that list
-// attached to the same customer instruction.
+// Keep both page names attached to the same instruction in a page list.
 const PAIRED_ROUTE_QUALIFIER = new RegExp(
   "(?:^|\\b(?:på|on|at)\\s+)(?:(?:både|bägge|both)\\s+)?(" + PAGE_ROUTE_TOKEN + ")" +
   "\\s+(?:och|and)\\s+(" + PAGE_ROUTE_TOKEN + ")(?=[\\s,.!?:;)]|$)", "giu",
 );
 
+function resolvedContactRoute(knownRoutes: readonly string[] | undefined): string | undefined {
+  const candidates = knownRoutes?.filter((route) => /^\/(?:kontakt(?:-oss)?|contact(?:-us)?)$/i.test(route)) ?? [];
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
+
 function namedFactRouteScope(text: string, contactRoute: string | undefined) {
   const pageNames = Array.from(text.matchAll(PAIRED_ROUTE_QUALIFIER)).flatMap((match) => [match[1], match[2]]);
   const includesHome = text.search(HOME_ROUTE_QUALIFIER) >= 0 || /\bstartsidans\b/i.test(text) ||
     pageNames.some((name) => HOME_PAGE_NAME.test(name));
-  const includesContact = pageNames.some((name) => CONTACT_PAGE_NAME.test(name));
+  const includesContact = text.trim().search(CONTACT_ROUTE_QUALIFIER) >= 0 ||
+    pageNames.some((name) => CONTACT_PAGE_NAME.test(name));
   return {
     routes: Array.from(new Set([
       ...(includesHome ? ["/"] : []),
@@ -101,7 +111,7 @@ function namedFactRouteScope(text: string, contactRoute: string | undefined) {
 function withoutPriceRouteQualifiers(text: string): string {
   // Routing clauses constrain the evidence's path, not the visible service
   // name or the syntax connecting a previous price to its replacement.
-  return text.replace(PAIRED_ROUTE_QUALIFIER, " ").replace(HOME_ROUTE_QUALIFIER, " ")
+  return text.replace(PAIRED_ROUTE_QUALIFIER, " ").replace(HOME_ROUTE_QUALIFIER, " ").replace(CONTACT_ROUTE_QUALIFIER, " ")
     .replace(/(?:^|\s+)(?:(?:på|i|on|at)\s+)?(?:\(\s*)?\/[\p{L}\d][\p{L}\d/_-]*(?=$|[\s,."'):;!?])\)?/giu, " ")
     .replace(/\s+(?:på|i|on|at)\s+\/(?=$|[\s,."'):;!?])/gi, " ");
 }
@@ -218,8 +228,8 @@ function splitFactCommands(sentence: string): string[] {
 function independentlyScopedFactClauses(
   prompt: string, knownRoutes: readonly string[] | undefined,
 ): Array<{ text: string; routes: string[]; unresolvedContactPage: boolean }> {
-  const contactCandidates = knownRoutes?.filter((route) => /^\/(?:kontakt(?:-oss)?|contact(?:-us)?)$/i.test(route)) ?? [];
-  const scopeFor = (text: string) => namedFactRouteScope(text, contactCandidates.length === 1 ? contactCandidates[0] : undefined);
+  const contactRoute = resolvedContactRoute(knownRoutes);
+  const scopeFor = (text: string) => namedFactRouteScope(text, contactRoute);
   const commandsBySentence = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u).map(splitFactCommands);
   const changeCommands = commandsBySentence.flat().filter((command) =>
     !PRESERVED_HOURS.test(command) && !scopeFor(command).unresolvedContactPage);
@@ -250,6 +260,63 @@ function independentlyScopedFactClauses(
 
 const normalizedPrice = (text: string) => text.replace(/[^\d]/g, "");
 
+const H1_INTENT = /huvudrubrik|\bh1\b|\b(?:main|primary) (?:heading|headline)\b/i;
+const HEADING_TEXT_ORDER = /(?<![\p{L}\d])(?:sätt|byt|ändra|ersätt|använd|set|change|replace|use)\b|\b(?:exakt|exactly|should say|ska lyda)\b/iu;
+const QUOTED_HEADING = /\b(?:till|to|med(?:\s+texten)?|with(?:\s+the\s+text)?|ska (?:lyda|vara)|should say)\s*(?:(?:exakt|exactly)\s+)?["“”«»]([^"“”«»]{1,160})["“”«»]/i;
+const PRESERVED_PRICE = /(?<![\d.,])(\d+(?:[.\p{Zs}]\d{3})*)(?:[,.](\d{2}))?\s*(?:kr|kronor|sek)\b/giu;
+const PRESERVED_LEAD_TIME = /(?<!\d)(\d+)(?:\s*(?:[-–—−]|till|to)\s*(\d+))?\s*(?:arbetsdag(?:ar)?|business days?)\b/gi;
+const LEAD_TIME_ROLE = /(?<![\p{L}\d])(?:ledtid(?:en)?|leveranstid(?:en)?|svarstid(?:en)?|besked|lead time|turnaround|response time|delivery time)\b/iu;
+
+type PreservedNumericKind = "preserved_price" | "preserved_lead_time";
+
+function leadTimeValue(match: RegExpMatchArray): string {
+  return [match[1], match[2]].filter(Boolean).join("–");
+}
+
+function preservationPriceRole(prefix: string): string | undefined {
+  const role = /(?:priset? för|pris för|kostnaden för|(?:the\s+)?price (?:for|of))\s+([^,;!?.]{2,65})$/i.exec(
+    withoutPriceRouteQualifiers(prefix).trim(),
+  )?.[1];
+  return role?.replace(/\s+(?:på|från|är|at|from|is)$/i, "").trim() || undefined;
+}
+
+function preservedPriceValue(match: RegExpMatchArray): string {
+  const whole = normalizedPrice(match[1]);
+  return match[2] && match[2] !== "00" ? whole + "." + match[2] : whole;
+}
+
+function numericFacts(kind: PreservedNumericKind, text: string): string[] {
+  return kind === "preserved_price"
+    ? Array.from(text.matchAll(PRESERVED_PRICE), preservedPriceValue)
+    : Array.from(text.matchAll(PRESERVED_LEAD_TIME), leadTimeValue);
+}
+
+function normalizedHeading(text: string): string {
+  return text.normalize("NFC").replace(/\s+/g, " ").trim();
+}
+
+function hasRole(block: string, role: string): boolean {
+  const check = role.normalize("NFC").replace(/[.*+?^\x24{}()|[\]\\]/g, "\\$&");
+  return new RegExp("(?<![\\p{L}\\d])" + check + "(?![\\p{L}\\d])", "iu").test(block.normalize("NFC"));
+}
+
+function preservedNumericStatus(
+  kind: PreservedNumericKind, value: string, role: string | undefined,
+  text: string, factBlocks: readonly string[] | undefined, textComplete: boolean,
+): CustomerRenderReceipt["checks"][number]["status"] {
+  if (role && factBlocks) {
+    const roleValues = factBlocks.filter((block) => hasRole(block, role)).flatMap((block) => {
+      const values = Array.from(new Set(numericFacts(kind, block)));
+      return values.length === 1 ? values : [];
+    });
+    const values = Array.from(new Set(roleValues));
+    if (values.length === 1) return values[0] === value ? "present" : "missing";
+  }
+  // An absent literal is an observed contradiction. A coincidental number
+  // elsewhere on the page provides no evidence of the intended fact's role.
+  return !textComplete || numericFacts(kind, text).includes(value) ? "unobserved" : "missing";
+}
+
 export function preservedContactLiterals(prompt: string, preserveEvidence: readonly string[] = []): string[] {
   // Newlines and sentence boundaries bind preservation to the email in that
   // instruction. Names such as tenn.example and times do not split a sentence.
@@ -263,19 +330,62 @@ export function preservedContactLiterals(prompt: string, preserveEvidence: reado
 export function createCustomerRenderPlan(params: {
   prompt: string;
   preserveEvidence?: readonly string[];
+  requestedEvidence?: readonly string[];
   isFollowUp: boolean;
   knownRoutes?: readonly string[];
 }): CustomerRenderPlan {
   const { prompt, preserveEvidence } = params;
+  const contactOrder = readCustomerContactOrder(prompt, params.requestedEvidence);
   const routes = namedRoutes(prompt);
   const motion = createCustomerMotionPlan(prompt, routes[0]);
-  const activeControlRequested = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u).some((part) =>
+  const controlClauses = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u).filter((part) =>
     !PRESERVE.test(part) &&
     /lägg|gör|bygg|skapa|inför|byt|utöka|add|build|create|make|change|update/i.test(part) &&
     /filter|tabbar|\btabs\b|(?:byt|växl|toggle|switch).{0,80}(?:knapp|button|kontroll|control)|(?:knapp|button|kontroll|control).{0,100}(?:byt|växl|toggle|switch)/i.test(part),
   );
+  const controlLabels = [...new Set(controlClauses.flatMap((part) =>
+    Array.from(part.matchAll(/["“«]([^"”»\n]{2,80})["”»]/g), (match) => match[1]!.trim())))]
+    .filter(Boolean);
+  const controlCurve = controlClauses.some((part) => /kurva|kurvan|kurvor|vågform|waveform|svg curve/i.test(part));
+  const controlStatus = controlClauses.some((part) => /statusläge|statustext|läsbar(?:t)? status|readable status|status text/i.test(part));
+  const controlResult = controlCurve && controlStatus ? "svg_curve_and_status"
+    : controlCurve ? "svg_curve" : controlStatus ? "readable_status" : undefined;
   const checks: CustomerRenderCheck[] = [];
   const factClauses = independentlyScopedFactClauses(prompt, params.knownRoutes);
+  let unspecifiedExactFact = false;
+  const unspecifiedH1Scopes: string[][] = [];
+  for (const { text, routes, unresolvedContactPage } of factClauses) {
+    if (H1_INTENT.test(text) && HEADING_TEXT_ORDER.test(text) && !PRESERVE.test(text)) {
+      const value = QUOTED_HEADING.exec(text)?.[1]?.trim();
+      if (value && (!unresolvedContactPage || routes.length)) checks.push({ kind: "requested_h1", value, routes });
+      if (unresolvedContactPage) unspecifiedExactFact = true;
+      else if (!value) unspecifiedH1Scopes.push(routes);
+    }
+    if (!PRESERVE.test(text)) continue;
+    const retainedPrices = Array.from(text.matchAll(PRESERVED_PRICE));
+    const retainedLeadTimes = Array.from(text.matchAll(PRESERVED_LEAD_TIME));
+    if (unresolvedContactPage && (retainedPrices.length || retainedLeadTimes.length)) {
+      unspecifiedExactFact = true;
+      if (!routes.length) continue;
+    }
+    for (const match of retainedPrices) {
+      checks.push({
+        kind: "preserved_price", value: preservedPriceValue(match), routes,
+        context: preservationPriceRole(text.slice(0, match.index)),
+      });
+    }
+    for (const match of retainedLeadTimes) {
+      checks.push({
+        kind: "preserved_lead_time", value: leadTimeValue(match), routes,
+        context: LEAD_TIME_ROLE.exec(text.slice(Math.max(0, match.index - 90), match.index))?.[0],
+      });
+    }
+  }
+  const exactHeadingChecks = checks.filter(({ kind }) => kind === "requested_h1");
+  // A constraint such as "change only the heading" can describe an exact
+  // instruction next to it without supplying its own replacement text.
+  unspecifiedExactFact ||= unspecifiedH1Scopes.some((routes) =>
+    !exactHeadingChecks.some((check) => routes.length === 0 || routes.every((route) => check.routes.includes(route))));
   const hoursClauses = factClauses.filter(({ text }) => HOURS_INTENT.test(text) && !PRESERVED_HOURS.test(text));
   let ambiguousHours = false;
   for (const { text, routes } of factClauses) {
@@ -339,13 +449,22 @@ export function createCustomerRenderPlan(params: {
       checks.push({ kind: "price", value, context, routes, replaces: replaced === value ? [] : [replaced] });
     }
   }
+  const contactRoute = resolvedContactRoute(params.knownRoutes);
+  let unresolvedRequestedContactPage = false;
+  for (const { address, source, requireMailto } of contactOrder.visible) {
+    const { routes, unresolvedContactPage } = namedFactRouteScope(source, contactRoute);
+    unresolvedRequestedContactPage ||= unresolvedContactPage;
+    if (unresolvedContactPage && !routes.length) continue;
+    checks.push({ kind: "requested_contact", value: address.toLowerCase(), routes, requireMailto });
+  }
   for (const value of preservedContactLiterals(prompt, preserveEvidence)) {
+    if (contactOrder.suppresses(value) || contactOrder.visible.some(({ address }) => address.toLowerCase() === value)) continue;
     const clause = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u)
       .find((part) => PRESERVE.test(part) && emailLiterals(part).includes(value));
     checks.push({ kind: "preserved_contact", value, routes: clause ? namedRoutes(clause) : [] });
   }
   for (const clause of prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u)) {
-    if (!TEXT_CHANGE.test(clause) || HOURS_INTENT.test(clause)) continue;
+    if (!TEXT_CHANGE.test(clause) || HOURS_INTENT.test(clause) || H1_INTENT.test(clause)) continue;
     const matches = Array.from(clause.matchAll(/["“”«»]([^"“”«»]{3,110})["“”«»]/g));
     const last = matches.at(-1)?.[1]?.trim();
     // Only a quoted replacement target, never a quoted old heading or a route name.
@@ -353,12 +472,15 @@ export function createCustomerRenderPlan(params: {
         emailLiterals(last).length > 0) continue;
     checks.push({ kind: "requested_text", value: last, routes: namedRoutes(clause) });
   }
-  const unsupported = factClauses.some(({ unresolvedContactPage }) => unresolvedContactPage) || ambiguousHours ||
+  const unsupported = unresolvedRequestedContactPage || unspecifiedExactFact ||
+    factClauses.some(({ unresolvedContactPage }) => unresolvedContactPage) || ambiguousHours ||
     (hoursClauses.length > 0 && !checks.some(({ kind }) => kind === "opening_hours")) ||
     ((preserveEvidence?.length || (PRESERVE.test(prompt) && CONTACT.test(prompt))) && checks.length === 0) ||
     (params.isFollowUp && Boolean(prompt.trim()) && checks.length === 0 && !motion);
   return { checks: checks.slice(0, 8), unsupported: Boolean(unsupported || checks.length > 8), knownRoutes: params.knownRoutes, motion,
-    ...(activeControlRequested ? { controlRoute: routes[0] ?? "/" } : {}) };
+    ...(controlClauses.length ? { controlRoute: routes[0] ?? "/" } : {}),
+    ...(controlLabels.length ? { controlLabels } : {}),
+    ...(controlResult ? { controlResult } : {}) };
 }
 
 const normalizeVisible = (text: string) => text.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
@@ -366,13 +488,20 @@ const normalizeVisible = (text: string) => text.normalize("NFC").replace(/\s+/g,
 export function observeCustomerRender(
   plan: CustomerRenderPlan,
   target: Pick<CustomerRenderObservation, "route" | "viewport">,
-  visible: { text: string; mailLinks: string[] },
+  visible: {
+    text: string; mailLinks: string[]; visiblyLinkedAddresses?: string[];
+    primaryHeadings?: string[]; factBlocks?: string[]; textComplete?: boolean;
+  },
 ): CustomerRenderObservation {
   const text = normalizeVisible(visible.text);
   const hours = hourValuesOnPage(text);
   const prices = Array.from(text.matchAll(PRICE));
   const priceMatches: number[] = [];
   const unobservedHoursChecks: number[] = [];
+  const unobservedContactChecks: number[] = [];
+  const unobservedFactChecks: number[] = [];
+  const displayedAddresses = new Set(emailLiterals(text));
+  const visiblyLinkedAddresses = new Set(emailLiterals((visible.visiblyLinkedAddresses ?? []).join(" ")));
   // A contact can appear under a generic "E-post" label. An invisible mailto
   // or an address only in script/metadata must not satisfy the visible check.
   const contacts = new Set(emailLiterals([text, ...visible.mailLinks].join(" ")));
@@ -382,8 +511,31 @@ export function observeCustomerRender(
     observedHours: readObservedOpeningHours(hours),
     priceMatches,
     unobservedHoursChecks,
-    present: plan.checks.map(({ kind, value, replaces, context, weekdays }, index) => {
+    unobservedContactChecks,
+    unobservedFactChecks,
+    present: plan.checks.map(({ kind, value, replaces, context, weekdays, requireMailto }, index) => {
       if (kind === "preserved_opening_hours") return false;
+      if (kind === "requested_h1") {
+        const headings = visible.primaryHeadings?.map(normalizedHeading).filter(Boolean);
+        if (!headings || visible.textComplete === false) {
+          unobservedFactChecks.push(index);
+          return false;
+        }
+        const found = headings.includes(normalizedHeading(value));
+        if (found && headings.length > 1) unobservedFactChecks.push(index);
+        return found && headings.length === 1;
+      }
+      if (kind === "preserved_price" || kind === "preserved_lead_time") {
+        const status = preservedNumericStatus(kind, value, context, text, visible.factBlocks, visible.textComplete !== false);
+        if (status === "unobserved") unobservedFactChecks.push(index);
+        return status === "present";
+      }
+      if (kind === "requested_contact") {
+        if (!displayedAddresses.has(value)) return false;
+        if (!requireMailto) return true;
+        if (!visible.visiblyLinkedAddresses) unobservedContactChecks.push(index);
+        return visiblyLinkedAddresses.has(value);
+      }
       if (kind === "opening_hours" && weekdays) {
         const observedDays = weekdays.map((day) => hours.filter((entry) => entry.weekdays?.includes(day)).map(({ value }) => value));
         const contradicted = observedDays.some((ranges) => ranges.length &&
@@ -476,13 +628,17 @@ export function assessCustomerRender(params: {
         return;
       }
     }
-    if (!routes.size && check.kind === "preserved_contact") {
-      // The order does not require the contact on every page. Require it to be
-      // reachable and visible at each viewport, even if it is in a contact page.
+    if (!routes.size && (check.kind === "preserved_contact" || check.kind === "requested_contact" ||
+        check.kind === "preserved_price" || check.kind === "preserved_lead_time")) {
+      // Unscoped requirements can be proven on a relevant route in each
+      // viewport; a missing claim needs observations of the whole known site.
       for (const viewport of ["desktop", "mobile"] as const) {
         const hit = params.observations.find((row) => row.viewport === viewport && row.present[index]);
         const complete = Boolean(params.plan.knownRoutes?.length &&
-          params.plan.knownRoutes.every((route) => find(route, viewport)));
+          params.plan.knownRoutes.every((route) => {
+            const row = find(route, viewport);
+            return row && !row.unobservedContactChecks?.includes(index) && !row.unobservedFactChecks?.includes(index);
+          }));
         checks.push({ kind: check.kind, route: hit?.route ?? params.startRoute, viewport,
           status: hit ? "present" : complete ? "missing" : "unobserved" });
       }
@@ -493,7 +649,7 @@ export function assessCustomerRender(params: {
       for (const viewport of ["desktop", "mobile"] as const) {
         const row = find(route, viewport);
         checks.push({ kind: check.kind, route, viewport,
-          status: !row || row.unobservedHoursChecks?.includes(index) ? "unobserved" : row.present[index] ? "present" : "missing" });
+          status: !row || row.unobservedHoursChecks?.includes(index) || row.unobservedContactChecks?.includes(index) || row.unobservedFactChecks?.includes(index) ? "unobserved" : row.present[index] ? "present" : "missing" });
       }
     }
   });
@@ -510,12 +666,20 @@ export function assessCustomerRender(params: {
     ...(params.motion ? { motion: params.motion } : {}), routesWithOpeningHours };
 }
 
+export function requiredContactLiterals(prompt: string): string[] {
+  const order = readCustomerContactOrder(prompt);
+  return Array.from(new Set([
+    ...preservedContactLiterals(prompt).filter((address) => !order.suppresses(address)),
+    ...order.visible.map(({ address }) => address.toLowerCase()),
+  ]));
+}
+
 export function customerContactRegressed(
   prompt: string,
   before: readonly { path: string; content: string }[],
   after: readonly { path: string; content: string }[],
 ): boolean {
-  const protectedContacts = preservedContactLiterals(prompt);
+  const protectedContacts = requiredContactLiterals(prompt);
   if (!protectedContacts.length) return false;
   const afterByPath = new Map(after.map((file) => [file.path, file.content]));
   return before.some((file) => {

@@ -29,7 +29,7 @@ import type { CanonicalModelId } from "@/lib/models/catalog";
 import type { RoutePlan } from "@/lib/gen/route-plan";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import { runAutoFix } from "@/lib/gen/autofix/pipeline";
-import { customerContactRegressed, preservedContactLiterals } from "@/lib/gen/verify/customer-render-evidence";
+import { customerContactRegressed, requiredContactLiterals } from "@/lib/gen/verify/customer-render-evidence";
 import { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { validateAndFix } from "@/lib/gen/autofix/validate-and-fix";
 import { materializeImages } from "@/lib/gen/post-process/image-materializer";
@@ -359,7 +359,7 @@ export async function runFinalizeFastPath(params: {
 
   // ── Phase 3: verifier pass (+ optional LLM-fixer rerun) ─────────────────
   const verifierTier = resolvedTier ?? "pro";
-  const protectedContacts = preservedContactLiterals(originalPrompt ?? "");
+  const protectedContacts = requiredContactLiterals(originalPrompt ?? "");
   const verifierPolicy = resolveVerifierPassPolicy({
     buildSpec,
     finalizePath,

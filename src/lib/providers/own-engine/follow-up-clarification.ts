@@ -1,6 +1,6 @@
 import { FOCUS_POINT_MARKER as FOLLOW_UP_FOCUS_POINT_MARKER } from "@/lib/builder/focus-point-prompt";
 import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
-import { hasNegatedRedesignIntent } from "@/lib/builder/prompt-negation";
+import { hasNegatedRedesignIntent, isTermFullyNegated } from "@/lib/builder/prompt-negation";
 import { type FollowUpIntentMode } from "@/lib/gen/follow-up-intent-types";
 import type { Message } from "@/lib/db/chat-repository-pg";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
@@ -24,6 +24,9 @@ const FOLLOW_UP_REFINE_PATTERNS = [
   /(?<![\p{L}\p{N}_])(?:förfina\s+nuvarande\s+design|behåll\s+nuvarande\s+design)(?![\p{L}\p{N}_])/iu,
 ];
 const FOLLOW_UP_REDESIGN_PATTERNS = [
+  uWordRegex(String.raw`(?:bygg(?:a)?|gör(?:a)?)\s+om\s+(?:hela\s+)?(?:sajten|webbplatsen|sidan)`),
+  uWordRegex(String.raw`(?:change|replace)\s+(?:the\s+)?(?:whole|entire|overall|site|website)\s+(?:design|theme|look)`),
+  uWordRegex(String.raw`switch\s+to\s+(?:(?:a|the)\s+)?(?:new|light|dark)\s+theme`),
   /(?<![\p{L}\p{N}_])(?:redesign|rebrand|restyle|start\s+over|from\s+scratch)(?![\p{L}\p{N}_])/iu,
   /(?<![\p{L}\p{N}_])(?:gör\s+om\s+från\s+grunden|helt\s+ny\s+riktning|helt\s+annan\s+stil|byt\s+stil\s+helt)(?![\p{L}\p{N}_])/iu,
   /(?<![\p{L}\p{N}_])(?:tydlig\s+redesign|starta\s+om\s+från\s+en\s+ny\s+grund)(?![\p{L}\p{N}_])/iu,
@@ -114,7 +117,7 @@ export function hasDesignFollowUpSignal(message: string): boolean {
  * Verb+noun-kombination som signalerar genuin redesign på milda men tydliga
  * design-prompts ("byt till mörkt tema", "ny stil på hero"). Skärpt mot
  * Fix B-spec så att lösa enskilda verb (t.ex. "ändra rubriken till X") INTE
- * triggar — verb måste paras med ett design-noun i samma prompt.
+ * triggar — verb måste paras med ett design-noun i samma ändringsfras.
  */
 // Unicode-aware look-arounds (se kommentar ovan vid FOLLOW_UP_DESIGN_PIN_PATTERNS).
 const FOLLOW_UP_REDESIGN_VERB_PATTERNS: RegExp[] = [
@@ -129,6 +132,73 @@ function hasRedesignVerbNounCombo(message: string): boolean {
   if (!hasVerb) return false;
   const hasNoun = FOLLOW_UP_REDESIGN_NOUN_PATTERNS.some((re) => re.test(message));
   return hasNoun;
+}
+
+const PRESERVATION_VERB = uWordRegex(
+  String.raw`behåll(?:a)?|bevara|låt(?=\s+[^.!?;\n]{1,160}?\s+vara(?:\s+(?:som|oförändra[dt])|(?=[.!?;,]|$)))|keep(?:ing)?|retain(?:ing)?|preserv(?:e|ing)|leav(?:e|ing)`,
+  "iu",
+);
+const NEGATION_AFTER_PRESERVATION = /^\s+(?:inte|aldrig)(?![\p{L}\p{N}_])/iu;
+const PRESERVED_DESIGN_TARGET = /^\s+(?:(?:den|det|samma|nuvarande|befintliga|sajtens|sidans|the|current|existing|same|overall|site|website|visual)\s+)*(?:design(?:en)?|utseende(?:t)?|layout(?:en)?|tema(?:t)?|theme|stil(?:en)?|style|look)(?![\p{L}\p{N}_])/iu;
+const PRESERVATION_ALTERNATIVE_PREFIX = /(?<![\p{L}\p{N}_])(?:i\s*stället\s+för\s+att|hellre\s+än\s+att|instead\s+of|rather\s+than)\s+$/iu;
+const REQUEST_AFTER_ALTERNATIVE = /:\s*|\s+(?=(?:(?:vill|behöver|önskar)\s+(?:jag|vi)|(?:jag|vi)\s+(?:vill|behöver|önskar)|(?:i|we)\s+(?:want|need|prefer|would\s+like)|(?:i|we)'d\s+like)\b)/iu;
+
+// A conjunction starts a new scope only when it introduces another command.
+// A single command can still target a coordinated list ("ändra priser och design").
+const SCOPED_ACTION_START = [
+  PRESERVATION_VERB,
+  uWordRegex(String.raw`do\s+not|don't|inte|ingen|inget|inga|no|rör\s+inte`),
+  ...FOLLOW_UP_REFINE_PATTERNS,
+  ...FOLLOW_UP_REDESIGN_VERB_PATTERNS,
+  ...FOLLOW_UP_REDESIGN_PATTERNS,
+].map((pattern) => pattern.source).join("|");
+const REDESIGN_SCOPE_SEPARATOR = new RegExp(
+  String.raw`[;!?\n]|\.(?![\p{L}\p{N}_])|\s+(?:men|but)\s+|\s+(?=(?:utan\s+att|without)\s+)|(?:,\s*(?:(?:och|and)\s+)?|\s+(?:och|samt|sedan|and|then|medan|while)\s+)(?=(?:${SCOPED_ACTION_START}))`,
+  "giu",
+);
+
+function collectRedesignScopes(message: string): { actionScopes: string[]; rejectsExistingDesign: boolean } {
+  const text = message.replaceAll("’", "'");
+  const clauses: string[] = [];
+  let start = 0;
+  for (const boundary of text.matchAll(REDESIGN_SCOPE_SEPARATOR)) {
+    clauses.push(text.slice(start, boundary.index));
+    start = boundary.index + boundary[0].length;
+  }
+  clauses.push(text.slice(start));
+
+  let rejectsExistingDesign = false;
+  const actionScopes: string[] = [];
+  const addActionScope = (clause: string) => {
+    const request = clause.trim();
+    if (request && !hasNegatedRedesignIntent(request)) actionScopes.push(request);
+  };
+  for (const clause of clauses) {
+    const preservation = PRESERVATION_VERB.exec(clause);
+    if (!preservation) {
+      addActionScope(clause);
+      continue;
+    }
+
+    const beforeVerb = clause.slice(0, preservation.index);
+    const afterVerb = clause.slice(preservation.index + preservation[0].length);
+    const alternative = PRESERVATION_ALTERNATIVE_PREFIX.exec(beforeVerb);
+    if (alternative) {
+      // Separate the rejected alternative from the main clause, regardless of its target.
+      addActionScope(beforeVerb.slice(0, alternative.index));
+      const boundary = REQUEST_AFTER_ALTERNATIVE.exec(afterVerb) ?? PRESERVED_DESIGN_TARGET.exec(afterVerb);
+      if (boundary) addActionScope(afterVerb.slice(boundary.index + boundary[0].length));
+      continue;
+    }
+
+    const negative = NEGATION_AFTER_PRESERVATION.exec(afterVerb);
+    if ((negative || isTermFullyNegated(clause, PRESERVATION_VERB)) &&
+        PRESERVED_DESIGN_TARGET.test(negative ? afterVerb.slice(negative[0].length) : afterVerb)) {
+      rejectsExistingDesign = true;
+    }
+    addActionScope(beforeVerb);
+  }
+  return { actionScopes, rejectsExistingDesign };
 }
 
 /**
@@ -200,7 +270,8 @@ export function shouldIgnorePersistedScaffoldForMatch(params: {
 
   const wantsUnlock =
     followUpIntent === "clear-redesign" ||
-    PERSISTED_SCAFFOLD_UNLOCK_SUPPLEMENT_PATTERNS.some((re) => re.test(message));
+    collectRedesignScopes(message).actionScopes.some((scope) =>
+      PERSISTED_SCAFFOLD_UNLOCK_SUPPLEMENT_PATTERNS.some((re) => re.test(scope)));
 
   if (!wantsUnlock) return false;
 
@@ -264,18 +335,15 @@ function looksLikeDetailedNewSiteBrief(message: string): boolean {
 export function classifyFollowUpIntent(message: string): FollowUpIntentMode {
   const trimmed = message.trim();
   if (!trimmed) return "neutral";
-  const suppressRedesign = hasNegatedRedesignIntent(trimmed);
-  if (!suppressRedesign && FOLLOW_UP_REDESIGN_PATTERNS.some((pattern) => pattern.test(trimmed))) {
+  const { actionScopes, rejectsExistingDesign } = collectRedesignScopes(trimmed);
+  if (rejectsExistingDesign || actionScopes.some((scope) =>
+    FOLLOW_UP_REDESIGN_PATTERNS.some((pattern) => pattern.test(scope)))) {
     return "clear-redesign";
   }
-  if (
-    !suppressRedesign &&
-    !hasTargetedInteractionScope(trimmed) &&
-    hasRedesignVerbNounCombo(trimmed)
-  ) {
+  if (!hasTargetedInteractionScope(trimmed) && actionScopes.some(hasRedesignVerbNounCombo)) {
     return "clear-redesign";
   }
-  if (!suppressRedesign && looksLikeDetailedNewSiteBrief(trimmed)) {
+  if (looksLikeDetailedNewSiteBrief(actionScopes.join(". "))) {
     return "clear-redesign";
   }
   const mentionsNewSite = FOLLOW_UP_NEW_SITE_PATTERNS.some((pattern) => pattern.test(trimmed));

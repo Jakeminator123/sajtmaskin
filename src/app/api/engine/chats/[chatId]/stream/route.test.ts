@@ -1883,10 +1883,56 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     );
   });
 
+  it("keeps the scaffold on a factual Sajtagent order that preserves design", async () => {
+    const { sendMessageSchema } = await vi.importActual<typeof import("@/lib/validations/chat-schemas")>("@/lib/validations/chat-schemas");
+    sendMessageSchemaSafeParse.mockImplementationOnce((payload) => sendMessageSchema.safeParse(payload));
+    getEngineChatByIdForRequest.mockResolvedValueOnce({
+      id: "chat_1",
+      project_id: "app_proj_1",
+      scaffold_id: "landing-page",
+      messages: [],
+      orchestration_snapshot: { variantId: "warm-local" },
+    });
+    const originalCustomerPrompt =
+      "Ändra priset till 790 kr och öppettiderna till 11–19. Behåll struktur, design, bilder och länkar exakt som nu.";
+    const response = await POST(
+      new Request("https://example.com/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: "Gör om hela sajten från grunden med ny stil. Uppdatera priset.",
+          meta: { buildOrder: {
+            originalCustomerPrompt,
+            agentCustomerTurnId: "customer-turn",
+            agentActionId: "agent-action",
+          } },
+        }),
+      }),
+      { params: Promise.resolve({ chatId: "chat_1" }) },
+    );
+
+    expect(response.status).toBe(200);
+    expect(tryGenerateServerAutoBrief).not.toHaveBeenCalled();
+    expect(resolveOrchestrationBase).toHaveBeenCalledWith(
+      expect.objectContaining({
+        originalCustomerPrompt,
+        followUpIntent: "clear-refine",
+        persistedScaffoldId: "landing-page",
+        persistedVariantId: "warm-local",
+        ignorePersistedScaffoldForMatch: false,
+      }),
+    );
+  });
+
   // 5-4 / F1: the clear-redesign delta-brief is generated (tryGenerateServerAutoBrief)
   // but must actually reach orchestrate. Before the fix `metaBrief` was computed,
   // logged, then dropped — orchestrate fell back to the snapshot brief.
-  it("routes the freshly generated clear-redesign delta-brief into orchestration (F1)", async () => {
+  it.each([
+    "Gör om från grunden med mörk editorial stil och ny layout.",
+    "I stället för att behålla nuvarande design vill jag ha en helt ny stil.",
+    "I stället för att behålla nuvarande design: byt till mörkt tema.",
+    "I stället för att behålla vår nuvarande design vill jag ha en helt ny stil.",
+  ])("unlocks the scaffold and routes the generated delta-brief into orchestration (%s)", async (message) => {
     // Snapshot carries a recognizable base brief so the assertion can prove the
     // fresh delta — not the snapshot fallback — is what reaches orchestrate.
     const snapshot = {
@@ -1923,7 +1969,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          message: "Gör om från grunden med mörk editorial stil och ny layout.",
+          message,
         }),
       }),
       { params: Promise.resolve({ chatId: "chat_1" }) },
@@ -1931,14 +1977,14 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
     expect(response.status).toBe(200);
     expect(tryGenerateServerAutoBrief).toHaveBeenCalledTimes(1);
-    expect(resolveOrchestrationBase).toHaveBeenCalled();
-    const orchestrationInput = resolveOrchestrationBase.mock.calls[0]?.[0] as {
-      brief: unknown;
-    };
-    // The fresh delta-brief must be the brief orchestrate sees…
-    expect(orchestrationInput.brief).toEqual(deltaBrief);
-    // …not the snapshot fallback (the F1 bug: delta computed, then discarded).
-    expect(orchestrationInput.brief).not.toEqual(buildFollowUpBriefFromSnapshot(snapshot));
+    expect(resolveOrchestrationBase).toHaveBeenCalledWith(
+      expect.objectContaining({
+        followUpIntent: "clear-redesign",
+        persistedScaffoldId: "scaffold_locked",
+        ignorePersistedScaffoldForMatch: true,
+        brief: deltaBrief,
+      }),
+    );
   });
 
   // Prod chat e8bd3ba6: a follow-up scope clarification threw away the user's

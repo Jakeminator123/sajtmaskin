@@ -609,11 +609,15 @@ export function mergePackageJsonWithBaseline(
   const mDevDep = (model.devDependencies as Record<string, string> | undefined) ?? {};
   const mOverrides = (model.overrides as Record<string, string> | undefined) ?? {};
 
-  const dependencies: Record<string, string> = {
-    ...bDep,
-    ...mDep,
-    ...detected.dependencies,
-  };
+  const dependencies: Record<string, string> = { ...bDep, ...mDep };
+  const devDependencies: Record<string, string> = { ...bDevDep, ...mDevDep };
+  // Keep actual manifest declarations. A synthetic runtime dependency is
+  // only a default until an import resolves through the dependency owner.
+  for (const [name, version] of Object.entries(detected.dependencies)) {
+    if (!Object.hasOwn(mDep, name) && !Object.hasOwn(devDependencies, name)) {
+      dependencies[name] = version;
+    }
+  }
   for (const key of BASELINE_PINNED_DEPS) {
     if (bDep[key] !== undefined) {
       dependencies[key] = bDep[key];
@@ -622,10 +626,6 @@ export function mergePackageJsonWithBaseline(
 
   applyThreeStackPolicy(dependencies, detected.dependencies);
 
-  const devDependencies: Record<string, string> = {
-    ...bDevDep,
-    ...mDevDep,
-  };
   for (const key of BASELINE_PINNED_DEV_DEPS) {
     if (bDevDep[key] !== undefined) {
       devDependencies[key] = bDevDep[key];

@@ -58,6 +58,53 @@ describe("follow-up clarification intent classification", () => {
     expect(classifyFollowUpIntent("gör om designen")).toBe("clear-redesign");
   });
 
+  it.each([
+    "Vi har ändrat våra villkor. Ändra Pendlarservice från 690 kr till 790 kr och öppettiderna från tisdag–fredag 10–18 till tisdag–fredag 11–19. Uppdatera båda uppgifterna på både startsidan och den separata sidan Besök, så ingen gammal uppgift ligger kvar. Behåll struktur, design, bilder och länkar exakt som nu. Gör bara de här ändringarna.",
+    "Ändra priset till 790 och öppettiderna till 11–19 och behåll struktur, design, bilder och länkar exakt som nu.",
+    "Byt priset till 790 kr, behåll designen och alla länkar.",
+    "Ändra priset till 790 kr. Behåll nuvarande design.",
+    "Byt priset till 790 kr i stället för att behålla det gamla priset. Behåll nuvarande design.",
+    "Ändra priset och låt layouten vara som nu.",
+    "Change the price and keep the design, links and images exactly as they are.",
+    "Change the pricing, leaving the design untouched.",
+    "Change the pricing without a full redesign.",
+    "Byt priset och gör ingen total redesign.",
+  ])("keeps the existing style for a scoped factual edit: %s", (message) => {
+    const followUpIntent = classifyFollowUpIntent(message);
+    expect(followUpIntent).toBe("clear-refine");
+    expect(shouldIgnorePersistedScaffoldForMatch({
+      hasPreviousFiles: true,
+      followUpIntent,
+      message,
+      scaffoldMode: "auto",
+    })).toBe(false);
+  });
+
+  it.each([
+    "Behåll texten och gör om hela designen.",
+    "Ändra priser och designen.",
+    "Ändra inte priset, gör om layouten.",
+    "Gör om designen utan att ändra layouten.",
+    "Gör om hela sajten men behåll bilderna.",
+    "Byt till mörkt tema och behåll navigationen.",
+    "Behåll inte den nuvarande designen.",
+    "Jag vill inte behålla nuvarande design, gör om hela sajten.",
+    "I stället för att behålla nuvarande design vill jag ha en helt ny stil.",
+    "I stället för att behålla vår nuvarande design och vårt tema vill jag ha en helt ny stil.",
+    "I stället för att behålla nuvarande design, ge mig ett nytt utseende.",
+    "I stället för att behålla nuvarande design: byt till mörkt tema.",
+    "Jag vill ha en helt ny stil i stället för att behålla nuvarande design.",
+    "Instead of keeping the current design, I want a new look.",
+    "Låt oss göra om hela sajten och behåll innehållet.",
+    "Keep the current content, then redesign the site.",
+    "Redesign the site and don't change the layout.",
+    "Change the overall design without changing the existing layout.",
+    "Switch to a dark theme while keeping the images.",
+    "Don’t keep the current design.",
+  ])("recognizes an explicit style change alongside preservation or negation: %s", (message) => {
+    expect(classifyFollowUpIntent(message)).toBe("clear-redesign");
+  });
+
   it("does NOT treat verb-without-design-noun as clear-redesign (Fix B)", () => {
     expect(classifyFollowUpIntent("ändra rubriken till Hej")).not.toBe("clear-redesign");
     expect(classifyFollowUpIntent("byt logotypen mot en ny SVG")).not.toBe("clear-redesign");

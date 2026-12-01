@@ -1,6 +1,8 @@
 import type { Browser, Locator, Page } from "playwright-core";
 
-import { customerRouteUrl, customerSiteRoute, openCustomerProbePage } from "./customer-render-browser";
+import {
+  customerRouteUrl, customerSiteRoute, openCustomerProbePage, waitForCustomerProbeTarget,
+} from "./customer-render-browser";
 import type { CustomerMotionEvidence, CustomerMotionPlan } from "./customer-motion-contract";
 
 type Frame = {
@@ -17,14 +19,11 @@ async function locateMotionTarget(page: Page, plan: CustomerMotionPlan, homePath
       "[role=banner] a[href],[role=banner] [data-logo],[role=banner] [data-brand]";
   const targets = page.locator(selector);
   const index = await targets.evaluateAll((elements, options) => {
-    const visible = (el: Element) => {
-      const style = getComputedStyle(el);
-      return el.getClientRects().length > 0 && style.visibility === "visible" &&
-        style.opacity !== "0" && !el.closest("[hidden],[aria-hidden=true],[inert]");
-    };
     const byElement = new Map<Element, { index: number; score: number }>();
     elements.forEach((element, index) => {
-      if (!visible(element)) return;
+      const style = getComputedStyle(element);
+      if (!element.getClientRects().length || style.visibility !== "visible" ||
+          style.opacity === "0" || element.closest("[hidden],[aria-hidden=true],[inert]")) return;
       const link = element instanceof HTMLAnchorElement ? element : element.closest<HTMLAnchorElement>("a[href]");
       const label = (element.getAttribute("aria-label") || (element as HTMLElement).innerText || "")
         .trim().replace(/\s+/g, " ");
@@ -62,7 +61,9 @@ async function locateMotionTarget(page: Page, plan: CustomerMotionPlan, homePath
 
 async function motionFrames(target: Locator, durationMs: number, timeout: number): Promise<Frame[]> {
   return target.evaluate(async (element, duration) => {
-    function snapshot(): Frame {
+    const frames: Frame[] = [];
+    const end = performance.now() + duration;
+    for (;;) {
       const paint: Frame["paint"] = {};
       const nodes = [element, ...Array.from(element.querySelectorAll("*")).slice(0, 24)];
       nodes.forEach((node, index) => {
@@ -87,17 +88,11 @@ async function motionFrames(target: Locator, durationMs: number, timeout: number
       const style = getComputedStyle(element);
       const outline = style.outlineStyle !== "none" && style.outlineWidth !== "0px"
         ? [style.outlineStyle, style.outlineWidth, style.outlineColor, style.outlineOffset].join("|") : "";
-      return { paint, focus: [outline, style.boxShadow, style.borderColor,
-        style.textDecorationLine, style.backgroundColor].join("|") };
-    }
-
-    const frames: Frame[] = [];
-    const end = performance.now() + duration;
-    do {
-      frames.push(snapshot());
+      frames.push({ paint, focus: [outline, style.boxShadow, style.borderColor,
+        style.textDecorationLine, style.backgroundColor].join("|") });
+      if (performance.now() >= end) break;
       await new Promise<void>((resolve) => setTimeout(resolve, 40));
-    } while (performance.now() < end);
-    frames.push(snapshot());
+    }
     return frames;
   }, durationMs, { timeout });
 }
@@ -132,8 +127,7 @@ async function verifyPriceAnchor(
     if (!(element instanceof HTMLAnchorElement)) return { kind: "contradicted" as const };
     const destination = new URL(element.href, location.href);
     if (destination.origin !== location.origin || !destination.hash) return { kind: "contradicted" as const };
-    const withoutTrailingSlash = (path: string) => path.endsWith("/") ? path.slice(0, -1) : path;
-    if (withoutTrailingSlash(destination.pathname) !== withoutTrailingSlash(location.pathname)) {
+    if (destination.pathname.replace(/\/$/, "") !== location.pathname.replace(/\/$/, "")) {
       return { kind: "unobserved" as const };
     }
     const id = decodeURIComponent(destination.hash.slice(1));
@@ -195,9 +189,13 @@ export async function probeCustomerMotion(input: {
     const routeCurrent = () => customerSiteRoute(previewUrl, page.url()) === plan.route;
     let anchorTarget: Locator | null = null;
     try {
-      const target = await locateMotionTarget(page, plan, homePath);
+      const ready = await waitForCustomerProbeTarget(page, async () => {
+        const target = await locateMotionTarget(page, plan, homePath);
+        return target ? { target } : null;
+      }, deadlineAt - OBSERVATION_MS - 300);
+      const target = ready?.target;
       if (!target || !routeCurrent()) return;
-      sealNetwork();
+      await sealNetwork();
       if (!reduced && plan.preserveAnchor) anchorTarget = target;
       async function hover() {
         if (!enoughTime() || !await movePointerAway(page, target!)) return null;
@@ -205,7 +203,7 @@ export async function probeCustomerMotion(input: {
         const timeout = Math.min(800, Math.max(1, deadlineAt - Date.now() - OBSERVATION_MS));
         await target!.hover({ timeout });
         if (!enoughTime() || !await target!.evaluate((element) => element.matches(":hover"), undefined, { timeout: 500 })) return null;
-        const frames = await motionFrames(target!, OBSERVATION_MS, 750);
+        const frames = await motionFrames(target!, OBSERVATION_MS, Math.min(1_200, deadlineAt - Date.now()));
         return routeCurrent() ? { baseline, frames } : null;
       }
 

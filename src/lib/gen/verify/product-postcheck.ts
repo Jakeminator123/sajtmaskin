@@ -2160,18 +2160,24 @@ export async function runProductPostcheck(params: {
     const motionPlan = renderPlan?.motion;
     const motion = motionPlan ? await probeCustomerMotion({
       browser, previewUrl, plan: motionPlan,
-      deadlineAt: Math.min(startedAt + timeoutMs, Date.now() + 10_000),
+      deadlineAt: Math.min(startedAt + timeoutMs, Date.now() + 17_000),
     }) : undefined;
     const control = routeWithControls && !motionPlan ? await probeCustomerControl({
       browser, previewUrl, route: routeWithControls,
-      deadlineAt: Math.min(startedAt + timeoutMs, Date.now() + 7_000),
+      labels: renderPlan?.controlLabels,
+      result: renderPlan?.controlResult,
+      deadlineAt: Math.min(startedAt + timeoutMs, Date.now() + 15_000),
     }) : null;
     const customerRender = renderPlan ? assessCustomerRender({
       plan: renderPlan, observations: renderObservations, startRoute: "/", motion, before: params.customerRenderBefore,
     }) : undefined;
-    if (customerRender && control) {
-      const { route, pointer, keyboardReducedMotion } = control;
-      customerRender.control = { route, pointer, keyboardReducedMotion };
+    if (customerRender && routeWithControls && !motionPlan) {
+      const pointer = control?.pointer ?? "unobserved";
+      const keyboardReducedMotion = control?.keyboardReducedMotion ?? "unobserved";
+      customerRender.control = { route: routeWithControls, pointer, keyboardReducedMotion };
+      if (customerRender.status === "passed" && (pointer !== "changed" || keyboardReducedMotion !== "changed")) {
+        customerRender.status = "unverified";
+      }
     }
     const warnings = [
       ...evaluation.warnings.filter((item) =>

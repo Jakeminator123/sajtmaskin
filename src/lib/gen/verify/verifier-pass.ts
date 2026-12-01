@@ -1562,7 +1562,7 @@ export async function runVerifierPass(
       prompt: [
         "Review this generated project (snippets may be truncated):",
         ...(opts.protectedContacts?.length ? [
-          "These exact contact addresses are explicitly preserved by the customer. Their reserved domain, if any, is intentional. Do not flag them as placeholder addresses or request removal or replacement.",
+          "These exact addresses are part of the customer order. Keep the requested contact display. Do not flag the addresses as placeholders or ask to remove or replace them.",
           JSON.stringify(opts.protectedContacts),
         ] : []),
         ...(demoFormLocations.length > 0
