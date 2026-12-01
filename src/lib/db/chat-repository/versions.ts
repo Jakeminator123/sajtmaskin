@@ -1,4 +1,5 @@
 import { db } from "../client";
+import { buildVersionDesignPlanPart, readVersionDesignPlan, type DesignPlan } from "@/lib/builder/design-plan";
 import {
   type EngineVersionReleaseState,
   type EngineVersionVerificationState,
@@ -176,6 +177,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
     /** Internal, trusted normal finalize only; persisted atomically with the new version. */
     finalizeBootstrap?: ServerFinalizeBootstrap;
     confirmedHeroOrder?: import("@/lib/builder/init-build-choices").ConfirmedHeroOrder;
+    designPlan?: DesignPlan;
   } = {},
   database: Pick<typeof db, "transaction"> = db,
 ): Promise<{ message: Message; version: Version }> {
@@ -281,6 +283,11 @@ export async function addAssistantMessageAndCreateDraftVersion(
       );
       if (activeIds.length > 0) serverParts.push(buildInstructionDossierPart(version.id, activeIds));
     }
+    const designPlan = options.designPlan ??
+      (sourceId && source && (!sourceRevision || source.filesRevision === sourceRevision)
+        ? readVersionDesignPlan(source.uiParts, sourceId)
+        : null);
+    if (designPlan) serverParts.push(buildVersionDesignPlanPart(version.id, designPlan));
     if (serverParts.length > 0) {
       await tx.update(engineMessages).set({
         uiParts: [...(Array.isArray(uiParts) ? uiParts : []), ...serverParts],
@@ -354,6 +361,9 @@ export async function addAssistantMessageAndUpdateExistingVersion(
       ? readInstructionDossierIds(forkSource.uiParts, forkSourceId)
       : readInstructionDossierIds(target?.uiParts, versionId);
     if (inheritedIds.length > 0) serverParts.push(buildInstructionDossierPart(versionId, inheritedIds));
+    const designPlan = readVersionDesignPlan(target?.uiParts, versionId) ??
+      (forkSource && forkSourceId ? readVersionDesignPlan(forkSource.uiParts, forkSourceId) : null);
+    if (designPlan) serverParts.push(buildVersionDesignPlanPart(versionId, designPlan));
     const messageId = uuid();
     await tx.insert(engineMessages).values({
       id: messageId,

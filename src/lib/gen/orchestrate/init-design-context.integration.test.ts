@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { detectSectionTypes } from "../data/shadcn-recipe-search";
 import { THEME_CLUSTERS } from "@/lib/builder/theme-presets";
+import type { DesignPlan } from "@/lib/builder/design-plan";
 
 const mira =
   "Bygg en svensk portfolio för fotografen Mira Sand. Hon arbetar med kustlandskap och analoga porträtt. Startsidan ska öppna med ett stort fotografi och en kort rubrik. Visa tre namngivna projekt i ett bildgalleri. Besökaren ska kunna öppna ett projekt och hitta kontaktuppgifter via menyn. Använd varmvit bakgrund, kolsvart text och roströd accent. Skriv inga påhittade priser, omdömen eller kundsiffror.";
@@ -43,6 +44,19 @@ const inputs = [
       dossierIds: ["gallery-lightbox", "resend-contact-form"], primaryDossierId: "gallery-lightbox",
     },
   })),
+  {
+    prompt: "Bygg en enkel svensk webbplats för kvällskrogen Kajkrogen. Visa menyn och öppettiderna. Ingen bokning.",
+    buildMethod: "freeform",
+    scaffoldMode: "manual",
+    scaffoldId: "landing-page",
+    styleChoiceHint: "minimal",
+    brief: {
+      brandName: "Kajkrogen",
+      primaryCallToAction: "Se menyn",
+      visualDirection: { colorPalette: palette, typography: { headings: "Inter", body: "Inter" } },
+      pages: [{ path: "/", sections: [{ heading: "Meny" }, { heading: "Öppettider" }] }],
+    },
+  },
 ];
 
 // Exercise the real CJS static core loader, scaffold serializer, variant pick,
@@ -55,6 +69,7 @@ const output = execFileSync(
     "-e",
     `
   const { resolveOrchestrationBase, finalizeOrchestrationPrompts } = require("./src/lib/gen/orchestrate.ts");
+  const { buildFollowUpContract } = require("./src/lib/gen/orchestration-snapshot.ts");
   (async () => {
     const result = [];
     for (const item of JSON.parse(process.argv[1])) {
@@ -62,7 +77,23 @@ const output = execFileSync(
         embeddingScaffoldMatch: false, rawPrompt: item.prompt, ...item };
       const base = await resolveOrchestrationBase(input, { includeRemoteUiRecipes: false });
       const final = await finalizeOrchestrationPrompts(base, input);
-      result.push({ variant: final.variantId, prompt: final.engineSystemPrompt });
+      result.push({ variant: final.variantId, prompt: final.engineSystemPrompt, designPlan: base.buildSpec.designPlan });
+    }
+    const first = result.at(-1);
+    for (const priorDesignPlan of [first.designPlan, null]) {
+      const request = "Ändra fredagens öppettid till 20.00.";
+      const input = {
+        buildIntent: "website", generationMode: "followUp",
+        scaffoldMode: "manual", scaffoldId: "landing-page", persistedScaffoldId: "landing-page",
+        embeddingScaffoldMatch: false, prompt: request, rawPrompt: request,
+        priorDesignPlan, previousFilesCount: 2, previousFilePaths: ["app/page.tsx", "app/globals.css"],
+        existingRoutePaths: ["/"], followUpContract: buildFollowUpContract({
+          snapshot: { removedCapabilities: ["booking"] }, existingRoutePaths: ["/"], existingShellRoutePaths: [],
+        }),
+      };
+      const base = await resolveOrchestrationBase(input, { includeRemoteUiRecipes: false });
+      const final = await finalizeOrchestrationPrompts(base, input);
+      result.push({ variant: final.variantId, prompt: final.engineSystemPrompt, designPlan: base.buildSpec.designPlan });
     }
     console.log(JSON.stringify(result));
   })().catch(error => { console.error(error); process.exitCode = 1; });
@@ -75,10 +106,32 @@ const output = execFileSync(
     env: { ...process.env, OPENAI_API_KEY: "", NODE_ENV: "test" },
   },
 );
-const [raw, brief, locked, choir, bread, defaults, ...heroBuilds]: Array<{ variant: string; prompt: string }> =
+const [raw, brief, locked, choir, bread, defaults, videoHero, photoHero, noHero, creative, factual, legacy]:
+  Array<{ variant: string; prompt: string; designPlan?: DesignPlan }> =
   JSON.parse(output.trimEnd().split("\n").at(-1)!);
+const heroBuilds = [videoHero, photoHero, noHero];
 
 describe("design and content precedence in the final init system prompt", () => {
+  it("uses the chosen design revision and distinguishes freely suggested styling from a customer lock", () => {
+    expect(creative.designPlan).toMatchObject({
+      site: "Kajkrogen",
+      origin: "model",
+      primaryAction: "Se menyn",
+      excludedCapabilities: ["booking"],
+      composition: { direction: "type-led", sectionOrder: ["Meny", "Öppettider"] },
+    });
+    expect(creative.prompt).toContain(creative.designPlan?.revision);
+    expect(creative.prompt).toContain("Palette suggestion");
+    expect(creative.prompt).toContain("Typography suggestion");
+  });
+
+  it("carries the restaurant design and booking exclusion through the regular follow-up prompt", () => {
+    expect(factual.designPlan).toEqual(creative.designPlan);
+    expect(legacy.designPlan).toMatchObject({ origin: "version", composition: null, excludedCapabilities: ["booking"] });
+    expect(factual.prompt).toContain(creative.designPlan?.revision);
+    expect(factual.prompt).toContain("Keep their typography, palette, media, composition and section order");
+    expect(legacy.prompt).toContain("Use the existing page and stylesheet");
+  });
   it.each([raw, brief, locked])(
     "keeps Mira's photo composition and removes conflicting fallback cues",
     (result) => {

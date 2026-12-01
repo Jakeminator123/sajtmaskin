@@ -46,6 +46,7 @@ export interface OrchestrationInput {
   originalCustomerPrompt?: string;
   /** Current order, grounded against originalCustomerPrompt by the server. */
   customerIntent?: CustomerIntent | null;
+  priorDesignPlan?: import("@/lib/builder/design-plan").DesignPlan | null;
   /**
    * User's original message before any wrapping/optimization. Used downstream
    * by `inferScaffoldRetrySuggestion` to avoid P26-poisoning where wrapped

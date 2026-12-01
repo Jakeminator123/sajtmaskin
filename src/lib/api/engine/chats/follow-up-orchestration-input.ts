@@ -86,6 +86,7 @@ export interface BuildFollowUpOrchestrationInputParams {
    */
   approvedProviders?: string[] | null;
   orchestrationSnapshot: Record<string, unknown> | null;
+  priorDesignPlan?: OrchestrationInput["priorDesignPlan"];
   engineModelId: string;
   /**
    * Variant read from `orchestration_snapshot.variantId`. This helper classifies
@@ -219,6 +220,7 @@ export function buildFollowUpOrchestrationInput(
     rawPrompt: params.message,
     originalCustomerPrompt: params.originalCustomerPrompt,
     customerIntent: params.customerIntent,
+    priorDesignPlan: params.priorDesignPlan,
     routePlanPrompt,
     buildSpecPrompt: params.message,
     contractsPrompt: params.message,

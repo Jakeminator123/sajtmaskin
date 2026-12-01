@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readVersionDesignPlan } from "@/lib/builder/design-plan";
 import { getTableName, type SQL, type Table } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import type { ServerFinalizeBootstrap } from "../services/server-repair-budget";
@@ -142,6 +143,24 @@ beforeEach(() => {
 });
 
 describe("atomic trusted new finalize bootstrap", () => {
+  it("binds the plan to the saved version and retains its exact revision through a quick edit and repair", async () => {
+    state.revision = "a".repeat(32);
+    const designPlan = {
+      revision: "b".repeat(64), origin: "customer" as const, composition: null,
+      sectionDecisions: [], excludedCapabilities: ["booking"], site: "Kajkrogen",
+      primaryAction: "Se menyn", routes: ["/"], assets: [],
+    };
+    const first = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]", { designPlan });
+    const child = await addAssistantMessageAndCreateDraftVersion("chat", "quick edit", "[]", {
+      sourceVersionId: first.version.id,
+      sourceFilesRevision: state.revision,
+    });
+    const repaired = await addAssistantMessageAndUpdateExistingVersion("chat", child.version.id, "repair", "[]");
+    expect(readVersionDesignPlan(first.message.ui_parts, first.version.id)).toEqual(designPlan);
+    expect(readVersionDesignPlan(child.message.ui_parts, first.version.id)).toBeNull();
+    expect(readVersionDesignPlan(child.message.ui_parts, child.version.id)).toEqual(designPlan);
+    expect(readVersionDesignPlan(repaired.message.ui_parts, child.version.id)).toEqual(designPlan);
+  });
   it("binds exact snapshot source and preserves tracked instructions through neutral edits and repairs", async () => {
     const sourceFilesRevision = "a".repeat(32);
     state.revision = sourceFilesRevision;

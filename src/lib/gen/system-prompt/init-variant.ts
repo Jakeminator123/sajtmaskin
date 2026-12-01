@@ -17,6 +17,10 @@ export function hasRawPaletteDirection(prompt: string): boolean {
     .some((clause) => RAW_COLOR_ROLE.test(clause) && RAW_COLOR.test(clause));
 }
 
+export function hasRawTypographyDirection(prompt: string): boolean {
+  return /(?<!\p{L})(?:typsnitt\p{L}*|font family|fonts?)(?!\p{L})/iu.test(prompt);
+}
+
 // A website variant may arrange supplied commercial content, never commission
 // it. Operational dashboard metrics and catalogue prices have their own owners.
 const COMMERCIAL_CUES = [
@@ -55,13 +59,17 @@ export function projectInitVariant(
 ): ScaffoldVariant {
   const palette = brief?.visualDirection?.colorPalette;
   const typography = brief?.visualDirection?.typography;
-  const fontWasSpecified = Boolean(typography?.headings || typography?.body ||
-    /(?<!\p{L})(?:typsnitt\p{L}*|font family|fonts?)(?!\p{L})/iu.test(userPrompt));
+  const designPlan = buildSpec?.designPlan;
+  const decision = (aspect: "typography" | "palette") =>
+    designPlan?.sectionDecisions.some((item) => item.aspect === aspect);
+  const fontWasSpecified = Boolean(hasRawTypographyDirection(userPrompt) || decision("typography") ||
+    (!designPlan && (typography?.headings || typography?.body)));
   const hasPalette = Boolean(
     lockedColorPalette ||
     (colorModeHint && colorModeHint !== variant.colorMode) ||
     hasRawPaletteDirection(userPrompt) ||
-    Object.values(palette ?? {}).some(Boolean) ||
+    decision("palette") ||
+    (!designPlan && Object.values(palette ?? {}).some(Boolean)) ||
     Object.values(themeOverride ?? {}).some(Boolean),
   );
   const marketing = ["portfolio", "landing-page", "saas-landing"].includes(variant.scaffoldId);

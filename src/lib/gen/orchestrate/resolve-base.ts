@@ -4,6 +4,7 @@
  * from `src/lib/gen/orchestrate.ts` (structural split, no behavior change).
  */
 import { readCustomerIntentForPrompt } from "@/lib/builder/customer-intent";
+import { resolveBuildDesignPlan } from "../build-spec/design-plan";
 import {
   detectLiteralCustomerExclusions,
   filterRecipesForCustomerExclusions,
@@ -217,7 +218,7 @@ export async function resolveOrchestrationBase(
   ])].filter((capability) => !readdedCapabilities.includes(capability));
   // Persist the current action separately from the durable veto. Instruction
   // dossiers are selected only on a fresh positive request and are branch-local.
-  const inheritedRemovals = (input.followUpContract?.removedCapabilities ?? [])
+  const inheritedRemovals = (input.priorDesignPlan?.excludedCapabilities ?? input.followUpContract?.removedCapabilities ?? [])
     .map(normalizeCapabilityId)
     .filter((capability) => !readdedCapabilities.includes(capability) && !instructionOnlyCapabilities.has(capability));
   const activeRemovals = [...new Set([...removedCapabilities, ...inheritedRemovals])];
@@ -741,8 +742,22 @@ export async function resolveOrchestrationBase(
     [...customerRemovedCapabilities, ...inheritedRemovals],
     excluded.ids.size ? excluded.excludesIntegration : undefined,
   );
-  const deriveCurrentBuildSpec = () =>
-    inheritQualityTargetFromPriorVersion(
+  const designPlan = !input.importedRepoMode && effectiveBuildIntent === "website"
+    ? resolveBuildDesignPlan({
+        brief,
+        priorPlan: input.priorDesignPlan,
+        decisions: customerIntent?.designDecisions ?? [],
+        excludedCapabilities: [...activeRemovals, ...excluded.capabilities],
+        initChoices: initBuildChoices,
+        assets: input.designReferences,
+        routes: routePlan.routes.map(({ path }) => path),
+        mode: resolvedMode,
+        considerCompositions: (resolvedMode === "init" && input.buildMethod === "freeform") ||
+          input.followUpIntent === "clear-redesign",
+      })
+    : undefined;
+  const deriveCurrentBuildSpec = () => ({
+    ...inheritQualityTargetFromPriorVersion(
       input.chatId,
       deriveBuildSpec({
         initBuildChoices: resolvedMode === "followUp" && !input.importedRepoMode && input.confirmedHeroCorrection
@@ -771,7 +786,9 @@ export async function resolveOrchestrationBase(
         complexityHint: input.complexityHint ?? null,
       }),
       input.priorQualityTarget,
-    );
+    ),
+    ...(designPlan && { designPlan }),
+  });
   let buildSpec = deriveCurrentBuildSpec();
   let contractsChangedAfterBuildSpec = false;
 

@@ -108,8 +108,10 @@ export function renderBriefBlocks(brief: Brief | null | undefined): string[] {
 export function renderBriefLockedDesignValuesBlock(params: {
   brief: Brief | null | undefined;
   themeOverride: ThemeColors | null | undefined;
+  paletteSuggested?: boolean;
+  typographySuggested?: boolean;
 }): string[] {
-  const { brief, themeOverride } = params;
+  const { brief, themeOverride, paletteSuggested = false, typographySuggested = false } = params;
   if (!brief) return [];
 
   const styleKeywords = strList(brief.visualDirection?.styleKeywords).slice(0, 10);
@@ -144,7 +146,7 @@ export function renderBriefLockedDesignValuesBlock(params: {
   const parts: string[] = [
     "## Brief-Locked Design Values",
     "",
-    "These values are the highest design source for this generation after user-locked theme tokens. Use scaffold variant cues only as fallback or structural inspiration when they do not conflict.",
+    "Follow explicit customer choices and user-locked theme tokens. Treat values labelled as suggestions as optional guidance alongside the scaffold variant.",
   ];
 
   if (hasThemeOverride) {
@@ -162,10 +164,10 @@ export function renderBriefLockedDesignValuesBlock(params: {
       palette.background ? `background ${palette.background}` : null,
       palette.text ? `text ${palette.text}` : null,
     ].filter(Boolean);
-    if (paletteParts.length > 0) parts.push(`- **Palette:** ${paletteParts.join(", ")}`);
+    if (paletteParts.length > 0) parts.push(`- **Palette${paletteSuggested ? " suggestion" : ""}:** ${paletteParts.join(", ")}`);
   }
   if (typography?.headings || typography?.body) {
-    parts.push(`- **Typography:** headings ${typography.headings || "system"}, body ${typography.body || "system"}`);
+    parts.push(`- **Typography${typographySuggested ? " suggestion" : ""}:** headings ${typography.headings || "system"}, body ${typography.body || "system"}`);
   }
   if (domainProfile) parts.push(`- **Domain profile:** ${domainProfile}`);
   // General requirements belong to the required Must Have section (priority
@@ -174,7 +176,7 @@ export function renderBriefLockedDesignValuesBlock(params: {
   if (avoid.length > 0) parts.push(`- **Avoid:** ${avoid.join("; ")}`);
 
   parts.push(
-    "- **Rule:** Do not let scaffold variant theme tokens, font pairings, prompt hints, motifs, or anti-patterns weaken these values.",
+    "- **Rule:** Keep the customer's explicit theme, font choices and accepted composition when applying variant cues.",
     "- **Rule:** If the variant says dark/corporate/minimal but the brief says warm/editorial/lively/premium, follow the brief.",
     "",
   );

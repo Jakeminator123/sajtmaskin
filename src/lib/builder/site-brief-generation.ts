@@ -42,11 +42,13 @@ import { generateObject } from "ai";
 import {
   CUSTOMER_INTENT_GUIDANCE,
   customerIntentSchema,
+  customerIntentOutputSchema,
   readCustomerIntentForPrompt,
   type CustomerIntent,
 } from "./customer-intent";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { COMPOSITION_OPTIONS_GUIDANCE, compositionOptionsSchema } from "./design-plan";
 
 export const briefRequestSchema = z.object({
   prompt: z
@@ -168,6 +170,7 @@ const motionLevelSchema = z.enum(["minimal", "moderate", "lively"]);
 const qualityBarSchema = z.enum(["clean", "premium", "bold-dramatic"]);
 
 export const siteBriefSchema = z.object({
+  designCompositions: compositionOptionsSchema.optional(),
   projectTitle: z.string().describe("Short internal project title"),
   brandName: z.string().describe("Brand/company name if present, else empty string"),
   oneSentencePitch: z.string().describe("A single sentence describing what the site is about"),
@@ -241,7 +244,10 @@ export const siteBriefSchema = z.object({
 
 // Only the provider output schema requires the new field. Stored and
 // OpenClaw-prepared briefs can predate the contract.
-export const siteBriefOutputSchema = siteBriefSchema.extend({ customerIntent: customerIntentSchema });
+export const siteBriefOutputSchema = siteBriefSchema.extend({
+  customerIntent: customerIntentOutputSchema,
+  designCompositions: compositionOptionsSchema,
+});
 
 /**
  * Fallback-schemat är medvetet tolerant — varje fält har ett `.default()` så en
@@ -295,6 +301,7 @@ export function briefGenerateObjectProviderOptions(
 
 export const simplifiedBriefSchema = z.object({
   customerIntent: customerIntentSchema.optional(),
+  designCompositions: compositionOptionsSchema.optional(),
   projectTitle: z.string(),
   brandName: z.string().default(""),
   oneSentencePitch: z.string(),
@@ -694,14 +701,14 @@ export async function generateSiteBriefObject(
   const fullBrief = (cap: number) => generateObject({
     ...common,
     schema: siteBriefOutputSchema,
-    system: `${BRIEF_SYSTEM_PROMPT}\n\nFor customerIntent, apply these rules:\n${CUSTOMER_INTENT_GUIDANCE}`,
+    system: `${BRIEF_SYSTEM_PROMPT}\n\n${COMPOSITION_OPTIONS_GUIDANCE}\n\nFor customerIntent, apply these rules:\n${CUSTOMER_INTENT_GUIDANCE}`,
     maxOutputTokens: cap,
     ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, false),
   });
   const simplifiedBrief = () => generateObject({
     ...common,
     schema: simplifiedBriefSchema,
-    system: `${BRIEF_SIMPLIFIED_SYSTEM_PROMPT}\n\nFor customerIntent, apply these rules:\n${CUSTOMER_INTENT_GUIDANCE}`,
+    system: `${BRIEF_SIMPLIFIED_SYSTEM_PROMPT}\n\n${COMPOSITION_OPTIONS_GUIDANCE}\n\nFor customerIntent, apply these rules:\n${CUSTOMER_INTENT_GUIDANCE}`,
     maxOutputTokens: Math.min(outputTokenCap, 40_960),
     ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, true),
   });
@@ -883,7 +890,7 @@ export async function tryGenerateCustomerIntent(params: {
   try {
     const result = await generateObject({
       model: createDirectModel(modelId),
-      schema: customerIntentSchema,
+      schema: customerIntentOutputSchema,
       system: CUSTOMER_INTENT_GUIDANCE,
       prompt: `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(prompt)}`,
       maxOutputTokens: 2_500,
