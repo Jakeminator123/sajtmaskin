@@ -71,6 +71,7 @@ import { dumpOwnEngineCodegenFromFullSystem } from "@/lib/gen/prompt-dump";
 import { getSystemPromptLengths } from "@/lib/gen/system-prompt";
 import { normalizeRequestAttachments, summarizeDesignReferences } from "@/lib/gen/request-metadata";
 import { parseChatRequestMeta } from "./parse-chat-request-meta";
+import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { getCurrentUser } from "@/lib/auth/auth";
 import {
   buildAuditBriefContext,
@@ -834,7 +835,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           acquiredGenerationLock = plannerBoot.lock;
           const plannerChat = plannerBoot.chat;
           await attachCreateChatPromptLogChatId(createChatPromptLogId, plannerChat.id);
-          if (!guidedOrder) await chatRepo.addMessage(plannerChat.id, "user", message);
+          if (!guidedOrder) await chatRepo.addMessage(plannerChat.id, "user", message, undefined,
+            parsedMeta.buildOrder ? [agentBuildOrderPart(parsedMeta.buildOrder)] : undefined);
           // Tredje chat-skapande vägen (utöver own-engine och kontraktsgrinden):
           // brief och scaffold-embeddings har redan kört, och planner-strömmen
           // loggar mer förbrukning efter detta.
@@ -1121,7 +1123,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
                 ]
               : wizardSnapshot
                 ? [{ type: "prompt-source", sourceKind: "kostnadsfri" }]
-                : undefined,
+                : parsedMeta.buildOrder ? [agentBuildOrderPart(parsedMeta.buildOrder)] : undefined,
           );
           setLlmUsageContext({ chatId: engineChat.id });
           // Brief och scaffold-embeddings kördes innan chatten fanns — claima dem.
@@ -1167,7 +1169,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             ),
           });
           const compressUrlsStartedAt = Date.now();
-          const { compressed: enginePrompt, urlMap } = compressUrls(optimizedMessage);
+          const { compressed: enginePrompt, urlMap } = compressUrls(
+            appendAgentBuildReferences(optimizedMessage, parsedMeta.buildOrder ?? null),
+          );
           debugLog("engine", "Prompt URL compression complete", {
             durationMs: Date.now() - compressUrlsStartedAt,
             originalPromptLength: optimizedMessage.length,

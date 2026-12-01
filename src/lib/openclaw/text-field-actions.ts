@@ -4,6 +4,7 @@ import {
 } from "./quick-edit-action";
 
 import { parseOpenClawVideoProposal, type OpenClawVideoProposal } from "./video-proposal";
+import { parseAgentBuildReferences, type AgentBuildReferences } from "./agent-build-order";
 
 const OPENCLAW_ACTION_OPEN_TAG = "<openclaw-action>";
 const OPENCLAW_ACTION_CLOSE_TAG = "</openclaw-action>";
@@ -79,6 +80,7 @@ export interface OpenClawStartBugHuntAction {
 export interface OpenClawStartBuildAction {
   type: "start_build";
   prompt: string;
+  references?: AgentBuildReferences;
   label?: string;
   reason?: string;
 }
@@ -399,6 +401,7 @@ function parseOpenClawStartBuildAction(value: unknown): OpenClawStartBuildAction
       ? candidate.prompt.trim().slice(0, START_BUILD_PROMPT_MAX_CHARS)
       : "";
   if (!prompt) return null;
+  const references = parseAgentBuildReferences(candidate.references);
   const label =
     typeof candidate.label === "string" ? candidate.label.trim().slice(0, 160) : "";
   const reason =
@@ -406,6 +409,7 @@ function parseOpenClawStartBuildAction(value: unknown): OpenClawStartBuildAction
   return {
     type: "start_build",
     prompt,
+    ...(references && { references }),
     label: label || undefined,
     reason: reason || undefined,
   };

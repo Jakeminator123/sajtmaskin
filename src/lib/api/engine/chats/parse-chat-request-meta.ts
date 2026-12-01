@@ -15,6 +15,7 @@ import {
 import type { ScaffoldMode } from "@/lib/gen/scaffolds/types";
 import type { PaletteState } from "@/lib/builder/palette";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
+import { parseAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import {
   normalizeBuildIntent,
   normalizeBuildMethod,
@@ -40,6 +41,8 @@ function metaBoolOrNull(meta: unknown, key: string): boolean | null {
 }
 
 export interface ParsedChatRequestMeta {
+  buildOrder?: AgentBuildOrder;
+  originalCustomerPrompt?: string;
   initBuildChoices?: InitBuildChoicesMeta;
   modelTier: string | null;
   buildMethod: BuildMethod | null;
@@ -104,8 +107,10 @@ export interface ParsedChatRequestMeta {
 export function parseChatRequestMeta(meta: unknown): ParsedChatRequestMeta {
   const { scaffoldMode, scaffoldId } = extractScaffoldSettingsFromMeta(meta);
   const buildMethod = normalizeBuildMethod(metaString(meta, "buildMethod"));
+  const buildOrder = parseAgentBuildOrder((meta as { buildOrder?: unknown } | null)?.buildOrder);
 
   const parsed: ParsedChatRequestMeta = {
+    ...(buildOrder && { buildOrder, originalCustomerPrompt: buildOrder.originalCustomerPrompt }),
     modelTier: metaString(meta, "modelTier"),
     buildMethod,
     buildIntent: resolveBuildIntentWithScaffold(

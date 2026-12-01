@@ -1,0 +1,100 @@
+import { classifyAgentMessage, type AgentMessageKindInput } from "./agent-message-kind";
+
+/** Suggested engineering references. The engine resolves available catalog entries. */
+export interface AgentBuildReferences {
+  files?: string[];
+  packages?: string[];
+  dossiers?: string[];
+  variantId?: string;
+}
+
+export interface AgentBuildOrder {
+  originalCustomerPrompt: string;
+  agentCustomerTurnId: string;
+  agentActionId: string;
+  references?: AgentBuildReferences;
+}
+
+export const AGENT_BUILD_ORDER_PART = "sajtagent-build-order";
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function referenceList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const entries = value.filter((item): item is string =>
+    typeof item === "string" && item.trim().length > 0 && item.length <= 256,
+  ).map((item) => item.trim());
+  return entries.length ? [...new Set(entries)].slice(0, 12) : undefined;
+}
+
+export function parseAgentBuildReferences(value: unknown): AgentBuildReferences | undefined {
+  const source = record(value);
+  if (!source) return undefined;
+  const files = referenceList(source.files);
+  const packages = referenceList(source.packages);
+  const dossiers = referenceList(source.dossiers);
+  const variantId = typeof source.variantId === "string" && source.variantId.length <= 128
+    ? source.variantId.trim() : "";
+  if (!files && !packages && !dossiers && !variantId) return undefined;
+  return {
+    ...(files && { files }),
+    ...(packages && { packages }),
+    ...(dossiers && { dossiers }),
+    ...(variantId && { variantId }),
+  };
+}
+
+export function parseAgentBuildOrder(value: unknown): AgentBuildOrder | null {
+  const source = record(value);
+  if (!source) return null;
+  const { originalCustomerPrompt, agentCustomerTurnId, agentActionId } = source;
+  if (typeof originalCustomerPrompt !== "string" || !originalCustomerPrompt.trim()
+    || typeof agentCustomerTurnId !== "string" || !agentCustomerTurnId.trim() || agentCustomerTurnId.length > 200
+    || typeof agentActionId !== "string" || !agentActionId.trim() || agentActionId.length > 200) return null;
+  const references = parseAgentBuildReferences(source.references);
+  return { originalCustomerPrompt, agentCustomerTurnId, agentActionId, ...(references && { references }) };
+}
+
+interface AgentOrderMessage extends AgentMessageKindInput {
+  id: string;
+  turnId?: string | null;
+  originatingTurnId?: string | null;
+  missionTurnId?: string | null;
+}
+
+/** Resolve the author of this action, including a file-read or a build continuation. */
+export function resolveAgentBuildOrder(
+  messages: readonly AgentOrderMessage[],
+  actionId: string,
+  references?: AgentBuildReferences,
+): AgentBuildOrder | null {
+  const index = messages.findIndex((message) => message.id === actionId && message.role === "assistant");
+  if (index < 1) return null;
+  const previous = messages.slice(0, index);
+  const action = messages[index];
+  const answered = action.turnId
+    ? previous.find((turn) => turn.id === action.turnId && turn.role === "user")
+    : previous.findLast((turn) => turn.role === "user");
+  const originId = action.originatingTurnId ?? answered?.originatingTurnId ?? answered?.missionTurnId ?? answered?.id;
+  const customer = previous.find((turn) =>
+    turn.id === originId && turn.role === "user" && classifyAgentMessage(turn) === "chat",
+  );
+  return customer ? parseAgentBuildOrder({
+    originalCustomerPrompt: customer.content, agentCustomerTurnId: customer.id, agentActionId: actionId, references,
+  }) : null;
+}
+
+export function agentBuildOrderPart(order: AgentBuildOrder) {
+  return { type: AGENT_BUILD_ORDER_PART, ...order };
+}
+
+/** Only the coding prompt sees these suggestions. They cannot select or approve a provider. */
+export function appendAgentBuildReferences(prompt: string, order: AgentBuildOrder | null): string {
+  if (!order?.references) return prompt;
+  return [prompt, "", "Sajtagentens föreslagna kodreferenser (kontrollera mot vald variant, register och befintliga filer):",
+    JSON.stringify(order.references)].join("\n");
+}

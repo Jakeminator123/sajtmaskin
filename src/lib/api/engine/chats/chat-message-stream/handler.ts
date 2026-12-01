@@ -5,6 +5,7 @@
  * brief, and generation work.
  */
 import { runWithGenerationWork } from "@/lib/gen/stream/generation-work";
+import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { NextResponse } from "next/server";
 import { ensureSessionIdFromRequest } from "@/lib/auth/session";
 import {
@@ -816,7 +817,7 @@ export async function handleMessageStreamRequest(
         const userUiParts =
           metaPromptSourceKind === "autofix"
             ? [{ type: PROMPT_SOURCE_UI_PART_TYPE, sourceKind: "autofix" }]
-            : undefined;
+            : parsedMeta.buildOrder ? [agentBuildOrderPart(parsedMeta.buildOrder)] : undefined;
         await chatRepo.addMessage(engineChat.id, "user", message, undefined, userUiParts);
 
         // PHASE B — atomic F3-marker consume at the persistence boundary
@@ -857,7 +858,7 @@ export async function handleMessageStreamRequest(
           engineChat,
           message,
           system,
-          optimizedMessage,
+          optimizedMessage: appendAgentBuildReferences(optimizedMessage, parsedMeta.buildOrder ?? null),
           followUpIntentMessage,
           metaBuildIntent,
           metaBuildMethod,

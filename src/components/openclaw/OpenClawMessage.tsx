@@ -45,6 +45,7 @@ import {
 import { getBuilderBridge, waitForBuilderSend } from "@/lib/openclaw/builder-bridge";
 import { resolveOpenClawPreparedPromptSource } from "@/lib/openclaw/prepared-prompt";
 import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
+import { resolveAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import { READ_FILES_TURN_PREFIX } from "@/lib/openclaw/read-files";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 import {
@@ -78,6 +79,7 @@ import {
 import { OPENCLAW_EMPTY_REPLY_COPY } from "@/lib/openclaw/gateway-response";
 import { classifyComposerIntent, isReadOnlyComposerRequest } from "@/lib/builder/composer-route";
 import {
+  bindMissionResultVersion,
   claimMissionAction,
   clearMissionAwaitingResult,
   isAgentActionConsentLive,
@@ -265,11 +267,11 @@ export type OpenClawMessageAppearance = OpenClawAppearance;
  * (see `prepared-prompt.ts`). Only when the user has actually granted a power —
  * with the button off the send must take the same path it takes today.
  */
-function recordOpenClawPreparedFill(action: OpenClawFillTextFieldAction) {
+function recordOpenClawPreparedFill(action: OpenClawFillTextFieldAction, buildOrder?: AgentBuildOrder | null) {
   const { setPreparedFill } = useOpenClawStore.getState();
   if (!readOpenClawPowers().any) return;
   if (action.target !== OPENCLAW_BUILDER_CHAT_TARGET) return;
-  setPreparedFill({ target: OPENCLAW_BUILDER_CHAT_TARGET, value: action.value });
+  setPreparedFill({ target: OPENCLAW_BUILDER_CHAT_TARGET, value: action.value, ...(buildOrder && { buildOrder }) });
 }
 
 function VideoProposalCard({ action, chatId }: { action: OpenClawVideoProposal; chatId: string }) {
@@ -500,6 +502,7 @@ export function OpenClawMessage({
           ) : (
             <OpenClawFillTextFieldCard
               key={`${action.target}:${action.value}`}
+              messageId={msg.id}
               action={action}
               builderTarget={msg.builderTarget ?? null}
             />
@@ -943,6 +946,7 @@ async function sendViaBuilderBridge(
   text: string,
   options: {
     isCancelled?: () => boolean;
+    buildOrder?: AgentBuildOrder | null;
     expectedTarget?: OpenClawBuilderTarget | null;
     onDispatch?: () => void;
   } = {},
@@ -999,7 +1003,10 @@ async function sendViaBuilderBridge(
     // Låt den vanliga sendMessage-vägen sätta bas + latest-known så dess
     // befintliga stale-base-grind fortsätter gälla.
     options.onDispatch?.();
-    const outcome = await liveBridge.sendMessage(text, promptSource ? { promptSource } : undefined);
+    const outcome = await liveBridge.sendMessage(text, promptSource || options.buildOrder ? {
+      ...(promptSource && { promptSource }),
+      ...(options.buildOrder && { buildOrder: options.buildOrder }),
+    } : undefined);
     return { ok: true, outcome };
   } catch {
     return {
@@ -1014,9 +1021,11 @@ async function sendViaBuilderBridge(
 
 function OpenClawFillTextFieldCard({
   action,
+  messageId,
   builderTarget,
 }: {
   action: OpenClawFillTextFieldAction;
+  messageId: string;
   builderTarget: OpenClawBuilderTarget | null;
 }) {
   const [actionState, setActionState] = useState<
@@ -1045,7 +1054,7 @@ function OpenClawFillTextFieldCard({
       setActionError(result.error ?? "Kunde inte fylla fältet.");
       return;
     }
-    recordOpenClawPreparedFill(action);
+    recordOpenClawPreparedFill(action, resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId));
     setActionState("approved");
     setActionError(null);
   };
@@ -1056,8 +1065,10 @@ function OpenClawFillTextFieldCard({
     setActionState("sending");
     setActionError(null);
     try {
-      recordOpenClawPreparedFill(action);
+      const buildOrder = resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId);
+      recordOpenClawPreparedFill(action, buildOrder);
       const result = await sendViaBuilderBridge(action.value, {
+        buildOrder,
         expectedTarget: targetRef.current,
         isCancelled: () =>
           !mountedRef.current || useOpenClawStore.getState().scopeKey !== scopeKeyRef.current,
@@ -1366,8 +1377,10 @@ function OpenClawArmedSendCard({
       try {
         const currentAction = actionRef.current;
         const snapshotAtSend = readBuilderTurnSnapshot();
-        recordOpenClawPreparedFill(currentAction);
+        const buildOrder = resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId);
+        recordOpenClawPreparedFill(currentAction, buildOrder);
         const result = await sendViaBuilderBridge(currentAction.value, {
+          buildOrder,
           expectedTarget,
           isCancelled,
           onDispatch: () => { attempt.dispatched = true; },
@@ -1412,7 +1425,7 @@ function OpenClawArmedSendCard({
         markFailed(fill.error ?? "Kunde inte fylla fältet.");
         return;
       }
-      recordOpenClawPreparedFill(actionRef.current);
+      recordOpenClawPreparedFill(actionRef.current, resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId));
       timer = setTimeout(trySend, 100);
     };
 
@@ -1576,14 +1589,16 @@ function OpenClawStartBuildCard({
       };
     }
     const trackedMissionTurnId = automatic ? (mission?.turnId ?? null) : null;
+    const buildOrder = resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId, actionRef.current.references);
     if (getBuilderBridge()) {
       const result = await sendViaBuilderBridge(prompt, {
+        buildOrder,
         expectedTarget: targetRef.current,
         isCancelled: cancelled,
         // Marked at dispatch, so the stream this send starts always begins
         // after the mark (`takeMissionContinuation`).
         onDispatch: () => {
-          if (trackedMissionTurnId) markMissionAwaitingResult(trackedMissionTurnId, scopeKey);
+          if (trackedMissionTurnId) markMissionAwaitingResult(trackedMissionTurnId, scopeKey, undefined, messageId);
         },
       });
       // The bridge resolves with the builder's own verdict (`SendMessageOutcome`):
@@ -1595,6 +1610,9 @@ function OpenClawStartBuildCard({
       }
       // Först builderns accepterade kvitto får göra actionen förbrukad. Ett
       // throw/avslag lämnar kortet återförsökbart utan falskt startkvitto.
+      if (trackedMissionTurnId && result.ok && result.outcome.status === "started" && result.outcome.versionId) {
+        bindMissionResultVersion(trackedMissionTurnId, scopeKey, messageId, result.outcome.versionId);
+      }
       consumedStartBuilds.add(messageId);
       return { ok: true };
     }
@@ -1611,7 +1629,7 @@ function OpenClawStartBuildCard({
       type: "fill_text_field",
       target: OPENCLAW_BUILDER_CHAT_TARGET,
       value: prompt,
-    });
+    }, buildOrder);
     for (let attempt = 0; attempt < 25; attempt += 1) {
       if (cancelled()) return { ok: false, error: "Sändningen avbröts." };
       if (isOpenClawSendReady(OPENCLAW_BUILDER_CHAT_TARGET)) {

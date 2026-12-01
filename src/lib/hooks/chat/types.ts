@@ -24,6 +24,9 @@ export type ChatAttachment = {
 };
 
 export type MessageOptions = {
+  buildOrder?: import("@/lib/openclaw/agent-build-order").AgentBuildOrder;
+  agentActionId?: string;
+  agentCustomerTurnId?: string;
   attachments?: ChatAttachment[];
   attachmentPrompt?: string;
   planMode?: boolean;
@@ -436,7 +439,7 @@ export type SendMessageRejectionReason =
  * reported by the chat/version status UI, not here.
  */
 export type SendMessageOutcome =
-  | { status: "started"; via: "stream" | "new_chat" }
+  | { status: "started"; via: "stream" | "new_chat"; versionId?: string }
   | { status: "settled"; as: "f3_deterministic_release" }
   | {
       status: "rejected";
