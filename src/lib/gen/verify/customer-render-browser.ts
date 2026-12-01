@@ -80,17 +80,41 @@ export async function collectCustomerRenderObservation(input: {
             (!vertical || (rect.top < bounds.bottom && rect.bottom > bounds.top))));
       };
       const segments: string[] = [];
+      const headings = new Map<HTMLHeadingElement, { text: string; last: DOMRect }>();
+      const factText = new Map<HTMLElement, string[]>();
+      const factSelector = "p,li,tr,dl,article,[data-fact]";
       const mailLinkSelector = "a[href^='mailto:' i]";
       const textByMailLink = new Map<HTMLAnchorElement, string[]>();
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       const range = document.createRange();
-      for (let node = walker.nextNode(); node && segments.length < 2_500; node = walker.nextNode()) {
+      let node = walker.nextNode();
+      for (; node && segments.length < 2_500; node = walker.nextNode()) {
         const element = node.parentElement;
         const text = node.textContent?.trim();
         if (!element || !text || element.closest("script,style,noscript,template,svg")) continue;
         range.selectNodeContents(node);
-        if (!shown(element, Array.from(range.getClientRects()))) continue;
+        const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0);
+        if (!shown(element, rects)) continue;
         segments.push(text);
+        const heading = element.closest<HTMLHeadingElement>("h1");
+        if (heading) {
+          const previous = headings.get(heading);
+          const raw = node.textContent ?? "";
+          const first = rects[0];
+          const separates = previous && !/\s$/.test(previous.text) && !/^\s/.test(raw) &&
+            (first.top >= previous.last.bottom - 1 || first.left - previous.last.right >= 2);
+          headings.set(heading, {
+            text: (previous?.text ?? "") + (separates ? " " : "") + raw,
+            last: rects.at(-1) ?? first,
+          });
+        }
+        let block = element.closest<HTMLElement>(factSelector);
+        for (let depth = 0; block && depth < 3; depth += 1) {
+          const parts = factText.get(block);
+          if (!parts) factText.set(block, [text]);
+          else if (parts.length <= 32) parts.push(text);
+          block = block.parentElement?.closest<HTMLElement>(factSelector) ?? null;
+        }
         const link = element.closest<HTMLAnchorElement>(mailLinkSelector);
         if (!link) continue;
         const parts = textByMailLink.get(link);
@@ -113,7 +137,15 @@ export async function collectCustomerRenderObservation(input: {
         const label = (textByMailLink.get(link) ?? []).join(" ");
         return address && label ? [{ address, label }] : [];
       });
-      return { text: segments.join(" "), mailLinks: links.map(destination), actionableLinks };
+      const visibleH1 = Array.from(headings.entries());
+      const mainH1 = visibleH1.filter(([element]) => element.closest("main,[role=main]"));
+      const primaryHeadings = (mainH1.length ? mainH1 : visibleH1).map(([, heading]) => heading.text);
+      const factBlocks = Array.from(factText.values()).filter((parts) => parts.length <= 32)
+        .map((parts) => parts.join(" ")).filter((block) => block.length <= 420);
+      return {
+        text: segments.join(" "), textComplete: node === null,
+        mailLinks: links.map(destination), actionableLinks, primaryHeadings, factBlocks,
+      };
     });
     if (!visible.text.trim()) return null;
     const visiblyLinkedAddresses = visible.actionableLinks

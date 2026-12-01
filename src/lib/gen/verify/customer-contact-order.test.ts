@@ -112,7 +112,7 @@ describe("explicit public contact address", () => {
     Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: rects });
     Object.defineProperty(Element.prototype, "getClientRects", { configurable: true, value: rects });
     const result = async (fixture: string) => {
-      document.body.innerHTML = '<main style="visibility:visible"><h1 style="visibility:visible">Tenn & Ton</h1>' + fixture + '</main>';
+      document.body.innerHTML = '<main style="visibility:visible"><h1 style="visibility:visible">Ge din förstärkare ett andra liv</h1>' + fixture + '</main>';
       const observations = await Promise.all((["desktop", "mobile"] as const).map((viewport) => collectCustomerRenderObservation({
         page, plan, previewUrl: url, expectedRoute: "/", viewport, hasErrorOverlay: () => false,
       })));
