@@ -475,7 +475,7 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       expect(chatCalls).toHaveLength(1);
     });
 
-    it("mäter byggmedgivandet direkt efter Tenns godkända panel i v3", async () => {
+    it("avslutar Tenns kundtur efter den godkända panelen i v3", async () => {
       const { rerenderWith, chatCalls } = await mountWithMission(true);
       const tenn = customerOrders.cases.find((site) => site.id === "tenn-ton")!;
       const order = tenn.orders.find((entry) => entry.id === "f2")!;
@@ -499,8 +499,10 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       const request = JSON.parse(chatCalls[0]);
       const digest = request.messages.at(-1).content;
       for (const observed of ["status: promoted", v3, v2, turnId, actionId]) expect(digest).toContain(observed);
-      // Characterization at the frozen Preview SHA. B changes this to false.
-      expect(request.buildConsent).toBe(true);
+      expect(request.buildConsent).toBe(false);
+      expect(request.repairOnly).toBeUndefined();
+      expect(digest).toContain("Starta inget bygge");
+      expect(hasMissionAwaitingResult(scopeKey)).toBe(false);
     });
 
     it("ger bara ett besked efter ett bygge användaren själv startade", async () => {
