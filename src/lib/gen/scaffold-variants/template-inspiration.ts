@@ -86,6 +86,7 @@ type ResolveVariantTemplateInspirationOptions = {
   includeStructure?: boolean;
   loadAddendum?: TemplateAddendumLoader;
   selectionContext?: VariantTemplateSelectionContext;
+  searchCatalog?: boolean;
 };
 
 export type VariantTemplateSelectionContext = {
@@ -104,9 +105,14 @@ const SELECTION_STOP_WORDS = new Set(
   (
     "add and any app att avoid build bygg bygga choose create den det din do don dont en ett for from gor " +
     "ha hej hello hemsida inga ingen inget inte jag like make mall med mig min my not och on our page " +
-    "please prefer sajt ska skapa site som template the this till undvik use utan using valj " +
+    "please prefer sajt ska skapa site som template the this till undvik use utan using valj alls detta bygge bygget " +
     "vill want web webbsida webbplats website with without anvand"
   ).split(" "),
+);
+// These occur throughout excerpts without describing theme or composition.
+// Accent folding also turns Swedish "vår" into the JavaScript keyword "var".
+const CODE_STOP_WORDS = new Set(
+  "class const default export false function import let null return true undefined var".split(" "),
 );
 
 function readManifestTemplates(): ManifestTemplate[] {
@@ -135,9 +141,8 @@ function readManifestTemplates(): ManifestTemplate[] {
   });
 }
 
-const TEMPLATE_BY_ID = new Map(
-  readManifestTemplates().map((template) => [template.id, template] as const),
-);
+const MANIFEST_TEMPLATES = readManifestTemplates();
+const TEMPLATE_BY_ID = new Map(MANIFEST_TEMPLATES.map((template) => [template.id, template] as const));
 
 /** Manifest metadata for a configured id, including disallowed categories. */
 export function getVariantTemplateManifestMetadata(
@@ -181,7 +186,7 @@ export function classifyVariantTemplateCandidate(
 
 type SelectionOptions = Pick<
   ResolveVariantTemplateInspirationOptions,
-  "selectionContext" | "loadAddendum"
+  "selectionContext" | "loadAddendum" | "searchCatalog"
 >;
 
 function normalizeWords(value: string): string {
@@ -198,7 +203,12 @@ function selectionTokens(words: string): Set<string> {
   return new Set(
     words
       .split(" ")
-      .filter((token) => (token.length >= 3 || token === "ai") && !SELECTION_STOP_WORDS.has(token)),
+      .filter((token) =>
+        (token.length >= 3 || token === "ai") && !SELECTION_STOP_WORDS.has(token) && !CODE_STOP_WORDS.has(token),
+      )
+      .map((token) => token
+        .replace(/^(?:restaurang(?:en|er|erna)?|restaurants)$/u, "restaurant")
+        .replace(/^(?:meny(?:n|er|erna)?|menus)$/u, "menu")),
   );
 }
 
@@ -291,6 +301,66 @@ function rejectsAllTemplates(clause: string): boolean {
   return words.length > 0 && words.every((word) => TEMPLATE_TERMS.has(word));
 }
 
+// Search aliases normalize the original Swedish request against the English
+// gallery and excerpts. Each alias denotes a single visual characteristic.
+const MOTIF_ALIASES: readonly [RegExp, string][] = [
+  [/^(?:tra(?:yta|material)?|bjork(?:tra)?|ektra|virke|wooden|timber)$/u, "wood"],
+  [/^(?:vav(?:stol|ning)|linnevarp|solvoga|weave|woven)$/u, "weaving"],
+  [/^(?:sfar(?:er|en)?|klot(?:et)?|globe)$/u, "sphere"],
+  [/^(?:skroll\p{L}*|scroll\p{L}*)$/u, "scroll"],
+  [/^(?:n[aä]rbild\p{L}*|makrofoto|closeup)$/u, "closeup"],
+  [/^(?:glas\p{L}*|glass)$/u, "glass"],
+  [/^(?:skuggprogram|shaders?)$/u, "shader"],
+  [/^(?:videor|videoklipp|filmklipp|video)$/u, "video"],
+  [/^(?:brutalism|brutalist\p{L}*)$/u, "brutalist"],
+  [/^(?:typografi|typography)$/u, "typography"],
+];
+const CURATED_MOTIFS: Readonly<Record<string, { archiveSha256: string; terms: readonly string[] }>> = {
+  // Full project evidence supplements the bounded excerpts.
+  "0brPGNpjNkt": {
+    archiveSha256: "4371d23e550ca1c2b23c1074ae78ffa87e11e163fa9ad8935db8b9bb3c26dedd",
+    terms: ["brutalist", "sphere", "scroll", "typography"],
+  },
+  ezmvVsZJxz8: {
+    archiveSha256: "076e9a177173f5a831471d2a209a7be50c489a347034dc72ac1145c6eaaa6b01",
+    terms: ["glass", "shader", "video"],
+  },
+  iBPsMqPGRTZ: {
+    archiveSha256: "31bf8a6ed33af5a8d10e6de895650b22916be3e491ed9836aed18b7f0f7d636d",
+    terms: ["wood"],
+  },
+};
+
+const GENERIC_CATALOG_TERMS = new Set(
+  "about button business cards clean color contact content design features footer heading hero image landing layout modern page portfolio simple style system template website".split(" "),
+);
+
+function motifTokens(tokens: Iterable<string>): Set<string> {
+  const found = new Set<string>();
+  for (const [pattern, term] of MOTIF_ALIASES) {
+    for (const token of tokens) {
+      if (!pattern.test(token)) continue;
+      found.add(term);
+      break;
+    }
+  }
+  return found;
+}
+
+const catalogReferenceTokens = new Map<string, Set<string>>();
+
+function referenceTokensFor(
+  id: string,
+  excerpts: readonly VariantTemplateStructuralReference[],
+  cache: boolean,
+) {
+  const cached = cache ? catalogReferenceTokens.get(id) : undefined;
+  if (cached) return cached;
+  const tokens = selectionTokens(normalizeWords(excerpts.map((ref) => `${ref.path} ${ref.excerpt}`).join(" ")));
+  if (cache) catalogReferenceTokens.set(id, tokens);
+  return tokens;
+}
+
 /** Decide once for runtime and the atlas. Archive size breaks relevance ties
  * because inspiration consumes only a still and SHA-bound excerpts. */
 export function decideVariantTemplateReference(
@@ -310,27 +380,47 @@ export function decideVariantTemplateReference(
     const template = TEMPLATE_BY_ID.get(id);
     return template && isFullProjectTemplate(template) ? [template] : [];
   });
-  const names = eligible
+  const localIds = new Set(eligible.map(({ id }) => id));
+  const catalog = options.searchCatalog && variant
+    ? MANIFEST_TEMPLATES.filter(isFullProjectTemplate).filter(({ id }) => !localIds.has(id))
+    : [];
+  const names = [...eligible, ...catalog]
     .map(({ id, title }) => ({ id, title: normalizeWords(title) }))
     .sort((a, b) => b.title.length - a.title.length);
   const wanted = matchTemplateNames(signals.positive, names);
   const avoided = matchTemplateNames(signals.negative, names);
-  const candidates = eligible.flatMap((template) => {
+  const wantedMotifs = motifTokens(wanted.tokens);
+  const avoidedMotifs = motifTokens(avoided.tokens);
+  const catalogTokens = [...wanted.tokens].filter(
+    (token) => token.length >= 5 && !GENERIC_CATALOG_TERMS.has(token),
+  );
+  function rankCandidate(template: (typeof eligible)[number], catalogCandidate: boolean) {
     const id = template.id;
     const addendum = loadAddendum(id);
     if (addendum.state === "disabled") return [];
     const name = normalizeWords(template.title);
     const titleTokens = selectionTokens(name);
     const named = wanted.named.has(id);
-    const conflict =
-      avoided.named.has(id) || [...titleTokens].some((token) => avoided.tokens.has(token));
     const excerpts = addendum.structuralReferences ?? [];
-    const referenceTokens = selectionTokens(
-      normalizeWords(excerpts.map((ref) => `${ref.path} ${ref.excerpt}`).join(" ")),
-    );
+    if (catalogCandidate && (addendum.state !== "hit" || !excerpts.length)) return [];
+    const referenceTokens = referenceTokensFor(id, excerpts, !options.loadAddendum);
+    const notes = CURATED_MOTIFS[id];
+    const curated = notes && notes.archiveSha256 === template.archiveSha256 ? notes.terms : [];
+    const templateMotifs = motifTokens([...titleTokens, ...referenceTokens]);
+    for (const token of curated) templateMotifs.add(token);
+    const conflict = avoided.named.has(id) ||
+      [...titleTokens].some((token) => avoided.tokens.has(token)) ||
+      [...avoidedMotifs].some((token) => templateMotifs.has(token));
+    const matchedMotifs = [...wantedMotifs].filter((token) => templateMotifs.has(token));
+    const catalogTitleHits = catalogCandidate ? catalogTokens.filter((token) => titleTokens.has(token)).length : 0;
+    const catalogExcerptHits = catalogCandidate ? catalogTokens.filter((token) => referenceTokens.has(token)).length : 0;
+    // Broad search requires a concrete motif, a named project, or multiple
+    // distinctive terms backed by both the gallery title and frontend excerpts.
+    if (catalogCandidate && !named && !matchedMotifs.length &&
+      !(catalogTitleHits > 0 && catalogExcerptHits > 0 && catalogTitleHits + catalogExcerptHits > 2)) return [];
     let matches = named ? 1 : 0;
     let score = 0;
-    for (const token of wanted.tokens) {
+    for (const token of catalogCandidate ? [] : wanted.tokens) {
       if (titleTokens.has(token)) {
         score += 8;
       } else if (referenceTokens.has(token)) {
@@ -340,6 +430,9 @@ export function decideVariantTemplateReference(
       }
       matches++;
     }
+    matches += matchedMotifs.length + (catalogCandidate ? catalogTitleHits + catalogExcerptHits : 0);
+    score += matchedMotifs.reduce((total, token) => total + (curated.includes(token) ? 8 : 3), 0) +
+      (catalogCandidate ? catalogTitleHits * 3 + catalogExcerptHits : 0);
     return [
       {
         template,
@@ -349,17 +442,27 @@ export function decideVariantTemplateReference(
         matches,
         state: addendum.state,
         hasExcerpts: excerpts.length > 0,
+        catalogCandidate,
+        motifMatches: matchedMotifs.length,
       },
     ];
-  });
-  if (!candidates.length) {
+  }
+  const candidates = eligible.flatMap((template) => rankCandidate(template, false));
+  const namedOutsideVariant = catalog.some(({ id }) => wanted.named.has(id) && !avoided.named.has(id));
+  const localMatch = candidates.some((item) => !item.conflict &&
+    (item.named || (wantedMotifs.size ? item.motifMatches === wantedMotifs.size : item.matches > 0)));
+  const broadCandidates = namedOutsideVariant || (!localMatch && (wantedMotifs.size || catalogTokens.length > 1))
+    ? catalog.flatMap((template) => rankCandidate(template, true))
+    : [];
+  const allCandidates = [...candidates, ...broadCandidates];
+  if (!allCandidates.length) {
     return {
       status: "abstained",
       reference: null,
       reason: "Varianten saknar en tillåten, aktiv inspirationsmall.",
     };
   }
-  const allowed = candidates.filter((item) => !item.conflict);
+  const allowed = allCandidates.filter((item) => !item.conflict);
   if (!allowed.length) {
     return {
       status: "abstained",
@@ -385,6 +488,7 @@ export function decideVariantTemplateReference(
   pool.sort(
     (a, b) =>
       Number(b.named) - Number(a.named) ||
+      (options.searchCatalog ? b.motifMatches - a.motifMatches : 0) ||
       b.score - a.score ||
       b.matches - a.matches ||
       Number(a.template.previewFits === false) - Number(b.template.previewFits === false) ||
@@ -397,6 +501,8 @@ export function decideVariantTemplateReference(
     status: "selected",
     reason: winner.named
       ? "Mallen är namngiven i prompten eller briefen."
+      : winner.catalogCandidate
+        ? "En tillåten mall i katalogen matchar ett visuellt motiv."
       : winner.matches
         ? "Mallen matchar ord i prompten eller briefen."
         : "Utan särskilda önskemål används variantens standardval.",

@@ -281,9 +281,77 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     expect(finalized.variantId).not.toBe("hero-fullbleed-bg");
   });
 
-  it("a neutral follow-up keeps the accepted variant despite a conflicting raw directive", async () => {
-    const finalized = await finalizeFollowUp({ prompt: "Use variant hero-fullbleed-bg.", rawPrompt: "Use variant hero-fullbleed-bg.", followUpIntent: "neutral" });
+  it("a neutral follow-up keeps the accepted variant even when file context contains a variant directive", async () => {
+    const finalized = await finalizeFollowUp({ prompt: "Use variant hero-fullbleed-bg.", rawPrompt: "Justera kontakttexten.", followUpIntent: "neutral" });
     expect(finalized.variantSelection).toMatchObject({ source: "follow-up-lock", finalId: "editorial-lux" });
+  });
+
+  it("uses a compatible shortlist decision in the code prompt while keeping the brief palette and fonts", async () => {
+    const input = {
+      prompt: "Build a website for a lamp maker.", rawPrompt: "Ljus bakgrund och Geist som typsnitt.",
+      buildIntent: "website" as const, generationMode: "init" as const,
+      scaffoldMode: "manual" as const, scaffoldId: "landing-page",
+      variantHintId: "asymmetric-stack",
+      variantBriefCandidateIds: ["asymmetric-stack", "futuristic-investment-landing", "corporate-grid"],
+      brief: {
+        visualDirection: {
+          styleKeywords: ["variant:futuristic-investment-landing", "precise"],
+          colorPalette: { background: "#fdfaf2", text: "#341d09" },
+          typography: { headings: "Geist", body: "Geist" },
+        },
+      },
+      embeddingScaffoldMatch: false, capabilities: noCapabilities,
+    };
+    const finalized = await finalizeOrchestrationPrompts(await resolveOrchestrationBase(input), input);
+    expect(finalized.variantSelection).toMatchObject({
+      source: "brief-design", finalId: "futuristic-investment-landing", changedFromHint: true,
+    });
+    expect(finalized.engineSystemPrompt).toContain("#fdfaf2");
+    expect(finalized.engineSystemPrompt).toContain("Geist");
+    expect(finalized.engineSystemPrompt).not.toContain("variant:futuristic-investment-landing");
+    expect(finalized.engineSystemPrompt).not.toMatch(/mörkt|guldton/iu);
+  });
+
+  it("adjusts visual advice when a brief's variant does not fit the final scaffold", async () => {
+    const input = {
+      prompt: "Build a website", buildIntent: "website" as const, generationMode: "init" as const,
+      scaffoldMode: "manual" as const, scaffoldId: "landing-page",
+      variantBriefCandidateIds: ["clean-utility"],
+      brief: { visualDirection: { styleKeywords: ["variant:clean-utility"], typography: { headings: "Geist" } } },
+      embeddingScaffoldMatch: false, capabilities: noCapabilities,
+    };
+    const finalized = await finalizeOrchestrationPrompts(await resolveOrchestrationBase(input), input);
+    expect(finalized.variantId).not.toBe("clean-utility");
+    expect(finalized.engineSystemPrompt).toContain("Use the final scaffold variant for composition and layout");
+    expect(finalized.engineSystemPrompt).toContain("Geist");
+  });
+
+  it("takes a named variant change from the original order and preserves site scope", async () => {
+    const input = {
+      rawPrompt: "Use variant corporate-grid.",
+      originalCustomerPrompt: "Byt från variant editorial-lux till variant hero-fullbleed-bg. Behåll texter och sidor.",
+      followUpIntent: "neutral" as const,
+    };
+    const finalized = await finalizeFollowUp(input);
+    expect(finalized.variantSelection).toMatchObject({ source: "explicit", finalId: "hero-fullbleed-bg" });
+    expect(finalized.engineSystemPrompt).toContain("Preserve its content, facts, functionality and routes");
+  });
+
+  it("finds a Swedish visual direction without a variant id and preserves a minor edit", async () => {
+    const redesign = "Gör om hela sajtens uttryck till en ljus redaktionell tidskrift";
+    const changed = await finalizeFollowUp({
+      prompt: redesign, rawPrompt: redesign, followUpIntent: "neutral",
+      persistedVariantId: "corporate-grid",
+    });
+    expect(["warm-editorial", "minimalist-mag"]).toContain(changed.variantId);
+    expect(changed.engineSystemPrompt).toContain("Preserve its content, facts, functionality and routes");
+    const edit = "Låt loggan glimma.";
+    const preserved = await finalizeFollowUp({
+      prompt: edit, rawPrompt: edit, followUpIntent: "neutral",
+      persistedVariantId: changed.variantId,
+    });
+    expect(preserved.variantSelection).toMatchObject({ source: "follow-up-lock", finalId: changed.variantId });
+    expect(preserved.variantTemplateReferenceAttachments).toEqual([]);
   });
 
   it("clear-redesign may use the raw directive under the existing unlock policy", async () => {
@@ -439,6 +507,7 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     expect(inspirationMocks.resolve).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
+        searchCatalog: true,
         selectionContext: expect.objectContaining({
           prompt: "Gör om hela sajten i en mörk editorial stil",
         }),

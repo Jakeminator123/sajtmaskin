@@ -36,6 +36,8 @@ import {
   resetInitBuildChoices,
 } from "@/lib/builder/init-build-choices";
 
+import { dispatchBuilderVersionSaved } from "@/lib/builder/builder-version-saved-event";
+
 export function useSendMessage(
   params: ChatMessagingParams,
   deps: {
@@ -43,6 +45,7 @@ export function useSendMessage(
       initialMessage: string,
       options?: MessageOptions,
       systemPromptOverride?: string,
+      onVersionSaved?: (id: string) => void,
     ) => Promise<boolean>;
     streamAbortRef: React.MutableRefObject<AbortController | null>;
     lastSentSystemPromptRef: React.MutableRefObject<string | null>;
@@ -117,11 +120,12 @@ export function useSendMessage(
       }
 
       if (!chatId) {
-        if (!(await createNewChat(messageText, options))) {
+        let versionId: string | undefined;
+        if (!(await createNewChat(messageText, options, undefined, (id) => { versionId = id; }))) {
           return { status: "rejected", reason: "create_chat_failed", turnRecorded: false };
         }
         clearPendingBuilderDraft();
-        return { status: "started", via: "new_chat" };
+        return { status: "started", via: "new_chat", ...(versionId && { versionId }) };
       }
 
       const now = Date.now();
@@ -323,6 +327,7 @@ export function useSendMessage(
           promptMeta.complexityHint = initChoicesMeta.complexityHint;
         }
         if (options.planMode) promptMeta.planMode = true;
+        if (options.buildOrder) promptMeta.buildOrder = options.buildOrder;
         if (options.promptSourceMeta && options.promptSourceMeta.sourceKind !== "f3-kick") {
           promptMeta.promptSourceKind = options.promptSourceMeta.sourceKind;
           promptMeta.promptSourceTechnical = options.promptSourceMeta.isTechnical;
@@ -703,7 +708,13 @@ export function useSendMessage(
           resetInitBuildChoices();
         }
         clearPendingBuilderDraft();
-        return { status: "started", via: "stream" };
+        const versionId = streamResult?.savedVersionId !== trimmedVersionId ? streamResult?.savedVersionId : undefined;
+        if (versionId) dispatchBuilderVersionSaved({
+          chatId, versionId, baseVersionId: trimmedVersionId || undefined,
+          actionId: options.buildOrder?.agentActionId ?? options.agentActionId,
+          turnId: options.buildOrder?.agentCustomerTurnId ?? options.agentCustomerTurnId,
+        });
+        return { status: "started", via: "stream", ...(versionId && { versionId }) };
       } catch (error) {
         if (isClientInitiatedAbort(error, streamController)) {
           debugLog("AI", "Streaming send aborted by client");

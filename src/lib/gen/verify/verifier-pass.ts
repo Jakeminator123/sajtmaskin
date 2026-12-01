@@ -1466,6 +1466,7 @@ export async function runVerifierPass(
     abortSignal?: AbortSignal;
     /** Lifecycle stage of the build; see {@link buildVerifierSystemPrompt}. */
     previewPolicy?: string | null;
+    protectedContacts?: readonly string[];
   },
 ): Promise<VerifierPassResult> {
   const verifierStartedAt = Date.now();
@@ -1560,6 +1561,10 @@ export async function runVerifierPass(
       system,
       prompt: [
         "Review this generated project (snippets may be truncated):",
+        ...(opts.protectedContacts?.length ? [
+          "These exact contact addresses are explicitly preserved by the customer. Their reserved domain, if any, is intentional. Do not flag them as placeholder addresses or request removal or replacement.",
+          JSON.stringify(opts.protectedContacts),
+        ] : []),
         ...(demoFormLocations.length > 0
           ? [`Verified local demo confirmation at ${demoFormLocations.join(", ")}.`]
           : []),

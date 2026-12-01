@@ -96,17 +96,14 @@ export function filterRemovedCapabilitiesFromContracts(
 
   const removedIntegrations = context.contracts.integrations.filter(
     (integration) => {
-      const methodCapability = integration.dossierCapability
-        ? null
-        : capabilityForIntegrationKind(integration.kind);
-      return (
-        excludedAtInit?.(integration.dossierCapability ?? methodCapability, integration.providerKey) ||
-        (integration.dossierCapability
-          ? removed.has(integration.dossierCapability.toLowerCase())
-          : false) ||
-        (methodCapability ? removed.has(methodCapability) : false) ||
-        providerMatchesRemovedCapability(integration.providerKey ?? integration.provider, removed)
-      );
+      const capability = integration.dossierCapability ?? capabilityForIntegrationKind(integration.kind);
+      if (excludedAtInit?.(capability, integration.providerKey)) return true;
+      // A shared provider can still serve another capability, e.g. Supabase
+      // database after Supabase Auth is removed. Infer ownership only from a
+      // legacy record without a typed capability.
+      return capability
+        ? removed.has(capability.toLowerCase())
+        : providerMatchesRemovedCapability(integration.providerKey ?? integration.provider, removed);
     },
   );
   const retainedIntegrations = context.contracts.integrations.filter(
@@ -121,14 +118,18 @@ export function filterRemovedCapabilitiesFromContracts(
       .filter((key) => !retainedEnvKeys.has(key)),
   );
 
-  // Top-level provider fields may be display names; match them to the typed
-  // integration that was actually removed, within the same capability.
-  function excludedProvider(capability: string, value?: string) {
-    if (!excludedAtInit || !value) return false;
-    return removedIntegrations.some((integration) =>
+  // Top-level fields retain their capability's chosen contract even when a
+  // different integration uses the same provider name.
+  function shouldClearProvider(capability: string, value?: string) {
+    if (removed.has(capability) || (capability === "auth" && removed.has("supabase-auth"))) return true;
+    if (!value) return false;
+    const matchesField = (integration: typeof retainedIntegrations[number]) =>
       (integration.dossierCapability ?? capabilityForIntegrationKind(integration.kind)) === capability &&
-      [integration.providerKey, integration.provider, integration.name].includes(value) &&
-      excludedAtInit(capability, integration.providerKey));
+      [integration.providerKey, integration.provider, integration.name].includes(value);
+    if (retainedIntegrations.some(matchesField)) return false;
+    return removedIntegrations.some((integration) =>
+      matchesField(integration) && excludedAtInit?.(capability, integration.providerKey)) ||
+      providerMatchesRemovedCapability(value, removed);
   }
   const contracts = {
     ...context.contracts,
@@ -136,22 +137,13 @@ export function filterRemovedCapabilitiesFromContracts(
     envVars: context.contracts.envVars.filter(
       (envVar) => !removedOnlyEnvKeys.has(envVar.key),
     ),
-    databaseProvider: excludedProvider("database", context.contracts.databaseProvider) || removed.has("database") || providerMatchesRemovedCapability(
-      context.contracts.databaseProvider,
-      removed,
-    )
+    databaseProvider: shouldClearProvider("database", context.contracts.databaseProvider)
       ? undefined
       : context.contracts.databaseProvider,
-    authProvider: excludedProvider("auth", context.contracts.authProvider) || removed.has("auth") || removed.has("supabase-auth") || providerMatchesRemovedCapability(
-      context.contracts.authProvider,
-      removed,
-    )
+    authProvider: shouldClearProvider("auth", context.contracts.authProvider)
       ? undefined
       : context.contracts.authProvider,
-    paymentProvider: excludedProvider("payments", context.contracts.paymentProvider) || removed.has("payments") || providerMatchesRemovedCapability(
-      context.contracts.paymentProvider,
-      removed,
-    )
+    paymentProvider: shouldClearProvider("payments", context.contracts.paymentProvider)
       ? undefined
       : context.contracts.paymentProvider,
   };

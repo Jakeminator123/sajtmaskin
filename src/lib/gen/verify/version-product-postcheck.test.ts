@@ -3,9 +3,11 @@ const mocks = vi.hoisted(() => ({
   acquire: vi.fn(), renew: vi.fn(), release: vi.fn(), presence: vi.fn(),
   version: vi.fn(), chat: vi.fn(), session: vi.fn(), lookup: vi.fn(), claim: vi.fn(), commit: vi.fn(),
   crawl: vi.fn(), begin: vi.fn(), finish: vi.fn(), remove: vi.fn(), abandon: vi.fn(), verdict: vi.fn(),
-  policySkip: vi.fn(), hero: vi.fn(),
+  policySkip: vi.fn(), hero: vi.fn(), telemetry: vi.fn(), summary: vi.fn(),
 }));
-vi.mock("@/lib/db/services/generation-telemetry", () => ({ getVersionHeroChoice: mocks.hero }));
+vi.mock("@/lib/db/services/generation-telemetry", () => ({
+  getVersionHeroChoice: mocks.hero, getTelemetryForVersion: mocks.telemetry,
+}));
 vi.mock("@/lib/config", () => ({ FEATURES: { f2ProductPostcheck: true } }));
 vi.mock("@/lib/db/chat-repository-pg", () => ({
   acquireVersionLease: mocks.acquire, renewVersionLease: mocks.renew, releaseVersionLease: mocks.release,
@@ -15,7 +17,10 @@ vi.mock("@/lib/db/services/product-postcheck-runs", () => ({
   claimProductPostcheckRun: mocks.claim, lookupProductPostcheckRun: mocks.lookup,
   normalizeProductPostcheckMutationRevision: (value: number | null | undefined) => value ?? 0,
 }));
-vi.mock("@/lib/db/services/version-errors", () => ({ commitProductPostcheckResult: mocks.commit, storeProductPostcheckPolicySkip: mocks.policySkip }));
+vi.mock("@/lib/db/services/version-errors", () => ({
+  commitProductPostcheckResult: mocks.commit, storeProductPostcheckPolicySkip: mocks.policySkip,
+  getLatestEngineVersionErrorLogForCategory: mocks.summary,
+}));
 vi.mock("@/lib/db/services/live-review-runs", () => ({
   isLiveReviewHeldContext: (value: unknown) => value && typeof value === "object" &&
     ["chatId", "versionId", "filesRevision", "holderRunId"].every(key => typeof (value as Record<string, unknown>)[key] === "string"),
@@ -59,10 +64,31 @@ beforeEach(() => {
   mocks.verdict.mockResolvedValue({ verdict: "pending" });
   setF2ProductPostcheck(true);
   mocks.hero.mockResolvedValue(undefined);
+  mocks.telemetry.mockResolvedValue([]);
   mocks.policySkip.mockResolvedValue({ status: "stored", logs: [{ id: "policy1" }] });
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 describe("wrapper and held core", () => {
+  it.each(["prior-revision", "unrelated-revision"])("requires an attested predecessor summary (%s) for preserved hours", async (attestedFilesRevision) => {
+    const before = { route: "/kontakt", viewport: "mobile", observedHours: [{ value: "09:00:17:00", weekdays: [0] }] };
+    mocks.version.mockImplementation(async (id: string) => id === "parent"
+      ? { ...version, id: "parent", files_revision: "prior-revision" }
+      : { ...version, version_number: 2, message_id: "u2" });
+    mocks.chat.mockResolvedValue({ id: "c1", messages: [
+      { id: "u2", role: "user", content: "Behåll öppettiderna på /kontakt." },
+    ] });
+    mocks.telemetry.mockResolvedValue([{ meta: { customerRenderSource: { versionId: "parent", filesRevision: "prior-revision" } } }]);
+    mocks.summary.mockResolvedValue({ meta: { attestedFilesRevision, customerRender: { routesWithOpeningHours: [before] } } });
+
+    expect(await runVersionProductPostcheck(input)).toMatchObject({ kind: "result" });
+    expect(mocks.summary).toHaveBeenCalledWith("parent", "product_postcheck.summary");
+    expect(mocks.crawl).toHaveBeenCalledWith(expect.objectContaining({
+      customerRenderPlan: expect.objectContaining({ checks: [{ kind: "preserved_opening_hours", routes: ["/kontakt"] }] }),
+      customerRenderBefore: attestedFilesRevision === "prior-revision"
+        ? { filesRevision: "prior-revision", routesWithOpeningHours: [before] } : undefined,
+    }));
+  });
+
   it("retries the same revision after a failed order read without acquiring a product claim or storing a clean pass", async () => {
     const heroChoice = { kind: "none" };
     mocks.hero.mockRejectedValueOnce(new Error("transient order read")).mockResolvedValueOnce(heroChoice);

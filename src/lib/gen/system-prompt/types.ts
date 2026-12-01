@@ -108,6 +108,11 @@ export interface DynamicContextOptions {
   capabilityHints?: string;
   resolvedScaffold?: ScaffoldManifest | null;
   resolvedVariant?: ScaffoldVariant | null;
+  redesigningVariant?: boolean;
+  /** Visual-only variant change within the current scaffold. */
+  variantChangeRequested?: boolean;
+  /** The brief's choice could not bind to the final scaffold or a user override won. */
+  variantChangedAfterBrief?: boolean;
   /** One allowlisted complete-project reference selected from the variant. */
   variantTemplateInspiration?: VariantTemplateInspiration | null;
   routePlan?: RoutePlan | null;

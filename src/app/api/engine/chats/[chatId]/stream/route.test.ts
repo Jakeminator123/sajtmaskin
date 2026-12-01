@@ -207,6 +207,7 @@ vi.mock("@/lib/models/phase-routing", () => ({
 
 vi.mock("@/lib/builder/site-brief-generation", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/builder/site-brief-generation")>(),
+  tryGenerateCustomerIntent: vi.fn(async () => null),
   tryGenerateServerAutoBrief: vi.fn(async () => null),
 }));
 

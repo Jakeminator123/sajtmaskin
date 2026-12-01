@@ -35,7 +35,7 @@ function Harness({ messages, refreshNonce }: { messages: ChatMessage[]; refreshN
   const display = mapVersionStatusToDisplay(status, { isLatest: true });
   const digest = decidePostBuildDigest({ next: { chatId: "chat_status", activeVersionId: "v1", versionStatus: display.status,
     versionIsLatest: true, isStreaming: false }, enabled: true, agentStreaming: false, continuationActive: false,
-    lastDigestVersionId: null, streamedSinceLastDigest: true, versionIdAtStreamStart: "v0" });
+    lastDigestVersionId: null, savedVersionId: "v1" });
   return <><output data-testid="digest">{digest.kind}</output><MessageList chatId="chat_status" versionId="v1" messages={messages}
     canonicalVersionStatus={identity ? { ...identity, status: display.status, isLatest: true } : null} /></>;
 }

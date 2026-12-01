@@ -33,6 +33,7 @@ async function loadModule() {
 
 afterEach(() => {
   vi.resetModules();
+  vi.unstubAllEnvs();
 });
 
 const MINIMAL_BRIEF = {
@@ -41,6 +42,50 @@ const MINIMAL_BRIEF = {
   oneSentencePitch: "Fika i Malmö.",
   pages: [],
 };
+
+describe("AI customer intent", () => {
+  it("adds a grounded order to the existing structured brief without a second model call", async () => {
+    const { generateSiteBriefObject, siteBriefOutputSchema } = await loadModule();
+    const original = "En studio som gör ljud till film och spel. Skapa inget formulär.";
+    const intent = {
+      subject: { description: "Audio production studio", evidence: "studio som gör ljud till film och spel" },
+      excluded: [{ capability: "contact-form", description: "No form", evidence: "Skapa inget formulär" }],
+      preserve: [], requested: [], references: [],
+    };
+    generateObjectMock.mockResolvedValue({ object: { ...MINIMAL_BRIEF, customerIntent: intent }, usage: {} });
+
+    const result = await generateSiteBriefObject({
+      prompt: "Suggested site design includes a contact form",
+      originalCustomerPrompt: original,
+      normalizedModel: "openai/gpt-6.2-sol",
+      imageGenerations: false,
+    });
+    expect(generateObjectMock).toHaveBeenCalledOnce();
+    expect(generateObjectMock.mock.calls[0][0]).toMatchObject({
+      schema: siteBriefOutputSchema,
+      messages: [{ role: "user", content: expect.stringContaining(original) }],
+    });
+    expect(result.brief.customerIntent).toEqual(intent);
+  });
+
+  it("interprets an ordinary follow-up using only the original wording", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "fake-test-key");
+    const { tryGenerateCustomerIntent } = await loadModule();
+    const original = "Byt filtret till shadcn Tabs och bevara priserna.";
+    const intent = {
+      subject: null, excluded: [],
+      requested: [{ capability: null, description: "Use Tabs for the filter", evidence: "Byt filtret till shadcn Tabs" }],
+      preserve: [{ description: "Keep prices", evidence: "bevara priserna" }],
+      references: [{ kind: "component", name: "Tabs", evidence: "shadcn Tabs" }],
+    };
+    generateObjectMock.mockResolvedValue({ object: intent, usage: {} });
+    expect(await tryGenerateCustomerIntent({ originalCustomerPrompt: original, assistModelHint: "openai/gpt-6.2-sol" })).toEqual(intent);
+    expect(generateObjectMock).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: expect.stringContaining(original),
+      maxRetries: 0,
+    }));
+  });
+});
 
 describe("generateSiteBriefObject reasoning", () => {
   it("requests canonical Sol high plus detailed summary and returns reasoning", async () => {
@@ -68,13 +113,13 @@ describe("generateSiteBriefObject reasoning", () => {
   });
 
   it.each(["openai/gpt-6.1-sol", "anthropic/claude-opus-4.8"])("retries a truncated full brief with bounded headroom on %s", async (normalizedModel) => {
-    const { generateSiteBriefObject, siteBriefSchema } = await loadModule();
+    const { generateSiteBriefObject, siteBriefOutputSchema } = await loadModule();
     generateObjectMock.mockRejectedValueOnce({ finishReason: "length", usage: { outputTokens: 24_000 } })
       .mockResolvedValueOnce({ object: MINIMAL_BRIEF, usage: {} });
     const result = await generateSiteBriefObject({ prompt: "Ett kafé", normalizedModel, imageGenerations: false, maxTokens: 40_000 });
     expect(result.usedSimplified).toBe(false);
     expect(generateObjectMock.mock.calls.map(([call]) => [call.schema, call.maxOutputTokens]))
-      .toEqual([[siteBriefSchema, 24_000], [siteBriefSchema, 40_000]]);
+      .toEqual([[siteBriefOutputSchema, 24_000], [siteBriefOutputSchema, 40_000]]);
     expect(recordLlmUsageMock).toHaveBeenCalledWith(expect.objectContaining({
       ok: false, meta: { schema: "full", outcome: "retried_full_with_more_tokens" },
     }));
@@ -215,7 +260,7 @@ describe("generateSiteBriefObject system option", () => {
       "utf8",
     );
     expect(source).not.toMatch(/role:\s*["']system["']/);
-    expect(source).toContain("system: BRIEF_SYSTEM_PROMPT");
-    expect(source).toContain("system: BRIEF_SIMPLIFIED_SYSTEM_PROMPT");
+    expect(source).toMatch(/system:\s*`\$\{BRIEF_SYSTEM_PROMPT\}/);
+    expect(source).toMatch(/system:\s*`\$\{BRIEF_SIMPLIFIED_SYSTEM_PROMPT\}/);
   });
 });

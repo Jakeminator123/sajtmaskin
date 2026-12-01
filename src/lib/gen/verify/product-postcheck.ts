@@ -29,11 +29,23 @@ import {
   type ProductDomSummary,
 } from "@/lib/gen/verify/live-review";
 
+import {
+  assessCustomerRender, type CustomerRenderObservation, type CustomerRenderPlan, type CustomerRenderReceipt,
+} from "./customer-render-evidence";
+import {
+  collectCustomerRenderObservation, customerRouteUrl, customerSiteRoute, probeCustomerControl, provesCustomerControl,
+} from "./customer-render-browser";
+
+import { assessCustomerMotion } from "./customer-motion-contract";
+import { probeCustomerMotion } from "./customer-render-motion";
+
 export type ProductPostcheckWarningCode =
   | "broken_anchor"
   | "broken_image"
   | "hero_media_mismatch"
   | "cta_no_handler"
+  | "customer_order_mismatch"
+  | "customer_order_unverified"
   | "mobile_menu_failed"
   | "fake_form"
   | "runtime_crash"
@@ -194,6 +206,7 @@ export type ProductPostcheckResult = {
   domSummary?: ProductDomSummary | null;
   /** Critic verdict. Absent when the flag is off or the review was not eligible. */
   liveReview?: LiveReviewResult | null;
+  customerRender?: CustomerRenderReceipt;
   heroMediaCheck?: HeroMediaCheck;
   /** Exact preview lifecycle/revision this result attests, set by the route. */
   attestation?: ProductPostcheckAttestation | null;
@@ -1534,6 +1547,8 @@ export async function runProductPostcheck(params: {
   versionNumber?: number | null;
   liveReviewAllowed?: boolean;
   heroChoice?: InitHeroChoice;
+  customerRenderPlan?: CustomerRenderPlan;
+  customerRenderBefore?: Pick<CustomerRenderReceipt, "routesWithOpeningHours"> & { filesRevision: string };
 }): Promise<ProductPostcheckResult> {
   const startedAt = Date.now();
   const previewUrl = params.previewUrl.trim();
@@ -1996,8 +2011,29 @@ export async function runProductPostcheck(params: {
         ),
       )
       .catch(() => [] as string[]);
+    const renderPlan = params.customerRenderPlan;
+    const renderObservations: CustomerRenderObservation[] = [];
+    const readCustomerRoute = async (target: Page, expectedRoute: string, viewport: "desktop" | "mobile") => {
+      if (!renderPlan || Date.now() >= startedAt + timeoutMs) return;
+      const observation = await collectCustomerRenderObservation({
+        page: target, previewUrl, expectedRoute, viewport, plan: renderPlan,
+        hasErrorOverlay: detectNextErrorOverlayInBrowser,
+      });
+      if (observation) renderObservations.push(observation);
+    };
+    await readCustomerRoute(page, "/", "desktop");
+    const requiredRenderRoutes = new Set([
+      ...(renderPlan?.checks.flatMap(({ routes }) => routes) ?? []),
+      ...(renderPlan?.motion ? [renderPlan.motion.route] : []),
+      ...(params.customerRenderBefore?.routesWithOpeningHours.map(({ route }) => route) ?? []),
+      ...(renderPlan?.knownRoutes ?? []),
+    ]);
+    requiredRenderRoutes.delete("/");
+    const explicitRouteUrls = Array.from(requiredRenderRoutes)
+      .map((route) => customerRouteUrl(previewUrl, route))
+      .filter((url): url is string => url !== null);
     const crawlRoutes = selectCrawlRoutes(
-      Array.isArray(hrefsRaw) ? hrefsRaw : [],
+      [...explicitRouteUrls, ...(Array.isArray(hrefsRaw) ? hrefsRaw : [])],
       previewUrl,
       MAX_CRAWL_ROUTES,
     );
@@ -2006,9 +2042,9 @@ export async function runProductPostcheck(params: {
       try {
         currentRoute = pathnameOf(routeUrl);
         desktopLeftStartUrl = true;
-        await page.goto(routeUrl, {
+        const response = await page.goto(routeUrl, {
           waitUntil: "domcontentloaded",
-          timeout: Math.min(timeoutMs, CRAWL_DEADLINE_MS),
+          timeout: Math.max(1, Math.min(startedAt + timeoutMs - Date.now(), CRAWL_DEADLINE_MS)),
         });
         await page
           .waitForLoadState("networkidle", { timeout: Math.min(8_000, timeoutMs) })
@@ -2029,6 +2065,8 @@ export async function runProductPostcheck(params: {
             message: "Next.js-felöverlägg visas på undersidan.",
           });
         }
+        const siteRoute = customerSiteRoute(previewUrl, routeUrl);
+        if (!crawlOverlay && response?.ok() && siteRoute) await readCustomerRoute(page, siteRoute, "desktop");
         routesChecked += 1;
       } catch {
         // One bad extra route must not fail the whole check — skip and continue.
@@ -2099,12 +2137,65 @@ export async function runProductPostcheck(params: {
       issues: browserRuntimeIssues,
       startRoute: pathnameOf(previewUrl),
     });
+    if (mobileResponse?.ok()) await readCustomerRoute(mobilePage, "/", "mobile");
+    // Match the desktop's bounded route set so a stale mobile subpage does
+    // not inherit the desktop page's evidence.
+    if (renderPlan?.checks.length) {
+      for (const routeUrl of crawlRoutes) {
+        const siteRoute = customerSiteRoute(previewUrl, routeUrl);
+        if (!siteRoute || Date.now() >= startedAt + timeoutMs - 1_000) break;
+        try {
+          currentRoute = pathnameOf(routeUrl);
+          const response = await mobilePage.goto(routeUrl, {
+            waitUntil: "domcontentloaded", timeout: Math.max(1, Math.min(7_500, startedAt + timeoutMs - Date.now())),
+          });
+          await mobilePage.waitForLoadState("networkidle", { timeout: 750 }).catch(() => undefined);
+          if (response?.ok()) await readCustomerRoute(mobilePage, siteRoute, "mobile");
+        } catch {
+          // A route that cannot be read remains unobserved.
+        }
+      }
+    }
+    const routeWithControls = renderPlan?.controlRoute;
+    const motionPlan = renderPlan?.motion;
+    const motion = motionPlan ? await probeCustomerMotion({
+      browser, previewUrl, plan: motionPlan,
+      deadlineAt: Math.min(startedAt + timeoutMs, Date.now() + 10_000),
+    }) : undefined;
+    const control = routeWithControls && !motionPlan ? await probeCustomerControl({
+      browser, previewUrl, route: routeWithControls,
+      deadlineAt: Math.min(startedAt + timeoutMs, Date.now() + 7_000),
+    }) : null;
+    const customerRender = renderPlan ? assessCustomerRender({
+      plan: renderPlan, observations: renderObservations, startRoute: "/", motion, before: params.customerRenderBefore,
+    }) : undefined;
+    if (customerRender && control) {
+      const { route, pointer, keyboardReducedMotion } = control;
+      customerRender.control = { route, pointer, keyboardReducedMotion };
+    }
     const warnings = [
-      ...evaluation.warnings,
+      ...evaluation.warnings.filter((item) =>
+        item.code !== "cta_no_handler" || !provesCustomerControl(control, item.text, "/")),
       ...runtimeEval.warnings,
       ...browserEval.warnings,
       ...hydrationDomEval.warnings,
     ];
+    if (motionPlan && assessCustomerMotion(motionPlan, motion) === "mismatch") {
+      const expected = motionPlan.target === "brand" ? "loggan" : "prislänken";
+      warnings.push(warning("customer_order_mismatch",
+        "Den uppmätta rörelseeffekten på " + expected + " avviker från beställningen.",
+        { route: motionPlan.route, detection: motionPlan.target }));
+    }
+    if (customerRender?.status === "mismatch") {
+      const missing = customerRender.checks.filter(({ status }) => status === "missing");
+      for (const row of missing.slice(0, 10)) {
+        const viewport = row.viewport === "mobile" ? "mobil" : "dator";
+        warnings.push(warning("customer_order_mismatch", "Den beställda uppgiften saknas i den renderade sidan (" + viewport + ").",
+          { route: row.route, detection: row.kind }));
+      }
+    } else if (customerRender?.status === "unverified" && (renderPlan?.checks.length || renderPlan?.unsupported || motionPlan)) {
+      warnings.push(warning("customer_order_unverified", "Det renderade underlaget räcker inte för att bekräfta kundens ändring."));
+    }
     const heroMediaCheck = heroCheck();
     if (heroMediaCheck?.status === "mismatch") {
       warnings.push(warning("hero_media_mismatch", "Startsidans hero avviker från den beställda medietypen, källan eller placeringen."));
@@ -2159,13 +2250,14 @@ export async function runProductPostcheck(params: {
       warnings,
       warningCount: warnings.length,
       productBlocked:
-        evaluation.productBlocked || runtimeEval.productBlocked || hydrationDomEval.productBlocked,
+        evaluation.productBlocked || runtimeEval.productBlocked || hydrationDomEval.productBlocked || customerRender?.status === "mismatch",
       durationMs: Date.now() - startedAt,
       checkedUrl: previewUrl,
       routesChecked,
       screenshots,
       heroMediaCheck,
       domSummary,
+      customerRender,
     });
   } catch (err) {
     if (err instanceof PreviewTargetSupersededError) {

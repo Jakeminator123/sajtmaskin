@@ -45,6 +45,19 @@ autentiseringsformulär i samma klausul. Separata formulär efter exempelvis
 `login, then` behåller den ordinarie bryggan.
 Tidigare briefval följer den ordinarie capability-unionen och F2/F3-scope.
 
+[Den typade kundordern](../../src/lib/builder/customer-intent.ts) skiljer
+ämnet från funktioner som kunden vill ha, uttryckliga bortval, bevaranden och
+namngivna komponenter. Deep Brief tolkar kundtexten i samma strukturerade
+modellanrop. Vanliga uppföljningar och byggstarter utan en aktuell serverbrief
+gör en kort separat tolkning. Varje punkt måste citera ett ordagrant utdrag
+från den aktuella kundordern för att tolkningen ska styra bygget.
+
+Funktions- och recepturvalet använder positiva önskemål. Bortval gäller även
+efter att dossierförslagen har förenats. Kända bortval finns kvar i
+versionskontinuiteten tills kunden aktivt ber om funktionen igen. Den typade
+ordern följer med i systemprompten och versionsmärks i orkestreringssnapshoten.
+Om tolkningen inte går att validera används befintlig inferens.
+
 Vid uppföljningar går uttryckligt beställda ämnessidor till planeringen för
 namngivna rutter. Tilläggsavsikten knyts till varje ämnesklausul, så ett samtidigt
 redigeringsmål inte blir en ny rutt. Välkända sidtyper återanvänder befintliga rutemönster och

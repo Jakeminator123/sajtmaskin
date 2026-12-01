@@ -214,5 +214,6 @@ export async function handleSseStream(
     chatIdFromStream: state.chatIdFromStream,
     hasRecoveredArtifact: state.recoveredArtifactSignal,
     versionIdFromStream: state.versionIdFromStream,
+    ...(state.savedVersionId && { savedVersionId: state.savedVersionId }),
   };
 }

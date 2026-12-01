@@ -3,6 +3,7 @@
  * `chat-message-stream-post.ts`.
  */
 import type { FollowUpCapabilityDetection } from "@/lib/builder/follow-up-capability-detection";
+import { agentBuildOrderPart } from "@/lib/openclaw/agent-build-order";
 import type { orchestratePromptMessage } from "@/lib/builder/prompt-orchestration";
 import type { ChatWithMessages } from "@/lib/db/chat-repository-pg";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
@@ -43,6 +44,8 @@ export async function runPlanModeTurn(params: {
   message: string;
   optimizedMessage: string;
   followUpIntentMessage: string;
+  originalCustomerPrompt?: string;
+  customerIntent?: import("@/lib/builder/customer-intent").CustomerIntent | null;
   metaBuildIntent: string | null;
   metaScaffoldMode: ScaffoldMode;
   parsedMeta: ParsedChatRequestMeta;
@@ -102,7 +105,8 @@ export async function runPlanModeTurn(params: {
     req,
     attachSessionCookie,
   } = params;
-  await chatRepo.addMessage(engineChat.id, "user", message);
+  await chatRepo.addMessage(engineChat.id, "user", message, undefined,
+    parsedMeta.buildOrder ? [agentBuildOrderPart(parsedMeta.buildOrder)] : undefined);
 
   // Same Företagsuppgifter as codegen, so the plan cannot promise other hours.
   const businessFacts = await loadBusinessFactsForProject(engineChat.project_id);
@@ -112,6 +116,8 @@ export async function runPlanModeTurn(params: {
       mode: "plan",
       optimizedMessage,
       message: followUpIntentMessage,
+      originalCustomerPrompt: params.originalCustomerPrompt,
+      customerIntent: params.customerIntent,
       buildIntent: parsedMeta.buildIntent,
       parsedMeta,
       resolvedImageGenerations,

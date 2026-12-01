@@ -45,6 +45,7 @@ import {
 import { getBuilderBridge, waitForBuilderSend } from "@/lib/openclaw/builder-bridge";
 import { resolveOpenClawPreparedPromptSource } from "@/lib/openclaw/prepared-prompt";
 import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
+import { resolveAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import { READ_FILES_TURN_PREFIX } from "@/lib/openclaw/read-files";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 import {
@@ -52,6 +53,8 @@ import {
   type OpenClawApplyQuickEditAction,
 } from "@/lib/openclaw/quick-edit-action";
 import { describeQuickEditHardError, quickEditChatFiles, QUICK_EDIT_PREVIEW_WARNING } from "@/lib/builder/engine-files-patch";
+import { recordQuickEditReceipt } from "@/lib/openclaw/agent-history";
+import { describeQuickEditReceipt, type QuickEditReceipt as BoundQuickEditReceipt } from "@/lib/openclaw/quick-edit-receipt";
 import { dispatchQuickEditAppliedEvent } from "@/lib/builder/quick-edit-applied-event";
 import {
   readActiveBuilderTarget,
@@ -78,6 +81,7 @@ import {
 import { OPENCLAW_EMPTY_REPLY_COPY } from "@/lib/openclaw/gateway-response";
 import { classifyComposerIntent, isReadOnlyComposerRequest } from "@/lib/builder/composer-route";
 import {
+  bindMissionResultVersion,
   claimMissionAction,
   clearMissionAwaitingResult,
   isAgentActionConsentLive,
@@ -206,6 +210,9 @@ export function resetOpenClawActionLedgersForTests(): void {
   consumedStartBuilds.clear();
   missionAutoRuns.clear();
   autoRunDecisions.clear();
+  quickEditReceipts.clear();
+  quickEditRetryableActions.clear();
+  quickEditTargets.clear();
   resetAgentMissionLedgerForTests();
 }
 
@@ -265,11 +272,11 @@ export type OpenClawMessageAppearance = OpenClawAppearance;
  * (see `prepared-prompt.ts`). Only when the user has actually granted a power —
  * with the button off the send must take the same path it takes today.
  */
-function recordOpenClawPreparedFill(action: OpenClawFillTextFieldAction) {
+function recordOpenClawPreparedFill(action: OpenClawFillTextFieldAction, buildOrder?: AgentBuildOrder | null) {
   const { setPreparedFill } = useOpenClawStore.getState();
   if (!readOpenClawPowers().any) return;
   if (action.target !== OPENCLAW_BUILDER_CHAT_TARGET) return;
-  setPreparedFill({ target: OPENCLAW_BUILDER_CHAT_TARGET, value: action.value });
+  setPreparedFill({ target: OPENCLAW_BUILDER_CHAT_TARGET, value: action.value, ...(buildOrder && { buildOrder }) });
 }
 
 function VideoProposalCard({ action, chatId }: { action: OpenClawVideoProposal; chatId: string }) {
@@ -500,6 +507,7 @@ export function OpenClawMessage({
           ) : (
             <OpenClawFillTextFieldCard
               key={`${action.target}:${action.value}`}
+              messageId={msg.id}
               action={action}
               builderTarget={msg.builderTarget ?? null}
             />
@@ -514,6 +522,7 @@ export function OpenClawMessage({
             autoRun={powers.armedAutonomy && consentAllowsAutoRun}
             mission={mission}
             budgetSpent={powers.armedAutonomy && missionBudgetSpent}
+            originatingTurnId={msg.originatingTurnId}
           />
         ) : null}
 
@@ -556,7 +565,14 @@ export function OpenClawMessage({
             mission={mission}
             budgetSpent={powers.quickEdit && missionBudgetSpent}
             builderTarget={msg.builderTarget ?? null}
+            turnId={msg.turnId ?? answeredTurnId ?? undefined}
           />
+        ) : null}
+
+        {msg.hydrated && msg.quickEditReceipt?.actionId === msg.id ? (
+          <ActionCardStatus tone={msg.quickEditReceipt.outcome.status === "saved" ? "neutral" : "error"}>
+            {describeQuickEditReceipt(msg.quickEditReceipt)}
+          </ActionCardStatus>
         ) : null}
 
         {!isUser && !action && rejectedActionReason ? (
@@ -943,6 +959,7 @@ async function sendViaBuilderBridge(
   text: string,
   options: {
     isCancelled?: () => boolean;
+    buildOrder?: AgentBuildOrder | null;
     expectedTarget?: OpenClawBuilderTarget | null;
     onDispatch?: () => void;
   } = {},
@@ -999,7 +1016,10 @@ async function sendViaBuilderBridge(
     // Låt den vanliga sendMessage-vägen sätta bas + latest-known så dess
     // befintliga stale-base-grind fortsätter gälla.
     options.onDispatch?.();
-    const outcome = await liveBridge.sendMessage(text, promptSource ? { promptSource } : undefined);
+    const outcome = await liveBridge.sendMessage(text, promptSource || options.buildOrder ? {
+      ...(promptSource && { promptSource }),
+      ...(options.buildOrder && { buildOrder: options.buildOrder }),
+    } : undefined);
     return { ok: true, outcome };
   } catch {
     return {
@@ -1014,9 +1034,11 @@ async function sendViaBuilderBridge(
 
 function OpenClawFillTextFieldCard({
   action,
+  messageId,
   builderTarget,
 }: {
   action: OpenClawFillTextFieldAction;
+  messageId: string;
   builderTarget: OpenClawBuilderTarget | null;
 }) {
   const [actionState, setActionState] = useState<
@@ -1045,7 +1067,7 @@ function OpenClawFillTextFieldCard({
       setActionError(result.error ?? "Kunde inte fylla fältet.");
       return;
     }
-    recordOpenClawPreparedFill(action);
+    recordOpenClawPreparedFill(action, resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId));
     setActionState("approved");
     setActionError(null);
   };
@@ -1056,8 +1078,10 @@ function OpenClawFillTextFieldCard({
     setActionState("sending");
     setActionError(null);
     try {
-      recordOpenClawPreparedFill(action);
+      const buildOrder = resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId);
+      recordOpenClawPreparedFill(action, buildOrder);
       const result = await sendViaBuilderBridge(action.value, {
+        buildOrder,
         expectedTarget: targetRef.current,
         isCancelled: () =>
           !mountedRef.current || useOpenClawStore.getState().scopeKey !== scopeKeyRef.current,
@@ -1366,8 +1390,10 @@ function OpenClawArmedSendCard({
       try {
         const currentAction = actionRef.current;
         const snapshotAtSend = readBuilderTurnSnapshot();
-        recordOpenClawPreparedFill(currentAction);
+        const buildOrder = resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId);
+        recordOpenClawPreparedFill(currentAction, buildOrder);
         const result = await sendViaBuilderBridge(currentAction.value, {
+          buildOrder,
           expectedTarget,
           isCancelled,
           onDispatch: () => { attempt.dispatched = true; },
@@ -1412,7 +1438,7 @@ function OpenClawArmedSendCard({
         markFailed(fill.error ?? "Kunde inte fylla fältet.");
         return;
       }
-      recordOpenClawPreparedFill(actionRef.current);
+      recordOpenClawPreparedFill(actionRef.current, resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId));
       timer = setTimeout(trySend, 100);
     };
 
@@ -1576,14 +1602,16 @@ function OpenClawStartBuildCard({
       };
     }
     const trackedMissionTurnId = automatic ? (mission?.turnId ?? null) : null;
+    const buildOrder = resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId, actionRef.current.references);
     if (getBuilderBridge()) {
       const result = await sendViaBuilderBridge(prompt, {
+        buildOrder,
         expectedTarget: targetRef.current,
         isCancelled: cancelled,
         // Marked at dispatch, so the stream this send starts always begins
         // after the mark (`takeMissionContinuation`).
         onDispatch: () => {
-          if (trackedMissionTurnId) markMissionAwaitingResult(trackedMissionTurnId, scopeKey);
+          if (trackedMissionTurnId) markMissionAwaitingResult(trackedMissionTurnId, scopeKey, undefined, messageId);
         },
       });
       // The bridge resolves with the builder's own verdict (`SendMessageOutcome`):
@@ -1595,6 +1623,9 @@ function OpenClawStartBuildCard({
       }
       // Först builderns accepterade kvitto får göra actionen förbrukad. Ett
       // throw/avslag lämnar kortet återförsökbart utan falskt startkvitto.
+      if (trackedMissionTurnId && result.ok && result.outcome.status === "started" && result.outcome.versionId) {
+        bindMissionResultVersion(trackedMissionTurnId, scopeKey, messageId, result.outcome.versionId);
+      }
       consumedStartBuilds.add(messageId);
       return { ok: true };
     }
@@ -1611,7 +1642,7 @@ function OpenClawStartBuildCard({
       type: "fill_text_field",
       target: OPENCLAW_BUILDER_CHAT_TARGET,
       value: prompt,
-    });
+    }, buildOrder);
     for (let attempt = 0; attempt < 25; attempt += 1) {
       if (cancelled()) return { ok: false, error: "Sändningen avbröts." };
       if (isOpenClawSendReady(OPENCLAW_BUILDER_CHAT_TARGET)) {
@@ -1769,6 +1800,7 @@ function OpenClawRepairRequestCard({
   autoRun: autoRunNow,
   mission,
   budgetSpent,
+  originatingTurnId,
 }: {
   action: OpenClawRequestRepairAction;
   messageId: string;
@@ -1776,6 +1808,7 @@ function OpenClawRepairRequestCard({
   autoRun: boolean;
   mission: AgentMission | null;
   budgetSpent: boolean;
+  originatingTurnId?: string;
 }) {
   const autoRunKey = `request_repair:${messageId}`;
   const autoRun = useLatchedAutoRun(autoRunKey, autoRunNow);
@@ -1831,12 +1864,13 @@ function OpenClawRepairRequestCard({
     // picks this up (manual trigger), enriches context, runs the lease-/base-
     // bound repair, and produces a new version awaiting acceptance. OC never
     // writes files itself.
-    if (automatic && mission) markMissionAwaitingResult(mission.turnId, scopeKey);
+    if (automatic && mission) markMissionAwaitingResult(mission.turnId, scopeKey, undefined, messageId);
     dispatchAutoFixEvent({
       chatId: current.chatId,
       versionId: current.versionId,
       manual: true,
       reasons: ["openclaw_requested_repair"],
+      meta: { agentActionId: messageId, agentCustomerTurnId: originatingTurnId ?? mission?.turnId },
     });
     return { ok: true };
   };
@@ -1933,9 +1967,7 @@ function OpenClawRepairRequestCard({
 
         {actionState === "approved" ? (
           <ActionCardStatus tone="success">
-            {autoRun
-              ? "Reparation startad på den senaste versionen. En ny version dyker upp när den är klar."
-              : "Reparation startad på den senaste versionen. En ny version dyker upp för godkännande när den är klar."}
+            Reparation begärd för den senaste versionen.
           </ActionCardStatus>
         ) : null}
 
@@ -1954,10 +1986,14 @@ function OpenClawRepairRequestCard({
 }
 
 type QuickEditReceipt = { versionId: string; changedFiles: string[]; previewError?: string };
-type QuickEditResult = { ok: true; applied: QuickEditReceipt } | { ok: false; error: string };
+type QuickEditResult = { ok: true; applied: QuickEditReceipt } | { ok: false; error: string; retryable?: boolean };
+const QUICK_EDIT_MAX_RETRIES = 4;
+const QUICK_EDIT_RETRY_INTERVAL_MS = 3_000;
 
 /** Kvitton för snabbändringar som körts direkt — ett ommonterat kort visar samma resultat. */
 const quickEditReceipts = new Map<string, QuickEditReceipt>();
+const quickEditRetryableActions = new Set<string>();
+const quickEditTargets = new Map<string, NonNullable<Msg["builderTarget"]>>();
 
 /**
  * Kort för `apply_quick_edit`: små exakta filändringar genom den befintliga
@@ -1978,6 +2014,7 @@ function OpenClawQuickEditCard({
   mission,
   budgetSpent,
   builderTarget,
+  turnId,
 }: {
   action: OpenClawApplyQuickEditAction;
   messageId: string;
@@ -1987,13 +2024,15 @@ function OpenClawQuickEditCard({
   mission: AgentMission | null;
   budgetSpent: boolean;
   /** Builder-mål bundet när turen SKICKADES (versionen modellen såg), eller null. */
-  builderTarget: { chatId: string; versionId: string } | null;
+  builderTarget: Msg["builderTarget"];
+  turnId?: string;
 }) {
   const autoRunKey = `apply_quick_edit:${messageId}`;
   const autoRun = useLatchedAutoRun(autoRunKey, autoRunNow);
   const [actionState, setActionState] = useState<
     "pending" | "working" | "applied" | "declined" | "failed"
   >(() => {
+    if (quickEditReceipts.has(autoRunKey)) return "applied";
     const attempt = missionAutoRuns.get(autoRunKey);
     if (attempt) {
       return attempt.state === "done" ? "applied" : attempt.state === "failed" ? "failed" : "working";
@@ -2003,6 +2042,7 @@ function OpenClawQuickEditCard({
   const [actionError, setActionError] = useState<string | null>(
     () => missionAutoRuns.get(autoRunKey)?.error ?? null,
   );
+  const [retryable, setRetryable] = useState(() => quickEditRetryableActions.has(autoRunKey));
   const [applied, setApplied] = useState<QuickEditReceipt | null>(
     () => quickEditReceipts.get(autoRunKey) ?? null,
   );
@@ -2030,20 +2070,34 @@ function OpenClawQuickEditCard({
   const runOps = async (automatic: boolean): Promise<QuickEditResult> => {
     const scopeKey = scopeKeyRef.current;
     // Send-tidens mål vinner; annars körtidens live-läsning (rond 9).
-    const current = builderTarget ?? readActiveBuilderTarget();
+    const current = quickEditTargets.get(autoRunKey) ?? builderTarget ?? readActiveBuilderTarget();
     if (!current) {
       return {
         ok: false,
         error: "Ingen aktiv version hittades. Öppna versionen i buildern och försök igen.",
       };
     }
-    const lostAuthority = () =>
-      useOpenClawStore.getState().scopeKey !== scopeKey ||
-      (automatic &&
-        (!readOpenClawPowers().quickEdit ||
-          !isAgentActionConsentLive(useOpenClawStore.getState().messages, messageId)));
+    quickEditTargets.set(autoRunKey, current);
+    let baseFilesRevision = current.filesRevision;
+    const lostAuthority = () => {
+      const live = useOpenClawStore.getState();
+      const index = live.messages.findIndex((message) => message.id === messageId);
+      return live.scopeKey !== scopeKey || (automatic &&
+        (!readOpenClawPowers().quickEdit || !isAgentActionConsentLive(live.messages, messageId) ||
+          (index >= 0 && live.messages.slice(index + 1).some((message) => message.role === "user" && message.kind !== "internal"))));
+    };
+    const report = (outcome: BoundQuickEditReceipt["outcome"]) => recordQuickEditReceipt(current.chatId, scopeKey, {
+      turnId, actionId: messageId, baseVersionId: current.versionId, baseFilesRevision, outcome,
+    });
+    const reject = (error: string, retryable = false, uncertain = false): QuickEditResult => {
+      if (retryable) quickEditRetryableActions.add(autoRunKey);
+      else quickEditRetryableActions.delete(autoRunKey);
+      report({ status: uncertain ? "unknown" : "rejected", error });
+      return { ok: false, error, retryable };
+    };
+    const cancelledMessage = "Det automatiska medgivandet gäller inte längre.";
     if (lostAuthority()) {
-      return { ok: false, error: "Det automatiska medgivandet gäller inte längre." };
+      return reject(cancelledMessage);
     }
 
     // Kontraktsvakt (Bugbot): replace_content på en okänd path skulle SKAPA en
@@ -2061,8 +2115,16 @@ function OpenClawQuickEditCard({
         );
         const data = (await res.json().catch(() => null)) as {
           files?: Array<{ name?: unknown }>;
+          filesRevision?: string | null;
         } | null;
         if (res.ok && Array.isArray(data?.files)) {
+          if (data.filesRevision !== undefined) {
+            if (baseFilesRevision !== undefined && data.filesRevision !== baseFilesRevision) {
+              return reject(describeQuickEditHardError({ error: "stale_base_revision" }));
+            }
+            baseFilesRevision = data.filesRevision;
+            quickEditTargets.set(autoRunKey, { ...current, filesRevision: baseFilesRevision });
+          }
           existingPaths = new Set(
             data.files.map((f) => (typeof f.name === "string" ? f.name : "")).filter(Boolean),
           );
@@ -2071,21 +2133,15 @@ function OpenClawQuickEditCard({
         // fail-closed nedan
       }
       if (!existingPaths) {
-        return {
-          ok: false,
-          error: "Kunde inte verifiera versionens filer — försök igen om en stund.",
-        };
+        return reject("Kunde inte verifiera versionens filer. Försök igen om en stund.", true);
       }
       const missing = replaceContentPaths.filter((path) => !existingPaths.has(path));
       if (missing.length > 0) {
-        return {
-          ok: false,
-          error: `Filen finns inte i versionen: ${missing.join(", ")}. Nya filer kan inte skapas via snabbändring — använd en vanlig follow-up-prompt i stället.`,
-        };
+        return reject(`Filen finns inte i versionen: ${missing.join(", ")}. Be om nya filer i byggchatten.`);
       }
       // Fillistan hämtades över nätet: kontrollera medgivandet igen före skrivningen.
       if (lostAuthority()) {
-        return { ok: false, error: "Det automatiska medgivandet gäller inte längre." };
+        return reject(cancelledMessage);
       }
     }
 
@@ -2093,17 +2149,41 @@ function OpenClawQuickEditCard({
     // `engineLatestKnownVersionId` = samma version så serverns stale-base-
     // guard avvisar med 409 när chatten hunnit få en nyare version sedan
     // förslaget skrevs (samma trade-off som patchEngineChatFile dokumenterar).
-    const result = await quickEditChatFiles({
+    const sendEdit = () => quickEditChatFiles({
       chatId: current.chatId,
       baseVersionId: current.versionId,
+      ...(baseFilesRevision !== undefined ? { baseFilesRevision } : {}),
       engineLatestKnownVersionId: current.versionId,
       ops: action.ops,
       summary: action.label,
     });
-
-    if (!result.ok) {
-      return { ok: false, error: describeQuickEditHardError(result) };
+    let result = await sendEdit();
+    const retryDeadline = Date.now() + QUICK_EDIT_MAX_RETRIES * QUICK_EDIT_RETRY_INTERVAL_MS;
+    for (let retry = 0; !result.ok && result.reason === "base_busy" && automatic && retry < QUICK_EDIT_MAX_RETRIES; retry += 1) {
+      if (baseFilesRevision === undefined) baseFilesRevision = result.baseFilesRevision;
+      if (baseFilesRevision === undefined || Date.now() + QUICK_EDIT_RETRY_INTERVAL_MS > retryDeadline) break;
+      quickEditTargets.set(autoRunKey, { ...current, filesRevision: baseFilesRevision });
+      await new Promise((resolve) => setTimeout(resolve, QUICK_EDIT_RETRY_INTERVAL_MS));
+      if (lostAuthority()) return reject(cancelledMessage);
+      const active = readActiveBuilderTarget();
+      if (active && (active.chatId !== current.chatId || active.versionId !== current.versionId)) {
+        return reject(describeQuickEditHardError({ error: "stale_base_version" }));
+      }
+      result = await sendEdit();
     }
+    if (!result.ok) {
+      if (baseFilesRevision === undefined && result.baseFilesRevision !== undefined) {
+        baseFilesRevision = result.baseFilesRevision;
+        quickEditTargets.set(autoRunKey, { ...current, filesRevision: baseFilesRevision });
+      }
+      if (result.uncertain) return reject("Kunde inte bekräfta om ändringen sparades. Kontrollera versionshistoriken.", false, true);
+      const busy = result.reason === "base_busy";
+      return reject(busy ? "Versionen verifieras just nu. Försök igen när kontrollen är klar." : describeQuickEditHardError(result),
+        (busy && baseFilesRevision !== undefined) || result.retryable === true && !busy);
+    }
+    if (result.baseFilesRevision !== undefined) baseFilesRevision = result.baseFilesRevision;
+    quickEditRetryableActions.delete(autoRunKey);
+    report({ status: "saved", versionId: result.versionId, changedFiles: result.changedFiles, previewError: result.previewError?.slice(0, 2_000) });
     // Sync the builder (Bugbot P1): without this the builder keeps the
     // superseded base selected — the version list misses the new v.x row and
     // the NEXT quick edit gets a stale_base_version 409. The controller's
@@ -2131,7 +2211,7 @@ function OpenClawQuickEditCard({
   // Keyed on the message (`beginMissionAutoRun`): a remount finds the same
   // attempt instead of writing the same edit twice.
   useEffect(() => {
-    if (!autoRun) return;
+    if (!autoRun || quickEditReceipts.has(autoRunKey)) return;
     let mounted = true;
     const attempt = beginMissionAutoRun(autoRunKey, mission, async () => {
       const result = await runOps(true);
@@ -2149,6 +2229,7 @@ function OpenClawQuickEditCard({
     }
     void attempt.finished.then(() => {
       if (!mounted) return;
+      setRetryable(quickEditRetryableActions.has(autoRunKey));
       setApplied(quickEditReceipts.get(autoRunKey) ?? null);
       setActionState(attempt.state === "done" ? "applied" : "failed");
       setActionError(attempt.error);
@@ -2159,7 +2240,7 @@ function OpenClawQuickEditCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the message, not the parsed action object
   }, [messageId, autoRun]);
 
-  if (!quickEditGranted) {
+  if (!quickEditGranted && actionState === "pending") {
     return (
       <OpenClawPowerOffNotice>
         Snabbändringar är inaktiverade. Tryck in sköldknappen i chattens topprad och kryssa i
@@ -2176,12 +2257,14 @@ function OpenClawQuickEditCard({
     try {
       const result = await runOps(false);
       if (result.ok) {
+        quickEditReceipts.set(autoRunKey, result.applied);
         setApplied(result.applied);
         setActionState("applied");
       } else {
         setActionState("failed");
         setActionError(result.error);
       }
+      setRetryable(quickEditRetryableActions.has(autoRunKey));
     } finally {
       approveInFlightRef.current = false;
     }
@@ -2317,9 +2400,12 @@ function OpenClawQuickEditCard({
         ) : null}
 
         {actionState === "failed" ? (
-          <ActionCardStatus tone="error">
-            {actionError ?? "Kunde inte genomföra ändringen."}
-          </ActionCardStatus>
+          <>
+            <ActionCardStatus tone="error">
+              {actionError ?? "Kunde inte genomföra ändringen."}
+            </ActionCardStatus>
+            {retryable && quickEditGranted ? <ActionCardButton kind="primary" onClick={handleApprove}>Försök igen</ActionCardButton> : null}
+          </>
         ) : null}
       </div>
     </ActionCard>

@@ -288,12 +288,83 @@ function explicitVariantFromPrompt(
       break;
     }
   }
+  return variantFromIdentity(identity, variants);
+}
+
+function variantFromIdentity(identity: string, variants: readonly ScaffoldVariant[]) {
   const normalize = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
   const requested = normalize(identity);
   const matches = variants.filter((variant) =>
     normalize(variant.id) === requested || normalize(variant.label) === requested,
   );
   return matches.length === 1 ? matches[0]! : null;
+}
+
+export function resolveExplicitDesignVariant(source: string, scaffoldId: PickScaffoldVariantInput["scaffoldId"]) {
+  return explicitVariantFromPrompt(source, getVariantsForScaffold(scaffoldId));
+}
+
+/** A visual change within the active scaffold can leave the rest of the site frozen. */
+export function resolveFollowUpDesignChange(source: string, scaffoldId: PickScaffoldVariantInput["scaffoldId"]) {
+  const variants = getVariantsForScaffold(scaffoldId);
+  if (!variants.length) return null;
+  const explicit = explicitVariantFromPrompt(source, variants);
+  if (explicit) return { variant: explicit };
+
+  const clauses = source.replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)/g, "")
+    .split(/[.!;\r\n]+/u);
+  const changes = clauses.flatMap<{ variant: ScaffoldVariant | null }>((clause) => {
+    const command = clause.trim().replace(/^(?:please|vänligen)\s+/iu, "");
+    if (/^(?:gör om|förnya|byt)\s+(?:hela\s+)?(?:sajtens|hemsidans|webbplatsens)\s+(?:uttryck|design|stil|utseende)\s+(?:till|med)\s+[^?]+$/iu.test(command)) {
+      return [{ variant: null }];
+    }
+    const match = command.match(
+      /^(?:byt(?:\s+(?:stil(?:variant)?|variant)(?:en)?)?|switch(?:\s+(?:the\s+)?(?:style\s+)?variant)?|change\s+(?:the\s+)?(?:style\s+)?variant)(?:\s+(?:från|from)\s+.+?)?\s+(?:till|to)\s+(.+)$/iu,
+    );
+    if (match) {
+      const target = match[1]!.trim();
+      if (/^(?:(?:en|a)\s+)?(?:annan|ny|different|new)\s+(?:stilvariant|variant|style variant)$/iu.test(target)) {
+        return [{ variant: null }];
+      }
+      const identity = target.replace(/^(?:(?:stilvariant(?:en)?|style variant|variant(?:en)?)\s*[:=]?\s+)/iu, "")
+        .replace(/^["'`“‘]|["'`”’]$/gu, "");
+      const variant = variantFromIdentity(identity, variants);
+      return variant ? [{ variant }] : [];
+    }
+    return /^(?:byt\s+(?:stil)?variant(?:en)?|switch\s+(?:style\s+)?variants?|change\s+(?:the\s+)?(?:style\s+)?variant)$/iu.test(command)
+      ? [{ variant: null }]
+      : [];
+  });
+  return changes.length === 1 ? changes[0]! : null;
+}
+
+export function shortlistDesignVariants(
+  input: PickScaffoldVariantInput,
+  excludeVariantId?: string | null,
+): ScaffoldVariant[] {
+  const prompt = input.prompt.toLowerCase();
+  const style = [
+    ...(input.styleKeywords ?? []).map((value) => value.toLowerCase()),
+    ...(/(?<!\p{L})(?:redaktionell\p{L}*|tidskrift\p{L}*)(?!\p{L})/u.test(prompt)
+      ? ["editorial", "magazine"]
+      : []),
+  ];
+  const candidates = getVariantsForScaffold(input.scaffoldId)
+    .filter((variant) => variant.id !== excludeVariantId);
+  const first = pickScaffoldVariant({ ...input, styleKeywords: style });
+  const tone = (input.toneKeywords ?? []).map((value) => value.toLowerCase());
+  const ranked = candidates
+    .map((variant) => ({ variant, score: scoreVariant(variant, prompt, style, tone) }))
+    .sort((a, b) => b.score - a.score || a.variant.id.localeCompare(b.variant.id));
+  // Give two alternatives even when jargon yields no signal. Rotate zero-score
+  // candidates deterministically instead of always surfacing the first ids.
+  const offset = ranked.length ? hashSeed(buildVariantSeedKey(input)) % ranked.length : 0;
+  const positive = ranked.filter((candidate) => candidate.score > 0);
+  const order = [...positive, ...ranked.slice(offset), ...ranked.slice(0, offset)];
+  const distinct = new Map<string, ScaffoldVariant>();
+  if (first && first.id !== excludeVariantId) distinct.set(first.id, first);
+  for (const { variant } of order) distinct.set(variant.id, variant);
+  return [...distinct.values()].slice(0, 3);
 }
 
 export function pickScaffoldVariantWithReceipt(input: PickScaffoldVariantInput): {

@@ -46,7 +46,12 @@ export interface OpenClawMessage {
   /** Builder-mål (chatt + version) som var aktivt när turen SKICKADES — dvs.
    * den kontext modellen faktiskt såg. Quick-edit-kortet binder sina ops hit
    * så ett förslag aldrig tyst appliceras mot en annan version (Bugbot). */
-  builderTarget?: { chatId: string; versionId: string } | null;
+  builderTarget?: { chatId: string; versionId: string; filesRevision?: string | null } | null;
+  /** User or internal turn this response answers. */
+  turnId?: string;
+  /** Original customer turn even when the response follows an internal turn. */
+  originatingTurnId?: string;
+  quickEditReceipt?: import("./quick-edit-receipt").QuickEditReceipt;
   /**
    * `internal` = maskinskapad tur (continuation, väckning, byggresultat) som
    * modellen ska se men som chatten visar som statusrad. Saknas → `chat`,

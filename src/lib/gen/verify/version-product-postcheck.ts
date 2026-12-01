@@ -1,4 +1,4 @@
-import { getVersionHeroChoice } from "@/lib/db/services/generation-telemetry";
+import { getTelemetryForVersion, getVersionHeroChoice } from "@/lib/db/services/generation-telemetry";
 import { evaluateHeroMedia } from "./hero-media-check";
 import { FEATURES } from "@/lib/config";
 import {
@@ -9,26 +9,29 @@ import {
   claimProductPostcheckRun, lookupProductPostcheckRun,
   normalizeProductPostcheckMutationRevision, type ProductPostcheckClaimKey,
 } from "@/lib/db/services/product-postcheck-runs";
-import { commitProductPostcheckResult, storeProductPostcheckPolicySkip } from "@/lib/db/services/version-errors";
+import { commitProductPostcheckResult, getLatestEngineVersionErrorLogForCategory, storeProductPostcheckPolicySkip } from "@/lib/db/services/version-errors";
 import {
   abandonLiveReviewRun, deleteLiveReviewScreenshotUrls,
   isLiveReviewHeldContext, type LiveReviewHeldContext,
 } from "@/lib/db/services/live-review-runs";
 import { emit as emitBusEvent } from "@/lib/logging/event-bus";
 import { getActivePreviewSessionAsync } from "@/lib/gen/preview/session-store";
+import { extractAppRoutePathsFromFilePaths } from "@/lib/gen/route-plan/path-utils";
 import { getPreviewHostBaseUrl } from "@/lib/gen/preview/tier2-config";
 import { readProductPostcheckVerdictForVersion } from "@/lib/integrations/tier3-readiness-gate";
 import { isLiveReviewEnabled } from "@/lib/openclaw/live-review-access";
 import { runProductPostcheck, type ProductPostcheckResult } from "./product-postcheck";
 import { beginLiveReviewSession, finishLiveReviewSession, type LiveReviewSession } from "./live-review-session";
-import { LIVE_REVIEW_TOTAL_TIMEOUT_MS, resolveUserRequestForVersion, summarizeBrief } from "./live-review";
+import { LIVE_REVIEW_TOTAL_TIMEOUT_MS, summarizeBrief } from "./live-review";
+import { resolveUserRequestForVersion } from "./version-customer-order";
 import {
   PRODUCT_POSTCHECK_ROUTE_BUDGET_MS, productPostcheckPreviewWaitBudgetMs,
   readProductPostcheckPreviewProbe, waitForProductPostcheckPreviewRunning,
   type ProductPostcheckPreviewProbe,
 } from "./product-postcheck-preview-wait";
 import { formatProductPostcheckSkippedMessage, isNonFinalProductPostcheckSkipReason } from "./product-postcheck-skip";
-import { isNonBlockingPreviewBootResult, productPostcheckResultFromVerdict } from "./product-postcheck-verdict";
+import { createCustomerRenderPlan, readObservedOpeningHours, type CustomerRenderReceipt } from "./customer-render-evidence";
+import { filesRevisionFromPostcheckMeta, isNonBlockingPreviewBootResult, productPostcheckResultFromVerdict, PRODUCT_POSTCHECK_SUMMARY_CATEGORY } from "./product-postcheck-verdict";
 
 export type VersionProductPostcheckOutcome =
   | { kind: "result"; result: ProductPostcheckResult }
@@ -46,6 +49,52 @@ type VersionProductPostcheckInput = {
 
 // Within the existing 280s budget, leave time for bounded persistence + release.
 const PERSIST_RELEASE_RESERVE_MS = 10_000;
+
+type CustomerRenderBefore = Pick<CustomerRenderReceipt, "routesWithOpeningHours"> & { filesRevision: string };
+
+async function readCustomerRenderBefore(chatId: string, versionId: string): Promise<CustomerRenderBefore | undefined> {
+  const telemetry = await getTelemetryForVersion(versionId);
+  const source = telemetry.map(({ meta }) => (meta as {
+    customerRenderSource?: { versionId?: unknown; filesRevision?: unknown };
+  } | null)?.customerRenderSource).find(Boolean);
+  if (!source || typeof source.versionId !== "string" || typeof source.filesRevision !== "string" ||
+      source.versionId === versionId) return undefined;
+  const previous = await getVersionById(source.versionId);
+  if (previous?.chat_id !== chatId || previous.files_revision !== source.filesRevision) return undefined;
+  const log = await getLatestEngineVersionErrorLogForCategory(previous.id, PRODUCT_POSTCHECK_SUMMARY_CATEGORY);
+  if (filesRevisionFromPostcheckMeta(log?.meta) !== source.filesRevision) return undefined;
+  const before = (log?.meta as { customerRender?: Partial<CustomerRenderReceipt> } | null)?.customerRender;
+  if (!Array.isArray(before?.routesWithOpeningHours)) return undefined;
+  const routesWithOpeningHours = before.routesWithOpeningHours.filter((row) =>
+    typeof row?.route === "string" && (row.viewport === "desktop" || row.viewport === "mobile")).slice(0, 20)
+    .map(({ route, viewport, observedHours: value }) => {
+      const observedHours = readObservedOpeningHours(value);
+      return { route, viewport, ...(observedHours ? { observedHours } : {}) };
+    });
+  return { filesRevision: source.filesRevision, routesWithOpeningHours };
+}
+
+function knownCustomerPageRoutes(filesJson: string): string[] | undefined {
+  try {
+    const files: unknown = JSON.parse(filesJson);
+    if (!Array.isArray(files)) return undefined;
+    const routes = extractAppRoutePathsFromFilePaths(files.flatMap((file) =>
+      typeof file?.path === "string" ? [file.path] : []));
+    // A dynamic route cannot prove exhaustive contact coverage by its
+    // template pathname. Continue with observable explicit/linked routes.
+    return routes.length && !routes.some((route) => route.includes("[")) ? routes : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function snapshotPreserveEvidence(snapshot: Record<string, unknown> | null | undefined, versionId: string): string[] {
+  if (snapshot?.customerIntentVersionId !== versionId) return [];
+  const intent = snapshot.customerIntent as { preserve?: unknown } | null;
+  if (!Array.isArray(intent?.preserve)) return [];
+  return intent.preserve.flatMap((item) =>
+    item && typeof item.evidence === "string" ? [item.evidence] : []).slice(0, 20);
+}
 const unavailable = (code: "claim_unavailable" | "lease_unavailable"): VersionProductPostcheckOutcome => ({ kind: "unavailable", code });
 const outcome = (result: ProductPostcheckResult): VersionProductPostcheckOutcome => ({ kind: "result", result });
 function skipped(reason: ProductPostcheckResult["skippedReason"], previewUrl: string | null, durationMs = 0): ProductPostcheckResult {
@@ -250,7 +299,7 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
       } else if (result.productBlocked && result.attestation) {
         emitPostcheckBlocked({ versionId: input.versionId, chatId: input.chatId, warningCount: result.warningCount,
           blockingCodes: Array.from(new Set(result.warnings.map(w => w.code).filter(code =>
-            ["mobile_menu_failed", "broken_anchor", "runtime_crash", "preview_boot_page", "hydration_dom_loss"].includes(code)))),
+            ["mobile_menu_failed", "broken_anchor", "runtime_crash", "preview_boot_page", "hydration_dom_loss", "customer_order_mismatch"].includes(code)))),
           checkedUrl: result.checkedUrl ?? null, durationMs: result.durationMs,
           attestation: result.attestation, verificationRunId });
       }
@@ -263,6 +312,23 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
     }
     liveReviewSession = reviewAllowed ? await beginLiveReviewSession({ chatId: input.chatId, versionId: input.versionId,
       filesRevision: input.held.filesRevision, userId: input.userId, held: input.held, deadlineAt: workDeadlineAt }) : null;
+    if (!(await current())) return await discard();
+    // Use the actual version's user message and prior receipt, never the latest
+    // prompt or a different checkout's render. Legacy versions can be unobserved.
+    const chat = await getChat(input.chatId).catch(() => null);
+    const userRequest = resolveUserRequestForVersion({ messages: chat?.messages ?? [],
+      versionMessageId: version.message_id, versionCreatedAt: version.created_at,
+      versionId: version.id, allowLatestFallback: false });
+    const checkCustomerOrder = version.edit_kind !== "imported_repo";
+    const customerRenderBefore = checkCustomerOrder && version.version_number > 1
+      ? await readCustomerRenderBefore(input.chatId, input.versionId).catch(() => undefined)
+      : undefined;
+    const customerRenderPlan = checkCustomerOrder ? createCustomerRenderPlan({
+      prompt: userRequest.text,
+      preserveEvidence: snapshotPreserveEvidence(chat?.orchestration_snapshot, version.id),
+      isFollowUp: version.version_number > 1,
+      knownRoutes: knownCustomerPageRoutes(version.files_json),
+    }) : undefined;
     if (!(await current())) return await discard();
     // No minimum duration can manufacture time after an exhausted deadline.
     const timeoutMs = workDeadlineAt - Date.now() - reviewReserveMs;
@@ -278,13 +344,11 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
         captureUserId: input.userId === "anonymous" ? undefined : input.userId,
         filesRevision: input.held.filesRevision, previewSessionId: target.previewSessionId,
         lifecycleToken: target.lifecycleToken, versionNumber: version.version_number,
-        liveReviewAllowed: liveReviewSession?.allowed === true });
+        liveReviewAllowed: liveReviewSession?.allowed === true,
+        ...(customerRenderPlan ? { customerRenderPlan, customerRenderBefore } : {}) });
       if (!(await current())) return await discard();
       if (liveReviewSession) {
-        const chat = await getChat(input.chatId);
         if (!chat || chat.id !== input.chatId) return await discard();
-        const userRequest = resolveUserRequestForVersion({ messages: chat.messages,
-          versionMessageId: version.message_id, versionCreatedAt: version.created_at, versionId: version.id });
         productResult.liveReview = await finishLiveReviewSession(liveReviewSession, {
           skipped: productResult.skipped, findings: productResult.warnings.map(w => ({ code: w.code, message: w.message })),
           screenshots: productResult.screenshots, domSummary: productResult.domSummary,

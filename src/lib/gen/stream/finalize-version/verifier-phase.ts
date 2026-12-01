@@ -117,6 +117,7 @@ export async function runVerifierPhase(params: {
   resolvedTier?: CanonicalModelId;
   verifierTier: CanonicalModelId;
   buildSpec?: BuildSpec | null;
+  protectedContacts?: readonly string[];
   resolvedScaffold: ScaffoldManifest | null;
   repairPassIndex: number;
   contentForVersion: string;
@@ -183,6 +184,7 @@ export async function runVerifierPhase(params: {
     const rawFindings = await runVerifierPass(contentForVersion, {
       resolvedTier: verifierTier,
       previewPolicy,
+      protectedContacts: params.protectedContacts,
     });
     devLogAppend("in-progress", {
       type: "verifier-pass",
@@ -392,6 +394,7 @@ export async function runVerifierPhase(params: {
       try {
         const confirmation = await runVerifierPass(contentForVersion, {
           resolvedTier: verifierTier, abortSignal: abort.signal, previewPolicy,
+          protectedContacts: params.protectedContacts,
         });
         verifierBlockingFindings = didVerifierLlmComplete(confirmation)
           ? dropResolvedVerifierFindings(
@@ -489,6 +492,7 @@ export async function runVerifierPhase(params: {
               resolvedTier: verifierTier,
               abortSignal: rerunAbort.signal,
               previewPolicy,
+              protectedContacts: params.protectedContacts,
             });
             // Provider/timeout/invalid structured output used to return only
             // deterministic findings (often []). That looked like “LLM found
