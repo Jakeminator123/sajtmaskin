@@ -13,6 +13,8 @@ const isLiveReviewEnabledMock = vi.hoisted(() => vi.fn(() => false));
 const persistLiveReviewJpegMock = vi.hoisted(() =>
   vi.fn(async () => "https://blob.example/live-review.jpg"),
 );
+const probeCustomerControlMock = vi.hoisted(() => vi.fn());
+const collectCustomerRenderObservationMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/capture/browser", () => ({
   launchCaptureBrowser: launchCaptureBrowserMock,
@@ -33,7 +35,13 @@ vi.mock("@/lib/gen/verify/live-review", async (importOriginal) => {
     persistLiveReviewJpeg: persistLiveReviewJpegMock,
   };
 });
+vi.mock("./customer-render-browser", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./customer-render-browser")>(),
+  probeCustomerControl: probeCustomerControlMock,
+  collectCustomerRenderObservation: collectCustomerRenderObservationMock,
+}));
 
+import { createCustomerRenderPlan } from "./customer-render-evidence";
 import {
   detectNextErrorOverlayInBrowser,
   evaluateBrowserRuntimeIssues,
@@ -1048,6 +1056,39 @@ describe("runProductPostcheck browser-startpunkt", () => {
     expect(launchCaptureBrowserMock).toHaveBeenCalledTimes(1);
     expect(result.skipped).toBe(false);
     expect(result.skippedReason).toBeNull();
+  });
+
+  it.each([
+    ["changed", "changed", "passed"],
+    ["no_change", "unobserved", "unverified"],
+  ] as const)("binder kontrollbevis %s/%s till orderns kontroll i produktkvittot", async (pointer, keyboardReducedMotion, status) => {
+    const snapshot = {
+      anchors: [], images: [], forms: [],
+      ctas: ["Efter service", "Före service", "Annat filter"].map((text) => ({ text, tag: "button" })),
+    };
+    const desktop = fakePage([liveBootProbe, snapshot, false, []]);
+    const mobile = fakePage([{ status: "not_applicable" }, false]);
+    mobile.goto.mockImplementation(async () => ({ ok: () => true, text: async () => "" }) as never);
+    launchCaptureBrowserMock.mockResolvedValue({
+      newPage: vi.fn().mockResolvedValueOnce(desktop).mockResolvedValueOnce(mobile),
+      close: vi.fn(async () => {}),
+    });
+    collectCustomerRenderObservationMock.mockImplementation(async ({ expectedRoute, viewport }) =>
+      ({ route: expectedRoute, viewport, openingHours: false, present: [1] }));
+    probeCustomerControlMock.mockResolvedValueOnce({ route: "/", label: "Efter service", pointer, keyboardReducedMotion,
+      ...(pointer === "changed" && { handlerLabels: ["Före service", "Efter service"] }) });
+    const prompt = 'Lägg till två kontroller "Före service" och "Efter service" som byter kurva. Behåll kontakt via verkstad@tennochton.example.';
+    const result = await runProductPostcheck({ previewUrl: previewSession.previewUrl, chatId: "chat_1", versionId: "v1",
+      customerRenderPlan: createCustomerRenderPlan({ prompt, isFollowUp: true, knownRoutes: ["/"] }) });
+
+    expect(probeCustomerControlMock).toHaveBeenCalledWith(expect.objectContaining({
+      route: "/", labels: ["Före service", "Efter service"],
+    }));
+    expect(result.customerRender).toMatchObject({ status, control: { pointer, keyboardReducedMotion } });
+    const warnedLabels = result.warnings.filter(({ code }) => code === "cta_no_handler").map(({ text }) => text);
+    expect(warnedLabels).toContain("Annat filter");
+    expect(warnedLabels.includes("Efter service")).toBe(pointer !== "changed");
+    expect(warnedLabels.includes("Före service")).toBe(pointer !== "changed");
   });
 
   it.each([

@@ -1,0 +1,189 @@
+import type { Browser, BrowserContext } from "playwright-core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { openCustomerProbePage, probeCustomerControl, provesCustomerControl } from "./customer-render-browser";
+import { createCustomerRenderPlan } from "./customer-render-evidence";
+
+vi.mock("@/lib/capture/browser", () => ({
+  applyCaptureRequestGate: vi.fn(),
+  buildCaptureHostGate: () => async () => true,
+}));
+
+const previewUrl = "https://p-0123456789abcdef0123.vm.sajtmaskin.com/chat_1";
+const signalOrder = 'Förädla bara startsidans öppningssektion till en modern, redaktionell tolkning av en restaurerad analog mätpanel. Låt rubrik och text stå till vänster och en egen signalillustration stå till höger på desktop. Stapla naturligt på mobil. Lägg i signalillustrationen två tydliga kontroller "Före service" och "Efter service" som faktiskt byter kurva och läsbart statusläge med mus och tangentbord. Använd befintlig kod, SVG och CSS utan nya npm-beroenden. Sätt den synliga huvudrubriken exakt till "När ljudet får nytt liv" i samma öppningssektion eftersom förra ändringen inte sparades. Behåll ordmärket Tenn & Ton, menyn och ankaren, "Se hur vi jobbar", 399 kr, 7–10 arbetsdagar och verkstad@tennochton.example. Lämna övriga sektioners innehåll och form orörda.';
+
+function probeBrowser(fixture: { reducedMotion?: (value: string | undefined) => void; wait?: (ms: number) => void } = {}) {
+  const context = {
+    route: vi.fn<BrowserContext["route"]>(),
+    routeWebSocket: vi.fn<BrowserContext["routeWebSocket"]>(),
+  };
+  const page = {
+    context: () => context,
+    close: vi.fn(async () => {}),
+    goto: async () => ({ ok: () => true }),
+    url: () => previewUrl,
+    waitForLoadState: async () => {},
+    waitForTimeout: async (ms: number) => fixture.wait?.(ms),
+    evaluate: async <T>(evaluate: () => T) => evaluate(),
+    locator: (selector: string) => {
+      const elements = () => Array.from(document.querySelectorAll<HTMLElement>(selector));
+      return {
+        evaluateAll: async <T, A>(evaluate: (items: HTMLElement[], arg: A) => T, arg: A) => evaluate(elements(), arg),
+        nth: (index: number) => ({
+          evaluate: async <T>(evaluate: (el: HTMLElement) => T) => evaluate(elements()[index]!),
+          click: async () => elements()[index]?.click(),
+          focus: async () => elements()[index]?.focus(),
+        }),
+      };
+    },
+    keyboard: { press: async () => (document.activeElement as HTMLElement | null)?.click() },
+  };
+  const browser = {
+    newPage: async (options: { reducedMotion?: string }) => {
+      fixture.reducedMotion?.(options.reducedMotion);
+      return page;
+    },
+  } as unknown as Browser;
+  return { browser, context };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.querySelector("[data-probe-script]")?.remove();
+  document.body.replaceChildren();
+});
+
+describe("customer render interaction probes", () => {
+  it("only receives same-preview HMR before activation and closes both channels before input", async () => {
+    const { browser, context } = probeBrowser();
+    const opened = await openCustomerProbePage({ browser, previewUrl, route: "/", deadlineAt: Date.now() + 2_000,
+      reducedMotion: "no-preference" });
+    expect(opened).not.toBeNull();
+    const socketGate = context.routeWebSocket.mock.calls[0]![1];
+    const httpGate = context.route.mock.calls[0]![1]!;
+    const upstream = { close: vi.fn(async () => {}), onMessage: vi.fn(), send: vi.fn() };
+    const socket = {
+      url: () => previewUrl.replace(/^https:/, "wss:") + "/_next/hmr?id=web",
+      protocols: () => [],
+      close: vi.fn(async () => {}),
+      connectToServer: vi.fn(() => upstream),
+      onMessage: vi.fn(),
+      send: vi.fn(),
+    };
+    const wrongPath = { ...socket, url: () => "wss://p-0123456789abcdef0123.vm.sajtmaskin.com/other/_next/hmr",
+      close: vi.fn(), connectToServer: vi.fn() };
+    const invalidHandshake = { ...socket, url: () => socket.url() + "&forward=other",
+      close: vi.fn(), connectToServer: vi.fn() };
+    await socketGate(wrongPath as never);
+    await socketGate(invalidHandshake as never);
+    expect(wrongPath.close).toHaveBeenCalledOnce();
+    expect(invalidHandshake.close).toHaveBeenCalledOnce();
+    await socketGate(socket as never);
+    expect(socket.connectToServer).toHaveBeenCalledOnce();
+    socket.onMessage.mock.calls[0]![0]("client payload");
+    upstream.onMessage.mock.calls[0]![0]("server hydration frame");
+    expect(upstream.send).not.toHaveBeenCalled();
+    expect(socket.send).toHaveBeenCalledWith("server hydration frame");
+
+    const request = (method: string) => ({ abort: vi.fn(), fallback: vi.fn(), request: () => ({
+      url: () => previewUrl + "/app.js", method: () => method,
+    }) });
+    const safeRead = request("GET");
+    const unsafeWrite = request("POST");
+    await httpGate(safeRead as never, safeRead.request() as never);
+    await httpGate(unsafeWrite as never, unsafeWrite.request() as never);
+    expect(safeRead.fallback).toHaveBeenCalledOnce();
+    expect(unsafeWrite.abort).toHaveBeenCalledOnce();
+    await opened!.sealNetwork();
+    expect(socket.close).toHaveBeenCalledOnce();
+    expect(upstream.close).toHaveBeenCalledOnce();
+    const lateRead = request("GET");
+    await httpGate(lateRead as never, lateRead.request() as never);
+    await socketGate(socket as never);
+    expect(lateRead.abort).toHaveBeenCalledOnce();
+    expect(socket.connectToServer).toHaveBeenCalledOnce();
+    upstream.onMessage.mock.calls[0]![0]("late server frame");
+    expect(socket.send).toHaveBeenCalledOnce();
+  });
+
+  it.each(["ready", "dead", "unhydrated"] as const)("checks the ordered control on the %s DOM", async (mode) => {
+    let clock = 0;
+    let elapsed = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    vi.spyOn(Element.prototype, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList);
+    const script = document.createElement("script");
+    script.src = "/chat_1/_next/static/chunk.js";
+    script.setAttribute("data-probe-script", "");
+    document.head.append(script);
+    const clicks: string[] = [];
+    const signals: Array<{ status: string | null; path: string | null }> = [];
+    const { browser } = probeBrowser({
+      reducedMotion: (modality) => {
+        elapsed = 0;
+        vi.stubGlobal("matchMedia", () => ({ matches: modality === "reduce" }));
+        document.body.innerHTML = `
+          <main>
+            <button type="button" aria-pressed="false">Visa instrumentbild</button>
+            <section aria-label="Mätpanel">
+              <button type="button" aria-pressed="true">Före service</button>
+              <button type="button" aria-pressed="false">Efter service</button>
+              <p role="status">Ojämn signal</p>
+              <svg><path d="M0 0 L1 5" /></svg>
+            </section>
+          </main>`;
+        for (const element of document.querySelectorAll<HTMLElement>("main,button")) {
+          Object.defineProperty(element, "innerText", { get: () => element.textContent ?? "" });
+        }
+        for (const button of document.querySelectorAll("button")) {
+          button.addEventListener("click", () => clicks.push(button.textContent!));
+        }
+        const decoy = document.querySelector("button")!;
+        Object.defineProperty(decoy, "__reactProps$fixture", { value: { onClick: () => {} } });
+      },
+      wait: (ms) => {
+        clock += ms;
+        elapsed += ms;
+        if (mode === "unhydrated" || elapsed !== 300) return;
+        const panel = document.querySelector("section")!;
+        const [before, after] = panel.querySelectorAll("button");
+        const reset = () => {
+          before!.setAttribute("aria-pressed", "true");
+          after!.setAttribute("aria-pressed", "false");
+        };
+        Object.defineProperty(before, "__reactProps$fixture", { value: { onClick: reset } });
+        before!.addEventListener("click", reset);
+        const onClick = () => {
+          if (mode === "dead") return;
+          before!.setAttribute("aria-pressed", "false");
+          after!.setAttribute("aria-pressed", "true");
+          const status = panel.querySelector('[role="status"]')!;
+          const path = panel.querySelector("path")!;
+          status.textContent = "Jämn signal";
+          path.setAttribute("d", "M0 0 L1 1");
+          signals.push({ status: status.textContent, path: path.getAttribute("d") });
+        };
+        Object.defineProperty(after, "__reactProps$fixture", { value: { onClick } });
+        after!.addEventListener("click", onClick);
+      },
+    });
+    const plan = createCustomerRenderPlan({ prompt: signalOrder, isFollowUp: true, knownRoutes: ["/"] });
+    expect(plan.controlLabels).toEqual(["Före service", "Efter service"]);
+    const evidence = await probeCustomerControl({ browser, previewUrl, route: plan.controlRoute!,
+      labels: plan.controlLabels, deadlineAt: 15_000 });
+    if (mode === "unhydrated") {
+      expect(evidence).toBeNull();
+      expect(clicks).toEqual([]);
+      return;
+    }
+    const outcome = mode === "ready" ? "changed" : "no_change";
+    expect(evidence).toMatchObject({ label: "Efter service", pointer: outcome, keyboardReducedMotion: outcome });
+    expect(provesCustomerControl(evidence, "Efter service", "/")).toBe(mode === "ready");
+    expect(provesCustomerControl(evidence, "Före service", "/")).toBe(mode === "ready");
+    expect(provesCustomerControl(evidence, "Visa instrumentbild", "/")).toBe(false);
+    expect(clicks).toEqual(["Efter service", "Efter service"]);
+    expect(signals).toEqual(mode === "ready"
+      ? [{ status: "Jämn signal", path: "M0 0 L1 1" }, { status: "Jämn signal", path: "M0 0 L1 1" }]
+      : []);
+  });
+});

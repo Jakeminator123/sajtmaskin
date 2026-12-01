@@ -1,7 +1,8 @@
-import type { Browser, Page } from "playwright-core";
+import type { Browser, Locator, Page, WebSocketRoute } from "playwright-core";
 
 import { emailLiterals } from "@/lib/builder/customer-contact-order";
-import { applyCaptureRequestGate } from "@/lib/capture/browser";
+import { applyCaptureRequestGate, buildCaptureHostGate } from "@/lib/capture/browser";
+import { isTrustedCaptureDnsHost } from "@/lib/capture/preview-allowlist";
 import { observeCustomerRender, type CustomerRenderObservation, type CustomerRenderPlan } from "./customer-render-evidence";
 
 export function customerSiteRoute(previewUrl: string, pageUrl: string): string | null {
@@ -127,17 +128,20 @@ export type CustomerControlEvidence = {
   route: string;
   pointer: "changed" | "no_change" | "unobserved";
   keyboardReducedMotion: "changed" | "no_change" | "unobserved";
+  handlerLabels?: string[];
 };
 
 export function provesCustomerControl(
   evidence: CustomerControlEvidence | null, label: string | null | undefined, route: string,
 ): boolean {
-  return Boolean(evidence && label && evidence.route === route &&
-    evidence.label.toLowerCase() === label.trim().replace(/\s+/g, " ").toLowerCase() &&
-    (evidence.pointer === "changed" || evidence.keyboardReducedMotion === "changed"));
+  if (!evidence || !label || evidence.route !== route) return false;
+  const wanted = label.trim().replace(/\s+/g, " ").toLowerCase();
+  return Boolean(evidence.handlerLabels?.some((name) => name.toLowerCase() === wanted) ||
+    (evidence.label.toLowerCase() === wanted &&
+      (evidence.pointer === "changed" || evidence.keyboardReducedMotion === "changed")));
 }
 
-/** Same-origin GET/HEAD is needed to render. Inputs run with both network channels closed. */
+/** Same-origin GET/HEAD and receive-only preview HMR can prepare the DOM. */
 export async function openCustomerProbePage(input: {
   browser: Browser;
   previewUrl: string;
@@ -145,13 +149,14 @@ export async function openCustomerProbePage(input: {
   deadlineAt: number;
   reducedMotion: "reduce" | "no-preference";
   viewport?: { width: number; height: number };
-}): Promise<{ page: Page; sealNetwork: () => void } | null> {
+}): Promise<{ page: Page; sealNetwork: () => Promise<void> } | null> {
   const targetUrl = customerRouteUrl(input.previewUrl, input.route);
   if (!targetUrl || input.deadlineAt <= Date.now()) return null;
   let page: Page | undefined;
   let loaded = false;
   let inputStarted = false;
-  const timeout = () => Math.min(2_500, Math.max(1, input.deadlineAt - Date.now()));
+  const sockets: WebSocketRoute[] = [];
+  const timeout = () => Math.min(3_500, Math.max(1, input.deadlineAt - Date.now()));
   try {
     page = await input.browser.newPage({
       viewport: input.viewport ?? { width: 1440, height: 900 },
@@ -161,7 +166,24 @@ export async function openCustomerProbePage(input: {
     });
     await applyCaptureRequestGate(page);
     const origin = new URL(input.previewUrl).origin;
-    await page.context().routeWebSocket("**/*", (socket) => socket.close());
+    const hostAllowed = buildCaptureHostGate();
+    await page.context().routeWebSocket("**/*", async (socket) => {
+      const url = new URL(socket.url());
+      if (url.protocol !== "wss:" || socket.protocols().length || inputStarted ||
+          !isTrustedCaptureDnsHost(url.hostname)) return socket.close();
+      const ids = url.searchParams.getAll("id");
+      if (ids.length > 1 || [...url.searchParams.keys()].some((key) => key !== "id") ||
+          (ids.length === 1 && !/^[a-z0-9._-]{1,128}$/i.test(ids[0]!))) return socket.close();
+      url.protocol = "https:";
+      if (url.origin !== origin || customerSiteRoute(input.previewUrl, url.href) !== "/_next/hmr" ||
+          !(await hostAllowed(url.hostname)) || inputStarted || sockets.length >= 4) return socket.close();
+      // The preview needs server HMR frames to attach Next client handlers.
+      // Application messages never travel upstream, even before activation.
+      socket.onMessage(() => {});
+      const upstream = socket.connectToServer();
+      upstream.onMessage((message) => { if (!inputStarted) socket.send(message); });
+      sockets.push(socket, upstream);
+    });
     await page.context().route("**/*", (route) => {
       const request = route.request();
       return inputStarted || !["GET", "HEAD"].includes(request.method()) ||
@@ -170,16 +192,42 @@ export async function openCustomerProbePage(input: {
         ? route.abort("blockedbyclient")
         : route.fallback();
     });
-    const response = await page.goto(targetUrl, { waitUntil: "load", timeout: timeout() });
+    const response = await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: timeout() });
     if (!response?.ok() || customerSiteRoute(input.previewUrl, page.url()) !== input.route) return null;
     await page.waitForLoadState("networkidle", { timeout: Math.min(timeout(), 750) }).catch(() => undefined);
     loaded = true;
-    return { page, sealNetwork: () => { inputStarted = true; } };
+    return { page, async sealNetwork() {
+      inputStarted = true;
+      // No action runs until every established socket has been closed.
+      await Promise.all(sockets.map((socket) => socket.close()));
+    } };
   } catch {
     return null;
   } finally {
     if (!loaded) await page?.close().catch(() => undefined);
   }
+}
+
+const TARGET_READY_BUDGET_MS = 6_000;
+
+/** Re-resolve the exact target while Next replaces its server-rendered DOM. */
+export async function waitForCustomerProbeTarget<T extends { target: Locator }>(
+  page: Page,
+  locate: () => Promise<T | null>,
+  deadlineAt: number,
+): Promise<T | null> {
+  const until = Math.min(deadlineAt, Date.now() + TARGET_READY_BUDGET_MS);
+  while (Date.now() < until) {
+    const candidate = await locate().catch(() => null);
+    if (candidate && await candidate.target.evaluate((element) => {
+      if (!element.ownerDocument.querySelector("script[src*='/_next/']")) return true;
+      return Object.getOwnPropertyNames(element).some((key) => key.startsWith("__reactProps$"));
+    }, undefined, { timeout: Math.max(1, Math.min(300, until - Date.now())) }).catch(() => false)) {
+      return candidate;
+    }
+    if (Date.now() < until) await page.waitForTimeout(Math.max(1, Math.min(100, until - Date.now())));
+  }
+  return null;
 }
 
 // Scope intentionally limited to tabs and labelled filter/state controls. The
@@ -188,6 +236,7 @@ export async function probeCustomerControl(input: {
   browser: Browser;
   previewUrl: string;
   route: string;
+  labels?: readonly string[];
   deadlineAt: number;
 }): Promise<CustomerControlEvidence | null> {
   if (input.deadlineAt - Date.now() < 1_000) return null;
@@ -200,7 +249,7 @@ export async function probeCustomerControl(input: {
   async function activate(
     modality: "pointer" | "keyboard",
     labelFromPointer?: string,
-  ): Promise<{ label: string; outcome: Outcome } | null> {
+  ): Promise<{ label: string; outcome: Outcome; handlerLabels?: string[] } | null> {
     if (Date.now() >= input.deadlineAt) return null;
     // Each input modality uses a new context. A click can schedule delayed work.
     const opened = await openCustomerProbePage({ ...input, reducedMotion: modality === "keyboard" ? "reduce" : "no-preference" });
@@ -208,26 +257,30 @@ export async function probeCustomerControl(input: {
     const { page, sealNetwork } = opened;
     try {
       const candidates = page.locator(selector);
-      const candidate = await candidates.evaluateAll((elements, labelFromPointer) => {
-        const risky = /betala|payment|köp|purchase|checkout|boka|book|skicka|send|submit|order|radera|delete|logga|sign.in|sign.up/i;
-        const labelled = elements.map((element, index) => {
-          const button = element as HTMLButtonElement;
-          const label = (button.innerText || button.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
-          const isSelected = button.getAttribute("aria-pressed") === "true" || button.getAttribute("aria-selected") === "true";
-          if (!label || label.length > 80 || risky.test(label) || button.disabled || isSelected ||
-              button.getAttribute("aria-disabled") === "true" || button.tabIndex < 0 ||
-              button.closest("a,form,[inert],[hidden],[aria-hidden='true'],[data-demo-only]") ||
-              !button.getClientRects().length || getComputedStyle(button).visibility !== "visible") return null;
-          return { label, index };
-        });
-        const visibleControls = Array.from(document.querySelectorAll<HTMLElement>("a,button"))
-          .filter((element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible")
-          .map((element) => (element.innerText || element.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").toLowerCase());
-        return labelled.find((row) => row && (!labelFromPointer || labelFromPointer === row.label) &&
-          visibleControls.filter((label) => label === row.label.toLowerCase()).length === 1) ?? null;
-      }, labelFromPointer);
-      if (!candidate || Date.now() >= input.deadlineAt) return null;
-      const control = candidates.nth(candidate.index);
+      const ready = await waitForCustomerProbeTarget(page, async () => {
+        const candidate = await candidates.evaluateAll((elements, options) => {
+          const risky = /betala|payment|köp|purchase|checkout|boka|book|skicka|send|submit|order|radera|delete|logga|sign.in|sign.up/i;
+          const labelled = elements.map((element, index) => {
+            const button = element as HTMLButtonElement;
+            const label = (button.innerText || button.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
+            const isSelected = button.getAttribute("aria-pressed") === "true" || button.getAttribute("aria-selected") === "true";
+            if (!label || label.length > 80 || risky.test(label) || button.disabled || isSelected ||
+                button.getAttribute("aria-disabled") === "true" || button.tabIndex < 0 ||
+                button.closest("a,form,[inert],[hidden],[aria-hidden='true'],[data-demo-only]") ||
+                !button.getClientRects().length || getComputedStyle(button).visibility !== "visible") return null;
+            return { label, index };
+          });
+          const visibleControls = Array.from(document.querySelectorAll<HTMLElement>("a,button"))
+            .filter((element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible")
+            .map((element) => (element.innerText || element.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").toLowerCase());
+          return labelled.find((row) => row && (!options.labelFromPointer || options.labelFromPointer === row.label) &&
+            (!options.labels?.length || options.labels.some((label) => label.toLowerCase() === row.label.toLowerCase())) &&
+            visibleControls.filter((label) => label === row.label.toLowerCase()).length === 1) ?? null;
+        }, { labelFromPointer, labels: input.labels });
+        return candidate ? { label: candidate.label, target: candidates.nth(candidate.index) } : null;
+      }, input.deadlineAt);
+      if (!ready || customerSiteRoute(input.previewUrl, page.url()) !== input.route || Date.now() >= input.deadlineAt) return null;
+      const { label, target: control } = ready;
       const effect = (current: Page) => current.evaluate(() => {
         const root = document.querySelector<HTMLElement>("main") ?? document.body;
         const states = Array.from(root.querySelectorAll<HTMLElement>("[aria-selected],[aria-pressed],details[open]"))
@@ -235,22 +288,42 @@ export async function probeCustomerControl(input: {
           .map((element) => [element.innerText.slice(0, 100), element.getAttribute("aria-selected"), element.getAttribute("aria-pressed"), element.hasAttribute("open")]);
         return JSON.stringify([root.innerText.slice(0, 14_000), states]);
       });
-      const label = candidate.label;
+      await sealNetwork();
       const before = await effect(page);
-      sealNetwork();
       if (modality === "pointer") {
         await control.click({ timeout: timeout() });
       } else {
         const reduced = await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
         if (!reduced) return { label, outcome: "unobserved" };
         await control.focus({ timeout: timeout() });
-        if (!await control.evaluate((element) => document.activeElement === element)) return { label, outcome: "unobserved" };
+        if (!await control.evaluate((element) => document.activeElement === element, undefined, { timeout: timeout() })) {
+          return { label, outcome: "unobserved" };
+        }
         await page.keyboard.press("Enter");
       }
       // React and other delegated handlers may update on a later frame.
       for (let attempt = 0; attempt < 4 && Date.now() < input.deadlineAt; attempt += 1) {
         if (customerSiteRoute(input.previewUrl, page.url()) !== input.route) return { label, outcome: "unobserved" };
-        if (await effect(page) !== before) return { label, outcome: "changed" };
+        if (await effect(page) !== before && await control.evaluate((element) =>
+          element.getAttribute("aria-pressed") !== "false" && element.getAttribute("aria-selected") !== "false",
+        undefined, { timeout: timeout() })) {
+          // A successful probe can also disprove an earlier "no handler" warning
+          // on another explicitly ordered state control without clicking it.
+          const handlerLabels = input.labels?.length ? await candidates.evaluateAll((elements, labels) => {
+            const visible = Array.from(document.querySelectorAll<HTMLElement>("a,button"))
+              .filter((element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible")
+              .map((element) => ({ element, label: (element.innerText || element.getAttribute("aria-label") || "")
+                .trim().replace(/\s+/g, " ").toLowerCase() }));
+            return labels.flatMap((label) => {
+              const matches = visible.filter((entry) => entry.label === label.toLowerCase());
+              if (matches.length !== 1 || !elements.includes(matches[0]!.element)) return [];
+              const element = matches[0]!.element as unknown as Record<string, { onClick?: unknown }>;
+              const key = Object.getOwnPropertyNames(element).find((name) => name.startsWith("__reactProps$"));
+              return key && typeof element[key]?.onClick === "function" ? [label] : [];
+            });
+          }, input.labels).catch(() => []) : undefined;
+          return { label, outcome: "changed", handlerLabels };
+        }
         await page.waitForTimeout(100);
       }
       return { label, outcome: Date.now() < input.deadlineAt ? "no_change" : "unobserved" };
@@ -264,6 +337,7 @@ export async function probeCustomerControl(input: {
   const pointer = await activate("pointer");
   const keyboard = await activate("keyboard", pointer?.label);
   const label = pointer?.label ?? keyboard?.label;
+  const handlerLabels = [...new Set([...(pointer?.handlerLabels ?? []), ...(keyboard?.handlerLabels ?? [])])];
   return label ? { label, route: input.route, pointer: pointer?.outcome ?? "unobserved",
-    keyboardReducedMotion: keyboard?.outcome ?? "unobserved" } : null;
+    keyboardReducedMotion: keyboard?.outcome ?? "unobserved", ...(handlerLabels.length && { handlerLabels }) } : null;
 }
