@@ -191,6 +191,26 @@ describe("structural element guard", () => {
     expect(result.warnings).toEqual([]);
   });
 
+  it("keeps a form when the file it moved to was itself rejected", () => {
+    const originalContact = tsx("app/contact/page.tsx", "<main><form><input /></form></main>");
+    const originalHelp = tsx("app/help/page.tsx", '<main><iframe src="/help" /></main>');
+    const contact = { ...originalContact, content: "<main>Ring oss.</main>" };
+    const help = { ...originalHelp, content: "<main><form><input /></form></main>" };
+    const independent = tsx("app/about/page.tsx", "<main>Om oss</main>");
+
+    const { files, warnings } = mergeVersionFilesWithWarnings(
+      [originalContact, originalHelp], [contact, help, independent], guard,
+    );
+
+    expect(files).toEqual([independent, originalContact, originalHelp]);
+    expect(warnings.filter(({ type }) => type === "structural-elements-dropped")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ file: contact.path, droppedElements: [{ kind: "form", label: "form" }] }),
+        expect.objectContaining({ file: help.path, droppedElements: [{ kind: "iframe", label: "<iframe> embed" }] }),
+      ]),
+    );
+  });
+
   it("keeps the previous form when a changed document only shows it as a string", () => {
     const previous = [tsx("app/contact/page.tsx", "<form><input /></form>")];
     const page = tsx("app/contact/page.tsx", "<main>Ring oss.</main>");

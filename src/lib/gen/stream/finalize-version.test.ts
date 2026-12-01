@@ -2685,7 +2685,24 @@ export default function Page() {
 
   describe("follow-up file completeness", () => {
     const page = parseCodeProject(BASIC_GENERATED_CONTENT).files[0];
-    const shorterPage = { ...page, content: "export default function Page() { return <main>Acme</main>; }" };
+    const shorterPage = {
+      ...page,
+      content: [
+        "export default function Page() { return <main>",
+        "<h1>Acme works with independent shops</h1>",
+        "<p>Open your store, send customers an appointment link, and follow each booking from one shared calendar.</p>",
+        "<p>Our team helps you import existing bookings and teaches your colleagues how to update opening hours.</p>",
+        '<a href="/contact">Book a call with Acme</a>',
+        "</main>; }",
+      ].join("\n"),
+    };
+    const previousPage = {
+      ...page,
+      content: shorterPage.content.replace(
+        "</main>",
+        `<section><h2>Old directory</h2><p>${"Archived details for shops that no longer use Acme. ".repeat(20)}</p></section></main>`,
+      ),
+    };
     const newFile = {
       path: "components/new-banner.tsx", language: "tsx",
       content: "export function NewBanner() { return <aside>News</aside>; }",
@@ -2699,7 +2716,7 @@ export default function Page() {
       model: "gpt-5.4",
       resolvedScaffold: null,
       urlMap: {},
-      previousFiles: [page, previousBanner],
+      previousFiles: [previousPage, previousBanner],
       previousVersionId: "ver_previous",
     };
 

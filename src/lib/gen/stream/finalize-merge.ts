@@ -388,7 +388,15 @@ export function mergeGeneratedProjectFiles({
   });
 
   if (hasMergeablePrevious) {
-    const mergeResult = mergeVersionFilesWithWarnings(previousFiles!, generatedFiles, {
+    const preservedVerbatim = capturePreservedDossierVerbatimSnapshot({
+      previousFiles: previousFiles!,
+      preservedDossiers: effectivePreservedDossiers,
+    });
+    // Frozen paths will keep their previous bytes. Ignore rewrites of their
+    // exact paths, but leave aliases for the dossier collision checks to reject.
+    const preservedPaths = new Set([...preservedVerbatim.byIdentity.values()].map(({ path }) => path));
+    const followUpFiles = generatedFiles.filter(({ path }) => !preservedPaths.has(path));
+    const mergeResult = mergeVersionFilesWithWarnings(previousFiles!, followUpFiles, {
       checkCompleteness: true,
       rejectDroppedStructuralElements: true,
     });
@@ -399,6 +407,11 @@ export function mergeGeneratedProjectFiles({
         warnings: mergeResult.warnings,
       });
     }
+    assertCompatibleDossierOutputClaims({
+      files: mergeResult.files,
+      selectedDossiers: selectedDossiers ?? [],
+      preservedVerbatim,
+    });
     if (mergeResult.incompleteFiles?.length) {
       // Supply the complete proposal as repair context. Policy, stubs and other
       // transforms run only once a genuinely complete candidate is available.
@@ -412,15 +425,6 @@ export function mergeGeneratedProjectFiles({
         crossFileStubs: [],
       };
     }
-    const preservedVerbatim = capturePreservedDossierVerbatimSnapshot({
-      previousFiles: previousFiles!,
-      preservedDossiers: effectivePreservedDossiers,
-    });
-    assertCompatibleDossierOutputClaims({
-      files: mergeResult.files,
-      selectedDossiers: selectedDossiers ?? [],
-      preservedVerbatim,
-    });
     const canonicalInstall = applyDossierVerbatimPolicy({
       llmFiles: mergeResult.files,
       selectedDossiers: selectedDossiers ?? [],
