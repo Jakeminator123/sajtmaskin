@@ -37,6 +37,7 @@ const promptMetaSchema = z
       filesRevision: z.string().regex(/^[0-9a-f]{32}$/),
     }).optional(),
     heroCorrectionFilesRevision: z.string().regex(/^[0-9a-f]{32}$/).optional(),
+    postBuildRepairFilesRevision: z.string().regex(/^[0-9a-f]{32}$/).optional(),
     promptOriginal: z.string().max(MAX_PROMPT_META_TEXT_CHARS).optional(),
     promptFormatted: z.string().max(MAX_PROMPT_META_TEXT_CHARS).optional(),
     promptAssistModel: z.string().max(MAX_PROMPT_META_LABEL_CHARS).optional(),

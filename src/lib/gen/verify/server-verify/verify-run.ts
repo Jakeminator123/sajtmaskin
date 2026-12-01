@@ -954,8 +954,8 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
             ? "Designläge: typecheck-varning (advisory) — previewen renderar; server-verify promotade utan repair."
             : "Server verify failed.",
         meta: advisoryPromoted
-          ? { ...qualityGateMeta, advisory: true, failedChecks: ["typecheck"] }
-          : qualityGateMeta,
+          ? { ...qualityGateMeta, filesRevision, advisory: true, failedChecks: ["typecheck"] }
+          : { ...qualityGateMeta, filesRevision },
       },
     ]).catch((err) => {
       console.warn("[server-verify] Failed to persist quality gate summary log:", err);

@@ -124,7 +124,7 @@ describe("resolveAgentActionConsent", () => {
     });
   });
 
-  it("lets a build-result turn carry the mission on when the provider bound it", () => {
+  it("binds a post-build turn only to a verified repair", () => {
     const messages = [
       msg("u1", "user", "Byt rubriken till Välkommen", { allowBuild: true }),
       msg("a1", "assistant", "Bygget startar."),
@@ -132,6 +132,7 @@ describe("resolveAgentActionConsent", () => {
         kind: "internal",
         allowBuild: true,
         missionTurnId: "u1",
+        postBuildRepair: { chatId: "chat-1", versionId: "v1", filesRevision: "r1" },
       }),
       msg("a2", "assistant", ""),
     ];
@@ -139,17 +140,24 @@ describe("resolveAgentActionConsent", () => {
       allowed: true,
       missionTurnId: "u1",
       userTurnId: "d1",
+      repairOnly: true,
     });
+    expect(isAgentActionConsentLive(messages, "a2", "request_repair")).toBe(true);
+    expect(isAgentActionConsentLive(messages, "a2", "start_build")).toBe(false);
+    expect(isAgentActionConsentLive(messages, "a2", "apply_quick_edit")).toBe(false);
+    const later = [...messages, msg("u2", "user", "Byt rubrik", { allowBuild: true })];
+    expect(isAgentActionConsentLive(later, "a2", "request_repair")).toBe(false);
   });
 
   it("ends a carried mission when its own turn has lost consent (Fråga, stopp)", () => {
     const messages = [
       msg("u1", "user", "Byt rubriken till Välkommen", { allowBuild: false }),
       msg("a1", "assistant", "Bygget startar."),
-      msg("d1", "user", "[Byggresultat] Builderturen är klar.", {
+      msg("d1", "user", "[Byggresultat] Builderturen är misslyckad.", {
         kind: "internal",
         allowBuild: true,
         missionTurnId: "u1",
+        postBuildRepair: { chatId: "chat-1", versionId: "v1", filesRevision: "r1" },
       }),
       msg("a2", "assistant", ""),
     ];
@@ -202,6 +210,12 @@ describe("uppdragets budget", () => {
     expect(claimMissionAction("u1", "digest-1")).toBe(true);
   });
 
+  it("reserves at most one repair across post-build turns in the same mission", () => {
+    expect(claimMissionAction("u1", "digest-1", true)).toBe(true);
+    expect(claimMissionAction("u1", "digest-2", true)).toBe(false);
+    expect(claimMissionAction("u2", "digest-3", true)).toBe(true);
+  });
+
   it("keeps the budgets of two missions apart", () => {
     for (let step = 0; step < AGENT_MISSION_ACTION_BUDGET; step += 1) claimMissionAction("u1", `turn-${step}`);
     expect(remainingMissionActions("u2")).toBe(AGENT_MISSION_ACTION_BUDGET);
@@ -211,13 +225,13 @@ describe("uppdragets budget", () => {
   it("treats a spent budget as live consent for the action that spent it", () => {
     for (let step = 0; step < AGENT_MISSION_ACTION_BUDGET; step += 1) claimMissionAction("u1", `turn-${step}`);
     // Reservationen förbrukade budgeten; åtgärden som gjorde den får slutföras.
-    expect(isAgentActionConsentLive(messages, "a1")).toBe(true);
+    expect(isAgentActionConsentLive(messages, "a1", "start_build")).toBe(true);
   });
 
   it("stops a reserved action when the consent itself is revoked", () => {
     claimMissionAction("u1", "u1");
     const revoked = [msg("u1", "user", "Gör om kontaktsidan", { allowBuild: false }), messages[1]];
-    expect(isAgentActionConsentLive(revoked, "a1")).toBe(false);
+    expect(isAgentActionConsentLive(revoked, "a1", "start_build")).toBe(false);
   });
 });
 

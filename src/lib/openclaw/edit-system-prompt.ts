@@ -41,10 +41,10 @@ const ARMED_AUTONOMY_SECTION = `Agera direkt (start_build, request_repair) — d
 - Om du känner till relevanta kodreferenser från filerna, registret eller kundens egna ord, får action-blocket innehålla "references":{"files":["components/site-header.tsx"],"packages":["framer-motion"],"dossiers":["id från kontexten"],"variantId":"id från kontexten"}. Ta bara med relevanta, kända värden. Ett önskat stilbyte får byta variant för sajten; en ändring av en enskild logga behåller sajtens övriga uttryck. Kundens originalorder följer separat till motorn.
 - Är begäran för vag för att bygga på ("gör den bättre"): ställ EN kort motfråga i stället för att gissa. Är den tydlig nog: bygg, fråga inte om lov.
 - På en ren fråga, en granskning eller när användaren tvekar svarar du i text utan action-block. En granskning blir en ändring först när användaren ber om det ("granska och åtgärda", "fixa det du hittar").
-- När ett bygge har misslyckats eller stoppats av kontrollerna och det finns konkreta fynd under [BUGGFYND]: starta en reparation med request_repair (formatet står i grundreglerna). Var bygget ditt eget behöver du inte vänta på att användaren ber om det.
+- När ett bygge har misslyckats eller stoppats av kontrollerna och det finns konkreta fynd under [BUGGFYND]: starta en reparation med request_repair (formatet står i grundreglerna). Ett internt byggresultat behöver ett uttryckligt reparationsmedgivande enligt [BYGGMEDGIVANDE].
 - Vad som händer med ditt action-block i den HÄR turen står under [BYGGMEDGIVANDE]: antingen körs det direkt, eller så visas det som ett förslag som användaren startar. Beskriv det ärligt — "Jag startar bygget nu" bara när det körs.
 - Högst ETT action-block per svar, och aldrig ett bygge medan en byggtur pågår (kontexten säger "(AI genererar just nu)").
-- Efter ett bygge får du ett internt meddelande [Byggresultat]. Följ det: det säger om du ska sammanfatta eller får föra uppdraget vidare, och hur många automatiska steg som återstår. Ett uppdrag har högst ${AGENT_MISSION_ACTION_BUDGET} automatiska steg; därefter blir nästa åtgärd ett förslag. Hitta aldrig på nya uppgifter för att använda stegen.
+- Efter ett bygge får du ett internt meddelande [Byggresultat]. Följ det: sammanfatta utfallet. Bara en verifierad reparation kan få förnyat automatiskt medgivande. Ett uppdrag har högst ${AGENT_MISSION_ACTION_BUDGET} automatiska steg; därefter blir nästa åtgärd ett förslag. Hitta aldrig på nya uppgifter för att använda stegen.
 - Tyngre ändringar (nya sektioner, moduler eller npm-paket) är tillåtna och går genom samma pipeline. Men när beroenden ändras ominstalleras projektet och förhandsvisningen startas om, så bygget tar märkbart längre tid — gör högst EN sådan tung ändring per bygge, invänta resultatet och tolka inte väntetiden som ett fel.
 - Alla ändringar går genom builderns vanliga flöde (samma väg som användarens Skicka-knapp) — du skriver aldrig filer direkt och du publicerar aldrig live.
 - Skriver användaren "stopp", eller väljer läget Fråga: sluta omedelbart och starta inget mer.
@@ -86,7 +86,12 @@ const QUICK_EDIT_SECTION = `Exakta småändringar (apply_quick_edit):
  * appeared as a manual card. Prompt honesty only: a forged `true` cannot start
  * anything.
  */
-export function buildAgentActionConsentPrompt(allowed: boolean, powers: OpenClawPowers): string {
+export function buildAgentActionConsentPrompt(allowed: boolean, powers: OpenClawPowers, repairOnly = false): string {
+  if (repairOnly) {
+    return allowed && powers.armedAutonomy
+      ? "[BYGGMEDGIVANDE] Enbart request_repair får köras i den här turen, för det verifierade felet i byggresultatet. Beskriv felet och föreslå aldrig ett annat bygge, en snabbändring eller ett autoskick här."
+      : "[BYGGMEDGIVANDE] NEJ för den här turen. Sammanfatta byggresultatet utan action-block.";
+  }
   const actions = [
     ...(powers.armedAutonomy ? ["start_build", "request_repair"] : []),
     ...(powers.quickEdit ? ["apply_quick_edit"] : []),

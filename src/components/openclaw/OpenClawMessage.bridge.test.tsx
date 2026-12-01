@@ -7,7 +7,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
+import { AUTO_FIX_EVENT_NAME } from "@/lib/hooks/chat/auto-fix-events";
+import type { AutoFixPayload, SendMessageOutcome } from "@/lib/hooks/chat/types";
 import {
   registerBuilderBridge,
   resetBuilderBridgeForTests,
@@ -550,17 +551,17 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
     expect(hasMissionAwaitingResult(scopeKey)).toBe(false);
   });
 
-  it("för uppdraget vidare på ett byggresultat som providern bundit till uppdraget", async () => {
+  it("stoppar ett extra Tenn-bygge efter det godkända panelresultatet", async () => {
     grantPowers();
     const bridge = makeBridge();
     registerBuilderBridge(bridge);
-    const reply = startBuildReply("sb-continue");
+    const reply = startBuildReply("sb-continue", { turnId: "d-mission", originatingTurnId: "u-mission" });
     act(() => {
       useOpenClawStore.setState({
         messages: [
           userTurn("u-mission", "Gör om kontaktsidan"),
           { id: "a-first", role: "assistant", content: "Jag startar bygget.", timestamp: Date.now() },
-          userTurn("d-mission", "[Byggresultat] Builderturen är misslyckad.", "internal", {
+          userTurn("d-mission", "[Byggresultat] Builderturen är klar och godkänd (status: promoted). Versionen är v3.", "internal", {
             allowBuild: true,
             missionTurnId: "u-mission",
           }),
@@ -569,8 +570,50 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
       });
     });
     render(<OpenClawMessage msg={reply} />);
-    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText(/Bygget är startat/)).toBeTruthy();
+    await act(async () => { await Promise.resolve(); });
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Starta bygget" })).toBeNull();
+  });
+
+  it("skickar en verifierad reparation med rätt filrevision och ett uttryckligt återförsök", async () => {
+    grantPowers();
+    window.__SITEMASKIN_CONTEXT = { page: "builder", chatId: "chat_1", activeVersionId: "v3" };
+    const fetchVersions = vi.fn(async () => Response.json({ versions: [{ versionId: "v3" }] }));
+    vi.stubGlobal("fetch", fetchVersions);
+    const repair = { chatId: "chat_1", versionId: "v3", filesRevision: "rev3" };
+    const reply = {
+      ...startBuildReply("repair-reply", { turnId: "digest", originatingTurnId: "original" }),
+      content: 'Jag lagar det verifierade felet. <openclaw-action>{"type":"request_repair","label":"Laga panelen","reason":"Typecheck misslyckades"}</openclaw-action>',
+    };
+    const dispatched: AutoFixPayload[] = [];
+    const listen = (event: Event) => {
+      const payload = (event as CustomEvent<AutoFixPayload>).detail;
+      dispatched.push(payload);
+      payload.onComplete?.(dispatched.length === 1 ? null : { status: "started", via: "stream", versionId: "v4" });
+    };
+    window.addEventListener(AUTO_FIX_EVENT_NAME, listen);
+    try {
+      useOpenClawStore.setState({
+        messages: [
+          userTurn("original", "Lägg till signalpanelen"),
+          userTurn("digest", "[Byggresultat] Verifieringen misslyckades.", "internal", {
+            allowBuild: true, missionTurnId: "original", postBuildRepair: repair,
+          }),
+          reply,
+        ],
+      });
+      render(<OpenClawMessage msg={reply} />);
+      expect(await screen.findByText("Ingen sparad reparationsversion kunde bekräftas.")).toBeTruthy();
+      await waitFor(() => expect(dispatched).toHaveLength(1));
+      expect(dispatched[0]).toMatchObject({ chatId: "chat_1", versionId: "v3", postBuildRepairFilesRevision: "rev3" });
+      fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+      expect(await screen.findByText("Reparationen sparades som version v4.")).toBeTruthy();
+      expect(dispatched).toHaveLength(2);
+    } finally {
+      window.removeEventListener(AUTO_FIX_EVENT_NAME, listen);
+      delete window.__SITEMASKIN_CONTEXT;
+      vi.unstubAllGlobals();
+    }
   });
 
   it("gör nästa steg till ett förslag när uppdragets automatiska steg är slut", async () => {
@@ -585,7 +628,7 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
       useOpenClawStore.setState({
         messages: [
           userTurn("u-spent", "Gör om kontaktsidan"),
-          userTurn("d-spent", "[Byggresultat] Builderturen är klar.", "internal", {
+          userTurn("d-spent", "[Automatisk fortsättning] Begärt steg.", "internal", {
             allowBuild: true,
             missionTurnId: "u-spent",
           }),

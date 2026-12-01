@@ -516,6 +516,7 @@ export function useAutoFix(
   const autoFixHandlerRef = useRef<(payload: AutoFixPayload) => void>(() => {});
   const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingPayloadKeyRef = useRef<string | null>(null);
+  const pendingCompletionRef = useRef<AutoFixPayload["onComplete"]>(undefined);
   const autoFixInFlightRef = useRef(false);
   // Bumped by cancelPendingAutoFix so an autofix still in its async prelude
   // (in-flight gate set, timer not yet armed) can detect a superseding user
@@ -541,6 +542,8 @@ export function useAutoFix(
       clearTimeout(pendingTimerRef.current);
       pendingTimerRef.current = null;
       autoFixInFlightRef.current = false;
+      pendingCompletionRef.current?.(null);
+      pendingCompletionRef.current = undefined;
     }
     pendingPayloadKeyRef.current = null;
   }, []);
@@ -549,12 +552,14 @@ export function useAutoFix(
     (payload: AutoFixPayload) => {
       if (!readAutofixClientPreference()) {
         notifyAutofixSkipped(payload.reasons);
+        payload.onComplete?.(null);
         return;
       }
       if (
         payload.reasons.length > 0 &&
         payload.reasons.every((reason) => SOFT_ONLY_AUTOFIX_REASONS.has(reason))
       ) {
+        payload.onComplete?.(null);
         return;
       }
       const isManual = payload.manual === true;
@@ -566,6 +571,7 @@ export function useAutoFix(
         // masked.
         if (autoFixInFlightRef.current) {
           if (isManual) notifyManualAutofixBusy();
+          payload.onComplete?.(null);
           return;
         }
         // A user generation is already streaming (e.g. the user sent a new
@@ -574,6 +580,7 @@ export function useAutoFix(
         // later send would abort the user's stream.
         if (isGenerationActive?.() === true) {
           if (isManual) notifyManualAutofixBusy();
+          payload.onComplete?.(null);
           return;
         }
         autoFixInFlightRef.current = true;
@@ -637,10 +644,13 @@ export function useAutoFix(
 
           pendingPayloadKeyRef.current = reasonKey;
           scheduled = true;
+          pendingCompletionRef.current = payload.onComplete;
 
           pendingTimerRef.current = setTimeout(() => {
             pendingTimerRef.current = null;
+            pendingCompletionRef.current = undefined;
             void (async () => {
+              let outcome: SendMessageOutcome | null = null;
               try {
                 if (pendingPayloadKeyRef.current !== reasonKey) return;
                 // NEVER fire while a generation stream is running: sendMessage
@@ -670,6 +680,7 @@ export function useAutoFix(
                 // A user prompt that arrived while these guard awaits were in
                 // flight also supersedes this fix.
                 if (autoFixCancelGenerationRef.current !== cancelGeneration) return;
+                if (payload.canDispatch?.() === false) return;
                 pendingPayloadKeyRef.current = null;
 
                 // Count the attempt only now that a real send is actually
@@ -692,6 +703,7 @@ export function useAutoFix(
 
                 const messageOptions: MessageOptions = {
                   engineBaseVersionIdOverride: payload.versionId,
+                  ...(payload.postBuildRepairFilesRevision && { postBuildRepairFilesRevision: payload.postBuildRepairFilesRevision }),
                   ...(typeof payload.meta?.agentActionId === "string" && { agentActionId: payload.meta.agentActionId }),
                   ...(typeof payload.meta?.agentCustomerTurnId === "string" && { agentCustomerTurnId: payload.meta.agentCustomerTurnId }),
                   promptSourceMeta: {
@@ -704,18 +716,22 @@ export function useAutoFix(
                   messageOptions.scaffoldModeOverride = "manual";
                   messageOptions.scaffoldIdOverride = retryScaffoldId;
                 }
-                await sendMessage(prompt, messageOptions);
+                outcome = await sendMessage(prompt, messageOptions);
               } finally {
                 // The scheduled cycle owns the in-flight gate until its send
                 // resolves/rejects, so a second autofix can't overlap it.
                 autoFixInFlightRef.current = false;
+                payload.onComplete?.(outcome);
               }
             })();
           }, delayMs);
         } finally {
           // If we bailed before scheduling (capped / stale / soft-only), release
           // the gate here. Once scheduled, the timer callback's finally owns it.
-          if (!scheduled) autoFixInFlightRef.current = false;
+          if (!scheduled) {
+            autoFixInFlightRef.current = false;
+            payload.onComplete?.(null);
+          }
         }
       })();
     },
@@ -743,6 +759,8 @@ export function useAutoFix(
         clearTimeout(pendingTimerRef.current);
         pendingTimerRef.current = null;
         autoFixInFlightRef.current = false;
+        pendingCompletionRef.current?.(null);
+        pendingCompletionRef.current = undefined;
       }
       pendingPayloadKeyRef.current = null;
     };

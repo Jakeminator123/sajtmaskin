@@ -38,10 +38,12 @@ import { hydrateAgentHistory, persistAgentMessages } from "@/lib/openclaw/agent-
 import { hydrateOpenClawPowersForChat } from "@/lib/openclaw/persist-openclaw-powers";
 import {
   buildPostBuildDigestPrompt,
+  canConsiderPostBuildRepair,
   decidePostBuildDigest,
   describePostBuildOutcome,
   isTerminalPostBuildStatus,
 } from "@/lib/openclaw/post-build-digest";
+import { readPostBuildRepairTarget } from "@/lib/openclaw/post-build-repair";
 import { mapVersionStatusToDisplay } from "@/lib/builder/version-status-display";
 import { useVersionStatus } from "@/lib/hooks/chat/useVersionStatus";
 import { BUILDER_VERSION_SAVED_EVENT, type BuilderVersionSavedDetail } from "@/lib/builder/builder-version-saved-event";
@@ -432,13 +434,18 @@ export function SajtagentProvider({
   const [queuedDigests, setQueuedDigests] = useState<ReadonlyMap<string, QueuedBuildDigest>>(() => new Map());
   const completedDigests = useRef(new Set<string>());
   const digestInFlight = useRef(false);
-  const builderStream = useRef({ chatId, isStreaming: isAnyStreaming, number: 0 });
+  const builderStream = useRef({
+    chatId, isStreaming: isAnyStreaming, number: 0, activeVersionId, activeVersionIsLatest, activeVersionStatus,
+  });
   useEffect(() => {
     const stream = builderStream.current;
     if (stream.chatId !== chatId || (!stream.isStreaming && isAnyStreaming)) stream.number += 1;
     stream.chatId = chatId;
     stream.isStreaming = isAnyStreaming;
-  }, [chatId, isAnyStreaming]);
+    stream.activeVersionId = activeVersionId;
+    stream.activeVersionIsLatest = activeVersionIsLatest;
+    stream.activeVersionStatus = activeVersionStatus;
+  }, [chatId, isAnyStreaming, activeVersionId, activeVersionIsLatest, activeVersionStatus]);
   useEffect(() => {
     const onSaved = (event: Event) => {
       const receipt = (event as CustomEvent<BuilderVersionSavedDetail>).detail;
@@ -498,17 +505,20 @@ export function SajtagentProvider({
           return next;
         });
       };
-      const continuation = readOpenClawPowers().armedAutonomy ? peekMissionContinuation(missionResult) : null;
+      const repairMission = isForeground && status !== "superseded" &&
+        canConsiderPostBuildRepair(status) && readOpenClawPowers().armedAutonomy
+        ? peekMissionContinuation(missionResult)
+        : null;
       const isCustomerTurnCurrent = entry.scopeKey === live.scopeKey && entry.customerTurnId === currentCustomer &&
         entry.builderStreamNumber === builderStream.current.number;
       const canDispatch = status !== "superseded" && isCustomerTurnCurrent &&
         entry.attempts < BUILD_DIGEST_ATTEMPTS && decidePostBuildDigest({
         next: { chatId, activeVersionId, versionStatus: activeVersionStatus, versionIsLatest: activeVersionIsLatest, isStreaming: isAnyStreaming },
-        enabled: digestEnabled || Boolean(continuation), agentStreaming,
+        enabled: digestEnabled || Boolean(repairMission), agentStreaming,
         continuationActive: live.armedContinuation !== null, lastDigestVersionId: null,
         savedVersionId: receipt.versionId,
       }).kind === "digest";
-      if (!canDispatch) {
+      const reportOutcome = () => {
         const owner = live.messages.find((message) => message.id === receipt.actionId);
         const row: OpenClawMessage = {
           id: `build-outcome:${receipt.versionId}`,
@@ -523,6 +533,9 @@ export function SajtagentProvider({
         useOpenClawStore.getState().addMessage(row);
         void persistAgentMessages(chatId, [row]);
         complete();
+      };
+      if (!canDispatch) {
+        reportOutcome();
         continue;
       }
       if (Date.now() < entry.retryAt) {
@@ -541,20 +554,43 @@ export function SajtagentProvider({
           }) : queue;
         });
       };
-      void sendRef.current(
-        buildPostBuildDigestPrompt({ ...receipt, versionStatus: status, continuation }),
-        {
-          allowArming: false, countTowardCampaignQuota: false, internal: true, hideUnacceptedResponse: true,
-          builderTarget: { chatId, versionId: receipt.versionId },
-          originatingTurnId: receipt.turnId,
-          ...(continuation ? { mission: { rootTurnId: continuation.missionTurnId } } : {}),
-          onDispatchAccepted: () => {
-            if (useOpenClawStore.getState().scopeKey !== live.scopeKey) return;
-            accepted = true;
-            complete();
+      const dispatch = async () => {
+        const checkedRepair = repairMission ? await readPostBuildRepairTarget(chatId, receipt.versionId) : null;
+        const current = useOpenClawStore.getState();
+        const stream = builderStream.current;
+        const repair = readOpenClawPowers().armedAutonomy &&
+            peekMissionContinuation({ ...missionResult, messages: current.messages })
+          ? checkedRepair
+          : null;
+        if (current.scopeKey !== live.scopeKey || stream.chatId !== chatId) return;
+        if (stream.activeVersionId === receipt.versionId && stream.activeVersionIsLatest &&
+            stream.activeVersionStatus !== status) {
+          accepted = true; // Re-evaluate the queued receipt with its new status.
+          return;
+        }
+        if (latestCustomerTurnId(current.messages) !== currentCustomer || stream.isStreaming ||
+            stream.number !== entry.builderStreamNumber || stream.activeVersionId !== receipt.versionId ||
+            !stream.activeVersionIsLatest || (!digestEnabled && !repair)) {
+          accepted = true;
+          reportOutcome();
+          return;
+        }
+        await sendRef.current(
+          buildPostBuildDigestPrompt({ ...receipt, versionStatus: status, repairAllowed: Boolean(repair) }),
+          {
+            allowArming: false, countTowardCampaignQuota: false, internal: true, hideUnacceptedResponse: true,
+            builderTarget: repair ?? { chatId, versionId: receipt.versionId },
+            originatingTurnId: receipt.turnId,
+            ...(repair && repairMission && { mission: { rootTurnId: repairMission.missionTurnId, repair } }),
+            onDispatchAccepted: () => {
+              if (useOpenClawStore.getState().scopeKey !== live.scopeKey) return;
+              accepted = true;
+              complete();
+            },
           },
-        },
-      ).then(settled, settled);
+        );
+      };
+      void dispatch().then(settled, settled);
       return;
     }
     if (!Number.isFinite(retryAt)) return;

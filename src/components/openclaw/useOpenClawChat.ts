@@ -49,6 +49,7 @@ import {
 import { normalizeOpenClawClientMessages } from "@/lib/openclaw/message-validation";
 import { composerAllowsAgentBuild, hasScopedComposerChangeRestriction, isReadOnlyComposerRequest } from "@/lib/builder/composer-route";
 import { resolveAgentActionConsent } from "@/lib/openclaw/agent-action-consent";
+import type { PostBuildRepairTarget } from "@/lib/openclaw/post-build-repair";
 import type { AgentProposalReference } from "@/lib/builder/composer-route-reference";
 import { resolveOpenClawReadTask, type OpenClawReadTask } from "@/lib/openclaw/read-task-input";
 
@@ -77,11 +78,11 @@ export interface OpenClawSendOptions {
   restrictBuild?: boolean;
   /**
    * Internal turns only: the build this turn reports was started by the agent
-   * under the mission owned by `rootTurnId`, and the mission has budget left.
-   * The reply may then act directly. Set by `SajtagentProvider`, never by a
-   * turn the user typed.
+   * under the mission owned by `rootTurnId`. The reply can only repair the
+   * verified failure for the supplied version and files revision.
+   * Set by `SajtagentProvider` for an internal result.
    */
-  mission?: { rootTurnId: string };
+  mission?: { rootTurnId: string; repair: PostBuildRepairTarget };
   /** Pin a machine turn to its actual file/build source, even if the UI moved. */
   builderTarget?: import("@/lib/openclaw/builder-target").OpenClawBuilderTarget;
   originatingTurnId?: string;
@@ -291,15 +292,16 @@ export function useOpenClawChat() {
 
       // Ett uppdrag förs bara vidare när dess ägartur fortfarande bär ett
       // levande medgivande; annars är den interna turen en vanlig väckning.
-      const missionRootTurnId = options?.internal && options.mission
+      const repairMission = options?.internal ? options.mission : undefined;
+      const missionRootTurnId = repairMission
         ? (useOpenClawStore.getState().messages.some(
             (message) =>
-              message.id === options.mission?.rootTurnId &&
+              message.id === repairMission.rootTurnId &&
               message.role === "user" &&
               message.allowBuild === true &&
               !message.hydrated,
           )
-            ? options.mission.rootTurnId
+            ? repairMission.rootTurnId
             : null)
         : null;
 
@@ -319,8 +321,8 @@ export function useOpenClawChat() {
         // det bara när providern bundit den till ett pågående uppdrag vars
         // ägartur fortfarande gäller.
         ...(options?.internal
-          ? missionRootTurnId
-            ? { allowBuild: true, missionTurnId: missionRootTurnId }
+          ? missionRootTurnId && repairMission
+            ? { allowBuild: true, missionTurnId: missionRootTurnId, postBuildRepair: repairMission.repair }
             : { allowBuild: false }
           : {
               // Försvar på djupet: även en uppringare som skickar `allowBuild`
@@ -416,6 +418,7 @@ export function useOpenClawChat() {
             // instructions — never unlock anything the deployment forbids.
             powers: readActiveOpenClawPowerIds(),
             buildConsent,
+            ...(buildConsent && missionRootTurnId && { repairOnly: true }),
           }),
           signal: turn.controller.signal,
         });

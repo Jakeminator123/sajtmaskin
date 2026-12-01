@@ -53,6 +53,8 @@ export type MessageOptions = {
   engineBaseVersionIdOverride?: string | null;
   /** Explicit request to reapply the hero order stored for this exact base. */
   heroCorrectionFilesRevision?: string;
+  /** Exact failed revision for an agent repair of its last result. */
+  postBuildRepairFilesRevision?: string;
   heroCorrectionSource?: import("@/lib/builder/init-build-choices").HeroVersionRef;
   /**
    * F3 wiring: set on the auto-start that follows a successful
@@ -127,6 +129,10 @@ export type AutoFixPayload = {
   chatId: string;
   versionId: string;
   reasons: string[];
+  postBuildRepairFilesRevision?: string;
+  /** Recheck a repair grant after async diagnostics and just before send. */
+  canDispatch?: () => boolean;
+  onComplete?: (outcome: SendMessageOutcome | null) => void;
   /** Structured repair context from quality gate / post-checks. */
   repair?: RepairContext;
   /**

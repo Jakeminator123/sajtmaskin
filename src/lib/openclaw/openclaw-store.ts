@@ -71,6 +71,8 @@ export interface OpenClawMessage {
    * (de äger sitt eget uppdrag). Hydreras och persisteras aldrig.
    */
   missionTurnId?: string | null;
+  /** Aktuell, verifierad filrevision som en intern byggtur får reparera. */
+  postBuildRepair?: import("./post-build-repair").PostBuildRepairTarget;
   /**
    * Builderns senaste meddelande-id när den här raden skapades. Ger den
    * gemensamma tidslinjen sin ordning (`unified-timeline.ts`). `null` = chatten

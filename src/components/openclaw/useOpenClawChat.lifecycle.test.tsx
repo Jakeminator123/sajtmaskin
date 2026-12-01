@@ -157,9 +157,10 @@ describe("useOpenClawChat — turn ownership", () => {
     });
     const { result } = renderHook(() => useOpenClawChat());
     const internal = { internal: true, allowArming: false, countTowardCampaignQuota: false } as const;
+    const repair = { chatId: "chat-1", versionId: "v1", filesRevision: "r1" };
 
     await act(async () => {
-      await result.current.send("[Byggresultat] Builderturen är misslyckad.", { ...internal, mission: { rootTurnId: "order" } });
+      await result.current.send("[Byggresultat] Builderturen är misslyckad.", { ...internal, mission: { rootTurnId: "order", repair } });
     });
     const carried = useOpenClawStore.getState().messages.find((message) => message.content.startsWith("[Byggresultat]"));
     expect(carried).toMatchObject({ kind: "internal", allowBuild: true, missionTurnId: "order" });
@@ -171,7 +172,7 @@ describe("useOpenClawChat — turn ownership", () => {
       });
     });
     await act(async () => {
-      await result.current.send("[Byggresultat] Builderturen är klar.", { ...internal, mission: { rootTurnId: "revoked" } });
+      await result.current.send("[Byggresultat] Builderturen är klar.", { ...internal, mission: { rootTurnId: "revoked", repair } });
     });
     await act(async () => {
       await result.current.send("[Byggresultat] Builderturen är klar igen.", internal);

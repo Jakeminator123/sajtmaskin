@@ -1,3 +1,5 @@
+import { POST_BUILD_DIGEST_PREFIX } from "./agent-message-kind";
+
 /**
  * «Nästa bästa steg» efter ett bygge.
  *
@@ -44,6 +46,10 @@ export function isTerminalPostBuildStatus(status: string | null): status is Term
   return status !== null && TERMINAL_STATUSES.has(status);
 }
 
+export function canConsiderPostBuildRepair(status: string): boolean {
+  return status === "failed" || status === "blocked";
+}
+
 export function decidePostBuildDigest(input: PostBuildDigestInput): PostBuildDigestDecision {
   const { next } = input;
   if (!input.enabled) return { kind: "idle" };
@@ -70,54 +76,32 @@ export function describePostBuildOutcome(versionId: string, versionStatus: Termi
   return `Byggresultat för version ${versionId}. Versionen är ${STATUS_LABEL[versionStatus]}.${base}`;
 }
 
-/**
- * Intern tur. Får inte tolkas som armering eller stopp (locked by test).
- *
- * `continuation` sätts bara när bygget som blev klart startades av agenten
- * själv under ett uppdrag med steg kvar (`takeMissionContinuation`). Då får
- * svaret agera direkt, och prompten säger det. Annars är det ett rent besked:
- * sammanfattningen efter ett bygge användaren själv beställde får aldrig
- * starta nästa.
- */
+/** En byggsammanfattning kan bara föra vidare en verifierad reparation. */
 export function buildPostBuildDigestPrompt(input: {
   versionStatus: string;
   versionId?: string;
   baseVersionId?: string;
   actionId?: string;
   turnId?: string;
-  continuation?: { remaining: number } | null;
+  repairAllowed?: boolean;
 }): string {
   const label = STATUS_LABEL[input.versionStatus] ?? input.versionStatus;
   const target = input.versionId ? ` Versionen är ${input.versionId}.` : "";
   const source = input.baseVersionId ? ` Basversionen var ${input.baseVersionId}.` : "";
   const attribution = input.actionId ? ` Åtgärds-ID ${input.actionId}${input.turnId ? ` för kundtur ${input.turnId}` : ""}.` : "";
-  const head = `[Byggresultat] Builderturen är ${label} (status: ${input.versionStatus}).${target}${source}${attribution}` +
+  const head = `${POST_BUILD_DIGEST_PREFIX} Builderturen är ${label} (status: ${input.versionStatus}).${target}${source}${attribution}` +
     " Beskriv bara utfallet för den här versionen och turen. Börja med att ange versionen när den finns." +
     " Håll dig till den angivna statusen och de uppgifter byggkontexten visar.";
-  if (!input.continuation) {
-    return (
-      head +
-      " Läs byggkontexten och svara kort på svenska, max tre meningar:" +
-      " vad ändrades, och ETT konkret nästa steg som användaren kan be om." +
-      " Starta inget bygge och fyll inget fält nu — bara ett kort besked."
-    );
+  if (!input.repairAllowed || !canConsiderPostBuildRepair(input.versionStatus)) {
+    return head +
+      " Läs byggkontexten och svara kort på svenska, max tre meningar." +
+      " Beskriv utfallet och erbjud vid behov ett nästa steg som användaren kan be om." +
+      " Starta inget bygge och fyll inget fält nu. Svara utan action-block.";
   }
-  const steps =
-    input.continuation.remaining === 1
-      ? "ett automatiskt steg"
-      : `${input.continuation.remaining} automatiska steg`;
-  // «Granska» är med flit: ordet ger turen granskningsintention på servern
-  // (`decideOpenClawRoutingIntent`), så [BUGGFYND] och tidslinjen följer med.
-  // Utan dem kan agenten inte grunda en reparation i faktiska fynd.
-  return (
-    head +
-    " Bygget startades av dig inom användarens uppdrag. Granska resultatet i byggkontexten och avgör:" +
-    " Är uppdraget klart — svara kort på svenska, max tre meningar, med vad som ändrades" +
-    " och ETT konkret nästa steg som användaren kan be om, utan action-block." +
-    " Misslyckades bygget, stoppades det av kontrollerna, eller återstår en uttalad del av" +
-    " uppdraget — säg i en mening vad du gör och lägg EXAKT ett action-block sist" +
-    " (request_repair när det finns fynd att laga, annars start_build)." +
-    ` Du har ${steps} kvar för uppdraget. Hitta inte på nya uppgifter: fortsätt bara med` +
-    " det användaren bad om."
-  );
+
+  return head +
+    " Granska det verifierade felet i [BUGGFYND] för den här versionen." +
+    " Om fynden visar vilket fel som blockerar den ursprungliga beställningen får du göra ett reparationsförsök." +
+    " Beskriv felet kort och lägg ett request_repair-block sist. Håll reparationen till det verifierade felet." +
+    " Om fynden är oklara eller saknas, förklara vad som blockerar utan action-block.";
 }

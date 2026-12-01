@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readPostBuildRepairRevision } from "@/lib/openclaw/post-build-repair.server";
 import { db } from "@/lib/db/client";
 import { engineVersionErrorLogs, versions } from "@/lib/db/schema";
 import { and, eq, desc, inArray } from "drizzle-orm";
@@ -305,8 +306,16 @@ export async function GET(req: Request, ctx: { params: Promise<{ chatId: string 
           canPin: false,
       };
       });
+      const requestedRepairId = new URL(req.url).searchParams.get("agentRepairVersionId");
+      const latestVersion = engineVersions[0];
+      const repairRevision = requestedRepairId && requestedRepairId === latestVersion?.id
+        ? await readPostBuildRepairRevision(latestVersion).catch(() => null)
+        : null;
       return NextResponse.json({
         versions: versionsList,
+        ...(requestedRepairId && {
+          agentRepair: repairRevision ? { versionId: requestedRepairId, filesRevision: repairRevision } : null,
+        }),
         chatStatus: buildChatRunStatus(engineChat.id, true),
       });
     }

@@ -1,3 +1,4 @@
+import { readPostBuildRepairRevision } from "@/lib/openclaw/post-build-repair.server";
 /**
  * Follow-up chat stream handler (own-engine). Split out of the former
  * `chat-message-stream-post.ts` monolith — the phase/turn modules in this
@@ -295,6 +296,18 @@ export async function handleMessageStreamRequest(
 
         const requestedProjectChange = metaAppProjectId && engineChat.project_id !== metaAppProjectId;
         const heroCorrectionRevision = meta?.heroCorrectionFilesRevision;
+        const postBuildRepairRevision = meta?.postBuildRepairFilesRevision;
+        const latestRepairBase = existingVersionsForChat[0];
+        if (postBuildRepairRevision && (
+          requestedProjectChange || metaPromptSourceKind !== "autofix" || !latestRepairBase ||
+          latestRepairBase.id !== metaEngineBaseVersionId || latestRepairBase.files_revision !== postBuildRepairRevision ||
+          await readPostBuildRepairRevision(latestRepairBase).catch(() => null) !== postBuildRepairRevision
+        )) {
+          return attachSessionCookie(NextResponse.json({
+            error: "stale_post_build_repair",
+            message: "Det verifierade byggfelet hör inte längre till den senaste filrevisionen.",
+          }, { status: 409 }));
+        }
         if (heroCorrectionRevision && requestedProjectChange) {
           return attachSessionCookie(NextResponse.json({ error: "Korrigeringen hör till ett annat projekt." }, { status: 403 }));
         }
@@ -326,6 +339,12 @@ export async function handleMessageStreamRequest(
 
         const previousBase = await resolveFollowUpPreviousBase(chatId, metaEngineBaseVersionId);
         const previousFiles = previousBase.files;
+        if (postBuildRepairRevision && previousBase.filesRevision !== postBuildRepairRevision) {
+          return attachSessionCookie(NextResponse.json({
+            error: "stale_post_build_repair",
+            message: "Den senaste filrevisionen har ändrats. Granska den på nytt före reparation.",
+          }, { status: 409 }));
+        }
         if (
           !requestedProjectChange && engineChat.project_id &&
           existingVersionsForChat.length === 0 &&

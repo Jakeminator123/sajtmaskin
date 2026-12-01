@@ -349,6 +349,9 @@ export function useSendMessage(
         if (trimmedVersionId) {
           promptMeta.engineBaseVersionId = trimmedVersionId;
         }
+        if (options.postBuildRepairFilesRevision && usedEngineBaseVersionOverride) {
+          promptMeta.postBuildRepairFilesRevision = options.postBuildRepairFilesRevision;
+        }
         if (options.heroCorrectionFilesRevision && usedEngineBaseVersionOverride) {
           promptMeta.heroCorrectionFilesRevision = options.heroCorrectionFilesRevision;
           if (options.heroCorrectionSource) promptMeta.heroCorrectionSource = options.heroCorrectionSource;

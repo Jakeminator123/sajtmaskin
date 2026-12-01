@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const delegatedPost = vi.hoisted(() => vi.fn());
 
+const { readPostBuildRepairRevision } = vi.hoisted(() => ({ readPostBuildRepairRevision: vi.fn() }));
+vi.mock("@/lib/openclaw/post-build-repair.server", () => ({ readPostBuildRepairRevision }));
+
 vi.mock("@/lib/api/engine/chats/chat-message-stream-post", () => ({
   POST: delegatedPost,
   handleMessageStreamRequest: vi.fn(),
@@ -1139,6 +1142,52 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
     expect(response.status).toBe(200);
     expect(createGenerationPipeline).toHaveBeenCalled();
+  });
+
+  describe("agent repair of a failed build", () => {
+    const revision = "12".repeat(16);
+    const files = [{ path: "src/app/page.tsx", content: "export default function Page() {return <main/>}" }];
+
+    async function post({ latestId = "v3", currentRevision = revision, baseRevision = revision, proof = revision } = {}) {
+      readPostBuildRepairRevision.mockReset().mockResolvedValue(proof);
+      getVersionsByChat.mockResolvedValueOnce([{ id: latestId, files_revision: currentRevision }]);
+      if (latestId === "v3" && currentRevision === revision && proof === revision) {
+        resolveFollowUpPreviousBase.mockResolvedValueOnce({
+          versionId: "v3", filesRevision: baseRevision, selectedDossierEnvKeys: [], files,
+        });
+      }
+      const { sendMessageSchema } = await vi.importActual<typeof import("@/lib/validations/chat-schemas")>("@/lib/validations/chat-schemas");
+      sendMessageSchemaSafeParse.mockImplementationOnce((body) => sendMessageSchema.safeParse(body));
+      createGenerationPipeline.mockReturnValue(buildPipelineStream([{ event: "done", data: {} }]));
+      return POST(new Request("https://example.test/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        body: JSON.stringify({
+          message: "AUTO-FIX REQUEST — TARGETED REPAIR",
+          meta: { engineBaseVersionId: "v3", promptSourceKind: "autofix", postBuildRepairFilesRevision: revision },
+        }),
+      }), { params: Promise.resolve({ chatId: "chat_1" }) });
+    }
+
+    it.each([
+      { latestId: "v4" },
+      { currentRevision: "34".repeat(16) },
+      { baseRevision: "34".repeat(16) },
+      { proof: "" },
+    ])("rejects a stale or unverified repair without charging or generating (%j)", async (changes) => {
+      const response = await post(changes);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: "stale_post_build_repair" });
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(addMessage).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("allows normal generation from the verified failed file revision", async () => {
+      const response = await post();
+      expect(response.status).toBe(200);
+      await readSseEvents(response);
+      expect(createGenerationPipeline).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe("explicit hero correction", () => {

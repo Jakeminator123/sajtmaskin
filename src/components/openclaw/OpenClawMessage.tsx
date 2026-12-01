@@ -89,6 +89,8 @@ import {
   resetAgentMissionLedgerForTests,
   resolveAgentActionConsent,
 } from "@/lib/openclaw/agent-action-consent";
+import { isPostBuildDigestTurn } from "@/lib/openclaw/agent-message-kind";
+import type { PostBuildRepairTarget } from "@/lib/openclaw/post-build-repair";
 import { useSmoothText } from "./useSmoothText";
 import {
   OpenClawAppearanceProvider,
@@ -119,7 +121,7 @@ const armedSendAttempts = new Map<string, ArmedSendAttempt>();
 /** Same idempotency for direct builds (`start_build`). */
 const consumedStartBuilds = new Set<string>();
 
-type AgentActionResult = { ok: true } | { ok: false; error: string };
+type AgentActionResult = { ok: true; versionId?: string } | { ok: false; error: string };
 
 /** Shown on a proposal that would have run by itself with budget left. */
 const MISSION_BUDGET_SPENT_COPY =
@@ -129,7 +131,7 @@ const MISSION_BUDGET_SPENT_COPY =
  * Uppdraget ett svar hör till: ägarturen (budgetnyckeln) och turen som svaret
  * besvarar (högst en automatisk åtgärd per besvarad tur).
  */
-type AgentMission = { turnId: string; answeredTurnId: string | null };
+type AgentMission = { turnId: string; answeredTurnId: string | null; repairOnly?: true };
 
 /**
  * En åtgärd som Sajtagenten kör direkt under ett uppdrag
@@ -142,6 +144,7 @@ type AgentMission = { turnId: string; answeredTurnId: string | null };
 type MissionAutoRun = {
   state: "running" | "done" | "failed";
   error: string | null;
+  versionId?: string;
   finished: Promise<void>;
 };
 const missionAutoRuns = new Map<string, MissionAutoRun>();
@@ -159,7 +162,7 @@ function beginMissionAutoRun(
 ): MissionAutoRun | null {
   const existing = missionAutoRuns.get(key);
   if (existing) return existing;
-  if (!mission || !claimMissionAction(mission.turnId, mission.answeredTurnId)) return null;
+  if (!mission || !claimMissionAction(mission.turnId, mission.answeredTurnId, mission.repairOnly)) return null;
   let finish = () => {};
   const attempt: MissionAutoRun = {
     state: "running",
@@ -174,6 +177,7 @@ function beginMissionAutoRun(
       (result) => {
         attempt.state = result.ok ? "done" : "failed";
         attempt.error = result.ok ? null : result.error;
+        if (result.ok) attempt.versionId = result.versionId;
       },
       () => {
         attempt.state = "failed";
@@ -317,7 +321,13 @@ export function OpenClawMessage({
   // garanterar omrenderingar — vilket dödade auto-send-kortets retry-kedja
   // via dess dependency-lista.
   const parsed = useMemo(() => parseOpenClawMessage(msg.content), [msg.content]);
-  const action = !isUser ? parsed.action : null;
+  const answeredTurn = !isUser && msg.turnId
+    ? useOpenClawStore.getState().messages.find((message) => message.id === msg.turnId)
+    : undefined;
+  const isDigestReply = Boolean(!msg.hydrated && answeredTurn && isPostBuildDigestTurn(answeredTurn));
+  const postBuildRepair = isDigestReply ? answeredTurn?.postBuildRepair : undefined;
+  const action = !isUser && (!isDigestReply || (postBuildRepair && parsed.action?.type === "request_repair"))
+    ? parsed.action : null;
   const rejectedActionReason = !isUser ? parsed.actionError : null;
   // Smooth typewriter reveal: gateway chunks arrive in bursts, so ease the
   // visible text toward the full content instead of jumping per chunk.
@@ -384,10 +394,11 @@ export function OpenClawMessage({
   const consentAllowsAutoRun =
     Boolean(actionConsent?.allowed) && isLiveMessage(msg) && msg.consentAtSend !== false;
   const missionTurnId = actionConsent?.missionTurnId ?? null;
+  const repairOnly = actionConsent?.repairOnly;
   const answeredTurnId = actionConsent?.userTurnId ?? null;
   const mission = useMemo<AgentMission | null>(
-    () => (missionTurnId ? { turnId: missionTurnId, answeredTurnId } : null),
-    [missionTurnId, answeredTurnId],
+    () => (missionTurnId ? { turnId: missionTurnId, answeredTurnId, repairOnly } : null),
+    [missionTurnId, answeredTurnId, repairOnly],
   );
   // The mission's automatic steps are used up: the action is a proposal, and
   // the card says why (one click continues).
@@ -523,6 +534,7 @@ export function OpenClawMessage({
             mission={mission}
             budgetSpent={powers.armedAutonomy && missionBudgetSpent}
             originatingTurnId={msg.originatingTurnId}
+            postBuildRepair={postBuildRepair}
           />
         ) : null}
 
@@ -1591,7 +1603,7 @@ function OpenClawStartBuildCard({
       useOpenClawStore.getState().scopeKey !== scopeKey ||
       (automatic
         ? !readOpenClawPowers().armedAutonomy ||
-          !isAgentActionConsentLive(useOpenClawStore.getState().messages, messageId)
+          !isAgentActionConsentLive(useOpenClawStore.getState().messages, messageId, "start_build")
         : !mountedRef.current);
     if (cancelled()) {
       return {
@@ -1801,6 +1813,7 @@ function OpenClawRepairRequestCard({
   mission,
   budgetSpent,
   originatingTurnId,
+  postBuildRepair,
 }: {
   action: OpenClawRequestRepairAction;
   messageId: string;
@@ -1809,6 +1822,7 @@ function OpenClawRepairRequestCard({
   mission: AgentMission | null;
   budgetSpent: boolean;
   originatingTurnId?: string;
+  postBuildRepair?: PostBuildRepairTarget;
 }) {
   const autoRunKey = `request_repair:${messageId}`;
   const autoRun = useLatchedAutoRun(autoRunKey, autoRunNow);
@@ -1827,6 +1841,7 @@ function OpenClawRepairRequestCard({
   const scopeKeyRef = useRef(useOpenClawStore.getState().scopeKey);
   const approveInFlightRef = useRef(false);
   const target = readActiveBuilderTarget();
+  const [savedVersionId, setSavedVersionId] = useState(() => missionAutoRuns.get(autoRunKey)?.versionId);
   const actionLabel = action.label || "Starta reparation av den här versionen";
 
   const startRepair = async (automatic: boolean): Promise<AgentActionResult> => {
@@ -1837,6 +1852,15 @@ function OpenClawRepairRequestCard({
         ok: false,
         error: "Ingen aktiv version hittades. Öppna versionen i buildern och försök igen.",
       };
+    }
+
+    const matchesActiveTarget = () => {
+      const active = readActiveBuilderTarget();
+      return active?.chatId === current.chatId && active.versionId === current.versionId;
+    };
+    if (postBuildRepair && (current.chatId !== postBuildRepair.chatId ||
+        current.versionId !== postBuildRepair.versionId)) {
+      return { ok: false, error: "Byggresultatet hör till en annan version." };
     }
 
     // Codex P2: only the latest version can be repaired — block (don't fake
@@ -1851,12 +1875,13 @@ function OpenClawRepairRequestCard({
 
     // The version check awaited the network: a «stopp», a switch to Fråga or a
     // changed chat in the meantime must stop an automatic repair here.
-    if (
-      useOpenClawStore.getState().scopeKey !== scopeKey ||
-      (automatic &&
-        (!readOpenClawPowers().armedAutonomy ||
-          !isAgentActionConsentLive(useOpenClawStore.getState().messages, messageId)))
-    ) {
+    const canDispatchRepair = () => {
+      const live = useOpenClawStore.getState();
+      return live.scopeKey === scopeKey && matchesActiveTarget() &&
+        (!automatic || (readOpenClawPowers().armedAutonomy &&
+          isAgentActionConsentLive(live.messages, messageId, "request_repair")));
+    };
+    if (!canDispatchRepair()) {
       return { ok: false, error: "Det automatiska medgivandet gäller inte längre." };
     }
 
@@ -1865,14 +1890,31 @@ function OpenClawRepairRequestCard({
     // bound repair, and produces a new version awaiting acceptance. OC never
     // writes files itself.
     if (automatic && mission) markMissionAwaitingResult(mission.turnId, scopeKey, undefined, messageId);
-    dispatchAutoFixEvent({
+    const payload = {
       chatId: current.chatId,
       versionId: current.versionId,
       manual: true,
       reasons: ["openclaw_requested_repair"],
       meta: { agentActionId: messageId, agentCustomerTurnId: originatingTurnId ?? mission?.turnId },
-    });
-    return { ok: true };
+    };
+    if (!postBuildRepair) {
+      dispatchAutoFixEvent(payload);
+      return { ok: true };
+    }
+
+    return new Promise<AgentActionResult>((resolve) => dispatchAutoFixEvent({
+      ...payload,
+      postBuildRepairFilesRevision: postBuildRepair.filesRevision,
+      canDispatch: canDispatchRepair,
+      onComplete: (outcome) => {
+        if (outcome?.status === "started" && outcome.versionId) {
+          resolve({ ok: true, versionId: outcome.versionId });
+        } else {
+          if (automatic && mission) clearMissionAwaitingResult(mission.turnId, messageId);
+          resolve({ ok: false, error: "Ingen sparad reparationsversion kunde bekräftas." });
+        }
+      },
+    }));
   };
 
   // Keyed on the message (`beginMissionAutoRun`): a remount finds the same
@@ -1894,6 +1936,7 @@ function OpenClawRepairRequestCard({
       if (!mounted) return;
       setActionState(attempt.state === "done" ? "approved" : "failed");
       setActionError(attempt.error);
+      setSavedVersionId(attempt.versionId);
     });
     return () => {
       mounted = false;
@@ -1908,7 +1951,14 @@ function OpenClawRepairRequestCard({
     setActionError(null);
     try {
       const result = await startRepair(false);
+      const attempt = missionAutoRuns.get(autoRunKey);
       if (result.ok) {
+        if (attempt) {
+          attempt.state = "done";
+          attempt.error = null;
+          attempt.versionId = result.versionId;
+        }
+        setSavedVersionId(result.versionId);
         setActionState("approved");
       } else {
         setActionState("failed");
@@ -1967,7 +2017,7 @@ function OpenClawRepairRequestCard({
 
         {actionState === "approved" ? (
           <ActionCardStatus tone="success">
-            Reparation begärd för den senaste versionen.
+            {savedVersionId ? `Reparationen sparades som version ${savedVersionId}.` : "Reparation begärd för den senaste versionen."}
           </ActionCardStatus>
         ) : null}
 
@@ -1976,9 +2026,15 @@ function OpenClawRepairRequestCard({
         ) : null}
 
         {actionState === "failed" ? (
-          <ActionCardStatus tone="error">
-            {actionError ?? "Kunde inte starta reparationen."}
-          </ActionCardStatus>
+          <>
+            <ActionCardStatus tone="error">
+              {actionError ?? "Kunde inte starta reparationen."}
+            </ActionCardStatus>
+            {postBuildRepair && target?.chatId === postBuildRepair.chatId &&
+                target.versionId === postBuildRepair.versionId ? (
+              <ActionCardButton kind="secondary" onClick={() => void handleApprove()}>Försök igen</ActionCardButton>
+            ) : null}
+          </>
         ) : null}
       </div>
     </ActionCard>
@@ -2083,7 +2139,7 @@ function OpenClawQuickEditCard({
       const live = useOpenClawStore.getState();
       const index = live.messages.findIndex((message) => message.id === messageId);
       return live.scopeKey !== scopeKey || (automatic &&
-        (!readOpenClawPowers().quickEdit || !isAgentActionConsentLive(live.messages, messageId) ||
+        (!readOpenClawPowers().quickEdit || !isAgentActionConsentLive(live.messages, messageId, "apply_quick_edit") ||
           (index >= 0 && live.messages.slice(index + 1).some((message) => message.role === "user" && message.kind !== "internal"))));
     };
     const report = (outcome: BoundQuickEditReceipt["outcome"]) => recordQuickEditReceipt(current.chatId, scopeKey, {
