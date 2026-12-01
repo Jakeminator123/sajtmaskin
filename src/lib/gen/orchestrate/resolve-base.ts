@@ -37,6 +37,7 @@ import {
   serializeScaffoldForPrompt,
 } from "../scaffolds/serialize";
 import {
+  explicitlyRequests3D,
   inferCapabilities,
   hasOnlyAuthenticationForms,
   buildCapabilityHints,
@@ -229,6 +230,7 @@ export async function resolveOrchestrationBase(
   const rawCustomerDetection = detectFollowUpCapabilities(intentSourcePrompt, { mode: resolvedMode });
   const mapRequested = initBuildChoices?.dossierIds?.includes("maplibre-map") ||
     explicitDossierIds.includes("maplibre-map") ||
+    semantic?.requestedIds.has("map-display") ||
     rawCustomerDetection.capabilityIds.includes("map-display");
   const hasSavedMap = resolvedMode === "followUp" && fileEvidenceCapabilities.includes("map-display");
   const catalogChoices = [...explicitDossierIds, ...(initBuildChoices?.dossierIds ?? [])]
@@ -244,6 +246,14 @@ export async function resolveOrchestrationBase(
     )
     .map(({ capability }) => capability);
   if (!mapRequested && !hasSavedMap) speculativeDossiers.push("map-display");
+  const explicit3DChoice = [...(initBuildChoices?.dossierIds ?? []), ...explicitDossierIds].some((id) => {
+    const capability = getDossierById(id)?.capability;
+    return capability === "visual-3d" || capability === "physics-3d";
+  });
+  const speculativeInit3D = resolvedMode === "init" && !explicit3DChoice &&
+    !semantic?.requestedIds.has("visual-3d") && !explicitlyRequests3D(intentSourcePrompt)
+    ? ["visual-3d", "physics-3d"]
+    : [];
   // The provider contract resolver understands the source and target of a
   // switch. It needs the original relation to keep the target or leave it unresolved.
   const providerPrompt = providerSwitchRemovedCapabilities.length > 0
@@ -268,6 +278,7 @@ export async function resolveOrchestrationBase(
     ...activeRemovals,
     ...speculativeCapabilityIds,
     ...speculativeDossiers,
+    ...speculativeInit3D,
     ...(excludeBriefGallery ? ["gallery-lightbox"] : []),
   ];
   let scopedBrief = filterRemovedCapabilitiesFromBriefSummary(
@@ -276,6 +287,7 @@ export async function resolveOrchestrationBase(
       ...activeRemovals,
       ...speculativeCapabilityIds,
       ...speculativeDossiers,
+      ...speculativeInit3D,
       ...(resolvedMode === "followUp" ? instructionOnlyCapabilities : []),
       ...(excludeBriefGallery ? ["gallery-lightbox"] : []),
       ...excluded.signals,
@@ -1018,18 +1030,9 @@ export async function resolveOrchestrationBase(
         requestedCapabilities: dossierRequestedCapabilities,
         pinnedDossierIds,
         excludedDossierIds: excluded.ids,
-        // Authoritative empty list — select.ts's brief fallback must not
-        // resurrect caps we already dropped:
-        // - F3 scope (integrations): scoped [] + brief with N caps → N dossiers
-        // - Explicit removals: same resurrection risk
-        // - F2 mute: muted hard caps leave requestedCapabilities empty/soft-only;
-        //   brief fallback would otherwise re-inject openai-chat/clerk-auth into
-        //   F2 (prod 2026-08-11 chat 72cbc979…), fighting the local-demo contract.
-        disableBriefFallback:
-          Boolean(semantic) || input.lifecycleStage === "integrations" ||
-          activeRemovals.length > 0 ||
-          excluded.ids.size > 0 ||
-          mutedCapabilities.length > 0,
+        // The brief has already been considered when building the resolved
+        // list. Even an empty list is authoritative after filtering and scope.
+        disableBriefFallback: true,
         // Lets sibling dossiers under one capability resolve on explicit
         // provider intent via manifest relevanceKeywords (e.g. "logga in med
         // supabase" → supabase-auth instead of the clerk-auth default).
