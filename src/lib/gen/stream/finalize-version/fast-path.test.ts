@@ -95,6 +95,89 @@ beforeEach(() => {
   importedRepo.mockReset().mockResolvedValue(false);
 });
 
+const motionPage = file("app/page.tsx", [
+  '"use client";',
+  'import { motion } from "framer-motion";',
+  page.content.replace("<main>", '<motion.main initial={{ opacity: 0 }} animate={{ opacity: 1 }}>').replace("</main>", "</motion.main>"),
+].join("\n"));
+const packageManifest = (outcome: Awaited<ReturnType<typeof runFinalizeFastPath>>) => {
+  const files = JSON.parse(outcome.filesJson) as CodeFile[];
+  const manifest = files.find((item) => item.path === "package.json")!;
+  return {
+    files, manifest,
+    parsed: JSON.parse(manifest.content) as { dependencies: Record<string, string>; devDependencies: Record<string, string> },
+  };
+};
+
+describe("package declarations in ordinary F2 finalization", () => {
+  it("preserves the baseline Motion pin in a new project with an implicit manifest", async () => {
+    const result = await runFinalizeFastPath({
+      ...params("init"),
+      contentForVersion: serializeCodeProject([motionPage]),
+    });
+    expect(packageManifest(result).parsed.dependencies["framer-motion"]).toBe("12.38.0");
+  });
+
+  it("keeps the existing manifest byte-for-byte when a Motion follow-up emits only the page", async () => {
+    const initial = packageManifest(await runFinalizeFastPath(params("init")));
+    expect(initial.parsed.dependencies["framer-motion"]).toBe("12.38.0");
+    const result = await runFinalizeFastPath({
+      ...params("followup"),
+      originalPrompt: "Om paketet redan finns, animera innehållet. Installera inga npm-paket och behåll resten.",
+      previousFiles: initial.files,
+      contentForVersion: serializeCodeProject([motionPage]),
+    });
+    const updated = packageManifest(result);
+    expect(updated.files.find((item) => item.path === motionPage.path)?.content).toContain('from "framer-motion"');
+    expect(updated.manifest.content).toBe(initial.manifest.content);
+  });
+
+  it("honors an explicit Motion spec change and still completes a missing known import", async () => {
+    const initial = packageManifest(await runFinalizeFastPath(params("init")));
+    const explicitManifest = file("package.json", JSON.stringify({
+      ...initial.parsed,
+      dependencies: { ...initial.parsed.dependencies, "framer-motion": "~12.38.0" },
+    }), "json");
+    const withAdditionalImport = file(motionPage.path, motionPage.content.replace(
+      'import { motion } from "framer-motion";',
+      'import { motion } from "framer-motion";\nimport { hashKey } from "@tanstack/react-query";',
+    ).replace("<h1>{getTitle()}</h1>", '<h1 id={hashKey(["main"])}>{getTitle()}</h1>'));
+    const result = await runFinalizeFastPath({
+      ...params("followup"),
+      originalPrompt: "Använd ~12.38.0 för framer-motion och lägg till TanStack Query.",
+      previousFiles: initial.files,
+      contentForVersion: serializeCodeProject([withAdditionalImport, explicitManifest]),
+    });
+    expect(packageManifest(result).parsed.dependencies).toMatchObject({
+      "framer-motion": "~12.38.0",
+      "@tanstack/react-query": "^5",
+    });
+  });
+
+  it("keeps a declared dev spec in its own section when code starts importing the package", async () => {
+    const initial = await runFinalizeFastPath({
+      ...params("init"),
+      contentForVersion: serializeCodeProject([
+        page,
+        file("package.json", JSON.stringify({ devDependencies: { "@tanstack/react-query": "5.90.10" } }), "json"),
+      ]),
+    });
+    const previous = packageManifest(initial);
+    const withImport = file(page.path,
+      'import { hashKey } from "@tanstack/react-query";\n' +
+      page.content.replace("<h1>{getTitle()}</h1>", '<h1 id={hashKey(["main"])}>{getTitle()}</h1>'),
+    );
+    const result = await runFinalizeFastPath({
+      ...params("followup"), previousFiles: previous.files,
+      contentForVersion: serializeCodeProject([withImport]),
+    });
+    const updated = packageManifest(result);
+    expect(updated.parsed.devDependencies["@tanstack/react-query"]).toBe("5.90.10");
+    expect(updated.parsed.dependencies).not.toHaveProperty("@tanstack/react-query");
+    expect(updated.manifest.content).toBe(previous.manifest.content);
+  });
+});
+
 describe("complete candidate before semantic verification", () => {
   it.each([
     {
