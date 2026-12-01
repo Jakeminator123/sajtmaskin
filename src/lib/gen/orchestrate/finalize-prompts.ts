@@ -64,6 +64,7 @@ type TemplateTurn = {
   redesigningVariant?: boolean;
   importedRepoMode?: boolean;
   scaffoldId?: string | null;
+  searchCatalog?: boolean;
 };
 
 export function shouldResolveVariantTemplateInspiration(input: TemplateTurn): boolean {
@@ -74,14 +75,17 @@ export function shouldResolveVariantTemplateInspiration(input: TemplateTurn): bo
   );
 }
 
-/** Shared by real builds and the local canvas so skipping and abstaining have the same meaning. */
+/** The canvas uses its variant's anchors. Customer builds can also search the catalog. */
 export function resolveTemplateForGeneration(
   turn: TemplateTurn,
   variant: ScaffoldVariant | null | undefined,
   selectionContext: VariantTemplateSelectionContext,
 ): { inspiration: VariantTemplateInspiration | null; decision: VariantTemplateDecisionReceipt } {
   if (shouldResolveVariantTemplateInspiration(turn)) {
-    return resolveVariantTemplateInspirationWithDecision(variant, { selectionContext, searchCatalog: true });
+    return resolveVariantTemplateInspirationWithDecision(variant, {
+      selectionContext,
+      searchCatalog: turn.searchCatalog === true,
+    });
   }
   const reason = turn.importedRepoMode
     ? "Mallinspiration är avstängd vid repoimport."
@@ -260,6 +264,7 @@ export async function finalizeOrchestrationPrompts(
         redesigningVariant,
         importedRepoMode: input.importedRepoMode,
         scaffoldId: scaffoldIdForVariant,
+        searchCatalog: true,
       },
       resolvedVariant,
       { prompt: designRequest || prompt, brief },

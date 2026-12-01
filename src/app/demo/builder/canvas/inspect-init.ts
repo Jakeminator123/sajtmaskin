@@ -123,7 +123,7 @@ export async function inspectInit(input: unknown, options: { confirmedBuildChoic
   if (variantId && !variant) throw new CanvasInputError("Varianten tillhör en annan scaffold.");
 
   const { inspiration: reference, decision: templateDecision } = resolveTemplateForGeneration(
-    { resolvedMode: "init", scaffoldId: scaffold?.id },
+    { resolvedMode: "init", scaffoldId: scaffold?.id, searchCatalog: false },
     variant,
     { prompt: requestText, brief },
   );

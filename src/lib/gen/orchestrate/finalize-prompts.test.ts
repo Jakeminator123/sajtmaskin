@@ -507,6 +507,7 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     expect(inspirationMocks.resolve).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
+        searchCatalog: true,
         selectionContext: expect.objectContaining({
           prompt: "Gör om hela sajten i en mörk editorial stil",
         }),
