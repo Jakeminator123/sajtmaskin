@@ -53,10 +53,10 @@ const FORMS_PAGE = pageProject(`"use client";
 import { toast } from "sonner";
 
 export default function Page() {
-  function confirmDemo(event: React.FormEvent<HTMLFormElement>) {
+  const confirmDemo = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     toast.success("Bokningen mottagen (demo)");
-  }
+  };
   return (
     <main>
       <section data-demo-only>
@@ -153,6 +153,34 @@ describe("runVerifierPass LLM availability receipt", () => {
       }
     },
   );
+
+  it.each([
+    ["extra network request", FORMS_PAGE
+      .replace("const confirmDemo = (", "const confirmDemo = async (")
+      .replace('toast.success("Bokningen mottagen (demo)");', 'toast.success("Bokningen mottagen (demo)"); await fetch("/saknas");')],
+    ["side effect in toast arguments", FORMS_PAGE.replace(
+      'toast.success("Bokningen mottagen (demo)");', 'toast.success("Bokningen mottagen (demo)", fetch("/saknas"));',
+    )],
+    ["shadowed toast", FORMS_PAGE.replace(
+      "function Page()", "function Page({ toast }: { toast: { success: (message: string) => void } })",
+    )],
+    ["unbound toast", FORMS_PAGE.replace('import { toast } from "sonner";', "// No toast import")],
+    ["type-only toast", FORMS_PAGE.replace('import { toast } from "sonner";', 'import type { toast } from "sonner";')],
+    ["server component", FORMS_PAGE.replace('"use client";', '"use strict";')],
+  ])("retains the delivery finding for a marked form with %s", async (_label, project) => {
+    generateObject.mockResolvedValueOnce({
+      object: { blocking: [DEMO_DELIVERY], quality: [] },
+      usage: { inputTokens: 120, outputTokens: 80 },
+    });
+
+    const result = await runVerifierPass(project, { resolvedTier: "pro", previewPolicy: "fidelity2" });
+
+    expect(result.llmAvailability).toBe("completed");
+    expect(result.blocking).toContainEqual(DEMO_DELIVERY);
+    expect(generateObject).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: expect.not.stringContaining("Verified local demo confirmation"),
+    }));
+  });
 
   it("does not treat a provider/timeout failure as a clean LLM review", async () => {
     generateObject.mockRejectedValueOnce(new Error("timeout / provider error"));
