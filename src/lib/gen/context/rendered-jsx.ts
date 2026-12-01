@@ -13,6 +13,7 @@ export type JsxPresentation = "visible" | "hidden" | "unknown";
 export interface JsxRenderEvidence {
   confirmed: boolean;
   text: string;
+  imageSource: string;
 }
 
 type LogicalOperator = ts.SyntaxKind.AmpersandAmpersandToken | ts.SyntaxKind.BarBarToken | ts.SyntaxKind.QuestionQuestionToken;
@@ -105,6 +106,7 @@ function deleteShadowedBindings(name: ts.BindingName, bindings: Map<string, Bind
 export function renderedJsxExports(
   source: ts.SourceFile,
   readPresentation: (opening: Opening, literal: ReadJsxLiteral) => JsxPresentation,
+  readImageSource: (opening: Opening, literal: ReadJsxLiteral) => string,
 ): Map<Opening, Map<string, JsxRenderEvidence>> {
   const declarations = new Map<string, Binding>();
   readLocalBindings(source.statements, declarations);
@@ -194,7 +196,8 @@ export function renderedJsxExports(
         visitStatement(node, bindings, certain);
       } else if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
         const opening = ts.isJsxElement(node) ? node.openingElement : node;
-        const visible = certain && readPresentation(opening, (value) => literalValue(value, bindings)) === "visible";
+        const literal: ReadJsxLiteral = (value) => literalValue(value, bindings);
+        const visible = certain && readPresentation(opening, literal) === "visible";
         const names = result.get(opening) ?? new Map<string, JsxRenderEvidence>();
         const tag = opening.tagName;
         const ordinaryTag = ts.isIdentifier(tag) && /^[a-z]/.test(tag.text);
@@ -204,7 +207,7 @@ export function renderedJsxExports(
           const text = visible && ordinaryTag
             ? directChildren.flatMap((child) => readDirectText(child, bindings)).filter(Boolean).join(" ")
             : "";
-          names.set(name, { confirmed: visible, text });
+          names.set(name, { confirmed: visible, text, imageSource: visible ? readImageSource(opening, literal) : "" });
         }
         result.set(opening, names);
         if (ts.isIdentifier(tag)) visitBinding(bindings.get(tag.text), visible);

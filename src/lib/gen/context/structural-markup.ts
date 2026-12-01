@@ -67,18 +67,32 @@ function staticAttribute(opening: Opening, key: string): string | undefined {
   return expression && ts.isStringLiteralLike(expression) ? expression.text : undefined;
 }
 
+function jsxAttributeValue(entry: ts.JsxAttribute, literal: ReadJsxLiteral) {
+  const init = entry.initializer;
+  if (!init) return true;
+  if (ts.isStringLiteral(init)) return init.text;
+  return ts.isJsxExpression(init) && init.expression ? literal(init.expression) : undefined;
+}
+
+function readImageSource(opening: Opening, literal: ReadJsxLiteral, nextImage: boolean): string {
+  if (!ts.isIdentifier(opening.tagName)) return "";
+  const nativeImage = opening.tagName.text === "img";
+  if (!nativeImage && !nextImage) return "";
+  for (const prop of opening.attributes.properties) {
+    if (!ts.isJsxAttribute(prop) || !ts.isIdentifier(prop.name)) continue;
+    if (prop.name.text !== "src" && !(nativeImage && prop.name.text === "srcSet")) continue;
+    const source = jsxAttributeValue(prop, literal);
+    if (typeof source === "string" && source.trim()) return source.trim();
+  }
+  return "";
+}
+
 const HIDDEN_UTILITIES = new Set(["hidden", "invisible", "collapse", "sr-only", "opacity-0"]);
 const PRESENTATION_STYLE = new Set(["display", "visibility", "contentVisibility", "opacity"]);
 
 function inspectPresentation(opening: Opening, literal: ReadJsxLiteral): JsxPresentation {
   if (ts.isIdentifier(opening.tagName) && /^(?:template|script|style)$/.test(opening.tagName.text)) return "hidden";
   let uncertain = false;
-  function attrValue(entry: ts.JsxAttribute) {
-    const init = entry.initializer;
-    if (!init) return true;
-    if (ts.isStringLiteral(init)) return init.text;
-    return ts.isJsxExpression(init) && init.expression ? literal(init.expression) : undefined;
-  }
   for (const prop of opening.attributes.properties) {
     if (ts.isJsxSpreadAttribute(prop)) {
       uncertain = true;
@@ -87,13 +101,13 @@ function inspectPresentation(opening: Opening, literal: ReadJsxLiteral): JsxPres
     if (!ts.isIdentifier(prop.name)) continue;
     switch (prop.name.text) {
       case "hidden": {
-        const value = attrValue(prop);
+        const value = jsxAttributeValue(prop, literal);
         if (value) return "hidden";
         if (value === undefined) uncertain = true;
         break;
       }
       case "className": {
-        const value = attrValue(prop);
+        const value = jsxAttributeValue(prop, literal);
         if (typeof value !== "string") {
           if (value !== null) uncertain = true;
           break;
@@ -216,7 +230,10 @@ export function extractMarkup(filePath: string, content: string): MarkupNode[] {
   if (!content.includes("<") || !isGuardablePath(filePath) || isAutofixStubContent(content)) return [];
   const source = createTsxSourceFile(/\.js$/i.test(filePath) ? filePath + "x" : filePath, content);
   const bindings = importedBindings(source);
-  const renderedBy = renderedJsxExports(source, inspectPresentation);
+  const renderedBy = renderedJsxExports(source, inspectPresentation, (opening, literal) => {
+    const binding = ts.isIdentifier(opening.tagName) ? bindings.get(opening.tagName.text) : undefined;
+    return readImageSource(opening, literal, binding?.source === "next/image" && binding.name === "default");
+  });
   const markup: MarkupNode[] = [];
   function visit(node: ts.Node) {
     if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ts.isIdentifier(node.tagName)) {
@@ -273,6 +290,7 @@ interface RenderContext {
   certain: boolean;
   markup: MarkupNode[];
   chain: string[];
+  incoming?: { context: RenderContext; markup: MarkupNode };
   anchors: string[];
   scopes: string[];
   regions: string[];
@@ -291,6 +309,10 @@ export function isConfirmedMarkup(context: RenderContext, markup: MarkupNode): b
 
 export function readConfirmedMarkupText(context: RenderContext, markup: MarkupNode): string {
   return isConfirmedMarkup(context, markup) ? markup.renderedBy.get(context.exportName)?.text ?? "" : "";
+}
+
+export function readConfirmedMarkupImageSource(context: RenderContext, markup: MarkupNode): string {
+  return isConfirmedMarkup(context, markup) ? markup.renderedBy.get(context.exportName)?.imageSource ?? "" : "";
 }
 
 /** Follows imported components actually used as JSX, including Next layouts. */
@@ -342,6 +364,7 @@ export function buildStructuralSnapshot(
         certain: isConfirmedMarkup(context, markup),
         markup: child,
         chain: [...chain, target],
+        incoming: { context, markup },
         anchors: [...anchors, ...markup.anchors],
         scopes: [...markup.scopes, ...scopes],
         regions: [...markup.regions, ...context.regions],

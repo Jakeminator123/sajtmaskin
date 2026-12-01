@@ -2,7 +2,8 @@ import type { CustomerStructuralEdit } from "@/lib/builder/customer-intent";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import type { CodeFile } from "../parser";
 import {
-  buildStructuralSnapshot, isConfirmedMarkup, normalizeStructuralReference, readConfirmedMarkupText, type StructuralElement, type StructuralOccurrence,
+  buildStructuralSnapshot, isConfirmedMarkup, normalizeStructuralReference, readConfirmedMarkupImageSource,
+  readConfirmedMarkupText, type StructuralElement, type StructuralOccurrence,
   type StructuralSnapshot,
 } from "./structural-markup";
 
@@ -124,6 +125,14 @@ function sameInvocation(a: StructuralOccurrence, b: StructuralOccurrence): boole
     keys.every((key, index) => key === b.context.invocationKeys[index]);
 }
 
+function sameFileLocation(a: StructuralOccurrence, b: StructuralOccurrence): boolean {
+  return a.context.path === b.context.path && a.kind === b.kind && a.route === b.route;
+}
+
+function sameSectionInvocation(a: StructuralOccurrence, b: StructuralOccurrence): boolean {
+  return sameInvocation(a, b) && scopeMatches(nearestSection(a), nearestSection(b));
+}
+
 function matchingDestination(
   before: StructuralOccurrence,
   after: StructuralOccurrence,
@@ -135,7 +144,12 @@ function matchingDestination(
   const from = before.context.path;
   const to = after.context.path;
   if (!destination) {
-    return from !== to && after.context.chain.includes(from);
+    if (from === to) return false;
+    if (after.context.chain.includes(from)) return true;
+    // Implicit refactors can inline or move across siblings if both instances
+    // are confirmed on the same route.
+    return destination === undefined && isConfirmedMarkup(before.context, before.markup) &&
+      isConfirmedMarkup(after.context, after.markup);
   }
   const reference = normalizeStructuralReference(destination);
   if (/^(?:(?:en|egen|separat|a|separate) )*(?:underkomponent|subcomponent|child component|komponent|component)$/.test(reference)) {
@@ -160,7 +174,8 @@ function replacementPresent(target: StructuralTarget, before: StructuralSnapshot
       if (scope.length) return scopeMatches([...item.regions, ...context.regions], scope);
       return context.chain.includes(element.context.path) && !item.section.length && !context.section.length;
     }).map((item) => ({
-      tag: item.tag, fingerprint: item.fingerprint, text: readConfirmedMarkupText(context, item),
+      imageSource: readConfirmedMarkupImageSource(context, item),
+      text: readConfirmedMarkupText(context, item),
     })));
   const original = itemsInScope(before);
   const candidate = itemsInScope(after);
@@ -188,13 +203,27 @@ function replacementPresent(target: StructuralTarget, before: StructuralSnapshot
       (!expectPhone || (phones.length ? phones.every((phone) => visiblePhone.includes(phone)) : visiblePhone.length > 0));
   }
   if (STILL_IMAGE.test(request)) {
-    return addedEvidence(({ tag, fingerprint }) => /^(?:img|image)$/i.test(tag) && fingerprint ? [fingerprint] : []).length > 0;
+    return addedEvidence(({ imageSource }) => imageSource ? [imageSource] : []).length > 0;
   }
   const reference = normalizeStructuralReference(request);
   return addedEvidence(({ text }) => referenceMatches(text, reference) ? [reference] : []).length > 0;
 }
 
 type ProjectFile = Pick<CodeFile, "path" | "content">;
+
+function containsMarkup(parent: StructuralOccurrence["markup"], child: StructuralOccurrence["markup"]): boolean {
+  return parent.start < child.start && parent.end > child.end;
+}
+
+function physicsBelongsToScene(canvas: StructuralOccurrence, physics: StructuralOccurrence): boolean {
+  if (canvas.context === physics.context) {
+    return containsMarkup(canvas.markup, physics.markup) || containsMarkup(physics.markup, canvas.markup);
+  }
+  for (let edge = physics.context.incoming; edge; edge = edge.context.incoming) {
+    if (edge.context === canvas.context) return containsMarkup(canvas.markup, edge.markup);
+  }
+  return false;
+}
 
 function assessStructuralChanges(
   before: StructuralSnapshot,
@@ -208,17 +237,30 @@ function assessStructuralChanges(
 
   for (const old of before.occurrences) {
     const matchingPath = after.occurrences.filter((next) =>
-      next.context.path === old.context.path && next.kind === old.kind && next.route === old.route && !matched.has(next));
-    const peers = before.occurrences.filter((other) =>
-      other.context.path === old.context.path && other.route === old.route && other.kind === old.kind);
+      sameFileLocation(old, next) && !matched.has(next));
+    const peers = before.occurrences.filter((other) => sameFileLocation(old, other));
     const target = targets.find((entry) => entry?.element === old);
     const inPlace = matchingPath.find((next) => sameInstance(old, next) &&
       (peers.filter((peer) => sameInstance(peer, old)).length === 1 ||
         (sameInvocation(old, next) && (!nearestSection(old).length ||
           scopeMatches(nearestSection(old), nearestSection(next))))));
-    const replacement = inPlace ?? (!target && peers.length === 1 && matchingPath.length === 1 ? matchingPath[0] : undefined);
-    if (!replacement || (target?.edit.action === "move" &&
-        matchingDestination(old, replacement, target.edit.destination))) continue;
+    if (!inPlace || (target?.edit.action === "move" &&
+        matchingDestination(old, inPlace, target.edit.destination))) continue;
+    matched.add(inPlace);
+    stillPresent.add(old);
+  }
+
+  // Match exact instances first so a changed source cannot claim another
+  // unchanged video. A content edit in a shared file needs a unique location.
+  for (const old of before.occurrences) {
+    if (stillPresent.has(old) || targets.some((entry) => entry?.element === old)) continue;
+    const peers = before.occurrences.filter((peer) => sameFileLocation(old, peer));
+    const matchingPath = after.occurrences.filter((next) => sameFileLocation(old, next) && !matched.has(next));
+    const matchingSection = matchingPath.filter((next) => sameSectionInvocation(old, next));
+    const replacement = peers.length === 1 && matchingPath.length === 1 ? matchingPath[0] :
+      matchingSection.length === 1 && peers.filter((peer) => sameSectionInvocation(old, peer)).length === 1
+        ? matchingSection[0] : undefined;
+    if (!replacement) continue;
     matched.add(replacement);
     stillPresent.add(old);
   }
@@ -247,14 +289,12 @@ function assessStructuralChanges(
         continue;
       }
     }
-    // A verified replacement of the only 3D canvas may also remove the
-    // physics wrapper in the same section. Another canvas remains protected.
     dropped.push(old);
   }
+  // A verified scene removal or replacement may remove its own physics.
   const belongsToCompletedScene = (element: StructuralOccurrence) => element.kind === "rapier-physics" &&
-    [...completed].some(({ edit, element: canvas }) => edit.kind === "visual-3d" && canvas.context === element.context &&
-      (canvas.markup.start < element.markup.start && canvas.markup.end > element.markup.end ||
-       element.markup.start < canvas.markup.start && element.markup.end > canvas.markup.end));
+    [...completed].some(({ edit, element: canvas }) => edit.kind === "visual-3d" &&
+      edit.action !== "move" && physicsBelongsToScene(canvas, element));
   return { dropped: dropped.filter((element) => !belongsToCompletedScene(element)), unresolved: edits.length - completed.size };
 }
 

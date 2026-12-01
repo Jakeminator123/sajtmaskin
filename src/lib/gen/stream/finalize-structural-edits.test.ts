@@ -44,12 +44,12 @@ function renderPage(files: CodeFile[], path = "app/page.tsx"): string {
 function finalize(
   previousFiles: CodeFile[],
   emittedFiles: CodeFile[],
-  edit: CustomerStructuralEdit,
+  edit?: CustomerStructuralEdit,
   removedDossiers?: DossierEntry[],
 ) {
-  const intent = readCustomerIntentForPrompt({
+  const intent = edit ? readCustomerIntentForPrompt({
     subject: null, requested: [], excluded: [], preserve: [], references: [], structuralEdits: [edit],
-  }, edit.evidence);
+  }, edit.evidence) : null;
   const structuralEdits = intent?.structuralEdits ?? [];
   const result = prepareGeneratedProjectCandidate({
     chatId: "follow-up-structural-acceptance", contentForVersion: serializeCodeProject(emittedFiles),
@@ -98,7 +98,8 @@ describe("structural changes through normal project preparation and rendering", 
 
   it("saves a still image in the 3D hero section", () => {
     const before = page('<main><section id="hero"><canvas aria-label="3D-modell" /></section></main>');
-    const proposal = page('<main><section id="hero"><img src="/kaj.jpg" alt="Kajen i kvällsljus" /></section></main>');
+    const proposal = page('<main><section id="hero"><img src={heroPhoto} alt="Kajen i kvällsljus" /></section></main>',
+      undefined, 'const heroPhoto = "/kaj.jpg";');
     const { files, html, receipt } = finalize([before], [proposal], {
       action: "replace", kind: "visual-3d", route: null, instance: "3D-öppningen",
       evidence: "Byt 3D-öppningen till en stillbild", destination: "stillbild",
@@ -107,6 +108,44 @@ describe("structural changes through normal project preparation and rendering", 
     expect(html).toContain('<img src="/kaj.jpg" alt="Kajen i kvällsljus"');
     expect(html).not.toContain("<canvas");
     expect(receipt.outcomeSummary).toBeNull();
+  });
+
+  it("allows a still photo to replace one scene including its imported physics child", () => {
+    const before = page('<main><section id="hero"><Canvas><Scene /></Canvas></section><section id="gallery"><Canvas><OtherScene /></Canvas></section></main>',
+      undefined, 'import Scene from "@/components/scene"; import OtherScene from "@/components/other-scene"; const Canvas = "canvas";');
+    const scene = page('<Physics><span>Hero physics</span></Physics>', "components/scene.tsx", 'const Physics = "div";');
+    const otherScene = page('<Physics><span>Gallery physics</span></Physics>', "components/other-scene.tsx", 'const Physics = "div";');
+    const photo = '<img src="/kaj.jpg" alt="Kajen i kvällsljus" />';
+    const gallery = '<section id="gallery"><Canvas><OtherScene /></Canvas></section>';
+    const candidate = page('<main><section id="hero">' + photo + '</section>' + gallery + '</main>',
+      undefined, 'import OtherScene from "@/components/other-scene"; const Canvas = "canvas";');
+    const edit = {
+      action: "replace", kind: "visual-3d", route: null, instance: "hero",
+      evidence: "Byt 3D-scenen i hero till en stillbild", destination: "stillbild",
+    } as const;
+    const result = finalize([before, scene, otherScene], [candidate], edit);
+    expect(result.html).toContain(photo.slice(0, -3));
+    expect(result.html).toContain("Gallery physics");
+    expect(result.html).not.toContain("Hero physics");
+    expect(result.receipt.outcomeSummary).toBeNull();
+    const dropBoth = page('<main><section id="hero">' + photo + '</section></main>');
+    expect(finalize([before, scene, otherScene], [dropBoth], edit).html).toContain("Gallery physics");
+  });
+
+  it.each([
+    ['<img id="hero-photo" src="" alt="Kajen" />', ""],
+    ['<img id="hero-photo" alt="Kajen" />', ""],
+    ['<Image id="hero-photo" src="/kaj.jpg" />', 'function Image() { return <span>Ingen bild</span>; }'],
+  ])("keeps the existing 3D scene when %s cannot render a replacement photo", (image, prefix) => {
+    const before = page('<main><section id="hero"><canvas aria-label="3D-modell" /></section></main>');
+    const proposal = page('<main><section id="hero">' + image + '</section></main>', undefined, prefix);
+    const { files, html, receipt } = finalize([before], [proposal], {
+      action: "replace", kind: "visual-3d", route: null, instance: "3D-öppningen",
+      evidence: "Byt 3D-öppningen till en stillbild", destination: "stillbild",
+    });
+    expect(files).toEqual([before]);
+    expect(html).toContain("<canvas");
+    expect(receipt.outcomeSummary).toContain("återstår att rätta");
   });
 
   it("finds the existing 3D scene loaded through Next dynamic in the current route", () => {
@@ -171,6 +210,33 @@ describe("structural changes through normal project preparation and rendering", 
     expect(html).toContain("/trailer.mp4");
     expect(html).not.toContain("/intro.mp4");
     expect(result.rejectedStructural).toEqual([]);
+  });
+
+  it("keeps an ordinary source change when two videos remain in separate sections", () => {
+    const before = page('<main><h1>Gamla rubriken</h1><section id="hero"><video src="/old.mp4" /></section><section id="tour"><video src="/tour.mp4" /></section></main>');
+    const proposal = page('<main><h1>Nya rubriken</h1><section id="hero"><video src="/new.mp4" /></section><section id="tour"><video src="/tour.mp4" /></section></main>');
+    const { files, html, receipt } = finalize([before], [proposal]);
+    expect(files).toEqual([proposal]);
+    expect(html).toContain("Nya rubriken");
+    expect(html).toContain('src="/new.mp4"');
+    expect(html).toContain('src="/tour.mp4"');
+    expect(receipt.outcomeSummary).toBeNull();
+  });
+
+  it.each(["page", "sibling"])("retains a rendered form moved to the %s during an ordinary edit", (destination) => {
+    const form = '<form aria-label="Kontakt"><input name="email" /></form>';
+    const previousPage = page('<main><h1>Gamla rubriken</h1><Contact /></main>', undefined,
+      'import Contact from "@/components/contact";');
+    const previousContact = page(form, "components/contact.tsx");
+    const sibling = page(form, "components/customer-contact.tsx");
+    const proposal = destination === "page" ? page('<main><h1>Nya rubriken</h1>' + form + '</main>') :
+      page('<main><h1>Nya rubriken</h1><CustomerContact /></main>', undefined,
+        'import CustomerContact from "@/components/customer-contact";');
+    const { html, receipt } = finalize([previousPage, previousContact],
+      destination === "page" ? [proposal] : [proposal, sibling]);
+    expect(html).toContain("Nya rubriken");
+    expect(html).toContain('<form aria-label="Kontakt"');
+    expect(receipt.outcomeSummary).toBeNull();
   });
 
   it("unmounts the selected instance and preserves the same component on a different route", () => {
