@@ -31,7 +31,7 @@ type ProviderProps = {
   builderMessageCount?: number;
   activeVersionId: string | null;
   activeVersionStatus: string | null;
-  activeVersionRepairPending?: boolean;
+  activeVersionRepairObservation?: { postBuildRepairPending: boolean };
   isAnyStreaming: boolean;
   digestEnabled: boolean;
 };
@@ -55,7 +55,7 @@ function renderProvider(
       builderMessageCount={props.builderMessageCount}
       activeVersionId={props.activeVersionId}
       activeVersionStatus={props.activeVersionStatus}
-      activeVersionRepairPending={props.activeVersionRepairPending}
+      activeVersionRepairObservation={props.activeVersionRepairObservation}
       activeVersionIsLatest
       isAnyStreaming={props.isAnyStreaming}
       digestEnabled={props.digestEnabled}
@@ -512,7 +512,10 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       try {
         await act(async () => {
           buildFinishes(rerenderWith, false, "failed", origin);
-          rerenderWith({ activeVersionId: "v2", activeVersionStatus: "failed", activeVersionRepairPending: true });
+          rerenderWith({
+            activeVersionId: "v2", activeVersionStatus: "failed",
+            activeVersionRepairObservation: { postBuildRepairPending: true },
+          });
         });
         for (let retry = 0; retry < 5; retry += 1) {
           await act(async () => vi.advanceTimersByTimeAsync(3_100));
@@ -528,7 +531,10 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
             timestamp: Date.now(), allowBuild: true,
           }));
         }
-        const terminal = { activeVersionId: "v2", activeVersionStatus: "failed", activeVersionRepairPending: false };
+        const terminal = {
+          activeVersionId: "v2", activeVersionStatus: "failed",
+          activeVersionRepairObservation: { postBuildRepairPending: false },
+        };
         if (turn === "omladdad historik") {
           unmount();
           resetAgentMissionLedgerForTests();
@@ -556,6 +562,64 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
           expect(chatCalls).toHaveLength(0);
         }
         expect(hasMissionAwaitingResult(scopeKey)).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([true, false])("läser om diagnosen efter hämtfel med oförändrad versionsstatus (verifierad: %s)", async (verified) => {
+      const { rerenderWith, chatCalls, readRepair } = await mountWithMission(false, verified);
+      const origin = { actionId: "a-mission", turnId: "u-mission" };
+      const terminal = {
+        activeVersionId: "v2", activeVersionStatus: "failed",
+        activeVersionRepairObservation: { postBuildRepairPending: false },
+      };
+      for (const status of [429, 503, 502, 429]) {
+        readRepair.mockImplementationOnce(() => new Response(null, { status }));
+      }
+      readRepair.mockImplementationOnce(() => { throw new TypeError("Network unavailable"); });
+      readRepair.mockImplementationOnce(() => new Response(null, { status: 503 }));
+      expect(claimMissionAction(origin.turnId, origin.turnId)).toBe(true);
+      markMissionAwaitingResult(origin.turnId, scopeKey, undefined, origin.actionId);
+
+      vi.useFakeTimers();
+      try {
+        await act(async () => {
+          buildFinishes(rerenderWith, false, "failed", origin);
+          rerenderWith(terminal);
+        });
+        for (let retry = 0; retry < 5; retry += 1) {
+          await act(async () => vi.advanceTimersByTimeAsync(3_100));
+        }
+        await act(async () => rerenderWith({ ...terminal, builderMessageCount: 2 }));
+        await act(async () => vi.advanceTimersByTimeAsync(30_000));
+        expect(readRepair).toHaveBeenCalledTimes(5);
+        expect(chatCalls).toHaveLength(0);
+        expect(hasMissionAwaitingResult(scopeKey)).toBe(true);
+
+        // A successful ordinary /version-status poll still reports the same
+        // durable false, but can wake a temporary /versions transport failure.
+        await act(async () => rerenderWith({
+          ...terminal, activeVersionRepairObservation: { postBuildRepairPending: false },
+        }));
+        expect(readRepair).toHaveBeenCalledTimes(6);
+        await act(async () => vi.advanceTimersByTimeAsync(30_000));
+        expect(readRepair).toHaveBeenCalledTimes(6);
+        expect(hasMissionAwaitingResult(scopeKey)).toBe(true);
+        await act(async () => rerenderWith({
+          ...terminal, activeVersionRepairObservation: { postBuildRepairPending: false },
+        }));
+        expect(readRepair).toHaveBeenCalledTimes(7);
+        expect(hasMissionAwaitingResult(scopeKey)).toBe(false);
+        if (verified) {
+          expect(chatCalls).toHaveLength(1);
+          expect(JSON.parse(chatCalls[0])).toMatchObject({ buildConsent: true, repairOnly: true });
+        } else {
+          expect(chatCalls).toHaveLength(0);
+          expect(useOpenClawStore.getState().messages).toContainEqual(expect.objectContaining({
+            builderTarget: { chatId: "chat_1", versionId: "v2" },
+          }));
+        }
       } finally {
         vi.useRealTimers();
       }

@@ -46,6 +46,7 @@ import {
 import { checkPostBuildRepairTarget } from "@/lib/openclaw/post-build-repair";
 import { mapVersionStatusToDisplay } from "@/lib/builder/version-status-display";
 import { useVersionStatus } from "@/lib/hooks/chat/useVersionStatus";
+import type { VersionStatus } from "@/lib/logging/event-bus-types";
 import { BUILDER_VERSION_SAVED_EVENT, type BuilderVersionSavedDetail } from "@/lib/builder/builder-version-saved-event";
 import { useOpenClawChat, type OpenClawSendOptions } from "@/components/openclaw/useOpenClawChat";
 import { useOpenClawArmedContinuation } from "@/components/openclaw/useOpenClawArmedContinuation";
@@ -81,6 +82,9 @@ const BUILD_DIGEST_RETRY_MS = 3_000;
 const BUILD_DIGEST_ATTEMPTS = 3;
 const BUILD_REPAIR_CHECKS = 5;
 
+type RepairStatusObservation = Pick<VersionStatus, "postBuildRepairPending">;
+type RepairWait = "pending" | "retryable-error";
+
 type QueuedBuildDigest = {
   receipt: BuilderVersionSavedDetail;
   scopeKey: string | null;
@@ -89,7 +93,8 @@ type QueuedBuildDigest = {
   status: string | null;
   attempts: number;
   repairChecks: number;
-  observedRepairPending?: boolean;
+  repairObservation?: RepairStatusObservation;
+  repairWait?: RepairWait;
   retryAt: number;
 };
 
@@ -130,7 +135,7 @@ export interface SajtagentProviderProps {
   builderMessageCount?: number;
   activeVersionId: string | null;
   activeVersionStatus: string | null;
-  activeVersionRepairPending?: boolean;
+  activeVersionRepairObservation?: RepairStatusObservation;
   activeVersionIsLatest: boolean;
   isAnyStreaming: boolean;
   /** Inställningen «Sajtagenten kommenterar efter bygget» (f.d. tips). */
@@ -153,7 +158,7 @@ export function SajtagentProvider({
   builderMessageCount,
   activeVersionId,
   activeVersionStatus,
-  activeVersionRepairPending,
+  activeVersionRepairObservation,
   activeVersionIsLatest,
   isAnyStreaming,
   digestEnabled,
@@ -543,19 +548,21 @@ export function SajtagentProvider({
         reportOutcome();
         continue;
       }
-      // After the fast checks, only a durable change on the existing version
-      // status poll can wake this receipt. An unchanged failed badge can outlive
-      // the verifier, so the badge alone cannot decide when to check again.
-      const observedRepairPending = activeVersionRepairPending ?? entry.observedRepairPending;
-      const repairChecks = observedRepairPending === entry.observedRepairPending ? entry.repairChecks : 0;
-      if (repairMission && repairChecks >= BUILD_REPAIR_CHECKS) continue;
+      // After the fast checks, use the existing version status poll. Real
+      // verification waits for durable state to change. A transport failure
+      // gets one retry on a new successful observation, even if the state holds.
+      const repairObservation = activeVersionRepairObservation ?? entry.repairObservation;
+      const durableChanged = repairObservation?.postBuildRepairPending !== entry.repairObservation?.postBuildRepairPending;
+      const repairChecks = durableChanged ? 0 : entry.repairChecks;
+      const retryTransport = entry.repairWait === "retryable-error" && repairObservation !== entry.repairObservation;
+      if (repairMission && repairChecks >= BUILD_REPAIR_CHECKS && !retryTransport) continue;
       if (Date.now() < entry.retryAt) {
         retryAt = Math.min(retryAt, entry.retryAt);
         continue;
       }
       digestInFlight.current = true;
       let accepted = false;
-      let repairPending = false;
+      let repairWait: RepairWait | undefined;
       const settled = () => {
         digestInFlight.current = false;
         setQueuedDigests((queue) => {
@@ -563,9 +570,10 @@ export function SajtagentProvider({
           if (accepted) return new Map(queue); // The next ready result can be sent now.
           return pending ? new Map(queue).set(key, {
             ...pending,
-            attempts: pending.attempts + (repairPending ? 0 : 1),
-            repairChecks: repairPending ? repairChecks + 1 : pending.repairChecks,
-            observedRepairPending: repairPending ? observedRepairPending : pending.observedRepairPending,
+            attempts: pending.attempts + (repairWait ? 0 : 1),
+            repairChecks: repairWait ? repairChecks + 1 : 0,
+            repairObservation,
+            repairWait,
             retryAt: Date.now() + BUILD_DIGEST_RETRY_MS,
           }) : queue;
         });
@@ -589,8 +597,8 @@ export function SajtagentProvider({
         }
         const stillHasRepairConsent = readOpenClawPowers().armedAutonomy &&
           peekMissionContinuation({ ...missionResult, messages: current.messages });
-        if (checkedRepair?.kind === "pending" && stillHasRepairConsent) {
-          repairPending = true;
+        if ((checkedRepair?.kind === "pending" || checkedRepair?.kind === "retryable-error") && stillHasRepairConsent) {
+          repairWait = checkedRepair.kind;
           return;
         }
         const repair = checkedRepair?.kind === "verified" && stillHasRepairConsent && receipt.actionId
@@ -623,7 +631,7 @@ export function SajtagentProvider({
     const timer = setTimeout(() => setQueuedDigests((queue) => new Map(queue)), Math.max(0, retryAt - Date.now()));
     return () => clearTimeout(timer);
   }, [
-    chatId, activeVersionId, activeVersionStatus, activeVersionRepairPending, activeVersionIsLatest, isAnyStreaming,
+    chatId, activeVersionId, activeVersionStatus, activeVersionRepairObservation, activeVersionIsLatest, isAnyStreaming,
     digestEnabled, agentStreaming, visibleDigests, latestCustomer, lastBuilderMessageId, builderMessageCount,
   ]);
 

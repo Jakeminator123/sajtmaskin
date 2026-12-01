@@ -317,9 +317,9 @@ export function BuilderShellContent(vm: BuilderViewModel) {
         builderMessageCount={vm.messages.length}
         activeVersionId={vm.activeVersionId}
         activeVersionStatus={activeVersionStatus ?? null}
-        activeVersionRepairPending={activeVersionStatusIdentity?.chatId === vm.chatId &&
+        activeVersionRepairObservation={activeVersionStatusIdentity?.chatId === vm.chatId &&
           activeVersionStatusIdentity?.versionId === vm.activeVersionId
-          ? activeVersionBusStatus?.postBuildRepairPending
+          ? activeVersionBusStatus ?? undefined
           : undefined}
         activeVersionIsLatest={activeVersionIsLatest}
         isAnyStreaming={vm.isAnyStreaming}

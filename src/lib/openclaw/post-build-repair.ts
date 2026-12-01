@@ -15,7 +15,7 @@ export type PostBuildRepairExecution = {
 
 type PostBuildRepairCheck =
   | { kind: "verified"; target: PostBuildRepairTarget }
-  | { kind: "pending" | "unavailable" };
+  | { kind: "pending" | "retryable-error" | "unavailable" };
 
 export async function checkPostBuildRepairTarget(
   chatId: string,
@@ -28,7 +28,7 @@ export async function checkPostBuildRepairTarget(
     );
     if (!response.ok) {
       return { kind: response.status >= 500 || response.status === 408 || response.status === 429
-        ? "pending" : "unavailable" };
+        ? "retryable-error" : "unavailable" };
     }
     const data = (await response.json()) as {
       agentRepair?: { status?: unknown; versionId?: unknown; filesRevision?: unknown; diagnosis?: unknown } | null;
@@ -40,6 +40,6 @@ export async function checkPostBuildRepairTarget(
         typeof repair.diagnosis !== "string" || !repair.diagnosis.trim()) return { kind: "unavailable" };
     return { kind: "verified", target: { chatId, versionId, filesRevision: repair.filesRevision, diagnosis: repair.diagnosis } };
   } catch {
-    return { kind: "pending" };
+    return { kind: "retryable-error" };
   }
 }
