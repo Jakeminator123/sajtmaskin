@@ -47,7 +47,7 @@ interface MarkupNode {
   visible: boolean;
   text: string;
   importBinding?: { source: string; name: string };
-  renderedBy: ReadonlySet<string>;
+  renderedBy: ReadonlyMap<string, boolean>;
 }
 
 export function isAutofixStubContent(content: string): boolean {
@@ -203,7 +203,7 @@ export function extractMarkup(filePath: string, content: string): MarkupNode[] {
         get regions() { return getLocation().regions; },
         get section() { return getLocation().regions.slice(0, 1); },
         importBinding: bindings.get(tag),
-        renderedBy: renderedBy.get(node) ?? new Set<string>(),
+        renderedBy: renderedBy.get(node) ?? new Map<string, boolean>(),
       });
     }
     ts.forEachChild(node, visit);
@@ -220,6 +220,8 @@ export interface StructuralOccurrence extends StructuralElement {
 
 interface RenderContext {
   path: string;
+  exportName: string;
+  certain: boolean;
   markup: MarkupNode[];
   chain: string[];
   anchors: string[];
@@ -232,6 +234,10 @@ interface RenderContext {
 export interface StructuralSnapshot {
   occurrences: StructuralOccurrence[];
   contextsByRoute: Map<string, RenderContext[]>;
+}
+
+export function isConfirmedMarkup(context: RenderContext, markup: MarkupNode): boolean {
+  return context.certain && markup.visible && markup.renderedBy.get(context.exportName) === true;
 }
 
 /** Follows imported components actually used as JSX, including Next layouts. */
@@ -250,7 +256,8 @@ export function buildStructuralSnapshot(
   const reachablePaths = new Set<string>();
   const occurrences: StructuralOccurrence[] = [];
   const rootContext = (path: string, routed = true): RenderContext => ({
-    path, markup: (markupByPath.get(path) ?? []).filter((item) => !routed || item.renderedBy.has("default")),
+    path, exportName: "default", certain: routed,
+    markup: (markupByPath.get(path) ?? []).filter((item) => !routed || item.renderedBy.has("default")),
     chain: [path], anchors: [], scopes: [], regions: [], section: [], invocationKeys: [],
   });
   function collect(context: RenderContext, route: string | null) {
@@ -259,7 +266,7 @@ export function buildStructuralSnapshot(
       const binding = markup.importBinding;
       if (!binding || !markup.visible) return [];
       const target = resolveLocalImportPath(markupByPath, path, binding.source);
-      return target ? [{ target, markup, child: (markupByPath.get(target) ?? []).filter((node) =>
+      return target ? [{ target, markup, exportName: binding.name, child: (markupByPath.get(target) ?? []).filter((node) =>
         node.renderedBy.has(binding.name)) }] : [];
     });
     for (const markup of context.markup) {
@@ -274,10 +281,12 @@ export function buildStructuralSnapshot(
     if (route === null) return;
     reachablePaths.add(path);
     contextsByRoute.get(route)!.push(context);
-    for (const { target, markup, child } of edges) {
+    for (const { target, markup, child, exportName } of edges) {
       if (chain.includes(target)) continue;
       collect({
         path: target,
+        exportName,
+        certain: isConfirmedMarkup(context, markup),
         markup: child,
         chain: [...chain, target],
         anchors: [...anchors, ...markup.anchors],

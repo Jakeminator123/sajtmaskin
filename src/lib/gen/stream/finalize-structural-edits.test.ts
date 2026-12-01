@@ -250,6 +250,7 @@ describe("structural changes through normal project preparation and rendering", 
     const before = page(form);
     const child = page(form, "components/child.tsx");
     const prefix = 'import Child from "@/components/child";\nfunction Wrapper() { return <Child />; }';
+    const conditions = prefix + '\nconst disabled = false as const;\nconst enabled = !disabled;\nconst panel = enabled && <Wrapper />;\nconst unknown = Boolean(0);';
     const edit: CustomerStructuralEdit = {
       action: "move", kind: "form", route: null, instance: null, destination: "underkomponent",
       evidence: "Flytta formuläret till en underkomponent",
@@ -260,9 +261,42 @@ describe("structural changes through normal project preparation and rendering", 
       expect(wrong.html).toContain("<form>");
       expect(wrong.receipt.outcomeSummary).toContain("återstår att rätta");
     }
-    const right = finalize([before], [page("<main><Wrapper /></main>", undefined, prefix), child], edit);
-    expect(right.html).toContain("<form>");
-    expect(right.receipt.outcomeSummary).toBeNull();
+    for (const expression of ["(false) && <Wrapper />", "disabled && <Wrapper />", "unknown && <Wrapper />", "true || <Wrapper />"]) {
+      const proposal = page("<main>{" + expression + "}</main>", undefined, conditions);
+      expect(renderPage([proposal, child])).not.toContain("<form>");
+      const wrong = finalize([before], [proposal, child], edit);
+      expect(wrong.files).toContainEqual(before);
+      expect(wrong.receipt.outcomeSummary).toContain("återstår att rätta");
+    }
+    const shadowed = code("app/page.tsx", conditions + '\nconst display = disabled;\nexport default function Page() {\n  const disabled = true;\n  return <main>{display && <Wrapper />}</main>;\n}');
+    expect(renderPage([shadowed, child])).not.toContain("<form>");
+    expect(finalize([before], [shadowed, child], edit).receipt.outcomeSummary).toContain("återstår att rätta");
+    const earlyExit = code("app/page.tsx", conditions + '\nexport default function Page() {\n  if (!disabled) return null;\n  return <main><Wrapper /></main>;\n}');
+    expect(renderPage([earlyExit, child])).toBe("");
+    expect(finalize([before], [earlyExit, child], edit).receipt.outcomeSummary).toContain("återstår att rätta");
+    for (const markup of ["<main><Wrapper /></main>", "<main>{panel}</main>", "<main>{disabled ? null : <Wrapper />}</main>"]) {
+      const right = finalize([before], [page(markup, undefined, conditions), child], edit);
+      expect(right.html).toContain("<form>");
+      expect(right.receipt.outcomeSummary).toBeNull();
+    }
+  });
+
+  it("protects a form which can render and does not certify uncertain replacement details", () => {
+    const prefix = "const featureEnabled = Boolean(1);";
+    const edit: CustomerStructuralEdit = {
+      action: "replace", kind: "form", route: null, instance: null, destination: "telefonnummer och mejl",
+      evidence: "Ersätt formuläret med telefonnummer och mejl",
+    };
+    const before = page('<section id="kontakt">{featureEnabled && <form><input name="email" /></form>}</section>', undefined, prefix);
+    const maybe = page('<section id="kontakt">{featureEnabled && <div><p>031-123 45 67</p><p>kontakt@example.se</p></div>}</section>', undefined, prefix);
+    const certain = page('<section id="kontakt"><p>031-123 45 67</p><p>kontakt@example.se</p></section>');
+    const uncertainResult = finalize([before], [maybe], edit);
+    expect(uncertainResult.html).toContain("<form>");
+    expect(uncertainResult.receipt.outcomeSummary).toContain("återstår att rätta");
+    const certainResult = finalize([before], [certain], edit);
+    expect(certainResult.html).toContain("kontakt@example.se");
+    expect(certainResult.html).not.toContain("<form>");
+    expect(certainResult.receipt.outcomeSummary).toBeNull();
   });
 
   it("requires new contact details at the form even when its footer already has both", () => {
