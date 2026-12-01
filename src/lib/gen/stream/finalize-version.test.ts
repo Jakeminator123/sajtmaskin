@@ -2795,6 +2795,57 @@ export default function Page() {
       expect(runAutoFix).not.toHaveBeenCalled();
       expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
     });
+
+    it("keeps the previous version when a new page follows an unclosed Markdown file", async () => {
+      const accumulatedContent = [
+        '```markdown file="README.md"',
+        "# Ny",
+        serializeCodeProject([shorterPage, newFile]),
+      ].join("\n");
+
+      expect(parseCodeProject(accumulatedContent).files).toEqual([shorterPage, newFile]);
+      await expect(finalizeAndSaveVersion({
+        ...baseParams,
+        accumulatedContent,
+        startedAt: Date.now() - 500,
+      })).rejects.toMatchObject({
+        name: "PartialFileOutputError",
+        issues: ["README.md: unclosed file fence"],
+      });
+      expect(runAutoFix).not.toHaveBeenCalled();
+      expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+    });
+
+    it("persists a Markdown file with fenced examples alongside the new page", async () => {
+      const readme = {
+        path: "README.md", language: "markdown", content: [
+          "# Ny",
+          "```sh",
+          "npm run dev",
+          "```",
+          "````markdown",
+          '```tsx file="app/sample-only/page.tsx"',
+          "export default function Sample() { return null; }",
+          "```",
+          "````",
+          "Exemplen beskriver hur appen fungerar.",
+        ].join("\n"),
+      };
+      const accumulatedContent = mockFinalizeEmissions([readme, shorterPage, newFile]);
+      expect(parseCodeProject(accumulatedContent).files).toEqual([readme, shorterPage, newFile]);
+
+      const result = await finalizeAndSaveVersion({
+        ...baseParams,
+        accumulatedContent,
+        startedAt: Date.now() - 500,
+      });
+
+      const persistedFiles = JSON.parse(result.filesJson) as CodeFile[];
+      expect(persistedFiles).toEqual(expect.arrayContaining([readme, shorterPage, newFile, previousBanner]));
+      expect(persistedFiles.some((file) => file.path === "app/sample-only/page.tsx")).toBe(false);
+      expect(runLlmFixer).not.toHaveBeenCalled();
+      expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("fails before persist when preflight detects partial file output", async () => {
