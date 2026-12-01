@@ -27,6 +27,7 @@ type PriorityStockPhoto = {
   mobileWidth: number;
   mobileHeight: number;
   preferred?: string;
+  explicitId?: string;
   directUrl?: string;
 };
 
@@ -49,7 +50,11 @@ function cropRetention(photo: UnsplashPhoto, width: number, height: number) {
 function rankPhoto(photo: UnsplashPhoto, intent: PriorityStockPhoto): number {
   const subject = words(intent.subject);
   const metadata = new Set(words(photo.description));
-  if (!subject.length || words(intent.avoid).some((term) => metadata.has(term))) return 0;
+  const excluded = words(intent.avoid);
+  if (subject.includes("rehearsal") && subject.includes("room") && !subject.includes("stage")) {
+    excluded.push("concert", "audience", "stage", "performance", "performing", "recital");
+  }
+  if (!photo.credit || !subject.length || excluded.some((term) => metadata.has(term))) return 0;
   const coverage = subject.filter((term) => metadata.has(term)).length / subject.length;
   if (coverage < 0.6 || photo.width < 375 || photo.height < 375) return 0;
   const retained = Math.min(
@@ -65,6 +70,12 @@ function rankPhoto(photo: UnsplashPhoto, intent: PriorityStockPhoto): number {
 
 /** Rank the provider's metadata and crop feasibility. The rendered live review owns pixel evidence. */
 export async function resolvePriorityStockPhoto(intent: PriorityStockPhoto, accessKey: string) {
+  if (intent.explicitId) {
+    const photo = await lookupUnsplashPhoto(intent.explicitId, accessKey);
+    if (!photo?.credit) return null;
+    const url = buildUnsplashUrl(photo.rawUrl, Math.max(intent.width, intent.mobileWidth));
+    return await isUsableUnsplashPhoto(url) ? { photo, url, query: intent.explicitId } : null;
+  }
   const query = buildUnsplashSearchCandidates(intent.subject)[0];
   if (!query || !accessKey) return null;
   const [preferred, search] = await Promise.all([

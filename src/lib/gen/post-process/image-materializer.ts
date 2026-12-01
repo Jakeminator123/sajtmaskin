@@ -9,6 +9,7 @@ import {
   searchUnsplash,
   trackUnsplashDownload,
   trustedUnsplashUrl,
+  type UnsplashCredit,
   type UnsplashSearchFailReason,
 } from "./unsplash-stock-photos";
 import { readStockPhotoRole, resolvePriorityStockPhoto, STOCK_PHOTO_FALLBACK } from "./priority-stock-photo";
@@ -20,7 +21,7 @@ const PLACEHOLDER_URL_RE =
 
 function parseParams(qs: string): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const pair of qs.split("&")) {
+  for (const pair of qs.replace(/&amp;/gi, "&").split("&")) {
     const [k, v] = pair.split("=");
     if (!k || !v) continue;
     try {
@@ -86,10 +87,12 @@ export interface MaterializeResult {
   queries: string[];
   /** URLs that were freshly resolved from Unsplash -- safe to skip HEAD-check. */
   resolvedUrls: Set<string>;
+  credits: Map<string, UnsplashCredit>;
 }
 
 export interface MaterializeImagesOptions {
   maxReplacements?: number;
+  explicitUnsplashId?: string;
 }
 
 export const DEFAULT_IMAGE_MATERIALIZATION_LIMIT = 3;
@@ -100,6 +103,7 @@ type ImageResolution = {
   url: string;
   queryUsed: string;
   source: "search" | "fallback";
+  credit?: UnsplashCredit;
 };
 
 type PlaceholderMatch = {
@@ -157,6 +161,7 @@ export async function materializeImages(
     skippedCount: 0,
     queries: [],
     resolvedUrls: new Set<string>(),
+    credits: new Map(),
   });
   const accessKey = FEATURES.useUnsplash ? SECRETS.unsplashAccessKey ?? "" : "";
   const matches: PlaceholderMatch[] = [];
@@ -166,7 +171,8 @@ export async function materializeImages(
     const start = match.index + match[0].indexOf(url);
     const params = parseParams(url.slice("/placeholder.svg?".length));
     const rawText = sanitizeQuery(params.text ?? "").slice(0, 160);
-    const role = readStockPhotoRole(params.role);
+    const explicitId = params.preferred === options.explicitUnsplashId ? options.explicitUnsplashId : undefined;
+    const role = readStockPhotoRole(params.role) ?? (explicitId ? "gallery-lead" : undefined);
     if (!role && (!accessKey || !isViableImageQuery(rawText))) continue;
     const width = parseDimension(params.width, role ? 1440 : 800);
     const height = parseDimension(params.height, role ? 900 : 600);
@@ -187,6 +193,7 @@ export async function materializeImages(
         avoid: sanitizeQuery(params.avoid ?? "").slice(0, 100),
         mood: sanitizeQuery(params.mood ?? "").slice(0, 100),
         preferred: params.preferred,
+        explicitId,
         directUrl: directUrl ? directUrl.href : undefined,
       } : undefined,
     });
@@ -226,7 +233,8 @@ export async function materializeImages(
 
   const failReasons = new Map<UnsplashSearchFailReason, number>();
   const prioritySearchKeys = new Set(uniqueMatches.filter(({ match }) => match.priority)
-    .sort((a, b) => Number(b.match.priority?.role === "hero") - Number(a.match.priority?.role === "hero"))
+    .sort((a, b) => Number(Boolean(b.match.priority?.explicitId)) - Number(Boolean(a.match.priority?.explicitId)) ||
+      Number(b.match.priority?.role === "hero") - Number(a.match.priority?.role === "hero"))
     .slice(0, Math.min(MAX_PRIORITY_PHOTO_SEARCHES, maxReplacements)).map(({ cacheKey }) => cacheKey));
 
   await mapWithConcurrency(
@@ -241,7 +249,7 @@ export async function materializeImages(
           trackUnsplashDownload(selected.photo.downloadLocation, accessKey);
         }
         seen.set(cacheKey, selected
-          ? { url: selected.url, queryUsed: selected.query, source: "search" }
+          ? { url: selected.url, queryUsed: selected.query, source: "search", credit: selected.photo.credit }
           : { url: STOCK_PHOTO_FALLBACK, queryUsed: match.text, source: "fallback" });
         return;
       }
@@ -337,5 +345,7 @@ export async function materializeImages(
     queries,
     resolvedUrls: new Set([...seen.values()]
       .filter((resolution) => resolution.source === "search").map((resolution) => resolution.url)),
+    credits: new Map<string, UnsplashCredit>([...seen.values()]
+      .flatMap(({ url, credit }) => credit ? [[url, credit]] : [])),
   };
 }

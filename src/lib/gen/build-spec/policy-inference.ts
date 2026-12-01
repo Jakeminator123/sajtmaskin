@@ -23,6 +23,7 @@ import { effectiveInitRouteCount } from "./route-realization";
 import {
   COPY_GUARD_PATTERNS,
   COPY_PATTERNS,
+  FACT_EDIT_PATTERNS,
   IMAGERY_FOLLOWUP_ESCAPE_PATTERNS,
   INTEGRATION_PATTERNS,
   LAYOUT_PATTERNS,
@@ -175,7 +176,7 @@ export function inferChangeScope(params: {
     return "page-addition";
   }
   if (
-    includesAny(COPY_PATTERNS, promptLower) &&
+    (includesAny(COPY_PATTERNS, promptLower) || includesAny(FACT_EDIT_PATTERNS, promptLower)) &&
     (!includesAny(LAYOUT_PATTERNS, promptLower) || includesAny(COPY_GUARD_PATTERNS, promptLower))
   ) {
     return "copy";

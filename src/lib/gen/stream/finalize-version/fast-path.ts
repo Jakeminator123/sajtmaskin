@@ -34,10 +34,12 @@ import { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { validateAndFix } from "@/lib/gen/autofix/validate-and-fix";
 import { materializeImages } from "@/lib/gen/post-process/image-materializer";
 import {
+  addStockPhotoCredits,
   applyStockPhotoFallback,
   markDirectPriorityStockPhotos,
   preserveCopyEditPhotos,
 } from "@/lib/gen/post-process/stock-photo-sources";
+import { readExplicitUnsplashPhotoId } from "@/lib/gen/post-process/unsplash-stock-photos";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { applyKnownImageReplacementsToContent } from "@/lib/utils/image-validator";
@@ -331,7 +333,10 @@ export async function runFinalizeFastPath(params: {
     onProgress?.("materialize_images", { phase: "start" });
     try {
       const candidates = markDirectPriorityStockPhotos(contentForVersion, previousFiles, originalPrompt);
-      const imgResult = await materializeImages(candidates, { maxReplacements });
+      const imgResult = await materializeImages(candidates, {
+        maxReplacements,
+        explicitUnsplashId: readExplicitUnsplashPhotoId(originalPrompt ?? ""),
+      });
       const imageCounts = {
         replacedCount: imgResult.replacedCount,
         searchHitCount: imgResult.searchHitCount,
@@ -339,7 +344,7 @@ export async function runFinalizeFastPath(params: {
         skippedCount: imgResult.skippedCount,
       };
       if (imgResult.replacedCount > 0) {
-        contentForVersion = applyStockPhotoFallback(imgResult.content);
+        contentForVersion = addStockPhotoCredits(applyStockPhotoFallback(imgResult.content), imgResult.credits);
         devLogAppend("in-progress", {
           type: "image-materialization",
           chatId,

@@ -301,10 +301,11 @@ describe("materializeImages", () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("evil.example"))).toBe(false);
   });
 
-  const heroPhoto = "/placeholder.svg?role=hero&width=1440&height=900&mobileWidth=375&mobileHeight=500&text=choir+rehearsal+room&avoid=concert+audience";
+  const heroPhoto = "/placeholder.svg?role=hero&width=1440&height=900&mobileWidth=375&mobileHeight=500&text=choir+rehearsal+room&avoid=concert+audience+stage+performance";
   const photo = (slug: string, alt_description: string, width = 3000, height = 2200) => ({
     urls: { raw: `https://images.unsplash.com/photo-${slug}?ixid=sample` },
     alt_description, width, height,
+    user: { name: "Anna Olsson", links: { html: "https://unsplash.com/@anna" } },
   });
 
   it("compares the preferred ID, setting and feasible mobile crops before selecting a hero", async () => {
@@ -320,9 +321,10 @@ describe("materializeImages", () => {
           photo("rehearsal", "Choir rehearsal in a small rehearsal room"),
         ]});
       }
-      expect(options?.headers).toBeUndefined();
-      expect(options?.method).toBe("HEAD");
-      return new Response(null, { headers: { "content-type": "image/jpeg" } });
+      expect(options?.headers).toEqual({ Range: "bytes=0-63" });
+      return new Response(Uint8Array.of(0xff, 0xd8, 0xff, ...Array(9).fill(0)), {
+        headers: { "content-type": "image/jpeg" },
+      });
     });
     vi.stubGlobal("fetch", fetchMock);
     const input = `<img src="${heroPhoto}&preferred=preferred-id" alt="Körrepetition" />`;

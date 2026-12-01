@@ -12,6 +12,7 @@ import type { CodeFile } from "@/lib/gen/parser";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import { warnLog } from "@/lib/utils/debug";
 import { isVerifierPassEnabled } from "@/lib/gen/verify/verifier-pass";
+import { readExplicitUnsplashPhotoId } from "@/lib/gen/post-process/unsplash-stock-photos";
 import { EmptyGenerationError } from "./errors";
 import type { FinalizePathPolicy } from "./types";
 
@@ -87,7 +88,8 @@ function followUpRequestsImagery(params: {
   originalPrompt?: string;
   accumulatedContent?: string;
 }): boolean {
-  if (params.originalPrompt && IMAGERY_PROMPT_PATTERN.test(params.originalPrompt)) {
+  if (params.originalPrompt && (IMAGERY_PROMPT_PATTERN.test(params.originalPrompt) ||
+      readExplicitUnsplashPhotoId(params.originalPrompt))) {
     return true;
   }
   if (params.accumulatedContent && IMAGERY_PLACEHOLDER_PATTERN.test(params.accumulatedContent)) {

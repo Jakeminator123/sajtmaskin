@@ -17,7 +17,10 @@ export type UnsplashPhoto = {
   width: number;
   height: number;
   downloadLocation?: string;
+  credit?: UnsplashCredit;
 };
+
+export type UnsplashCredit = { name: string; profile: string };
 
 type PhotoResponse = {
   urls?: { raw?: string };
@@ -26,11 +29,15 @@ type PhotoResponse = {
   width?: number;
   height?: number;
   links?: { download_location?: string };
+  user?: { name?: string; links?: { html?: string } };
 };
 
 type PhotoResult = { photos: UnsplashPhoto[]; failReason?: UnsplashSearchFailReason };
 
-export function trustedUnsplashUrl(value: string, hostname: "api.unsplash.com" | "images.unsplash.com") {
+export function trustedUnsplashUrl(
+  value: string,
+  hostname: "api.unsplash.com" | "images.unsplash.com" | "unsplash.com",
+) {
   const url = URL.parse(value);
   if (!url || url.protocol !== "https:" || url.hostname !== hostname ||
       url.port || url.username || url.password) return null;
@@ -40,13 +47,27 @@ export function trustedUnsplashUrl(value: string, hostname: "api.unsplash.com" |
 function parsePhoto(photo: PhotoResponse | null): UnsplashPhoto | null {
   const rawUrl = photo?.urls?.raw && trustedUnsplashUrl(photo.urls.raw, "images.unsplash.com");
   if (!photo || !rawUrl) return null;
+  const parsedProfile = photo.user?.links?.html && trustedUnsplashUrl(photo.user.links.html, "unsplash.com");
+  const profile = parsedProfile && /^\/@[\w-]+\/?$/.test(parsedProfile.pathname) ? parsedProfile : null;
+  if (profile) {
+    profile.search = "utm_source=sajtmaskin&utm_medium=referral";
+    profile.hash = "";
+  }
+  const name = photo.user?.name?.trim();
   return {
     rawUrl: rawUrl.href,
     description: [photo.description, photo.alt_description].filter(Boolean).join(" "),
     width: photo.width ?? 0,
     height: photo.height ?? 0,
     downloadLocation: photo.links?.download_location,
+    credit: name && profile ? { name, profile: profile.href } : undefined,
   };
+}
+
+export function readExplicitUnsplashPhotoId(prompt: string): string | undefined {
+  const canonical = prompt.match(/https:\/\/(?:www\.)?unsplash\.com\/photos\/([\w-]+)/i)?.[1];
+  if (canonical) return canonical.length > 11 ? canonical.slice(-11) : canonical;
+  return prompt.match(/\bunsplash(?:[ -]+(?:photo|foto|bild))?[ -]+id\s*[:=]?\s*[`"']?([\w-]{6,32})(?![\w-])/i)?.[1];
 }
 
 function apiOptions(accessKey: string, timeoutMs: number): RequestInit {
@@ -105,11 +126,34 @@ export async function isUsableUnsplashPhoto(url: string): Promise<boolean> {
   if (!trustedUnsplashUrl(url, "images.unsplash.com")) return false;
   try {
     const response = await fetch(url, {
-      method: "HEAD",
+      headers: { Range: "bytes=0-63" },
       redirect: "error",
       signal: AbortSignal.timeout(3_000),
     });
-    return response.ok && /^image\//i.test(response.headers.get("content-type") ?? "");
+    if (!response.ok || !response.body || !/^image\//i.test(response.headers.get("content-type") ?? "")) {
+      await response.body?.cancel();
+      return false;
+    }
+    const stream = response.body.getReader();
+    const signature = new Uint8Array(12);
+    try {
+      let offset = 0;
+      while (offset < signature.length) {
+        const { done, value } = await stream.read();
+        if (done) return false;
+        const bytes = value.subarray(0, signature.length - offset);
+        signature.set(bytes, offset);
+        offset += bytes.length;
+      }
+    } finally {
+      await stream.cancel();
+    }
+    const bytes = Buffer.from(signature);
+    return bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) ||
+      bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
+      /^GIF8[79]a$/.test(bytes.subarray(0, 6).toString("ascii")) ||
+      (bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP") ||
+      bytes.subarray(4, 12).toString("ascii") === "ftypavif";
   } catch {
     return false;
   }

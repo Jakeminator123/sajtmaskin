@@ -3,9 +3,10 @@ import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import { getDossierById, getDossierFileContent } from "@/lib/gen/dossiers/registry";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
-import type { BuildSpec } from "@/lib/gen/build-spec";
+import { deriveBuildSpec } from "@/lib/gen/build-spec";
 import { collectJsxImageSources } from "@/lib/utils/image-jsx-sources";
 import { runFinalizeFastPath } from "./fast-path";
+import { resolveFinalizePathPolicy } from "./policy";
 import { serializeProjectCandidateForVerifier } from "../finalize-merge";
 import * as projectSanity from "@/lib/gen/validation/project-sanity";
 import * as finalizePreflight from "../finalize-preflight";
@@ -189,9 +190,18 @@ describe("package declarations in ordinary F2 finalization", () => {
 
 describe("complete candidate before semantic verification", () => {
   const runaPhoto =
-    '<figure data-stock-photo-frame><img src="https://images.unsplash.com/photo-runa-stage" alt="Körrepetition i ett litet rum" fetchPriority="high" data-stock-photo-subject="choir rehearsal room" data-stock-photo-avoid="concert audience" /></figure>';
+    '<figure data-stock-photo-frame><div aria-hidden className="backdrop" /><img src="https://images.unsplash.com/photo-runa-stage" alt="Körrepetition i ett litet rum" fetchPriority="high" data-stock-photo-subject="choir rehearsal room" data-stock-photo-avoid="concert audience stage performance" className="object-right h-40" /></figure>';
   const linjePhoto =
-    '<img src="https://example.com/linje-approved.jpg" alt="Godkänt foto från Linjes verkstad" fetchPriority="high" />';
+    '<figure data-stock-photo-frame className="aspect-video"><img src="https://example.com/linje-approved.jpg" alt="Godkänt foto från Linjes verkstad" fetchPriority="high" className="object-left h-80" data-stock-photo-role="hero" /></figure>';
+  const photographer = { name: "Anna Olsson", links: { html: "https://unsplash.com/@anna" } };
+  const providerPhoto = (slug: string, subject: string) => ({
+    urls: { raw: `https://images.unsplash.com/photo-${slug}?ixid=sample` },
+    width: 3000,
+    height: 2000,
+    alt_description: subject,
+    user: photographer,
+  });
+  const jpegHeader = Uint8Array.of(0xff, 0xd8, 0xff, ...Array(9).fill(0));
   const renderFixture = (picture: string, facts = "790 kr") => file(
     page.path,
     page.content.replace("</section>", `<p>${facts}</p>${picture}</section>`),
@@ -199,14 +209,20 @@ describe("complete candidate before semantic verification", () => {
   const resultPage = (outcome: Awaited<ReturnType<typeof runFinalizeFastPath>>) =>
     (JSON.parse(outcome.filesJson) as CodeFile[]).find((item) => item.path === page.path)!;
 
-  it.each(["matched", "zero", "broken"] as const)("persists Runa's primary image or a usable opening when the result is %s", async (scenario) => {
+  it.each(["matched", "zero", "broken", "invalid bytes", "missing credit"] as const)("persists Runa's primary image or a usable opening when the result is %s", async (scenario) => {
     const fetchMock = vi.fn(async (input: string | URL) => {
       const { pathname } = new URL(input);
-      if (pathname === "/search/photos") return Response.json({ results: scenario === "zero" ? [] : [
-        { urls: { raw: "https://images.unsplash.com/photo-runa-stage" }, width: 3000, height: 2000, alt_description: "Concert audience facing a stage" },
-        { urls: { raw: "https://images.unsplash.com/photo-runa-rehearsal" }, width: 3000, height: 2000, alt_description: "Choir rehearsal in a small rehearsal room" },
-      ] });
-      return new Response(null, {
+      if (pathname === "/search/photos") {
+        const rehearsal = {
+          ...providerPhoto("runa-rehearsal", "Choir rehearsal in a small room"),
+          user: scenario === "missing credit" ? undefined : photographer,
+        };
+        return Response.json({ results: scenario === "zero" ? [] : [
+          providerPhoto("runa-stage", "Choir performing on a stage inside a rehearsal room"),
+          rehearsal,
+        ] });
+      }
+      return new Response(scenario === "invalid bytes" ? "no image bytes" : jpegHeader, {
         status: scenario === "broken" ? 404 : 200,
         headers: { "content-type": "image/jpeg" },
       });
@@ -224,9 +240,12 @@ describe("complete candidate before semantic verification", () => {
       expect(content).toContain('href="/contact"');
       if (scenario === "matched") {
         expect(image).toMatchObject({
-          url: "https://images.unsplash.com/photo-runa-rehearsal?w=1440&fit=max&q=80",
+          url: "https://images.unsplash.com/photo-runa-rehearsal?ixid=sample&w=1440&fit=max&q=80",
           alt: "Körrepetition i ett litet rum",
         });
+        expect(content).toContain("data-stock-photo-credit");
+        expect(content).toContain("https://unsplash.com/@anna?utm_source=sajtmaskin&utm_medium=referral");
+        expect(content).toContain("Anna Olsson");
       } else {
         expect(image).toBeUndefined();
         expect(content).not.toContain("data-stock-photo-frame");
@@ -237,30 +256,59 @@ describe("complete candidate before semantic verification", () => {
     }
   });
 
-  it("preserves Linje's approved photo while publishing a facts-only order on the fast path", async () => {
+  it.each([
+    { label: "changed source and crop", picture: runaPhoto, originalPrompt: "Ändra priset till 790 kr och behåll bilden." },
+    { label: "removed Next Image", picture: "", originalPrompt: "Ändra priset till 790 kr.", savedWithNextImage: true },
+    {
+      label: "changed only the crop",
+      picture: linjePhoto.replace("object-left h-80", "object-right h-40"),
+      originalPrompt: "Korrigera priset till 790 kr och ändra inte bilden.",
+    },
+  ])("preserves Linje's approved hero when a facts-only order emits a $label", async ({ picture, originalPrompt, savedWithNextImage }) => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     try {
       const previous = params("followup");
-      const priorPage = renderFixture(linjePhoto, "690 kr");
-      const changedPage = renderFixture(runaPhoto, "790 kr");
+      const priorPage = renderFixture(savedWithNextImage
+        ? linjePhoto.replace("<img ", '<Image width={1440} height={900} ')
+        : linjePhoto, "690 kr");
+      if (savedWithNextImage) priorPage.content = 'import Image from "next/image";\n' + priorPage.content;
+      const changedPage = renderFixture(picture, "790 kr");
+      const contentForVersion = serializeCodeProject([changedPage]);
+      const buildSpec = deriveBuildSpec({
+        prompt: originalPrompt,
+        generationMode: "followUp",
+        buildIntent: "website",
+        resolvedScaffold: null,
+        routePlan: {
+          provenance: { primarySource: "prompt", sources: ["prompt"] },
+          siteType: "one-page", reason: "fixture",
+          routes: [{ path: "/", name: "Home", intent: "Landing page", required: true }],
+        },
+        preGenerationContracts: {
+          contracts: { dataMode: "none", integrations: [], envVars: [] },
+          unresolvedDecisions: [],
+        },
+      });
+      expect(buildSpec.changeScope).toBe("copy");
       const outcome = await runFinalizeFastPath({
         ...previous,
-        buildSpec: {
-          generationMode: "followUp",
-          changeScope: "copy",
-          qualityTarget: "standard",
-          contextPolicy: "light",
-          verificationPolicy: "fast",
-        } as BuildSpec,
-        finalizePath: { runDeepPath: false, reason: "light_followup_fast_policy" },
-        originalPrompt: "Ändra priset till 790 kr och behåll bilden.",
+        buildSpec,
+        finalizePath: resolveFinalizePathPolicy({
+          buildSpec, originalPrompt, accumulatedContent: contentForVersion, repairPassIndex: 0,
+        }),
+        originalPrompt,
         previousFiles: previous.previousFiles!.map((item) => item.path === page.path ? priorPage : item),
-        contentForVersion: serializeCodeProject([changedPage]),
+        contentForVersion,
       });
       const { content, path } = resultPage(outcome);
       expect(content).toContain("790 kr");
       expect(content).not.toContain("690 kr");
+      expect(content).toContain('className="aspect-video"');
+      expect(content).toContain('className="object-left h-80"');
+      expect(content).not.toContain("object-right h-40");
+      expect(content).toContain('data-stock-photo-role="hero"');
+      if (savedWithNextImage) expect(content).toContain('import Image from "next/image"');
       expect(collectJsxImageSources({ name: path, content })[0]).toMatchObject({
         url: "https://example.com/linje-approved.jpg",
         alt: "Godkänt foto från Linjes verkstad",
@@ -270,6 +318,41 @@ describe("complete candidate before semantic verification", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it.each([
+    ["Använd Unsplash-ID Dwu85P9SOIk.", "/placeholder.svg?role=hero&preferred=Dwu85P9SOIk&text=choir+rehearsal"],
+    ["Använd https://unsplash.com/photos/example-Dwu85P9SOIk.", "https://unsplash.com/photos/example-Dwu85P9SOIk"],
+  ])(
+    "resolves the customer's exact API photo ID without a search for %s", async (originalPrompt, src) => {
+      const fetchMock = vi.fn(async (input: string | URL) => {
+        const { pathname } = new URL(input);
+        if (pathname === "/photos/Dwu85P9SOIk") {
+          return Response.json(providerPhoto("selected", "An image chosen by the customer"));
+        }
+        return new Response(jpegHeader, { headers: { "content-type": "image/jpeg" } });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      try {
+        const picture = `<figure data-stock-photo-frame><Image src="${src}" alt="Kundens val" width={1440} height={900} unoptimized={false} /></figure>`;
+        const generated = renderFixture(picture);
+        generated.content = 'import Image from "next/image";\n' + generated.content;
+        const outcome = await runFinalizeFastPath({
+          ...params("init"), originalPrompt,
+          contentForVersion: serializeCodeProject([generated]),
+        });
+        const { content, path } = resultPage(outcome);
+        expect(collectJsxImageSources({ name: path, content })[0]?.url).toContain("/photo-selected?ixid=sample");
+        expect(content).toContain("Anna Olsson");
+        expect(content).toContain(" unoptimized />");
+        expect(content).not.toContain("unoptimized={false}");
+        expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+          "/photos/Dwu85P9SOIk", "/photo-selected",
+        ]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 
   it.each([
     {

@@ -1,16 +1,22 @@
 import { parseCodeProject, replaceCodeProjectFileContent, type CodeFile } from "@/lib/gen/parser";
-import { collectJsxImageSources, type ImageLiteralSpan, type ImageSourceSpan } from "@/lib/utils/image-jsx-sources";
+import { fixNextImageImport } from "@/lib/gen/autofix/common-import-fixer";
+import {
+  collectJsxImageSources,
+  type ImageLiteralSpan,
+  type ImageSlotContainer,
+  type ImageSourceSpan,
+} from "@/lib/utils/image-jsx-sources";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import { readStockPhotoRole, STOCK_PHOTO_FALLBACK } from "./priority-stock-photo";
-import { trustedUnsplashUrl } from "./unsplash-stock-photos";
+import { readExplicitUnsplashPhotoId, trustedUnsplashUrl, type UnsplashCredit } from "./unsplash-stock-photos";
 
-type LiteralEdit = { span: ImageLiteralSpan; value?: string };
+type LiteralEdit = { span: ImageLiteralSpan; value?: string; raw?: string };
 const JSX_FILE = /\.[jt]sx?$/i;
 
 function rewrite(content: string, edits: LiteralEdit[]): string {
-  for (const { span, value } of edits.sort((a, b) => b.span.start - a.span.start)) {
+  for (const { span, value, raw } of edits.sort((a, b) => b.span.start - a.span.start)) {
     const literal = value === undefined ? "" : JSON.stringify(value);
-    const insertion = span.attributeQuote ? `{${literal}}` : literal;
+    const insertion = raw ?? (span.attributeQuote ? `{${literal}}` : literal);
     content = content.slice(0, span.start) + insertion + content.slice(span.end);
   }
   return content;
@@ -18,17 +24,28 @@ function rewrite(content: string, edits: LiteralEdit[]): string {
 
 function editJsx(
   content: string,
-  editsFor: (file: { name: string; content: string }, refs: ImageSourceSpan[]) => LiteralEdit[],
+  editsFor: (
+    file: { name: string; content: string },
+    refs: ImageSourceSpan[],
+    containers: ImageSlotContainer[],
+  ) => LiteralEdit[] | string,
+  includeEmpty = false,
 ): string {
-  if (!/<(?:img|Image)\b/.test(content)) return content;
+  if (!includeEmpty && !/<(?:img|Image)\b/.test(content)) return content;
   const project = parseCodeProject(content);
   function edited(name: string, source: string) {
     const file = { name, content: source };
-    return rewrite(source, editsFor(file, collectJsxImageSources(file, { includeStockSlots: true })));
+    const containers: ImageSlotContainer[] = [];
+    const refs = collectJsxImageSources(file, {
+      includeStockSlots: true,
+      containers: includeEmpty ? containers : undefined,
+    });
+    const edits = editsFor(file, refs, containers);
+    return typeof edits === "string" ? edits : rewrite(source, edits);
   }
   if (!project.files.length) return edited("source.tsx", content);
   for (const file of project.files) {
-    if (!JSX_FILE.test(file.path) || !/<(?:img|Image)\b/.test(file.content)) continue;
+    if (!JSX_FILE.test(file.path) || (!includeEmpty && !/<(?:img|Image)\b/.test(file.content))) continue;
     const next = edited(file.path, file.content);
     if (next !== file.content) content = replaceCodeProjectFileContent(content, file, next);
   }
@@ -40,7 +57,8 @@ export function markDirectPriorityStockPhotos(
   previousFiles: readonly CodeFile[] = [],
   originalPrompt = "",
 ) {
-  if (!content.includes("images.unsplash.com")) return content;
+  const explicitId = readExplicitUnsplashPhotoId(originalPrompt);
+  if (!content.includes("images.unsplash.com") && !explicitId) return content;
   const previous = new Map(previousFiles.map((file) => [file.path, file.content]));
   return editJsx(content, ({ name }, refs) => refs.flatMap((ref) => {
     const stock = ref.stockSlot;
@@ -48,6 +66,11 @@ export function markDirectPriorityStockPhotos(
     const role = readStockPhotoRole(stock.role) ??
       (stock.priority && !/(?:\blogo\b|\bemblem\b|\bordmärke\b)/i.test(ref.alt) ? "hero" : undefined);
     const direct = trustedUnsplashUrl(ref.url, "images.unsplash.com");
+    if (explicitId && (ref.url === explicitId || direct?.pathname === `/photo-${explicitId}` ||
+        readExplicitUnsplashPhotoId(ref.url) === explicitId)) {
+      const params = new URLSearchParams({ role: role ?? "gallery-lead", preferred: explicitId });
+      return [{ span: ref, value: `/placeholder.svg?${params}` }];
+    }
     // Supplied links and the matching saved slot bypass the stock-photo adapter.
     if (!role || !direct?.pathname.startsWith("/photo-") || originalPrompt.includes(ref.url) ||
         previous.get(name)?.includes(ref.url)) return [];
@@ -72,42 +95,127 @@ export function applyStockPhotoFallback(content: string) {
   }));
 }
 
-const IMAGE_ACTION = uWordRegex("byt(?:a)?|ersätt(?:a)?|ändra|uppdatera|ta bort|lägg till|välj|replace|swap|change|update|remove|add|choose|use");
-const IMAGE_TARGET = uWordRegex("bild(?:en|er|erna)?|foto(?:t|n|na)?|hero(?:n|bild(?:en)?)?|images?|pictures?|photos?|gallery|galleri|logo|logga(?:n)?");
+export function addStockPhotoCredits(content: string, credits: ReadonlyMap<string, UnsplashCredit>) {
+  if (!credits.size) return content;
+  return editJsx(content, ({ content: file }, refs) => refs.flatMap((ref): LiteralEdit[] => {
+    const credit = credits.get(ref.url);
+    const slot = ref.stockSlot;
+    if (!credit || !slot) return [];
+    const { photo, creditAt, propsEnd } = slot;
+    const previous = file.slice(photo.start, photo.end);
+    const linked = `Foto: <a href={${JSON.stringify(credit.profile)}}>{${JSON.stringify(credit.name)}}</a> på <a href="https://unsplash.com/?utm_source=sajtmaskin&amp;utm_medium=referral">Unsplash</a>`;
+    const style = 'style={{ position: "relative", zIndex: 1, background: "#111", color: "#fff", fontSize: "0.75rem", padding: "0.2rem 0.4rem" }}';
+    const alreadyCredited = previous.includes("data-stock-photo-credit");
+    const edits: LiteralEdit[] = [];
+    if (slot.tag === "Image") {
+      edits.push({
+        span: slot.unoptimized ?? { start: propsEnd, end: propsEnd },
+        raw: " unoptimized",
+      });
+    }
+    if (alreadyCredited) return edits;
+    if (creditAt !== undefined) {
+      edits.push({
+        span: { start: creditAt, end: creditAt },
+        raw: `<figcaption data-stock-photo-credit ${style}>${linked}</figcaption>`,
+      });
+    } else {
+      edits.push(
+        { span: { start: photo.start, end: photo.start }, raw: "<>" },
+        { span: { start: photo.end, end: photo.end }, raw: `<span data-stock-photo-credit ${style}>${linked}</span></>` },
+      );
+    }
+    return edits;
+  }));
+}
 
-/** Reuse the saved picture and alt in a matching JSX slot during a copy edit. */
+const IMAGE_ACTION = uWordRegex("byt(?:a)?|ersätt(?:a)?|ändra|uppdatera|ta bort|lägg till|välj|använd|återställ|replace|swap|change|update|remove|add|choose|use");
+const IMAGE_TARGET = uWordRegex("bild(?:en|er|erna)?|foto(?:t|n|na)?|hero(?:n|bild(?:en)?)?|images?|pictures?|photos?|gallery|galleri|logo|logga(?:n)?|unsplash");
+const NEGATED_IMAGE_CHANGE = uWordRegex("ändra inte|byt inte|ersätt inte|uppdatera inte|rör inte|do not|don't|without changing");
+
+type PhotoRef = ImageSourceSpan & { stockSlot: NonNullable<ImageSourceSpan["stockSlot"]> };
+
+function isPhotoRef(ref: ImageSourceSpan): ref is PhotoRef {
+  return Boolean(ref.stockSlot);
+}
+
+function savedPicture(file: string, ref: PhotoRef) {
+  const { photo, altSpan } = ref.stockSlot;
+  const useSite = (span: ImageLiteralSpan, value: string) => ({
+    span: { ...span, start: span.start - photo.start, end: span.end - photo.start },
+    value,
+  });
+  const edits = [useSite(ref, ref.url)];
+  if (altSpan && ref.alt) edits.push(useSite(altSpan, ref.alt));
+  return rewrite(file.slice(photo.start, photo.end), edits);
+}
+
+/** Reuse the saved image, semantics and crop while keeping the surrounding copy edit. */
 export function preserveCopyEditPhotos(
   content: string,
   previousFiles: readonly CodeFile[],
   originalPrompt = "",
 ) {
   const imageOrder = originalPrompt.split(/[.!?;\n]|\b(?:och|samt|and)\b/iu)
-    .some((clause) => IMAGE_ACTION.test(clause) && IMAGE_TARGET.test(clause));
+    .some((clause) => IMAGE_ACTION.test(clause) && IMAGE_TARGET.test(clause) && !NEGATED_IMAGE_CHANGE.test(clause));
   if (imageOrder || !previousFiles.length) return content;
   const previous = new Map(previousFiles.map((file) => [file.path, file.content]));
-  return editJsx(content, ({ name }, next) => {
+  return editJsx(content, ({ name, content: candidate }, next, containers) => {
     const base = previous.get(name);
     if (!base || !/<(?:img|Image)\b/.test(base)) return [];
     const before = collectJsxImageSources({ name, content: base }, { includeStockSlots: true })
-      .filter((ref) => ref.stockSlot);
-    const nextSlots = next.filter((item) => item.stockSlot);
+      .filter(isPhotoRef);
+    const nextSlots = next.filter(isPhotoRef);
     const edits: LiteralEdit[] = [];
+    const used = new Set<PhotoRef>();
+    let restoredNextImage = false;
     for (const ref of nextSlots) {
-      const bySource = before.filter(({ url }) => url === ref.url);
-      const byAlt = ref.alt ? before.filter(({ alt }) => alt === ref.alt) : [];
-      const byRole = before.filter((item) => {
-        const role = ref.stockSlot?.role;
-        if (role) return role === item.stockSlot?.role;
-        return ref.stockSlot?.priority && item.stockSlot?.priority;
-      });
-      const singleton = nextSlots.length === 1 ? before : [];
-      const saved = [bySource, byAlt, byRole, singleton].find((candidates) => candidates.length === 1)?.[0];
+      const available = before.filter((item) => !used.has(item));
+      const sameRole = (item: PhotoRef) => ref.stockSlot.role
+        ? ref.stockSlot.role === item.stockSlot.role
+        : ref.stockSlot.priority && item.stockSlot.priority;
+      const bySource = available.filter(({ url }) => url === ref.url);
+      const byAlt = ref.alt ? available.filter(({ alt }) => alt === ref.alt) : [];
+      const byRole = available.filter(sameRole);
+      const byContainer = ref.stockSlot.containerKey
+        ? available.filter((item) => item.stockSlot.containerKey === ref.stockSlot.containerKey)
+        : [];
+      const singleton = nextSlots.length === 1 ? available : [];
+      const saved = [bySource, byAlt, byRole, byContainer, singleton]
+        .find((candidates) => candidates.length === 1)?.[0];
       if (!saved) continue;
-      if (ref.url !== saved.url) edits.push({ span: ref, value: saved.url });
-      if (ref.stockSlot?.altSpan && ref.alt !== saved.alt) {
-        edits.push({ span: ref.stockSlot.altSpan, value: saved.alt });
+      used.add(saved);
+      const currentPhoto = ref.stockSlot;
+      const savedPhoto = saved.stockSlot;
+      if (Boolean(currentPhoto.fallbackFrame) === Boolean(savedPhoto.fallbackFrame) &&
+          currentPhoto.tag === savedPhoto.tag) {
+        const old = base.slice(savedPhoto.photo.start, savedPhoto.photo.end);
+        if (candidate.slice(currentPhoto.photo.start, currentPhoto.photo.end) !== old) {
+          edits.push({ span: currentPhoto.photo, raw: savedPicture(base, saved) });
+        }
+        continue;
       }
+      for (const span of currentPhoto.props) edits.push({ span });
+      const props = savedPhoto.props.map(({ start, end }) => base.slice(start, end))
+        .filter((prop) => !/^(?:src|alt)\s*=/.test(prop));
+      props.push(`src={${JSON.stringify(saved.url)}}`, `alt={${JSON.stringify(saved.alt)}}`);
+      edits.push({
+        span: { start: currentPhoto.propsEnd, end: currentPhoto.propsEnd },
+        raw: ` ${props.join(" ")}`,
+      });
     }
-    return edits;
-  });
+    for (const ref of before) {
+      const slot = ref.stockSlot;
+      if (used.has(ref) || (!slot.priority && slot.role !== "hero") || !slot.containerKey) continue;
+      const matching = containers.filter(({ key }) => key === slot.containerKey);
+      if (matching.length !== 1) continue;
+      if (slot.tag === "Image") {
+        if (!/\bimport\s+Image\s+from\s+["']next\/image["']/.test(base)) continue;
+        restoredNextImage = true;
+      }
+      const { end } = matching[0];
+      edits.push({ span: { start: end, end }, raw: savedPicture(base, ref) });
+    }
+    return restoredNextImage ? fixNextImageImport(rewrite(candidate, edits)).code : edits;
+  }, true);
 }

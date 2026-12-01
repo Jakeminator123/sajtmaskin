@@ -7,6 +7,8 @@ export type ImageLiteralSpan = {
   attributeQuote?: string;
 };
 
+export type ImageSlotContainer = { key: string; end: number };
+
 export type ImageSourceSpan = ImageLiteralSpan & {
   url: string;
   alt: string;
@@ -20,8 +22,20 @@ export type ImageSourceSpan = ImageLiteralSpan & {
     priority: boolean;
     altSpan?: ImageLiteralSpan;
     fallbackFrame?: ImageLiteralSpan;
+    photo: ImageLiteralSpan;
+    containerKey?: string;
+    tag: string;
+    props: ImageLiteralSpan[];
+    propsEnd: number;
+    creditAt?: number;
+    unoptimized?: ImageLiteralSpan;
   };
 };
+
+const SAVED_PHOTO_PROPS = new Set([
+  "alt", "src", "className", "style", "width", "height", "fill", "sizes",
+  "data-stock-photo-role", "data-stock-photo-subject", "data-stock-photo-avoid",
+]);
 
 function unwrap(expression: ts.Expression): ts.Expression {
   while (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression)) {
@@ -39,7 +53,10 @@ function jsxAttribute(node: ts.JsxOpeningLikeElement, name: string): ts.JsxAttri
 /** Rewrite the image use site while leaving the value available to links and videos. */
 export function collectJsxImageSources(
   file: { name: string; content: string },
-  { includeStockSlots = false } = {},
+  { includeStockSlots = false, containers }: {
+    includeStockSlots?: boolean;
+    containers?: ImageSlotContainer[];
+  } = {},
 ): ImageSourceSpan[] {
   const source = createTsxSourceFile(`/image-source.${file.name.split(".").pop()}`, file.content);
   const refs: ImageSourceSpan[] = [];
@@ -53,6 +70,9 @@ export function collectJsxImageSources(
       elements.push(node);
     }
     if (ts.isIdentifier(node)) identifiers.push(node);
+    if (containers && ts.isJsxElement(node)) {
+      containers.push({ key: containerKey(node), end: node.closingElement.getStart(source) });
+    }
     if (ts.isVariableDeclaration(node) && node.initializer && ts.isIdentifier(node.name) &&
         /(?:image|photo|picture|thumbnail|poster|logo)(?:url|src)?$/i.test(node.name.text)) {
       declarations.push(node);
@@ -160,6 +180,11 @@ export function collectJsxImageSources(
     };
   }
 
+  function containerKey(element: ts.JsxElement): string {
+    const opening = element.openingElement.getText(source);
+    return ts.isJsxElement(element.parent) ? containerKey(element.parent) + opening : opening;
+  }
+
   function fallbackFrame(element: ts.JsxOpeningLikeElement) {
     const image = ts.isJsxSelfClosingElement(element) ? element : element.parent;
     function presentational(node: ts.JsxChild): boolean {
@@ -168,6 +193,7 @@ export function collectJsxImageSources(
       if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) return false;
       const opening = ts.isJsxElement(node) ? node.openingElement : node;
       const name = opening.tagName.getText(source);
+      if (name === "figcaption" && jsxAttribute(opening, "data-stock-photo-credit")) return true;
       if (["a", "button", "input", "select", "textarea", "summary", "iframe", "video", "audio"].includes(name) ||
           ["href", "onClick", "tabIndex", "role"].some((attr) => jsxAttribute(opening, attr))) return false;
       if (name === "figcaption") {
@@ -175,7 +201,7 @@ export function collectJsxImageSources(
           ts.isJsxText(child) || presentational(child));
       }
       const hidden = expressionFor(jsxAttribute(opening, "aria-hidden"));
-      if (hidden && (hidden.kind === ts.SyntaxKind.TrueKeyword || staticString(hidden) === "true"))
+      if (jsxAttribute(opening, "aria-hidden") && (!hidden || hidden.kind === ts.SyntaxKind.TrueKeyword || staticString(hidden) === "true"))
         return ts.isJsxSelfClosingElement(node);
       return name === "div" && ts.isJsxElement(node) && node.children.every(presentational);
     }
@@ -187,7 +213,7 @@ export function collectJsxImageSources(
       const opening = node.openingElement;
       if (node.parent && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent)) &&
           (opening.tagName.getText(source) === "figure" || jsxAttribute(opening, "data-stock-photo-frame")) &&
-          node.children.every(presentational)) return { start: node.getStart(source), end: node.end };
+          node.children.every(presentational)) return node;
       node = node.parent;
     }
     return undefined;
@@ -207,6 +233,15 @@ export function collectJsxImageSources(
       const value = expression && (ts.isNumericLiteral(expression) ? expression.text : staticString(expression));
       return value ? Number(value) : undefined;
     };
+    const image = ts.isJsxSelfClosingElement(element) ? element : element.parent;
+    const frame = fallbackFrame(element);
+    const photo = frame ?? image;
+    const parent = photo.parent;
+    const props = element.attributes.properties.flatMap((prop) =>
+      ts.isJsxAttribute(prop) && SAVED_PHOTO_PROPS.has(prop.name.getText(source))
+        ? [{ start: prop.getStart(source), end: prop.end }]
+        : []);
+    const unoptimized = jsxAttribute(element, "unoptimized");
     return {
       role: value("data-stock-photo-role"),
       subject: value("data-stock-photo-subject"),
@@ -215,7 +250,14 @@ export function collectJsxImageSources(
       height: dimension("height"),
       priority: enabled("priority") || enabled("preload") || value("fetchPriority") === "high",
       altSpan: altExpression && spanFor(altExpression),
-      fallbackFrame: fallbackFrame(element),
+      fallbackFrame: frame && { start: frame.getStart(source), end: frame.end },
+      photo: { start: photo.getStart(source), end: photo.end },
+      containerKey: ts.isJsxElement(parent) ? containerKey(parent) : undefined,
+      tag: element.tagName.getText(source),
+      props,
+      propsEnd: element.attributes.end,
+      creditAt: frame?.openingElement.end,
+      unoptimized: unoptimized && { start: unoptimized.getStart(source), end: unoptimized.end },
     };
   }
 
