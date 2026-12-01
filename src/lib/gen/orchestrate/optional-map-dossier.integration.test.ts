@@ -132,6 +132,23 @@ describe("optional scaffold dossiers", () => {
     },
   );
 
+  it.each(["init", "followUp"] as const)("uses grounded marker requests during %s without a map keyword", async (generationMode) => {
+    const evidence = "zooma och klicka på en markör för restaurangen";
+    const prompt = "Visa var vi finns så besökaren kan " + evidence + ".";
+    const base = await resolveOrder(prompt, {
+      generationMode,
+      customerIntent: {
+        subject: null,
+        requested: [{ capability: "map-display", description: "Interactive location marker", evidence }],
+        excluded: [],
+        preserve: [],
+        references: [],
+      },
+    });
+    expect(base.dossierSelection?.byCapability["map-display"]).toEqual(["maplibre-map"]);
+    expect(assembleExport(base, true).dependencies["maplibre-gl"]).toBe("^6");
+  });
+
   it("does not revive a stale brief capability when final filtering returns an empty list", async () => {
     const base = await resolveOrder(addressOnlyOrder, {
       brief: { requestedCapabilities: ["carousel"] },

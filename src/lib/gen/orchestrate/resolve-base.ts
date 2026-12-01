@@ -229,6 +229,7 @@ export async function resolveOrchestrationBase(
   const rawCustomerDetection = detectFollowUpCapabilities(intentSourcePrompt, { mode: resolvedMode });
   const mapRequested = initBuildChoices?.dossierIds?.includes("maplibre-map") ||
     explicitDossierIds.includes("maplibre-map") ||
+    semantic?.requestedIds.has("map-display") ||
     rawCustomerDetection.capabilityIds.includes("map-display");
   const hasSavedMap = resolvedMode === "followUp" && fileEvidenceCapabilities.includes("map-display");
   const speculativeMap = mapRequested || hasSavedMap ? [] : ["map-display"];
