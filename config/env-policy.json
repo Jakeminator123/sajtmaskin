@@ -59,6 +59,7 @@
     "SAJTMASKIN_RATE_LIMIT_ALLOW_MEMORY_IN_PROD",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_MS",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_RETRY_MS",
+    "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
     "SAJTMASKIN_METRICS_TOKEN",
     "SAJTMASKIN_PREVIEW_HMR_PROXY",
     "SAJTMASKIN_PREVIEW_HOST_API_KEY",
@@ -253,6 +254,7 @@
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_MS",
     "SAJTMASKIN_LLM_FIXER_TIMEOUT_RETRY_MS",
     "SAJTMASKIN_LIVE_SITE_DOMAIN",
+    "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
     "SAJTMASKIN_MODEL_ANTHROPIC",
     "SAJTMASKIN_MODEL_CODEX",
     "SAJTMASKIN_MODEL_PREMIUM",
@@ -1281,6 +1283,12 @@
       "classification": "environment_specific",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "Timeout for the reduced-budget LLM-fixer retry attempt in milliseconds. Default 120000 so retries get enough wall time after an abort."
+    },
+    {
+      "key": "SAJTMASKIN_MATCH_FOLLOW_UP_INTENT",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Deployment-scoped override of matching.followUpIntent, so the shared manifest (and production) can stay on keyword. Values: keyword | small-llm. small-llm lets the match_classifier model label each follow-up, with the keyword classifier as fail-safe; every call stores llmIntent and keywordIntent in llm_usage.meta so the disagreement rate can be measured. Unset, empty or unrecognised = manifest value."
     },
     {
       "key": "ADMIN_CREDENTIALS",
