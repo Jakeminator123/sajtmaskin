@@ -109,8 +109,12 @@ describe("customer render interaction probes", () => {
 
   it.each([
     "ready", "pressed only", "curve only", "status only", "style only",
+    "transparent SVG group", "hidden SVG group", "visible horizontal curve",
     "other panel", "hidden status", "generic pressed only", "dead", "unhydrated",
   ] as const)("checks the ordered control on the %s DOM", async (mode) => {
+    const horizontal = mode === "visible horizontal curve";
+    const shouldChange = mode === "ready" || horizontal;
+    const nextPath = horizontal ? "M0 0 L2 0" : "M0 0 L1 1";
     let clock = 0;
     let elapsed = 0;
     vi.spyOn(Date, "now").mockImplementation(() => clock);
@@ -133,7 +137,12 @@ describe("customer render interaction probes", () => {
               <button type="button" aria-pressed="true">Före service</button>
               <button type="button" aria-pressed="false">Efter service</button>
               <p role="status" ${mode === "hidden status" ? "hidden" : ""}>Ojämn signal</p>
-              <svg><path d="M0 0 L1 5" /></svg>
+              <svg>
+                <g style="${mode === "transparent SVG group" ? "opacity:0" : mode === "hidden SVG group" ? "display:none" : ""}">
+                  <g><path d="${horizontal ? "M0 0 L1 0" : "M0 0 L1 5"}" /></g>
+                </g>
+                <path d="M0 0 L6 2" />
+              </svg>
             </figure>
             <section id="unrelated">
               <p role="status">Annan signal</p>
@@ -179,8 +188,8 @@ describe("customer render interaction probes", () => {
             return;
           }
           if (mode !== "curve only") status.textContent = "Jämn signal";
-          if (mode !== "status only") path.setAttribute("d", "M0 0 L1 1");
-          if (mode === "ready") signals.push({ status: status.textContent, path: path.getAttribute("d") });
+          if (mode !== "status only") path.setAttribute("d", nextPath);
+          if (shouldChange) signals.push({ status: status.textContent, path: path.getAttribute("d") });
         };
         Object.defineProperty(after, "__reactProps$fixture", { value: { onClick } });
         after!.addEventListener("click", onClick);
@@ -204,14 +213,14 @@ describe("customer render interaction probes", () => {
       expect(clicks).toEqual([]);
       return;
     }
-    const outcome = mode === "ready" ? "changed" : "no_change";
+    const outcome = shouldChange ? "changed" : "no_change";
     expect(evidence).toMatchObject({ label: "Efter service", pointer: outcome, keyboardReducedMotion: outcome });
-    expect(provesCustomerControl(evidence, "Efter service", "/")).toBe(mode === "ready");
-    expect(provesCustomerControl(evidence, "Före service", "/")).toBe(mode === "ready");
+    expect(provesCustomerControl(evidence, "Efter service", "/")).toBe(shouldChange);
+    expect(provesCustomerControl(evidence, "Före service", "/")).toBe(shouldChange);
     expect(provesCustomerControl(evidence, "Visa instrumentbild", "/")).toBe(false);
     expect(clicks).toEqual(["Efter service", "Efter service"]);
-    expect(signals).toEqual(mode === "ready"
-      ? [{ status: "Jämn signal", path: "M0 0 L1 1" }, { status: "Jämn signal", path: "M0 0 L1 1" }]
+    expect(signals).toEqual(shouldChange
+      ? [{ status: "Jämn signal", path: nextPath }, { status: "Jämn signal", path: nextPath }]
       : []);
   });
 });

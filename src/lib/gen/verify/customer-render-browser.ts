@@ -289,7 +289,13 @@ function readControlOutput(control: Element, options: { label: string; result?: 
       const svg = node.closest("svg");
       const style = getComputedStyle(node);
       if (!svg || !visible.has(svg) || node.closest(nonOutput) || style.visibility !== "visible" ||
-          style.opacity === "0" || (style.stroke === "none" && style.fill === "none")) return [];
+          style.display === "none" || style.opacity === "0" || (style.stroke === "none" && style.fill === "none")) return [];
+      // An SVG group can hide its descendants without changing their computed
+      // opacity or display. A painted line need not have its own CSS box.
+      for (let ancestor = node.parentElement; ancestor; ancestor = ancestor.parentElement) {
+        const ancestorStyle = getComputedStyle(ancestor);
+        if (ancestorStyle.display === "none" || ancestorStyle.opacity === "0") return [];
+      }
       if (typeof node.getTotalLength === "function" && typeof node.getPointAtLength === "function") {
         const length = node.getTotalLength();
         if (!(length > 0)) return [];
