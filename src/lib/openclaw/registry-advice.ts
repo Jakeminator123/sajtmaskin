@@ -10,6 +10,7 @@ const DISCOVERY_OPENER = new RegExp(
 const REGISTRY_SUBJECT = uWordRegex("shadcn|register(?:post(?:er)?)?|registry|menyblock|menu blocks?|blockförslag|blockforslag|blockalternativ");
 const COMPARISON_SUBJECT = uWordRegex("meny(?:n|er|erna)?|menus?|komponent(?:er|alternativ)?|components?");
 const OPTIONS = uWordRegex("alternativ|förslag|forslag|sätt|satt|options?|alternatives?|suggestions?|ways");
+const TYPOGRAPHY = uWordRegex("typsnitt|typografi|fonts?|typefaces?|typography");
 const COUNTED_BLOCKS = uWordRegex(
   "(?:två|tva|tre|flera|two|three|several|[2-9])\\s+(?:(?:olika|different)\\s+)?(?:menyblock|menu blocks?|registerposter|registry items?)",
 );
@@ -73,7 +74,11 @@ export function registryAdviceKind(text: string): "compare" | "decline" | null {
   return null;
 }
 
-export function registryAdvicePrompt(kind: "compare" | "decline"): string {
+export function requestsRegistryTypography(question: string): boolean {
+  return TYPOGRAPHY.test(question);
+}
+
+export function registryAdvicePrompt(kind: "compare" | "decline", includeTypography = false): string {
   if (kind === "decline") {
     return "Kunden avstår från förslagen. Bekräfta kort och lämna sajten orörd. Svara endast med text, utan åtgärdsblock.";
   }
@@ -85,6 +90,9 @@ export function registryAdvicePrompt(kind: "compare" | "decline"): string {
     "Läs varje föreslagen post med shadcn__read_registry_item innan du jämför den. Om läsverktyget är uppskjutet, anropa tool_search med query exakt \"shadcn__read_registry_item\" och anropa dess returnerade verktygs-ID med dispatch_action och { id } för varje post.",
     "Skriv varje registeralternativ på en egen numrerad rad med exakt ett ID från läsningen. Sajtagenten visar titel, beskrivning och förhandsbild utifrån den lästa posten.",
     "En tom träff från tool_search gäller verktygskatalogen. Säg att en passande post saknas först efter ett riktigt svar från shadcn__search_registry med tom items-lista för ett tillgängligt register.",
-    "Om det efterfrågade registret finns i unavailableRegistries eller verktyget är otillgängligt efter uppslag på namn eller namespace, ange avbrottet och föreslå en egen meny eller komponent. Skriv ett eget råd i vanlig text utan register-ID eller bilder.",
+    "Om verktyget svarar att registret är otillgängligt, börja med 'Registret gick inte att nå'. Om registret faktiskt saknar träffar, börja med 'Registret gav inga träffar'. Följ med ett konkret eget råd i vanlig text utan register-ID eller bilder.",
+    ...(includeTypography ? [
+      "Kunden frågar även om typsnitt. Lägg sist en egen rad på formen 'TYPSNITT: <familjenamn>' med bara ett konkret typsnitt som passar uppdraget. Valet hålls skilt från registret och sajtens sparade typsnitt prioriteras.",
+    ] : []),
   ].join("\n");
 }

@@ -217,10 +217,17 @@ const menuQuestion = "Visa två sätt att presentera menyn.";
 const menuIds = ["@sajtmaskin/restaurant-menu-list", "@sajtmaskin/restaurant-menu-tabs"];
 const adviceVersion = { id: "v1", files_revision: "a".repeat(32) };
 
-function adviceRequest(deltas: string[], terminal = true) {
-  const messages = [{ role: "user", content: menuQuestion }];
+function adviceRequest(
+  deltas: string[],
+  terminal = true,
+  options: { question?: string; typography?: { headings: string; body: string } } = {},
+) {
+  const messages = [{ role: "user", content: options.question ?? menuQuestion }];
   mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
-  mocks.latestVersion.mockResolvedValueOnce({ chat: { id: "my-chat" }, version: adviceVersion });
+  mocks.latestVersion.mockResolvedValueOnce({
+    chat: { id: "my-chat", orchestration_snapshot: { briefSummary: { typography: options.typography } } },
+    version: adviceVersion,
+  });
   const data = deltas.map((content) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
   mocks.gateway.mockResolvedValueOnce({
     response: new Response(data.join("") + (terminal ? "data: [DONE]\n\n" : "")),
@@ -260,6 +267,7 @@ it.each([
   { deltas: [`1. ${menuIds[0]}\n2. @annat-register/imaginar-meny`], terminal: true },
   { deltas: [`1. ${menuIds[0]}.json\n2. ${menuIds[1]}`], terminal: true },
   { deltas: ["1. Imaginär meny A\n2. Imaginär meny B\n![Förhandsbild](https://example.test/uppfunnen.png)"], terminal: true },
+  { deltas: ["Jag rekommenderar två registerblock:\n1. Imaginär meny A\n2. Imaginär meny B\nOm du vill kan jag göra en egen."], terminal: true },
 ])("never presents a failed or incomplete comparison as verified", async ({ deltas, terminal }) => {
   const response = await POST(adviceRequest(deltas, terminal));
   expect(readRegistryAdviceHeader(response.headers)).toBeUndefined();
@@ -276,6 +284,31 @@ it("preserves honest local advice during a registry outage without issuing a cho
   const response = await POST(adviceRequest([answer]));
   expect(readRegistryAdviceHeader(response.headers)).toBeUndefined();
   expect(await response.text()).toContain(JSON.stringify(answer));
+});
+
+const menuAndTypographyQuestion = "Visa två sätt att presentera menyn och föreslå ett typsnitt som passar kvällskrogen. Jag vill se alternativen först.";
+it.each([
+  { headings: "Georgia", body: "Arial" },
+  { headings: "Fraunces", body: "Inter" },
+])("combines two read menu options with the site's own typography ($headings)", async (typography) => {
+  const response = await POST(adviceRequest([
+    `1. ${menuIds[0]} — Autogenererat påstående\n2. ${menuIds[1]}\nTYPSNITT: Times New Roman`,
+  ], true, { question: menuAndTypographyQuestion, typography }));
+  const output = await response.text();
+  for (const id of menuIds) expect(output).toContain(id);
+  expect(output).toContain(`Behåll **${typography.headings}** i menyrubrikerna.`);
+  expect(output).toContain(`Använd sajtens **${typography.body}** för rätternas namn och priser.`);
+  expect(output).not.toContain("Times New Roman");
+  expect(output).not.toContain("Autogenererat påstående");
+  expect(readRegistryAdviceHeader(response.headers)?.itemIds).toEqual(menuIds);
+});
+
+it("offers the requested font as a separate suggestion when the saved brief has no choice", async () => {
+  const draft = `1. ${menuIds[0]}\n2. ${menuIds[1]}\nTYPSNITT: Newsreader`;
+  const response = await POST(adviceRequest([draft], true, { question: menuAndTypographyQuestion }));
+  expect(await response.text()).toContain("Prova **Newsreader** i menyrubrikerna.");
+  const unrelated = await POST(adviceRequest([draft]));
+  expect(await unrelated.text()).not.toContain("Newsreader");
 });
 
 it("keeps the gateway auth classification without forwarding provider detail in registry advice", async () => {

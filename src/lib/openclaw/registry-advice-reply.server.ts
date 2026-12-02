@@ -10,7 +10,30 @@ const UNVERIFIED_REPLY = "Jag kunde inte kontrollera registerposterna i den här
 const REGISTRY_REFERENCE = /(?<![\p{L}\p{N}._@/-])@[\p{L}\p{N}_-]+\/[^\s`*[\]{}():;"'<>\\]+/gu;
 const OPTION_LINE = /^[ \t]*\d+[.)][ \t]+/u;
 const IMAGE_MARKUP = /!\[|<\s*img\b/iu;
-const LOCAL_ADVICE = /(?<!\p{L})(?:egen|eget|egna|custom|your own|otillgänglig(?:t|a)?|unavailable|inga (?:passande|relevanta|matchande|träffar)|no (?:matching |relevant )?(?:results|matches)|kunde inte (?:läsa|nå|hitta))(?!\p{L})/iu;
+const LOCAL_ADVICE = /^(?:\*\*)?(?:(?:egen lösning|eget förslag)\b|(?:(?:det (?:officiella|efterfrågade) )?registret|@(?:shadcn|sajtmaskin)(?:-registret)?)\s+(?:gick inte att nå|gav inga träffar|(?:är|verkar) (?:tillfälligt )?otillgängligt)|(?:the (?:requested )?registry|@(?:shadcn|sajtmaskin)) (?:is unavailable|returned no matches))/iu;
+const TYPOGRAPHY_LINE = /^[ \t]*(?:\*\*)?TYPSNITT:(?:\*\*)?[ \t]*(.*)$/iu;
+const FONT_NAME = /^[\p{L}\p{N}][\p{L}\p{N} _-]{0,59}$/u;
+
+export type RegistryAdviceTypography = { headings?: string; body?: string };
+
+function fontName(value?: string) {
+  const firstFamily = value?.split(",")[0]?.trim().replace(/^["']|["']$/g, "");
+  return firstFamily && FONT_NAME.test(firstFamily) ? firstFamily : undefined;
+}
+
+function typographyAdvice(saved: RegistryAdviceTypography, suggested?: string) {
+  const headings = fontName(saved.headings);
+  const body = fontName(saved.body);
+  const proposal = fontName(suggested);
+  if (!headings && !body && !proposal) return null;
+  const headingAdvice = headings
+    ? `Behåll **${markdownText(headings)}** i menyrubrikerna.`
+    : proposal ? `Prova **${markdownText(proposal)}** i menyrubrikerna.` : "";
+  const bodyAdvice = body
+    ? `Använd sajtens **${markdownText(body)}** för rätternas namn och priser.`
+    : "Låt rätternas namn och priser följa sajtens brödtypografi.";
+  return "### Typsnitt\n" + [headingAdvice, bodyAdvice].filter(Boolean).join(" ");
+}
 
 function optionId(line: string): string | null {
   const [wholeId, extra] = line.match(REGISTRY_REFERENCE) ?? [];
@@ -59,6 +82,7 @@ type RegistryAdviceReply = { content: string; itemIds: string[] } | { gatewayErr
 export async function readRegistryAdviceReply(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
+  typography?: RegistryAdviceTypography,
 ): Promise<RegistryAdviceReply> {
   const reader = body.getReader();
   let draft = "";
@@ -80,19 +104,24 @@ export async function readRegistryAdviceReply(
     reader.releaseLock();
   }
 
-  const content = parseOpenClawMessage(draft).visibleContent;
+  const lines = parseOpenClawMessage(draft).visibleContent.split("\n");
+  const fontLine = lines.map((line) => TYPOGRAPHY_LINE.exec(line)).find((line) => line !== null);
+  const fontAdvice = typography ? typographyAdvice(typography, fontLine?.[1]) : null;
+  const withTypography = (content: string) => [content, fontAdvice].filter(Boolean).join("\n\n");
+  const content = lines.filter((line) => !TYPOGRAPHY_LINE.test(line)).join("\n").trim();
   const options = content.split("\n").filter((line) => OPTION_LINE.test(line));
-  if (!content) return { content, itemIds: [] };
+  if (!content) return { content: withTypography(content), itemIds: [] };
   if (!content.match(REGISTRY_REFERENCE)) {
-    return { content: !IMAGE_MARKUP.test(content) && LOCAL_ADVICE.test(content) ? content : UNVERIFIED_REPLY, itemIds: [] };
+    const localAdvice = !IMAGE_MARKUP.test(content) && LOCAL_ADVICE.test(content);
+    return { content: withTypography(localAdvice ? content : UNVERIFIED_REPLY), itemIds: [] };
   }
   const itemIds = options.map(optionId).filter((id): id is string => id !== null);
   if (itemIds.length === 0 || itemIds.length !== options.length ||
     itemIds.length > REGISTRY_ADVICE_MAX_ITEMS || itemIds.length !== new Set(itemIds).size) {
-    return { content: UNVERIFIED_REPLY, itemIds: [] };
+    return { content: withTypography(UNVERIFIED_REPLY), itemIds: [] };
   }
   const items = (await readProposedItems(itemIds, signal)).filter((item) => item !== null);
-  if (items.length !== itemIds.length) return { content: UNVERIFIED_REPLY, itemIds: [] };
+  if (items.length !== itemIds.length) return { content: withTypography(UNVERIFIED_REPLY), itemIds: [] };
 
   const verifiedOptions = items.map(({ id, title, description, preview }, index) => {
     const idLabel = "`" + id + "`";
@@ -104,7 +133,7 @@ export async function readRegistryAdviceReply(
     ].join("\n");
   });
   return {
-    content: ["Här är alternativen jag kunde läsa i registret.", ...verifiedOptions].join("\n\n"),
+    content: withTypography(["Här är alternativen jag kunde läsa i registret.", ...verifiedOptions].join("\n\n")),
     itemIds,
   };
 }
