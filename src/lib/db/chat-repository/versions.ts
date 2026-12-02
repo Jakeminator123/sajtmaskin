@@ -65,6 +65,17 @@ function exactIntegrationForkSource(version: {
 
 type VersionAssistantParts = Awaited<ReturnType<typeof readVersionAssistantParts>>[number];
 
+async function readLockedIntegrationForkSource(
+  executor: typeof db,
+  chatId: string,
+  source: VersionAssistantParts | undefined,
+): Promise<VersionAssistantParts | undefined> {
+  const parentId = exactIntegrationForkSource(source);
+  if (!parentId) return undefined;
+  const [parent] = await readVersionAssistantParts(executor, chatId, parentId).for("share", { of: engineVersions });
+  return parent;
+}
+
 function designPlanFromExactVersion(
   versionId: string,
   source: VersionAssistantParts | undefined,
@@ -90,10 +101,7 @@ export async function readStoredVersionDesignPlan(
     const [source] = await readVersionAssistantParts(executor, chatId, versionId)
       .for("share", { of: engineVersions });
     if (!source || source.filesRevision !== filesRevision) return null;
-    const parentId = exactIntegrationForkSource(source);
-    const [forkSource] = parentId
-      ? await readVersionAssistantParts(executor, chatId, parentId).for("share", { of: engineVersions })
-      : [];
+    const forkSource = await readLockedIntegrationForkSource(executor, chatId, source);
     return designPlanFromExactVersion(versionId, source, forkSource);
   });
 }
@@ -233,6 +241,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
     const executor = tx as unknown as typeof db;
     const sourceId = options.sourceVersionId;
     const sourceRevision = options.sourceFilesRevision;
+    let registryForkSource: VersionAssistantParts | undefined;
     if (options.acceptedRegistrySource && (
       !sourceId || sourceId !== options.acceptedRegistrySource.baseVersionId ||
       sourceRevision !== options.acceptedRegistrySource.baseFilesRevision
@@ -253,7 +262,8 @@ export async function addAssistantMessageAndCreateDraftVersion(
           .where(eq(engineVersions.chatId, chatId))
           .orderBy(desc(engineVersions.versionNumber), desc(engineVersions.createdAt)).limit(1);
         if (latest?.id !== sourceId) throw new QuickEditBaseChangedError("stale_base_version");
-        if (readVersionDesignPlan(source.uiParts, sourceId)?.revision !== options.acceptedRegistrySource.planRevision) {
+        registryForkSource = await readLockedIntegrationForkSource(executor, chatId, source);
+        if (designPlanFromExactVersion(sourceId, source, registryForkSource)?.revision !== options.acceptedRegistrySource.planRevision) {
           throw new QuickEditBaseChangedError("stale_base_revision");
         }
       }
@@ -319,9 +329,9 @@ export async function addAssistantMessageAndCreateDraftVersion(
     }
     const selected = options.instructionDossierSelection;
     const forkSourceId = exactIntegrationForkSource(source);
-    const [forkSource] = forkSourceId
-      ? await readVersionAssistantParts(executor, chatId, forkSourceId).for("share", { of: engineVersions })
-      : [];
+    const forkSource = options.acceptedRegistrySource
+      ? registryForkSource
+      : await readLockedIntegrationForkSource(executor, chatId, source);
     if (sourceId || selected) {
       const inheritedFrom = forkSourceId || sourceId;
       const inheritedIds = inheritedFrom

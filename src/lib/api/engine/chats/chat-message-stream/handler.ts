@@ -407,7 +407,7 @@ export async function handleMessageStreamRequest(
           : null;
         const acceptedRegistryBlock = acceptedRegistryChoice && registryChat
           ? resolveAcceptedRegistryBlock(acceptedRegistryChoice,
-              readRegistryChoiceBase(existingVersionsForChat[0], registryChat.messages), previousFiles)
+              await readRegistryChoiceBase(registryChat.id, existingVersionsForChat[0], registryChat.messages), previousFiles)
           : null;
         if (registryChat && parsedMeta.buildOrder) {
           if (wasRegistryChoiceSubmitted(registryChat.messages, parsedMeta.buildOrder)) {

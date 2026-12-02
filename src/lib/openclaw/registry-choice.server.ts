@@ -23,19 +23,26 @@ export interface AcceptedRegistryBlock {
   pagePath: string;
 }
 
-export function readRegistryChoiceBase(
+type RegistryChoiceAnchor = RegistryChoiceBase & { routes: RegistryMenuRoute[] };
+
+export async function readRegistryChoiceBase(
+  chatId: string,
   version: Version | undefined,
   messages: readonly Message[],
-): (RegistryChoiceBase & { routes: RegistryMenuRoute[] }) | null {
-  if (!version?.message_id) return null;
+): Promise<RegistryChoiceAnchor | null> {
+  const filesRevision = version?.files_revision;
+  if (!version || version.chat_id !== chatId || !filesRevision) return null;
   const message = messages.find((entry) =>
-    entry.id === version.message_id && entry.chat_id === version.chat_id && entry.role === "assistant",
+    entry.id === version.message_id && entry.chat_id === chatId && entry.role === "assistant",
   );
-  const designPlan = readVersionDesignPlan(message?.ui_parts, version.id);
+  const designPlan = version.message_id === null && version.lifecycle_stage === "integrations"
+    ? await import("@/lib/db/chat-repository/versions").then(({ readStoredVersionDesignPlan }) =>
+        readStoredVersionDesignPlan(chatId, version.id, filesRevision))
+    : readVersionDesignPlan(message?.ui_parts, version.id);
   if (!designPlan) return null;
   const base = registryChoiceBaseSchema.safeParse({
     versionId: version.id,
-    filesRevision: version.files_revision,
+    filesRevision,
     planRevision: designPlan.revision,
   });
   const routes = resolveMenuChoiceRoutes(designPlan.routes);
@@ -71,7 +78,7 @@ function resolveMenuPagePath(route: RegistryMenuRoute, files: readonly CodeFile[
 
 export function resolveAcceptedRegistryBlock(
   choice: AcceptedRegistryChoice,
-  base: ReturnType<typeof readRegistryChoiceBase>,
+  base: RegistryChoiceAnchor | null,
   previousFiles: readonly CodeFile[],
 ): AcceptedRegistryBlock | null {
   if (!base || base.versionId !== choice.versionId || base.filesRevision !== choice.filesRevision ||

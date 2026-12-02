@@ -128,7 +128,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ chatId: string 
       const latestVersion = engineVersions[0];
       return NextResponse.json({
         agentRegistryBase: engineChat && latestVersion?.id === requestedRegistryVersionId
-          ? readRegistryChoiceBase(latestVersion, engineChat.messages)
+          ? await readRegistryChoiceBase(engineChat.id, latestVersion, engineChat.messages)
           : null,
       });
     }
