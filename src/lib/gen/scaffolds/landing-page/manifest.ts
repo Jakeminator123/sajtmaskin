@@ -11,7 +11,7 @@ export const landingPageManifest: ScaffoldManifest = {
   structureProfile: "one-page-marketing",
   contentProfile: "service-business",
   features: ["hero", "trust-signals", "cta"],
-  optionalDossierIds: ["maplibre-map"],
+  optionalDossierIds: ["maplibre-map", "content-comparison"],
   allowedBuildIntents: ["website", "template"],
   tags: [
     "landing",
