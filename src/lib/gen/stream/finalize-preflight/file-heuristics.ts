@@ -48,12 +48,6 @@ export function looksLikeEmptyPage(content: string): boolean {
   return textish.length < 3;
 }
 
-export function resolveAppPagePath(files: Array<{ path: string }>): string | null {
-  const normalized = files.map((f) => f.path.replace(/\\/g, "/"));
-  const exact = normalized.find((p) => p === "app/page.tsx" || p.endsWith("/app/page.tsx"));
-  return exact ?? null;
-}
-
 export function normPath(p: string): string {
   return p.replace(/\\/g, "/");
 }

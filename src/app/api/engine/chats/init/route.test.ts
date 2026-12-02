@@ -108,7 +108,7 @@ vi.mock("@/lib/ssrf-guard", async (importOriginal) => {
 import { POST } from "./route";
 import { MAX_GITHUB_TREE_SEGMENTS } from "@/lib/import/import-init-contract";
 import { PREVIEW_HOST_FILE_BUDGET } from "../../../../../../preview-host/src/files-contract.js";
-import { PLACEHOLDER_API_ROUTE } from "@/lib/gen/export/project-scaffold";
+import { PLACEHOLDER_API_ROUTE } from "@/lib/gen/export/placeholder-route";
 import { buildPreviewEnvLocalContents } from "@/lib/gen/preview/env-local";
 
 describe("POST /api/engine/chats/init", () => {

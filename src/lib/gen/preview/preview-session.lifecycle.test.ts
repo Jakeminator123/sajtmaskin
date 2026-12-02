@@ -28,7 +28,6 @@ vi.mock("@/lib/gen/preview/preview-host-client", () => ({
   updatePreviewHostSession,
 }));
 vi.mock("../export/project-scaffold", () => ({
-  PLACEHOLDER_API_ROUTE: "export async function GET(){ return new Response('ok'); }",
   buildCompleteProject: vi.fn((files: unknown[]) => files),
 }));
 vi.mock("../export/project-scaffold-ui-reader", () => ({ collectRequiredUiComponents: vi.fn(() => []) }));
