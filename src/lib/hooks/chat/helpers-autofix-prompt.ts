@@ -1,6 +1,17 @@
 import type { AutoFixPayload } from "./types";
 
 export function buildAutoFixPrompt(payload: AutoFixPayload): string {
+  if (payload.postBuildRepair) {
+    return [
+      "AUTO-FIX REQUEST — TARGETED REPAIR",
+      "Repair only the blocking issues documented for this exact version and file revision.",
+      "Preserve the accepted site and customer order outside the smallest change needed for the verified fix.",
+      "Return only changed files as complete files.",
+      "",
+      "Verified diagnostics:",
+      payload.postBuildRepair.diagnosis,
+    ].join("\n");
+  }
   const repair = payload.repair;
 
   const currentVersionErrors = repair?.currentVersionErrors
