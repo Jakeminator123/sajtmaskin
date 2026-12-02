@@ -222,8 +222,11 @@ describe("explicit public contact address", () => {
     const elementRects = Object.getOwnPropertyDescriptor(Element.prototype, "getClientRects");
     Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: rects });
     Object.defineProperty(Element.prototype, "getClientRects", { configurable: true, value: rects });
-    const result = async (fixture: string) => {
-      document.body.innerHTML = '<main style="visibility:visible"><h1 style="visibility:visible">Ge din förstärkare ett andra liv</h1>' + fixture + '</main>';
+    const result = async (fixture: string, heading = "Ge din förstärkare ett andra liv", renderedHeading?: string) => {
+      document.body.innerHTML = '<main style="visibility:visible"><h1 style="visibility:visible">' + heading + '</h1>' + fixture + '</main>';
+      if (renderedHeading) {
+        Object.defineProperty(document.querySelector("h1")!, "innerText", { value: renderedHeading });
+      }
       const observations = await Promise.all((["desktop", "mobile"] as const).map((viewport) => collectCustomerRenderObservation({
         page, plan, previewUrl: url, expectedRoute: "/", viewport, hasErrorOverlay: () => false,
       })));
@@ -235,6 +238,13 @@ describe("explicit public contact address", () => {
       expect(await result('<p style="visibility:visible">' + address + '</p><a style="visibility:visible" href="mailto:' + address + '">Mejla</a>')).toBe("mismatch");
       expect(await result('<p style="visibility:visible">' + address + '</p><a style="visibility:visible" href="mailto:' + address + '">annan-' + address + '</a>')).toBe("mismatch");
       expect(await result('<a style="visibility:visible" href="mailto:' + address.replace("@", "%40") + '"><span style="visibility:visible">' + address + '</span></a>')).toBe("passed");
+      const mail = '<a style="visibility:visible" href="mailto:' + address + '">' + address + '</a>';
+      expect(await result(mail, 'Ge din<br>förstärkare<br><em>ett andra liv</em>',
+        "Ge din\nförstärkare\nett andra liv")).toBe("passed");
+      expect(await result(mail, '<span style="display:block">Ge din förstärkare</span><em>ett andra liv</em>',
+        "Ge din förstärkare\nett andra liv")).toBe("passed");
+      expect(await result(mail, '<span style="display:block">Ge din förstärkare</span><em>ett andra liv igen</em>',
+        "Ge din förstärkare\nett andra liv igen")).toBe("mismatch");
     } finally {
       if (rangeRects) Object.defineProperty(Range.prototype, "getClientRects", rangeRects);
       else Reflect.deleteProperty(Range.prototype, "getClientRects");

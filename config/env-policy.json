@@ -100,6 +100,7 @@
     "SAJTMASKIN_VISUAL_QA",
     "SAJTMASKIN_LIVE_REVIEW",
     "SAJTMASKIN_LIVE_REVIEW_AUTO_GRANT",
+    "SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS",
     "AI_BRIEF_MAX_TOKENS",
     "SAJTMASKIN_MAX_PROMPT_LENGTH",
     "SAJTMASKIN_WARN_PROMPT_LENGTH",
@@ -1139,6 +1140,12 @@
       "classification": "environment_specific",
       "recommendedVercelTargets": ["preview", "production"],
       "notes": "Optional deployment-wide replacement for the persisted per-chat live_review grant. Code default off. It never bypasses SAJTMASKIN_LIVE_REVIEW or OC_EDIT, and the critic remains advisory."
+    },
+    {
+      "key": "SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS",
+      "classification": "environment_specific",
+      "recommendedVercelTargets": ["preview"],
+      "notes": "Optional exact comma-separated chat IDs for the paired live-review pilot in Vercel Preview. Each chat needs a persisted live_review grant in addition to the feature and edit switches. Ordinary live review keeps its existing policy."
     },
     {
       "key": "SAJTMASKIN_MAX_AI_BRIEF_PROMPT_CHARS",

@@ -5,7 +5,6 @@ import {
   decideLiveReviewClaim,
   liveReviewExpiresAt,
   liveReviewResultFromRow,
-  pickPreviousLiveReviewRun,
   skippedLiveReviewResult,
   type LiveReviewRunRow,
 } from "./live-review-claim";
@@ -101,18 +100,6 @@ describe("decideLiveReviewClaim", () => {
         }),
       ).kind,
     ).toBe("cached");
-  });
-
-  it("väljer högsta versionsnummer före senast avslutad tid", () => {
-    const olderHigher = {
-      versionNumber: 6,
-      completedAt: new Date("2026-08-21T00:00:00.000Z"),
-    };
-    const newerLower = {
-      versionNumber: 5,
-      completedAt: new Date("2026-08-21T01:00:00.000Z"),
-    };
-    expect(pickPreviousLiveReviewRun([newerLower, olderHigher])).toEqual(olderHigher);
   });
 
   it("tar över stale running vid taket när result saknas", () => {

@@ -16,6 +16,11 @@ export function formatOpenClawLiveReviewBlock(
   const lines = [
     "[LIVE-REVIEW] Senaste strukturerade live-granskningen för versionen. Använd den när användaren frågar hur sajten ser ut eller vad som ska ändras. Hitta inte på en annan dom.",
   ];
+  if (result.pilot) {
+    lines.push(`- pilot route: ${result.pilot.route}`);
+    lines.push(`- visitor function: ${result.pilot.functionStatus}`);
+    lines.push(`- visual design: ${result.pilot.designStatus}`);
+  }
   if (result.status === "completed") {
     lines.push(`- status: completed`);
     lines.push(`- verdict: ${result.decision.verdict}`);

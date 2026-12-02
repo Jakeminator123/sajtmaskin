@@ -18,7 +18,9 @@ export function customerSiteRoute(previewUrl: string, pageUrl: string): string |
 }
 
 export function customerRouteUrl(previewUrl: string, path: string): string | null {
-  if (!/^\/(?:[\p{L}\d][\p{L}\d/_-]*)?$/u.test(path) || path.includes("//")) return null;
+  // Concrete local routes may contain dots. Reject traversal before URL normalization.
+  if (!/^\/(?:[\p{L}\p{N}._-]+\/)*[\p{L}\p{N}._-]*$/u.test(path) ||
+      path.split("/").some((segment) => segment === "." || segment === "..")) return null;
   const target = new URL(previewUrl);
   if (path !== "/") target.pathname = target.pathname.replace(/\/$/, "") + path;
   target.search = "";
@@ -139,7 +141,14 @@ export async function collectCustomerRenderObservation(input: {
       });
       const visibleH1 = Array.from(headings.entries());
       const mainH1 = visibleH1.filter(([element]) => element.closest("main,[role=main]"));
-      const primaryHeadings = (mainH1.length ? mainH1 : visibleH1).map(([, heading]) => heading.text);
+      const headingCharacters = (value: string) => value.normalize("NFC").toLowerCase().replace(/\s+/g, "");
+      const primaryHeadings = (mainH1.length ? mainH1 : visibleH1).map(([element, heading]) => {
+        const rendered = element.innerText;
+        // The text walk checks visibility. The browser's rendered whitespace
+        // keeps line breaks in tightly spaced headings with overlapping rects.
+        return typeof rendered === "string" && headingCharacters(rendered) === headingCharacters(heading.text)
+          ? rendered : heading.text;
+      });
       const factBlocks = Array.from(factText.values()).filter((parts) => parts.length <= 32)
         .map((parts) => parts.join(" ")).filter((block) => block.length <= 420);
       return {
@@ -201,6 +210,7 @@ export async function openCustomerProbePage(input: {
   deadlineAt: number;
   reducedMotion: "reduce" | "no-preference";
   viewport?: { width: number; height: number };
+  touch?: boolean;
 }): Promise<{ page: Page; sealNetwork: () => Promise<void> } | null> {
   const targetUrl = customerRouteUrl(input.previewUrl, input.route);
   if (!targetUrl || input.deadlineAt <= Date.now()) return null;
@@ -215,6 +225,7 @@ export async function openCustomerProbePage(input: {
       serviceWorkers: "block",
       acceptDownloads: false,
       reducedMotion: input.reducedMotion,
+      ...(input.touch ? { hasTouch: true } : {}),
     });
     await applyCaptureRequestGate(page);
     const preview = new URL(input.previewUrl);
@@ -356,6 +367,8 @@ export async function probeCustomerControl(input: {
   labels?: readonly string[];
   result?: CustomerControlResult;
   deadlineAt: number;
+  viewport?: { width: number; height: number };
+  touch?: boolean;
 }): Promise<CustomerControlEvidence | null> {
   if (input.deadlineAt - Date.now() < 1_000) return null;
   const timeout = () => Math.min(2_500, Math.max(1, input.deadlineAt - Date.now()));
@@ -411,8 +424,9 @@ export async function probeCustomerControl(input: {
       const readOutput = () => control.evaluate(readControlOutput, { label, result: input.result }, { timeout: timeout() });
       const before = await readOutput();
       if (!before) return { label, outcome: "unobserved" };
-      if (modality === "pointer") await control.click({ timeout: timeout() });
-      else await page.keyboard.press("Enter");
+      if (modality === "keyboard") await page.keyboard.press("Enter");
+      else if (input.touch) await control.tap({ timeout: timeout() });
+      else await control.click({ timeout: timeout() });
 
       let changedSample: string | null = null;
       let observedAfter = false;

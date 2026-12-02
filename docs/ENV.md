@@ -150,6 +150,10 @@ Se [pipelineöversikten](architecture/llm-pipeline.md) för den gemensamma ägar
 
 ---
 
+### Live Review i Preview-piloten
+
+Ge den enskilda provchatten befogenheten Live-granskning på en Preview-driftsättning med `SAJTMASKIN_LIVE_REVIEW` och `OC_EDIT`. Granskningen av en ny version bedömer samma laddade rutt vid 1280 × 900 och 375 × 667, även vid följdordrar utan sensorvarningar. Funktionen får ett eget besked från besökarprovet. Designen jämförs med resultatversionens sparade designrevision och en eventuell versionsbunden basbild från samma rutt. Ofullständig bildtäckning ger beskedet obekräftad. Läs båda beskeden och rutten i `liveReview.pilot` i produktkvittot.
+
 ## Lokalt vs Vercel
 
 | Plats | Vad |

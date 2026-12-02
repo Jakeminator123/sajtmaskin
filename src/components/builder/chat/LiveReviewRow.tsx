@@ -92,9 +92,30 @@ function LiveReviewScreenshots({
   );
 }
 
+const ASSESSMENT_LABEL = {
+  passed: "Bekräftad",
+  mismatch: "Avvikelse",
+  unverified: "Obekräftad",
+};
+
+function PilotAssessment({ pilot }: { pilot: NonNullable<LiveReviewChatResult["pilot"]> }) {
+  return (
+    <dl className="text-muted-foreground grid grid-cols-[auto_1fr] gap-x-2 gap-y-1">
+      <dt>Funktion</dt>
+      <dd>{ASSESSMENT_LABEL[pilot.functionStatus]}</dd>
+      <dt>Design på {pilot.route}</dt>
+      <dd>{ASSESSMENT_LABEL[pilot.designStatus]}</dd>
+    </dl>
+  );
+}
+
 export function LiveReviewRow({ result }: { result: LiveReviewChatResult }) {
   if (result.status === "skipped") {
-    return null;
+    return result.pilot ? (
+      <div className="border-border bg-muted/40 mb-3 rounded-md border px-3 py-2 text-xs">
+        <PilotAssessment pilot={result.pilot} />
+      </div>
+    ) : null;
   }
 
   const { decision } = result;
@@ -112,6 +133,7 @@ export function LiveReviewRow({ result }: { result: LiveReviewChatResult }) {
         </span>
       </div>
       <p className="text-foreground text-sm">{decision.rationale}</p>
+      {result.pilot && <PilotAssessment pilot={result.pilot} />}
       {reasoningAddsDetail(decision.rationale, decision.reasoning) ? (
         <Reasoning>
           <ReasoningTrigger>Granskarens motivering</ReasoningTrigger>
