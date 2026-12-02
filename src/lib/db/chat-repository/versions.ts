@@ -1,5 +1,6 @@
 import { db } from "../client";
 import { buildVersionDesignPlanPart, readVersionDesignPlan, type DesignPlan } from "@/lib/builder/design-plan";
+import type { AcceptedRegistrySourceReceipt } from "@/lib/gen/orchestrate/source-receipt";
 import {
   type EngineVersionReleaseState,
   type EngineVersionVerificationState,
@@ -26,6 +27,7 @@ import {
 } from "@/lib/gen/dossiers/instruction-selection";
 
 import { QuickEditBaseChangedError } from "@/lib/gen/quick-edit/types";
+import { rebindVersionRegistrySourceParts } from "@/lib/gen/context/version-registry-source";
 
 const MAX_VERSION_INSERT_RETRIES = 3;
 
@@ -64,6 +66,17 @@ function exactIntegrationForkSource(version: {
 
 type VersionAssistantParts = Awaited<ReturnType<typeof readVersionAssistantParts>>[number];
 
+async function readLockedIntegrationForkSource(
+  executor: typeof db,
+  chatId: string,
+  source: VersionAssistantParts | undefined,
+): Promise<VersionAssistantParts | undefined> {
+  const parentId = exactIntegrationForkSource(source);
+  if (!parentId) return undefined;
+  const [parent] = await readVersionAssistantParts(executor, chatId, parentId).for("share", { of: engineVersions });
+  return parent;
+}
+
 function designPlanFromExactVersion(
   versionId: string,
   source: VersionAssistantParts | undefined,
@@ -89,10 +102,7 @@ export async function readStoredVersionDesignPlan(
     const [source] = await readVersionAssistantParts(executor, chatId, versionId)
       .for("share", { of: engineVersions });
     if (!source || source.filesRevision !== filesRevision) return null;
-    const parentId = exactIntegrationForkSource(source);
-    const [forkSource] = parentId
-      ? await readVersionAssistantParts(executor, chatId, parentId).for("share", { of: engineVersions })
-      : [];
+    const forkSource = await readLockedIntegrationForkSource(executor, chatId, source);
     return designPlanFromExactVersion(versionId, source, forkSource);
   });
 }
@@ -214,6 +224,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
     confirmedHeroOrder?: import("@/lib/builder/init-build-choices").ConfirmedHeroOrder;
     designPlan?: DesignPlan;
     projectQuickEditDesignPlan?: (source: DesignPlan) => DesignPlan;
+    acceptedRegistrySource?: AcceptedRegistrySourceReceipt;
   } = {},
   database: Pick<typeof db, "transaction"> = db,
 ): Promise<{ message: Message; version: Version }> {
@@ -231,7 +242,12 @@ export async function addAssistantMessageAndCreateDraftVersion(
     const executor = tx as unknown as typeof db;
     const sourceId = options.sourceVersionId;
     const sourceRevision = options.sourceFilesRevision;
-    if (editKind === "quick_edit" && sourceId) {
+    let registryForkSource: VersionAssistantParts | undefined;
+    if (options.acceptedRegistrySource && (
+      !sourceId || sourceId !== options.acceptedRegistrySource.baseVersionId ||
+      sourceRevision !== options.acceptedRegistrySource.baseFilesRevision
+    )) throw new QuickEditBaseChangedError("stale_base_revision");
+    if ((editKind === "quick_edit" || options.acceptedRegistrySource) && sourceId) {
       // Match the chat -> version lock order used when allocating a version.
       // Keeping both through the insert prevents a queued edit from forking
       // a preferred head or persisting a snapshot read before verification.
@@ -241,6 +257,16 @@ export async function addAssistantMessageAndCreateDraftVersion(
         .for("share", { of: engineVersions });
       if (!source || (source.filesRevision ?? null) !== (sourceRevision ?? null)) {
         throw new QuickEditBaseChangedError("stale_base_revision");
+      }
+      if (options.acceptedRegistrySource) {
+        const [latest] = await tx.select({ id: engineVersions.id }).from(engineVersions)
+          .where(eq(engineVersions.chatId, chatId))
+          .orderBy(desc(engineVersions.versionNumber), desc(engineVersions.createdAt)).limit(1);
+        if (latest?.id !== sourceId) throw new QuickEditBaseChangedError("stale_base_version");
+        registryForkSource = await readLockedIntegrationForkSource(executor, chatId, source);
+        if (designPlanFromExactVersion(sourceId, source, registryForkSource)?.revision !== options.acceptedRegistrySource.planRevision) {
+          throw new QuickEditBaseChangedError("stale_base_revision");
+        }
       }
       if (options.requirePreferredQuickEditBase) {
         const versions = await tx.select({
@@ -304,9 +330,9 @@ export async function addAssistantMessageAndCreateDraftVersion(
     }
     const selected = options.instructionDossierSelection;
     const forkSourceId = exactIntegrationForkSource(source);
-    const [forkSource] = forkSourceId
-      ? await readVersionAssistantParts(executor, chatId, forkSourceId).for("share", { of: engineVersions })
-      : [];
+    const forkSource = options.acceptedRegistrySource
+      ? registryForkSource
+      : await readLockedIntegrationForkSource(executor, chatId, source);
     if (sourceId || selected) {
       const inheritedFrom = forkSourceId || sourceId;
       const inheritedIds = inheritedFrom
@@ -325,6 +351,10 @@ export async function addAssistantMessageAndCreateDraftVersion(
       (editKind === "quick_edit" && inheritedDesign && options.projectQuickEditDesignPlan
         ? options.projectQuickEditDesignPlan(inheritedDesign) : inheritedDesign);
     if (designPlan) serverParts.push(buildVersionDesignPlanPart(version.id, designPlan));
+    if (options.acceptedRegistrySource) serverParts.push({
+      type: "version-accepted-registry-source", versionId: version.id, filesRevision: version.files_revision,
+      ...options.acceptedRegistrySource,
+    });
     if (serverParts.length > 0) {
       await tx.update(engineMessages).set({
         uiParts: [...(Array.isArray(uiParts) ? uiParts : []), ...serverParts],
@@ -435,12 +465,20 @@ export async function addAssistantMessageAndUpdateExistingVersion(
       throw new Error("Version not found for chat.");
     }
 
-    const msgRows = await tx.select().from(engineMessages).where(eq(engineMessages.id, messageId)).limit(1);
     const verRows = await tx
       .select()
       .from(engineVersions)
       .where(and(eq(engineVersions.id, versionId), eq(engineVersions.chatId, chatId)))
       .limit(1);
+    const registryParts = rebindVersionRegistrySourceParts(
+      target?.uiParts, versionId, target?.filesRevision ?? null, verRows[0]?.filesRevision ?? null,
+    );
+    if (registryParts.length) {
+      await tx.update(engineMessages).set({
+        uiParts: [...(Array.isArray(uiParts) ? uiParts : []), ...serverParts, ...registryParts],
+      }).where(and(eq(engineMessages.id, messageId), eq(engineMessages.chatId, chatId)));
+    }
+    const msgRows = await tx.select().from(engineMessages).where(eq(engineMessages.id, messageId)).limit(1);
     return {
       message: toRow(msgRows[0]) as unknown as Message,
       version: toRow(verRows[0]) as unknown as Version,

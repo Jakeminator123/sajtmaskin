@@ -87,6 +87,7 @@ export async function collectCustomerRenderObservation(input: {
       const factSelector = "p,li,tr,dl,article,[data-fact]";
       const mailLinkSelector = "a[href^='mailto:' i]";
       const textByMailLink = new Map<HTMLAnchorElement, string[]>();
+      const nonEmptyRegistrySections = new Set<string>();
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       const range = document.createRange();
       let node = walker.nextNode();
@@ -98,6 +99,9 @@ export async function collectCustomerRenderObservation(input: {
         const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0);
         if (!shown(element, rects)) continue;
         segments.push(text);
+        const registrySection = element.closest("[data-sajtmaskin-menu-dish-name]")
+          ?.closest("[data-sajtmaskin-registry-menu]")?.getAttribute("data-sajtmaskin-registry-menu");
+        if (registrySection) nonEmptyRegistrySections.add(registrySection);
         const heading = element.closest<HTMLHeadingElement>("h1");
         if (heading) {
           const previous = headings.get(heading);
@@ -154,6 +158,7 @@ export async function collectCustomerRenderObservation(input: {
       return {
         text: segments.join(" "), textComplete: node === null,
         mailLinks: links.map(destination), actionableLinks, primaryHeadings, factBlocks,
+        nonEmptyRegistrySections: [...nonEmptyRegistrySections],
       };
     });
     if (!visible.text.trim()) return null;

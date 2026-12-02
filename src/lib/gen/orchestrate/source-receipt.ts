@@ -8,6 +8,8 @@
  * block is not the same as delivered excerpts: a disabled or excerpt-less
  * entry still renders the block.
  */
+import ts from "typescript";
+import type { AcceptedRegistryBlock } from "@/lib/openclaw/registry-choice.server";
 import type { ShadcnUiRecipe } from "../data/shadcn-ui-recipes";
 import type { DossierSelectionResult } from "../dossiers";
 import type {
@@ -151,4 +153,113 @@ export function buildSourceReceipt(input: SourceReceiptInput): GenerationSource[
   }
 
   return sources;
+}
+
+export interface AcceptedRegistrySourceReceipt {
+  kind: "ui-recipe";
+  id: string;
+  origin: "sajtmaskin";
+  authority: "krav";
+  reachedPrompt: true;
+  baseVersionId: string;
+  baseFilesRevision: string;
+  planRevision: string;
+  route: string;
+  section: string;
+  resultFile: string;
+  blockFile: string;
+  installedFiles: string[];
+  packageVersions: Record<string, string>;
+  renderVerification: "pending";
+}
+
+function getDefaultPageBody(page: ts.SourceFile): ts.Node | undefined {
+  for (const statement of page.statements) {
+    if (ts.isFunctionDeclaration(statement) && statement.modifiers?.some(({ kind }) =>
+      kind === ts.SyntaxKind.DefaultKeyword)) return statement.body;
+    if (!ts.isExportAssignment(statement) || statement.isExportEquals) continue;
+    if (ts.isArrowFunction(statement.expression) || ts.isFunctionExpression(statement.expression)) {
+      return statement.expression.body;
+    }
+    const expression = statement.expression;
+    if (ts.isIdentifier(expression)) {
+      for (const entry of page.statements) {
+        if (ts.isFunctionDeclaration(entry) && entry.name?.text === expression.text) return entry.body;
+        if (!ts.isVariableStatement(entry)) continue;
+        const declaration = entry.declarationList.declarations.find(({ name }) => ts.isIdentifier(name) && name.text === expression.text);
+        const initializer = declaration?.initializer;
+        if (initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))) return initializer.body;
+      }
+    }
+  }
+}
+
+function pageMountsRegistryBlock(content: string, block: AcceptedRegistryBlock): boolean {
+  const page = ts.createSourceFile(block.pagePath, content, ts.ScriptTarget.Latest, true,
+    block.pagePath.endsWith(".jsx") ? ts.ScriptKind.JSX : ts.ScriptKind.TSX);
+  const targetImport = "@/" + block.entryPath.slice(0, -4);
+  const moduleImport = page.statements.find((statement): statement is ts.ImportDeclaration =>
+    ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) &&
+    statement.moduleSpecifier.text === targetImport,
+  );
+  const clause = moduleImport?.importClause;
+  const bindings = clause?.namedBindings;
+  const mountedName = !clause?.isTypeOnly && bindings && ts.isNamedImports(bindings)
+    ? bindings.elements.find((name) =>
+        !name.isTypeOnly && (name.propertyName?.text ?? name.name.text) === block.entryExport)?.name.text
+    : undefined;
+  const body = getDefaultPageBody(page);
+  if (!mountedName || !body) return false;
+
+  function renderedIn(node: ts.Node): boolean {
+    if (ts.isJsxAttribute(node) || ts.isFunctionLike(node)) return false;
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+        node.left.kind === ts.SyntaxKind.FalseKeyword) return false;
+    return ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) &&
+      ts.isIdentifier(node.tagName) && node.tagName.text === mountedName) ||
+      ts.forEachChild(node, (child) => renderedIn(child) || undefined) === true;
+  }
+
+  function inReturn(node: ts.Node): boolean {
+    if (ts.isFunctionLike(node)) return false;
+    return ts.isReturnStatement(node)
+      ? Boolean(node.expression && renderedIn(node.expression))
+      : ts.forEachChild(node, (child) => inReturn(child) || undefined) === true;
+  }
+
+  return ts.isBlock(body) ? inReturn(body) : renderedIn(body);
+}
+
+/** Evaluates the actual finalized file set. Runtime visibility is measured separately. */
+export function verifyAcceptedRegistrySource(
+  block: AcceptedRegistryBlock,
+  files: ReadonlyArray<{ path: string; content: string }>,
+  resultPlanRevision: string | undefined,
+): AcceptedRegistrySourceReceipt | null {
+  if (resultPlanRevision !== block.choice.planRevision) return null;
+  const byPath = new Map(files.map((file) => [file.path, file.content]));
+  if (block.files.some((file) => byPath.get(file.path)?.trim() !== file.content.trim())) return null;
+  const page = byPath.get(block.pagePath);
+  if (!page || !pageMountsRegistryBlock(page, block)) return null;
+
+  const packageVersions: Record<string, string> = {};
+  if (block.packages.length > 0) {
+    try {
+      const manifest = JSON.parse(byPath.get("package.json") ?? "{}");
+      for (const name of block.packages) {
+        const version = manifest.dependencies?.[name];
+        if (typeof version !== "string" || !version.trim()) return null;
+        packageVersions[name] = version;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return {
+    kind: "ui-recipe", id: block.choice.itemId, origin: "sajtmaskin", authority: "krav", reachedPrompt: true,
+    baseVersionId: block.choice.versionId, baseFilesRevision: block.choice.filesRevision,
+    planRevision: block.choice.planRevision, route: block.choice.route, section: block.choice.section,
+    resultFile: block.pagePath, blockFile: block.entryPath,
+    installedFiles: block.files.map((file) => file.path), packageVersions, renderVerification: "pending",
+  };
 }

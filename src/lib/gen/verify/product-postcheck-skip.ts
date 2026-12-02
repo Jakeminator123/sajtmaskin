@@ -73,6 +73,7 @@ const INFRASTRUCTURE_SKIP_REASONS: ReadonlySet<string> = new Set([
 ]);
 
 const NON_FINAL_SKIP_REASONS: ReadonlySet<string> = new Set([
+  "accepted_registry_section_unverified",
   "claim_busy",
   "claim_unavailable",
   "lease_unavailable",
