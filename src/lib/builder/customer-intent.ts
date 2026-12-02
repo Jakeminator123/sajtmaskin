@@ -40,13 +40,9 @@ export const customerIntentSchema = z.object({
 export type CustomerIntent = z.infer<typeof customerIntentSchema>;
 export type CustomerStructuralEdit = NonNullable<CustomerIntent["structuralEdits"]>[number];
 
-// Persisted briefs can predate structuralEdits. The provider schema must
-// require each field for OpenAI strict structured output.
+// Persisted briefs can predate these fields. The provider schema requires both.
 export const customerIntentOutputSchema = customerIntentSchema.extend({
   structuralEdits: structuralEditsSchema,
-});
-
-export const customerIntentOutputSchema = customerIntentSchema.extend({
   designDecisions: customerDesignDecisionsSchema,
 });
 

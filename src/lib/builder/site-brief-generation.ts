@@ -43,7 +43,6 @@ import {
   CUSTOMER_INTENT_GUIDANCE,
   customerIntentOutputSchema,
   customerIntentSchema,
-  customerIntentOutputSchema,
   readCustomerIntentForPrompt,
   type CustomerIntent,
 } from "./customer-intent";
