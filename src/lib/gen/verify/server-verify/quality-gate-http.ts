@@ -92,6 +92,12 @@ function f3NotReadyResponse(outcome: Extract<QualityGateOutcome, { kind: "f3_not
         parentVersionId,
         retryable: false,
       }, 409);
+    case "market_data_demo_only":
+      return respond({
+        code: readiness.reason,
+        error: "Integrationsbygget visar fortfarande demokurser. Anslut den beställda datakällan och bygg igen.",
+        ready: false, parentVersionId, retryable: false,
+      }, 409);
     case "readiness_unavailable":
       return respond({
         error: "F3 readiness unavailable (database error). Try again shortly.",

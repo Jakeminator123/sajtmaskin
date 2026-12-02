@@ -89,6 +89,26 @@ describe("POST finalize-design", () => {
     });
   });
 
+  it("sends a requested live market feed to codegen even with zero dossiers and zero build keys", async () => {
+    getVersionFiles.mockResolvedValue([
+      { path: "lib/stocks.ts", content: "export const DEMO_QUOTES = [120];" },
+      { path: "components/video.tsx", content: '<iframe src="https://www.youtube.com/embed/sample" />' },
+      { path: "lib/news.ts", content: 'export const loadNews = () => fetch("https://news.example/articles");' },
+    ]);
+    getEngineChatByIdForRequest.mockResolvedValue({ id: "chat_1", project_id: null, messages: [
+      { role: "user", id: "u", content: "Anslut en verklig marknadsdatakälla." },
+      { role: "assistant", id: "a", content: "Design" },
+    ] });
+    getEngineVersionForChatByIdForRequest.mockResolvedValue({
+      version: { id: "ver_current", chat_id: "chat_1", lifecycle_stage: "design", message_id: "a" },
+    });
+    const res = await POST(request({ versionId: "ver_current" }), { params: Promise.resolve({ chatId: "chat_1" }) });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ready: true, streamMeta: { lifecycleStage: "integrations", parentVersionId: "ver_current" } });
+    expect(createDraftVersion).not.toHaveBeenCalled();
+    expect(appendF3ApprovedToSnapshot).not.toHaveBeenCalled();
+  });
+
   it("does not expose unexpected internal errors", async () => {
     const res = await POST(request({ versionId: "ver_current" }), {
       params: Promise.reject(new Error("postgres://user:secret@private-db/internal")),

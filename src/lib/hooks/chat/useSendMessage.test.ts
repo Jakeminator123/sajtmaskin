@@ -460,9 +460,10 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
 
     const { result } = createHarness();
 
-    await send(result, "Uppdatera CTA-knappen");
+    await send(result, "Varför visar bilden fortfarande den gamla titeln?");
 
     expect(capturedBody).not.toBeNull();
+    expect(capturedBody?.meta).toMatchObject({ engineOperation: "build" });
     expect("promptSource" in (capturedBody ?? {})).toBe(false);
   });
 
@@ -493,6 +494,7 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
 
     const meta = (capturedBody?.meta ?? {}) as Record<string, unknown>;
     expect(meta.lifecycleStage).toBe("integrations");
+    expect(meta.engineOperation).toBe("build");
     expect(meta.parentVersionId).toBe("ver_f2_parent");
     expect(meta.engineBaseVersionId).toBe("ver_f2_parent");
   });

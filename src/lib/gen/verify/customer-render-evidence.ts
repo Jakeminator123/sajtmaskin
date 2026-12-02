@@ -12,6 +12,7 @@ import { digestRegistryContent } from "@/lib/sajtmaskin-registry/customer-sectio
 import { FOCUS_POINT_MARKER, stripFocusPointAppendix } from "@/lib/builder/focus-point-prompt";
 import { readFocusedIllustration } from "@/lib/gen/context/focused-illustration";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
+import type { MarketDataSource } from "./market-data-order";
 import { assessCustomerMotion, createCustomerMotionPlan, mentionsCustomerMotionTarget, type CustomerMotionEvidence, type CustomerMotionPlan } from "./customer-motion-contract";
 import { readRequestedMotionLibrary, type CustomerMotionLibraryEvidence } from "./customer-motion-library";
 
@@ -44,7 +45,7 @@ export type CustomerRenderControlEvidence = {
 type CustomerControlObservation = CustomerRenderControlEvidence & { label?: string };
 export type CustomerRenderStatus = "passed" | "mismatch" | "unverified";
 export type CustomerRenderBehavior = {
-  kind: "motion" | "control" | "framer_motion" |
+  kind: "motion" | "control" | "framer_motion" | "live_market_data" |
     "illustration_text" | "illustration_replacement" | "illustration_interaction";
   route: string | null;
   status: CustomerRenderStatus;
@@ -65,6 +66,7 @@ type FocusedIllustrationRenderPlan = {
 };
 
 export type CustomerRenderPlan = {
+  marketData?: MarketDataSource;
   checks: CustomerRenderCheck[];
   unsupported: boolean;
   knownRoutes?: readonly string[];
@@ -519,6 +521,7 @@ function readFocusedIllustrationRenderPlan(
 
 export function createCustomerRenderPlan(params: {
   prompt: string;
+  marketData?: MarketDataSource;
   preserveEvidence?: readonly string[];
   requestedEvidence?: readonly string[];
   acceptedRegistrySection?: AcceptedRegistryRenderTarget;
@@ -704,6 +707,7 @@ export function createCustomerRenderPlan(params: {
     ((preserveEvidence?.length || (PRESERVE.test(prompt) && CONTACT.test(prompt))) && checks.length === 0) ||
     (params.isFollowUp && Boolean(prompt.trim()) && checks.length === 0 && !motion && !controlClauses.length && !focusedIllustration);
   return { checks: checks.slice(0, 8), unsupported: Boolean(unsupported || checks.length > 8), knownRoutes: params.knownRoutes, motion,
+    ...(params.marketData && { marketData: params.marketData }),
     ...(focusedIllustration && { focusedIllustration }),
     ...(motionRouteUnverified ? { motionRouteUnverified } : {}),
     ...(motionLibrary ? { motionLibrary } : {}),
@@ -914,6 +918,7 @@ export function assessCustomerRender(params: {
   const knownRouteMissing = globalFact && params.plan.knownRoutes?.some((route) =>
     !find(route, "desktop") || !find(route, "mobile"));
   const behaviors: CustomerRenderBehavior[] = [];
+  if (params.plan.marketData) behaviors.push({ kind: "live_market_data", route: null, status: "unverified" });
   const illustration = params.plan.focusedIllustration;
   if (illustration) {
     const { route, target } = illustration;

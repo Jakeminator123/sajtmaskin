@@ -25,6 +25,8 @@ import { runProductPostcheck, type ProductPostcheckResult } from "./product-post
 import { beginLiveReviewSession, finishLiveReviewSession, type LiveReviewSession } from "./live-review-session";
 import { LIVE_REVIEW_TOTAL_TIMEOUT_MS, summarizeBrief } from "./live-review";
 import { resolveUserRequestForVersion } from "./version-customer-order";
+import { inspectMarketDataSource, marketDataOrderForVersion } from "./market-data-order";
+import { parseStoredCodeFilesJson } from "@/lib/gen/stored-code-files";
 import {
   PRODUCT_POSTCHECK_ROUTE_BUDGET_MS, productPostcheckPreviewWaitBudgetMs,
   readProductPostcheckPreviewProbe, waitForProductPostcheckPreviewRunning,
@@ -404,6 +406,8 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
       : undefined;
     const customerRenderPlan = checkCustomerOrder ? createCustomerRenderPlan({
       prompt: userRequest.text,
+      marketData: marketDataOrderForVersion(chat?.messages ?? [], version, chat?.quick_edit_version_ids)
+        ? inspectMarketDataSource(parseStoredCodeFilesJson(version.files_json) ?? []) : undefined,
       preserveEvidence: snapshotIntentEvidence(chat?.orchestration_snapshot, version.id, "preserve"),
       requestedEvidence: snapshotIntentEvidence(chat?.orchestration_snapshot, version.id, "requested"),
       acceptedRegistrySection: acceptedRegistrySection ?? undefined,
@@ -418,7 +422,7 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
         filesJson: version.files_json, baselineFilesJson: baseline?.filesJson ?? undefined })
       : undefined;
     const withoutRenderObservation = customerRenderPlan &&
-      (customerRenderPlan.motion || customerRenderPlan.controlRoute || customerRenderPlan.focusedIllustration)
+      (customerRenderPlan.motion || customerRenderPlan.controlRoute || customerRenderPlan.focusedIllustration || customerRenderPlan.marketData)
       ? () => assessCustomerRender({ plan: customerRenderPlan, observations: [], startRoute: "/",
         motionLibrary: customerMotionLibrary, before: customerRenderBefore })
       : undefined;

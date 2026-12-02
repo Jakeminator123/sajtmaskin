@@ -82,6 +82,7 @@ const customerRenderStatusLabels = {
 };
 
 const customerRenderBehaviorLabels = {
+  live_market_data: "Beställda livekurser",
   motion: "Rörelseeffekt",
   control: "Filter eller annan interaktiv kontroll",
   framer_motion: "Framer Motion för rörelseeffekten",

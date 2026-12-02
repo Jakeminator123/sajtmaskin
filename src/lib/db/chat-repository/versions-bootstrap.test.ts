@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readVersionDesignPlan } from "@/lib/builder/design-plan";
 import { formatVersionDesignPlan, resolveBuildDesignPlan } from "@/lib/gen/build-spec/design-plan";
 import { runQuickEdit } from "@/lib/gen/quick-edit/service";
+import { buildVersionOrderOriginPart, readVersionOrderOrigin } from "@/lib/gen/context/version-order-origin";
+import { marketDataOrderForVersion } from "@/lib/gen/verify/market-data-order";
 import { getTableName, type SQL, type Table } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import type { ServerFinalizeBootstrap } from "../services/server-repair-budget";
@@ -305,7 +307,9 @@ describe("atomic trusted new finalize bootstrap", () => {
     expect(child.message.ui_parts).toEqual(expected);
     const repaired = await addAssistantMessageAndUpdateExistingVersion("chat", child.version.id, "repair", "[]");
     expect(repaired.message.id).not.toBe(child.message.id);
-    expect(repaired.message.ui_parts).toEqual(expected);
+    expect(repaired.message.ui_parts).toEqual([...expected,
+      buildVersionOrderOriginPart(child.version.id, { versionId: child.version.id, messageId: child.message.id }),
+    ]);
 
     const unrelated = await addAssistantMessageAndCreateDraftVersion("other-chat", "new", "[]", {
       sourceVersionId: root.version.id,
@@ -329,7 +333,22 @@ describe("atomic trusted new finalize bootstrap", () => {
     const repaired = await addAssistantMessageAndUpdateExistingVersion("chat", version.id, "repair", "[]");
     expect(repaired.message.ui_parts).toEqual([
       { type: "version-instruction-dossiers", versionId: version.id, dossierIds: ["native-video-embed"] },
+      buildVersionOrderOriginPart(version.id, { versionId: version.id, messageId: version.message_id! }),
     ]);
+  });
+  it("keeps the original customer order through repeated repairs of a design with no parent", async () => {
+    const design = await addAssistantMessageAndCreateDraftVersion("chat", "initial design", "[]");
+    const first = await addAssistantMessageAndUpdateExistingVersion("chat", design.version.id, "repair", "[]");
+    const second = await addAssistantMessageAndUpdateExistingVersion("chat", design.version.id, "repair again", "[]");
+    expect(readVersionOrderOrigin(second.message.ui_parts, design.version.id)).toEqual({
+      versionId: design.version.id, messageId: design.message.id,
+    });
+    const messages = [
+      { id: "original-order", role: "user" as const, content: "Show live stock quotes." }, design.message,
+      { id: "sibling-order", role: "user" as const, content: "Show only demo stock prices." },
+      first.message, second.message,
+    ];
+    expect(marketDataOrderForVersion(messages, second.version)).toBe("Show live stock quotes");
   });
   it("inherits instructions using the parent only for a deterministic integrations fork", async () => {
     const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]", {

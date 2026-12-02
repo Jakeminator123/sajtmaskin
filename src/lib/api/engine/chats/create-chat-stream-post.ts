@@ -708,6 +708,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         });
         logRequestKindClassification({
           message,
+          operation: parsedMeta.engineOperation,
           generationKind: "init",
         });
         debugLog("orchestration", "Create chat prompt assist + strategy (request meta)", {

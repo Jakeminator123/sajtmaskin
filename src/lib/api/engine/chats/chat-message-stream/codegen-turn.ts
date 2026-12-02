@@ -49,6 +49,7 @@ import type { createCommitCreditsOnce } from "../credits-handler";
 import { buildFollowUpOrchestrationInput } from "../follow-up-orchestration-input";
 import { describeInitHero, type ConfirmedHeroOrder } from "@/lib/builder/init-build-choices";
 import { readVersionDesignPlan } from "@/lib/builder/design-plan";
+import { pendingMarketDataOrder } from "@/lib/gen/verify/market-data-order";
 import type { AcceptedRegistryBlock } from "@/lib/openclaw/registry-choice.server";
 import { buildBoundedChatHistory } from "../follow-up-history";
 import { buildFollowUpVersionContext, explicitlyRequestsHistoricalSource } from "../follow-up-version-context";
@@ -241,14 +242,18 @@ export async function runCodegenTurn(params: {
       "Jag kunde inte verifiera källan i en tidigare version. Beskriv vad du vill återställa eller öppna rätt version i versionshistoriken. Den aktuella sajten är kvar som den var.",
     );
   }
+  const operation = parsedMeta.lifecycleStage === "integrations" ? "build" : parsedMeta.engineOperation;
   const requestKindResult = hasFollowUpBase
     ? logRequestKindClassification({
-        message: followUpIntentMessage,
+        message: parsedMeta.buildOrder ? message : followUpIntentMessage,
+        operation,
         generationKind: "followup",
         chatId,
       })
     : null;
-  if (requestKindResult?.kind === "qa-or-score") {
+  // Only an unmarked legacy send lets text choose the answer-only path. A
+  // submitted build remains a build even if the classifier reports a question.
+  if (operation !== "build" && requestKindResult?.kind === "qa-or-score") {
     devLogAppend("in-progress", {
       type: "request.kind.shortcircuit",
       chatId,
@@ -514,7 +519,16 @@ export async function runCodegenTurn(params: {
   const promptLengths = getSystemPromptLengths(engineSystemPrompt);
   debugLog("prompt-cache", "System prompt lengths", promptLengths);
 
-  const promptForLlm = versionContext ? versionContext + "\n\n" + optimizedMessage : optimizedMessage;
+  const marketOrder = parsedMeta.lifecycleStage === "integrations" && designSource &&
+    designSource.id === f3ResolvedBaseVersionId
+    ? pendingMarketDataOrder(engineChat.messages, designSource, previousFiles, engineChat.quick_edit_version_ids)
+    : undefined;
+  const marketTask = marketOrder && [
+    "Build the live market-data integration in the selected design's customer order:",
+    JSON.stringify(marketOrder),
+    "Wire a documented provider to the displayed quotes and charts. Keep provider credentials server-side. Show the provider timestamp and label unavailable, delayed or demo data accurately. Use the existing integration setup for any required key.",
+  ].join("\n");
+  const promptForLlm = [versionContext, optimizedMessage, marketTask].filter(Boolean).join("\n\n");
   const { compressed, urlMap } = compressUrls(promptForLlm);
   const enginePrompt = order
     ? `${compressed}\n\n${describeInitHero(order.choice)}`
