@@ -6,8 +6,10 @@ import {
   buildBriefTrace,
   resolveServerAutoBriefPreferredModel,
   simplifiedBriefSchema,
+  siteBriefOutputSchema,
   siteBriefSchema,
 } from "./site-brief-generation";
+import { readCustomerIntentForPrompt } from "./customer-intent";
 import { getTemperatureConfig } from "./direct-model";
 import { getDefaultPromptAssistModel } from "./defaults";
 
@@ -42,6 +44,28 @@ function optionalJsonSchemaPaths(schema: z.ZodType): string[] {
 }
 
 describe("siteBriefSchema", () => {
+  it("requires structural edits, design decisions and compositions together at the provider boundary", () => {
+    const fields = { customerIntent: true, designCompositions: true } as const;
+    const provider = siteBriefOutputSchema.pick(fields);
+    const baseIntent = { subject: null, requested: [], excluded: [], preserve: [], references: [] };
+    const remove = "Ta bort videon från startsidans öppning.";
+    const font = "Använd Garamond för rubriker.";
+    const structuralEdits = [{ action: "remove", kind: "video", route: "startsidan", instance: "öppning", destination: null, evidence: remove }];
+    const designDecisions = [{ action: "change", aspect: "typography", route: "/", section: null, description: font, evidence: font, direction: null }];
+    const designCompositions = [{ direction: "type-led", opening: "Meny", primaryAction: "Se menyn", visualRole: "Rubrik",
+      mobile: "En kolumn", sectionOrder: ["Meny"], rhythm: "Luftigt", signature: "Stor typ" }];
+    const customerIntent = { ...baseIntent, structuralEdits, designDecisions };
+    const brief = provider.parse({ customerIntent, designCompositions });
+    expect(brief.designCompositions).toEqual(designCompositions);
+    expect(readCustomerIntentForPrompt(brief.customerIntent, remove + " " + font)).toMatchObject({ structuralEdits, designDecisions });
+    expect(readCustomerIntentForPrompt(brief.customerIntent, "Ändra öppettiden.")).toMatchObject({ structuralEdits: [], designDecisions: [] });
+    for (const payload of [
+      { customerIntent }, { designCompositions, customerIntent: { ...baseIntent, designDecisions } },
+      { designCompositions, customerIntent: { ...baseIntent, structuralEdits } },
+    ]) expect(provider.safeParse(payload).success).toBe(false);
+    expect(simplifiedBriefSchema.pick(fields).parse({ customerIntent: baseIntent })).toEqual({ customerIntent: baseIntent });
+  });
+
   it("accepts canonical init signals consumed by orchestration", () => {
     const parsed = siteBriefSchema.parse({
       projectTitle: "Kafé Sol",

@@ -38,7 +38,7 @@
  * from `./index.ts` (barrel). No behavior change.
  */
 
-import { projectInitVariant } from "./init-variant";
+import { hasRawPaletteDirection, hasRawTypographyDirection, projectInitVariant } from "./init-variant";
 import { debugLog } from "@/lib/utils/debug";
 import { SCAFFOLD_PROTECTED_PATHS } from "../scaffolds/protected-paths";
 import { pickScaffoldVariant } from "../scaffold-variants";
@@ -241,6 +241,12 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
     ...renderBriefLockedDesignValuesBlock({
       brief,
       themeOverride,
+      ...(buildSpec?.designPlan && {
+        paletteSuggested: !hasRawPaletteDirection(options.userPrompt ?? "") &&
+          !buildSpec.designPlan.sectionDecisions.some(({ aspect }) => aspect === "palette"),
+        typographySuggested: !hasRawTypographyDirection(options.userPrompt ?? "") &&
+          !buildSpec.designPlan.sectionDecisions.some(({ aspect }) => aspect === "typography"),
+      }),
     }),
   );
   // Placed immediately before the variant block it supersedes. Deliberately not
@@ -363,6 +369,7 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
   parts.push(...renderDesignReferencesBlock(designReferences));
   parts.push(
     ...renderGuidanceBlocks({
+      excludedCapabilities: buildSpec?.designPlan?.excludedCapabilities,
       userPrompt,
       intent,
       brief,

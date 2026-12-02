@@ -113,6 +113,7 @@ export interface BuildSpecCapabilityFlags {
 }
 
 export interface BuildSpec {
+  designPlan?: import("@/lib/builder/design-plan").DesignPlan;
   /** Explicit init selections retained separately from the inferred result. */
   initBuildChoices?: InitBuildChoicesMeta;
   buildIntent: BuildIntent;

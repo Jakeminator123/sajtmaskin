@@ -900,14 +900,17 @@ function briefPagePath(page?: BriefPageLike | null) {
 
 type BriefSectionLike = { type?: string; heading?: string; bullets?: unknown[] };
 
-function isExcludedFeatureSection(section: BriefSectionLike | null, excludeGallery: boolean, excludeBooking: boolean) {
-  if (section?.type === "gallery") return excludeGallery;
-  if (!excludeBooking || section?.type !== "custom") return false;
+export function isHostedBookingSection(section: BriefSectionLike | null) {
+  if (section?.type !== "custom") return false;
   // Deep Brief has no booking section type. Require the hosted scheduler in
   // the custom block, so a contact section about phone bookings stays intact.
   const bullets = Array.isArray(section.bullets) ? section.bullets.filter((line) => typeof line === "string") : [];
   return /\bcal\.com\b|@calcom\/embed-react/i.test([section.heading, ...bullets].join(" ")) &&
     /\b(?:boka|bokning|bokningskalender|booking|schedule|appointment|kalender|calendar|embed)\b/i.test(asString(section.heading));
+}
+
+function isExcludedFeatureSection(section: BriefSectionLike | null, excludeGallery: boolean, excludeBooking: boolean) {
+  return (excludeGallery && section?.type === "gallery") || (excludeBooking && isHostedBookingSection(section));
 }
 
 /** Reuse the route vocabulary only to recognize a feature-specific purpose.
