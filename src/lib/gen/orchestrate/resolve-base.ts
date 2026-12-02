@@ -296,12 +296,12 @@ export async function resolveOrchestrationBase(
         .filter((value) => typeof value === "string" && semantic.requestedIds.has(normalizeCapabilityId(value)));
     }
   }
-  const { brief, excludedRoutePaths: excludedFeatureRoutePaths } = scopeExcludedFeaturePages(
-    projectDesignBrief(scopedBrief, [...activeRemovals, ...excluded.capabilities], [
-      ...(input.priorDesignPlan?.sectionDecisions ?? []), ...(customerIntent?.designDecisions ?? []),
-    ]),
-    getExcludedFeatureRoutePaths(excludedFeatures), excludedFeatures,
+  const { brief: routeScopedBrief, excludedRoutePaths: excludedFeatureRoutePaths } = scopeExcludedFeaturePages(
+    scopedBrief, getExcludedFeatureRoutePaths(excludedFeatures), excludedFeatures,
   );
+  const brief = projectDesignBrief(routeScopedBrief, [...activeRemovals, ...excluded.capabilities], [
+    ...(input.priorDesignPlan?.sectionDecisions ?? []), ...(customerIntent?.designDecisions ?? []),
+  ]);
   const removedDossiers = resolveDossiersPresentInVersion(
     (input.previousFilePaths ?? []).map((path) => ({ path })),
     input.configuredEnvKeys,

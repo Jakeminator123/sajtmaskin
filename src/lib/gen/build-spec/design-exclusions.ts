@@ -15,7 +15,7 @@ export function proposesBooking(value: unknown): boolean {
 
 // In descriptions, booking may be the customer's business rather than a
 // feature of this website. Instructions and CTA copy still need projection.
-const DESCRIPTIVE_FIELDS = new Set(["oneSentencePitch", "tagline", "targetAudience", "purpose", "metaDescription", "projectTitle", "siteName", "heading", "bullets"]);
+const DESCRIPTIVE_FIELDS = new Set(["oneSentencePitch", "tagline", "targetAudience", "name", "purpose", "metaDescription", "projectTitle", "siteName", "heading", "bullets"]);
 const UI_INSTRUCTION = /(?<!\p{L})(?:knapp\p{L}*|cta|button|widget|(?:boknings|booking |reservation )form\p{L}*|lägg till|skapa|placera|implementera|visa|add|create|implement|show|display|place|enable)(?!\p{L})/iu;
 const BOOKING_CONTROL_LABEL = /^(?:boknings(?:knapp(?:en)?|kalender(?:n)?|formulär(?:et)?)|(?:booking|reservation) (?:button|calendar|form)|cal\.com)[.!]?$/iu;
 // In a pitch, recognize CTA copy both on its own and after an introductory
@@ -57,10 +57,18 @@ function projectBookingFreeBrief(brief: Record<string, unknown> | null, excluded
       if (key === "sections" && (proposesBooking(record.type) || isHostedBookingSection(record) ||
         (record.type === "cta" && proposesBooking(record.heading) &&
           typeof record.heading === "string" && isBookingInterfaceCopy(record.heading.trim())))) return undefined;
-      return Object.fromEntries(Object.entries(record).flatMap(([field, entry]) => {
+      const projected = Object.fromEntries(Object.entries(record).flatMap(([field, entry]) => {
         const kept = project(entry, field);
         return kept === undefined ? [] : [[field, kept]];
       }));
+      if (key === "pages" && record.name && !projected.name) {
+        // A mixed page still needs a navigation label after its booking CTA is removed.
+        const content = Array.isArray(projected.sections) && projected.sections.find(section =>
+          section?.type !== "footer" && typeof section?.heading === "string" && section.heading.trim());
+        const label = content?.heading || projected.purpose;
+        if (typeof label === "string" && label.trim()) projected.name = label;
+      }
+      return projected;
     }
     return value;
   }
