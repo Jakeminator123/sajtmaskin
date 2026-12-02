@@ -126,6 +126,14 @@ it("returns a known official preview and identifies an unavailable or disallowed
       items: ITEM_IDS.map((id) => expect.objectContaining({ id })),
       unavailableRegistries: ["@shadcn"],
     });
+    expect(fetchRegistryIndexWithOptions).toHaveBeenCalledTimes(1);
+
+    const officialOutage = await client.callTool({
+      name: "search_registry",
+      arguments: { query: "accordion", registry: "@shadcn" },
+    });
+    expect(officialOutage.structuredContent).toEqual({ items: [], unavailableRegistries: ["@shadcn"] });
+
     const forbidden = await client.callTool({
       name: "read_registry_item",
       arguments: { id: "@shadcn/https://foreign.example/item.json" },
@@ -137,6 +145,6 @@ it("returns a known official preview and identifies an unavailable or disallowed
     });
     expect(licenseRestricted.isError).toBe(true);
     expect(fetchRegistryItemWithOptions).toHaveBeenCalledTimes(1);
-    expect(fetchRegistryIndexWithOptions).toHaveBeenCalledTimes(1);
+    expect(fetchRegistryIndexWithOptions).toHaveBeenCalledTimes(2);
   });
 });

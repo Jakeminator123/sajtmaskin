@@ -188,6 +188,27 @@ it.each([
   expect(call.body.messages.at(-1)).toEqual({ role: "user", content });
 });
 
+it("passes literal deferred registry discovery and direct-tool instructions to the real agent route", async () => {
+  const content = "Sök i det officiella @shadcn-registret efter ett accordion för vanliga frågor. Ge ett konkret förslag på en egen lösning om registret inte kan nås. Jag vill bara ha råd.";
+  const messages = [{ role: "user", content }];
+  mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+  const response = await POST(request(JSON.stringify({
+    messages, context: { chatId: "my-chat", page: "builder" },
+  })));
+  expect(response.status).toBe(200);
+  const call = mocks.gateway.mock.calls[0]?.[0] as {
+    body: { messages: { role: string; content: string }[] };
+  };
+  const advice = call.body.messages.find((message) => message.role === "system" && message.content.includes("rådgivningstur"));
+  expect(advice?.content).toContain("Anropa shadcn__search_registry direkt om verktyget visas.");
+  expect(advice?.content).toContain('tool_search med query exakt "shadcn__search_registry"');
+  expect(advice?.content).toContain("Skicka kundens ämne som query till shadcn__search_registry.");
+  expect(advice?.content).toContain("En tom träff från tool_search gäller verktygskatalogen.");
+  expect(advice?.content).toContain("först efter ett riktigt svar från shadcn__search_registry");
+  expect(advice?.content).toContain("unavailableRegistries");
+  expect(call.body.messages.at(-1)).toEqual({ role: "user", content });
+});
+
 it.each([
   "Visa två menyblock från registret och använd det första på startsidan.",
   "Hitta två menyblock och använd det första på startsidan.",

@@ -79,9 +79,12 @@ export function registryAdvicePrompt(kind: "compare" | "decline"): string {
   }
   return [
     "Det här är en rådgivningstur. Svara endast med text och använd inga åtgärdsblock.",
-    "Sök med shadcn__search_registry. Använd shadcn__read_registry_item separat för varje ID som du tänker föreslå.",
+    "Anropa shadcn__search_registry direkt om verktyget visas. Om det är uppskjutet, anropa tool_search med query exakt \"shadcn__search_registry\". Vid behov, använd \"shadcn\" som query. Använd tool_describe vid behov och anropa det returnerade verktygs-ID:t med dispatch_action.",
+    "Skicka kundens ämne som query till shadcn__search_registry. Ange kundens valda registry, exempelvis @shadcn för det officiella registret.",
     "För matmeny, sök 'restaurant food menu' i @sajtmaskin. Jämför hur rätter och priser visas på mobil och dator.",
+    "Läs varje rekommenderad posts exakta ID med shadcn__read_registry_item. Hitta det bokstavliga verktygsnamnet via tool_search om läsverktyget är uppskjutet.",
     "Numrera alternativen. Återge posternas exakta ID och visa eventuell previewImageUrl som en Markdown-bild.",
-    "Om ett verktyg eller registret är otillgängligt eller saknar en passande post, säg det kort och föreslå en egen meny eller komponent i sajten. Hitta inte på ett register-ID eller en bild.",
+    "En tom träff från tool_search gäller verktygskatalogen. Säg att en passande post saknas först efter ett riktigt svar från shadcn__search_registry med tom items-lista för ett tillgängligt register.",
+    "Om det efterfrågade registret finns i unavailableRegistries eller verktyget är otillgängligt efter uppslag på namn eller namespace, ange avbrottet och föreslå en egen meny eller komponent. Använd endast register-ID:n och bilder som verktygen faktiskt har gett.",
   ].join("\n");
 }
