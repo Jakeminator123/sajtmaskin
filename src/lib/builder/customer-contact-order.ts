@@ -28,8 +28,13 @@ export function emailLiterals(text: string): string[] {
   return literalAddresses(text).map((address) => address.toLowerCase());
 }
 
+/** Classify wording independently of the spelling of a contact address. */
+export function withoutEmailLiterals(text: string): string {
+  return text.replace(EMAIL, " ");
+}
+
 function explicitlyDisplaysContact(text: string): boolean {
-  const wording = text.replace(EMAIL, " ");
+  const wording = withoutEmailLiterals(text);
   return CONTACT_VIA.test(wording) || (DISPLAY.test(wording) && (CONTACT_VALUE.test(wording) || CLICKABLE.test(wording)));
 }
 
@@ -53,7 +58,7 @@ export function readCustomerContactOrder(prompt: string, requestedQuotes: readon
   });
 
   for (const clause of clauses) {
-    const wording = clause.replace(EMAIL, " ");
+    const wording = withoutEmailLiterals(clause);
     if (OTHER_ROLE.test(wording)) continue;
     const addresses = literalAddresses(clause);
     const isContact = CONTACT_VALUE.test(wording) || CONTACT_VIA.test(wording) || CLICKABLE.test(wording);

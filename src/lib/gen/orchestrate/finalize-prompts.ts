@@ -5,6 +5,7 @@
  */
 import { formatCustomerContactOrderForPrompt } from "@/lib/builder/customer-contact-order";
 import { formatCustomerIntentForPrompt } from "@/lib/builder/customer-intent";
+import { formatVersionDesignPlan } from "../build-spec/design-plan";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import { applyBriefColorPalette } from "@/lib/builder/brief-build-choices";
 import {
@@ -411,7 +412,13 @@ export async function finalizeOrchestrationPrompts(
     input.originalCustomerPrompt ?? input.rawPrompt ?? "",
     base.customerIntent?.requested.map(({ evidence }) => evidence),
   );
-  const dynamicContext = [originalOrderContext, customerOrderContext, contactOrderContext, dynamic.context].filter(Boolean).join("\n\n");
+  const versionDesignContext = formatVersionDesignPlan(base.buildSpec.designPlan, {
+    inherit: followingUp && input.followUpIntent !== "clear-redesign",
+    currentDecisions: base.customerIntent?.designDecisions ?? [],
+  });
+  const dynamicContext = [originalOrderContext, customerOrderContext, contactOrderContext, versionDesignContext, dynamic.context]
+    .filter(Boolean)
+    .join("\n\n");
   const engineSystemPrompt = composeEngineSystemPrompt(dynamicContext);
   const variantTemplateAddendumState = variantTemplateInspiration
     ? resolveVariantTemplateAddendum(variantTemplateInspiration.templateId).state

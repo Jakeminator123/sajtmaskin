@@ -48,6 +48,7 @@ import { resolveConfiguredEnvKeys } from "../configured-env-keys";
 import type { createCommitCreditsOnce } from "../credits-handler";
 import { buildFollowUpOrchestrationInput } from "../follow-up-orchestration-input";
 import { describeInitHero, type ConfirmedHeroOrder } from "@/lib/builder/init-build-choices";
+import { readVersionDesignPlan } from "@/lib/builder/design-plan";
 import { buildBoundedChatHistory } from "../follow-up-history";
 import { buildFollowUpVersionContext } from "../follow-up-version-context";
 import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
@@ -276,12 +277,29 @@ export async function runCodegenTurn(params: {
   const businessFacts = await loadBusinessFactsForProject(engineChat.project_id);
   // P32 Fas B next step: external-fetch needs web-search integration
   // before it can short-circuit safely; keep it on normal codegen for now.
+  const designSource = hasFollowUpBase && previousVersionId
+    ? existingVersionsForChat.find((version) =>
+        version.id === previousVersionId && version.chat_id === chatId &&
+        version.files_revision === previousFilesRevision,
+      )
+    : undefined;
+  const designMessage = designSource?.message_id
+    ? engineChat.messages.find((entry) =>
+        entry.id === designSource.message_id && entry.chat_id === chatId && entry.role === "assistant",
+      )
+    : undefined;
+  const priorDesignPlan = designSource?.message_id === null && designSource.lifecycle_stage === "integrations" &&
+      previousFilesRevision
+    ? await import("@/lib/db/chat-repository/versions")
+      .then(({ readStoredVersionDesignPlan }) => readStoredVersionDesignPlan(chatId, designSource.id, previousFilesRevision))
+    : designMessage && designSource ? readVersionDesignPlan(designMessage.ui_parts, designSource.id) : null;
   const orchestrationInput = buildFollowUpOrchestrationInput({
     mode: "codegen",
     optimizedMessage,
     message: followUpIntentMessage,
     originalCustomerPrompt: params.originalCustomerPrompt,
     customerIntent: params.customerIntent,
+    priorDesignPlan,
     buildIntent: engineIntent,
     parsedMeta,
     resolvedImageGenerations,

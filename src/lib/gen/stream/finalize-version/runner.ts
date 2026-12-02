@@ -651,6 +651,7 @@ export async function finalizeAndSaveVersion(
           : {}),
         thinking: thinkingForPersist,
         confirmedHeroOrder: generationInput?.confirmedHeroOrder,
+        ...(buildSpec?.designPlan && { designPlan: buildSpec.designPlan }),
         // Null when empty — the column means "no dossier declared env keys".
         selectedDossierEnvKeys: selectedDossierEnvKeys.length > 0 ? selectedDossierEnvKeys : null,
         // Only normal NEW typed finalize. Quick-edit uses its separate writer
