@@ -204,6 +204,7 @@ export async function runQuickEdit(params: {
       versionId: newVersionId,
       filesRevision: persisted.version.files_revision,
       expectedBaseVersionId: baseVersion.id,
+      targetFiles: applied.files,
       changedFiles,
       removedPaths: applied.removedPaths.length > 0 ? applied.removedPaths : undefined,
     });

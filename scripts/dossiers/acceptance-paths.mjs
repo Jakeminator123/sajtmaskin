@@ -86,6 +86,10 @@ export const DOSSIER_ACCEPTANCE_PATH_CONTRACT = Object.freeze([
     reason: "Baseline export scaffold consults the shadcn component catalog.",
   },
   {
+    pattern: "src/lib/gen/route-plan/path-utils.ts",
+    reason: "Baseline export scaffold resolves the active App Router directory to place runtime files.",
+  },
+  {
     pattern: "src/lib/gen/parser.ts",
     reason: "Shared generated-file type used while assembling the acceptance project.",
   },
