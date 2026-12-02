@@ -455,6 +455,66 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
     expect(bridge.sendMessage).toHaveBeenCalledTimes(1);
   });
 
+  // Ett misslyckat automatiskt bygge låg kvar i liggaren. Efter ett lyckat
+  // «Försök igen» visade en ommontering det gamla felet och en ny knapp.
+  it("behåller «startat» efter ett lyckat nytt försök även när kortet monteras om", async () => {
+    grantPowers();
+    const sendMessage = vi
+      .fn()
+      .mockResolvedValueOnce({ status: "rejected", reason: "credit_gate", turnRecorded: false })
+      .mockResolvedValueOnce({ status: "started", via: "stream" });
+    const bridge = makeBridge({ sendMessage: sendMessage as never });
+    registerBuilderBridge(bridge);
+    const reply = startBuildReply("sb-retry-remount");
+    act(() => {
+      useOpenClawStore.setState({ messages: [userTurn("u1", "Gör hero tydligare"), reply] });
+    });
+    const view = render(<OpenClawMessage msg={reply} />);
+    expect(await screen.findByText(/Buildern tog inte emot bygget \(credit_gate\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    expect(await screen.findByText(/Bygget är startat/)).toBeTruthy();
+
+    view.unmount();
+    render(<OpenClawMessage msg={reply} />);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    expect(screen.getByText(/Bygget är startat/)).toBeTruthy();
+    expect(screen.queryByText(/credit_gate/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Försök igen" })).toBeNull();
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  // Ett manuellt startat bygge har ingen post i uppdragets liggare. Monteras
+  // kortet om under bygget måste det ändå få veta att bygget avbröts.
+  it("visar avbrottet för ett manuellt startat bygge även när kortet monterats om", async () => {
+    // Utan befogenhet är åtgärden ett förslag som användaren startar själv.
+    let accept: (() => void) | undefined;
+    let finish: (outcome: unknown) => void = () => {};
+    const bridge = makeBridge({
+      sendMessage: vi.fn((_text: string, options?: { onTurnAccepted?: () => void }) => {
+        accept = options?.onTurnAccepted;
+        return new Promise((resolve) => { finish = resolve; });
+      }) as never,
+    });
+    registerBuilderBridge(bridge);
+    const reply = startBuildReply("sb-manual-remount");
+    act(() => {
+      useOpenClawStore.setState({ messages: [userTurn("u1", "Gör hero tydligare"), reply] });
+    });
+    const view = render(<OpenClawMessage msg={reply} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Starta bygget" }));
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    act(() => accept?.());
+    expect(screen.getByText(/Bygget är startat/)).toBeTruthy();
+
+    view.unmount();
+    render(<OpenClawMessage msg={reply} />);
+    expect(screen.getByText(/Bygget är startat/)).toBeTruthy();
+    await act(async () => { finish({ status: "aborted", by: "client" }); });
+    expect(await screen.findByText("Bygget avbröts.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Försök igen" })).toBeTruthy();
+    expect(bridge.sendMessage).toHaveBeenCalledTimes(1);
+  });
+
   it("visar builderns avslag i stället för «startat»", async () => {
     grantPowers();
     const bridge = makeBridge({

@@ -1348,4 +1348,53 @@ describe("SajtagentProvider — byggresultat i rätt ordning och vid rätt tillf
     expect(turns()[0].startsWith("[Filinnehåll]")).toBe(true);
     view.unmount();
   });
+
+  // Kommentaren väntar på en pågående filhämtning. Överges hämtningen (en ny
+  // rad kom emellan) skickas ingen filtur, och då får kommentaren inte bli
+  // stående i väntan på en ändring som aldrig kommer.
+  it("väcker den väntande byggkommentaren när en filhämtning överges", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    let releaseFiles: (response: Response) => void = () => {};
+    const base = healthOkFetch(chatCalls);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/files")) {
+        return new Promise<Response>((resolve) => { releaseFiles = resolve; });
+      }
+      return base(input, init);
+    });
+    const view = renderProvider("chat_1", {
+      activeVersionStatus: "ready", digestEnabled: true, lastBuilderMessageId: "b2", builderMessageCount: 2,
+    });
+    await waitFor(() => expect(view.seen.at(-1)).toBe(true));
+    view.rerenderWith({ isAnyStreaming: true, activeVersionStatus: "generating", digestEnabled: true, lastBuilderMessageId: "b4", builderMessageCount: 4 });
+    act(() => useOpenClawStore.setState({ isStreaming: true, messages: [
+      { id: "Q", role: "user", kind: "chat", content: "Var ligger hero-komponenten?", timestamp: 1 },
+      { id: "R", role: "assistant", kind: "chat", content: "", timestamp: 2, delivery: "streaming", turnId: "Q",
+        builderTarget: { chatId: "chat_1", versionId: "v2" } },
+    ] }));
+    view.rerenderWith({ isAnyStreaming: false, activeVersionId: "v2", activeVersionStatus: "ready", digestEnabled: true, lastBuilderMessageId: "b4", builderMessageCount: 4 });
+    saveBuild("v2");
+    act(() => useOpenClawStore.setState((state) => ({
+      isStreaming: false,
+      messages: state.messages.map((message) => message.id === "R"
+        ? { ...message, content: READ_FILES_REPLY, delivery: "complete" as const } : message),
+    })));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/files"))).toBe(true));
+    expect(chatCalls).toHaveLength(0);
+
+    // En nyare rad hamnar sist: hämtningen överges.
+    act(() => useOpenClawStore.getState().addMessage({ id: "X", role: "assistant", kind: "chat", content: "Notis.", timestamp: 3 }));
+    await act(async () => {
+      releaseFiles(new Response(JSON.stringify({
+        versionId: "v2", filesRevision: "rev-2", files: [{ name: "app/page.tsx", content: "x" }],
+      }), { status: 200 }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const turns = () => chatCalls.map((body) => String(JSON.parse(body).messages.at(-1).content));
+    await waitFor(() => expect(turns().some((turn) => turn.startsWith("[Byggresultat]"))).toBe(true));
+    expect(turns().some((turn) => turn.startsWith("[Filinnehåll]"))).toBe(false);
+    view.unmount();
+  });
 });

@@ -129,6 +129,29 @@ const armedSendAttempts = new Map<string, ArmedSendAttempt>();
 
 /** Same idempotency for direct builds (`start_build`). */
 const consumedStartBuilds = new Set<string>();
+/**
+ * Senaste körningen per byggkort, automatisk eller manuell. Ett bygge tar
+ * minuter och kortet kan monteras om under tiden; det omonterade kortet läser
+ * sitt läge här och får veta hur körningen slutade. Uppdragets budget ägs
+ * fortsatt av `missionAutoRuns`.
+ */
+type StartBuildRun = { state: "running" | "done" | "failed"; error: string | null; finished: Promise<void> };
+const startBuildRuns = new Map<string, StartBuildRun>();
+
+function trackStartBuildRun(messageId: string, result: Promise<AgentActionResult>): void {
+  const run: StartBuildRun = { state: "running", error: null, finished: Promise.resolve() };
+  run.finished = result.then(
+    (outcome) => {
+      run.state = outcome.ok ? "done" : "failed";
+      run.error = outcome.ok ? null : outcome.error;
+    },
+    () => {
+      run.state = "failed";
+      run.error = "Åtgärden kunde inte köras.";
+    },
+  );
+  startBuildRuns.set(messageId, run);
+}
 const registryChoiceInFlight = new Set<string>();
 const resolvedRegistryChoices = new Map<string, "sent" | "declined">();
 
@@ -223,6 +246,7 @@ export function resetOpenClawActionLedgersForTests(): void {
   consumedArmedSends.clear();
   armedSendAttempts.clear();
   consumedStartBuilds.clear();
+  startBuildRuns.clear();
   registryChoiceInFlight.clear();
   resolvedRegistryChoices.clear();
   missionAutoRuns.clear();
@@ -1753,16 +1777,22 @@ function OpenClawStartBuildCard({
   const autoRunKey = `start_build:${messageId}`;
   const autoRun = useLatchedAutoRun(autoRunKey, autoRunNow);
   const [state, setState] = useState<"pending" | "sending" | "sent" | "failed">(() => {
-    if (consumedStartBuilds.has(messageId)) return "sent";
+    // Senaste körningen vinner: ett lyckat nytt försök efter ett misslyckat
+    // automatiskt bygge ska inte visa det gamla felet efter en ommontering.
+    const run = startBuildRuns.get(messageId);
+    if (run?.state === "failed") return "failed";
+    if (run?.state === "done" || consumedStartBuilds.has(messageId)) return "sent";
+    if (run) return "sending";
     const attempt = missionAutoRuns.get(autoRunKey);
     if (attempt) {
       return attempt.state === "done" ? "sent" : attempt.state === "failed" ? "failed" : "sending";
     }
     return autoRun ? "sending" : "pending";
   });
-  const [error, setError] = useState<string | null>(
-    () => missionAutoRuns.get(autoRunKey)?.error ?? null,
-  );
+  const [error, setError] = useState<string | null>(() => {
+    const run = startBuildRuns.get(messageId);
+    return run ? run.error : missionAutoRuns.get(autoRunKey)?.error ?? null;
+  });
   const approveInFlightRef = useRef(false);
   const mountedRef = useRef(true);
   const scopeKeyRef = useRef(useOpenClawStore.getState().scopeKey);
@@ -1778,7 +1808,7 @@ function OpenClawStartBuildCard({
     };
   }, []);
 
-  const startBuild = async (automatic: boolean): Promise<AgentActionResult> => {
+  const runStartBuild = async (automatic: boolean): Promise<AgentActionResult> => {
     const prompt = actionRef.current.prompt;
     const scopeKey = scopeKeyRef.current;
     // An automatic build belongs to the message and survives a remount; what
@@ -1864,16 +1894,37 @@ function OpenClawStartBuildCard({
     }
     return { ok: false, error: "Send-knappen blev aldrig klar (composern kan vara upptagen)." };
   };
+  // Varje körning, automatisk eller manuell, bokförs så att ett omonterat
+  // kort kan läsa läget och få veta hur den slutade.
+  const startBuild = (automatic: boolean): Promise<AgentActionResult> => {
+    const result = runStartBuild(automatic);
+    trackStartBuildRun(messageId, result);
+    return result;
+  };
 
   // The run is keyed on the message (`beginMissionAutoRun`): a remount finds
   // the same attempt instead of starting a second build or drawing twice from
   // the mission's budget.
+  // Monterat om under ett pågående bygge (automatiskt eller manuellt): lyssna
+  // på just den körningen, så ett avbrott eller fel efter starten når kortet
+  // i stället för att det står kvar på «startat» utan «Försök igen».
+  useEffect(() => {
+    const run = startBuildRuns.get(messageId);
+    if (!run || run.state !== "running") return;
+    let mounted = true;
+    void run.finished.then(() => {
+      if (!mounted || startBuildRuns.get(messageId) !== run) return;
+      setState(run.state === "done" ? "sent" : "failed");
+      setError(run.error);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [messageId]);
+
   useEffect(() => {
     if (!autoRun) return;
-    // Ett förbrukat bygge utan försök i liggaren är klart sedan tidigare. Med
-    // ett försök (kortet monterades om under bygget) lyssnar kortet vidare,
-    // så ett avbrott eller fel efter starten fortfarande når det.
-    if (consumedStartBuilds.has(messageId) && !missionAutoRuns.has(autoRunKey)) return;
+    if (consumedStartBuilds.has(messageId)) return;
     let mounted = true;
     const attempt = beginMissionAutoRun(autoRunKey, mission, () => startBuild(true));
     if (!attempt) {
