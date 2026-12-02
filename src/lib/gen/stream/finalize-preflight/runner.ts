@@ -30,18 +30,19 @@ import {
   inferCodeFenceLanguage,
   looksLikeEmptyPage,
   removeLiteralRouteDuplicates,
-  resolveAppPagePath,
 } from "./file-heuristics";
 import {
   createIssue,
   describePreviewBlockFromIssues,
   type FinalizePreflightIssue,
 } from "./issues";
-import { buildMissingHomeRouteIssue, findHomePageFile } from "./home-route-analysis";
 import {
-  HOME_ROUTE_RECOVERY_PATH,
-  tryRecoverMissingHomeRoute,
-} from "./home-route-recovery";
+  buildMissingHomeRouteIssue,
+  findHomePageFile,
+  findNewIdenticalHomeAliases,
+  resolveMissingHomeRoutePath,
+} from "./home-route-analysis";
+import { tryRecoverMissingHomeRoute } from "./home-route-recovery";
 import {
   buildContractBackedRoutePlan,
   collectOrchestrationContractIssues,
@@ -411,6 +412,17 @@ export async function runFinalizePreflight({
       }
     }
 
+    const newHomeAliases = new Set(findNewIdenticalHomeAliases(finalFiles, previousFiles ?? []));
+    if (newHomeAliases.size > 0) {
+      finalFiles = finalFiles.filter((file) => !newHomeAliases.has(file));
+      nextFilesJson = JSON.stringify(finalFiles);
+      devLogAppend("in-progress", {
+        type: "home-route.identical-aliases-removed",
+        chatId,
+        paths: [...newHomeAliases].map((file) => file.path),
+      });
+    }
+
     const homeRecovery = await tryRecoverMissingHomeRoute({
       chatId,
       resolvedTier: _resolvedTier,
@@ -423,25 +435,27 @@ export async function runFinalizePreflight({
     });
     if (homeRecovery.attempted) {
       if (homeRecovery.recovered) {
-        finalFiles = homeRecovery.files;
-        nextFilesJson = JSON.stringify(finalFiles);
-        mergedProjectContent = serializeCodeProject(
-          finalFiles.map((file) => ({
+        const recoveredProjectContent = serializeCodeProject(
+          homeRecovery.files.map((file) => ({
             ...file,
             language: file.language || inferCodeFenceLanguage(file.path),
           })),
         );
-        mergedSyntax = await validateGeneratedCode(mergedProjectContent);
+        const recoveredSyntax = await validateGeneratedCode(recoveredProjectContent);
+        if (recoveredSyntax.valid) {
+          finalFiles = homeRecovery.files;
+          nextFilesJson = JSON.stringify(finalFiles);
+        }
         devLogAppend("in-progress", {
-          type: "home-route-recovery.succeeded",
+          type: recoveredSyntax.valid ? "home-route-recovery.succeeded" : "home-route-recovery.failed",
           chatId,
-          path: HOME_ROUTE_RECOVERY_PATH,
+          path: homeRecovery.path,
           fileCount: finalFiles.length,
-          syntaxValid: mergedSyntax.valid,
+          syntaxValid: recoveredSyntax.valid,
         });
-        if (!mergedSyntax.valid) {
+        if (!recoveredSyntax.valid) {
           preflightIssues.push(
-            ...mergedSyntax.errors.slice(0, 20).map((error) =>
+            ...recoveredSyntax.errors.slice(0, 20).map((error) =>
               createIssue(
                 error.file,
                 "error",
@@ -455,7 +469,7 @@ export async function runFinalizePreflight({
         devLogAppend("in-progress", {
           type: "home-route-recovery.failed",
           chatId,
-          path: HOME_ROUTE_RECOVERY_PATH,
+          path: homeRecovery.path,
           message: homeRecovery.message ?? "unknown failure",
         });
       }
@@ -644,9 +658,11 @@ export async function runFinalizePreflight({
     // for imported repos — a follow-up that drops/breaks the page or a delegated
     // component must not ship a blank site. Only the scaffold-contract check
     // (project-sanity) is relaxed for imported repos (see runFinalizePreflightAll).
+    const homePage = findHomePageFile(completeProjectFiles);
     const homePageGateIssue = buildMissingHomeRouteIssue(
-      findHomePageFile(completeProjectFiles),
+      homePage,
       completeProjectFiles,
+      homePage?.path ?? resolveMissingHomeRoutePath(completeProjectFiles),
     );
     if (homePageGateIssue) {
       preflightIssues.push(homePageGateIssue);
@@ -717,19 +733,15 @@ export async function runFinalizePreflight({
       unresolvedImportFallbackUsed = true;
     }
 
-    const appPagePath = resolveAppPagePath(completeProjectFiles);
-    if (appPagePath) {
-      const pageFile = completeProjectFiles.find((f) => f.path.replace(/\\/g, "/") === appPagePath);
-      if (pageFile?.content && looksLikeEmptyPage(pageFile.content)) {
-        preflightIssues.push(
-          createIssue(
-            appPagePath,
-            "warning",
-            "Main page appears to render empty content.",
-            "non_blocking_quality_warning",
-          ),
-        );
-      }
+    if (homePage?.content && looksLikeEmptyPage(homePage.content)) {
+      preflightIssues.push(
+        createIssue(
+          homePage.path,
+          "warning",
+          "Main page appears to render empty content.",
+          "non_blocking_quality_warning",
+        ),
+      );
     }
 
     const missingPlannedRoutes = findMissingPlannedRoutes(effectiveRoutePlan, actualRoutes);
