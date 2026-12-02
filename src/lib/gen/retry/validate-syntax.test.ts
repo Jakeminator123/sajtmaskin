@@ -5,7 +5,7 @@ import { serializeCodeProject } from "@/lib/gen/parser";
 import { validateGeneratedCode } from "./validate-syntax";
 
 describe("validateGeneratedCode for App Router entries", () => {
-  it.each(["app/page.js", "src/app/layout.js"])("accepts JSX in %s", async (path) => {
+  it.each(["app/page.js", "src/app/layout.js", "components/kontakt.js"])("accepts JSX in %s", async (path) => {
     const content = serializeCodeProject([
       { path, language: "js", content: "export default function Page() { return <main>Hej</main>; }" },
     ]);

@@ -57,7 +57,7 @@ export async function tryRecoverMissingHomeRoute(params: {
   const detectedHome = findHomePageFile(params.files);
   const path = detectedHome?.path ?? resolveMissingHomeRoutePath(params.files);
   const homeIssue = buildMissingHomeRouteIssue(detectedHome, params.files, path);
-  if (!homeIssue) {
+  if (!homeIssue || findAppRouterRootFiles(params.files, "page").length > 1) {
     return { files: params.files, recovered: false, attempted: false };
   }
 

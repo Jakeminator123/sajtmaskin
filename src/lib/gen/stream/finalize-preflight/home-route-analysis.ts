@@ -1,4 +1,8 @@
-import { findAppRouterRootFiles, resolveAppRouterRoot } from "@/lib/gen/route-plan/path-utils";
+import {
+  findAppRouterRootFiles,
+  resolveAppRouterRoot,
+  usesJavaScriptAppRouter,
+} from "@/lib/gen/route-plan/path-utils";
 import type { CodeFile } from "@/lib/gen/parser";
 import { normPath } from "./file-heuristics";
 import { createIssue, type FinalizePreflightIssue } from "./issues";
@@ -440,8 +444,11 @@ export function findHomePageFile(
 
 export function resolveMissingHomeRoutePath(files: readonly { path: string }[]): string {
   const [layout] = findAppRouterRootFiles(files, "layout");
-  const extension = /\.jsx?$/.test(layout?.path ?? "") ? "jsx" : "tsx";
-  return `${resolveAppRouterRoot(files)}/page.${extension}`;
+  const layoutPath = layout ? normPath(layout.path) : "";
+  const directory = layout
+    ? layoutPath.slice(0, layoutPath.lastIndexOf("/"))
+    : resolveAppRouterRoot(files);
+  return `${directory}/page.${usesJavaScriptAppRouter(files) ? "jsx" : "tsx"}`;
 }
 
 export function findNewIdenticalHomeAliases(
@@ -456,7 +463,12 @@ export function findNewIdenticalHomeAliases(
   if (!kept) return [];
 
   const previousPaths = new Set(previousFiles.map((file) => normPath(file.path)));
-  return pages.filter((file) => !previousPaths.has(normPath(file.path)) && file.content === kept.content);
+  const stem = previousPath.slice(0, previousPath.lastIndexOf("."));
+  return pages.filter((file) => {
+    const path = normPath(file.path);
+    return !previousPaths.has(path) && file.content === kept.content &&
+      path.slice(0, path.lastIndexOf(".")) === stem;
+  });
 }
 
 export function buildMissingHomeRouteIssue(
@@ -473,6 +485,15 @@ export function buildMissingHomeRouteIssue(
     );
   }
   if (allFiles) {
+    const homes = findAppRouterRootFiles(allFiles, "page");
+    if (homes.length > 1) {
+      return createIssue(
+        detected.path,
+        "error",
+        `Multiple files define the home route /: ${homes.map(({ path }) => path).join(", ")}.`,
+        "code_structure_failure",
+      );
+    }
     const composed = measureComposedHomeRenderedLength(detected, allFiles);
     if (composed.renderedLength < HOME_PAGE_MIN_RENDERED_CHARS) {
       return createIssue(

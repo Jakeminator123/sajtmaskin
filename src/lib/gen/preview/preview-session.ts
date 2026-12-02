@@ -17,7 +17,7 @@ import {
 } from "@/lib/gen/preview/preview-host-client";
 import { isBootingPinnedSession } from "@/lib/gen/preview/preview-boot-state";
 import { withPreviewStartLock } from "@/lib/gen/preview/preview-start-lock";
-import { planPreviewPatch } from "@/lib/gen/preview/preview-patch-plan";
+import { hashPreviewFileContent, planPreviewPatch } from "@/lib/gen/preview/preview-patch-plan";
 import {
   clearPreviewSessionAsync,
   getActivePreviewSessionAsync,
@@ -27,10 +27,14 @@ import {
 import { getPreviewHostBaseUrl } from "@/lib/gen/preview/tier2-config";
 import { tryResumeTier2Runtime } from "@/lib/gen/preview/tier2-resume";
 import { buildCompleteProject } from "../export/project-scaffold";
-import { resolveRuntimePlaceholderRoute } from "../export/placeholder-route";
 import { collectRequiredUiComponents } from "../export/project-scaffold-ui-reader";
 import { repairGeneratedFiles } from "../autofix/repair-generated-files";
-import { applyPreviewOnlyRulesToFiles } from "./preview-only-files";
+import {
+  applyPreviewOnlyRulesToFiles,
+  isPreviewNextConfigPath,
+  prepareVerbatimPreviewFiles,
+  resolveRuntimeNextConfig,
+} from "./preview-only-files";
 import { validateFilesJson } from "../../../../preview-host/src/files-contract.js";
 
 type RuntimeFile = {
@@ -212,7 +216,8 @@ export type TryPatchPreviewSessionResult =
         | "session_missing"
         | "session_superseded"
         | "host_error"
-        | "base_mismatch";
+        | "base_mismatch"
+        | "runtime_config_changed";
       message?: string;
     };
 
@@ -229,6 +234,7 @@ export async function tryPatchPreviewSession(params: {
   chatId: string;
   versionId: string;
   filesRevision?: string | null;
+  targetFiles: CodeFile[];
   changedFiles: Record<string, string>;
   removedPaths?: string[];
   /**
@@ -260,6 +266,20 @@ export async function tryPatchPreviewSession(params: {
   const expectedBase = params.expectedBaseVersionId?.trim();
   if (expectedBase && sess.versionId?.trim() !== expectedBase) {
     return { ok: false, reason: "base_mismatch" };
+  }
+  const touched = [...Object.keys(params.changedFiles), ...(params.removedPaths ?? [])];
+  if (touched.some((path) => path === "package.json" || isPreviewNextConfigPath(path))) {
+    return { ok: false, reason: "runtime_config_changed" };
+  }
+  const runtimeConfig = resolveRuntimeNextConfig(params.targetFiles);
+  if (runtimeConfig) {
+    // Older host sessions may predate the runtime-only config. Resend the
+    // full projection on that base, so the next boot serves the chat prefix.
+    const manifest = await fetchPreviewHostFilesManifest(sess.previewSessionId);
+    if (!manifest || (expectedBase && manifest.versionId !== expectedBase) ||
+      manifest.files[runtimeConfig.path] !== hashPreviewFileContent(runtimeConfig.content)) {
+      return { ok: false, reason: "runtime_config_changed" };
+    }
   }
   const patched = await patchPreviewHostSession({
     previewSessionId: sess.previewSessionId,
@@ -790,25 +810,11 @@ async function runStartPreviewSession(
         updateFiles = previewFiles;
       }
       const runtimeForUpdate: RuntimeFile[] = skipScaffoldForUpdate
-        ? updateFiles.map((f) => ({ name: f.path, content: f.content }))
+        ? prepareVerbatimPreviewFiles(updateFiles).map((f) => ({ name: f.path, content: f.content }))
         : buildCompleteProject(updateFiles, collectRequiredUiComponents(updateFiles)).map((f) => ({
             name: f.path,
             content: f.content,
           }));
-      // Same placeholder parity as the fresh-start branch below: a session
-      // update replaces the workspace files wholesale, so a verbatim fileset
-      // (imported repos / finalize-preflighted files) must keep the injected
-      // placeholder API route or later follow-ups silently drop it from the
-      // live VM while verify still ships it.
-      if (skipScaffoldForUpdate) {
-        const placeholder = resolveRuntimePlaceholderRoute(updateFiles);
-        if (placeholder) {
-          runtimeForUpdate.push({
-            name: placeholder.path,
-            content: placeholder.content,
-          });
-        }
-      }
       const envLocalPath = ".env.local";
       const envIdx = runtimeForUpdate.findIndex((f) => f.name === envLocalPath);
       let priorEnvLocal: string | null = null;
@@ -948,17 +954,10 @@ async function runStartPreviewSession(
   }
 
   const runtimeFiles: RuntimeFile[] = skipProjectScaffold
-    ? filesForProject.map((f) => ({ name: f.path, content: f.content }))
+    ? prepareVerbatimPreviewFiles(filesForProject).map((f) => ({ name: f.path, content: f.content }))
     : buildCompleteProject(filesForProject, collectRequiredUiComponents(filesForProject)).map(
         (f) => ({ name: f.path, content: f.content }),
       );
-
-  if (skipProjectScaffold) {
-    const placeholder = resolveRuntimePlaceholderRoute(filesForProject);
-    if (placeholder) {
-      runtimeFiles.push({ name: placeholder.path, content: placeholder.content });
-    }
-  }
 
   const envLocalPath = ".env.local";
   const envIdx = runtimeFiles.findIndex((f) => f.name === envLocalPath);

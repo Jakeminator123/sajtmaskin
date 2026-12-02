@@ -13,17 +13,15 @@ export interface ValidationResult {
   fileErrors: Map<string, string[]>;
 }
 
-type Loader = "tsx" | "ts" | "jsx" | "js";
+type Loader = "tsx" | "ts" | "jsx";
 
 const TRANSFORMABLE_EXT = /\.(tsx?|jsx?)$/;
 
 function loaderForFile(path: string): Loader {
   if (path.endsWith(".tsx")) return "tsx";
   if (path.endsWith(".ts")) return "ts";
-  if (path.endsWith(".jsx") || /^(?:src\/)?app\/(?:.*\/)?(?:page|layout)\.js$/.test(path)) {
-    return "jsx";
-  }
-  return "js";
+  // Next compiles JSX in ordinary .js files, including imported components.
+  return "jsx";
 }
 
 async function getEsbuild() {

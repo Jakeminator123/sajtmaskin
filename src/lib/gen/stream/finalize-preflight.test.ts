@@ -565,7 +565,10 @@ describe("runFinalizePreflight", () => {
     expect(result.previewStart.hasCriticalInstallRisk).toBe(true);
   });
 
-  it("backfills deferred init shell routes before route-plan preflight checks", async () => {
+  it.each([
+    ["src/app/page.tsx", "src/app/about/page.tsx"],
+    ["src/app/page.jsx", "src/app/about/page.jsx"],
+  ])("backfills a missing deferred route beside %s in the project language", async (homePath, shellPath) => {
     buildPreviewHtml.mockReturnValue("<html><body>preview</body></html>");
 
     const result = await runFinalizePreflight({
@@ -607,22 +610,22 @@ describe("runFinalizePreflight", () => {
       },
       filesJson: JSON.stringify([
         {
-          path: "src/app/page.tsx",
+          path: homePath,
           content: "export default function Page() { return <div>Hello</div>; }",
-          language: "tsx",
+          language: homePath.split(".").at(-1),
         },
       ]),
     });
 
     const finalFiles = JSON.parse(result.filesJson) as Array<{ path: string; content: string }>;
-    expect(finalFiles.some((file) => file.path === "src/app/about/page.tsx")).toBe(true);
+    expect(finalFiles.filter((file) => /\/about\/page\./.test(file.path)).map(({ path }) => path)).toEqual([shellPath]);
     expect(
-      finalFiles.find((file) => file.path === "src/app/about/page.tsx")?.content,
+      finalFiles.find((file) => file.path === shellPath)?.content,
     ).toContain("Skapa sida");
     expect(result.preflightIssues.some((issue) => issue.message.includes("/about"))).toBe(false);
   });
 
-  it("does not overwrite an existing real page with a deferred-route shell (add-only guard)", async () => {
+  it.each(["js", "jsx", "ts", "tsx"])("keeps a real deferred-route %s file on its existing path", async (extension) => {
     // P7 (fix/autofix-fidelity-guards): when the model already emitted a real,
     // content-rich page for a deferred route, the shell pass must preserve it
     // verbatim instead of silently replacing it with a generic placeholder.
@@ -685,15 +688,18 @@ describe("runFinalizePreflight", () => {
           language: "tsx",
         },
         {
-          path: "src/app/about/page.tsx",
+          path: `src/app/(public)/about/page.${extension}`,
           content: realAbout,
-          language: "tsx",
+          language: extension,
         },
       ]),
     });
 
     const finalFiles = JSON.parse(result.filesJson) as Array<{ path: string; content: string }>;
-    const about = finalFiles.find((file) => file.path === "src/app/about/page.tsx");
+    const aboutFiles = finalFiles.filter((file) => /\/about\/page\./.test(file.path));
+    expect(aboutFiles).toHaveLength(1);
+    const [about] = aboutFiles;
+    expect(about?.path).toBe(`src/app/(public)/about/page.${extension}`);
     expect(about?.content).toContain("Om oss på Acme");
     expect(about?.content).not.toContain("Skapa sida");
   });
@@ -756,6 +762,7 @@ describe("runFinalizePreflight", () => {
   it.each([
     "app/page.js", "app/page.jsx", "app/page.ts", "app/page.tsx",
     "src/app/page.js", "src/app/page.jsx", "src/app/page.ts", "src/app/page.tsx",
+    "app/(publik)/page.jsx", "src/app/(publik)/(index)/page.js",
   ])("keeps the existing %s without requesting a second home page", async (path) => {
     buildPreviewHtml.mockReturnValue("<html><body>preview</body></html>");
     const root = path.slice(0, path.lastIndexOf("/"));
@@ -813,8 +820,13 @@ describe("runFinalizePreflight", () => {
 
     const cleaned = await run([updated, newAlias, distinct], [existing]);
     expect(JSON.parse(cleaned.filesJson)).toEqual([updated, distinct]);
+    expect(cleaned.previewStart.canStartPreview).toBe(false);
+    expect(cleaned.preflightIssues).toContainEqual(expect.objectContaining({
+      message: expect.stringContaining("Multiple files define the home route /"),
+    }));
     const preserved = await run([updated, oldAlias], [existing, oldAlias]);
     expect(JSON.parse(preserved.filesJson)).toEqual([updated, oldAlias]);
+    expect(runLlmRepairGate).not.toHaveBeenCalled();
   });
 
   it("keeps the original JavaScript home when recovery returns TypeScript syntax", async () => {

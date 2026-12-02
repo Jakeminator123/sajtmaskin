@@ -151,3 +151,21 @@ export default function ${toValidIdentifierPart(title)}Page() {
 }
 `;
 }
+
+/** A shell for source files that don't assume the scaffold's UI packages. */
+export function buildPortableShellPageContent(route: PlannedRoute): string {
+  const label = /\[[^\]]+\]/.test(route.path) ? "Dynamisk routeskal" : "Förberedd sida";
+  return `import { createElement as h } from "react";
+
+export default function PlannedPage() {
+  return h("main", null,
+    h("p", null, ${JSON.stringify(label)}),
+    h("h1", null, ${JSON.stringify(buildShellPageTitle(route))}),
+    h("p", null, ${JSON.stringify(route.intent.trim())}),
+    h("p", null, "Den här sidan är förberedd. Bygg ut den när innehållet är klart."),
+    h("a", { href: ${JSON.stringify(routePathToHrefExample(route.path))} }, "Skapa sida"),
+    h("a", { href: "/" }, "Till huvudsidan"),
+  );
+}
+`;
+}

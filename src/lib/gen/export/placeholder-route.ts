@@ -1,4 +1,4 @@
-import { resolveAppRouterRoot } from "@/lib/gen/route-plan/path-utils";
+import { resolveAppRouterRoot, usesJavaScriptAppRouter } from "@/lib/gen/route-plan/path-utils";
 
 function buildPlaceholderApiRoute(typescript: boolean): string {
   const typeImport = typescript ? 'import { NextRequest } from "next/server";\n\n' : "";
@@ -63,12 +63,7 @@ export function resolveRuntimePlaceholderRoute(files: readonly { path: string }[
     return null;
   }
 
-  const appFiles = [...paths].filter((path) => path.startsWith(root + "/"));
-  const hasJavaScript = appFiles.some((path) => /\.jsx?$/.test(path));
-  // Next's TypeScript bootstrapping ignores .d.ts and the inactive App Router.
-  const hasTypeScript = paths.has("tsconfig.json") ||
-    appFiles.some((path) => /\.tsx?$/.test(path) && !path.endsWith(".d.ts"));
-  if (hasJavaScript && !hasTypeScript) {
+  if (usesJavaScriptAppRouter(files)) {
     return { path: stem + ".js", content: buildPlaceholderApiRoute(false), language: "js" };
   }
   return { path: stem + ".ts", content: PLACEHOLDER_API_ROUTE, language: "ts" };
