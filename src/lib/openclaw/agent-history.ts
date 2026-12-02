@@ -17,6 +17,7 @@ import { isBuilderWelcomeScope } from "@/lib/builder/studio-ui";
 import { isFirstBuildReference, isSocialMessage } from "@/lib/builder/composer-route";
 import { describeQuickEditReceipt, quickEditReceiptSchema, type QuickEditReceipt } from "./quick-edit-receipt";
 import { parseOpenClawMessage } from "./text-field-actions";
+import { verifiedRegistryChoicesSchema, type VerifiedRegistryChoices } from "./registry-advice-receipt";
 
 export interface PersistedAgentMessage {
   id: string;
@@ -31,6 +32,7 @@ export interface PersistedAgentMessage {
     turnId?: string;
     originatingTurnId?: string;
     quickEditReceipt?: QuickEditReceipt;
+    verifiedRegistryChoices?: VerifiedRegistryChoices;
   } | null;
 }
 
@@ -100,6 +102,7 @@ function hydrateQuickEditReceipt(row: PersistedAgentMessage): Pick<OpenClawMessa
 
 export function toStoreMessage(row: PersistedAgentMessage): OpenClawMessage {
   const createdAt = Date.parse(row.createdAt);
+  const registryAdvice = verifiedRegistryChoicesSchema.safeParse(row.meta?.verifiedRegistryChoices);
   return {
     id: row.id,
     role: row.role,
@@ -115,6 +118,7 @@ export function toStoreMessage(row: PersistedAgentMessage): OpenClawMessage {
     ...(row.meta?.turnId ? { turnId: row.meta.turnId } : {}),
     ...(row.meta?.originatingTurnId ? { originatingTurnId: row.meta.originatingTurnId } : {}),
     ...hydrateQuickEditReceipt(row),
+    ...(row.role === "assistant" && registryAdvice.success && { verifiedRegistryChoices: registryAdvice.data }),
     hydrated: true,
   };
 }
@@ -135,6 +139,7 @@ export function toPersistedPayload(message: OpenClawMessage): Omit<PersistedAgen
       ...(message.turnId ? { turnId: message.turnId } : {}),
       ...(message.originatingTurnId ? { originatingTurnId: message.originatingTurnId } : {}),
       ...(message.quickEditReceipt ? { quickEditReceipt: message.quickEditReceipt } : {}),
+      ...(message.verifiedRegistryChoices && { verifiedRegistryChoices: message.verifiedRegistryChoices }),
     },
   };
 }
