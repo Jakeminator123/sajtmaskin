@@ -97,10 +97,11 @@ interface GeneratedConfig {
       model: { primary: string; fallbacks: string[] };
       thinkingDefault: string;
       skills: string[];
-      tools: { profile: string };
+      tools: { profile: string; allow?: string[]; alsoAllow?: string[] };
     }>;
   };
-  tools: { profile: string };
+  tools: { profile: string; allow: string[] };
+  mcp?: { servers: Record<string, { toolFilter: { include: string[] } }> };
   session: {
     maintenance: {
       mode: string;
@@ -270,6 +271,7 @@ describe.skipIf(!shell)("docker-entrypoint.sh config generation", { timeout: 30_
 
   it("keeps the original lanes isolated from the Alina project skill", () => {
     const config = bootAndReadConfig({});
+    expect(config.mcp).toBeUndefined();
 
     expect(Object.values(config.agents.entries).map((agent) => agent.thinkingDefault)).toEqual([
       "high",
@@ -292,6 +294,35 @@ describe.skipIf(!shell)("docker-entrypoint.sh config generation", { timeout: 30_
     expect(alina.workspace).not.toBe(config.agents.entries.sajtagenten.workspace);
     expect(alina.agentDir).not.toBe(config.agents.entries.sajtagenten.agentDir);
     expect(alina.model).toEqual(config.agents.defaults.model);
+  });
+
+  it("allows only read-only registry tools for the Sajtagenten MCP pilot", () => {
+    const config = bootAndReadConfig({
+      SAJTAGENT_SHADCN_MCP_URL: "https://preview.sajtmaskin.se/api/openclaw/registry-mcp",
+      SAJTAGENT_SHADCN_MCP_TOKEN: "test-registry-token",
+    });
+    expect(config.mcp?.servers).toEqual({
+      shadcn: {
+        transport: "streamable-http",
+        url: "https://preview.sajtmaskin.se/api/openclaw/registry-mcp",
+        headers: { Authorization: "Bearer test-registry-token" },
+        connectionTimeoutMs: 4000,
+        requestTimeoutMs: 6000,
+        toolFilter: { include: ["search_registry", "read_registry_item"] },
+      },
+    });
+    expect(config.tools.allow).toEqual([
+      "session_status",
+      "shadcn__search_registry",
+      "shadcn__read_registry_item",
+    ]);
+    expect(config.agents.entries["alina-init"].tools.allow).toEqual(["session_status"]);
+    for (const id of ["sajtagenten", "sajtagenten-balanced", "sajtagenten-fast"]) {
+      expect(config.agents.entries[id].tools.alsoAllow).toEqual([
+        "shadcn__search_registry",
+        "shadcn__read_registry_item",
+      ]);
+    }
   });
 
   it("enforces bounded session retention on the persistent disk", () => {
