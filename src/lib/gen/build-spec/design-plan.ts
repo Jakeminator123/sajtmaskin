@@ -116,20 +116,26 @@ function changesHomeComposition(decision: CustomerDesignDecision) {
 }
 
 const PRIMARY_ACTION = /(?:huvud(?:knapp|handling)\p{L}*|(?:primär\p{L}*|primary|main)[\s-]+(?:knapp\p{L}*|cta|button|action))/iu;
-const ACTION_LABEL_CHANGE = /^\s*(?:(?:text|etikett|label|copy)\s+)?(?:(?:från|from)\s+[^.!?;]{1,160}?\s+)?(?:till\s+|to\s+|(?:ska|skall|should)\s+(?:heta|lyda|say|read)\s+|:\s*)(.+)/iu;
+const ACTION_LABEL_CHANGE = /^\s*(?:(?:text|etikett|label|copy)\s+)?(?:(?:från|from)\s+([^.!?;]{1,160}?)\s+)?(?:till\s+|to\s+|(?:ska|skall|should)\s+(?:heta|lyda|say|read)\s+|:\s*)(.+)/iu;
 
-function requestedPrimaryAction(decisions: readonly CustomerDesignDecision[], candidate: string | null) {
+function requestedPrimaryAction(decisions: readonly CustomerDesignDecision[], candidate: string | null, previous: string | null) {
   for (const decision of [...decisions].reverse()) {
     if (decision.action !== "change" || decision.aspect !== "section" || (decision.route && decision.route !== "/") ||
       SHELL_SECTION.test(decision.section ?? "")) continue;
     const main = PRIMARY_ACTION.exec(decision.evidence);
     if (!main) continue;
-    const target = decision.evidence.slice(main.index + main[0].length).match(ACTION_LABEL_CHANGE)?.[1].trim();
+    const change = decision.evidence.slice(main.index + main[0].length).match(ACTION_LABEL_CHANGE);
+    const target = change?.[2].trim();
     if (!target) continue;
     const quoted = target.match(/^[“”"«']([^“”"»']+)[“”"»']/u)?.[1];
     if (quoted) return text(quoted);
     if (candidate && target.toLowerCase().startsWith(candidate.toLowerCase()) &&
       /^(?:[.!?,;]|$)/u.test(target.slice(candidate.length).trimStart())) return candidate;
+    const from = change?.[1]?.replace(/^[“”"«']|[“”"»']$/gu, "").trim();
+    if (previous && from?.toLowerCase() === previous.toLowerCase()) {
+      const label = target.split(/[.!?,;](?=\s|$)|\s+(?:och|and)\s+(?=(?:behåll|keep|ändra|change)\s)/iu)[0].trim();
+      if (label && label.length <= 80) return label;
+    }
   }
   return null;
 }
@@ -219,7 +225,7 @@ export function resolveBuildDesignPlan(input: {
   const provided = alternatives.success ? alternatives.data : [];
   const optionAction = provided.map((option) => usable(option.primaryAction)).find((candidate) => candidate !== null);
   const briefAction = usable(text(input.brief?.primaryCallToAction));
-  const orderedAction = usable(requestedPrimaryAction(input.decisions, briefAction));
+  const orderedAction = usable(requestedPrimaryAction(input.decisions, briefAction, prior?.primaryAction ?? null));
   const primaryAction = orderedAction ?? (inherit && prior ? usable(prior.primaryAction) :
     briefAction ?? usable(prior?.primaryAction ?? null) ?? optionAction ?? null);
   const action = primaryAction ?? "Guide visitors to the main requested content or action";

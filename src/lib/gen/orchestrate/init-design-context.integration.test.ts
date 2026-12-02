@@ -224,10 +224,14 @@ const output = execFileSync(
       prompt: ctaOrder, rawPrompt: ctaOrder, customerIntent: { ...intent, designDecisions: [replaceCta] } };
     const newCta = await run(ctaFollow);
     const nextCta = await run({ ...follow, priorDesignPlan: newCta.plan, brief: menuBrief });
+    const unquotedOrder = "Byt huvudknappen från Se menyn till Ring oss.";
+    const unquoted = await run({ ...ctaFollow, brief: menuBrief, prompt: unquotedOrder, rawPrompt: unquotedOrder,
+      customerIntent: { ...intent, designDecisions: [{ ...replaceCta, evidence: unquotedOrder }] } });
+    const nextUnquoted = await run({ ...follow, priorDesignPlan: unquoted.plan, brief: menuBrief });
     const localOrder = "Byt huvudknappen på /besok till Ring oss.";
     const localCta = await run({ ...ctaFollow, prompt: localOrder, rawPrompt: localOrder,
       customerIntent: { ...intent, designDecisions: [{ ...replaceCta, route: "/besok", evidence: localOrder }] } });
-    console.log(JSON.stringify({ result, designChecks: { ordered, withoutIntent, upgraded, older, redesigned, allowed, footer, afterFont, later, unscopedFooter, partial, neutral, imageBase, removed, afterRemoval, otherRoute, footerImages, menuBase, newCta, nextCta, localCta } }));
+    console.log(JSON.stringify({ result, designChecks: { ordered, withoutIntent, upgraded, older, redesigned, allowed, footer, afterFont, later, unscopedFooter, partial, neutral, imageBase, removed, afterRemoval, otherRoute, footerImages, menuBase, newCta, nextCta, unquoted, nextUnquoted, localCta } }));
   })().catch(error => { console.error(error); process.exitCode = 1; });
 `,
     JSON.stringify(inputs),
@@ -312,9 +316,9 @@ describe("design and content precedence in the final init system prompt", () => 
   });
 
   it("updates the ordered main CTA in the saved design, stream and next factual prompt while keeping its composition", () => {
-    const { menuBase, newCta, nextCta, localCta } = designChecks;
+    const { menuBase, newCta, nextCta, unquoted, nextUnquoted, localCta } = designChecks;
     expect(menuBase.plan.primaryAction).toBe("Se menyn");
-    for (const turn of [newCta, nextCta]) {
+    for (const turn of [newCta, nextCta, unquoted, nextUnquoted]) {
       expect(turn.matchesSse).toBe(true);
       expect(turn.plan.primaryAction).toBe("Ring oss");
       expect(turn.plan.composition).toEqual({ ...menuBase.plan.composition, primaryAction: "Ring oss" });
@@ -322,6 +326,7 @@ describe("design and content precedence in the final init system prompt", () => 
       expect(turn.briefCTA).toBe("Ring oss");
     }
     expect(nextCta.plan.revision).toBe(newCta.plan.revision);
+    expect(nextUnquoted.plan.revision).toBe(unquoted.plan.revision);
     expect(localCta.plan.primaryAction).toBe("Se menyn");
     expect(localCta.plan.composition).toEqual(menuBase.plan.composition);
   });
