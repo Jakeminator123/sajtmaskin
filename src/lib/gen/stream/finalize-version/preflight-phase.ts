@@ -131,6 +131,7 @@ export async function runPreflightPhase(params: {
   routePlan?: RoutePlan | null;
   orchestrationContract?: OrchestrationContract | null;
   previousFiles?: CodeFile[];
+  formReplacement?: import("@/lib/gen/context/customer-form-replacement").CustomerFormReplacement;
   structuralEdits?: readonly import("@/lib/builder/customer-intent").CustomerStructuralEdit[];
   /** Same resolved base as `previousFiles`. See `FinalizeParams.previousVersionId`. */
   previousVersionId?: string | null;
@@ -181,8 +182,12 @@ export async function runPreflightPhase(params: {
     repairScopeId,
     importedRepoModeHint,
   } = params;
-  let contentForVersion = params.contentForVersion;
-  let emittedFiles = params.emittedFiles ?? parseCodeProject(contentForVersion).files;
+  const canonicalForm = params.formReplacement?.canonicalFile;
+  let contentForVersion = canonicalForm
+    ? serializeCodeProject([canonicalForm])
+    : params.contentForVersion;
+  let emittedFiles = (canonicalForm ? [canonicalForm] : params.emittedFiles)
+    ?? parseCodeProject(contentForVersion).files;
 
   const parseMergePreflightStartedAt = Date.now();
   onProgress?.("parse_merge_preflight", { phase: "start" });

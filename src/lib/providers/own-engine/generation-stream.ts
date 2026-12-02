@@ -11,6 +11,7 @@ import type { BuildSpec } from "@/lib/gen/build-spec";
 import type { GenerationFinalizeInput } from "@/lib/gen/generation-input-package";
 import type { OrchestrationContract } from "@/lib/gen/orchestration-contract";
 import { finalizeOrHandleEmptyGeneration } from "@/lib/gen/stream/shared-own-engine-helpers";
+import type { CustomerFormReplacementScopeError } from "@/lib/gen/stream/finalize-version/errors";
 import { applyPostMergeF3DetailCardEvidence } from "@/lib/gen/stream/f3-detail-card";
 import {
   buildF3AwaitingInputUiPart,
@@ -399,7 +400,8 @@ export function createOwnEngineGenerationStream(
         // persisterades (reason `stream_ended_without_version` från
         // finally-vägen) får varken progress-fasen eller devloggen kalla det
         // empty-output — användaren SER ju text i chatten.
-        const streamedWithoutVersion = !awaitingInput && reason === "stream_ended_without_version";
+        const streamedWithoutVersion = !awaitingInput &&
+          (reason === "stream_ended_without_version" || reason === "customer_form_scope_unresolved");
         emitProgress("generation", {
           phase: awaitingInput
             ? "awaiting-input"
@@ -444,6 +446,11 @@ export function createOwnEngineGenerationStream(
         });
         devLogFinalizeSite();
         await commitCreditsUnlessProviderFault({ endedAsDesigned: awaitingInput });
+      };
+
+      const handleCustomerFormScopeError = async (error: CustomerFormReplacementScopeError) => {
+        safeEnqueue(enc.encode(formatSSEEvent("error", { message: error.message })));
+        await finishWithoutVersion("customer_form_scope_unresolved", { awaitingInput: false });
       };
 
       const handleEmptyGeneration = async (reason: string, error: EmptyGenerationError) => {
@@ -889,6 +896,7 @@ export function createOwnEngineGenerationStream(
                   emptyGenerationReason: "done_empty_output",
                   handleEmptyGeneration,
                   handlePartialFileOutput,
+                  handleCustomerFormScopeError,
                 });
                 if (!finalized) break;
 
@@ -996,6 +1004,7 @@ export function createOwnEngineGenerationStream(
                 emptyGenerationReason: "buffer_flush_empty_output",
                 handleEmptyGeneration,
                 handlePartialFileOutput,
+                handleCustomerFormScopeError,
               });
               if (!bufFinalized) break;
 
@@ -1027,6 +1036,7 @@ export function createOwnEngineGenerationStream(
                 emptyGenerationReason: "fallback_flush_empty_output",
                 handleEmptyGeneration,
                 handlePartialFileOutput,
+                handleCustomerFormScopeError,
               });
               if (fallbackFinalized) {
                 // The saved row is not a recovered failure until the mark is

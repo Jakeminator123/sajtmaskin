@@ -25,7 +25,7 @@
  * `./persist-side-effects.ts`.
  */
 
-import { debugLog } from "@/lib/utils/debug";
+import { debugLog, warnLog } from "@/lib/utils/debug";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { emit as emitBusEvent } from "@/lib/logging/event-bus";
 import { observePhase, recordPhaseDuration } from "@/lib/observability/metrics";
@@ -40,9 +40,10 @@ import {
 } from "../finalize-pipeline-contract";
 import { postFinalizeQualityGateIncludesTypecheck } from "../post-finalize-policies";
 import { hasBuildBreakingVerifierFindings } from "@/lib/gen/preview/should-start-preview";
+import { customerFormReplacementDrift, isExclusiveHomepageContactFormOrder, prepareCustomerFormReplacement } from "@/lib/gen/context/customer-form-replacement";
 import { findUnclosedCodeProjectFile, parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
 import { verifyAcceptedRegistrySource } from "@/lib/gen/orchestrate/source-receipt";
-import { PartialFileOutputError } from "./errors";
+import { CustomerFormReplacementScopeError, PartialFileOutputError } from "./errors";
 import { runFinalizeFastPath } from "./fast-path";
 import { getDossierById } from "@/lib/gen/dossiers/registry";
 import { selectDossiersForRequest } from "@/lib/gen/dossiers/select";
@@ -358,7 +359,16 @@ export async function finalizeAndSaveVersion(
   } = params;
   const { buildSpec, routePlan, orchestrationContract, resolvedScaffold, lineageHash } =
     generationInput ?? params;
-  if (previousFiles?.length) {
+  const registryBlock = generationInput?.acceptedRegistryBlock;
+  const exclusiveFormOrder = previousFiles?.length && originalPrompt && !targetVersionId && !registryBlock &&
+    isExclusiveHomepageContactFormOrder(originalPrompt);
+  const formReplacement = exclusiveFormOrder && previousFiles && originalPrompt
+    ? prepareCustomerFormReplacement(originalPrompt, previousFiles)
+    : null;
+  if (exclusiveFormOrder && !formReplacement) {
+    throw new CustomerFormReplacementScopeError();
+  }
+  if (previousFiles?.length && !formReplacement?.canonicalFile) {
     // Autofix can reserialize only closed fences and lose a truncated new file.
     const unclosedFile = findUnclosedCodeProjectFile(accumulatedContent);
     if (unclosedFile) {
@@ -426,13 +436,12 @@ export async function finalizeAndSaveVersion(
   // import paths are rewritten to real URLs before any deterministic
   // import rewriting (F2 SDK guard, bare-import resolver) inspects them.
   let contentForVersion = runUrlExpandPhase({
-    accumulatedContent,
+    accumulatedContent: formReplacement?.canonicalFile ? serializeCodeProject([formReplacement.canonicalFile]) : accumulatedContent,
     urlMap,
     onProgress,
     stepTelemetry: finalizeStepTelemetry,
   });
 
-  const registryBlock = generationInput?.acceptedRegistryBlock;
   if (registryBlock) {
     const page = parseCodeProject(contentForVersion).files.find((file) => file.path === registryBlock.pagePath);
     if (!page) throw new Error("Byggmotorn lämnade ingen ändring av menysektionens sida.");
@@ -483,7 +492,8 @@ export async function finalizeAndSaveVersion(
     generationInput,
   );
   const { removedDossiers } = existingCorePlan;
-  const structuralEdits = previousFiles?.length ? generationInput?.customerIntent?.structuralEdits ?? [] : [];
+  const structuralEdits = formReplacement ? [formReplacement.edit]
+    : previousFiles?.length ? generationInput?.customerIntent?.structuralEdits ?? [] : [];
 
   // 3–4. Fast path: validate syntax → materialize images → verifier →
   // parse/merge/preflight (with scaffold-retry + partial-file repair).
@@ -515,6 +525,7 @@ export async function finalizeAndSaveVersion(
     routePlan,
     orchestrationContract,
     previousFiles,
+    ...(formReplacement ? { formReplacement } : {}),
     ...(structuralEdits.length ? { structuralEdits } : {}),
     previousVersionId,
     previousSelectedDossierEnvKeys,
@@ -601,6 +612,13 @@ export async function finalizeAndSaveVersion(
   // stream. Keep merge and verifier outcomes alongside any explanation, and
   // keep a trailing stream warning once (Bugbot on #1292).
   const turnSummaryFiles = parseTurnSummaryFiles(filesJson);
+  if (formReplacement && previousFiles) {
+    const drift = customerFormReplacementDrift(formReplacement, previousFiles, turnSummaryFiles);
+    if (drift.length) {
+      warnLog("engine", "Prepared homepage contact replacement drifted before persistence", { chatId, paths: drift });
+      throw new CustomerFormReplacementScopeError();
+    }
+  }
   const acceptedRegistrySource = registryBlock
     ? verifyAcceptedRegistrySource(registryBlock, turnSummaryFiles, buildSpec?.designPlan?.revision)
     : null;
@@ -610,10 +628,12 @@ export async function finalizeAndSaveVersion(
   const { content: contentForMessage, turnSummary } = composePersistedAssistantContent({
     rawContent: accumulatedContent,
     rebuiltContent: contentForVersion,
+    useModelProse: !formReplacement,
     ...buildTurnSummaryReceipt({
       generationMode: buildSpec?.generationMode === "followUp" ? "followUp" : "init",
       repairPassIndex,
       userPrompt: originalPrompt ?? null,
+      replacedHomepageContactForm: Boolean(formReplacement),
       files: turnSummaryFiles,
       previousFiles: previousFiles ?? null,
       plannedRoutes: routePlan?.routes ?? null,

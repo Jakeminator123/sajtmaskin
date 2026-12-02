@@ -18,6 +18,13 @@ import {
 } from "@/lib/gen/export/build-exportable-project";
 import type { BuildSpecPreviewPolicy } from "@/lib/gen/build-spec";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
+import {
+  customerFormReplacementDrift,
+  isExclusiveHomepageContactFormOrder,
+  prepareCustomerFormReplacement,
+} from "@/lib/gen/context/customer-form-replacement";
+import { readVersionSnapshotSource } from "@/lib/gen/context/version-snapshot-source";
+import { parseStoredCodeFilesJson } from "@/lib/gen/stored-code-files";
 import { createEngineVersionErrorLogs } from "@/lib/db/services/version-errors";
 import { emit as emitBusEvent } from "@/lib/logging/event-bus";
 import { devLogAppend } from "@/lib/logging/dev-log";
@@ -300,6 +307,17 @@ export async function tryServerRepairLoop(params: {
         versionMessageId: orderVersion.message_id, versionCreatedAt: orderVersion.created_at,
         versionId, allowLatestFallback: false }).text
     : "";
+  const orderMessage = originatingChat?.messages?.find((message) =>
+    message.id === orderVersion?.message_id && message.chat_id === chatId && message.role === "assistant");
+  const sourceRef = isExclusiveHomepageContactFormOrder(originalCustomerOrder)
+    ? readVersionSnapshotSource(orderMessage?.ui_parts, versionId)
+    : undefined;
+  const sourceVersion = sourceRef ? await getVersionById(sourceRef.versionId).catch(() => null) : null;
+  const sourceFiles = sourceVersion && orderVersion && sourceVersion.chat_id === chatId &&
+    sourceVersion.version_number < orderVersion.version_number && sourceVersion.files_revision === sourceRef?.filesRevision
+    ? parseStoredCodeFilesJson(sourceVersion.files_json)
+    : null;
+  const formReplacement = sourceFiles ? prepareCustomerFormReplacement(originalCustomerOrder, sourceFiles) : null;
 
   async function tryPromoteAfterGate(
     projectContent: string,
@@ -338,6 +356,11 @@ export async function tryServerRepairLoop(params: {
       fallbackFiles: codeFiles,
     });
     const repairedFiles = reinjection.files;
+    if (sourceRef && (!sourceFiles || !formReplacement ||
+        customerFormReplacementDrift(formReplacement, sourceFiles, repairedFiles, codeFiles).length)) {
+      warnLog("engine", "Server repair would violate the ordered homepage contact replacement", { chatId, versionId, method });
+      return { promoted: false };
+    }
     if (customerContactRegressed(originalCustomerOrder, codeFiles, repairedFiles)) {
       warnLog("engine", "Server repair would remove an explicitly preserved contact", { chatId, versionId, method });
       return { promoted: false };

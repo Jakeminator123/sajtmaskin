@@ -51,6 +51,7 @@ import {
   looksLikeIncompleteJson,
 } from "./shared-own-engine-helpers";
 import { EmptyGenerationError, PartialFileOutputError } from "./finalize-version";
+import { CustomerFormReplacementScopeError } from "./finalize-version/errors";
 
 describe("shared-own-engine-helpers", () => {
   beforeEach(() => {
@@ -197,5 +198,23 @@ describe("shared-own-engine-helpers", () => {
     expect(handlePartialFileOutput).toHaveBeenCalledWith(
       expect.any(PartialFileOutputError),
     );
+  });
+
+  it("reports an unresolved exclusive form scope without a saved version", async () => {
+    const handleCustomerFormScopeError = vi.fn().mockResolvedValue(undefined);
+    const error = new CustomerFormReplacementScopeError();
+    finalizeAndSaveVersion.mockRejectedValue(error);
+    const result = await finalizeOrHandleEmptyGeneration({
+      finalizeParams: {
+        accumulatedContent: "content", chatId: "chat_1", model: "gpt-5.4",
+        resolvedScaffold: null, urlMap: {}, startedAt: 0,
+      },
+      emptyGenerationReason: "done_empty_output",
+      handleEmptyGeneration: vi.fn(),
+      handlePartialFileOutput: vi.fn(),
+      handleCustomerFormScopeError,
+    });
+    expect(result).toBeNull();
+    expect(handleCustomerFormScopeError).toHaveBeenCalledWith(error);
   });
 });

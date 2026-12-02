@@ -687,6 +687,148 @@ export default function Page() {
   });
 
   describe("turn summary", () => {
+    it.each(["fidelity2", "fidelity3"] as const)("saves only the ordered homepage contact replacement with %s preflight", async (previewPolicy) => {
+      const originalPrompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll rubriken Kontakt. Behåll arkivfilmen, 3D-scenen, huvudrubriken ”Sommarkväll vid kajen” och hela sidan /kontakt precis som de är. Ändra inget annat.";
+      const form = '<form><input name="customerEmail" /><button type="button">Skicka</button></form>';
+      const home = {
+        path: "app/page.jsx", language: "jsx",
+        content: 'export default function Page() { return <main><h1>Sommarkväll vid kajen</h1><video src="/arkiv.mp4" /><section id="kontakt"><h2>Kontakt</h2>' + form + '</section></main>; }',
+      };
+      const sibling = {
+        path: "app/kontakt/page.jsx", language: "jsx",
+        content: 'export default function Page() { return <main><h1>Kontakt</h1>Kontakta oss på plats.</main>; }',
+      };
+      const href = '<a href="mailto:atelje@example.org">atelje@example.org</a>';
+      const proposed = [
+        { ...home, content: home.content.replace(form, href + form.replace("<form>", '<form action="mailto:atelje@example.org">')) },
+        { ...sibling, content: sibling.content.replace("</main>", href + "</main>") },
+      ];
+      chatHasImportedRepoVersion.mockResolvedValueOnce(true);
+      mergeVersionFilesWithWarnings.mockImplementation((base: CodeFile[], files: CodeFile[]) => ({
+        files: [...new Map([...base, ...files].map((file) => [file.path, file])).values()],
+        warnings: [],
+      }));
+
+      const result = await finalizeAndSaveVersion({
+        accumulatedContent: "Jag har ändrat startsidan och sidan /kontakt enligt önskemål.\n\n" + serializeCodeProject(proposed),
+        chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null, urlMap: {},
+        previousFiles: [home, sibling], originalPrompt, startedAt: Date.now() - 500,
+        buildSpec: baseBuildSpec({ generationMode: "followUp", previewPolicy }),
+      });
+
+      const [, persisted, saved] = addAssistantMessageAndCreateDraftVersion.mock.calls[0];
+      const files = JSON.parse(saved);
+      expect(files.find(({ path }: { path: string }) => path === sibling.path)).toEqual(sibling);
+      const updatedHome = files.find(({ path }: { path: string }) => path === home.path).content;
+      expect(updatedHome).toBe(home.content.replace(form,
+        '<p><a href="tel:+12025550147">+1 202 555 0147</a> · ' + href + '</p>'));
+      expect(files.some(({ path }: CodeFile) => path === "sajtmaskin.integration-manifest.json"))
+        .toBe(previewPolicy === "fidelity3");
+      expect(persisted).not.toContain("och sidan /kontakt enligt önskemål");
+      expect(result.turnSummary).toContain("Jag ersatte kontaktformuläret på startsidan");
+    });
+
+    it("does not turn a single contact-form source mounted twice into two replacements", async () => {
+      const originalPrompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org.";
+      const form = '<form aria-label="Kontaktformulär"><input type="email" /><button>Skicka meddelande</button></form>';
+      const home = { path: "app/page.jsx", language: "jsx",
+        content: 'function ContactForm(){return ' + form + ';} export default function Page(){return <section id="kontakt"><ContactForm/><aside><ContactForm/></aside></section>}' };
+      const faulty = { ...home, content: home.content.replace(form, '<p><a href="tel:+12025550147">+1 202 555 0147</a> <a href="mailto:atelje@example.org">atelje@example.org</a></p>') };
+      await expect(finalizeAndSaveVersion({
+        accumulatedContent: serializeCodeProject([faulty]), chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null,
+        urlMap: {}, previousFiles: [home], originalPrompt, startedAt: Date.now() - 500,
+        buildSpec: baseBuildSpec({ generationMode: "followUp" }),
+      })).rejects.toThrow("Ingen ny version sparades");
+      expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+    });
+
+    it.each(["shared homepage", "search only", "newsletter only"])("does not save or report a completed exclusive replacement for %s", async (kind) => {
+      const originalPrompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll hela sidan /kontakt precis som den är.";
+      const form = kind === "newsletter only"
+        ? '<form aria-label="Nyhetsbrev"><input type="email" name="subscriber" /><button>Prenumerera</button></form>'
+        : kind === "search only"
+          ? '<form role="search"><input type="search" /><button>Sök</button></form>'
+          : '<form><input name="customerEmail" type="email" /><button>Skicka</button></form>';
+      const home = { path: "app/page.jsx", language: "jsx",
+        content: 'export default function Page(){return <section id="kontakt">' + form + '</section>}' };
+      const sibling = { path: "app/kontakt/page.jsx", language: "jsx", content: kind === "shared homepage"
+        ? 'import Home from "../page"; export default function Contact(){return <Home />}' : 'export default function Contact(){return null}' };
+      const proposed = { ...home, content: 'export default function Page(){return <section id="kontakt">Ny kontakt</section>}' };
+      await expect(finalizeAndSaveVersion({
+        accumulatedContent: serializeCodeProject([proposed]), chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null,
+        urlMap: {}, previousFiles: [home, sibling], originalPrompt, startedAt: Date.now() - 500,
+        buildSpec: baseBuildSpec({ generationMode: "followUp" }),
+      })).rejects.toThrow("Ingen ny version sparades");
+      expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["exact links", "default function"],
+      ["exact links", "named function"],
+      ["exact links", "named arrow"],
+      ["exact links", "default arrow alias"],
+      ["two mounts", "named function"],
+      ["two mounts", "named arrow"],
+      ["inert phone", "default function"],
+      ["form still wraps links", "default function"],
+      ["unexpected sibling", "default function"],
+    ] as const)(
+      "validates the ordinary contact component candidate (%s, %s)", async (kind, exportStyle) => {
+        const order = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll hela sidan /kontakt precis som den är.";
+        const form = '<form aria-label="Kontaktformulär"><input type="email" /><textarea name="message" /><button>Skicka meddelande</button></form>';
+        const exportSource = {
+          "default function": "export default function ContactForm(){return " + form + "}",
+          "named function": "export function ContactForm(){return " + form + "}",
+          "named arrow": "export const ContactForm = () => (" + form + ");",
+          "default arrow alias": "const ContactForm = () => (" + form + "); export default ContactForm;",
+        };
+        const component = { path: "components/contact-form.jsx", language: "jsx",
+          content: exportSource[exportStyle] };
+        const binding = exportStyle.startsWith("named") ? "{ContactForm}" : "ContactForm";
+        const secondMount = kind === "two mounts" ? "<aside><ContactForm /></aside>" : "";
+        const home = { path: "app/page.jsx", language: "jsx",
+          content: 'import ' + binding + ' from "../components/contact-form";export default function Page(){return <section id="kontakt"><h2>Kontakt</h2><ContactForm />' + secondMount + '</section>}' };
+        const sibling = { path: "app/kontakt/page.jsx", language: "jsx",
+          content: 'export default function Contact(){return <main>Öppettider</main>}' };
+        const links = '<p><a href="tel:+12025550147">+1 202 555 0147</a> · <a href="mailto:atelje@example.org">atelje@example.org</a></p>';
+        const replacement = kind === "inert phone" ? links.replace("href=", "data-href=")
+          : kind === "form still wraps links" ? "<form>" + links + "</form>" : links;
+        const changed = { ...component, content: component.content.replace(form, replacement) };
+        chatHasImportedRepoVersion.mockResolvedValueOnce(true);
+        const merge = await vi.importActual<typeof import("@/lib/gen/version-file-merge")>("@/lib/gen/version-file-merge");
+        mergeVersionFilesWithWarnings.mockImplementation(merge.mergeVersionFilesWithWarnings);
+        const proposed = kind === "unexpected sibling" ? [changed, { ...sibling, content: sibling.content.replace("Öppettider", "Nya öppettider") }] : [changed];
+        const finalize = finalizeAndSaveVersion({
+          accumulatedContent: mockFinalizeEmissions(proposed), chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null,
+          urlMap: {}, previousFiles: [home, sibling, component], originalPrompt: order, startedAt: Date.now() - 500,
+          buildSpec: baseBuildSpec({ generationMode: "followUp" }),
+        });
+        if (kind === "exact links") {
+          const result = await finalize;
+          expect(JSON.parse(result.filesJson)).toEqual(expect.arrayContaining([home, sibling, changed]));
+          expect(result.turnSummary).toContain("Jag ersatte kontaktformuläret på startsidan");
+        } else {
+          await expect(finalize).rejects.toThrow("Ingen ny version sparades");
+          expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+        }
+      });
+
+    it("keeps the normal link-text change when the order also asks for a custom label", async () => {
+      const originalPrompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll rubriken Kontakt och skriv Ring oss som telefonlänkens text.";
+      const form = '<form><input type="email" /><button>Skicka</button></form>';
+      const home = { path: "app/page.jsx", language: "jsx",
+        content: 'export default function Page(){return <section id="kontakt"><h2>Kontakt</h2>' + form + '</section>}' };
+      const proposed = { ...home, content: home.content.replace(form,
+        '<p><a href="tel:+12025550147">Ring oss</a> (+1 202 555 0147) <a href="mailto:atelje@example.org">atelje@example.org</a></p>') };
+      chatHasImportedRepoVersion.mockResolvedValueOnce(true);
+      const result = await finalizeAndSaveVersion({
+        accumulatedContent: mockFinalizeEmissions([proposed]), chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null,
+        urlMap: {}, previousFiles: [home], originalPrompt, startedAt: Date.now() - 500,
+        buildSpec: baseBuildSpec({ generationMode: "followUp" }),
+      });
+      expect(JSON.parse(result.filesJson)).toContainEqual(proposed);
+    });
+
     const codeOnly =
       '```tsx file="src/app/page.tsx"\nexport default function Page() { return (<main><h1>Hello from Acme</h1><p>Welcome to Acme — modern infrastructure, careful onboarding, friendly support every day, and a dedicated success manager who actually picks up the phone within seconds of dialing</p></main>); }\n```';
 

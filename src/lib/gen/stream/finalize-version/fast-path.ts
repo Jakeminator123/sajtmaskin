@@ -30,6 +30,7 @@ import type { RoutePlan } from "@/lib/gen/route-plan";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import { runAutoFix } from "@/lib/gen/autofix/pipeline";
 import { customerContactRegressed, requiredContactLiterals } from "@/lib/gen/verify/customer-render-evidence";
+import { customerFormReplacementDrift } from "@/lib/gen/context/customer-form-replacement";
 import { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { validateAndFix } from "@/lib/gen/autofix/validate-and-fix";
 import { materializeImages, type MaterializeResult } from "@/lib/gen/post-process/image-materializer";
@@ -111,6 +112,7 @@ export async function runFinalizeFastPath(params: {
   routePlan?: RoutePlan | null;
   orchestrationContract?: OrchestrationContract | null;
   previousFiles?: CodeFile[];
+  formReplacement?: import("@/lib/gen/context/customer-form-replacement").CustomerFormReplacement;
   structuralEdits?: readonly import("@/lib/builder/customer-intent").CustomerStructuralEdit[];
   previousVersionId?: string | null;
   previousSelectedDossierEnvKeys?: string[];
@@ -184,6 +186,7 @@ export async function runFinalizeFastPath(params: {
     routePlan,
     orchestrationContract,
     previousFiles,
+    formReplacement,
     structuralEdits,
     previousVersionId,
     previousSelectedDossierEnvKeys,
@@ -407,6 +410,7 @@ export async function runFinalizeFastPath(params: {
   const preflightParams = {
     chatId, model, resolvedTier, originalPrompt, buildIntent, buildSpec,
     resolvedScaffold, routePlan, orchestrationContract, previousFiles,
+    ...(formReplacement ? { formReplacement } : {}),
     ...(structuralEdits?.length ? { structuralEdits } : {}),
     previousVersionId, previousSelectedDossierEnvKeys, onProgress,
     selectedDossiers, preservedDossiers, removedDossiers, repairLedger, repairScopeId,
@@ -470,6 +474,8 @@ export async function runFinalizeFastPath(params: {
       return {
         content,
         preflightRegressed: Boolean(prepared.previewBlockingReason && prepared.previewBlockingReason !== preflightOutcome.previewBlockingReason) ||
+          Boolean(formReplacement && previousFiles &&
+            customerFormReplacementDrift(formReplacement, previousFiles, preparedFiles).length) ||
           customerContactRegressed(originalPrompt ?? "", currentFiles, preparedFiles),
         accept() {
           // A repair of another file does not undo a change the first merge rejected.
