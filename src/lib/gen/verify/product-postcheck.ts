@@ -87,6 +87,7 @@ export type ProductPostcheckSkipReason =
    * ended. Retryable pending — must never carry an attestation.
    */
   | "preview_not_ready"
+  | "accepted_registry_section_unverified"
   | "capture_failed"
   /**
    * Chromium startade men dog innan navigeringen kom igång — `Target page,
@@ -2229,7 +2230,10 @@ export async function runProductPostcheck(params: {
       const missing = customerRender.checks.filter(({ status }) => status === "missing");
       for (const row of missing.slice(0, 10)) {
         const viewport = row.viewport === "mobile" ? "mobil" : "dator";
-        warnings.push(warning("customer_order_mismatch", "Den beställda uppgiften saknas i den renderade sidan (" + viewport + ").",
+        const message = row.kind === "accepted_registry_section"
+          ? "Den valda menyn visar inga maträtter på den beställda sidan (" + viewport + ")."
+          : "Den beställda uppgiften saknas i den renderade sidan (" + viewport + ").";
+        warnings.push(warning("customer_order_mismatch", message,
           { route: row.route, detection: row.kind }));
       }
     } else if (customerRender?.status === "unverified" && (renderPlan?.checks.length || renderPlan?.unsupported || motionPlan)) {

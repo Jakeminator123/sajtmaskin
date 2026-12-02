@@ -46,6 +46,13 @@ import { getBuilderBridge, waitForBuilderSend } from "@/lib/openclaw/builder-bri
 import { resolveOpenClawPreparedPromptSource } from "@/lib/openclaw/prepared-prompt";
 import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
 import { resolveAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
+import { registryAdviceKind } from "@/lib/openclaw/registry-advice";
+import {
+  acceptedRegistryChoiceSchema, filterRestaurantMenuChoices, registryChoiceBaseSchema,
+  registryChoiceCustomerOrder, REGISTRY_MENU_SECTION, RESTAURANT_MENU_CHOICES,
+  resolveMenuChoiceRoutes, type RegistryChoiceBase, type RegistryMenuChoice, type RegistryMenuRoute,
+} from "@/lib/openclaw/registry-choice";
+import type { VerifiedRegistryChoices } from "@/lib/openclaw/registry-advice-receipt";
 import { READ_FILES_TURN_PREFIX } from "@/lib/openclaw/read-files";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 import {
@@ -121,6 +128,8 @@ const armedSendAttempts = new Map<string, ArmedSendAttempt>();
 
 /** Same idempotency for direct builds (`start_build`). */
 const consumedStartBuilds = new Set<string>();
+const registryChoiceInFlight = new Set<string>();
+const resolvedRegistryChoices = new Map<string, "sent" | "declined">();
 
 type AgentActionResult = { ok: true; versionId?: string } | { ok: false; error: string };
 
@@ -213,6 +222,8 @@ export function resetOpenClawActionLedgersForTests(): void {
   consumedArmedSends.clear();
   armedSendAttempts.clear();
   consumedStartBuilds.clear();
+  registryChoiceInFlight.clear();
+  resolvedRegistryChoices.clear();
   missionAutoRuns.clear();
   autoRunDecisions.clear();
   quickEditReceipts.clear();
@@ -552,6 +563,10 @@ export function OpenClawMessage({
             action={action}
             armedAutonomyGranted={powers.armedAutonomy}
           />
+        ) : null}
+
+        {interactive && !action && msg.builderTarget && isBuilderAppearance && msg.verifiedRegistryChoices ? (
+          <RegistryChoiceCard key={msg.id} messageId={msg.id} target={msg.builderTarget} receipt={msg.verifiedRegistryChoices} />
         ) : null}
 
         {interactive && action?.type === "start_build" ? (
@@ -1556,6 +1571,138 @@ function OpenClawArmedSendCard({
  * watch — the post-build digest (SajtagentProvider) wakes the agent when the
  * turn is done, and carries the mission on when this card started the build.
  */
+function RegistryChoiceCard({ messageId, target, receipt }: {
+  messageId: string;
+  target: OpenClawBuilderTarget;
+  receipt: VerifiedRegistryChoices;
+}) {
+  const messages = useOpenClawStore((state) => state.messages);
+  const scopeKey = useOpenClawStore((state) => state.scopeKey);
+  const order = resolveAgentBuildOrder(messages, messageId);
+  const lastCustomer = messages.findLast((message) =>
+    message.role === "user" && classifyAgentMessage(message) === "chat");
+  const isLive = Boolean(receipt.versionId === target.versionId && receipt.filesRevision &&
+    (!target.filesRevision || receipt.filesRevision === target.filesRevision) &&
+    order && order.agentCustomerTurnId === lastCustomer?.id &&
+    registryAdviceKind(order.originalCustomerPrompt) === "compare");
+  const candidates = filterRestaurantMenuChoices(receipt.itemIds);
+  const key = `${scopeKey}:${order?.agentCustomerTurnId ?? messageId}`;
+  const [disposition, setDisposition] = useState(() => resolvedRegistryChoices.get(key));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [revision, setRevision] = useState<(RegistryChoiceBase & { routes: RegistryMenuRoute[] }) | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const [route, setRoute] = useState<RegistryMenuRoute>("/");
+  const enabled = isLive && candidates.length > 0 && !disposition;
+
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    const versionUrl = `${engineChatBaseUrl(target.chatId)}/versions?agentRegistryVersionId=${encodeURIComponent(target.versionId)}`;
+    void fetch(versionUrl, { signal: controller.signal }).then(async (response) => {
+      if (!response.ok) throw new Error("Missing registry choice base");
+      const { agentRegistryBase } = await response.json();
+      const base = registryChoiceBaseSchema.safeParse(agentRegistryBase);
+      const routes = Array.isArray(agentRegistryBase?.routes) ? resolveMenuChoiceRoutes(agentRegistryBase.routes) : [];
+      if (controller.signal.aborted) return;
+      if (!base.success || base.data.versionId !== target.versionId ||
+          base.data.filesRevision !== receipt.filesRevision || !routes.length) {
+        setUnavailable(true);
+        return;
+      }
+      setUnavailable(false);
+      setRevision({ ...base.data, routes });
+      setRoute(routes[0]);
+    }).catch(() => {
+      if (!controller.signal.aborted) setUnavailable(true);
+    });
+    return () => controller.abort();
+  }, [enabled, target.chatId, target.versionId, receipt.filesRevision]);
+
+  if (!isLive || candidates.length === 0) return null;
+  if (disposition) {
+    return <p role="status" className="text-muted-foreground text-xs">
+      {disposition === "sent" ? "Menyvalet skickades till byggmotorn." : "Menyförslagen avböjdes."}
+    </p>;
+  }
+  if (unavailable) {
+    return <p role="status" className="text-muted-foreground text-xs">
+      Menyvalet kan inte användas med den här versionen. Be om ett nytt förslag från den senaste designversionen eller be om en egen meny.
+    </p>;
+  }
+  if (!revision || revision.versionId !== target.versionId) return null;
+
+  const accept = async (itemId: RegistryMenuChoice) => {
+    if (!order || registryChoiceInFlight.has(key) || resolvedRegistryChoices.has(key)) return;
+    const parsed = acceptedRegistryChoiceSchema.safeParse({
+      versionId: revision.versionId,
+      filesRevision: revision.filesRevision,
+      planRevision: revision.planRevision,
+      itemId, route, section: REGISTRY_MENU_SECTION,
+    });
+    if (!parsed.success) return;
+    const registryChoice = parsed.data;
+    const prompt = registryChoiceCustomerOrder(registryChoice);
+    registryChoiceInFlight.add(key);
+    setBusy(true);
+    setError(null);
+    const cancelled = () => {
+      const current = useOpenClawStore.getState();
+      return current.scopeKey !== scopeKey ||
+        current.messages.findLast((message) =>
+          message.role === "user" && classifyAgentMessage(message) === "chat")?.id !== order.agentCustomerTurnId;
+    };
+    try {
+      const result = await sendViaBuilderBridge(prompt, {
+        expectedTarget: target,
+        buildOrder: { ...order, originalCustomerPrompt: prompt, registryChoice, registryAdviceReceipt: receipt },
+        isCancelled: cancelled,
+      });
+      const rejection = result.ok ? describeRejectedOutcome(result.outcome) : result.error;
+      if (rejection) {
+        setError(rejection);
+      } else {
+        resolvedRegistryChoices.set(key, "sent");
+        setDisposition("sent");
+      }
+    } finally {
+      registryChoiceInFlight.delete(key);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ActionCard panelClassName="min-w-0 space-y-2 rounded-2xl border p-3">
+      <ActionCardTitle>Välj menysektion</ActionCardTitle>
+      {revision.routes.length > 1 ? (
+        <label className="flex items-center gap-2 text-xs">
+          Sida
+          <select className="rounded border bg-background px-2 py-1" value={route} disabled={busy}
+            onChange={(event) => {
+              const next = revision.routes.find((option) => option === event.target.value);
+              if (next) setRoute(next);
+            }}>
+            {revision.routes.map((option) => <option key={option}>{option}</option>)}
+          </select>
+        </label>
+      ) : <p className="text-muted-foreground text-xs">Sida {route}</p>}
+      <div className="flex flex-wrap gap-2">
+        {candidates.map((itemId) => (
+          <Button key={itemId} type="button" size="sm" disabled={busy} onClick={() => void accept(itemId)}>
+            {RESTAURANT_MENU_CHOICES[itemId]}
+          </Button>
+        ))}
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => {
+          if (registryChoiceInFlight.has(key) || resolvedRegistryChoices.has(key)) return;
+          resolvedRegistryChoices.set(key, "declined");
+          setDisposition("declined");
+        }}>Avstå från förslagen</Button>
+      </div>
+      {error && <p role="alert" className="text-destructive text-xs">{error}</p>}
+    </ActionCard>
+  );
+}
+
 function OpenClawStartBuildCard({
   action,
   messageId,

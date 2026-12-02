@@ -42,6 +42,7 @@ import { runHeldVersionProductPostcheck, runVersionProductPostcheck } from "./ve
 import { PILOT_EVIDENCE_REVISION } from "./live-review-types";
 import { FEATURES } from "@/lib/config";
 import { buildVersionDesignPlanPart, type DesignPlan } from "@/lib/builder/design-plan";
+import { verdictFromProductPostcheckResult } from "./product-postcheck-verdict";
 function setF2ProductPostcheck(value: boolean) {
   Object.defineProperty(FEATURES, "f2ProductPostcheck", { value, configurable: true });
 }
@@ -52,6 +53,19 @@ const session = { versionId: "v1", filesRevision: "rev1", previewSessionId: "ps1
   mutationRevision: 2, previewUrl: "https://session.example" };
 const clean = { ok: true, skipped: false, skippedReason: null, warnings: [], warningCount: 0, productBlocked: false,
   routesChecked: 1, durationMs: 3, checkedUrl: session.previewUrl, screenshots: null, domSummary: null };
+function mockInstalledMenuSource(filesRevision = "rev1") {
+  const planRevision = "a".repeat(64);
+  mocks.version.mockResolvedValue({ ...version, message_id: "result" });
+  mocks.chat.mockResolvedValue({ id: "c1", messages: [{
+    id: "result", chat_id: "c1", role: "assistant", ui_parts: [
+      buildVersionDesignPlanPart("v1", { revision: planRevision, origin: "customer", composition: null,
+        routes: ["/meny"], site: null, primaryAction: null, sectionDecisions: [], excludedCapabilities: [], assets: [] }),
+      { type: "version-accepted-registry-source", versionId: "v1", filesRevision,
+        kind: "ui-recipe", origin: "sajtmaskin", id: "@sajtmaskin/restaurant-menu-tabs",
+        planRevision, baseVersionId: "previous", baseFilesRevision: "b".repeat(32), route: "/meny", section: "Meny" },
+    ],
+  }] });
+}
 const plan: DesignPlan = {
   revision: "a".repeat(64), origin: "customer", composition: null, site: null, primaryAction: null,
   routes: ["/besok"], excludedCapabilities: [], assets: [],
@@ -80,6 +94,36 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 describe("wrapper and held core", () => {
+  it.each(["desktop-only", "desktop-and-mobile"])("holds a source-installed menu until both views prove it (%s)", async (coverage) => {
+    mockInstalledMenuSource();
+    const complete = coverage === "desktop-and-mobile";
+    mocks.crawl.mockResolvedValue({ ...clean, customerRender: {
+      status: complete ? "passed" : "unverified",
+      checks: [
+        { kind: "accepted_registry_section", route: "/meny", viewport: "desktop", status: "present" },
+        { kind: "accepted_registry_section", route: "/meny", viewport: "mobile", status: complete ? "present" : "unobserved" },
+      ],
+    } });
+    const response = await runVersionProductPostcheck(input);
+    expect(mocks.crawl).toHaveBeenCalledWith(expect.objectContaining({ customerRenderPlan: expect.objectContaining({
+      checks: expect.arrayContaining([expect.objectContaining({ kind: "accepted_registry_section", routes: ["/meny"] })]),
+    }) }));
+    expect(response).toMatchObject({ kind: "result", result: { skipped: !complete,
+      skippedReason: complete ? null : "accepted_registry_section_unverified" },
+    });
+    expect(verdictFromProductPostcheckResult(response.kind === "result" ? response.result : null))
+      .toBe(complete ? "passed" : "pending");
+  });
+  it.each(["stale source", "disabled browser"])("cannot approve an accepted menu without bound render evidence (%s)", async (reason) => {
+    mockInstalledMenuSource(reason === "stale source" ? "obsolete" : "rev1");
+    if (reason === "disabled browser") setF2ProductPostcheck(false);
+    const response = await runVersionProductPostcheck(input);
+    expect(response).toMatchObject({ kind: "result", result: { skipped: true,
+      skippedReason: "accepted_registry_section_unverified",
+    } });
+    expect(mocks.policySkip).not.toHaveBeenCalled();
+    expect(verdictFromProductPostcheckResult(response.kind === "result" ? response.result : null)).toBe("pending");
+  });
   it.each(["product1", "another-run"])("only replays the pilot result for the product claim (%s)", async (verificationRunId) => {
     vi.stubEnv("VERCEL_ENV", "preview");
     const liveReview = {
@@ -107,8 +151,8 @@ describe("wrapper and held core", () => {
     const versionNumber = restored ? 2 : 1;
     mocks.version.mockResolvedValue({ ...version, edit_kind: editKind, version_number: versionNumber, message_id: "result" });
     mocks.chat.mockResolvedValue({ id: "c1", orchestration_snapshot: { customerIntentVersionId: "future" }, messages: [
-      { id: "result", role: "assistant", ui_parts: [buildVersionDesignPlanPart("v1", plan)] },
-      { id: "future", role: "assistant", ui_parts: [buildVersionDesignPlanPart("v2", { ...plan, revision: "b".repeat(64) })] },
+      { id: "result", chat_id: "c1", role: "assistant", ui_parts: [buildVersionDesignPlanPart("v1", plan)] },
+      { id: "future", chat_id: "c1", role: "assistant", ui_parts: [buildVersionDesignPlanPart("v2", { ...plan, revision: "b".repeat(64) })] },
     ] });
     mocks.crawl.mockResolvedValue({ ...clean, pilotFunctionStatus: "passed" });
 

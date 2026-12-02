@@ -12,6 +12,9 @@ import {
  */
 import { runWithGenerationWork } from "@/lib/gen/stream/generation-work";
 import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
+import { registryChoiceCustomerOrder } from "@/lib/openclaw/registry-choice";
+import { hasVerifiedRegistryChoice, readRegistryChoiceBase, registryBlockInstructions, resolveAcceptedRegistryBlock, wasRegistryChoiceSubmitted } from "@/lib/openclaw/registry-choice.server";
+import { OPENCLAW } from "@/lib/config";
 import { NextResponse } from "next/server";
 import { ensureSessionIdFromRequest } from "@/lib/auth/session";
 import {
@@ -304,6 +307,19 @@ export async function handleMessageStreamRequest(
         // detailed request — the option text alone must never become the
         // whole generation prompt.
         const requestedProjectChange = metaAppProjectId && engineChat.project_id !== metaAppProjectId;
+        const registryOrder = parsedMeta.buildOrder;
+        const acceptedRegistryChoice = registryOrder?.registryChoice;
+        if (meta?.buildOrder?.registryChoice && (!acceptedRegistryChoice || importedRepoMode ||
+            requestedProjectChange || metaPlanMode || metaPromptSourceKind === "autofix" ||
+            parsedMeta.buildIntent !== "website" ||
+            metaEngineBaseVersionId !== acceptedRegistryChoice.versionId ||
+            message !== registryChoiceCustomerOrder(acceptedRegistryChoice) ||
+            parsedMeta.originalCustomerPrompt !== message || !registryOrder ||
+            !hasVerifiedRegistryChoice(chatId, registryOrder, OPENCLAW.gatewayToken))) {
+          return attachSessionCookie(NextResponse.json({
+            error: "invalid_registry_choice", message: "Menyvalet kunde inte bindas till byggordern.",
+          }, { status: 409 }));
+        }
         const heroCorrectionRevision = meta?.heroCorrectionFilesRevision;
         const postBuildRepairRevision = meta?.postBuildRepairFilesRevision;
         const repairExecution = meta?.postBuildRepairExecution;
@@ -381,6 +397,32 @@ export async function handleMessageStreamRequest(
 
         const previousBase = await resolveFollowUpPreviousBase(chatId, metaEngineBaseVersionId);
         const previousFiles = previousBase.files;
+        // Refresh under the generation lock. The initial authorization read
+        // can predate a competing send whose stream has since released it.
+        const registryChat = acceptedRegistryChoice && versionsQuerySucceeded &&
+          !heroCorrectionRevision && !postBuildRepairRevision &&
+          previousBase.versionId === acceptedRegistryChoice.versionId &&
+          previousBase.filesRevision === acceptedRegistryChoice.filesRevision
+          ? await getEngineChatByIdForRequest(req, chatId, { sessionId })
+          : null;
+        const acceptedRegistryBlock = acceptedRegistryChoice && registryChat
+          ? resolveAcceptedRegistryBlock(acceptedRegistryChoice,
+              await readRegistryChoiceBase(registryChat.id, existingVersionsForChat[0], registryChat.messages), previousFiles)
+          : null;
+        if (registryChat && parsedMeta.buildOrder) {
+          if (wasRegistryChoiceSubmitted(registryChat.messages, parsedMeta.buildOrder)) {
+            return attachSessionCookie(NextResponse.json({
+              error: "registry_choice_already_submitted", message: "Det här menyförslaget har redan skickats.",
+            }, { status: 409 }));
+          }
+          engineChat.messages = registryChat.messages;
+        }
+        if (acceptedRegistryChoice && !acceptedRegistryBlock) {
+          return attachSessionCookie(NextResponse.json({
+            error: "registry_choice_unavailable",
+            message: "Menyvalet går inte längre att bygga från den här versionen. Be om ett nytt förslag eller välj att skapa en egen meny.",
+          }, { status: 409 }));
+        }
         if (postBuildRepairRevision && previousBase.filesRevision !== postBuildRepairRevision) {
           return attachSessionCookie(NextResponse.json({
             error: "stale_post_build_repair",
@@ -618,13 +660,14 @@ export async function handleMessageStreamRequest(
         // clear-redesign keeps its delta-brief/scaffold-unlock semantics on
         // turn 2.
         const followUpIntentMessage =
-          followUpClarificationAnswer?.sourceUserMessage ?? readOriginalCustomerPrompt(parsedMeta, message);
+          acceptedRegistryBlock ? message :
+            followUpClarificationAnswer?.sourceUserMessage ?? readOriginalCustomerPrompt(parsedMeta, message);
         // Backoffice 2.0 fas 6: strategy-aware classification. Default
         // manifest config is "keyword", so this resolves to the exact same
         // deterministic result as before; only an explicit `small-llm` opt-in
         // takes the LLM path (with fail-safe fallback to the same keyword
         // classifier). See follow-up-intent-router.ts.
-        const followUpIntent =
+        const followUpIntent = acceptedRegistryBlock ? "clear-refine" :
           hasFollowUpBase && !skipIntentClassification
             ? followUpClarificationAnswer
               ? // The chosen quick-reply carries the intent the original prompt
@@ -839,7 +882,7 @@ export async function handleMessageStreamRequest(
         const explicitOriginal = readOriginalCustomerPrompt(parsedMeta, "");
         const originalCustomerPrompt = explicitOriginal || followUpIntentMessage;
         const isPlanContinuation = !hasFollowUpBase && !metaPlanMode && Boolean(persistedScaffoldId);
-        const customerIntent = metaPromptSourceTechnical || confirmedHeroOrder ||
+        const customerIntent = metaPromptSourceTechnical || confirmedHeroOrder || acceptedRegistryBlock ||
           (!explicitOriginal && (metaPromptSourcePreservePayload || isPlanContinuation))
           ? null
           : readCustomerIntentForPrompt(
@@ -936,6 +979,7 @@ export async function handleMessageStreamRequest(
         const { f3ApprovedDossierCapabilities, f3EffectiveApprovedProviders } = f3ApprovalRound;
 
         return await runCodegenTurn({
+          acceptedRegistryBlock,
           confirmedHeroOrder,
           req,
           chatId,
@@ -944,7 +988,9 @@ export async function handleMessageStreamRequest(
           engineChat,
           message,
           system,
-          optimizedMessage: appendAgentBuildReferences(optimizedMessage, parsedMeta.buildOrder ?? null),
+          optimizedMessage: acceptedRegistryBlock
+            ? [optimizedMessage, registryBlockInstructions(acceptedRegistryBlock)].join("\n\n")
+            : appendAgentBuildReferences(optimizedMessage, parsedMeta.buildOrder ?? null),
           followUpIntentMessage,
           originalCustomerPrompt,
           customerIntent,

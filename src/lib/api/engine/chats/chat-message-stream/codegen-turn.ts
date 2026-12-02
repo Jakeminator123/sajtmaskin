@@ -49,6 +49,7 @@ import type { createCommitCreditsOnce } from "../credits-handler";
 import { buildFollowUpOrchestrationInput } from "../follow-up-orchestration-input";
 import { describeInitHero, type ConfirmedHeroOrder } from "@/lib/builder/init-build-choices";
 import { readVersionDesignPlan } from "@/lib/builder/design-plan";
+import type { AcceptedRegistryBlock } from "@/lib/openclaw/registry-choice.server";
 import { buildBoundedChatHistory } from "../follow-up-history";
 import { buildFollowUpVersionContext } from "../follow-up-version-context";
 import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
@@ -57,6 +58,7 @@ import { buildQaShortCircuitStream, generateQaShortCircuitText } from "./qa-shor
 
 /** Runs the codegen turn end-to-end and returns the streaming Response. */
 export async function runCodegenTurn(params: {
+  acceptedRegistryBlock?: AcceptedRegistryBlock | null;
   confirmedHeroOrder?: ConfirmedHeroOrder;
   req: Request;
   chatId: string;
@@ -293,6 +295,9 @@ export async function runCodegenTurn(params: {
     ? await import("@/lib/db/chat-repository/versions")
       .then(({ readStoredVersionDesignPlan }) => readStoredVersionDesignPlan(chatId, designSource.id, previousFilesRevision))
     : designMessage && designSource ? readVersionDesignPlan(designMessage.ui_parts, designSource.id) : null;
+  if (params.acceptedRegistryBlock && priorDesignPlan?.revision !== params.acceptedRegistryBlock.choice.planRevision) {
+    throw new Error("Sparad designplan för menyvalet saknas.");
+  }
   const orchestrationInput = buildFollowUpOrchestrationInput({
     mode: "codegen",
     optimizedMessage,
@@ -343,6 +348,7 @@ export async function runCodegenTurn(params: {
   const order = params.confirmedHeroOrder;
   if (order) orchestrationInput.confirmedHeroCorrection = order.choice;
   const orchestrationBase = await resolveOrchestrationBase(orchestrationInput);
+  if (params.acceptedRegistryBlock && priorDesignPlan) orchestrationBase.buildSpec.designPlan = priorDesignPlan;
   debugLog("orchestration", "Follow-up orchestration base resolved", {
     chatId,
     durationMs: Date.now() - orchestrationStartedAt,
@@ -483,6 +489,7 @@ export async function runCodegenTurn(params: {
     { ...orchestrationInput, confirmedHeroOrder: order, materializeImages: params.materializeImages === true && versionsQuerySucceeded && !importedRepoMode },
     finalized,
   );
+  if (params.acceptedRegistryBlock) generationInputPackage.acceptedRegistryBlock = params.acceptedRegistryBlock;
   writeOrchestrationDynamicDump(generationInputPackage);
   dumpOwnEngineCodegenFromFullSystem(engineSystemPrompt, {
     route: "POST /api/engine/chats/[chatId]/stream",

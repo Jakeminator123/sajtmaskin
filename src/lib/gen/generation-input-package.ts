@@ -53,6 +53,7 @@ export interface GenerationSource {
 }
 
 export interface GenerationInputPackage extends OrchestrationBase {
+  acceptedRegistryBlock?: import("@/lib/openclaw/registry-choice.server").AcceptedRegistryBlock;
   confirmedHeroOrder?: import("@/lib/builder/init-build-choices").ConfirmedHeroOrder;
   /** Post-processing policy, not prompt/hash input. Legacy packages omit it (= off). */
   materializeImages?: boolean;
@@ -104,6 +105,7 @@ export type GenerationFinalizeInput = Pick<
   | "lineageHash"
   | "materializeImages"
   | "confirmedHeroOrder"
+  | "acceptedRegistryBlock"
   | "variantId"
   | "dossierSelection"
   | "preGenerationContracts"

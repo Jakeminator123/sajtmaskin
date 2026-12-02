@@ -1141,3 +1141,81 @@ describe("OpenClawMessage — armerad auto-send via bryggan", () => {
     expect(domFillMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("menyval från Sajtagentens rådgivning", () => {
+  const filesRevision = "a".repeat(32);
+  const planRevision = "b".repeat(64);
+  const receipt = {
+    itemIds: ["@sajtmaskin/restaurant-menu-list", "@sajtmaskin/restaurant-menu-tabs"],
+    versionId: "version_1", filesRevision,
+    bodyDigest: "c".repeat(64), signature: "d".repeat(64),
+  };
+
+  function renderComparison(verifiedRegistryChoices: Msg["verifiedRegistryChoices"] | null = receipt) {
+    const bridge = makeBridge();
+    registerBuilderBridge(bridge);
+    const turn = userTurn("u-menu", "Visa två sätt att presentera menyn.", "chat", { allowBuild: false });
+    const advice: Msg = {
+      id: "a-menu", role: "assistant", delivery: "complete", timestamp: Date.now(),
+      turnId: turn.id, builderTarget: { chatId: "chat_1", versionId: "version_1" },
+      content: "1. @sajtmaskin/restaurant-menu-list\n2. @sajtmaskin/restaurant-menu-tabs",
+      verifiedRegistryChoices: verifiedRegistryChoices ?? undefined,
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      agentRegistryBase: { versionId: "version_1", filesRevision, planRevision, routes: ["/", "/meny"] },
+    })));
+    act(() => useOpenClawStore.setState({ scopeKey: "/builder::builder::chat_1", messages: [turn, advice] }));
+    render(<OpenClawMessage msg={advice} appearance="builder" />);
+    return bridge;
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("ger inget menyval när råtexten nämner alternativen utan läskvitto", () => {
+    const bridge = renderComparison(null);
+    expect(screen.queryByRole("button", { name: "Meny med flikar" })).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("visar bara val från läskvittot även när rådtexten nämner fler", async () => {
+    renderComparison({ ...receipt, itemIds: ["@sajtmaskin/restaurant-menu-list"] });
+    await screen.findByRole("button", { name: "Meny som lista" });
+    expect(screen.queryByRole("button", { name: "Meny med flikar" })).toBeNull();
+  });
+
+  it("visar inget val från ett läskvitto på en annan version", () => {
+    renderComparison({ ...receipt, versionId: "annan-version" });
+    expect(screen.queryByRole("button", { name: "Meny med flikar" })).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("skickar inget bygge när alternativen avböjs", async () => {
+    const bridge = renderComparison();
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Avstå från förslagen" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Menyförslagen avböjdes.");
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("skickar exakt ett versionsbundet bygge vid dubbelklick", async () => {
+    const bridge = renderComparison();
+    const choose = await screen.findByRole("button", { name: "Meny med flikar" });
+    act(() => {
+      fireEvent.click(choose);
+      fireEvent.click(choose);
+    });
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    expect(bridge.sendMessage).toHaveBeenCalledWith(
+      expect.stringContaining("Ändra bara menysektionen"),
+      expect.objectContaining({ buildOrder: expect.objectContaining({
+        agentCustomerTurnId: "u-menu", agentActionId: "a-menu",
+        registryAdviceReceipt: receipt,
+        registryChoice: {
+          itemId: "@sajtmaskin/restaurant-menu-tabs", route: "/meny", section: "Meny",
+          versionId: "version_1", filesRevision, planRevision,
+        },
+      }) }),
+    );
+  });
+});

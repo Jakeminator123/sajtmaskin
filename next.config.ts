@@ -71,6 +71,8 @@ const nextConfig: NextConfig = {
       "/api/engine/chats/*/stream": [
         "./node_modules/playwright-core/browsers.json",
         "./node_modules/@sparticuz/chromium/bin/**",
+        // Accepted registry blocks are read directly from disk by this follow-up route.
+        "./src/lib/sajtmaskin-registry/blocks/**",
       ],
       "/api/engine/postchecks": [
         "./node_modules/playwright-core/browsers.json",

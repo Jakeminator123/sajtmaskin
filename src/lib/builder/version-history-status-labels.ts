@@ -78,6 +78,7 @@ const PRODUCT_POSTCHECK_SKIP_REASON_SV: Record<string, string> = {
   runtime_error: "kontrollen kraschade",
   log_read_error: "kontrollens logg gick inte att läsa",
   feature_disabled: "produktkontrollen är avstängd",
+  accepted_registry_section_unverified: "att det valda menyblocket syns på både mobil och dator återstår att bekräfta",
 };
 
 export function productPostcheckSkipReasonFromDegradations(

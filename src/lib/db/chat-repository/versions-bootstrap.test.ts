@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   receipts: [] as Record<string, unknown>[],
   order: [] as string[],
   revision: "db-generated-revision" as string | null,
+  repairRevision: undefined as string | undefined,
   wrongChat: false,
   wrongId: false,
   storedEditKind: null as string | null,
@@ -59,7 +60,10 @@ vi.mock("../client", () => ({
           const [id, chatId] = new PgDialect().sqlToQuery(where).params;
           const index = state.versions.findIndex((v) => v.id === id && v.chatId === chatId);
           if (index < 0) return { rowCount: 0 };
-          state.versions[index] = { ...state.versions[index], ...patch };
+          state.versions[index] = {
+            ...state.versions[index], ...patch,
+            ...("filesJson" in patch && state.repairRevision && { filesRevision: state.repairRevision }),
+          };
           return { rowCount: 1 };
         }
       } }) }),
@@ -82,8 +86,13 @@ vi.mock("../client", () => ({
         return { rows: [{ id: query.params[0] }], rowCount: 1 };
       },
       select: () => ({ from: (table: Table) => ({
-        where: () => ({ for: async () => [], limit: async () =>
+        where: (where: SQL) => ({ for: async () => [], limit: async () =>
           getTableName(table) === "engine_versions" ? state.versions.slice(-1) : state.messages.slice(-1),
+          orderBy: () => ({ limit: async (count: number) => {
+            const [chatId] = new PgDialect().sqlToQuery(where).params;
+            return state.versions.filter(version => version.chatId === chatId)
+              .sort((a, b) => Number(b.versionNumber) - Number(a.versionNumber)).slice(0, count);
+          } }),
         }),
         leftJoin: () => ({
           where: (where: SQL) => ({
@@ -146,7 +155,7 @@ const metadata = () => state.receipts[0].meta as Record<string, unknown>;
 
 beforeEach(() => {
   state.messages = []; state.versions = []; state.receipts = []; state.order = [];
-  state.revision = "db-generated-revision"; state.wrongChat = false; state.wrongId = false;
+  state.revision = "db-generated-revision"; state.repairRevision = undefined; state.wrongChat = false; state.wrongId = false;
   state.storedEditKind = null; state.failReceipt = false; state.conflictReceipt = false;
   state.versionConflicts = 0; state.versionError = null;
   eligible.mockClear().mockReturnValue(true);
@@ -226,6 +235,41 @@ describe("atomic trusted new finalize bootstrap", () => {
       const requestedRevision = scenario === "wrong requested revision" ? "d".repeat(32) : state.revision;
       const expected = scenario === "exact" ? designPlan : null;
       expect(await readStoredVersionDesignPlan("chat", fork.id, requestedRevision)).toEqual(expected);
+      const menuOptions = {
+        sourceVersionId: fork.id,
+        sourceFilesRevision: requestedRevision,
+        acceptedRegistrySource: {
+          kind: "ui-recipe", id: "@sajtmaskin/restaurant-menu-tabs", origin: "sajtmaskin", authority: "krav",
+          reachedPrompt: true, baseVersionId: fork.id, baseFilesRevision: requestedRevision,
+          planRevision: designPlan.revision, route: "/", section: "Meny", resultFile: "app/page.tsx",
+          blockFile: "components/blocks/restaurant-menu-tabs.tsx", installedFiles: [], packageVersions: {},
+          renderVerification: "pending",
+        },
+      } satisfies NonNullable<Parameters<typeof addAssistantMessageAndCreateDraftVersion>[3]>;
+      if (expected) {
+        const accepted = await addAssistantMessageAndCreateDraftVersion("chat", "chosen menu", "[]", menuOptions);
+        expect(readVersionDesignPlan(accepted.message.ui_parts, accepted.version.id)).toEqual(expected);
+        expect(accepted.message.ui_parts).toContainEqual(expect.objectContaining({
+          type: "version-accepted-registry-source", versionId: accepted.version.id, baseVersionId: fork.id,
+        }));
+        await expect(addAssistantMessageAndCreateDraftVersion("chat", "stale menu", "[]", menuOptions))
+          .rejects.toMatchObject({ message: "stale_base_version" });
+        state.repairRevision = "e".repeat(32);
+        const repaired = await addAssistantMessageAndUpdateExistingVersion("chat", accepted.version.id, "repair menu", "[]");
+        expect(repaired.version.id).toBe(accepted.version.id);
+        expect(repaired.version.files_revision).toBe(state.repairRevision);
+        expect(repaired.message.ui_parts).toContainEqual(expect.objectContaining({
+          type: "version-accepted-registry-source", versionId: accepted.version.id,
+          filesRevision: state.repairRevision, baseVersionId: fork.id, planRevision: designPlan.revision,
+          renderVerification: "pending",
+        }));
+        state.repairRevision = undefined;
+      } else {
+        const versionsBefore = state.versions.length;
+        await expect(addAssistantMessageAndCreateDraftVersion("chat", "unproved menu", "[]", menuOptions))
+          .rejects.toMatchObject({ reason: scenario === "later parent" ? "stale_base_version" : "stale_base_revision" });
+        expect(state.versions).toHaveLength(versionsBefore);
+      }
       const child = await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", "[]", {
         sourceVersionId: fork.id, sourceFilesRevision: requestedRevision,
       });

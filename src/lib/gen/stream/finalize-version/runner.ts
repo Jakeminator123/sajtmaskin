@@ -40,7 +40,8 @@ import {
 } from "../finalize-pipeline-contract";
 import { postFinalizeQualityGateIncludesTypecheck } from "../post-finalize-policies";
 import { hasBuildBreakingVerifierFindings } from "@/lib/gen/preview/should-start-preview";
-import { findUnclosedCodeProjectFile } from "@/lib/gen/parser";
+import { findUnclosedCodeProjectFile, parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
+import { verifyAcceptedRegistrySource } from "@/lib/gen/orchestrate/source-receipt";
 import { PartialFileOutputError } from "./errors";
 import { runFinalizeFastPath } from "./fast-path";
 import { getDossierById } from "@/lib/gen/dossiers/registry";
@@ -431,6 +432,13 @@ export async function finalizeAndSaveVersion(
     stepTelemetry: finalizeStepTelemetry,
   });
 
+  const registryBlock = generationInput?.acceptedRegistryBlock;
+  if (registryBlock) {
+    const page = parseCodeProject(contentForVersion).files.find((file) => file.path === registryBlock.pagePath);
+    if (!page) throw new Error("Byggmotorn lämnade ingen ändring av menysektionens sida.");
+    contentForVersion = serializeCodeProject([page, ...registryBlock.files]);
+  }
+
   // 2. Autofix — operates on URL-expanded content.
   // idempotent: validateAndFix downstream is told to skip its initial mechanical
   // pass (alreadyMechanicallyFixed: true) since nothing between here and there
@@ -593,6 +601,12 @@ export async function finalizeAndSaveVersion(
   // stream. Keep merge and verifier outcomes alongside any explanation, and
   // keep a trailing stream warning once (Bugbot on #1292).
   const turnSummaryFiles = parseTurnSummaryFiles(filesJson);
+  const acceptedRegistrySource = registryBlock
+    ? verifyAcceptedRegistrySource(registryBlock, turnSummaryFiles, buildSpec?.designPlan?.revision)
+    : null;
+  if (registryBlock && !acceptedRegistrySource) {
+    throw new Error("Den valda menysektionen kunde inte verifieras i resultatfilerna.");
+  }
   const { content: contentForMessage, turnSummary } = composePersistedAssistantContent({
     rawContent: accumulatedContent,
     rebuiltContent: contentForVersion,
@@ -651,6 +665,7 @@ export async function finalizeAndSaveVersion(
           : {}),
         thinking: thinkingForPersist,
         confirmedHeroOrder: generationInput?.confirmedHeroOrder,
+        ...(acceptedRegistrySource && { acceptedRegistrySource }),
         ...(buildSpec?.designPlan && { designPlan: buildSpec.designPlan }),
         // Null when empty — the column means "no dossier declared env keys".
         selectedDossierEnvKeys: selectedDossierEnvKeys.length > 0 ? selectedDossierEnvKeys : null,

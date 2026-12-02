@@ -1,4 +1,6 @@
 import { classifyAgentMessage, type AgentMessageKindInput } from "./agent-message-kind";
+import { acceptedRegistryChoiceSchema, type AcceptedRegistryChoice } from "./registry-choice";
+import { verifiedRegistryChoicesSchema, type VerifiedRegistryChoices } from "./registry-advice-receipt";
 
 /** Suggested engineering references. The engine resolves available catalog entries. */
 export interface AgentBuildReferences {
@@ -13,6 +15,8 @@ export interface AgentBuildOrder {
   agentCustomerTurnId: string;
   agentActionId: string;
   references?: AgentBuildReferences;
+  registryChoice?: AcceptedRegistryChoice;
+  registryAdviceReceipt?: VerifiedRegistryChoices;
 }
 
 export const AGENT_BUILD_ORDER_PART = "sajtagent-build-order";
@@ -56,7 +60,20 @@ export function parseAgentBuildOrder(value: unknown): AgentBuildOrder | null {
     || typeof agentCustomerTurnId !== "string" || !agentCustomerTurnId.trim() || agentCustomerTurnId.length > 200
     || typeof agentActionId !== "string" || !agentActionId.trim() || agentActionId.length > 200) return null;
   const references = parseAgentBuildReferences(source.references);
-  return { originalCustomerPrompt, agentCustomerTurnId, agentActionId, ...(references && { references }) };
+  const registryChoice = source.registryChoice === undefined
+    ? undefined
+    : acceptedRegistryChoiceSchema.safeParse(source.registryChoice);
+  if (registryChoice?.success === false) return null;
+  const registryAdviceReceipt = source.registryAdviceReceipt === undefined
+    ? undefined
+    : verifiedRegistryChoicesSchema.safeParse(source.registryAdviceReceipt);
+  if (registryAdviceReceipt?.success === false) return null;
+  return {
+    originalCustomerPrompt, agentCustomerTurnId, agentActionId,
+    ...(references && { references }),
+    ...(registryChoice?.success && { registryChoice: registryChoice.data }),
+    ...(registryAdviceReceipt?.success && { registryAdviceReceipt: registryAdviceReceipt.data }),
+  };
 }
 
 interface AgentOrderMessage extends AgentMessageKindInput {
