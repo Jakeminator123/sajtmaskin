@@ -148,6 +148,73 @@ describe("runQualityGateChecks — incomplete verify response", () => {
     expect(gate.firstFailureCheck).toBeNull();
   });
 
+  const jsNextFiles = [
+    { name: "package.json", content: '{"dependencies":{"next":"16.4.6","react":"19.2.4"}}' },
+    { name: "app/page.jsx", content: "export default function Page(){return <main>Hej</main>}" },
+  ];
+
+  it.each([
+    { checks: ["typecheck"] as const },
+    { checks: ["typecheck", "build"] as const },
+  ])(
+    "uses a real build receipt for JavaScript Next without a duplicate build",
+    async ({ checks }) => {
+      runPreviewHostQualityGate.mockResolvedValue(okResponse([passedResult("build")]));
+      const gate = await runQualityGateChecks({
+        ...baseParams,
+        files: jsNextFiles,
+        checks,
+      });
+      expect(runPreviewHostQualityGate).toHaveBeenCalledWith(
+        expect.objectContaining({ checks: ["build"] }),
+      );
+      expect(gate.results).toEqual([passedResult("build")]);
+    },
+  );
+
+  it("fails closed if the JavaScript build is absent", async () => {
+    runPreviewHostQualityGate.mockResolvedValue(okResponse([passedResult("typecheck")]));
+    await expect(runQualityGateChecks({
+      ...baseParams, files: jsNextFiles, checks: ["typecheck"],
+    })).rejects.toThrow(/build missing/);
+  });
+
+  it("retains the build failure and its check identity for JavaScript", async () => {
+    const failure = { check: "build", passed: false, exitCode: 1, output: "Required environment missing" };
+    runPreviewHostQualityGate.mockResolvedValue({ ...okResponse([failure]), firstFailureCheck: "build" });
+    const gate = await runQualityGateChecks({ ...baseParams, files: jsNextFiles, checks: ["typecheck"] });
+    expect(gate.results).toEqual([failure]);
+    expect(gate.firstFailureCheck).toBe("build");
+  });
+
+  it.each([
+    { name: "components/Mixed.tsx", content: "const n: number = 'wrong'" },
+    { name: "components/Fil med blanksteg.ts", content: "const n: number = 'wrong'" },
+    { name: "next.config.mts", content: "export default {}" },
+    { name: "tsconfig.json", content: '{"compilerOptions":{"checkJs":true}}' },
+    { name: "packages/core/tsconfig.build.json", content: "{}" },
+    { name: "jsconfig.json", content: '{"compilerOptions":{"checkJs":true}}' },
+    { name: "next.config.mjs", content: "export default { typescript: { tsconfigPath: 'types.json' } }" },
+    { name: "components/Pure.js", content: "// @ts-check\nconst n = 1;" },
+    { name: "package.json", content: '{"dependencies":{"next":"16.4.6"},"devDependencies":{"typescript":"5.9.3"}}' },
+    { name: "package.json", content: '{"dependencies":{"next":"16.4.6"},"scripts":{"typecheck":"tsc --noEmit"}}' },
+    { name: "package.json", content: '{"dependencies":{"vite":"8"}}' },
+  ])("retains the requested typecheck for $name", async (file) => {
+    const failure = { check: "typecheck", passed: false, exitCode: 2, output: "Typecheck failed" };
+    runPreviewHostQualityGate.mockResolvedValue({
+      ...okResponse([failure]), firstFailureCheck: "typecheck",
+    });
+    const gate = await runQualityGateChecks({
+      ...baseParams,
+      files: [...jsNextFiles.filter((entry) => entry.name !== file.name), file],
+      checks: ["typecheck"],
+    });
+    expect(runPreviewHostQualityGate).toHaveBeenCalledWith(
+      expect.objectContaining({ checks: ["typecheck"] }),
+    );
+    expect(gate.firstFailureCheck).toBe("typecheck");
+  });
+
   it("keeps an early-return install failure as a real failure, not unavailable", async () => {
     // The verify lane stops before the canonical checks when `install` fails.
     // That response is legitimately incomplete but already red (and often

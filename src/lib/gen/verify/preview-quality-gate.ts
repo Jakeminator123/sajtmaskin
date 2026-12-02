@@ -1,7 +1,7 @@
 /**
  * Shared quality gate executed through preview-host's isolated verify lane.
- * Default F2 design-preview gate: typecheck only (since 2026-04-23).
- * `build` is reserved for F3 (`integrationsBuild`).
+ * Default F2 design-preview gate: typecheck TypeScript projects and build
+ * JavaScript-only Next projects. F3 keeps the full build requirement.
  * Manifest `config/ai_models/manifest.json` (`qualityGateTiers`) is the
  * source of truth. Lint and other checks are available via explicit
  * `checks` override.
@@ -22,6 +22,7 @@ import { getPreviewHostBaseUrl } from "@/lib/gen/preview/tier2-config";
 import { hasTraversalSegment } from "@/lib/utils/path-utils";
 import { getServerEnv } from "@/lib/env";
 import { isAffirmativeEnvValue } from "@/lib/env-affirmative";
+import { parsePackageJsonRecord } from "@/lib/gen/validation/package-tree-compat";
 
 export type QualityGateCheckResult = {
   check: string;
@@ -83,6 +84,48 @@ export const QUALITY_GATE_COMMANDS: Record<QualityGateCheck, string> = {
   lint: "node ./node_modules/eslint/bin/eslint.js . --format stylish --no-color",
   build: "node ./node_modules/next/dist/bin/next build",
 };
+
+export function resolveProjectQualityGateChecks(
+  checks: readonly QualityGateCheck[],
+  filesJson: Record<string, string>,
+): readonly QualityGateCheck[] {
+  if (!checks.includes("typecheck") || !filesJson["package.json"]) return checks;
+
+  const pkg = parsePackageJsonRecord(filesJson["package.json"]);
+  const dependencies = {
+    ...(pkg?.dependencies as Record<string, unknown>),
+    ...(pkg?.devDependencies as Record<string, unknown>),
+    ...(pkg?.peerDependencies as Record<string, unknown>),
+    ...(pkg?.optionalDependencies as Record<string, unknown>),
+  };
+  if (typeof dependencies.next !== "string" || !dependencies.next.trim() || "typescript" in dependencies) {
+    return checks;
+  }
+  const scripts = pkg?.scripts;
+  if (scripts && typeof scripts === "object" && (
+    "typecheck" in scripts || "type-check" in scripts ||
+    Object.values(scripts).some((script) => typeof script === "string" && /\btsc\b/.test(script))
+  )) return checks;
+
+  const files = Object.entries(filesJson);
+  const hasJavaScriptRoutes = files.some(([path]) =>
+    /^(?:src\/)?(?:app\/(?:.*\/)?(?:page|layout|route)|pages\/.+)\.jsx?$/.test(path),
+  );
+  const hasTypeScriptIntent = files.some(([path, content]) =>
+    /\.(?:tsx?|mts|cts)$/i.test(path) ||
+    /(?:^|\/)tsconfig(?:\.[^/]+)?\.json$/i.test(path) ||
+    (/(?:^|\/)jsconfig\.json$/i.test(path) && /"checkJs"\s*:\s*true\b/.test(content)) ||
+    (/^next\.config\.(?:mjs|cjs|js)$/.test(path) && /\btsconfigPath\b/.test(content)) ||
+    (/\.(?:jsx?|mjs|cjs)$/i.test(path) && /@ts-check\b/.test(content)),
+  );
+  if (!hasJavaScriptRoutes || hasTypeScriptIntent) return checks;
+
+  // The host can compile JavaScript and report real syntax, bundling and
+  // environment failures. Keep its actual build receipt and run it only once.
+  return checks.includes("build")
+    ? [...new Set(checks.filter((check) => check !== "typecheck"))]
+    : [...new Set(checks.map((check) => check === "typecheck" ? "build" : check))];
+}
 
 /**
  * Requested canonical checks that the verify lane never reported back.
@@ -169,12 +212,16 @@ export async function runQualityGateChecks(params: {
       .filter((file) => isSafeRelativePath(file.name))
       .map((file) => [file.name, file.content]),
   );
+  // An omitted or duplicate file can change how a project should be checked.
+  const checks = Object.keys(filesJson).length === params.files.length
+    ? resolveProjectQualityGateChecks(params.checks, filesJson)
+    : params.checks;
 
   const verify = await runPreviewHostQualityGate({
     chatId: params.chatId,
     versionId: params.versionId,
     filesJson,
-    checks: params.checks,
+    checks,
     verifyDeadlineEpochMs: params.verifyDeadlineEpochMs,
   });
 
@@ -196,7 +243,7 @@ export async function runQualityGateChecks(params: {
   // answered, so an immediate retry against the same host returns the same
   // incomplete answer.
   if (!verify.results.some((result) => !result.passed)) {
-    const missing = missingRequestedChecks(params.checks, verify.results);
+    const missing = missingRequestedChecks(checks, verify.results);
     if (missing.length > 0) {
       throw new QualityGateUnavailableError(
         `Quality gate returned an incomplete result: ${missing.join(", ")} missing from the verify response.`,
@@ -324,7 +371,7 @@ export async function runQualityGateOnExportable(params: {
   jobFinishedAt: string | null;
 } | null> {
   if (!isQualityGateConfigured()) return null;
-  const files = exportableToQualityGateFiles(params.exportable);
+  const files = params.exportable.map(({ path, content }) => ({ name: path, content }));
   return runQualityGateChecks({
     chatId: params.chatId,
     versionId: params.versionId,
