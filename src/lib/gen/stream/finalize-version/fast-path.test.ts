@@ -1062,6 +1062,27 @@ describe("complete candidate before semantic verification", () => {
     expect(content).toContain("790 kr");
   });
 
+  it.each(["&", "&amp;", "&#x26;"])("preserves the saved CDN photo during a deep price edit with JSX %s", async (separator) => {
+    const approved = "https://images.unsplash.com/photo-approved?w=1440&q=80";
+    const photo = linjePhoto.replace("https://example.com/linje-approved.jpg", approved.replace("&", separator));
+    const request = photoFollowUp("Ändra priset i hero till 790 kr.", renderFixture(photo));
+    expect(request.buildSpec.changeScope).toBe("copy");
+    expect(request.finalizePath.runDeepPath).toBe(true);
+    const fetchMock = vi.fn(async () => Response.json({ results: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { content, path } = resultPage(await runFinalizeFastPath({
+        ...params("followup"), ...request, previousFiles: [renderFixture(photo, "690 kr")],
+      }));
+      expect(collectJsxImageSources({ name: path, content })[0]?.url).toBe(approved);
+      expect(content).toContain("790 kr");
+      expect(content).toContain(approved.replace("&", separator));
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("preserves an attached standalone credit through copy edits and clears it after a replacement or removal", async () => {
     const orderId = "Dwu85P9SOIk";
     const fetchMock = vi.fn(async (input: string | URL) => {

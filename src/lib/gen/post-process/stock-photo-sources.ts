@@ -63,6 +63,12 @@ function editJsx(
   return content;
 }
 
+function savedPhotoUrls(name: string, content: string | undefined) {
+  if (!content || !/<(?:img|Image)\b/.test(content)) return new Set<string>();
+  const refs = collectJsxImageSources({ name, content });
+  return new Set(refs.filter((ref) => !ref.legacyScalar).map((ref) => ref.url));
+}
+
 export function markDirectPriorityStockPhotos(
   content: string,
   previousFiles: readonly CodeFile[] = [],
@@ -71,38 +77,41 @@ export function markDirectPriorityStockPhotos(
   const choices = explicitStockPhotoChoices(originalPrompt);
   if (!content.includes("images.unsplash.com") && !choices.length) return content;
   const previous = new Map(previousFiles.map((file) => [file.path, file.content]));
-  return editJsx(content, ({ name }, refs) => refs.flatMap((ref) => {
-    const stock = ref.stockSlot;
-    if (!stock) return [];
-    const role = readStockPhotoRole(stock.role) ??
-      (stock.priority && !/(?:\blogo\b|\bemblem\b|\bordmärke\b)/i.test(ref.alt) ? "hero" : undefined);
-    const direct = trustedUnsplashUrl(ref.url, "images.unsplash.com");
-    const referencedIds = readExplicitUnsplashPhotoIds(ref.url);
-    const explicit = choices.find(({ id, role: target }) => (!role || !target || role === target) &&
-      (ref.url === id || direct?.pathname === `/photo-${id}` || referencedIds.includes(id)));
-    if (explicit) {
-      const params = new URLSearchParams({ role: explicit.role ?? role ?? "gallery-lead", preferred: explicit.id });
+  return editJsx(content, ({ name }, refs) => {
+    let savedUrls: ReadonlySet<string> | undefined;
+    return refs.flatMap((ref) => {
+      const stock = ref.stockSlot;
+      if (!stock) return [];
+      const role = readStockPhotoRole(stock.role) ??
+        (stock.priority && !/(?:\blogo\b|\bemblem\b|\bordmärke\b)/i.test(ref.alt) ? "hero" : undefined);
+      const direct = trustedUnsplashUrl(ref.url, "images.unsplash.com");
+      const referencedIds = readExplicitUnsplashPhotoIds(ref.url);
+      const explicit = choices.find(({ id, role: target }) => (!role || !target || role === target) &&
+        (ref.url === id || direct?.pathname === `/photo-${id}` || referencedIds.includes(id)));
+      if (explicit) {
+        const params = new URLSearchParams({ role: explicit.role ?? role ?? "gallery-lead", preferred: explicit.id });
+        return [{ span: ref, value: `/placeholder.svg?${params}` }];
+      }
+      if (role && choices.some((choice) => choice.role === role) && ref.url.startsWith("/placeholder.svg?")) {
+        const params = new URLSearchParams(ref.url.slice("/placeholder.svg?".length));
+        if (params.get("role") === role) return [];
+        params.set("role", role);
+        return [{ span: ref, value: `/placeholder.svg?${params}` }];
+      }
+      // Supplied links and the matching saved slot bypass the stock-photo adapter.
+      if (!role || !direct?.pathname.startsWith("/photo-") || originalPrompt.includes(ref.url) ||
+          (savedUrls ??= savedPhotoUrls(name, previous.get(name))).has(ref.url)) return [];
+      const params = new URLSearchParams({
+        role,
+        source: direct.href,
+        text: stock.subject ?? ref.alt,
+        width: String(stock.width ?? direct.searchParams.get("w") ?? ""),
+        height: String(stock.height ?? direct.searchParams.get("h") ?? ""),
+        avoid: stock.avoid ?? "",
+      });
       return [{ span: ref, value: `/placeholder.svg?${params}` }];
-    }
-    if (role && choices.some((choice) => choice.role === role) && ref.url.startsWith("/placeholder.svg?")) {
-      const params = new URLSearchParams(ref.url.slice("/placeholder.svg?".length));
-      if (params.get("role") === role) return [];
-      params.set("role", role);
-      return [{ span: ref, value: `/placeholder.svg?${params}` }];
-    }
-    // Supplied links and the matching saved slot bypass the stock-photo adapter.
-    if (!role || !direct?.pathname.startsWith("/photo-") || originalPrompt.includes(ref.url) ||
-        previous.get(name)?.includes(ref.url)) return [];
-    const params = new URLSearchParams({
-      role,
-      source: direct.href,
-      text: stock.subject ?? ref.alt,
-      width: String(stock.width ?? direct.searchParams.get("w") ?? ""),
-      height: String(stock.height ?? direct.searchParams.get("h") ?? ""),
-      avoid: stock.avoid ?? "",
     });
-    return [{ span: ref, value: `/placeholder.svg?${params}` }];
-  }));
+  });
 }
 
 export function applyStockPhotoFallback(content: string) {
@@ -233,8 +242,9 @@ function savedPicture(file: string, ref: PhotoRef, photo = ref.stockSlot.photo) 
 function searchTargets(content: string, previous: Map<string, string>, orders: string[]) {
   const candidates: Array<{ key: string; role?: string }> = [];
   editJsx(content, ({ name }, refs) => {
+    const savedUrls = savedPhotoUrls(name, previous.get(name));
     for (const ref of refs.filter(isPhotoRef)) {
-      if (previous.get(name)?.includes(ref.url)) continue;
+      if (savedUrls.has(ref.url)) continue;
       const placeholder = ref.url.startsWith("/placeholder.svg?");
       if (!placeholder && !trustedUnsplashUrl(ref.url, "images.unsplash.com")) continue;
       candidates.push({ key: JSON.stringify([name, ref.start]), role: photoRole(ref) });
