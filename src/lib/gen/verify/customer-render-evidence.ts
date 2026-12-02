@@ -1,4 +1,6 @@
-import { emailLiterals, readCustomerContactOrder } from "@/lib/builder/customer-contact-order";
+import {
+  emailLiterals, normalizeTelephone, orderedPhoneLiterals, phoneLiterals, readCustomerContactOrder,
+} from "@/lib/builder/customer-contact-order";
 import { assessCustomerMotion, createCustomerMotionPlan, type CustomerMotionEvidence, type CustomerMotionPlan } from "./customer-motion-contract";
 
 export type CustomerRenderCheck = {
@@ -671,7 +673,15 @@ export function requiredContactLiterals(prompt: string): string[] {
   return Array.from(new Set([
     ...preservedContactLiterals(prompt).filter((address) => !order.suppresses(address)),
     ...order.visible.map(({ address }) => address.toLowerCase()),
+    ...orderedPhoneLiterals(prompt),
   ]));
+}
+
+function telephoneLinks(content: string): Set<string> {
+  return new Set(Array.from(
+    content.matchAll(/\bhref\s*=\s*(?:\{\s*)?["'`]tel:([^"'\x60\n]+)["'`]/giu),
+    ([, target]) => normalizeTelephone(target),
+  ));
 }
 
 export function customerContactRegressed(
@@ -681,12 +691,24 @@ export function customerContactRegressed(
 ): boolean {
   const protectedContacts = requiredContactLiterals(prompt);
   if (!protectedContacts.length) return false;
+  const protectedEmails = protectedContacts.filter((value) => value.includes("@"));
+  const protectedPhones = protectedContacts.filter((value) => !value.includes("@")).map(normalizeTelephone);
   const afterByPath = new Map(after.map((file) => [file.path, file.content]));
   return before.some((file) => {
+    const updated = afterByPath.get(file.path) ?? "";
     const previous = emailLiterals(file.content);
-    const current = new Set(emailLiterals(afterByPath.get(file.path) ?? ""));
+    const current = new Set(emailLiterals(updated));
     // A fixer should never delete this customer's contact while repairing a
     // different defect. Preserve its individual file placements.
-    return protectedContacts.some((email) => previous.includes(email) && !current.has(email));
+    if (protectedEmails.some((email) => previous.includes(email) && !current.has(email))) return true;
+    if (!protectedPhones.length) return false;
+    const beforePhones = new Set(phoneLiterals(file.content).map(normalizeTelephone));
+    const afterPhones = new Set(phoneLiterals(updated).map(normalizeTelephone));
+    const beforeLinks = telephoneLinks(file.content);
+    const afterLinks = telephoneLinks(updated);
+    return protectedPhones.some((phone) =>
+      (beforePhones.has(phone) && !afterPhones.has(phone)) ||
+      (beforeLinks.has(phone) && !afterLinks.has(phone)),
+    );
   });
 }

@@ -5,6 +5,14 @@ export type CustomerContactRequirement = {
 };
 
 const EMAIL = /[a-z0-9.!#$%&'*+/=?^_{}|~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+/gi;
+const PHONE = /(?<![\p{L}\d+])(?:\+\d|\(?\d)[\d(). \t\u00a0\u202f-]{5,30}\d(?![\p{L}\d@])/gu;
+const PHONE_FIELD = String.raw`(?<![\p{L}\d])(?:(?:kontakt)?telefon(?:nummer|numret|en)?|mobil(?:nummer|numret)?|tel|telephone(?: number)?|phone(?: number)?)(?![\p{L}\d])`;
+const DIAL_INSTRUCTION = String.raw`(?<![\p{L}\d])(?:ring(?:a)?\s+(?:oss|mig)\s+på|call\s+(?:us|me)\s+at|tel:)`;
+const PHONE_VALUE = new RegExp(PHONE_FIELD, "iu");
+const PHONE_VIA = new RegExp(DIAL_INSTRUCTION, "iu");
+const PHONE_LABEL = new RegExp(`(?:${PHONE_FIELD}|${DIAL_INSTRUCTION})` + String.raw`\.?\s*(?:(?:är|is)\s+)?[:–-]?\s*["'“]?\s*$`, "iu");
+const PHONE_DIRECTIVE = /(?<![\p{L}\d])(?:använd|ange|sätt|behåll|use|set|keep)\b/iu;
+const NEGATED_PHONE_DISPLAY = /(?<![\p{L}\d])(?:lägg\s+inte\s+till|(?:länka|publicera|använd|ange|sätt|behåll)\s+inte|(?:do not|don['’]t)\s+(?:add|display|include|link|use|set|keep)|(?:ingen|inget|utan|no|without)\s+(?:telefon(?:nummer)?|phone(?: number)?))\b/iu;
 const CONTACT_VALUE = /kontakt(?:mejl|mail|adress)|e-?post(?:adress)?|mejl(?:adress|en)?|mail(?:adress|en)?|\bemail(?: address)?\b|contact (?:email|address)/i;
 const CONTACT_VIA = /\b(?:kontakt via|kontakt(?:a)? oss (?:via|på)|contact (?:us )?(?:via|at|by email))\b/i;
 const DISPLAY = /(?<![\p{L}\d])(?:visa|skriv ut|publicera|länka|lägg till|render|display|show|list|include|make visible)\b/iu;
@@ -24,6 +32,15 @@ function literalAddresses(text: string): string[] {
   return Array.from(new Set(Array.from(text.matchAll(EMAIL), ([address]) => address)));
 }
 
+export function normalizeTelephone(value: string): string {
+  return value.replace(/[(). \t\u00a0\u202f-]/g, "");
+}
+
+export function phoneLiterals(text: string): string[] {
+  return Array.from(new Set(Array.from(withoutEmailLiterals(text).matchAll(PHONE), ([value]) => value)
+    .filter((value) => /^\+?\d{7,15}$/.test(normalizeTelephone(value)))));
+}
+
 export function emailLiterals(text: string): string[] {
   return literalAddresses(text).map((address) => address.toLowerCase());
 }
@@ -33,43 +50,69 @@ export function withoutEmailLiterals(text: string): string {
   return text.replace(EMAIL, " ");
 }
 
-function explicitlyDisplaysContact(text: string): boolean {
+function explicitlyDisplaysEmail(text: string): boolean {
   const wording = withoutEmailLiterals(text);
   return CONTACT_VIA.test(wording) || (DISPLAY.test(wording) && (CONTACT_VALUE.test(wording) || CLICKABLE.test(wording)));
 }
 
-/** Address requirements are grounded in the current customer order, including quoted intent evidence. */
-export function readCustomerContactOrder(prompt: string, requestedQuotes: readonly string[] = []) {
-  const order = prompt.normalize("NFC");
-  const quotes = requestedQuotes.map((quote) => quote.normalize("NFC")).filter((quote) => quote && order.includes(quote));
-  const required = new Map<string, CustomerContactRequirement>();
-  const suppressed = new Set<string>();
-  let suppressAll = false;
-  const clauses = order.split(/[\n;!?]+|[.]\s+(?=\p{L})/u).flatMap((clause) => {
+function labeledPhones(text: string, values: readonly string[]): string[] {
+  return values.filter((value) => PHONE_LABEL.test(text.slice(0, text.indexOf(value))));
+}
+
+function phoneReplacementDestinations(clause: string, replacements: RegExpExecArray[]): string[] {
+  for (const replacement of replacements.toReversed()) {
+    const tail = clause.slice(replacement.index + replacement[0].length);
+    const phones = phoneLiterals(tail);
+    const labeled = labeledPhones(tail, phones);
+    if (labeled.length) return labeled;
+    const [phone] = phones;
+    if (phones.length === 1 && tail.replace(/^["'“]\s*/u, "").startsWith(phone)
+        && PHONE_VALUE.test(clause.slice(0, replacement.index))) return phones;
+  }
+  return [];
+}
+
+function contactClauses(order: string, literals: (text: string) => string[]) {
+  return order.split(/[\n;!?]+|[.]\s+(?=\p{L})/u).flatMap((clause) => {
     const parts = clause.split(START_NEW_DIRECTIVE);
     const [prefix, directive] = parts;
-    // A fronted place qualifier belongs to its directive after the comma:
-    // "On the contact page, show the email address".
+    // A fronted place qualifier belongs to its directive after the comma.
     if (directive && /^(?:på|i|on|at|in)\s+/i.test(prefix.trim()) &&
-        !literalAddresses(prefix).length && !DISPLAY.test(prefix) && !REMOVE.test(prefix) && !REPLACE.test(prefix)) {
+        !literals(prefix).length &&
+        !DISPLAY.test(prefix) && !REMOVE.test(prefix) && !REPLACE.test(prefix)) {
       return [prefix + ", " + directive, ...parts.slice(2)];
     }
     return parts;
   });
+}
 
-  for (const clause of clauses) {
+function readContactOrder(prompt: string, requestedQuotes: readonly string[], kind: "email" | "phone") {
+  const isPhone = kind === "phone";
+  const literals = isPhone ? phoneLiterals : literalAddresses;
+  const keyOf = isPhone ? normalizeTelephone : (value: string) => value.toLowerCase();
+  const order = prompt.normalize("NFC");
+  const quotes = requestedQuotes.map((quote) => quote.normalize("NFC")).filter((quote) => quote && order.includes(quote));
+  const required = new Map<string, { value: string; source: string; requireLink: boolean }>();
+  const suppressed = new Set<string>();
+  let suppressAll = false;
+
+  for (const clause of contactClauses(order, literals)) {
     const wording = withoutEmailLiterals(clause);
     if (OTHER_ROLE.test(wording)) continue;
-    const addresses = literalAddresses(clause);
-    const isContact = CONTACT_VALUE.test(wording) || CONTACT_VIA.test(wording) || CLICKABLE.test(wording);
+    const addresses = literals(clause);
+    const isContact = isPhone
+      ? PHONE_VALUE.test(wording) || PHONE_VIA.test(wording)
+      : CONTACT_VALUE.test(wording) || CONTACT_VIA.test(wording) || CLICKABLE.test(wording);
 
     const structuredOnly = STRUCTURED_ONLY.test(wording);
-    if ((REMOVE.test(wording) || structuredOnly) && (isContact || addresses.length || (structuredOnly && required.size))) {
+    const removal = REMOVE.test(wording) || (isPhone && NEGATED_PHONE_DISPLAY.test(wording));
+    if ((removal || structuredOnly) && (isContact || addresses.length || (structuredOnly && required.size))) {
+      if (isPhone && !isContact && !structuredOnly && !addresses.some((value) => required.has(keyOf(value)))) continue;
       if (!addresses.length) {
         suppressAll = true;
         required.clear();
       }
-      for (const address of addresses.map((value) => value.toLowerCase())) {
+      for (const address of addresses.map(keyOf)) {
         suppressed.add(address);
         required.delete(address);
       }
@@ -80,8 +123,13 @@ export function readCustomerContactOrder(prompt: string, requestedQuotes: readon
     if (REPLACE.test(wording) && isContact) {
       if (NEGATED_REPLACE.test(wording)) continue;
       // Only a stated destination is a replacement. A lone old value is not a request to show it.
-      const replacement = Array.from(clause.matchAll(/\b(?:till|to|med|with)\s+/gi)).at(-1);
-      const destinations = replacement ? literalAddresses(clause.slice(replacement.index + replacement[0].length)) : [];
+      const replacements = [...clause.matchAll(/\b(?:till|to|med|with)\s+/gi)];
+      const replacement = replacements.at(-1);
+      const destinations = isPhone
+        ? phoneReplacementDestinations(clause, replacements)
+        : replacement ? literals(clause.slice(replacement.index + replacement[0].length)) : [];
+      // A phone replacement with more than one stated destination is ambiguous.
+      if (isPhone && destinations.length > 1) continue;
       if (destinations.length) {
         selected = destinations;
       } else {
@@ -93,30 +141,49 @@ export function readCustomerContactOrder(prompt: string, requestedQuotes: readon
         if (!CONTACT_DESTINATION_COLON.test(prefix) || !CONTACT_DESTINATION_END.test(suffix) ||
             OLD_CONTACT_VALUE.test(prefix) || DISCARDED_CONTACT_VALUE.test(prefix)) continue;
       }
-      const upcoming = new Set(selected.map((value) => value.toLowerCase()));
-      for (const previous of addresses.map((value) => value.toLowerCase())) {
+      const upcoming = new Set(selected.map(keyOf));
+      for (const previous of addresses.map(keyOf)) {
         if (upcoming.has(previous)) continue;
         suppressed.add(previous);
         required.delete(previous);
       }
-    } else if (!explicitlyDisplaysContact(clause)) {
-      selected = quotes.filter((quote) => clause.includes(quote) && explicitlyDisplaysContact(quote)).flatMap(literalAddresses);
+    } else if (isPhone) {
+      const display = DISPLAY.test(wording) || PHONE_DIRECTIVE.test(wording) || PHONE_VIA.test(wording);
+      if (!display || !isContact || DISCARDED_CONTACT_VALUE.test(wording)) continue;
+      selected = labeledPhones(clause, addresses);
+    } else if (!explicitlyDisplaysEmail(clause)) {
+      selected = quotes.filter((quote) => clause.includes(quote) && explicitlyDisplaysEmail(quote)).flatMap(literalAddresses);
     }
 
     for (const address of selected) {
-      const key = address.toLowerCase();
+      const key = keyOf(address);
       suppressed.delete(key);
-      required.set(key, { address, source: clause, requireMailto: CONTACT_VIA.test(wording) || CLICKABLE.test(wording) });
+      required.set(key, { value: address, source: clause, requireLink: CONTACT_VIA.test(wording) || CLICKABLE.test(wording) });
     }
   }
 
   return {
     visible: Array.from(required.values()),
     suppresses(address: string) {
-      const key = address.toLowerCase();
+      const key = keyOf(address);
       return !required.has(key) && (suppressAll || suppressed.has(key));
     },
   };
+}
+
+/** Address requirements are grounded in the current customer order, including quoted intent evidence. */
+export function readCustomerContactOrder(prompt: string, requestedQuotes: readonly string[] = []) {
+  const { visible, suppresses } = readContactOrder(prompt, requestedQuotes, "email");
+  return {
+    visible: visible.map(({ value, source, requireLink }): CustomerContactRequirement =>
+      ({ address: value, source, requireMailto: requireLink })),
+    suppresses,
+  };
+}
+
+/** Protect only phone numbers explicitly ordered as public contact details. */
+export function orderedPhoneLiterals(prompt: string): string[] {
+  return readContactOrder(prompt, [], "phone").visible.map(({ value }) => value);
 }
 
 export function formatCustomerContactOrderForPrompt(prompt: string, requestedQuotes: readonly string[] = []): string | undefined {
