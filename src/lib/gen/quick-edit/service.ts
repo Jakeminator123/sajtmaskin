@@ -13,6 +13,7 @@ import {
 } from "@/lib/gen/preview/preview-session";
 import { isStructuralQuickEditPath } from "./guards";
 import { applyQuickEdits } from "./apply";
+import { quickEditDesignPlanProjection } from "./design-plan";
 import { QuickEditBaseChangedError, type QuickEditFailureReason, type QuickEditOp } from "./types";
 
 export type QuickEditPreviewMode = "patched" | "restarted" | "booted" | "recreated" | "resumed";
@@ -91,6 +92,7 @@ export async function runQuickEdit(params: {
   if (!applied.ok) {
     return { ok: false, reason: applied.reason, message: applied.message };
   }
+  const projectDesignPlan = quickEditDesignPlanProjection(params.baseFiles, applied.files, applied.changedPaths);
 
   const parentVersionId =
     baseVersion.edit_kind === "quick_edit" && baseVersion.parent_version_id
@@ -152,6 +154,7 @@ export async function runQuickEdit(params: {
         parentVersionId,
         sourceVersionId: baseVersion.id,
         sourceFilesRevision: params.baseFilesRevision,
+        ...(projectDesignPlan && { projectQuickEditDesignPlan: projectDesignPlan }),
         ...(params.requirePreferredBase ? { requirePreferredQuickEditBase: true } : {}),
         lifecycleStage,
         selectedDossierEnvKeys,

@@ -1,4 +1,5 @@
 import { isTermFullyNegated } from "@/lib/builder/prompt-negation";
+import { proposesBooking } from "../build-spec/design-exclusions";
 import type { ScaffoldVariant } from "../scaffold-variants";
 import type { DynamicContextOptions } from "./types";
 
@@ -15,6 +16,10 @@ export function hasRawPaletteDirection(prompt: string): boolean {
   return prompt
     .split(/[.!?;\n]/u)
     .some((clause) => RAW_COLOR_ROLE.test(clause) && RAW_COLOR.test(clause));
+}
+
+export function hasRawTypographyDirection(prompt: string): boolean {
+  return /(?<!\p{L})(?:typsnitt\p{L}*|font family|fonts?)(?!\p{L})/iu.test(prompt);
 }
 
 // A website variant may arrange supplied commercial content, never commission
@@ -55,13 +60,17 @@ export function projectInitVariant(
 ): ScaffoldVariant {
   const palette = brief?.visualDirection?.colorPalette;
   const typography = brief?.visualDirection?.typography;
-  const fontWasSpecified = Boolean(typography?.headings || typography?.body ||
-    /(?<!\p{L})(?:typsnitt\p{L}*|font family|fonts?)(?!\p{L})/iu.test(userPrompt));
+  const designPlan = buildSpec?.designPlan;
+  const decision = (aspect: "typography" | "palette") =>
+    designPlan?.sectionDecisions.some((item) => item.aspect === aspect);
+  const fontWasSpecified = Boolean(hasRawTypographyDirection(userPrompt) || decision("typography") ||
+    (!designPlan && (typography?.headings || typography?.body)));
   const hasPalette = Boolean(
     lockedColorPalette ||
     (colorModeHint && colorModeHint !== variant.colorMode) ||
     hasRawPaletteDirection(userPrompt) ||
-    Object.values(palette ?? {}).some(Boolean) ||
+    decision("palette") ||
+    (!designPlan && Object.values(palette ?? {}).some(Boolean)) ||
     Object.values(themeOverride ?? {}).some(Boolean),
   );
   const marketing = ["portfolio", "landing-page", "saas-landing"].includes(variant.scaffoldId);
@@ -91,6 +100,7 @@ export function projectInitVariant(
       })
     : [];
   const keep = (line: string) =>
+    !(designPlan?.excludedCapabilities.includes("booking") && proposesBooking(line)) &&
     !(hasPalette && PALETTE_CUE.test(line)) &&
     !(buildSpec?.initBuildChoices?.heroChoice && /\b(?:hero|above[- ]the[- ]fold)\b/i.test(line)) &&
     !unrequestedCues.some(({ cue }) => cue.test(line));
