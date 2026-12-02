@@ -15,6 +15,36 @@ const inferredFlags = {
   "theme-toggle": "needsThemeToggle",
 } as const;
 
+const structuralCapabilities: Partial<Record<
+  NonNullable<CustomerIntent["structuralEdits"]>[number]["kind"], readonly string[]
+>> = {
+  video: ["video-embed"],
+  form: ["contact-form", "newsletter-subscribe"],
+  "visual-3d": ["visual-3d", "physics-3d", "spatial-canvas"],
+  map: ["map-display"],
+};
+
+/** An edit of existing JSX does not remove a capability across every route. */
+export function resolveScopedStructuralCapabilities(intent: CustomerIntent | null): ReadonlySet<string> {
+  const edits = intent?.structuralEdits ?? [];
+  const scoped = new Set(edits.flatMap((edit) => structuralCapabilities[edit.kind] ?? []));
+  for (const claim of intent?.excluded ?? []) {
+    const capability = claim.capability && resolveCustomerCapabilityId(claim.capability);
+    if (!capability || !scoped.has(capability)) continue;
+    const quote = claim.evidence.normalize("NFC");
+    const relatesToEdit = edits.some(({ evidence, kind }) => {
+      const editQuote = evidence.normalize("NFC");
+      return structuralCapabilities[kind]?.includes(capability) &&
+        (quote.includes(editQuote) || editQuote.includes(quote));
+    });
+    if (!relatesToEdit) {
+      scoped.delete(capability);
+      if (capability === "visual-3d") scoped.delete("physics-3d");
+    }
+  }
+  return scoped;
+}
+
 /** Conservative guard for literal exclusions when the model is unavailable. */
 export function detectLiteralCustomerExclusions(prompt: string): string[] {
   return [
