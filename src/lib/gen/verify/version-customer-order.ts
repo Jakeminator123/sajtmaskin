@@ -25,7 +25,7 @@ function parseTimestampMs(value: string | Date | null | undefined): number | nul
   return Number.isFinite(ms) ? ms : null;
 }
 
-function extractRealUserRequest(message: LiveReviewUserMessage | undefined): string | null {
+export function extractRealUserRequest(message: LiveReviewUserMessage | undefined): string | null {
   if (!message || message.role !== "user") return null;
   const uiParts = (Array.isArray(message.uiParts)
     ? message.uiParts

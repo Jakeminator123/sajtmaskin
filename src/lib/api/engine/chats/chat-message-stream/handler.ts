@@ -759,6 +759,7 @@ export async function handleMessageStreamRequest(
         if (hasFollowUpBase) {
           const followUpFileContext = buildFollowUpFileContextDecision({
             message: followUpIntentMessage,
+            submittedOrder: parsedMeta.buildOrder ? message : undefined,
             previousFiles,
             followUpIntent,
             skipIntentClassification,

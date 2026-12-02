@@ -289,6 +289,23 @@ describe("wrapper and held core", () => {
     expect(mocks.crawl.mock.calls[0][0]).not.toHaveProperty("customerRenderBefore");
   });
 
+  it("keeps live data outstanding on the F2 receipt when the browser check is skipped", async () => {
+    mocks.version.mockResolvedValue({ ...version, message_id: "result",
+      files_json: JSON.stringify([{ path: "lib/stocks.ts", content: "export const demoQuotes = [90];" }]) });
+    mocks.chat.mockResolvedValue({ id: "c1", messages: [
+      { id: "u", role: "user", content: "Visa aktiekurser i realtid." },
+      { id: "result", role: "assistant", content: "Design" },
+    ] });
+    mocks.crawl.mockResolvedValue({ ...clean, skipped: true, skippedReason: "playwright_unavailable" });
+    expect(await runVersionProductPostcheck(input)).toMatchObject({
+      kind: "result", result: { productBlocked: false, customerRender: { status: "unverified",
+        behaviors: [{ kind: "live_market_data", route: null, status: "unverified" }] } },
+    });
+    expect(mocks.crawl).toHaveBeenCalledWith(expect.objectContaining({
+      customerRenderPlan: expect.objectContaining({ marketData: "demo_only" }),
+    }));
+  });
+
   it("uses the marked route and SVG from the order pinned to this file revision", async () => {
     const previewUrl = session.previewUrl + "/12345678-4321-4abc-8012-bbbbbbbbbbbb";
     mocks.session.mockResolvedValue({ ...session, previewUrl });

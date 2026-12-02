@@ -89,6 +89,21 @@ describe("POST finalize-design", () => {
     });
   });
 
+  it("sends a requested live market feed to codegen even with zero dossiers and zero build keys", async () => {
+    getEngineChatByIdForRequest.mockResolvedValue({ id: "chat_1", project_id: null, messages: [
+      { role: "user", id: "u", content: "Anslut en verklig marknadsdatakälla." },
+      { role: "assistant", id: "a", content: "Design" },
+    ] });
+    getEngineVersionForChatByIdForRequest.mockResolvedValue({
+      version: { id: "ver_current", chat_id: "chat_1", lifecycle_stage: "design", message_id: "a" },
+    });
+    const res = await POST(request({ versionId: "ver_current" }), { params: Promise.resolve({ chatId: "chat_1" }) });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ready: true, streamMeta: { lifecycleStage: "integrations", parentVersionId: "ver_current" } });
+    expect(createDraftVersion).not.toHaveBeenCalled();
+    expect(appendF3ApprovedToSnapshot).not.toHaveBeenCalled();
+  });
+
   it("does not expose unexpected internal errors", async () => {
     const res = await POST(request({ versionId: "ver_current" }), {
       params: Promise.reject(new Error("postgres://user:secret@private-db/internal")),

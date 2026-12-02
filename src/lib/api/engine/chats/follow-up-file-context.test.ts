@@ -20,6 +20,18 @@ const previousFiles: CodeFile[] = [
 ];
 
 describe("buildFollowUpFileContextDecision", () => {
+  it("pins the existing illustration files named only in the submitted edit", () => {
+    const path = "components/ink-art.tsx";
+    const decision = buildFollowUpFileContextDecision({
+      message: "Rätta texten. Vad gick snett?",
+      submittedOrder: "Ersätt titeln i components/ink-art.tsx. Kontrollera components/nonexistent.tsx.",
+      previousFiles: [...previousFiles, { path, language: "tsx", content: "export const title = 'Old illustration title';" }],
+      followUpIntent: "clear-refine",
+    });
+    expect(decision.pinnedFiles).toContain(path);
+    expect(decision.fileContext.summary).toContain("Old illustration title");
+    expect(decision.pinnedFiles).not.toContain("components/nonexistent.tsx");
+  });
   it("pins the mounted illustration and its caller from a selected SVG path without a source line", () => {
     const files: CodeFile[] = [
       { path: "app/page.tsx", language: "tsx", content:

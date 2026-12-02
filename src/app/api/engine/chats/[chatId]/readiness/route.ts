@@ -43,7 +43,8 @@ import {
 } from "@/lib/projects/project-env-resolver";
 import { resolveSelectedDossiersWithVersionPresence } from "@/lib/gen/dossiers/version-presence";
 import { resolvePendingIntegrationDossiers } from "@/lib/gen/dossiers";
-import { deriveTier3BuildSpecForVersion } from "@/lib/integrations/tier3-readiness-gate";
+import { inspectMarketDataSource, marketDataOrderForVersion } from "@/lib/gen/verify/market-data-order";
+import { deriveTier3BuildSpecForVersion, readProductPostcheckVerdictForVersion } from "@/lib/integrations/tier3-readiness-gate";
 import { hasRequiredRealBuildKeys } from "@/lib/integrations/tier3-build-spec";
 import { readProviderContractsFromSnapshot } from "@/lib/gen/orchestration-snapshot";
 import { scopePromotionSnapshotForVersion } from "@/lib/db/promote-guard";
@@ -664,6 +665,18 @@ async function buildEngineReadiness(
   const productPostcheck = projectProductPostcheckReadiness(errorLogs);
   blockers.push(...productPostcheck.blockers);
   warnings.push(...productPostcheck.warnings);
+  const marketSource = versionFiles && marketDataOrderForVersion(chat.messages ?? [], version)
+    ? inspectMarketDataSource(versionFiles) : undefined;
+  const needsMarketFeed = Boolean(marketSource && marketSource !== "possible_source");
+  if (marketSource && !productPostcheck.warnings.some(item => item.id === "product-postcheck-market_data_unverified")) {
+    warnings.push({
+      id: "market-data-order", severity: "warning", action: "preview",
+      title: needsMarketFeed ? "Den beställda börskopplingen återstår." : "Livekurserna är obekräftade.",
+      detail: needsMarketFeed && lifecycleStage !== "integrations"
+        ? "Välj Bygg integrationer för att ansluta datakällan."
+        : "Verifiera att graferna får aktuella kurser från den beställda datakällan.",
+    });
+  }
 
   // SM-050: a post-promotion `preview:client-error` used to stay diagnostic
   // only — readiness stayed "ready" while the preview was broken. Project
@@ -760,11 +773,14 @@ async function buildEngineReadiness(
       ? undefined
       : pendingDossiers.length > 0 ||
         hasGenericProviderWork ||
+        needsMarketFeed ||
         hasRequiredRealBuildKeys(tier3Spec);
   } catch {
     hasRealBuildIntegrations = undefined;
   }
 
+  const f3Postcheck = lifecycleStage === "integrations" ? undefined
+    : await readProductPostcheckVerdictForVersion(version.id, { logs: errorLogs });
   return buildReadinessPayload({
     blockers,
     warnings,
@@ -782,6 +798,7 @@ async function buildEngineReadiness(
       featureRuntimeKeys,
       warnOnlyKeys,
       hasRealBuildIntegrations,
+      productPostcheckVerdict: f3Postcheck?.verdict,
       productPostcheckBlocksF3: productPostcheck.blocksF3,
       productPostcheckBlockedReason: productPostcheck.blockedReason,
     },

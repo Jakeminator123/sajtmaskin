@@ -50,6 +50,9 @@ describe("classifyRequestKind", () => {
   });
 
   it("detects qa-or-score without imperative edit verbs", () => {
+    expect(classifyRequestKind("Vad gick snett?", "Ändra titeln i omslagsillustrationen.").kind).not.toBe("qa-or-score");
+    expect(classifyRequestKind("Vad gick snett?", "Förklara varför titeln blev fel.").kind).toBe("qa-or-score");
+    expect(classifyRequestKind("Vad gick snett?", "Förklara hur jag kan ändra rubriken.").kind).toBe("qa-or-score");
     expect(classifyRequestKind("Hur promptar jag för parallax?").kind).toBe("qa-or-score");
     expect(classifyRequestKind("Ge ett betyg på designen?").kind).toBe("qa-or-score");
   });
@@ -115,6 +118,14 @@ describe("classifyRequestKind", () => {
 
   it("does not label imperative edits as qa", () => {
     expect(classifyRequestKind("Hur ändrar jag färgen till blå?").kind).not.toBe("qa-or-score");
+  });
+
+  it("keeps a requested correction in codegen when the customer also asks for an explanation", () => {
+    expect(classifyRequestKind("Rätta texten på omslaget. Vad gick snett?").kind).not.toBe("qa-or-score");
+    expect(classifyRequestKind("Vad gick snett? Ersätt titeln på omslaget.").kind).not.toBe("qa-or-score");
+    expect(classifyRequestKind("How did it break? Please fix the cover.").kind).not.toBe("qa-or-score");
+    expect(classifyRequestKind("Hur rättar jag texten på omslaget?").kind).toBe("qa-or-score");
+    expect(classifyRequestKind("Rätta mig om jag har fel. Vad visar omslaget?").kind).toBe("qa-or-score");
   });
 
   it("detects page-addition", () => {

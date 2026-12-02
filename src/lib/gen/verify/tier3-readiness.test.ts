@@ -13,6 +13,7 @@ const loadPlaceholderKeySet = vi.hoisted(() => vi.fn());
 const getEngineVersionErrorLogsForCategories = vi.hoisted(() => vi.fn());
 const getRunningProductPostcheckClaimForVersion = vi.hoisted(() => vi.fn());
 const getVersionById = vi.hoisted(() => vi.fn());
+const getChat = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/gen/version-manager", () => ({
   getVersionFiles,
@@ -47,7 +48,7 @@ vi.mock("@/lib/db/services/product-postcheck-runs", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/db/services/product-postcheck-runs")>()),
   getRunningProductPostcheckClaimForVersion,
 }));
-vi.mock("@/lib/db/chat-repository-pg", () => ({ getVersionById }));
+vi.mock("@/lib/db/chat-repository-pg", () => ({ getVersionById, getChat }));
 
 import {
   checkTier3ReadinessForVersion,
@@ -103,6 +104,20 @@ beforeEach(() => {
 });
 
 describe("checkTier3ReadinessForVersion (L1)", () => {
+  it("allows the F2 build, holds the demo-only F3, and releases a wired result or an explicitly requested demo", async () => {
+    const messages = [{ role: "user", id: "u", content: "Show live stock prices." }, { role: "assistant", id: "a", content: "" }];
+    getChat.mockResolvedValue({ messages });
+    getVersionById.mockResolvedValue({ id: "v2", chat_id: "chat_1", message_id: "a" });
+    const files = [{ path: "lib/stocks.ts", language: "ts", content: "export const demoQuotes = [120];" }];
+    const base = { versionId: "v2", chatId: "chat_1", projectId: null, orchestrationSnapshot: null, preloadedFiles: files };
+    const fork = { ...base, versionId: "v3", parentVersionId: "v2", requireF2Parent: true };
+    expect((await checkTier3ReadinessForVersion(base)).ready).toBe(true);
+    expect(await checkTier3ReadinessForVersion(fork)).toMatchObject({ ready: false, reason: "market_data_demo_only" });
+    expect((await checkTier3ReadinessForVersion({ ...fork, preloadedFiles: [...files,
+      { path: "app/api/quotes/route.ts", language: "ts", content: "export const GET = () => fetch(process.env.FEED!);" }] })).ready).toBe(true);
+    messages[0].content = "Visa endast demokurser.";
+    expect((await checkTier3ReadinessForVersion(fork)).ready).toBe(true);
+  });
   describe("server policy receipts across UI and F3 readiness", () => {
     const disabled = {
       category: "product_postcheck.summary",

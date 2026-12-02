@@ -126,6 +126,39 @@ describe("codegen consumes the same effective metadata without late promotion", 
     vi.clearAllMocks();
     vi.mocked(resolveOrchestrationBase).mockRejectedValue(stopAtBoundary);
   });
+  it("passes the outstanding quote order from the selected F2 parent to the actual F3 generator", async () => {
+    const input = params("freeform");
+    const revision = "a".repeat(32);
+    const marketOrder = "Koppla graferna till aktiekurser i realtid";
+    const previousFiles = [{ path: "lib/stock-quotes.ts", language: "ts", content: "export const demoQuotes = [120];" }];
+    const message = { chat_id: input.chatId, created_at: "", token_count: null };
+    input.engineChat.messages.push(
+      { ...message, id: "u", role: "user", content: marketOrder },
+      { ...message, id: "a", role: "assistant", content: "Design" },
+      { ...message, id: "later", role: "user", content: "Bygg en helt annan sida." },
+    );
+    vi.mocked(resolveOrchestrationBase).mockResolvedValue({
+      resolvedScaffold: null, routePlan: { routes: [] },
+      preGenerationContracts: { contracts: { dataMode: "none", integrations: [], envVars: [] }, unresolvedDecisions: [] },
+      buildSpec: { qualityTarget: "standard", contextPolicy: "normal" },
+    } as never);
+    vi.mocked(finalizeOrchestrationPrompts).mockResolvedValue({
+      engineSystemPrompt: "fixed prompt", variantId: null, variantTemplateReferenceAttachments: [],
+    } as never);
+    vi.mocked(buildGenerationInputPackage).mockReturnValue({} as never);
+    vi.mocked(createOwnEnginePipelineAndGenerationStream).mockImplementation(() => { throw stopAtBoundary; });
+    await expect(runCodegenTurn({
+      ...input, hasFollowUpBase: true, previousVersionId: "design", previousFilesRevision: revision, previousFiles,
+      parsedMeta: { ...input.parsedMeta, lifecycleStage: "integrations", parentVersionId: "design" },
+      f3ResolvedBaseVersionId: "design", optimizedMessage: "Bygg integrationer",
+      existingVersionsForChat: [{ id: "design", chat_id: input.chatId, message_id: "a", files_revision: revision,
+        files_json: JSON.stringify(previousFiles), version_number: 1 } as Version],
+    })).rejects.toBe(stopAtBoundary);
+    const generated = vi.mocked(createOwnEnginePipelineAndGenerationStream).mock.calls[0][0];
+    expect(generated.pipeline.prompt).toContain(marketOrder);
+    expect(generated.pipeline.prompt).not.toContain("helt annan sida");
+    expect(generated.lifecycleParentVersionId).toBe("design");
+  });
   it("passes historical excerpts only to codegen and leaves the active base intact", async () => {
     const input = params("audit");
     const request = "Sätt tillbaka loggan och behåll de nya navigatorknapparna";

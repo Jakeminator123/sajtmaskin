@@ -15,6 +15,7 @@ function renderStatus(value: unknown): value is CustomerRenderStatus {
 function renderBehavior(value: unknown): value is CustomerRenderBehavior {
   if (!value || typeof value !== "object") return false;
   const row = value as Partial<CustomerRenderBehavior>;
+  if (row.kind === "live_market_data") return row.route === null && row.status === "unverified";
   const illustration = row.kind === "illustration_text" || row.kind === "illustration_replacement" ||
     row.kind === "illustration_interaction";
   return (illustration || row.kind === "motion" || row.kind === "control" || row.kind === "framer_motion") &&
