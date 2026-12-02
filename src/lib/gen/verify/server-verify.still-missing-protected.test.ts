@@ -160,7 +160,7 @@ beforeEach(() => {
 describe("repair of an explicit homepage contact replacement", () => {
   it.each(["returns the form", "adds the contacts on the sibling", "keeps the approved scope"])("%s", async (attempt) => {
     const order = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org.";
-    const home = { ...pageFile, content: 'export default function Page(){return <section id="kontakt"><h2>Kontakt</h2><form><input /><button>Skicka</button></form></section>}' };
+    const home = { ...pageFile, content: 'export default function Page(){return <section id="kontakt"><h2>Kontakt</h2><form><input type="email" /><button>Skicka</button></form></section>}' };
     const sibling = { ...pageFile, path: "app/kontakt/page.tsx", content: "export default function Page(){return <main>Övrig kontakt</main>}" };
     const baseline = [home, sibling];
     const approved = [prepareCustomerFormReplacement(order, baseline)!.file, sibling];

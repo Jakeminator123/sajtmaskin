@@ -30,3 +30,10 @@ export class PartialFileOutputError extends Error {
     this.issues = issues;
   }
 }
+
+export class CustomerFormReplacementScopeError extends Error {
+  constructor() {
+    super("Jag kunde inte ersätta ett entydigt kontaktformulär på startsidan utan att riskera att ändra annat innehåll. Ingen ny version sparades.");
+    this.name = "CustomerFormReplacementScopeError";
+  }
+}

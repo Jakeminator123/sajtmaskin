@@ -72,7 +72,7 @@ const removeVideo: CustomerStructuralEdit = {
 
 describe("exclusive homepage form replacement", () => {
   const prompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll hela sidan /kontakt precis som den är.";
-  const contact = '<section id="kontakt"><h2>Kontakt</h2><form><input name="email" /><button>Skicka</button></form></section>';
+  const contact = '<section id="kontakt"><h2>Kontakt</h2><form><input type="email" name="email" /><button>Skicka</button></form></section>';
   const newsletter = '<section id="nyheter"><form><input name="newsletter" /></form></section>';
 
   it("replaces a confirmed source range and preserves a second form on the same page", () => {
@@ -87,14 +87,24 @@ describe("exclusive homepage form replacement", () => {
   it.each([
     ["a second order", prompt + " Lägg till ett bildgalleri.", [page(contact)]],
     ["a contrast in a keep clause", prompt + " Behåll layouten men ändra introtexten.", [page(contact)]],
+    ["an additional link-text order in a keep clause", prompt + " Behåll rubriken Kontakt och skriv Ring oss som telefonlänkens text.", [page(contact)]],
     ["an instruction about the button only", prompt.replace("kontaktformuläret", "knappen i kontaktformuläret"), [page(contact)]],
     ["ambiguous forms", prompt, [page("<main>" + contact + contact + "</main>")]],
     ["a form containing the heading", prompt, [page('<section id="kontakt"><form><h2>Kontakt</h2><input /></form></section>')]],
+    ["a search form in the contact section", prompt, [page('<section id="kontakt"><form role="search" aria-label="Sök i kontaktkatalogen"><input type="search" /></form></section>')]],
+    ["a homepage reused on another route", prompt, [
+      page(contact),
+      page("<Home />", "app/kontakt/page.tsx", 'import Home from "../page";'),
+    ]],
+    ["a homepage re-exported as another route", prompt, [
+      page(contact),
+      code("app/kontakt/page.tsx", 'export { default } from "../page";'),
+    ]],
     ["a component usable by other routes", prompt, [
       page("<Contact />", undefined, 'import Contact from "../components/contact";'),
       page(contact, "components/contact.tsx"),
     ]],
-  ])("leaves %s to the normal structural edit path", (_label, order, files) => {
+  ])("does not synthesize a replacement for %s", (_label, order, files) => {
     expect(prepareCustomerFormReplacement(order, files)).toBeNull();
   });
 });

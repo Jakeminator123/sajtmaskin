@@ -356,7 +356,7 @@ export async function tryServerRepairLoop(params: {
       fallbackFiles: codeFiles,
     });
     const repairedFiles = reinjection.files;
-    if (formReplacement && sourceFiles && customerFormReplacementDrift(formReplacement, sourceFiles, repairedFiles).length) {
+    if (sourceRef && (!sourceFiles || !formReplacement || customerFormReplacementDrift(formReplacement, sourceFiles, repairedFiles).length)) {
       warnLog("engine", "Server repair would violate the ordered homepage contact replacement", { chatId, versionId, method });
       return { promoted: false };
     }

@@ -25,7 +25,7 @@
  * `./persist-side-effects.ts`.
  */
 
-import { debugLog } from "@/lib/utils/debug";
+import { debugLog, warnLog } from "@/lib/utils/debug";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { emit as emitBusEvent } from "@/lib/logging/event-bus";
 import { observePhase, recordPhaseDuration } from "@/lib/observability/metrics";
@@ -40,10 +40,10 @@ import {
 } from "../finalize-pipeline-contract";
 import { postFinalizeQualityGateIncludesTypecheck } from "../post-finalize-policies";
 import { hasBuildBreakingVerifierFindings } from "@/lib/gen/preview/should-start-preview";
-import { customerFormReplacementDrift, prepareCustomerFormReplacement } from "@/lib/gen/context/customer-form-replacement";
+import { customerFormReplacementDrift, isExclusiveHomepageContactFormOrder, prepareCustomerFormReplacement } from "@/lib/gen/context/customer-form-replacement";
 import { findUnclosedCodeProjectFile, parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
 import { verifyAcceptedRegistrySource } from "@/lib/gen/orchestrate/source-receipt";
-import { PartialFileOutputError } from "./errors";
+import { CustomerFormReplacementScopeError, PartialFileOutputError } from "./errors";
 import { runFinalizeFastPath } from "./fast-path";
 import { getDossierById } from "@/lib/gen/dossiers/registry";
 import { selectDossiersForRequest } from "@/lib/gen/dossiers/select";
@@ -360,9 +360,14 @@ export async function finalizeAndSaveVersion(
   const { buildSpec, routePlan, orchestrationContract, resolvedScaffold, lineageHash } =
     generationInput ?? params;
   const registryBlock = generationInput?.acceptedRegistryBlock;
-  const formReplacement = previousFiles && originalPrompt && !targetVersionId && !registryBlock
+  const exclusiveFormOrder = previousFiles?.length && originalPrompt && !targetVersionId && !registryBlock &&
+    isExclusiveHomepageContactFormOrder(originalPrompt);
+  const formReplacement = exclusiveFormOrder && previousFiles && originalPrompt
     ? prepareCustomerFormReplacement(originalPrompt, previousFiles)
     : null;
+  if (exclusiveFormOrder && !formReplacement) {
+    throw new CustomerFormReplacementScopeError();
+  }
   if (previousFiles?.length && !formReplacement) {
     // Autofix can reserialize only closed fences and lose a truncated new file.
     const unclosedFile = findUnclosedCodeProjectFile(accumulatedContent);
@@ -610,7 +615,8 @@ export async function finalizeAndSaveVersion(
   if (formReplacement && previousFiles) {
     const drift = customerFormReplacementDrift(formReplacement, previousFiles, turnSummaryFiles);
     if (drift.length) {
-      throw new Error(`Finalization could not preserve the ordered homepage contact replacement: ${drift.join(", ")}`);
+      warnLog("engine", "Prepared homepage contact replacement drifted before persistence", { chatId, paths: drift });
+      throw new CustomerFormReplacementScopeError();
     }
   }
   const acceptedRegistrySource = registryBlock
