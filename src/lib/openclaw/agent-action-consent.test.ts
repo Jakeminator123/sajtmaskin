@@ -44,8 +44,7 @@ describe("resolveAgentActionConsent", () => {
     });
   });
 
-  // Texten avgör inte längre: medgivandet sätts av komposern (läge + smal
-  // spärr i `composerAllowsAgentBuild`). Utan flaggan agerar ingenting.
+  // En verklig beställning behöver också ha skickats med komposerns medgivande.
   it.each([
     "Byt rubriken till Välkommen",
     "Kan du lägga till en karta?",
@@ -59,7 +58,7 @@ describe("resolveAgentActionConsent", () => {
   });
 
   // Försvar på djupet: flaggan räcker inte när textens egen spärr säger nej.
-  it.each(["Vad tycker du om startsidan?", "Ändra inget", "Stopp!"])(
+  it.each(["Vad tycker du om startsidan?", "Läs koden", "Ja", "Jag funderar på en mörkare startsida", "Ändra inget", "Stopp!"])(
     "does not trust a consent flag on «%s»",
     (text) => {
       const messages = [msg("u1", "user", text, { allowBuild: true }), msg("a1", "assistant", "")];

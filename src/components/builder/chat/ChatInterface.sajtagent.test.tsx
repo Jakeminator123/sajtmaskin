@@ -511,6 +511,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     "Kan du granska projektet",
     "Jag funderar på en mörkare startsida",
     "Byt rubriken till Ny – vänta tills jag godkänner.",
+    "Byt rubriken till Ny först efter mitt godkännande.",
     "Byt rubriken till Ny. Stopp!",
   ])("tar emot en ny lästur i Auto medan en byggfråga väntar: %s", async (text) => {
     const agent = makeAgent();

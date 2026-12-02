@@ -355,6 +355,14 @@ const DEFERRED_APPROVAL = uWordRegex(
   "(?:vänta|avvakta)(?: (?:tills|med|på godkännande|på (?:mitt|vårt) godkännande)|(?=[.!?]|$))|(?:wait|hold off)(?: (?:until|on|for (?:my|our) approval)|(?=[.!?]|$))",
   "iu",
 );
+const FUTURE_APPROVAL = uWordRegex(
+  "(?:när|efter(?: att)?|om) (?:jag|vi) (?:väl )?(?:har |hunnit |fått )?godkän(?:ner|t|na)|" +
+  "efter (?:mitt|vårt) godkännande|" +
+  "(?:(?:jag|vi) (?:vill|behöver|måste)(?: få)?|låt (?:mig|oss)) godkänna(?: (?:det|den|ändringen|förslaget))? (?:först|innan)|" +
+  "(?:after|once|when) (?:i|we) (?:have )?approv(?:e|ed)|after (?:my|our) approval|" +
+  "(?:i|we) (?:want|need) to approve(?: (?:it|the change))? (?:first|before)",
+  "iu",
+);
 
 function withoutScopedRestriction(text: string): string {
   return text.replace(new RegExp(SCOPED_CHANGE_RESTRICTION.source, "giu"), "");
@@ -380,6 +388,7 @@ export function isReadOnlyComposerRequest(rawText: string): boolean {
     .replace(/^(?:jag sa|i said) [\p{L}-]+,\s*(?:inte|not) [\p{L}-]+\b/iu, "")
     .replace(/\b(?:t\.ex|e\.g)\.\s*/giu, "exempelvis ");
   if (parseStopDirective(outsideQuotes)) return true;
+  if (FUTURE_APPROVAL.test(normalize(outsideQuotes))) return true;
   if (DEFERRED_APPROVAL.test(outsideQuotes) &&
       outsideQuotes.split(DIRECT_ORDER_SEPARATORS).some((part) =>
         part.split(REVIEW_CLAUSE_SEPARATORS).some((clause) => matchesAtStart(DEFERRED_APPROVAL, clause.trim())))) {

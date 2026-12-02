@@ -832,6 +832,10 @@ describe("resolveComposerRoute", () => {
     "Byt rubriken till Ny – vänta tills jag godkänner.",
     "Byt rubriken till Ny, men vänta med det.",
     "Byt rubriken till Ny. Vänta med att bygga tills jag godkänt.",
+    "Byt rubriken till Ny när jag har godkänt.",
+    "Byt rubriken till Ny först efter mitt godkännande.",
+    "Byt rubriken till Ny, jag vill godkänna först.",
+    "Byt rubriken till Ny, låt mig godkänna ändringen innan du gör den.",
     "Byt rubriken till Ny. Stopp!",
   ])("behåller %s som samtal i Auto även vid en väntande plan", (text) => {
     const candidate = { ...base, text };
@@ -841,8 +845,11 @@ describe("resolveComposerRoute", () => {
     expect(resolveComposerRoute({ ...candidate, agentAvailable: false })).toBe("blocked");
   });
 
-  it("tolkar ett citerat godkännandevillkor som ny rubriktext", () => {
-    const text = "Byt rubriken till ”Vänta tills jag godkänt”";
+  it.each([
+    "Byt rubriken till ”Vänta tills jag godkänt”",
+    "Byt rubriken till ”Först efter mitt godkännande.”",
+    "Byt rubriken nu, jag har godkänt den",
+  ])("bevarar redan godkänd order och citerad rubriktext: %s", (text) => {
     expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(true);
     expect(resolveComposerRoute({ ...base, text, agentAvailable: false })).toBe("build");
   });

@@ -247,7 +247,12 @@ export function useOpenClawChat() {
       const proposalInstruction = options?.proposalReference?.instruction;
       const allowBuild = !buildRestricted && !stopRequested && (explicitFollowupOrder ||
         (options?.allowBuild === true && composerAllowsAgentBuild({ mode: "auto", text: trimmed, proposalInstruction })));
-      if (!options?.internal && (!allowBuild || hasScopedComposerChangeRestriction(trimmed))) {
+      // The builder composer marks every customer turn with a decision.
+      // Standalone arming/continuation callers may omit it.
+      const composerDeniedBuild = options?.allowBuild !== undefined && !allowBuild;
+      const customerRevokesBuild = options?.allowArming !== false &&
+        (buildRestricted || stopRequested || composerDeniedBuild || hasScopedComposerChangeRestriction(trimmed));
+      if (!options?.internal && (readTask || options?.restrictBuild === true || customerRevokesBuild)) {
         revokeOpenClawBuildConsent();
       }
 
