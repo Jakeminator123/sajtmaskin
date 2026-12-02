@@ -59,6 +59,17 @@ describe("materializeImagesInTextFiles", () => {
     expect(put).not.toHaveBeenCalled();
   });
 
+  it("preserves the credited Unsplash API hotlink", async () => {
+    const files = [{ name: "index.html", content: '<img src="https://images.unsplash.com/photo-sample?ixid=sample&w=1440&fm=jpg">' }];
+    const result = await materializeImagesInTextFiles({
+      files, strategy: "blob", blobToken: "token",
+      namespace: { chatId: "chat", versionId: "v1" },
+    });
+    expect(result.files).toEqual(files);
+    expect(safeFetch).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
   const input = {
     files: [{ name: "index.html", content: 'src="https://cdn.example/one.png" src="https://cdn.example/two.png"' }],
     strategy: "blob" as const, blobToken: "token", namespace: { chatId: "chat", versionId: "v1" },
