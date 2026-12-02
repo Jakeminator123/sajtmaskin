@@ -38,12 +38,15 @@ import { hydrateAgentHistory, persistAgentMessages } from "@/lib/openclaw/agent-
 import { hydrateOpenClawPowersForChat } from "@/lib/openclaw/persist-openclaw-powers";
 import {
   buildPostBuildDigestPrompt,
+  canConsiderPostBuildRepair,
   decidePostBuildDigest,
   describePostBuildOutcome,
   isTerminalPostBuildStatus,
 } from "@/lib/openclaw/post-build-digest";
+import { checkPostBuildRepairTarget } from "@/lib/openclaw/post-build-repair";
 import { mapVersionStatusToDisplay } from "@/lib/builder/version-status-display";
 import { useVersionStatus } from "@/lib/hooks/chat/useVersionStatus";
+import type { VersionStatus } from "@/lib/logging/event-bus-types";
 import { BUILDER_VERSION_SAVED_EVENT, type BuilderVersionSavedDetail } from "@/lib/builder/builder-version-saved-event";
 import { useOpenClawChat, type OpenClawSendOptions } from "@/components/openclaw/useOpenClawChat";
 import { useOpenClawArmedContinuation } from "@/components/openclaw/useOpenClawArmedContinuation";
@@ -77,6 +80,10 @@ export interface SajtagentContextValue {
 
 const BUILD_DIGEST_RETRY_MS = 3_000;
 const BUILD_DIGEST_ATTEMPTS = 3;
+const BUILD_REPAIR_CHECKS = 5;
+
+type RepairStatusObservation = Pick<VersionStatus, "postBuildRepairPending">;
+type RepairWait = "pending" | "retryable-error";
 
 type QueuedBuildDigest = {
   receipt: BuilderVersionSavedDetail;
@@ -85,6 +92,9 @@ type QueuedBuildDigest = {
   builderStreamNumber: number;
   status: string | null;
   attempts: number;
+  repairChecks: number;
+  repairObservation?: RepairStatusObservation;
+  repairWait?: RepairWait;
   retryAt: number;
 };
 
@@ -125,6 +135,7 @@ export interface SajtagentProviderProps {
   builderMessageCount?: number;
   activeVersionId: string | null;
   activeVersionStatus: string | null;
+  activeVersionRepairObservation?: RepairStatusObservation;
   activeVersionIsLatest: boolean;
   isAnyStreaming: boolean;
   /** Inställningen «Sajtagenten kommenterar efter bygget» (f.d. tips). */
@@ -147,6 +158,7 @@ export function SajtagentProvider({
   builderMessageCount,
   activeVersionId,
   activeVersionStatus,
+  activeVersionRepairObservation,
   activeVersionIsLatest,
   isAnyStreaming,
   digestEnabled,
@@ -432,13 +444,18 @@ export function SajtagentProvider({
   const [queuedDigests, setQueuedDigests] = useState<ReadonlyMap<string, QueuedBuildDigest>>(() => new Map());
   const completedDigests = useRef(new Set<string>());
   const digestInFlight = useRef(false);
-  const builderStream = useRef({ chatId, isStreaming: isAnyStreaming, number: 0 });
+  const builderStream = useRef({
+    chatId, isStreaming: isAnyStreaming, number: 0, activeVersionId, activeVersionIsLatest, activeVersionStatus,
+  });
   useEffect(() => {
     const stream = builderStream.current;
     if (stream.chatId !== chatId || (!stream.isStreaming && isAnyStreaming)) stream.number += 1;
     stream.chatId = chatId;
     stream.isStreaming = isAnyStreaming;
-  }, [chatId, isAnyStreaming]);
+    stream.activeVersionId = activeVersionId;
+    stream.activeVersionIsLatest = activeVersionIsLatest;
+    stream.activeVersionStatus = activeVersionStatus;
+  }, [chatId, isAnyStreaming, activeVersionId, activeVersionIsLatest, activeVersionStatus]);
   useEffect(() => {
     const onSaved = (event: Event) => {
       const receipt = (event as CustomEvent<BuilderVersionSavedDetail>).detail;
@@ -454,7 +471,7 @@ export function SajtagentProvider({
         receipt, scopeKey,
         customerTurnId: receipt.turnId ?? (scopeKey ? latestCustomerTurnId(live.messages) : null),
         builderStreamNumber: builderStream.current.number,
-        status: null, attempts: 0, retryAt: 0,
+        status: null, attempts: 0, repairChecks: 0, retryAt: 0,
       };
       setQueuedDigests((queue) => queue.has(key) ? queue : new Map(queue).set(key, entry));
     };
@@ -498,17 +515,20 @@ export function SajtagentProvider({
           return next;
         });
       };
-      const continuation = readOpenClawPowers().armedAutonomy ? peekMissionContinuation(missionResult) : null;
+      const repairMission = isForeground && status !== "superseded" &&
+        canConsiderPostBuildRepair(status) && readOpenClawPowers().armedAutonomy
+        ? peekMissionContinuation(missionResult)
+        : null;
       const isCustomerTurnCurrent = entry.scopeKey === live.scopeKey && entry.customerTurnId === currentCustomer &&
         entry.builderStreamNumber === builderStream.current.number;
       const canDispatch = status !== "superseded" && isCustomerTurnCurrent &&
         entry.attempts < BUILD_DIGEST_ATTEMPTS && decidePostBuildDigest({
         next: { chatId, activeVersionId, versionStatus: activeVersionStatus, versionIsLatest: activeVersionIsLatest, isStreaming: isAnyStreaming },
-        enabled: digestEnabled || Boolean(continuation), agentStreaming,
+        enabled: digestEnabled || Boolean(repairMission), agentStreaming,
         continuationActive: live.armedContinuation !== null, lastDigestVersionId: null,
         savedVersionId: receipt.versionId,
       }).kind === "digest";
-      if (!canDispatch) {
+      const reportOutcome = () => {
         const owner = live.messages.find((message) => message.id === receipt.actionId);
         const row: OpenClawMessage = {
           id: `build-outcome:${receipt.versionId}`,
@@ -523,45 +543,95 @@ export function SajtagentProvider({
         useOpenClawStore.getState().addMessage(row);
         void persistAgentMessages(chatId, [row]);
         complete();
+      };
+      if (!canDispatch) {
+        reportOutcome();
         continue;
       }
+      // After the fast checks, use the existing version status poll. Real
+      // verification waits for durable state to change. A transport failure
+      // gets one retry on a new successful observation, even if the state holds.
+      const repairObservation = activeVersionRepairObservation ?? entry.repairObservation;
+      const durableChanged = repairObservation?.postBuildRepairPending !== entry.repairObservation?.postBuildRepairPending;
+      const repairChecks = durableChanged ? 0 : entry.repairChecks;
+      const retryTransport = entry.repairWait === "retryable-error" && repairObservation !== entry.repairObservation;
+      if (repairMission && repairChecks >= BUILD_REPAIR_CHECKS && !retryTransport) continue;
       if (Date.now() < entry.retryAt) {
         retryAt = Math.min(retryAt, entry.retryAt);
         continue;
       }
       digestInFlight.current = true;
       let accepted = false;
+      let repairWait: RepairWait | undefined;
       const settled = () => {
         digestInFlight.current = false;
         setQueuedDigests((queue) => {
           const pending = queue.get(key);
           if (accepted) return new Map(queue); // The next ready result can be sent now.
           return pending ? new Map(queue).set(key, {
-            ...pending, attempts: pending.attempts + 1, retryAt: Date.now() + BUILD_DIGEST_RETRY_MS,
+            ...pending,
+            attempts: pending.attempts + (repairWait ? 0 : 1),
+            repairChecks: repairWait ? repairChecks + 1 : 0,
+            repairObservation,
+            repairWait,
+            retryAt: Date.now() + BUILD_DIGEST_RETRY_MS,
           }) : queue;
         });
       };
-      void sendRef.current(
-        buildPostBuildDigestPrompt({ ...receipt, versionStatus: status, continuation }),
-        {
-          allowArming: false, countTowardCampaignQuota: false, internal: true, hideUnacceptedResponse: true,
-          builderTarget: { chatId, versionId: receipt.versionId },
-          originatingTurnId: receipt.turnId,
-          ...(continuation ? { mission: { rootTurnId: continuation.missionTurnId } } : {}),
-          onDispatchAccepted: () => {
-            if (useOpenClawStore.getState().scopeKey !== live.scopeKey) return;
-            accepted = true;
-            complete();
+      const dispatch = async () => {
+        const checkedRepair = repairMission ? await checkPostBuildRepairTarget(chatId, receipt.versionId) : null;
+        const current = useOpenClawStore.getState();
+        const stream = builderStream.current;
+        if (current.scopeKey !== live.scopeKey || stream.chatId !== chatId) return;
+        if (stream.activeVersionId === receipt.versionId && stream.activeVersionIsLatest &&
+            stream.activeVersionStatus !== status) {
+          accepted = true; // Re-evaluate the queued receipt with its new status.
+          return;
+        }
+        if (latestCustomerTurnId(current.messages) !== currentCustomer || stream.isStreaming ||
+            stream.number !== entry.builderStreamNumber || stream.activeVersionId !== receipt.versionId ||
+            !stream.activeVersionIsLatest) {
+          accepted = true;
+          reportOutcome();
+          return;
+        }
+        const stillHasRepairConsent = readOpenClawPowers().armedAutonomy &&
+          peekMissionContinuation({ ...missionResult, messages: current.messages });
+        if ((checkedRepair?.kind === "pending" || checkedRepair?.kind === "retryable-error") && stillHasRepairConsent) {
+          repairWait = checkedRepair.kind;
+          return;
+        }
+        const repair = checkedRepair?.kind === "verified" && stillHasRepairConsent && receipt.actionId
+          ? { ...checkedRepair.target, baseActionId: receipt.actionId }
+          : null;
+        if (!digestEnabled && !repair) {
+          accepted = true;
+          reportOutcome();
+          return;
+        }
+        await sendRef.current(
+          buildPostBuildDigestPrompt({ ...receipt, versionStatus: status, repairDiagnosis: repair?.diagnosis }),
+          {
+            allowArming: false, countTowardCampaignQuota: false, internal: true, hideUnacceptedResponse: true,
+            builderTarget: { chatId, versionId: receipt.versionId, ...(repair && { filesRevision: repair.filesRevision }) },
+            originatingTurnId: receipt.turnId,
+            ...(repair && repairMission && { mission: { rootTurnId: repairMission.missionTurnId, repair } }),
+            onDispatchAccepted: () => {
+              if (useOpenClawStore.getState().scopeKey !== live.scopeKey) return;
+              accepted = true;
+              complete();
+            },
           },
-        },
-      ).then(settled, settled);
+        );
+      };
+      void dispatch().then(settled, settled);
       return;
     }
     if (!Number.isFinite(retryAt)) return;
     const timer = setTimeout(() => setQueuedDigests((queue) => new Map(queue)), Math.max(0, retryAt - Date.now()));
     return () => clearTimeout(timer);
   }, [
-    chatId, activeVersionId, activeVersionStatus, activeVersionIsLatest, isAnyStreaming,
+    chatId, activeVersionId, activeVersionStatus, activeVersionRepairObservation, activeVersionIsLatest, isAnyStreaming,
     digestEnabled, agentStreaming, visibleDigests, latestCustomer, lastBuilderMessageId, builderMessageCount,
   ]);
 
