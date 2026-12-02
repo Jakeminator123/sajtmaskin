@@ -834,6 +834,8 @@ describe("resolveComposerRoute", () => {
     "Byt rubriken till Ny. Vänta med att bygga tills jag godkänt.",
     "Byt rubriken till Ny när jag har godkänt.",
     "Byt rubriken till Ny först efter mitt godkännande.",
+    "Byt rubriken till Ny, men inte förrän jag godkänt.",
+    "Byt rubriken till Ny, men inte innan jag har godkänt.",
     "Byt rubriken till Ny, jag vill godkänna först.",
     "Byt rubriken till Ny, låt mig godkänna ändringen innan du gör den.",
     "Byt rubriken till Ny. Stopp!",
