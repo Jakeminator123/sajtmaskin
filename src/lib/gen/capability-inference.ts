@@ -369,9 +369,10 @@ const RULES: CapabilityRule[] = [
   {
     key: "needsGame",
     patterns: [
-      /(?:^|[^\p{L}\p{N}])(?:spel|tv-?spel|minigame|mini-?game|game|playable|arcade|pacman|pac-man|platformer|snake|tetris|quiz.?game|interactive.?game)(?=[^\p{L}\p{N}]|$)/iu,
+      // A playable piano is an instrument; separate game words still match.
+      /(?:^|[^\p{L}\p{N}])(?:spel|tv-?spel|minigame|mini-?game|game|playable(?![-\s]+piano(?:t)?(?![\p{L}\p{N}_]))|arcade|pacman|pac-man|platformer|snake|tetris|quiz.?game|interactive.?game)(?=[^\p{L}\p{N}]|$)/iu,
       uWordRegex("platformer-?spel|pac-?man-?spel|pacmanspel|snake-?spel|tetris-?spel|quiz-?spel|arkadspel|minispel", "iu"),
-      /(?:^|[^\p{L}\p{N}])(?:spelbar|interaktivt spel|interactive canvas game|playable canvas)(?=[^\p{L}\p{N}]|$)/iu,
+      /(?:^|[^\p{L}\p{N}])(?:spelbar(?![-\s]+piano(?:t)?(?![\p{L}\p{N}_]))|interaktivt spel|interactive canvas game|playable canvas)(?=[^\p{L}\p{N}]|$)/iu,
     ],
   },
   {

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildAddDossierMessage } from "@/lib/builder/dossier-id-request";
 import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
 import { completeProjectDependencies } from "../autofix/dep-completer";
+import { buildCapabilityHints } from "../capability-inference";
 import { buildCompleteProject } from "../export/project-scaffold";
 import type { CodeFile } from "../parser";
 import { getVariantsForScaffold } from "../scaffold-variants/registry";
@@ -224,11 +225,24 @@ describe("valbara funktioner för webbscaffolds", () => {
     expect(result.exported.find(({ path }) => path === savedPiano?.path)?.content).toBe(savedPiano?.content);
   });
 
-  it("omits 3D for an order that only wants a piano", async () => {
-    const base = await resolveOrder("landing-page", "Bygg en svensk webbplats där besökaren kan spela på piano.");
+  it.each([
+    "Bygg en svensk webbplats där besökaren kan spela på piano.",
+    "Build a website with a playable piano.",
+  ])("omits game guidance and 3D from a piano-only order (%s)", async (prompt) => {
+    const base = await resolveOrder("landing-page", prompt);
+    expect(base.capabilities.needsGame).toBe(false);
+    expect(base.dossierSelection?.byCapability["interactive-game"]).toBeUndefined();
+    expect(buildCapabilityHints(base.capabilities) ?? "").not.toContain("Game / playable mechanic requested");
     const result = finalize(base, piano);
     expect(result.exported.some(({ path }) => path === "components/playable-piano.tsx")).toBe(true);
     for (const name of threePackages) expect(result.dependencies[name]).toBeUndefined();
+  });
+
+  it("keeps a playable piano and a separately requested game", async () => {
+    const base = await resolveOrder("landing-page", "Build a website with a playable piano and a separate arcade game.");
+    expect(base.capabilities.needsGame).toBe(true);
+    expect(base.dossierSelection?.byCapability["playable-piano"]).toEqual(["playable-piano"]);
+    expect(base.dossierSelection?.byCapability["interactive-game"]).toEqual(["interactive-game-loop"]);
   });
 
   it("does not inject an inherited suggestion or its packages into a plain order", async () => {
