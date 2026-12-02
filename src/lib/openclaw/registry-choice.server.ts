@@ -5,6 +5,7 @@ import { buildRegistryItem } from "@/lib/sajtmaskin-registry/registry";
 import type { CodeFile } from "@/lib/gen/parser";
 import { extractAppRoutePathsFromFilePaths } from "@/lib/gen/route-plan/path-utils";
 import { validateFilePath } from "@/lib/gen/security/path-validator";
+import { verifyRegistryAdviceReceipt } from "./registry-advice-receipt.server";
 import {
   registryChoiceBaseSchema,
   resolveMenuChoiceRoutes,
@@ -49,6 +50,15 @@ export function wasRegistryChoiceSubmitted(messages: readonly Message[], order: 
       return submitted?.registryChoice !== undefined &&
         (submitted.agentActionId === order.agentActionId || submitted.agentCustomerTurnId === order.agentCustomerTurnId);
     }));
+}
+
+export function hasVerifiedRegistryChoice(chatId: string, order: AgentBuildOrder, gatewayToken: string): boolean {
+  const { agentActionId, registryAdviceReceipt, registryChoice } = order;
+  return Boolean(registryChoice &&
+    verifyRegistryAdviceReceipt(registryAdviceReceipt, { chatId, assistantMessageId: agentActionId }, gatewayToken) &&
+    registryAdviceReceipt.versionId === registryChoice.versionId &&
+    registryAdviceReceipt.filesRevision === registryChoice.filesRevision &&
+    registryAdviceReceipt.itemIds.includes(registryChoice.itemId));
 }
 
 function resolveMenuPagePath(route: RegistryMenuRoute, files: readonly CodeFile[]): string | null {

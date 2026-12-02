@@ -13,7 +13,8 @@ import {
 import { runWithGenerationWork } from "@/lib/gen/stream/generation-work";
 import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { registryChoiceCustomerOrder } from "@/lib/openclaw/registry-choice";
-import { readRegistryChoiceBase, registryBlockInstructions, resolveAcceptedRegistryBlock, wasRegistryChoiceSubmitted } from "@/lib/openclaw/registry-choice.server";
+import { hasVerifiedRegistryChoice, readRegistryChoiceBase, registryBlockInstructions, resolveAcceptedRegistryBlock, wasRegistryChoiceSubmitted } from "@/lib/openclaw/registry-choice.server";
+import { OPENCLAW } from "@/lib/config";
 import { NextResponse } from "next/server";
 import { ensureSessionIdFromRequest } from "@/lib/auth/session";
 import {
@@ -306,13 +307,15 @@ export async function handleMessageStreamRequest(
         // detailed request — the option text alone must never become the
         // whole generation prompt.
         const requestedProjectChange = metaAppProjectId && engineChat.project_id !== metaAppProjectId;
-        const acceptedRegistryChoice = parsedMeta.buildOrder?.registryChoice;
+        const registryOrder = parsedMeta.buildOrder;
+        const acceptedRegistryChoice = registryOrder?.registryChoice;
         if (meta?.buildOrder?.registryChoice && (!acceptedRegistryChoice || importedRepoMode ||
             requestedProjectChange || metaPlanMode || metaPromptSourceKind === "autofix" ||
             parsedMeta.buildIntent !== "website" ||
             metaEngineBaseVersionId !== acceptedRegistryChoice.versionId ||
             message !== registryChoiceCustomerOrder(acceptedRegistryChoice) ||
-            parsedMeta.originalCustomerPrompt !== message)) {
+            parsedMeta.originalCustomerPrompt !== message || !registryOrder ||
+            !hasVerifiedRegistryChoice(chatId, registryOrder, OPENCLAW.gatewayToken))) {
           return attachSessionCookie(NextResponse.json({
             error: "invalid_registry_choice", message: "Menyvalet kunde inte bindas till byggordern.",
           }, { status: 409 }));

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agentBuildOrderPart, parseAgentBuildOrder, type AgentBuildOrder } from "./agent-build-order";
 import {
-  acceptedRegistryChoiceSchema, readRestaurantMenuChoices, registryChoiceCustomerOrder,
+  acceptedRegistryChoiceSchema, filterRestaurantMenuChoices, registryChoiceCustomerOrder,
   type AcceptedRegistryChoice,
 } from "./registry-choice";
 import { resolveAcceptedRegistryBlock, registryBlockInstructions, wasRegistryChoiceSubmitted } from "./registry-choice.server";
@@ -21,10 +21,12 @@ const page = { path: "app/meny/page.tsx", content: "", language: "tsx" };
 
 describe("accepted registry menu", () => {
   it("only offers exact first-party pilot IDs and validates the bound order", () => {
-    expect(readRestaurantMenuChoices("1. `@sajtmaskin/restaurant-menu-list`\n2. `@sajtmaskin/restaurant-menu-tabs`")).toEqual([
+    expect(filterRestaurantMenuChoices([
+      "@sajtmaskin/restaurant-menu-list", "@sajtmaskin/restaurant-menu-tabs",
+      "@shadcn/tabs", "@sajtmaskin/restaurant-menu-tabs", "@sajtmaskin/restaurant-menu-tabs-example",
+    ])).toEqual([
       "@sajtmaskin/restaurant-menu-list", "@sajtmaskin/restaurant-menu-tabs",
     ]);
-    expect(readRestaurantMenuChoices("@sajtmaskin/restaurant-menu-tabs-evil test@sajtmaskin/restaurant-menu-list")).toEqual([]);
     expect(acceptedRegistryChoiceSchema.safeParse({ ...choice, route: "/meny/../kontakt" }).success).toBe(false);
     const order: AgentBuildOrder = { agentActionId: "a", agentCustomerTurnId: "u", originalCustomerPrompt: registryChoiceCustomerOrder(choice), registryChoice: choice };
     expect(parseAgentBuildOrder(order)).toEqual(order);

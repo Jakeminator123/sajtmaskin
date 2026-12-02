@@ -32,8 +32,7 @@ export function resolveMenuChoiceRoutes(routes: readonly string[]): RegistryMenu
     .filter((route) => routes.includes(route) && menuRouteSchema.safeParse(route).success);
 }
 
-export function readRestaurantMenuChoices(text: string): RegistryMenuChoice[] {
-  const ids = text.match(/(?<![a-zA-Z0-9._@/-])@sajtmaskin\/restaurant-menu-(?:list|tabs)(?![a-zA-Z0-9_/@-])/g) ?? [];
+export function filterRestaurantMenuChoices(ids: readonly string[]): RegistryMenuChoice[] {
   return [...new Set(ids)].filter((id): id is RegistryMenuChoice => Object.hasOwn(RESTAURANT_MENU_CHOICES, id));
 }
 

@@ -48,10 +48,11 @@ import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
 import { resolveAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import { registryAdviceKind } from "@/lib/openclaw/registry-advice";
 import {
-  acceptedRegistryChoiceSchema, readRestaurantMenuChoices, registryChoiceBaseSchema,
+  acceptedRegistryChoiceSchema, filterRestaurantMenuChoices, registryChoiceBaseSchema,
   registryChoiceCustomerOrder, REGISTRY_MENU_SECTION, RESTAURANT_MENU_CHOICES,
   resolveMenuChoiceRoutes, type RegistryChoiceBase, type RegistryMenuChoice, type RegistryMenuRoute,
 } from "@/lib/openclaw/registry-choice";
+import type { VerifiedRegistryChoices } from "@/lib/openclaw/registry-advice-receipt";
 import { READ_FILES_TURN_PREFIX } from "@/lib/openclaw/read-files";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 import {
@@ -564,9 +565,8 @@ export function OpenClawMessage({
           />
         ) : null}
 
-        {interactive && !action && msg.builderTarget && isBuilderAppearance &&
-            readRestaurantMenuChoices(parsed.visibleContent).length > 0 ? (
-          <RegistryChoiceCard key={msg.id} messageId={msg.id} target={msg.builderTarget} content={parsed.visibleContent} />
+        {interactive && !action && msg.builderTarget && isBuilderAppearance && msg.verifiedRegistryChoices ? (
+          <RegistryChoiceCard key={msg.id} messageId={msg.id} target={msg.builderTarget} receipt={msg.verifiedRegistryChoices} />
         ) : null}
 
         {interactive && action?.type === "start_build" ? (
@@ -1571,19 +1571,21 @@ function OpenClawArmedSendCard({
  * watch — the post-build digest (SajtagentProvider) wakes the agent when the
  * turn is done, and carries the mission on when this card started the build.
  */
-function RegistryChoiceCard({ messageId, target, content }: {
+function RegistryChoiceCard({ messageId, target, receipt }: {
   messageId: string;
   target: OpenClawBuilderTarget;
-  content: string;
+  receipt: VerifiedRegistryChoices;
 }) {
   const messages = useOpenClawStore((state) => state.messages);
   const scopeKey = useOpenClawStore((state) => state.scopeKey);
   const order = resolveAgentBuildOrder(messages, messageId);
   const lastCustomer = messages.findLast((message) =>
     message.role === "user" && classifyAgentMessage(message) === "chat");
-  const isLive = Boolean(order && order.agentCustomerTurnId === lastCustomer?.id &&
+  const isLive = Boolean(receipt.versionId === target.versionId && receipt.filesRevision &&
+    (!target.filesRevision || receipt.filesRevision === target.filesRevision) &&
+    order && order.agentCustomerTurnId === lastCustomer?.id &&
     registryAdviceKind(order.originalCustomerPrompt) === "compare");
-  const candidates = useMemo(() => readRestaurantMenuChoices(content), [content]);
+  const candidates = filterRestaurantMenuChoices(receipt.itemIds);
   const key = `${scopeKey}:${order?.agentCustomerTurnId ?? messageId}`;
   const [disposition, setDisposition] = useState(() => resolvedRegistryChoices.get(key));
   const [busy, setBusy] = useState(false);
@@ -1604,7 +1606,7 @@ function RegistryChoiceCard({ messageId, target, content }: {
       const routes = Array.isArray(agentRegistryBase?.routes) ? resolveMenuChoiceRoutes(agentRegistryBase.routes) : [];
       if (controller.signal.aborted) return;
       if (!base.success || base.data.versionId !== target.versionId ||
-          (target.filesRevision && base.data.filesRevision !== target.filesRevision) || !routes.length) {
+          base.data.filesRevision !== receipt.filesRevision || !routes.length) {
         setUnavailable(true);
         return;
       }
@@ -1615,7 +1617,7 @@ function RegistryChoiceCard({ messageId, target, content }: {
       if (!controller.signal.aborted) setUnavailable(true);
     });
     return () => controller.abort();
-  }, [enabled, target.chatId, target.versionId, target.filesRevision]);
+  }, [enabled, target.chatId, target.versionId, receipt.filesRevision]);
 
   if (!isLive || candidates.length === 0) return null;
   if (disposition) {
@@ -1653,7 +1655,7 @@ function RegistryChoiceCard({ messageId, target, content }: {
     try {
       const result = await sendViaBuilderBridge(prompt, {
         expectedTarget: target,
-        buildOrder: { ...order, originalCustomerPrompt: prompt, registryChoice },
+        buildOrder: { ...order, originalCustomerPrompt: prompt, registryChoice, registryAdviceReceipt: receipt },
         isCancelled: cancelled,
       });
       const rejection = result.ok ? describeRejectedOutcome(result.outcome) : result.error;
