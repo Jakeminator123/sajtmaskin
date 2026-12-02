@@ -103,11 +103,16 @@ const output = execFileSync(
       sectionOrder: ["Meny", "Boka bord"], rhythm: "Leda ögat mot bokningsformuläret", signature: "En Boka bord-knapp" };
     const business = "Vi utvecklar bokningssystem åt restauranger.";
     const customerFact = "Vår kund Kajkrogen berättar att gäster kan boka bord på deras egen webbplats.";
+    const productSection = { type: "features", heading: "Våra bokningssystem",
+      bullets: ["Integration med kassasystem", "Support dygnet runt", business] };
+    const bookingCta = { type: "cta", heading: "Boka bord i kväll", bullets: ["Välj ditt bord"] };
+    const hostedScheduler = { type: "custom", heading: "Bokningskalender", bullets: ["Bädda in cal.com/kajkrogen"] };
     const pitchActions = ["Boka bord till kvällens meny.", "För kvällens meny: Boka bord på webben.", "Gäster kan enkelt boka bord på webben."];
     const badBrief = { brandName: "Kajkrogen", domainProfile: "restaurant", primaryCallToAction: "Boka bord",
       oneSentencePitch: [business, ...pitchActions, customerFact].join(" "),
       mustHave: ["E-post: bokning@kajkrogen.se", "Lägg till ett bokningsformulär"],
-      pages: [{ path: "/", sections: [{ type: "kontakt", heading: "Kontakt", bullets: ["Email: booking@example.com"] }] }],
+      pages: [{ path: "/", sections: [{ type: "kontakt", heading: "Kontakt", bullets: ["Email: booking@example.com"] },
+        { ...productSection, bullets: [...productSection.bullets, "Lägg till ett bokningsformulär"] }, bookingCta, hostedScheduler] }],
       uiNotes: { interactions: ["Knapp i menyn: Boka bord.", "Öppna veckans meny."], components: ["Bokningsknapp"] },
       avoid: ["Boka bord-knappar"],
       imagery: { needsImages: true, suggestedSubjects: ["Matsalen i kvällsljus"] },
@@ -136,6 +141,10 @@ const output = execFileSync(
         keptInteraction: base.effectiveBrief.uiNotes.interactions,
         keptVeto: base.effectiveBrief.avoid,
         contacts: ["bokning@kajkrogen.se", "booking@example.com"].filter(email => final.engineSystemPrompt.includes(email)),
+        productSectionInPrompt: final.engineSystemPrompt.includes(
+          "features — " + productSection.heading + ": " + productSection.bullets.join("; ")),
+        bookingSectionsInPrompt: [bookingCta, hostedScheduler].filter(section =>
+          final.engineSystemPrompt.includes(section.heading + ": " + section.bullets.join("; "))).map(section => section.type),
         includesJointFontOrder: final.engineSystemPrompt.includes(sharedFont),
         includesBookingForm: final.engineSystemPrompt.includes("Lägg till ett bokningsformulär"),
         storedDecisionsInPrompt: plan.sectionDecisions.filter(d => final.engineSystemPrompt.includes(d.description)).map(d => d.description),
@@ -212,6 +221,8 @@ describe("design and content precedence in the final init system prompt", () => 
       expect(turn.keptVeto).toContain("Boka bord-knappar");
       expect(turn.contacts).toEqual(["bokning@kajkrogen.se", "booking@example.com"]);
       expect(turn.includesBookingForm).toBe(false);
+      expect(turn.productSectionInPrompt).toBe(true);
+      expect(turn.bookingSectionsInPrompt).toEqual([]);
     }
     expect(designChecks.ordered.keepsFont).toBe(true);
     expect(designChecks.ordered.sseBlueprint).toContain("Vi utvecklar bokningssystem åt restauranger.");
@@ -228,6 +239,8 @@ describe("design and content precedence in the final init system prompt", () => 
     expect(allowed.briefCTA).toBe("Boka bord");
     expect(allowed.pitchActionsInPrompt).toHaveLength(3);
     expect(allowed.pitchActionsInMetadata).toEqual(allowed.pitchActionsInPrompt);
+    expect(allowed.productSectionInPrompt).toBe(true);
+    expect(allowed.bookingSectionsInPrompt).toEqual(["cta", "custom"]);
   });
 
   it("revises the mobile and visual direction together after a scoped composition change", () => {

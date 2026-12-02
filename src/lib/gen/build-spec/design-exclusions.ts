@@ -1,6 +1,7 @@
 import { isTermFullyNegated } from "@/lib/builder/prompt-negation";
 import { withoutEmailLiterals } from "@/lib/builder/customer-contact-order";
 import type { CustomerDesignDecision } from "@/lib/builder/design-plan";
+import { isHostedBookingSection } from "../route-plan/planning-helpers";
 
 // Presentation vocabulary includes a restaurant's "Boka bord" CTA, even
 // though that wording alone is not a request for an appointment provider.
@@ -14,7 +15,7 @@ export function proposesBooking(value: unknown): boolean {
 
 // In descriptions, booking may be the customer's business rather than a
 // feature of this website. Instructions and CTA copy still need projection.
-const DESCRIPTIVE_FIELDS = new Set(["oneSentencePitch", "tagline", "targetAudience", "purpose", "metaDescription", "projectTitle", "siteName"]);
+const DESCRIPTIVE_FIELDS = new Set(["oneSentencePitch", "tagline", "targetAudience", "purpose", "metaDescription", "projectTitle", "siteName", "heading", "bullets"]);
 const UI_INSTRUCTION = /(?<!\p{L})(?:knapp\p{L}*|cta|button|widget|(?:boknings|booking |reservation )form\p{L}*|lägg till|skapa|placera|implementera|visa|add|create|implement|show|display|place|enable)(?!\p{L})/iu;
 // In a pitch, recognize CTA copy both on its own and after an introductory
 // label. A guest-facing promise can qualify the action ("kan enkelt boka").
@@ -52,7 +53,9 @@ function projectBookingFreeBrief(brief: Record<string, unknown> | null, excluded
     }
     if (value && typeof value === "object") {
       const record = value as Record<string, unknown>;
-      if (key === "sections" && (proposesBooking(record.type) || proposesBooking(record.heading))) return undefined;
+      if (key === "sections" && (proposesBooking(record.type) || isHostedBookingSection(record) ||
+        (record.type === "cta" && proposesBooking(record.heading) &&
+          typeof record.heading === "string" && isBookingInterfaceCopy(record.heading.trim())))) return undefined;
       return Object.fromEntries(Object.entries(record).flatMap(([field, entry]) => {
         const kept = project(entry, field);
         return kept === undefined ? [] : [[field, kept]];
