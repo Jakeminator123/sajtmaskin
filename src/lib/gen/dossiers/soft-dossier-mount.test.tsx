@@ -19,6 +19,7 @@
  * i `UNMOUNTABLE` med skälet. Dörren till att montera dem är en stub under
  * `tests/stubs/` (se README där).
  */
+import { Blob as NodeBlob } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -34,6 +35,11 @@ import { ReadingProgress } from "../../../../data/dossiers/soft/reading-progress
 import { ChartCard } from "../../../../data/dossiers/soft/dashboard-charts/components/chart-card";
 import { Carousel } from "../../../../data/dossiers/soft/embla-carousel/components/carousel";
 import { GalleryLightbox } from "../../../../data/dossiers/soft/gallery-lightbox/components/gallery-lightbox";
+
+import { LocalTextDraft } from "../../../../data/dossiers/soft/local-text-draft/components/local-text-draft";
+import { PasswordRequirements } from "../../../../data/dossiers/soft/password-requirements/components/password-requirements";
+import { ProductComparison } from "../../../../data/dossiers/soft/product-comparison/components/product-comparison";
+import { RecordCsvExport } from "../../../../data/dossiers/soft/record-csv-export/components/record-csv-export";
 
 vi.mock("embla-carousel-react", { spy: true });
 
@@ -51,6 +57,10 @@ const MOUNTED: Record<string, string> = {
   "content-comparison/components/content-comparison.tsx": "denna fil",
   "playable-piano/components/playable-piano.tsx": "denna fil",
   "reading-progress/components/reading-progress.tsx": "denna fil",
+  "local-text-draft/components/local-text-draft.tsx": "denna fil",
+  "password-requirements/components/password-requirements.tsx": "denna fil",
+  "product-comparison/components/product-comparison.tsx": "denna fil",
+  "record-csv-export/components/record-csv-export.tsx": "denna fil",
   "scroll-story-orchestrator/components/scroll-story.tsx":
     "scroll-story-dossier.test.tsx",
   "scroll-story-orchestrator/components/scroll-story-progress.tsx":
@@ -538,5 +548,97 @@ describe("PlayablePiano — pianots tangenttryck", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Spela C4" }));
     expect(screen.getByRole("status").textContent).toBe("Ljudet är inte tillgängligt i den här webbläsaren.");
+  });
+});
+
+describe("RecordCsvExport", () => {
+  it("laddar ned de valda raderna med CSV-formatering och formelskydd", async () => {
+    const objectUrl = "blob:customer-records";
+    const createObjectURL = vi.fn<(blob: NodeBlob) => string>().mockReturnValue(objectUrl);
+    const revokeObjectURL = vi.fn();
+    const downloads: Array<{ name: string; href: string }> = [];
+    vi.stubGlobal("Blob", NodeBlob);
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = createObjectURL;
+      static revokeObjectURL = revokeObjectURL;
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push({ name: this.download, href: this.href });
+    });
+    vi.useFakeTimers();
+    try {
+      const props = { headers: ["Kund", "Värde"], filename: "markerade-rader" };
+      const { rerender } = render(<RecordCsvExport {...props} rows={[]} />);
+      const button = screen.getByRole<HTMLButtonElement>("button", { name: "Ladda ned CSV" });
+      expect(button.disabled).toBe(true);
+      rerender(<RecordCsvExport {...props} rows={[["Äng, AB", "=1+1"]]} />);
+      expect(button.disabled).toBe(false);
+      fireEvent.click(button);
+
+      expect(downloads).toEqual([{ name: "markerade-rader.csv", href: objectUrl }]);
+      const blob = createObjectURL.mock.calls[0][0];
+      expect(blob.type).toBe("text/csv;charset=utf-8");
+      expect(Buffer.from(await blob.arrayBuffer()).toString("utf8"))
+        .toBe("\uFEFFKund,Värde\r\n\"Äng, AB\",'=1+1\r\n");
+      vi.advanceTimersByTime(1_000);
+      expect(revokeObjectURL).toHaveBeenCalledWith(objectUrl);
+    } finally {
+      vi.useRealTimers();
+      click.mockRestore();
+    }
+  });
+});
+
+describe("PasswordRequirements", () => {
+  it("uppdaterar varje krav när lösenordet ändras", () => {
+    const props = { id: "password-help", minimumLength: 8, requireNumber: true, requireSymbol: true };
+    const { rerender } = render(<PasswordRequirements {...props} password="abc" />);
+    const list = screen.getByRole("list");
+    expect(list.id).toBe(props.id);
+    expect(within(list).getAllByText(/Återstår/)).toHaveLength(3);
+
+    const exampleWithAllRequirements = "x".repeat(props.minimumLength) + "0!";
+    rerender(<PasswordRequirements {...props} password={exampleWithAllRequirements} />);
+    expect(within(list).getAllByText(/Uppfyllt/)).toHaveLength(3);
+    expect(within(list).queryByText(/Återstår/)).toBeNull();
+  });
+});
+
+describe("ProductComparison", () => {
+  it("jämför två olika valda produkter och länkar till rätt produktsidor", () => {
+    const products = [
+      { id: "liten", name: "Liten väska", href: "/produkter/liten", facts: { volume: "10 l" } },
+      { id: "stor", name: "Stor väska", href: "/produkter/stor", facts: { volume: "20 l" } },
+    ];
+    render(<ProductComparison products={products} attributes={[{ id: "volume", label: "Volym" }]} />);
+    const first = screen.getByRole("combobox", { name: "Första produkten" });
+    const second = screen.getByRole("combobox", { name: "Andra produkten" });
+    fireEvent.change(first, { target: { value: "liten" } });
+    expect(within(second).queryByRole("option", { name: "Liten väska" })).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+    fireEvent.change(second, { target: { value: "stor" } });
+
+    const table = within(screen.getByRole("table"));
+    expect(table.getAllByRole("cell").map(cell => cell.textContent)).toEqual(["10 l", "20 l"]);
+    expect(table.getByRole("link", { name: "Liten väska" }).getAttribute("href")).toBe("/produkter/liten");
+    expect(table.getByRole("link", { name: "Stor väska" }).getAttribute("href")).toBe("/produkter/stor");
+  });
+});
+
+describe("LocalTextDraft", () => {
+  it("återläser ett sparat utkast och tar bort det på besökarens begäran", () => {
+    const props = { draftKey: "soft-dossier-mount", label: "Anteckning" };
+    const first = render(<LocalTextDraft {...props} />);
+    fireEvent.change(screen.getByRole("textbox", { name: props.label }), { target: { value: "Återkom på fredag" } });
+    fireEvent.click(screen.getByRole("button", { name: "Spara utkast" }));
+    expect(screen.getByRole("status").textContent).toContain("sparat");
+    first.unmount();
+
+    render(<LocalTextDraft {...props} />);
+    const restored = screen.getByRole<HTMLTextAreaElement>("textbox", { name: props.label });
+    expect(restored.value).toBe("Återkom på fredag");
+    fireEvent.click(screen.getByRole("button", { name: "Ta bort utkast" }));
+    expect(restored.value).toBe("");
+    expect(localStorage.getItem("local-text-draft:v1:" + props.draftKey)).toBeNull();
   });
 });

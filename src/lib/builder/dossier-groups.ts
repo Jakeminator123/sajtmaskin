@@ -108,6 +108,10 @@ const CAPABILITY_TO_GROUP_ID: Record<string, DossierGroupId> = {
   // Operations: fire-and-forget observability. `realtime`, `error-tracking`
   // and `image-generation` left the map 2026-08-06 when their sole provider
   // dossiers were parked 2026-08-06 (träd borttaget 2026-08-10; git-historik).
+  "record-csv-export": "data-content",
+  "password-requirements": "auth",
+  "product-comparison": "commerce",
+  "local-text-draft": "data-content",
   analytics: "ops",
 };
 

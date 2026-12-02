@@ -93,6 +93,10 @@ describe("resolveDossierGroup", () => {
       "spatial-canvas": "interactive",
       // realtime / error-tracking / image-generation left the table
       // 2026-08-06 with their parked sole-provider dossiers.
+      "record-csv-export": "data-content",
+      "password-requirements": "auth",
+      "product-comparison": "commerce",
+      "local-text-draft": "data-content",
       analytics: "ops",
     };
 

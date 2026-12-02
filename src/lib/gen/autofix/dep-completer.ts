@@ -266,6 +266,7 @@ export const KNOWN_PACKAGES: Record<string, string> = {
   "@dnd-kit/core": "^6",
   "@dnd-kit/sortable": "^8",
   "react-beautiful-dnd": "^13",
+  "csv-stringify": "^6.9.0",
   "prismjs": "^1",
   "highlight.js": "^11",
   "marked": "^15",

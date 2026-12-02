@@ -286,6 +286,7 @@
     "@vitejs/plugin-react": "^5.2.0",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
+    "csv-stringify": "6.9.0",
     "dotenv": "^17.4.2",
     "drizzle-kit": "^0.31.11",
     "eslint": "^9.39.4",

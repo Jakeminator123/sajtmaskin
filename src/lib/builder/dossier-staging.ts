@@ -112,6 +112,7 @@ const STAGING_BY_ID: Record<string, DossierStagingSpec> = {
   "mailchimp-newsletter": GENERIC_PLACEMENT,
   "stripe-checkout": GENERIC_PLACEMENT,
   "dashboard-charts": GENERIC_PLACEMENT,
+  "product-comparison": GENERIC_PLACEMENT,
   "embla-carousel": GENERIC_PLACEMENT,
   "gallery-lightbox": GENERIC_PLACEMENT,
   "content-comparison": GENERIC_PLACEMENT,
@@ -133,6 +134,10 @@ const STAGING_BY_ID: Record<string, DossierStagingSpec> = {
   // Beacon goes in the root layout and /statistik is a fixed page — nothing to place.
   "visitor-counter": NONE,
   "cmdk-command-palette": NONE,
+  // Status och knappar hör till befintligt fält eller befintliga rader.
+  "password-requirements": NONE,
+  "local-text-draft": NONE,
+  "record-csv-export": NONE,
 };
 
 /** Runtime ids that have an explicit staging row (not the unknown-id fallback). */
