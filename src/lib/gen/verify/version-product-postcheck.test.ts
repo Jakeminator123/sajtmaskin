@@ -3,7 +3,7 @@ const mocks = vi.hoisted(() => ({
   acquire: vi.fn(), renew: vi.fn(), release: vi.fn(), presence: vi.fn(),
   version: vi.fn(), chat: vi.fn(), session: vi.fn(), lookup: vi.fn(), claim: vi.fn(), commit: vi.fn(),
   crawl: vi.fn(), begin: vi.fn(), finish: vi.fn(), remove: vi.fn(), abandon: vi.fn(), verdict: vi.fn(),
-  policySkip: vi.fn(), hero: vi.fn(), telemetry: vi.fn(), summary: vi.fn(),
+  policySkip: vi.fn(), hero: vi.fn(), telemetry: vi.fn(), summary: vi.fn(), storedDesignPlan: vi.fn(),
 }));
 vi.mock("@/lib/db/services/generation-telemetry", () => ({
   getVersionHeroChoice: mocks.hero, getTelemetryForVersion: mocks.telemetry,
@@ -13,6 +13,7 @@ vi.mock("@/lib/db/chat-repository-pg", () => ({
   acquireVersionLease: mocks.acquire, renewVersionLease: mocks.renew, releaseVersionLease: mocks.release,
   leaseTableExists: mocks.presence, getVersionById: mocks.version, getChat: mocks.chat,
 }));
+vi.mock("@/lib/db/chat-repository/versions", () => ({ readStoredVersionDesignPlan: mocks.storedDesignPlan }));
 vi.mock("@/lib/db/services/product-postcheck-runs", () => ({
   claimProductPostcheckRun: mocks.claim, lookupProductPostcheckRun: mocks.lookup,
   normalizeProductPostcheckMutationRevision: (value: number | null | undefined) => value ?? 0,
@@ -38,8 +39,9 @@ vi.mock("./live-review", () => ({
   resolveUserRequestForVersion: () => ({ text: "canonical", source: "version_message_id" }),
 }));
 import { runHeldVersionProductPostcheck, runVersionProductPostcheck } from "./version-product-postcheck";
+import { PILOT_EVIDENCE_REVISION } from "./live-review-types";
 import { FEATURES } from "@/lib/config";
-import { buildVersionDesignPlanPart } from "@/lib/builder/design-plan";
+import { buildVersionDesignPlanPart, type DesignPlan } from "@/lib/builder/design-plan";
 import { verdictFromProductPostcheckResult } from "./product-postcheck-verdict";
 function setF2ProductPostcheck(value: boolean) {
   Object.defineProperty(FEATURES, "f2ProductPostcheck", { value, configurable: true });
@@ -64,6 +66,14 @@ function mockInstalledMenuSource(filesRevision = "rev1") {
     ],
   }] });
 }
+const plan: DesignPlan = {
+  revision: "a".repeat(64), origin: "customer", composition: null, site: null, primaryAction: null,
+  routes: ["/besok"], excludedCapabilities: [], assets: [],
+  sectionDecisions: [{
+    action: "change", aspect: "typography", route: "/besok/", section: "Om oss",
+    description: "Använd serif här.", evidence: "Använd serif här.", direction: null,
+  }],
+};
 beforeEach(() => {
   vi.resetAllMocks(); vi.spyOn(console, "warn").mockImplementation(() => {});
   mocks.version.mockResolvedValue(version); mocks.chat.mockResolvedValue({ id: "c1", messages: [] });
@@ -82,7 +92,7 @@ beforeEach(() => {
   mocks.telemetry.mockResolvedValue([]);
   mocks.policySkip.mockResolvedValue({ status: "stored", logs: [{ id: "policy1" }] });
 });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 describe("wrapper and held core", () => {
   it.each(["desktop-only", "desktop-and-mobile"])("holds a source-installed menu until both views prove it (%s)", async (coverage) => {
     mockInstalledMenuSource();
@@ -113,6 +123,118 @@ describe("wrapper and held core", () => {
     } });
     expect(mocks.policySkip).not.toHaveBeenCalled();
     expect(verdictFromProductPostcheckResult(response.kind === "result" ? response.result : null)).toBe("pending");
+  });
+  it.each(["product1", "another-run"])("only replays the pilot result for the product claim (%s)", async (verificationRunId) => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    const liveReview = {
+      status: "skipped", reason: "pilot_incomplete_views",
+      pilot: { evidenceRevision: PILOT_EVIDENCE_REVISION, route: "/", designRevision: "a".repeat(64), functionStatus: "passed",
+        designStatus: "unverified", viewports: ["desktop"] },
+    };
+    mocks.lookup.mockResolvedValue({ kind: "settled", runId: "product1", status: "passed" });
+    mocks.verdict.mockResolvedValue({ verdict: "passed" });
+    mocks.summary.mockResolvedValue({ meta: {
+      verificationRunId, attestedPreviewSessionId: "ps1", attestedLifecycleToken: "life1",
+      attestedFilesRevision: "rev1", liveReview,
+    } });
+    const outcome = await runVersionProductPostcheck(input);
+    expect(outcome.kind === "result" && outcome.result.liveReview)
+      .toEqual(verificationRunId === "product1" ? liveReview : undefined);
+    expect(mocks.crawl).not.toHaveBeenCalled();
+  });
+
+  it.each(["generated", "restore"] as const)("uses the exact %s version's own stored plan and route", async (editKind) => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS", "c0, c1, c2");
+    mocks.begin.mockResolvedValue({ captureEnabled: true, allowed: true, pilotGranted: true, claim: null, earlyResult: null });
+    const restored = editKind === "restore";
+    const versionNumber = restored ? 2 : 1;
+    mocks.version.mockResolvedValue({ ...version, edit_kind: editKind, version_number: versionNumber, message_id: "result" });
+    mocks.chat.mockResolvedValue({ id: "c1", orchestration_snapshot: { customerIntentVersionId: "future" }, messages: [
+      { id: "result", role: "assistant", ui_parts: [buildVersionDesignPlanPart("v1", plan)] },
+      { id: "future", role: "assistant", ui_parts: [buildVersionDesignPlanPart("v2", { ...plan, revision: "b".repeat(64) })] },
+    ] });
+    mocks.crawl.mockResolvedValue({ ...clean, pilotFunctionStatus: "passed" });
+
+    await runVersionProductPostcheck(input);
+    expect(mocks.begin).toHaveBeenCalledWith(expect.objectContaining({ pilotRequested: true }));
+    expect(mocks.storedDesignPlan).not.toHaveBeenCalled();
+    expect(mocks.crawl).toHaveBeenCalledWith(expect.objectContaining({ liveReviewPilotRoute: "/besok" }));
+    expect(mocks.finish).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      designPlan: plan, briefSummary: "", pilot: {
+        route: "/besok", functionStatus: "passed", comparePrevious: restored,
+      },
+    }));
+  });
+
+  it.each(["verified", "stale", "unavailable"] as const)(
+    "loads only the exact revision-bound design for a message-less F3 pilot (%s)",
+    async (storage) => {
+      vi.stubEnv("VERCEL_ENV", "preview");
+      vi.stubEnv("SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS", "c1");
+      mocks.begin.mockResolvedValue({ captureEnabled: true, allowed: true, pilotGranted: true, claim: null, earlyResult: null });
+      mocks.version.mockResolvedValue({ ...version, lifecycle_stage: "integrations", message_id: null,
+        parent_version_id: "design-parent", version_number: 2 });
+      if (storage === "unavailable") mocks.storedDesignPlan.mockRejectedValue(new Error("offline"));
+      else mocks.storedDesignPlan.mockResolvedValue(storage === "verified" ? plan : null);
+
+      await runVersionProductPostcheck(input);
+
+      expect(mocks.storedDesignPlan).toHaveBeenCalledExactlyOnceWith("c1", "v1", "rev1");
+      expect(mocks.crawl).toHaveBeenCalledWith(expect.objectContaining({
+        liveReviewPilotRoute: storage === "verified" ? "/besok" : "/",
+      }));
+      expect(mocks.finish).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        designPlan: storage === "verified" ? plan : null,
+      }));
+    },
+  );
+
+  it("does not substitute an older plan for a restore missing its own version binding", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS", "c1");
+    mocks.begin.mockResolvedValue({ captureEnabled: true, allowed: true, pilotGranted: true, claim: null, earlyResult: null });
+    mocks.version.mockResolvedValue({ ...version, edit_kind: "restore", version_number: 2, message_id: "restored" });
+    mocks.chat.mockResolvedValue({ id: "c1", messages: [
+      { id: "restored", role: "assistant", ui_parts: [buildVersionDesignPlanPart("older", plan)] },
+    ] });
+
+    await runVersionProductPostcheck(input);
+
+    expect(mocks.storedDesignPlan).not.toHaveBeenCalled();
+    expect(mocks.finish).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ designPlan: null }));
+  });
+
+  it("uses unverified when a cached review lacks fresh pilot function evidence", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS", "c1");
+    mocks.begin.mockResolvedValue({ captureEnabled: false, allowed: true, pilotGranted: true, claim: null, earlyResult: null });
+    mocks.crawl.mockResolvedValue({ ...clean, customerRender: { status: "passed" } });
+
+    await runVersionProductPostcheck(input);
+
+    expect(mocks.finish).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      pilot: expect.objectContaining({ functionStatus: "unverified" }),
+    }));
+  });
+
+  it.each([
+    { environment: "preview", ids: "", pilotGranted: true, requested: false },
+    { environment: "preview", ids: "c10, c2", pilotGranted: true, requested: false },
+    { environment: "preview", ids: "c1", pilotGranted: false, requested: true },
+    { environment: "production", ids: "c1", pilotGranted: true, requested: false },
+  ])("keeps ordinary review without specialized pilot capture (%j)", async ({ environment, ids, pilotGranted, requested }) => {
+    vi.stubEnv("VERCEL_ENV", environment);
+    vi.stubEnv("SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS", ids);
+    mocks.begin.mockResolvedValue({ captureEnabled: true, allowed: true, pilotGranted, claim: null, earlyResult: null });
+    mocks.version.mockResolvedValue({ ...version, lifecycle_stage: "integrations", message_id: null,
+      parent_version_id: "design-parent", version_number: 2 });
+    await runVersionProductPostcheck(input);
+    expect(mocks.begin).toHaveBeenCalledWith(expect.objectContaining({ pilotRequested: requested }));
+    expect(mocks.crawl).toHaveBeenCalledWith(expect.objectContaining({ captureEnabled: true, liveReviewAllowed: true }));
+    expect(mocks.crawl.mock.calls[0]?.[0]).not.toHaveProperty("liveReviewPilotRoute");
+    expect(mocks.finish.mock.calls[0]?.[1]).not.toHaveProperty("pilot");
+    expect(mocks.storedDesignPlan).not.toHaveBeenCalled();
   });
   it.each(["prior-revision", "unrelated-revision"])("requires an attested predecessor summary (%s) for preserved hours", async (attestedFilesRevision) => {
     const before = { route: "/kontakt", viewport: "mobile", observedHours: [{ value: "09:00:17:00", weekdays: [0] }] };

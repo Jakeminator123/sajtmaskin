@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { db, dbConfigured } from "@/lib/db/client";
 import { engineChats, engineVersionJobs, engineVersions, liveReviewRuns } from "@/lib/db/schema";
@@ -12,7 +12,6 @@ import {
   decideLiveReviewClaim,
   liveReviewExpiresAt,
   liveReviewResultFromRow,
-  pickPreviousLiveReviewRun,
   skippedLiveReviewResult,
   type LiveReviewClaimDecision,
   type LiveReviewRunRow,
@@ -298,6 +297,7 @@ export async function beginPaidLiveReviewAttempt(input: {
 
 export async function getLiveReviewRunForVersion(
   versionId: string,
+  exact?: { chatId: string; filesRevision: string },
 ): Promise<LiveReviewRunRow | null> {
   if (!versionId.trim() || !dbConfigured) return null;
   try {
@@ -307,7 +307,11 @@ export async function getLiveReviewRunForVersion(
     const rows = await db
       .select()
       .from(liveReviewRuns)
-      .where(eq(liveReviewRuns.versionId, versionId.trim()))
+      .where(and(
+        eq(liveReviewRuns.versionId, versionId.trim()),
+        exact ? eq(liveReviewRuns.chatId, exact.chatId) : undefined,
+        exact ? eq(liveReviewRuns.filesRevision, exact.filesRevision) : undefined,
+      ))
       .orderBy(desc(liveReviewRuns.completedAt))
       .limit(8);
     const completed = rows
@@ -317,59 +321,6 @@ export async function getLiveReviewRunForVersion(
     return completed[0] ?? null;
   } catch {
     return null;
-  }
-}
-
-export async function getPreviousLiveReviewScreenshots(input: {
-  chatId: string;
-  versionId: string;
-  filesRevision: string;
-}): Promise<LiveReviewScreenshotSet> {
-  if (!dbConfigured) {
-    return { desktopUrl: null, mobileUrl: null };
-  }
-  try {
-    const rows = await db
-      .select()
-      .from(liveReviewRuns)
-      .where(
-        and(
-          eq(liveReviewRuns.chatId, input.chatId),
-          eq(liveReviewRuns.status, "completed"),
-          or(
-            ne(liveReviewRuns.versionId, input.versionId),
-            ne(liveReviewRuns.filesRevision, input.filesRevision),
-          ),
-        ),
-      );
-    const versionIds = [...new Set(rows.map((raw) => raw.versionId))];
-    const versionRows =
-      versionIds.length === 0
-        ? []
-        : await db
-            .select({
-              id: engineVersions.id,
-              versionNumber: engineVersions.versionNumber,
-            })
-            .from(engineVersions)
-            .where(inArray(engineVersions.id, versionIds));
-    const versionNumberById = new Map(
-      versionRows.map((version) => [version.id, version.versionNumber]),
-    );
-    const latest = pickPreviousLiveReviewRun(
-      rows.map((raw) => ({
-        ...mapRow(raw),
-        versionNumber: versionNumberById.get(raw.versionId) ?? null,
-      })),
-    );
-    return {
-      desktopUrl: latest?.desktopUrl ?? null,
-      mobileUrl: latest?.mobileUrl ?? null,
-      previousDesktopUrl: latest?.desktopUrl ?? null,
-      previousMobileUrl: latest?.mobileUrl ?? null,
-    };
-  } catch {
-    return { desktopUrl: null, mobileUrl: null };
   }
 }
 
@@ -386,14 +337,24 @@ function isRequiredBlobDeleteTarget(target: string): boolean {
   return target.includes(".blob.vercel-storage.com");
 }
 
-async function deleteRunBlobs(row: LiveReviewRunRow): Promise<boolean> {
-  const targets = [
+function runBlobTargets(row: LiveReviewRunRow): string[] {
+  return [
     ...new Set(
       [row.desktopUrl, row.mobileUrl, row.desktopBlobPath, row.mobileBlobPath].filter(
         (value): value is string => Boolean(value),
       ),
     ),
   ];
+}
+
+function blobTargetPath(target: string): string {
+  if (!isRequiredBlobDeleteTarget(target)) return target;
+  try { return decodeURIComponent(new URL(target).pathname.replace(/^\/+/, "")); }
+  catch { return target; }
+}
+
+async function deleteRunBlobs(row: LiveReviewRunRow, retainedPaths?: ReadonlySet<string>): Promise<boolean> {
+  const targets = runBlobTargets(row).filter((target) => !retainedPaths?.has(blobTargetPath(target)));
   if (targets.length === 0) return true;
   const required = targets.filter(isRequiredBlobDeleteTarget);
   const optional = targets.filter((target) => !isRequiredBlobDeleteTarget(target));
@@ -414,19 +375,16 @@ export async function deletePreviousLiveReviewBlobs(input: {
     const rows = await db
       .select()
       .from(liveReviewRuns)
-      .where(
-        and(
-          eq(liveReviewRuns.chatId, input.chatId),
-          or(
-            ne(liveReviewRuns.versionId, input.keepVersionId),
-            ne(liveReviewRuns.filesRevision, input.keepFilesRevision),
-          ),
-        ),
-      );
+      .where(eq(liveReviewRuns.chatId, input.chatId));
+    const records = rows.map(mapRow);
+    const current = records.find((row) =>
+      row.versionId === input.keepVersionId && row.filesRevision === input.keepFilesRevision);
+    // Historical file-revision-only names can still be shared by two records.
+    const retainedPaths = new Set((current ? runBlobTargets(current) : []).map(blobTargetPath));
     let deleted = 0;
-    for (const raw of rows) {
-      const row = mapRow(raw);
-      const removed = await deleteRunBlobs(row);
+    for (const row of records) {
+      if (row === current) continue;
+      const removed = await deleteRunBlobs(row, retainedPaths);
       if (!removed) continue;
       await db
         .update(liveReviewRuns)

@@ -1091,6 +1091,37 @@ describe("runProductPostcheck browser-startpunkt", () => {
     expect(warnedLabels.includes("Före service")).toBe(pointer !== "changed");
   });
 
+  it.each(["no_change", "unobserved", "changed"] as const)(
+    "reruns pilot mobile controls without a new screenshot capture (%s)",
+    async (mobilePointer) => {
+      const desktop = fakePage([liveBootProbe, { anchors: [], images: [], forms: [], ctas: [] }, false, []]);
+      const mobile = fakePage([{ status: "not_applicable" }, false]);
+      mobile.goto.mockImplementation(async () => ({ ok: () => true, text: async () => "" }) as never);
+      launchCaptureBrowserMock.mockResolvedValue({
+        newPage: vi.fn().mockResolvedValueOnce(desktop).mockResolvedValueOnce(mobile),
+        close: vi.fn(async () => {}),
+      });
+      collectCustomerRenderObservationMock.mockImplementation(async ({ expectedRoute, viewport }) =>
+        ({ route: expectedRoute, viewport, openingHours: false, present: [1] }));
+      probeCustomerControlMock.mockResolvedValueOnce({
+        route: "/", label: "Efter service", pointer: "changed", keyboardReducedMotion: "changed",
+      }).mockResolvedValueOnce({
+        route: "/", label: "Efter service", pointer: mobilePointer, keyboardReducedMotion: "changed",
+      });
+      const prompt = 'Lägg till två kontroller "Före service" och "Efter service" som byter kurva. Behåll kontakt via verkstad@tennochton.example.';
+      const result = await runProductPostcheck({ previewUrl: previewSession.previewUrl, chatId: "chat_1", versionId: "v1",
+        captureEnabled: false, liveReviewAllowed: true, liveReviewPilotRoute: "/",
+        customerRenderPlan: createCustomerRenderPlan({ prompt, isFollowUp: true, knownRoutes: ["/"] }) });
+
+      expect(probeCustomerControlMock).toHaveBeenNthCalledWith(1, expect.objectContaining({ viewport: { width: 1280, height: 900 } }));
+      expect(probeCustomerControlMock).toHaveBeenNthCalledWith(2, expect.objectContaining({ viewport: { width: 375, height: 667 }, touch: true }));
+      expect(result).toMatchObject({
+        customerRender: { status: "passed" }, screenshots: null,
+        pilotFunctionStatus: { no_change: "mismatch", unobserved: "unverified", changed: "passed" }[mobilePointer],
+      });
+    },
+  );
+
   it.each([
     { scenario: "sen hydrering", startup: "hydrate", clicks: 2, blocked: false },
     { scenario: "networkidle före färdig dokumentladdning", startup: "earlyIdle", clicks: 2, blocked: false },

@@ -413,4 +413,21 @@ describe("evidence of a rendered customer change", () => {
     expect(customerRouteUrl("https://fly.example/site-id", "//outside")).toBeNull();
     expect(customerSiteRoute("https://fly.example/site-id", "https://fly.example/site-identity")).toBeNull();
   });
+
+  it.each(["/om-oss.html", "/v1.2/priser", "/_butik/återbruk/"])(
+    "builds a preview URL for concrete design route %s", (route) => {
+      const base = "https://fly.example/site-id/?old=1#heading";
+      const target = customerRouteUrl(base, route);
+      expect(target).toBe("https://fly.example/site-id" + encodeURI(route));
+      expect(customerSiteRoute(base, target!)).toBe(route.replace(/\/$/, ""));
+    },
+  );
+
+  it.each([
+    "https://outside.test/om", "//outside.test/om", "/\\outside.test/om", "/safe/../outside", "/..",
+    "/./om", "/safe/%2e%2e/outside", "/safe%2Foutside", "/om//oss", "/om?x=1", "/om#del",
+    "/[slug]", "/docs/[...parts]",
+  ])("rejects unsafe or non-concrete design route %s", (route) => {
+    expect(customerRouteUrl("https://fly.example/site-id", route)).toBeNull();
+  });
 });

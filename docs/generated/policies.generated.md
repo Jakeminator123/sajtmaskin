@@ -8,7 +8,7 @@
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
 <!-- source-fingerprint: config/ai_models/manifest.json#qualityGateTiers sha256:35ec9a07b2bbf971 -->
-<!-- source-fingerprint: config/env-policy.json sha256:92b24178707e735c -->
+<!-- source-fingerprint: config/env-policy.json sha256:e72441a8657e2831 -->
 <!-- source-fingerprint: data/dossiers/{hard,soft}/*/manifest.json#env-policy sha256:906768b4c309ab32 -->
 <!-- source-fingerprint: config/control-plane/*-registry.json sha256:a3d4f95b174ec24d -->
 
@@ -144,6 +144,7 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `SAJTMASKIN_F2_PRODUCT_POSTCHECK`                    | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `SAJTMASKIN_LIVE_REVIEW`                             | `environment_specific` | `preview`, `production`                | No            | Yes          |
 | `SAJTMASKIN_LIVE_REVIEW_AUTO_GRANT`                  | `environment_specific` | `preview`, `production`                | No            | Yes          |
+| `SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS`              | `environment_specific` | `preview`                              | No            | Yes          |
 | `SAJTMASKIN_LIVE_SITE_DOMAIN`                        | `environment_specific` | `development`, `preview`, `production` | No            | No           |
 | `SAJTMASKIN_LLM_FIXER_TIMEOUT_MS`                    | `environment_specific` | `development`, `preview`, `production` | Yes           | No           |
 | `SAJTMASKIN_LLM_FIXER_TIMEOUT_RETRY_MS`              | `environment_specific` | `development`, `preview`, `production` | Yes           | No           |

@@ -111,18 +111,6 @@ export function decideLiveReviewClaim(
   return { kind: "in_flight" };
 }
 
-export function pickPreviousLiveReviewRun<
-  T extends { versionNumber?: number | null; completedAt: Date | null },
->(rows: readonly T[]): T | undefined {
-  return [...rows].sort((a, b) => {
-    const byVersion =
-      (b.versionNumber ?? Number.NEGATIVE_INFINITY) -
-      (a.versionNumber ?? Number.NEGATIVE_INFINITY);
-    if (byVersion !== 0) return byVersion;
-    return (b.completedAt?.getTime() ?? 0) - (a.completedAt?.getTime() ?? 0);
-  })[0];
-}
-
 export function liveReviewResultFromRow(row: LiveReviewRunRow): LiveReviewResult | null {
   if (row.result?.status !== "completed") return row.result;
   return {

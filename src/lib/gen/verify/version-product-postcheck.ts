@@ -21,6 +21,7 @@ import { extractAppRoutePathsFromFilePaths } from "@/lib/gen/route-plan/path-uti
 import { getPreviewHostBaseUrl } from "@/lib/gen/preview/tier2-config";
 import { readProductPostcheckVerdictForVersion } from "@/lib/integrations/tier3-readiness-gate";
 import { isLiveReviewEnabled } from "@/lib/openclaw/live-review-access";
+import { readVersionDesignPlan } from "@/lib/builder/design-plan";
 import { runProductPostcheck, type ProductPostcheckResult } from "./product-postcheck";
 import { beginLiveReviewSession, finishLiveReviewSession, type LiveReviewSession } from "./live-review-session";
 import { LIVE_REVIEW_TOTAL_TIMEOUT_MS, summarizeBrief } from "./live-review";
@@ -33,6 +34,8 @@ import {
 import { formatProductPostcheckSkippedMessage, isNonFinalProductPostcheckSkipReason } from "./product-postcheck-skip";
 import { assessCustomerRender, createCustomerRenderPlan, readAcceptedRegistryRenderTarget, readObservedOpeningHours, type CustomerRenderReceipt } from "./customer-render-evidence";
 import { filesRevisionFromPostcheckMeta, isNonBlockingPreviewBootResult, productPostcheckResultFromVerdict, PRODUCT_POSTCHECK_SUMMARY_CATEGORY } from "./product-postcheck-verdict";
+import { pilotReviewRoute } from "./live-review-pilot";
+import { PILOT_EVIDENCE_REVISION, PilotReviewAssessmentSchema, type LiveReviewBaseline, type LiveReviewResult } from "./live-review-types";
 
 export type VersionProductPostcheckOutcome =
   | { kind: "result"; result: ProductPostcheckResult }
@@ -53,17 +56,22 @@ const PERSIST_RELEASE_RESERVE_MS = 10_000;
 
 type CustomerRenderBefore = Pick<CustomerRenderReceipt, "routesWithOpeningHours"> & { filesRevision: string };
 
-async function readCustomerRenderBefore(chatId: string, versionId: string): Promise<CustomerRenderBefore | undefined> {
+async function readReviewBaseline(chatId: string, versionId: string): Promise<LiveReviewBaseline | null> {
   const telemetry = await getTelemetryForVersion(versionId);
   const source = telemetry.map(({ meta }) => (meta as {
     customerRenderSource?: { versionId?: unknown; filesRevision?: unknown };
   } | null)?.customerRenderSource).find(Boolean);
   if (!source || typeof source.versionId !== "string" || typeof source.filesRevision !== "string" ||
-      source.versionId === versionId) return undefined;
+      source.versionId === versionId) return null;
   const previous = await getVersionById(source.versionId);
-  if (previous?.chat_id !== chatId || previous.files_revision !== source.filesRevision) return undefined;
-  const log = await getLatestEngineVersionErrorLogForCategory(previous.id, PRODUCT_POSTCHECK_SUMMARY_CATEGORY);
-  if (filesRevisionFromPostcheckMeta(log?.meta) !== source.filesRevision) return undefined;
+  if (previous?.chat_id !== chatId || previous.files_revision !== source.filesRevision) return null;
+  return { id: previous.id, filesRevision: previous.files_revision, filesJson: previous.files_json };
+}
+
+async function readCustomerRenderBefore(baseline: LiveReviewBaseline): Promise<CustomerRenderBefore | undefined> {
+  if (!baseline.filesRevision) return undefined;
+  const log = await getLatestEngineVersionErrorLogForCategory(baseline.id, PRODUCT_POSTCHECK_SUMMARY_CATEGORY);
+  if (filesRevisionFromPostcheckMeta(log?.meta) !== baseline.filesRevision) return undefined;
   const before = (log?.meta as { customerRender?: Partial<CustomerRenderReceipt> } | null)?.customerRender;
   if (!Array.isArray(before?.routesWithOpeningHours)) return undefined;
   const routesWithOpeningHours = before.routesWithOpeningHours.filter((row) =>
@@ -72,7 +80,7 @@ async function readCustomerRenderBefore(chatId: string, versionId: string): Prom
       const observedHours = readObservedOpeningHours(value);
       return { route, viewport, ...(observedHours ? { observedHours } : {}) };
     });
-  return { filesRevision: source.filesRevision, routesWithOpeningHours };
+  return { filesRevision: baseline.filesRevision, routesWithOpeningHours };
 }
 
 function knownCustomerPageRoutes(filesJson: string): string[] | undefined {
@@ -145,10 +153,26 @@ function claimKey(versionId: string, target: ProductPostcheckTarget, mutationRev
 
 async function replay(versionId: string, runId: string, status: string, previewUrl: string, target: ProductPostcheckTarget): Promise<VersionProductPostcheckOutcome> {
   const read = await readProductPostcheckVerdictForVersion(versionId, { claim: { status } });
-  return outcome(productPostcheckResultFromVerdict({
+  const result = productPostcheckResultFromVerdict({
     verdict: read.verdict, runId, claimStatus: status as ProductPostcheckResult["claimStatus"], previewUrl,
     attestation: ["passed", "blocked", "allowed_skip"].includes(read.verdict) ? target : null,
-  }));
+  });
+  if (result.attestation && process.env.VERCEL_ENV === "preview") {
+    const category = result.skipped ? "product_postcheck.skipped" : "product_postcheck.live_review";
+    const saved = await getLatestEngineVersionErrorLogForCategory(versionId, category)
+      .catch(() => null);
+    const meta = saved?.meta as {
+      verificationRunId?: string; attestedPreviewSessionId?: string;
+      attestedLifecycleToken?: string | null; liveReview?: LiveReviewResult;
+    } | null | undefined;
+    if (meta?.verificationRunId === runId && meta.attestedPreviewSessionId === target.previewSessionId &&
+      meta.attestedLifecycleToken === target.lifecycleToken && filesRevisionFromPostcheckMeta(meta) === target.filesRevision &&
+      meta.liveReview?.pilot?.evidenceRevision === PILOT_EVIDENCE_REVISION &&
+      PilotReviewAssessmentSchema.safeParse(meta.liveReview.pilot).success) {
+      result.liveReview = meta.liveReview;
+    }
+  }
+  return outcome(result);
 }
 
 function findVersionMessage(
@@ -336,22 +360,37 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
       result.attestation = target;
       return await commit(result);
     }
+    const pilotRequested = process.env.VERCEL_ENV === "preview" &&
+      process.env.SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS?.split(",").some((id) => id.trim() === input.chatId) === true;
     liveReviewSession = reviewAllowed ? await beginLiveReviewSession({ chatId: input.chatId, versionId: input.versionId,
-      filesRevision: input.held.filesRevision, userId: input.userId, held: input.held, deadlineAt: workDeadlineAt }) : null;
+      filesRevision: input.held.filesRevision, userId: input.userId, held: input.held, deadlineAt: workDeadlineAt,
+      pilotRequested }) : null;
     if (!(await current())) return await discard();
     // Use the actual version's user message and prior receipt, never the latest
     // prompt or a different checkout's render. Legacy versions can be unobserved.
     const versionMessage = findVersionMessage(chat, version);
+    const isLiveReviewPilot = pilotRequested && liveReviewSession?.pilotGranted === true;
+    // F3 copies can have no message. The repository checks the exact saved revision and parent.
+    const designPlan = readVersionDesignPlan(versionMessage?.ui_parts, version.id) ?? (
+      isLiveReviewPilot && version.lifecycle_stage === "integrations" &&
+      version.message_id === null && version.parent_version_id
+        ? await import("@/lib/db/chat-repository/versions").then(({ readStoredVersionDesignPlan }) =>
+          readStoredVersionDesignPlan(input.chatId, version.id, input.held.filesRevision)).catch(() => null)
+        : null
+    );
     const acceptedRegistrySection = readAcceptedRegistryRenderTarget({
       uiParts: versionMessage?.ui_parts, versionId: version.id, filesRevision: input.held.filesRevision,
-      planRevision: readVersionDesignPlan(versionMessage?.ui_parts, version.id)?.revision,
+      planRevision: designPlan?.revision,
     });
     const userRequest = resolveUserRequestForVersion({ messages: chat?.messages ?? [],
       versionMessageId: version.message_id, versionCreatedAt: version.created_at,
       versionId: version.id, allowLatestFallback: false });
     const checkCustomerOrder = version.edit_kind !== "imported_repo";
-    const customerRenderBefore = checkCustomerOrder && version.version_number > 1
-      ? await readCustomerRenderBefore(input.chatId, input.versionId).catch(() => undefined)
+    const baseline = checkCustomerOrder && version.version_number > 1
+      ? await readReviewBaseline(input.chatId, input.versionId).catch(() => null)
+      : null;
+    const customerRenderBefore = baseline
+      ? await readCustomerRenderBefore(baseline).catch(() => undefined)
       : undefined;
     const customerRenderPlan = checkCustomerOrder ? createCustomerRenderPlan({
       prompt: userRequest.text,
@@ -361,6 +400,9 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
       isFollowUp: version.version_number > 1,
       knownRoutes: knownCustomerPageRoutes(version.files_json),
     }) : undefined;
+    const liveReviewPilotRoute = isLiveReviewPilot
+      ? pilotReviewRoute(customerRenderPlan, designPlan)
+      : undefined;
     if (!(await current())) return await discard();
     // No minimum duration can manufacture time after an exhausted deadline.
     const timeoutMs = workDeadlineAt - Date.now() - reviewReserveMs;
@@ -377,6 +419,7 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
         filesRevision: input.held.filesRevision, previewSessionId: target.previewSessionId,
         lifecycleToken: target.lifecycleToken, versionNumber: version.version_number,
         liveReviewAllowed: liveReviewSession?.allowed === true,
+        ...(liveReviewPilotRoute ? { liveReviewPilotRoute } : {}),
         ...(customerRenderPlan ? { customerRenderPlan, customerRenderBefore } : {}) });
       if (!(await current())) return await discard();
       if (acceptedRegistrySection !== undefined && !productResult.productBlocked &&
@@ -399,7 +442,19 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
           screenshots: productResult.screenshots, domSummary: productResult.domSummary,
           versionNumber: version.version_number, filesJson: version.files_json,
           userRequest: userRequest.text, userRequestSource: userRequest.source,
-          briefSummary: summarizeBrief(chat.orchestration_snapshot), isTargetCurrent: current,
+          briefSummary: chat.orchestration_snapshot?.customerIntentVersionId === version.id
+            ? summarizeBrief(chat.orchestration_snapshot)
+            : "",
+          designPlan,
+          baseline,
+          ...(liveReviewPilotRoute ? {
+            pilot: { route: liveReviewPilotRoute,
+              functionStatus: productResult.pilotFunctionStatus ?? "unverified",
+              comparePrevious: version.version_number > 1,
+              ...(productResult.pilotTypography ? { typography: productResult.pilotTypography } : {}),
+            },
+          } : {}),
+          isTargetCurrent: current,
         });
       }
     } catch (error) {

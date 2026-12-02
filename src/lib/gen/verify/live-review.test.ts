@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetServerEnvCacheForTests } from "@/lib/env";
+import type { DesignPlan } from "@/lib/builder/design-plan";
 
 const generateObject = vi.hoisted(() => vi.fn());
 const createDirectModel = vi.hoisted(() => vi.fn((_modelId: string) => ({ id: "mock-model" })));
@@ -55,6 +56,132 @@ import {
   shouldRunLiveReview,
   summarizeBrief,
 } from "./live-review";
+
+const tennPlan: DesignPlan = {
+  revision: "a".repeat(64), origin: "version", composition: null, excludedCapabilities: ["booking"],
+  site: "Tenn & Ton", primaryAction: null, routes: ["/"], assets: [],
+  sectionDecisions: [{
+    action: "preserve", aspect: "typography", route: "/", section: "Tjänster",
+    description: "Behåll typografin utanför öppningssektionen.", evidence: "Lämna övriga sektioners innehåll och form orörda.",
+    direction: null,
+  }],
+};
+
+function pilotBundle(screenshots: Parameters<typeof assembleReviewBundle>[0]["screenshots"]) {
+  return assembleReviewBundle({
+    versionId: "tenn-v4", parentVersionId: "tenn-v3", briefSummary: "An unrelated latest brief",
+    userRequest: "Förädla bara startsidans öppningssektion", changedFiles: ["app/page.tsx"],
+    screenshots, findings: [], domSummary: null, designPlan: tennPlan,
+    pilot: { route: "/", functionStatus: "passed", comparePrevious: true },
+  });
+}
+
+describe("version-bound pilot review", () => {
+  beforeEach(() => {
+    generateObject.mockReset();
+  });
+
+  it("reports a working Tenn panel independently of a desktop typography regression", async () => {
+    generateObject.mockResolvedValue({
+      object: {
+        verdict: "pass", confidence: 0.9, rationale: "Panelen fungerar och designen ser bevarad ut.",
+        design: { status: "passed", observations: [
+          { viewport: "desktop", evidence: "Tjänster och pris visas." },
+          { viewport: "mobile", evidence: "Tjänster och pris visas." },
+        ] },
+      },
+    });
+    const bundle = pilotBundle({
+      desktopUrl: "https://example.test/tenn-v4-d.jpg",
+      mobileUrl: "https://example.test/tenn-v4-m.jpg",
+      previousDesktopUrl: "https://example.test/tenn-v3-d.jpg",
+      previousMobileUrl: "https://example.test/tenn-v3-m.jpg",
+    });
+    const before = { section: "Tjänster", label: "399 kr", family: "Fraunces, Georgia, serif", renderedFonts: ["Fraunces-Regular"] };
+    bundle.previousTypography = { desktop: [before], mobile: [before] };
+    bundle.pilot!.typography = { desktop: [{ ...before, renderedFonts: ["Inter-Regular"] }], mobile: [before] };
+    const result = await runLiveReview(bundle);
+    expect(result).toMatchObject({
+      status: "completed", decision: { verdict: "advisory", design: { status: "mismatch", observations: [{
+        viewport: "desktop", evidence: expect.stringMatching(/Fraunces.*Inter/),
+      }] } }, pilot: {
+        route: "/", designRevision: tennPlan.revision, functionStatus: "passed",
+        designStatus: "mismatch", viewports: ["desktop", "mobile"],
+      },
+    });
+    const prompt = generateObject.mock.calls[0]?.[0].messages[0].content[0].text;
+    expect(prompt).toContain(tennPlan.revision);
+    expect(prompt).toContain("Tjänster");
+    expect(prompt).not.toContain("unrelated latest brief");
+  });
+
+  it("makes no model call with a missing current viewport", async () => {
+    const result = await runLiveReview(pilotBundle({ desktopUrl: null, mobileUrl: "https://example.test/mobile.jpg" }));
+    expect(result).toMatchObject({ status: "skipped", reason: "pilot_incomplete_views",
+      pilot: { functionStatus: "passed", designStatus: "unverified", viewports: ["mobile"] } });
+    expect(generateObject).not.toHaveBeenCalled();
+  });
+
+  it("does not mistake the same image URL for a pair of views", async () => {
+    const screenshot = "https://example.test/desktop.jpg";
+    await expect(runLiveReview(pilotBundle({ desktopUrl: screenshot, mobileUrl: screenshot })))
+      .resolves.toMatchObject({ status: "skipped", reason: "pilot_incomplete_views" });
+    expect(generateObject).not.toHaveBeenCalled();
+  });
+
+  it("cannot pass preservation without the baseline, even with agreement from the model", async () => {
+    generateObject.mockResolvedValue({
+      object: {
+        verdict: "pass", confidence: 0.9, rationale: "Allt ser bra ut.",
+        design: { status: "passed", observations: [
+          { viewport: "desktop", evidence: "Tjänster syns." },
+          { viewport: "mobile", evidence: "Tjänster syns." },
+        ] },
+      },
+    });
+    const result = await runLiveReview(pilotBundle({
+      desktopUrl: "https://example.test/desktop.jpg", mobileUrl: "https://example.test/mobile.jpg",
+    }));
+    expect(result).toMatchObject({
+      status: "completed", decision: { verdict: "advisory" }, pilot: { designStatus: "unverified" },
+    });
+  });
+
+  it.each([
+    { basis: "plan", sampled: false, designStatus: "unverified" },
+    { basis: "preservation", sampled: false, designStatus: "unverified" },
+    { basis: "plan", sampled: true, designStatus: "unverified" },
+    { basis: "preservation", sampled: true, designStatus: "passed" },
+  ])("holds protected type until compared at both widths (%j)", async ({ basis, sampled, designStatus }) => {
+    generateObject.mockResolvedValue({
+      object: {
+        verdict: "pass", confidence: 0.9, rationale: "Tjänster visas.",
+        design: { status: "passed", observations: [
+          { viewport: "desktop", basis, evidence: "Samma text och form i Tjänster." },
+          { viewport: "mobile", basis, evidence: "Samma text och form i Tjänster." },
+        ] },
+      },
+    });
+    const bundle = pilotBundle({
+      desktopUrl: "https://example.test/tenn-current-d.jpg",
+      mobileUrl: "https://example.test/tenn-current-m.jpg",
+      previousDesktopUrl: "https://example.test/tenn-base-d.jpg",
+      previousMobileUrl: "https://example.test/tenn-base-m.jpg",
+    });
+    const sample = { section: "Tjänster", label: "399 kr", family: "system-ui, sans-serif" };
+    const measured = { ...sample, renderedFonts: ["SegoeUI"] };
+    bundle.previousTypography = { desktop: [measured], mobile: [measured] };
+    bundle.pilot!.typography = { desktop: [measured], mobile: [sampled ? measured : sample] };
+    const result = await runLiveReview(bundle);
+    expect(result).toMatchObject({
+      status: "completed", decision: { verdict: designStatus === "passed" ? "pass" : "advisory" },
+      pilot: { functionStatus: "passed", designStatus },
+    });
+    if (!sampled) {
+      expect(result).toMatchObject({ decision: { rationale: expect.stringMatching(/renderade typsnitten/) } });
+    }
+  });
+});
 
 describe("isLiveReviewEnabled", () => {
   beforeEach(() => {
@@ -395,14 +522,24 @@ describe("bundle helpers (files/brief)", () => {
 });
 
 describe("persistLiveReviewJpeg", () => {
-  it("använder stabil nyckel per viewport + filesRevision", () => {
-    expect(
-      liveReviewJpegFilename({
-        viewport: "desktop",
-        versionId: "v1",
-        filesRevision: "rev_a",
-      }),
-    ).toBe("live-review-desktop-rev_a.jpg");
+  it("uses separate keys for restored versions sharing the same file revision and for new capture attempts", () => {
+    const base = { viewport: "desktop", versionId: "v1", filesRevision: "rev_a", captureId: "capture_a" } as const;
+    expect(liveReviewJpegFilename(base)).toBe("live-review-desktop-v1-rev_a-capture_a.jpg");
+    expect(liveReviewJpegFilename({ ...base, versionId: "v2" })).toBe("live-review-desktop-v2-rev_a-capture_a.jpg");
+    expect(liveReviewJpegFilename({ ...base, captureId: "capture_b" })).toBe("live-review-desktop-v1-rev_a-capture_b.jpg");
+  });
+
+  it("retries the same capture at a stable, overwrite-safe pathname in the owning chat", async () => {
+    const url = "https://abc.blob.vercel-storage.com/owner/projects/chat_1/media/live-review-desktop-v1-rev_a-capture_a.jpg";
+    uploadBlob.mockResolvedValueOnce({ url }).mockResolvedValueOnce({ url });
+    const capture = { buffer: Buffer.from("jpg"), userId: "owner", chatId: "chat_1", versionId: "v1",
+      filesRevision: "rev_a", captureId: "capture_a", viewport: "desktop" } as const;
+    await expect(persistLiveReviewJpeg(capture)).resolves.toBe(url);
+    await expect(persistLiveReviewJpeg(capture)).resolves.toBe(url);
+    const metadata = { userId: "owner", projectId: "chat_1", filename: "live-review-desktop-v1-rev_a-capture_a.jpg", allowOverwrite: true };
+    expect(uploadBlob.mock.calls.slice(-2).map(([call]) => call)).toEqual([
+      expect.objectContaining(metadata), expect.objectContaining(metadata),
+    ]);
   });
 
   it("returnerar null när blob-uppladdning misslyckas", async () => {
@@ -412,6 +549,7 @@ describe("persistLiveReviewJpeg", () => {
         buffer: Buffer.from("jpg"),
         chatId: "chat_1",
         versionId: "v1",
+        captureId: "capture_a",
         viewport: "desktop",
       }),
     ).resolves.toBeNull();

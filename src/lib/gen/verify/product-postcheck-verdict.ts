@@ -404,6 +404,8 @@ export function productPostcheckResultFromVerdict(params: {
 
 /** Readable live-review log line. Skip reasons must not claim screenshots were taken. */
 function formatLiveReviewLogMessage(result: ProductPostcheckResult): string | null {
+  const pilot = result.liveReview?.pilot;
+  if (pilot) return `Live review ${pilot.route}: funktion ${pilot.functionStatus}, design ${pilot.designStatus}.`;
   if (result.liveReview?.status === "completed") {
     return `Live review: ${result.liveReview.decision.verdict}.`;
   }
@@ -531,6 +533,7 @@ export function buildProductPostcheckLogItems(
           ...attestationMeta,
           ...(result.heroMediaCheck ? { heroMediaCheck: result.heroMediaCheck } : {}),
           ...(result.customerRender ? { customerRender: result.customerRender } : {}),
+          ...(result.liveReview?.pilot ? { liveReview: result.liveReview } : {}),
           skippedReason,
           durationMs: result.durationMs ?? null,
           checkedUrl: result.checkedUrl ?? null,
