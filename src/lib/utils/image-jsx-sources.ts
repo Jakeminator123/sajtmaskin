@@ -51,6 +51,18 @@ const SAVED_PHOTO_PROPS = new Set([
   "data-stock-photo-role", "data-stock-photo-subject", "data-stock-photo-avoid",
 ]);
 
+const JSX_NAMED_ENTITIES = new Map([
+  ["amp", "&"], ["quot", '"'], ["apos", "'"], ["lt", "<"], ["gt", ">"], ["nbsp", "\u00a0"],
+]);
+
+function decodeJsxAttributeValue(value: string) {
+  return value.replace(/&(?:([a-zA-Z]+)|#(?:(\d+)|x([\da-fA-F]+)));/g, (entity, name, decimal, hex) => {
+    if (name) return JSX_NAMED_ENTITIES.get(name) ?? entity;
+    const codePoint = Number.parseInt(decimal ?? hex, decimal ? 10 : 16);
+    return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : entity;
+  });
+}
+
 function unwrap(expression: ts.Expression): ts.Expression {
   while (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression)) {
     expression = expression.expression;
@@ -163,7 +175,10 @@ export function collectJsxImageSources(
   function staticString(input: ts.Expression, depth = 0): string | undefined {
     if (depth > 4) return undefined;
     const expression = unwrap(input);
-    if (ts.isStringLiteralLike(expression)) return expression.text;
+    if (ts.isStringLiteralLike(expression)) {
+      return ts.isStringLiteral(expression) && ts.isJsxAttribute(expression.parent)
+        ? decodeJsxAttributeValue(expression.text) : expression.text;
+    }
     if (ts.isIdentifier(expression)) {
       const binding = constant(expression);
       return binding ? staticString(binding.value, depth + 1) : undefined;
@@ -265,7 +280,7 @@ export function collectJsxImageSources(
     return {
       start: node.getStart(source),
       end: node.end,
-      source: value && ts.isStringLiteralLike(value) ? value.text : undefined,
+      source: value && staticString(value),
       tag,
     };
   }

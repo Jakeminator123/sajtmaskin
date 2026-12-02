@@ -952,6 +952,54 @@ describe("complete candidate before semantic verification", () => {
     },
   );
 
+  it.each(["sök", "sök inte"])("scopes a logo search to the actual logo: %s", async (action) => {
+    const priorLogo = "https://example.com/linje-logo.svg";
+    const logo = (src: string) => `<header><img src="${src}" alt="Linjes logotyp" /></header>`;
+    const previous = renderFixture(logo(priorLogo) + linjePhoto, "690 kr");
+    const candidate = renderFixture(
+      logo("/placeholder.svg?text=wood+workshop+logo") + linjePhoto.replace("https://example.com/linje-approved.jpg", "/placeholder.svg?role=hero&text=wood+workshop"),
+    );
+    const request = photoFollowUp(`Ändra priset till 790 kr och ${action} en ny logga.`, candidate);
+    expect(request.buildSpec.changeScope).toBe("copy");
+    const fetchMock = vi.fn(async (input: string | URL) =>
+      new URL(input).hostname === "api.unsplash.com" ? Response.json({ results: [providerPhoto("fresh-logo", "wood workshop logo")] })
+        : new Response(jpegHeader, { headers: { "content-type": "image/jpeg" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { content, path } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [previous] }));
+      const [logo, hero] = collectJsxImageSources({ name: path, content });
+      expect(logo.url).toContain(action === "sök" ? "/photo-fresh-logo" : priorLogo);
+      expect(hero.url).toBe("https://example.com/linje-approved.jpg");
+      const queries = fetchMock.mock.calls.map(([url]) => new URL(url).searchParams.get("query")).filter(Boolean);
+      expect(queries).toEqual(action === "sök" ? ["wood workshop logo"] : []);
+      expect(content).toContain("790 kr");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["&", "&amp;", "&#x26;", "&#38;"])("honors the customer CDN URL when JSX contains %s", async (separator) => {
+    const actualUrl = "https://images.unsplash.com/photo-customer?w=1440&h=900";
+    const src = actualUrl.replace("&", separator);
+    const photo = `<img src="${src}" alt="Verkstaden" data-stock-photo-role="hero" data-stock-photo-subject="wood workshop" />`;
+    const fetchMock = vi.fn(async () => Response.json({ results: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { content, path } = resultPage(await runFinalizeFastPath({
+        ...params("init"), originalPrompt: `Använd ${actualUrl} som herobild.`,
+        contentForVersion: serializeCodeProject([renderFixture(photo)]),
+      }));
+      const [image] = collectJsxImageSources({ name: path, content });
+      expect(image?.url).toBe(actualUrl);
+      const emitted = ts.transpileModule(content, { fileName: path, compilerOptions: { jsx: ts.JsxEmit.ReactJSX } }).outputText;
+      expect(emitted).toContain(actualUrl);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("preserves an attached standalone credit through copy edits and clears it after a replacement or removal", async () => {
     const orderId = "Dwu85P9SOIk";
     const fetchMock = vi.fn(async (input: string | URL) => {

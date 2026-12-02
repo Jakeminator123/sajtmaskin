@@ -242,7 +242,7 @@ function searchTargets(content: string, previous: Map<string, string>, orders: s
   });
   const targets = new Set<string>();
   for (const clause of orders) {
-    const roles = requestedStockPhotoRoles(clause);
+    const roles = LOGO_TARGET.test(clause) ? ["logo"] : requestedStockPhotoRoles(clause);
     for (const role of roles.length ? roles : [undefined]) {
       let matches = role ? candidates.filter((slot) => slot.role === role) : candidates;
       if (MULTIPLE_PHOTOS.test(clause)) {
