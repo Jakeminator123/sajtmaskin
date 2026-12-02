@@ -18,7 +18,7 @@ export function readStockPhotoRole(value: string | undefined): StockPhotoRole | 
 
 const HERO_REQUEST = uWordRegex("hero(?:n|bild(?:en)?|[ -](?:bild(?:en)?|image|photo))?");
 const GALLERY_REQUEST = uWordRegex("gallery|galleri(?:et)?");
-const NEGATED_IMAGE_CHANGE = uWordRegex("ändra inte|byt inte|ersätt inte|uppdatera inte|rör inte|använd inte|välj inte|sök inte|leta inte|hitta inte|do not|don't|without changing");
+const NEGATED_IMAGE_CHANGE = uWordRegex("ändra inte|byt inte|ersätt inte|uppdatera inte|rör inte|använd inte|välj inte|sök inte|leta inte|hitta inte|utan att (?:ändra|byta|ersätta)|do not|don't|without changing");
 const ROLE_PREFIX = /^\s*(?:for|för|till)\s+/iu;
 const ROLE_CONTINUATION = /^\s*(?:(?:the|to|till|in|i)\s+)?(?:hero(?:n|[ -]?(?:bild(?:en)?|image|photo))?|gallery|galleri(?:et)?)\s*$/iu;
 
@@ -26,7 +26,7 @@ export function stockPhotoOrderClauses(order: string): string[] {
   return order.split(/[.!?;](?=\s|$)|\r?\n/u)
     .flatMap((sentence) => {
       const clauses: string[] = [];
-      for (const part of sentence.split(/,(?=\s)|\s+(?:och|samt|and)\s+/iu)) {
+      for (const part of sentence.split(/,(?=\s)|\s+(?:och|samt|and|men|but)\s+/iu)) {
         const previous = clauses.at(-1);
         if (previous && requestedStockPhotoRoles(previous).length > 0 &&
             (ROLE_CONTINUATION.test(part) ||
@@ -38,7 +38,8 @@ export function stockPhotoOrderClauses(order: string): string[] {
       }
       return clauses;
     })
-    .filter((clause) => !NEGATED_IMAGE_CHANGE.test(clause));
+    .map((clause) => clause.split(NEGATED_IMAGE_CHANGE, 1)[0].trim())
+    .filter(Boolean);
 }
 
 export function requestedStockPhotoRoles(order: string): StockPhotoRole[] {

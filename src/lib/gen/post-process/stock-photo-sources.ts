@@ -106,9 +106,16 @@ export function markDirectPriorityStockPhotos(
 
 export function applyStockPhotoFallback(content: string) {
   if (!content.includes(STOCK_PHOTO_FALLBACK)) return content;
-  return editJsx(content, (_file, refs) => refs.flatMap((ref): LiteralEdit[] => {
+  return editJsx(content, (file, refs) => refs.flatMap((ref): LiteralEdit[] => {
     if (ref.url !== STOCK_PHOTO_FALLBACK) return [];
-    if (ref.stockSlot?.fallbackFrame) return [{ span: ref.stockSlot.fallbackFrame }];
+    const frame = ref.stockSlot?.fallbackFrame;
+    if (frame) {
+      // figcaption is only valid inside figure. Keep authored content and its
+      // attributes in standalone markup after removing the photo frame.
+      const raw = frame.captions.map(({ start, end }) => file.content.slice(start, end)
+        .replace(/^<figcaption\b/, "<div").replace(/<\/figcaption(?=\s*>$)/, "</div")).join("");
+      return [{ span: frame, raw }];
+    }
     return ref.stockSlot?.altSpan ? [{ span: ref.stockSlot.altSpan, value: "" }] : [];
   }));
 }

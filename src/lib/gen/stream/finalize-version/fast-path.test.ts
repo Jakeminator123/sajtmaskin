@@ -495,6 +495,9 @@ describe("complete candidate before semantic verification", () => {
     ["Behåll layouten. Ändra text i hero till 790 kr.", false],
     ["Behåll layouten. Ändra priset till 790 kr och byt hero till https://example.com/new.jpg.", true],
     ["Behåll layouten. Ändra priset till 790 kr och använd en ny herobild från https://example.com/new.jpg.", true],
+    ["Change the price to 790 kr and replace the hero image with https://example.com/new.jpg without changing the layout.", true],
+    ["Ändra priset till 790 kr och byt herobilden till https://example.com/new.jpg utan att ändra layouten. Behåll layouten.", true],
+    ["Keep the layout. Change the price to 790 kr without changing the hero image.", false],
   ])("separates a photo change from edits to hero text: %s", async (order, replacesPhoto) => {
     const saved = renderFixture(linjePhoto, "690 kr");
     const candidate = renderFixture(linjePhoto.replace("linje-approved.jpg", "new.jpg"));
@@ -508,15 +511,61 @@ describe("complete candidate before semantic verification", () => {
     expect(content).toContain("790 kr");
   });
 
+  it("applies an explicit image replacement alongside a copy order and layout restriction", async () => {
+    const saved = renderFixture(linjePhoto, "690 kr");
+    const candidate = renderFixture(linjePhoto.replace("linje-approved.jpg", "new.jpg"));
+    const order = "Change the price text to 790 kr and replace the hero image with https://example.com/new.jpg without changing the layout.";
+    const request = photoFollowUp(order, candidate);
+    expect(request.buildSpec.changeScope).toBe("copy");
+    const { content, path } = resultPage(await runFinalizeFastPath({
+      ...params("followup"), ...request, previousFiles: [saved],
+    }));
+    expect(collectJsxImageSources({ name: path, content })[0]?.url).toBe("https://example.com/new.jpg");
+    expect(content).toContain("790 kr");
+  });
+
+  it.each([
+    ['<figcaption className="text-sm">Pris: 790 kr</figcaption>', "Pris: 790 kr"],
+    ['<figcaption><a href="/sizes">Se verkstadens mått</a></figcaption>', "Se verkstadens mått"],
+    ['<figcaption data-stock-photo-caption>Från repetitionsrummet</figcaption>', ""],
+    ['<figcaption data-stock-photo-credit="https://example.com/retired.jpg">Foto: Gammal källa</figcaption>', ""],
+  ])("keeps authored figure text when a stock photo has no replacement: %s", async (caption, expectedCaption) => {
+    const saved = renderFixture(linjePhoto, "690 kr");
+    const candidate = renderFixture(
+      `<figure data-stock-photo-frame><div aria-hidden className="backdrop" /><img src="/placeholder.svg?role=hero&text=wood+workshop" alt="Verkstaden" />${caption}</figure>`,
+      "Aktuellt erbjudande",
+    );
+    const request = photoFollowUp("Behåll layouten. Ändra priset till 790 kr och sök en ny bild till hero.", candidate);
+    const fetchMock = vi.fn(async () => Response.json({ results: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { content, path } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [saved] }));
+      expect(collectJsxImageSources({ name: path, content })).toEqual([]);
+      expect(content).not.toContain("data-stock-photo-frame");
+      expect(content).not.toContain("<figcaption");
+      expect(content).not.toContain("className=\"backdrop\"");
+      expect(content).not.toContain("Foto: Gammal källa");
+      expect(content).not.toContain("Från repetitionsrummet");
+      if (expectedCaption) expect(content).toContain(expectedCaption);
+      if (expectedCaption.includes("mått")) expect(content).toContain('href="/sizes"');
+      expect(content).toContain("Aktuellt erbjudande");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("uses the materialized Wikimedia photo as the base for the verifier repair", async () => {
     const old = renderFixture(linjePhoto, "690 kr");
     const placeholder = '<figure data-stock-photo-frame><img src="/placeholder.svg?role=hero&text=indoor+choir+rehearsal&avoid=concert+audience" fetchPriority="high" alt="Körrepetition i rummet" /></figure>';
     const request = photoFollowUp("Behåll layouten. Ändra priset till 790 kr och sök en ny bild till hero av en kör under repetition.", renderFixture(placeholder));
     const buildSpec = { ...request.buildSpec, verificationPolicy: "strict" as const };
-    const fetchMock = vi.fn(async (input: string | URL) =>
-      new URL(input).hostname === "api.unsplash.com" ? Response.json({ results: [] })
-        : new Response(jpegHeader, { headers: { "content-type": "image/jpeg" } }),
-    );
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const { hostname } = new URL(input);
+      if (hostname === "api.unsplash.com") return Response.json({ results: [] });
+      if (hostname === "registry.npmjs.org") return new Response(null, { status: 404 });
+      return new Response(jpegHeader, { headers: { "content-type": "image/jpeg" } });
+    });
     vi.stubGlobal("fetch", fetchMock);
     runVerifierPass.mockResolvedValueOnce({
       blocking: [{ id: "semantic-fixture", detail: "Use more descriptive contact text." }], quality: [], llmAvailability: "completed",
@@ -536,7 +585,9 @@ describe("complete candidate before semantic verification", () => {
       expect(content).toContain("790 kr");
       expect(content).toContain("Gerda Arendt");
       expect(collectJsxImageSources({ name: path, content })[0]?.url).toMatch(/^https:\/\/upload\.wikimedia\.org\//);
-      expect(fetchMock.mock.calls.map(([url]) => new URL(url).hostname)).toEqual(["api.unsplash.com", "upload.wikimedia.org"]);
+      const photoHosts = fetchMock.mock.calls.map(([url]) => new URL(url).hostname)
+        .filter((host) => host !== "registry.npmjs.org");
+      expect(photoHosts).toEqual(["api.unsplash.com", "upload.wikimedia.org"]);
     } finally {
       vi.unstubAllGlobals();
     }

@@ -26,7 +26,7 @@ export type ImageSourceSpan = ImageLiteralSpan & {
     height?: number;
     priority: boolean;
     altSpan?: ImageLiteralSpan;
-    fallbackFrame?: ImageLiteralSpan;
+    fallbackFrame?: ImageLiteralSpan & { captions: ImageLiteralSpan[] };
     frameCrop?: { props: ImageLiteralSpan[]; propsEnd: number; key: string };
     image: ImageLiteralSpan;
     photo: ImageLiteralSpan;
@@ -249,12 +249,11 @@ export function collectJsxImageSources(
       const opening = ts.isJsxElement(node) ? node.openingElement : node;
       const name = opening.tagName.getText(source);
       if (readStockCredit(node)) return true;
+      if (name === "figcaption") {
+        return ts.isJsxElement(node) && !(node.pos <= image.pos && image.end <= node.end);
+      }
       if (["a", "button", "input", "select", "textarea", "summary", "iframe", "video", "audio"].includes(name) ||
           ["href", "onClick", "tabIndex", "role"].some((attr) => jsxAttribute(opening, attr))) return false;
-      if (name === "figcaption") {
-        return ts.isJsxElement(node) && node.children.every((child) =>
-          ts.isJsxText(child) || presentational(child));
-      }
       const hidden = expressionFor(jsxAttribute(opening, "aria-hidden"));
       if (jsxAttribute(opening, "aria-hidden") && (!hidden || hidden.kind === ts.SyntaxKind.TrueKeyword || staticString(hidden) === "true"))
         return ts.isJsxSelfClosingElement(node);
@@ -271,6 +270,21 @@ export function collectJsxImageSources(
       node = node.parent;
     }
     return undefined;
+  }
+
+  function fallbackCaptions(frame: ts.JsxElement): ImageLiteralSpan[] {
+    const captions: ImageLiteralSpan[] = [];
+    function visitCaption(node: ts.Node) {
+      if (ts.isJsxElement(node) && node.openingElement.tagName.getText(source) === "figcaption") {
+        if (!readStockCredit(node) && !jsxAttribute(node.openingElement, "data-stock-photo-caption")) {
+          captions.push({ start: node.getStart(source), end: node.end });
+        }
+        return;
+      }
+      ts.forEachChild(node, visitCaption);
+    }
+    visitCaption(frame);
+    return captions;
   }
 
   function stockSlot(element: ts.JsxOpeningLikeElement, altExpression?: ts.Expression) {
@@ -305,7 +319,7 @@ export function collectJsxImageSources(
       height: dimension("height"),
       priority: enabled("priority") || enabled("preload") || value("fetchPriority") === "high",
       altSpan: altExpression && spanFor(altExpression),
-      fallbackFrame: frame && { start: frame.getStart(source), end: frame.end },
+      fallbackFrame: frame && { start: frame.getStart(source), end: frame.end, captions: fallbackCaptions(frame) },
       frameCrop: frame && {
         key: containerKey(frame),
         props: frame.openingElement.attributes.properties.flatMap((prop) =>
