@@ -42,6 +42,7 @@ interface MarkupNode {
   regions: string[];
   section: string[];
   fingerprint: string;
+  href?: string;
   start: number;
   end: number;
   importBinding?: { source: string; name: string };
@@ -300,6 +301,10 @@ export function extractMarkup(filePath: string, content: string): MarkupNode[] {
       const getLocation = () => location ??= ancestorScopes(node);
       markup.push({
         tag, element, anchors, fingerprint, start: whole.pos, end: whole.end,
+        href: tag === "a" && node.attributes.properties.every((attribute) =>
+          ts.isJsxAttribute(attribute) && attribute.name.getText(source).toLowerCase() !== "onclick")
+          ? staticAttribute(node, "href")
+          : undefined,
         get scopes() { return getLocation().scopes; },
         get regions() { return getLocation().regions; },
         get section() { return getLocation().regions.slice(0, 1); },

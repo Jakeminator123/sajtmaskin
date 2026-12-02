@@ -11,12 +11,18 @@ import { createTsxSourceFile } from "../autofix/rules/import-binding-ast";
 import type { CodeFile } from "../parser";
 import { resolveLocalImportPath } from "../preview/utils";
 import { findAppRouterPageFiles } from "../route-plan/path-utils";
-import { buildStructuralSnapshot, isConfirmedMarkup, normalizeStructuralReference } from "./structural-markup";
+import {
+  buildStructuralSnapshot, isConfirmedMarkup, normalizeStructuralReference, readConfirmedMarkupText,
+} from "./structural-markup";
 
 type ProjectFile = Pick<CodeFile, "path" | "content">;
 
 export type CustomerFormReplacement = {
-  file: CodeFile;
+  source: CodeFile;
+  start: number;
+  end: number;
+  canonicalFile?: CodeFile;
+  contacts: readonly { href: string; text: string }[];
   edit: CustomerStructuralEdit;
 };
 
@@ -25,7 +31,9 @@ const KEEP = /^(?:behåll |keep |ändra inget annat$|change nothing else$)/iu;
 const SECOND_ACTION = uWordRegex("men|but|samtidigt|while|förutom|except|byt|lägg till|ta bort|ändra|skriv|visa|länka|sätt|gör|ersätt|replace|add|remove|change|write|show|use|link|set|make");
 const CONTACT_REGION = uWordRegex("kontakt|contact");
 const FORM_CONTENT = new Set(["div", "p", "span", "fieldset", "legend", "label", "input", "select", "option", "optgroup", "textarea", "button", "small"]);
-const CONTACT_FIELD = /(?:e-?mail|e-?post|telefon|telephone|phone|meddelande|message)/iu;
+const CONTACT_FIELD = /(?:e-?mail|e-?post|telefon|telephone|phone)/iu;
+const CONTACT_FORM = uWordRegex("kontakt(?:a|formulär(?:et)?)?|contact(?:[-_ ]?form)?|meddelande|message");
+const CONTACT_LINK_CONTENT = new Set(["div", "p", "span", "a", "small"]);
 
 function readFormOrder(prompt: string) {
   const [sentence, ...rest] = prompt.trim().split(/[.!?](?=\s|$)/u).map((text) => text.trim()).filter(Boolean);
@@ -66,19 +74,33 @@ function contactFormStart(source: ts.SourceFile, start: number, end: number): nu
       if (literal(node.openingElement, "role")?.toLowerCase().split(/\s+/).includes("search")) return;
       let contactField = false;
       let searchField = false;
+      let customerEmail = false;
+      let submit = false;
+      const names = ["name", "id", "aria-label"].map((key) => literal(node.openingElement, key) ?? "");
+      let contactPurpose = names.some((name) => CONTACT_FORM.test(name));
       function field(child: ts.Node) {
         if (ts.isJsxOpeningElement(child) || ts.isJsxSelfClosingElement(child)) {
           const tag = child.tagName.getText(source);
           if (tag === "input" || tag === "textarea") {
             const type = literal(child, "type")?.toLowerCase();
+            const name = literal(child, "name") ?? "";
             searchField ||= type === "search";
-            contactField ||= type === "email" || type === "tel" || CONTACT_FIELD.test(literal(child, "name") ?? "");
+            contactField ||= type === "email" || type === "tel" || CONTACT_FIELD.test(name);
+            contactPurpose ||= /^(?:meddelande|message)$/iu.test(name);
+            customerEmail ||= /^(?:customer email|kund e post)$/.test(normalizeStructuralReference(name));
           }
+        }
+        if (ts.isJsxElement(child) && child.openingElement.tagName.getText(source) === "button") {
+          const caption = child.children.filter(ts.isJsxText).map((text) => text.getText(source)).join("").trim();
+          contactPurpose ||= CONTACT_FORM.test(caption);
+          submit ||= /^(?:skicka|send)$/iu.test(caption);
         }
         ts.forEachChild(child, field);
       }
       node.children.forEach(field);
-      if (contactField && !searchField) position = node.getStart(source);
+      if ((contactPurpose || (!names.some(Boolean) && customerEmail && submit)) && contactField && !searchField) {
+        position = node.getStart(source);
+      }
       return;
     }
     if (node.pos <= start && node.end >= end) ts.forEachChild(node, visit);
@@ -87,18 +109,18 @@ function contactFormStart(source: ts.SourceFile, start: number, end: number): nu
   return position;
 }
 
-function isPageImported(page: CodeFile, files: readonly CodeFile[]): boolean {
+function hasIndependentImport(file: CodeFile, files: readonly CodeFile[], onlyImporter?: string): boolean {
   const byPath = new Map(files.map((file) => [file.path, file]));
-  return files.some(({ path, content }) => path !== page.path && /\.[cm]?[jt]sx?$/i.test(path) &&
+  return files.some(({ path, content }) => path !== file.path && path !== onlyImporter && /\.[cm]?[jt]sx?$/i.test(path) &&
     ts.preProcessFile(content, true, true).importedFiles.some(({ fileName }) =>
-      resolveLocalImportPath(byPath, path, fileName) === page.path));
+      resolveLocalImportPath(byPath, path, fileName) === file.path));
 }
 
 /**
  * An exclusive literal edit can be prepared from the saved source. Only a
- * confirmed native form in a named contact section within the home page file
- * is eligible. Callers must fail closed if an exclusive order cannot bind
- * to an independent form.
+ * Bind the order to a confirmed native contact form on the homepage. An
+ * inline form can be replaced directly. A separately mounted component
+ * has to supply a conforming proposal through the normal build path.
  */
 export function prepareCustomerFormReplacement(
   prompt: string,
@@ -107,32 +129,65 @@ export function prepareCustomerFormReplacement(
   const order = readFormOrder(prompt);
   if (!order) return null;
   const [page, ...duplicates] = findAppRouterPageFiles(previousFiles, "/");
-  if (!page || duplicates.length || isPageImported(page, previousFiles)) return null;
-  const source = createTsxSourceFile(/\.js$/i.test(page.path) ? page.path + "x" : page.path, page.content);
-  const forms = buildStructuralSnapshot(previousFiles).occurrences.filter(({ kind, route, context, markup }) =>
-    kind === "form" && route === "/" && context.path === page.path && context.chain.length === 1 &&
+  if (!page || duplicates.length) return null;
+  const snapshot = buildStructuralSnapshot(previousFiles);
+  const forms = snapshot.occurrences.filter(({ kind, route, context, markup }) =>
+    kind === "form" && route === "/" && context.chain[0] === page.path &&
     isConfirmedMarkup(context, markup) &&
-    [...markup.anchors, ...markup.scopes].some((value) => CONTACT_REGION.test(normalizeStructuralReference(value))),
+    [...markup.anchors, ...markup.scopes, ...context.anchors, ...context.scopes]
+      .some((value) => CONTACT_REGION.test(normalizeStructuralReference(value))),
   ).flatMap(({ context, markup }) => {
+    const file = previousFiles.find(({ path }) => path === context.path);
+    if (!file) return [];
+    const source = createTsxSourceFile(/\.js$/i.test(file.path) ? file.path + "x" : file.path, file.content);
     const tagStart = contactFormStart(source, markup.start, markup.end);
-    return tagStart === undefined ? [] : [{ context, markup, tagStart }];
+    return tagStart === undefined ? [] : [{ context, markup, tagStart, file }];
   });
   const [form, ...otherForms] = forms;
   if (!form || otherForms.length) return null;
   const { start, end } = form.markup;
-  if (form.context.markup.some((item) => item.start > start && item.end < end && !FORM_CONTENT.has(item.tag))) {
+  const mountPath = form.context.chain;
+  const sharedByRoute = [...snapshot.contextsByRoute].some(([route, contexts]) =>
+    route !== "/" && contexts.some((context) => mountPath.includes(context.path)));
+  const sharedImport = mountPath.some((path, index) => {
+    const file = previousFiles.find((item) => item.path === path);
+    return file && hasIndependentImport(file, previousFiles, mountPath[index - 1]);
+  });
+  if (sharedByRoute || sharedImport ||
+      form.context.markup.some((item) => item.start > start && item.end < end && !FORM_CONTENT.has(item.tag))) {
     return null;
   }
-  const phone = '<a href="tel:' + normalizeTelephone(order.phone) + '">' + order.phone + "</a>";
-  const email = '<a href="mailto:' + order.email + '">' + order.email + "</a>";
-  const links = order.replaceEmailFirst ? [email, phone] : [phone, email];
+  const phone = { href: "tel:" + normalizeTelephone(order.phone), text: order.phone };
+  const email = { href: "mailto:" + order.email, text: order.email };
+  const contacts = order.replaceEmailFirst ? [email, phone] : [phone, email];
+  const inline = form.file.path === page.path && form.context.chain.length === 1;
+  const replacement = "<p>" + contacts.map(({ href, text }) => '<a href="' + href + '">' + text + "</a>").join(" · ") + "</p>";
   return {
-    file: { ...page, content: page.content.slice(0, form.tagStart) + "<p>" + links.join(" · ") + "</p>" + page.content.slice(end) },
+    source: form.file,
+    start: form.tagStart,
+    end,
+    contacts,
+    canonicalFile: inline ? { ...page, content: page.content.slice(0, form.tagStart) + replacement + page.content.slice(end) } : undefined,
     edit: {
       action: "replace", kind: "form", route: "/", instance: "kontaktformuläret",
       evidence: order.sentence, destination: order.destination,
     },
   };
+}
+
+function provesContactLinks(replacement: CustomerFormReplacement, files: readonly ProjectFile[], content: string): boolean {
+  const prefix = replacement.source.content.slice(0, replacement.start);
+  const suffix = replacement.source.content.slice(replacement.end);
+  if (!content.startsWith(prefix) || !content.endsWith(suffix)) return false;
+  const replacementEnd = content.length - suffix.length;
+  const contexts = buildStructuralSnapshot(files).contextsByRoute.get("/") ?? [];
+  const [context, ...others] = contexts.filter(({ path }) => path === replacement.source.path);
+  if (!context || others.length) return false;
+  const items = context.markup.filter(({ end }) => end > replacement.start && end <= replacementEnd);
+  const anchors = items.filter(({ tag }) => tag === "a");
+  return items.every(({ tag }) => CONTACT_LINK_CONTENT.has(tag)) && anchors.length === replacement.contacts.length &&
+    replacement.contacts.every(({ href, text }) => anchors.some((item) =>
+      item.href === href && readConfirmedMarkupText(context, item).trim() === text));
 }
 
 export function customerFormReplacementDrift(
@@ -141,7 +196,13 @@ export function customerFormReplacementDrift(
   files: readonly ProjectFile[],
 ): string[] {
   const expected = new Map(previousFiles.filter(({ path }) => !isEnvArtifactPath(path)).map(({ path, content }) =>
-    [path, path === replacement.file.path ? replacement.file.content : content]));
+    [path, content]));
   const actual = new Map(files.filter(({ path }) => !isEnvArtifactPath(path)).map(({ path, content }) => [path, content]));
-  return [...new Set([...expected.keys(), ...actual.keys()])].filter((path) => expected.get(path) !== actual.get(path));
+  const path = replacement.source.path;
+  const content = actual.get(path);
+  const drift = [...new Set([...expected.keys(), ...actual.keys()])].filter((file) => file !== path && expected.get(file) !== actual.get(file));
+  if (content === undefined || (replacement.canonicalFile
+    ? replacement.canonicalFile.content !== content
+    : !provesContactLinks(replacement, files, content))) drift.push(path);
+  return drift;
 }

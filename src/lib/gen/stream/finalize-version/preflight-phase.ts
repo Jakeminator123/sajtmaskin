@@ -182,11 +182,11 @@ export async function runPreflightPhase(params: {
     repairScopeId,
     importedRepoModeHint,
   } = params;
-  const { formReplacement } = params;
-  let contentForVersion = formReplacement
-    ? serializeCodeProject([formReplacement.file])
+  const canonicalForm = params.formReplacement?.canonicalFile;
+  let contentForVersion = canonicalForm
+    ? serializeCodeProject([canonicalForm])
     : params.contentForVersion;
-  let emittedFiles = (formReplacement ? [formReplacement.file] : params.emittedFiles)
+  let emittedFiles = (canonicalForm ? [canonicalForm] : params.emittedFiles)
     ?? parseCodeProject(contentForVersion).files;
 
   const parseMergePreflightStartedAt = Date.now();

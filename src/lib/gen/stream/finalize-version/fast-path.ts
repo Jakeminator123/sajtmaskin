@@ -30,6 +30,7 @@ import type { RoutePlan } from "@/lib/gen/route-plan";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import { runAutoFix } from "@/lib/gen/autofix/pipeline";
 import { customerContactRegressed, requiredContactLiterals } from "@/lib/gen/verify/customer-render-evidence";
+import { customerFormReplacementDrift } from "@/lib/gen/context/customer-form-replacement";
 import { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { validateAndFix } from "@/lib/gen/autofix/validate-and-fix";
 import { materializeImages, type MaterializeResult } from "@/lib/gen/post-process/image-materializer";
@@ -473,6 +474,8 @@ export async function runFinalizeFastPath(params: {
       return {
         content,
         preflightRegressed: Boolean(prepared.previewBlockingReason && prepared.previewBlockingReason !== preflightOutcome.previewBlockingReason) ||
+          Boolean(formReplacement && previousFiles &&
+            customerFormReplacementDrift(formReplacement, previousFiles, preparedFiles).length) ||
           customerContactRegressed(originalPrompt ?? "", currentFiles, preparedFiles),
         accept() {
           // A repair of another file does not undo a change the first merge rejected.

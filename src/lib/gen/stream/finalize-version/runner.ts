@@ -368,7 +368,7 @@ export async function finalizeAndSaveVersion(
   if (exclusiveFormOrder && !formReplacement) {
     throw new CustomerFormReplacementScopeError();
   }
-  if (previousFiles?.length && !formReplacement) {
+  if (previousFiles?.length && !formReplacement?.canonicalFile) {
     // Autofix can reserialize only closed fences and lose a truncated new file.
     const unclosedFile = findUnclosedCodeProjectFile(accumulatedContent);
     if (unclosedFile) {
@@ -436,7 +436,7 @@ export async function finalizeAndSaveVersion(
   // import paths are rewritten to real URLs before any deterministic
   // import rewriting (F2 SDK guard, bare-import resolver) inspects them.
   let contentForVersion = runUrlExpandPhase({
-    accumulatedContent: formReplacement ? serializeCodeProject([formReplacement.file]) : accumulatedContent,
+    accumulatedContent: formReplacement?.canonicalFile ? serializeCodeProject([formReplacement.canonicalFile]) : accumulatedContent,
     urlMap,
     onProgress,
     stepTelemetry: finalizeStepTelemetry,

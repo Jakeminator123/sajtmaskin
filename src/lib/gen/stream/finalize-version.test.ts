@@ -689,7 +689,7 @@ export default function Page() {
   describe("turn summary", () => {
     it("saves only the ordered homepage contact replacement despite a proposal altering the protected sibling", async () => {
       const originalPrompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll rubriken Kontakt. Behåll arkivfilmen, 3D-scenen, huvudrubriken ”Sommarkväll vid kajen” och hela sidan /kontakt precis som de är. Ändra inget annat.";
-      const form = '<form><input name="email" /><button type="button">Skicka</button></form>';
+      const form = '<form><input name="customerEmail" /><button type="button">Skicka</button></form>';
       const home = {
         path: "app/page.jsx", language: "jsx",
         content: 'export default function Page() { return <main><h1>Sommarkväll vid kajen</h1><video src="/arkiv.mp4" /><section id="kontakt"><h2>Kontakt</h2>' + form + '</section></main>; }',
@@ -726,11 +726,15 @@ export default function Page() {
       expect(result.turnSummary).toContain("Jag ersatte kontaktformuläret på startsidan");
     });
 
-    it.each(["shared homepage", "search only"])("does not save or report a completed exclusive replacement for %s", async (kind) => {
+    it.each(["shared homepage", "search only", "newsletter only"])("does not save or report a completed exclusive replacement for %s", async (kind) => {
       const originalPrompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll hela sidan /kontakt precis som den är.";
-      const field = kind === "search only" ? '<input type="search" />' : '<input type="email" />';
+      const form = kind === "newsletter only"
+        ? '<form aria-label="Nyhetsbrev"><input type="email" name="subscriber" /><button>Prenumerera</button></form>'
+        : kind === "search only"
+          ? '<form role="search"><input type="search" /><button>Sök</button></form>'
+          : '<form><input name="customerEmail" type="email" /><button>Skicka</button></form>';
       const home = { path: "app/page.jsx", language: "jsx",
-        content: 'export default function Page(){return <section id="kontakt"><form>' + field + '</form></section>}' };
+        content: 'export default function Page(){return <section id="kontakt">' + form + '</section>}' };
       const sibling = { path: "app/kontakt/page.jsx", language: "jsx", content: kind === "shared homepage"
         ? 'import Home from "../page"; export default function Contact(){return <Home />}' : 'export default function Contact(){return null}' };
       const proposed = { ...home, content: 'export default function Page(){return <section id="kontakt">Ny kontakt</section>}' };
@@ -741,6 +745,39 @@ export default function Page() {
       })).rejects.toThrow("Ingen ny version sparades");
       expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
     });
+
+    it.each(["exact links", "inert phone", "form still wraps links", "unexpected sibling"])(
+      "validates the ordinary candidate for a contact component used only on the homepage (%s)", async (kind) => {
+        const order = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll hela sidan /kontakt precis som den är.";
+        const form = '<form aria-label="Kontaktformulär"><input type="email" /><textarea name="message" /><button>Skicka meddelande</button></form>';
+        const component = { path: "components/contact-form.jsx", language: "jsx",
+          content: 'export default function ContactForm(){return ' + form + '}' };
+        const home = { path: "app/page.jsx", language: "jsx",
+          content: 'import ContactForm from "../components/contact-form";export default function Page(){return <section id="kontakt"><h2>Kontakt</h2><ContactForm /></section>}' };
+        const sibling = { path: "app/kontakt/page.jsx", language: "jsx",
+          content: 'export default function Contact(){return <main>Öppettider</main>}' };
+        const links = '<p><a href="tel:+12025550147">+1 202 555 0147</a> · <a href="mailto:atelje@example.org">atelje@example.org</a></p>';
+        const replacement = kind === "inert phone" ? links.replace("href=", "data-href=")
+          : kind === "form still wraps links" ? "<form>" + links + "</form>" : links;
+        const changed = { ...component, content: component.content.replace(form, replacement) };
+        chatHasImportedRepoVersion.mockResolvedValueOnce(true);
+        const merge = await vi.importActual<typeof import("@/lib/gen/version-file-merge")>("@/lib/gen/version-file-merge");
+        mergeVersionFilesWithWarnings.mockImplementation(merge.mergeVersionFilesWithWarnings);
+        const proposed = kind === "unexpected sibling" ? [changed, { ...sibling, content: sibling.content.replace("Öppettider", "Nya öppettider") }] : [changed];
+        const finalize = finalizeAndSaveVersion({
+          accumulatedContent: mockFinalizeEmissions(proposed), chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null,
+          urlMap: {}, previousFiles: [home, sibling, component], originalPrompt: order, startedAt: Date.now() - 500,
+          buildSpec: baseBuildSpec({ generationMode: "followUp" }),
+        });
+        if (kind === "exact links") {
+          const result = await finalize;
+          expect(JSON.parse(result.filesJson)).toEqual(expect.arrayContaining([home, sibling, changed]));
+          expect(result.turnSummary).toContain("Jag ersatte kontaktformuläret på startsidan");
+        } else {
+          await expect(finalize).rejects.toThrow("Ingen ny version sparades");
+          expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
+        }
+      });
 
     it("keeps the normal link-text change when the order also asks for a custom label", async () => {
       const originalPrompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll rubriken Kontakt och skriv Ring oss som telefonlänkens text.";

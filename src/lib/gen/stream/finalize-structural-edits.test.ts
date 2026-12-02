@@ -72,16 +72,16 @@ const removeVideo: CustomerStructuralEdit = {
 
 describe("exclusive homepage form replacement", () => {
   const prompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll hela sidan /kontakt precis som den är.";
-  const contact = '<section id="kontakt"><h2>Kontakt</h2><form><input type="email" name="email" /><button>Skicka</button></form></section>';
+  const contact = '<section id="kontakt"><h2>Kontakt</h2><form><input type="email" name="customerEmail" /><button>Skicka</button></form></section>';
   const newsletter = '<section id="nyheter"><form><input name="newsletter" /></form></section>';
 
   it("replaces a confirmed source range and preserves a second form on the same page", () => {
     const home = page("<main>" + contact + newsletter + "</main>", "src/app/(public)/page.js");
     const replacement = prepareCustomerFormReplacement(prompt, [home]);
-    expect(replacement?.file.content).toContain(newsletter);
-    expect(replacement?.file.content).not.toContain("Skicka");
-    expect(replacement?.file.content).toContain('href="tel:+12025550147"');
-    expect(replacement?.file.content).toContain('href="mailto:atelje@example.org"');
+    expect(replacement?.canonicalFile?.content).toContain(newsletter);
+    expect(replacement?.canonicalFile?.content).not.toContain("Skicka");
+    expect(replacement?.canonicalFile?.content).toContain('href="tel:+12025550147"');
+    expect(replacement?.canonicalFile?.content).toContain('href="mailto:atelje@example.org"');
   });
 
   it.each([
@@ -100,8 +100,9 @@ describe("exclusive homepage form replacement", () => {
       page(contact),
       code("app/kontakt/page.tsx", 'export { default } from "../page";'),
     ]],
-    ["a component usable by other routes", prompt, [
+    ["a component actually shared by routes", prompt, [
       page("<Contact />", undefined, 'import Contact from "../components/contact";'),
+      page("<Contact />", "app/kontakt/page.tsx", 'import Contact from "../../components/contact";'),
       page(contact, "components/contact.tsx"),
     ]],
   ])("does not synthesize a replacement for %s", (_label, order, files) => {
