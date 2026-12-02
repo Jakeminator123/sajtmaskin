@@ -115,6 +115,17 @@ export function agentBuildOrderPart(order: AgentBuildOrder) {
   return { type: AGENT_BUILD_ORDER_PART, ...order };
 }
 
+/**
+ * The row's prompt was written by Sajtagenten (or built from a registry choice)
+ * and sent through the builder bridge. The chat shows such a row as a
+ * collapsed system row: the customer typed the question, not this prompt.
+ */
+export function hasAgentBuildOrderPart(
+  uiParts: ReadonlyArray<{ type?: string } | null | undefined> | null | undefined,
+): boolean {
+  return Boolean(uiParts?.some((part) => part?.type === AGENT_BUILD_ORDER_PART));
+}
+
 /** Only the coding prompt sees these suggestions. They cannot select or approve a provider. */
 export function appendAgentBuildReferences(prompt: string, order: AgentBuildOrder | null): string {
   if (!order?.references) return prompt;

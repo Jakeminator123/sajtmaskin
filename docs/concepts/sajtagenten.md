@@ -20,12 +20,16 @@ sidan är den mentala modellen. Plan och status:
 | En artig begäran med bilaga («Kan du lägga in den här loggan i sidhuvudet?») | Byggmotorn | Bilagan följer bara byggmotorn, och ett ändringsverb direkt efter «kan du» gör texten till en beställning. |
 | En fråga när Sajtagenten inte nås (okonfigurerad, otillgänglig eller med bilaga, t.ex. «Vad tycker du om bilden?») | Ingen: utskicket blockeras och utkastet ligger kvar | En fråga får aldrig tyst kosta ett bygge. Välj Bygg om texten är en ändring. |
 
-Lägesväljaren Auto · Fråga · Bygg i komposern tvingar mottagaren. Läget gäller
-per chatt; en ny chatt börjar i Auto. Regeln bor i
+Lägesväljaren Auto · Fråga · Bygg sitter intill Skicka i komposern och tvingar
+mottagaren. Läget gäller per chatt; en ny chatt börjar i Auto. Regeln bor i
 [`composer-route.ts`](../../src/lib/builder/composer-route.ts), och en etikett
-intill Skicka («Fråga – ändrar inget», «Till Sajtagenten – kan ändra sajten»,
+under komposern («Fråga – ändrar inget», «Till Sajtagenten – kan ändra sajten»,
 «Ändring – skapar en ny version») visar samma beslut innan du skickar. Den
 lovar «ändrar inget» bara när agenten faktiskt inte får agera på texten.
+
+Svarar agenten inte (kallstart eller omstart av gatewayn) görs tre snabba
+försök. Därefter visar etiketten «Försök igen», som frågar agenten på nytt
+utan omladdning; samma koll görs när fliken blir synlig igen.
 
 När byggmotorn väntar på svar på en motfråga eller plan hör svaret fortsatt
 till byggmotorn i Auto-läget. Välj Fråga uttryckligen för att diskutera med

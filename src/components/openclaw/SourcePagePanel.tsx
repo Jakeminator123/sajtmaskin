@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { Globe } from "lucide-react";
 import type { UploadedFile } from "@/components/media/file-upload-zone";
 import { PROJECT_MEDIA_LIBRARY_CATEGORY } from "@/lib/media/project-media-library";
 import type { PublicSourcePage, SelectedSourcePage } from "@/lib/openclaw/source-page";
@@ -29,8 +30,14 @@ export function SourcePagePanel({
   chatId,
   projectId,
   onUse,
+  variant = "plain",
 }: {
   ref?: Ref<SourcePagePanelHandle>;
+  /**
+   * `composer` = builderns verktygsrad: sammanfattningen ser ut som radens
+   * övriga knappar och den öppna panelen tar hela radens bredd.
+   */
+  variant?: "plain" | "composer";
   disabled?: boolean;
   importImage?: boolean;
   chatId?: string | null;
@@ -38,6 +45,7 @@ export function SourcePagePanel({
   onUse: (source: SelectedSourcePage, image?: ImportedSourceImage) => void;
 }) {
   const id = useId();
+  const composer = variant === "composer";
   const details = useRef<HTMLDetailsElement>(null);
   const readUrl = useRef<string | undefined>(undefined);
   const [link, setLink] = useState("");
@@ -145,10 +153,17 @@ export function SourcePagePanel({
   }
 
   return (
-    <details ref={details} className="max-w-full text-sm">
-      <summary className="cursor-pointer">Läs en webbsida</summary>
-      <div className="mt-2 grid gap-2">
-        <p>Skriv ”Sök på webben …” i chatten när du vill söka bredare.</p>
+    <details ref={details} className={composer ? "group max-w-full text-xs open:basis-full" : "max-w-full text-sm"}>
+      <summary
+        className={composer
+          ? "border-border/70 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring group-open:border-primary/50 group-open:bg-primary/10 group-open:text-foreground inline-flex h-8 cursor-pointer list-none items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none [&::-webkit-details-marker]:hidden"
+          : "cursor-pointer"}
+      >
+        {composer ? <Globe className="size-3" aria-hidden="true" /> : null}
+        Läs en webbsida
+      </summary>
+      <div className={composer ? "border-border/60 bg-background/60 mt-1.5 grid gap-2 rounded-lg border p-2.5 [&_button]:border-border/70 [&_button]:bg-background [&_button]:h-8 [&_button]:rounded-lg [&_button]:px-2.5 [&_button]:font-medium [&_button:disabled]:opacity-40 [&_input[type=url]]:border-border/70 [&_input[type=url]]:bg-background [&_input[type=url]]:h-8 [&_input[type=url]]:rounded-lg [&_select]:border-border/70 [&_select]:bg-background [&_select]:rounded-lg" : "mt-2 grid gap-2"}>
+        <p className={composer ? "text-muted-foreground" : undefined}>Skriv ”Sök på webben …” i chatten när du vill söka bredare.</p>
         <label htmlFor={id}>Publik URL</label>
         <input id={id} type="url" className="rounded border p-2" value={link}
           maxLength={2048} onChange={(event) => { setLink(event.target.value); setPage(undefined); readUrl.current = undefined; }}

@@ -202,6 +202,7 @@ describe("ChatInterface — lugnare inmatning", () => {
     );
     expect(screen.getByRole("textbox", { name: "Skriv en uppdatering" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Lägg till media" })).toBeTruthy();
+    // Utan `onComposerModeChange` äger den som renderar komposern läget.
     expect(screen.queryByRole("radiogroup", { name: "Mottagare för nästa meddelande" })).toBeNull();
     expect(screen.getByTestId("composer-route-hint")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Markera element" })).toBeTruthy();
@@ -211,6 +212,19 @@ describe("ChatInterface — lugnare inmatning", () => {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
     expect(screen.queryByRole("slider")).toBeNull();
+  });
+
+  it("visar lägesväljaren intill Skicka när skalet lämnar över lägesbytet", () => {
+    composer.agent = makeAgent();
+    const onComposerModeChange = vi.fn();
+    render(<ChatInterface chatId="chat_1" composerMode="auto" onComposerModeChange={onComposerModeChange} />);
+    const group = screen.getByRole("radiogroup", { name: "Mottagare för nästa meddelande" });
+    expect(within(group).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["Auto", "Fråga", "Bygg"]);
+    fireEvent.click(within(group).getByRole("radio", { name: "Bygg" }));
+    expect(onComposerModeChange).toHaveBeenCalledWith("build");
+    // Det valda läget skickar ingenting vid ett klick till.
+    fireEvent.click(within(group).getByRole("radio", { name: "Auto" }));
+    expect(onComposerModeChange).toHaveBeenCalledTimes(1);
   });
 
   it("fäller ut och ihop alla sekundära verktyg utan att ta bort någon funktion", () => {

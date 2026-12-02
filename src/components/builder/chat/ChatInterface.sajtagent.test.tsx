@@ -3,7 +3,7 @@
  * byggordrar till byggmotorn (`composer-route.ts`). Samma mock-harness som
  * ChatInterface.draft-retention.test.tsx.
  */
-import { fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { act, useLayoutEffect, type ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MessageOptions } from "@/lib/hooks/chat/types";
@@ -28,7 +28,15 @@ vi.mock("@/components/media/file-upload-zone", async (original) => ({
 }));
 
 vi.mock("@/components/media/media-drawer", () => ({ MediaDrawer: () => null }));
-vi.mock("@/components/media/text-uploader", () => ({ TextUploader: () => null }));
+const textUploader = vi.hoisted(() => ({
+  ready: undefined as undefined | ((content: string, filename: string) => void | Promise<void>),
+}));
+vi.mock("@/components/media/text-uploader", () => ({
+  TextUploader: ({ onContentReady }: { onContentReady: NonNullable<typeof textUploader.ready> }) => {
+    textUploader.ready = onContentReady;
+    return null;
+  },
+}));
 vi.mock("@/components/openclaw/OpenClawPowersControl", () => ({
   OpenClawPowersControl: () => null,
 }));
@@ -40,10 +48,9 @@ vi.mock("./sajtagent/SajtagentProvider", () => ({
 
 import { ChatInterface } from "./ChatInterface";
 import { BUILDER_VIDEO_DRAFT_EVENT, prepareGeneratedVideoInBuilder, type BuilderVideoDraft } from "@/lib/media/video-builder-action";
-import { ComposerModeToggle } from "./sajtagent/ComposerModeToggle";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useComposerMode } from "@/lib/builder/use-composer-mode";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
+import { INSPECT_CAPTURE_EVENT } from "@/lib/builder/inspect-events";
 import {
   hasMissionAwaitingResult,
   markMissionAwaitingResult,
@@ -53,20 +60,8 @@ import { useOpenClawChat, type OpenClawSendOptions } from "@/components/openclaw
 
 function ComposerUnderTest(props: ComponentProps<typeof ChatInterface>) {
   const { composerMode, handleComposerModeChange } = useComposerMode(props.chatId);
-  return (
-    <>
-      <DropdownMenu open modal={false}>
-        <DropdownMenuTrigger>Chattläge</DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <ComposerModeToggle value={composerMode} onChange={handleComposerModeChange}
-            agentConfigured={Boolean(sajtagent.value?.configured ?? sajtagent.value?.available)}
-            buildLocked={Boolean(props.isBusy)}
-          />
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <ChatInterface {...props} composerMode={composerMode} />
-    </>
-  );
+  // Lägesväljaren bor i komposern intill Skicka; skalet äger bara läget.
+  return <ChatInterface {...props} composerMode={composerMode} onComposerModeChange={handleComposerModeChange} />;
 }
 
 function makeAgent(overrides: Partial<SajtagentContextValue> = {}): SajtagentContextValue {
@@ -86,6 +81,7 @@ function makeAgent(overrides: Partial<SajtagentContextValue> = {}): SajtagentCon
 afterEach(() => {
   sajtagent.value = null;
   uploadZone.snapshot = undefined;
+  textUploader.ready = undefined;
   resetAgentMissionLedgerForTests();
   useOpenClawStore.setState({
     messages: [],
@@ -136,7 +132,7 @@ it("keeps a selected source outside route intent and sends its exact media URL t
   await screen.findByText("Vald källa https://example.org/source");
   expect(build).not.toHaveBeenCalled();
 
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "Bygg" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
   await typeAndSend("Lägg in bilden och texten på startsidan.");
   expect(build).toHaveBeenCalledWith(
     expect.stringContaining("Välj den här exakta texten."),
@@ -204,7 +200,7 @@ it("keeps the exact saved MP4 in a free draft until the user uses the ordinary b
   expect(input.value).toBe(`Behåll rubriken.\n\n${prompt}`);
   expect(uploadZone.snapshot?.files).toEqual([expect.objectContaining({ id: "media-9007199254740993", url })]);
   expect(build).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "Bygg" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
   await typeAndSend(input.value);
   expect(build).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(prompt),
     expect.objectContaining({ attachments: [expect.objectContaining({ url, mimeType: "video/mp4" })] }));
@@ -241,7 +237,7 @@ it.each(["chat_2", "chat_1"])("keeps a prepared video out of another project's b
   submitPreparedVideo(); // A's late handoff event cannot refill the new scope.
   act(() => oldUploadZone?.onFilesChange(oldUploadZone.files)); // A's upload completion republishes its entire original list.
   expect(textarea().value).toBe("");
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "Bygg" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
   await typeAndSend("Ändra rubriken för B.");
   expect(build).toHaveBeenCalledExactlyOnceWith("Ändra rubriken för B.", expect.objectContaining({
     attachments: undefined,
@@ -275,7 +271,7 @@ it("drops a late job response after the same composer switches site", async () =
   view.rerender(<ComposerUnderTest chatId="chat_2" projectId="project_2" mediaEnabled onSendMessage={build} />);
   await act(async () => finish(Response.json({ job })));
   expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" }).value).toBe("");
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "Bygg" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
   await typeAndSend("Ändra B.");
   expect(build).toHaveBeenCalledExactlyOnceWith("Ändra B.", expect.objectContaining({ attachments: undefined }));
 });
@@ -421,7 +417,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     sajtagent.value = makeAgent({ send: result.current.send });
     const build = vi.fn();
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
-    if (mode === "Fråga") fireEvent.click(screen.getByRole("menuitemradio", { name: "Fråga" }));
+    if (mode === "Fråga") fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
 
     await typeAndSend(text);
 
@@ -496,7 +492,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     useOpenClawStore.setState({ editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"] });
     const build = vi.fn();
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
-    if (mode === "Fråga") fireEvent.click(screen.getByRole("menuitemradio", { name: "Fråga" }));
+    if (mode === "Fråga") fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
     const text = (mode === "Fråga" ? "Ändra layouten. " : "Vad tycker du om sajten? ") + "a".repeat(8060);
     const textarea = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" });
     await act(async () => { fireEvent.change(textarea, { target: { value: text } }); });
@@ -539,7 +535,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     sajtagent.value = agent;
     const build = vi.fn();
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
-    if (mode === "build") fireEvent.click(screen.getByRole("menuitemradio", { name: "Bygg" }));
+    if (mode === "build") fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
     await typeAndSend(text);
     expect(build).not.toHaveBeenCalled();
     expect(agent.send).not.toHaveBeenCalled();
@@ -592,6 +588,88 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
       .toBe("Vad tycker du? Ändra ingenting.");
   });
 
+  // Beskedet «försök igen om en stund» gick förut bara att följa genom att
+  // ladda om sidan: inget frågade någonsin health på nytt.
+  it("låter användaren försöka nå en otillgänglig agent igen", async () => {
+    const recheckHealth = vi.fn();
+    sajtagent.value = makeAgent({ available: false, configured: true, healthStatus: "unavailable", recheckHealth });
+    const view = render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
+    const textarea = screen.getByRole("textbox", { name: "Skriv en uppdatering" });
+    expect(screen.queryByRole("button", { name: "Försök igen" })).toBeNull();
+    await act(async () => {
+      fireEvent.change(textarea, { target: { value: "Vad tycker du om startsidan?" } });
+    });
+    expect(screen.getByTestId("composer-route-hint").textContent).toContain("Sajtagenten svarar inte just nu");
+
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    expect(recheckHealth).toHaveBeenCalledTimes(1);
+    // Enter i rutan ger samma besked och samma nya koll.
+    await act(async () => { fireEvent.keyDown(textarea, { key: "Enter" }); });
+    expect(recheckHealth).toHaveBeenCalledTimes(2);
+    expect((textarea as HTMLTextAreaElement).value).toBe("Vad tycker du om startsidan?");
+
+    sajtagent.value = makeAgent({ available: false, configured: true, healthStatus: "checking", recheckHealth });
+    view.rerender(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Kontrollerar…" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  // Punkterna pekar på element i en viss chatts förhandsvisning. De följde
+  // med till nästa chatt och hade lagts till i den chattens byggprompt.
+  it("släpper markerade punkter när chatten byts, men behåller utkastet", () => {
+    sajtagent.value = makeAgent();
+    const view = render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} onCreateChat={vi.fn()} />);
+    const input = screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "Gör den här knappen större" } });
+    act(() => {
+      window.dispatchEvent(new CustomEvent(INSPECT_CAPTURE_EVENT, { detail: {
+        id: "p1", demoUrl: "https://preview.example/chat_1", xPercent: 10, yPercent: 20,
+        viewportWidth: 1200, viewportHeight: 800, pointSummary: "Knappen Boka i chat_1",
+      } }));
+    });
+    expect(screen.getByText("Markerade punkter från preview")).toBeTruthy();
+
+    view.rerender(<ComposerUnderTest chatId="chat_2" onSendMessage={vi.fn()} onCreateChat={vi.fn()} />);
+    expect(screen.queryByText("Markerade punkter från preview")).toBeNull();
+    expect(input.value).toBe("Gör den här knappen större");
+  });
+
+  // Med en läsbar bilaga går turen ut som läsuppdrag utan byggmedgivande.
+  // Etiketten lovade ändå «kan ändra sajten».
+  it("lovar inte att agenten kan ändra sajten när turen är ett läsuppdrag med bilaga", () => {
+    sajtagent.value = makeAgent({ configured: true });
+    useOpenClawStore.setState({ editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy", "quick_edit"] });
+    render(<ComposerUnderTest chatId="chat_1" projectId="p1" mediaEnabled onSendMessage={vi.fn()} />);
+    const text = "Titta på loggan och lägg in den i sidhuvudet om den passar";
+    fireEvent.change(screen.getByRole("textbox", { name: "Skriv en uppdatering" }), { target: { value: text } });
+    expect(screen.getByTestId("composer-route-hint").textContent).toContain("kan ändra sajten");
+
+    act(() => uploadZone.snapshot?.onFilesChange([{
+      id: "12", url: "https://cdn.example/logga.png", filename: "logga.png", mimeType: "image/png", size: 10, status: "success",
+    }]));
+    const hint = screen.getByTestId("composer-route-hint").textContent ?? "";
+    expect(hint).not.toContain("kan ändra sajten");
+    expect(hint).toContain("Fråga – ändrar inget");
+  });
+
+  // Textuppladdningen skickar alltid till byggmotorn. I Fråga-läget, där
+  // etiketten lovar «ändrar inget», startade den ändå ett bygge.
+  it("startar inget bygge från textuppladdningen i läget Fråga", async () => {
+    sajtagent.value = makeAgent({ configured: true });
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    render(<ComposerUnderTest chatId="chat_1" projectId="p1" mediaEnabled onSendMessage={build} />);
+    const input = screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement;
+    fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
+    fireEvent.change(input, { target: { value: "Vad tycker du om tonen i texten?" } });
+    await act(async () => { await textUploader.ready?.("Vi öppnar kl 9.", "oppettider.txt"); });
+    expect(build).not.toHaveBeenCalled();
+    expect(input.value).toBe("Vad tycker du om tonen i texten?");
+
+    // I Bygg-läget fungerar uppladdningen som förut.
+    fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+    await act(async () => { await textUploader.ready?.("Vi öppnar kl 9.", "oppettider.txt"); });
+    await waitFor(() => expect(build).toHaveBeenCalledTimes(1));
+  });
+
   it("keeps real build orders working when the configured agent is down", async () => {
     sajtagent.value = makeAgent({ available: false, configured: true });
     const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
@@ -622,6 +700,40 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(input.value).toBe("Vad tycker du om startsidan?");
     act(() => accepted?.());
     expect(input.value).toBe("");
+  });
+
+  // Frågan syns i tidslinjen direkt men ligger kvar i rutan tills agenten
+  // tagit emot den. Under väntan ska den synas som «skickas», inte som oskickad.
+  it("marks the draft as being sent while the agent has not yet accepted it", async () => {
+    let accepted: (() => void) | undefined;
+    let finish: () => void = () => {};
+    sajtagent.value = makeAgent({ send: vi.fn((_text, options) => {
+      accepted = options?.onDispatchAccepted;
+      return new Promise<void>((resolve) => { finish = resolve; });
+    }) });
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
+    const input = screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement;
+    expect(input.getAttribute("aria-busy")).toBeNull();
+    await typeAndSend("Vad tycker du om startsidan?");
+    expect(input.getAttribute("aria-busy")).toBe("true");
+    expect(input.value).toBe("Vad tycker du om startsidan?");
+    // Rutan är inte låst: man kan fortsätta skriva medan frågan är på väg.
+    expect(input.disabled).toBe(false);
+
+    act(() => accepted?.());
+    expect(input.getAttribute("aria-busy")).toBeNull();
+    expect(input.value).toBe("");
+    await act(async () => { finish(); });
+    expect(input.getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("returns the draft to an ordinary draft when the agent never accepts it", async () => {
+    sajtagent.value = makeAgent({ send: vi.fn(async () => {}) });
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
+    await typeAndSend("Vad tycker du om startsidan?");
+    const input = screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(input.getAttribute("aria-busy")).toBeNull());
+    expect(input.value).toBe("Vad tycker du om startsidan?");
   });
 
   it("does not erase a new draft when an earlier agent dispatch is accepted", async () => {
@@ -674,7 +786,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     const agent = makeAgent({ isStreaming: true });
     sajtagent.value = agent;
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Fråga" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
     await typeAndSend("Ändra ingenting. Ge bara råd.");
     expect(useOpenClawStore.getState().armedMandate).toBeNull();
     expect(useOpenClawStore.getState().messages[0].allowBuild).toBe(false);
@@ -750,7 +862,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
 
     // Läget Fråga ändrar aldrig något.
     fireEvent.change(textarea, { target: { value: polite } });
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Fråga" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
     expect(hint().textContent).toContain("Fråga – ändrar inget");
   });
 
@@ -780,7 +892,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
       via: "stream" as const,
     }));
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} />);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Bygg" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
     act(() => {
       useOpenClawStore.setState({
         messages: [{ id: "mission", role: "user", content: "Gör om kontaktsidan", timestamp: 1, allowBuild: true }],
@@ -819,10 +931,10 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     sajtagent.value = makeAgent();
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Bygg" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
     expect(useOpenClawStore.getState().messages[0].allowBuild).toBe(true);
 
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Fråga" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
     expect(useOpenClawStore.getState().messages[0].allowBuild).toBe(false);
     expect(useOpenClawStore.getState().armedMandate).toBeNull();
   });
@@ -852,7 +964,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     }));
 
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} />);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Fråga" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Fråga" }));
     await typeAndSend("Byt rubriken till Välkommen");
 
     expect(agent.send).toHaveBeenCalledWith("Byt rubriken till Välkommen", expect.objectContaining({ allowBuild: false, restrictBuild: true }));
@@ -889,11 +1001,11 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     sajtagent.value = agent;
     const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
     const { rerender } = render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Bygg" }));
-    expect(screen.getByRole("menuitemradio", { name: "Bygg" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+    expect(screen.getByRole("radio", { name: "Bygg" }).getAttribute("aria-checked")).toBe("true");
 
     rerender(<ComposerUnderTest chatId="chat_2" onSendMessage={build} />);
-    expect(screen.getByRole("menuitemradio", { name: "Auto" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("radio", { name: "Auto" }).getAttribute("aria-checked")).toBe("true");
     await typeAndSend("Vad tycker du om startsidan?");
     expect(build).not.toHaveBeenCalled();
     expect(agent.send).toHaveBeenCalledWith("Vad tycker du om startsidan?", expect.anything());
@@ -901,7 +1013,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     // Tillbaka i första chatten gäller dess eget val.
     rerender(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
     await waitFor(() =>
-      expect(screen.getByRole("menuitemradio", { name: "Bygg" }).getAttribute("aria-checked")).toBe("true"),
+      expect(screen.getByRole("radio", { name: "Bygg" }).getAttribute("aria-checked")).toBe("true"),
     );
   });
 
@@ -962,6 +1074,39 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(build).toHaveBeenCalledTimes(1);
   });
 
+  // Lägesväljaren låg under Mer → Inställningar → Chattläge. Den sitter nu
+  // intill Skicka, där etiketten under rutan säger vad nästa utskick gör.
+  it("kan välja Fråga mitt i ett bygge och återkallar automation direkt", () => {
+    sajtagent.value = makeAgent();
+    useOpenClawStore.setState({ armedMandate: { mode: "followups", reason: "Test", remaining: 1, createdAt: 1 } });
+    render(<ComposerUnderTest chatId="chat_1" isBusy />);
+    const group = screen.getByRole("radiogroup", { name: "Mottagare för nästa meddelande" });
+    expect(within(group).getByRole("radio", { name: "Auto" }).getAttribute("aria-checked")).toBe("true");
+    expect(within(group).getByRole("radio", { name: "Bygg" }).hasAttribute("disabled")).toBe(true);
+
+    fireEvent.click(within(group).getByRole("radio", { name: "Fråga" }));
+    expect(within(group).getByRole("radio", { name: "Fråga" }).getAttribute("aria-checked")).toBe("true");
+    expect(useOpenClawStore.getState().armedMandate).toBeNull();
+    expect(sessionStorage.getItem("sajtmaskin:composerMode:chat_1")).toBe("agent");
+  });
+
+  it("byter läge med piltangenterna och hoppar över ett spärrat läge", () => {
+    sajtagent.value = makeAgent();
+    render(<ComposerUnderTest chatId="chat_1" isBusy />);
+    const group = screen.getByRole("radiogroup", { name: "Mottagare för nästa meddelande" });
+    const checked = () => within(group).getAllByRole("radio").find((radio) => radio.getAttribute("aria-checked") === "true")?.textContent;
+
+    // Bygg är spärrat under ett bygge: höger från Fråga går runt till Auto.
+    fireEvent.keyDown(group, { key: "ArrowRight" });
+    expect(checked()).toBe("Fråga");
+    expect(document.activeElement?.textContent).toBe("Fråga");
+    fireEvent.keyDown(group, { key: "ArrowRight" });
+    expect(checked()).toBe("Auto");
+    // Bara det valda läget ligger i tabbordningen.
+    expect(within(group).getByRole("radio", { name: "Auto" }).getAttribute("tabindex")).toBe("0");
+    expect(within(group).getByRole("radio", { name: "Fråga" }).getAttribute("tabindex")).toBe("-1");
+  });
+
   it("håller inputen öppen under ett bygge för frågor, men spärrar byggvägen", async () => {
     const agent = makeAgent();
     sajtagent.value = agent;
@@ -971,7 +1116,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     }));
 
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} isBusy />);
-    expect(screen.getByRole("menuitemradio", { name: "Bygg" }).hasAttribute("aria-disabled")).toBe(true);
+    expect(screen.getByRole("radio", { name: "Bygg" }).hasAttribute("disabled")).toBe(true);
 
     await typeAndSend("Byt rubriken till Välkommen");
     expect(onSendMessage).not.toHaveBeenCalled();
@@ -990,7 +1135,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     }));
 
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} />);
-    expect(screen.getByRole("menuitemradio", { name: "Fråga" }).hasAttribute("aria-disabled")).toBe(true);
+    expect(screen.getByRole("radio", { name: "Fråga" }).hasAttribute("disabled")).toBe(true);
     await typeAndSend("Vad tycker du om startsidan?");
     expect(onSendMessage).not.toHaveBeenCalled();
     expect(screen.getByTestId("composer-route-hint").textContent).toContain("Sajtagenten finns inte här");
@@ -998,7 +1143,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     await typeAndSend("Byt rubriken till Välkommen");
     expect(onSendMessage).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Bygg" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
     await typeAndSend("Vad tycker du om startsidan?");
     expect(onSendMessage).toHaveBeenCalledTimes(2);
   });

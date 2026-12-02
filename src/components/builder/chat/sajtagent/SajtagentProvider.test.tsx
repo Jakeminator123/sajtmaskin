@@ -12,6 +12,8 @@ import {
 } from "@/lib/openclaw/agent-action-consent";
 import { OPENCLAW_SURFACE_BODY_ATTR } from "@/lib/openclaw/surface-flag";
 import { hydrateAgentHistory, resetAgentHistoryForTests, toPersistedPayload } from "@/lib/openclaw/agent-history";
+import { buildUnifiedTimeline } from "@/lib/builder/unified-timeline";
+import type { ChatMessage } from "@/lib/builder/types";
 import customerOrders from "@/lib/gen/eval/fixtures/byggkvalitet/data.json";
 import type { FrozenOrderVersion } from "@/lib/gen/eval/customer-order-fixtures";
 import { SajtagentProvider, useSajtagent } from "./SajtagentProvider";
@@ -192,6 +194,74 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // De automatiska försöken är få med flit. Komposern säger «försök igen om
+  // en stund», och det måste gå utan att ladda om sidan.
+  it("ger användaren en ny koll när de automatiska försöken tagit slut", async () => {
+    vi.useFakeTimers();
+    try {
+      document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+      fetchMock.mockRejectedValue(new TypeError("network unavailable"));
+      const view = renderProvider();
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(view.currentAgent()?.healthStatus).toBe("unavailable");
+
+      fetchMock.mockImplementation(healthOkFetch([]));
+      act(() => view.currentAgent()?.recheckHealth?.());
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(view.seen.at(-1)).toBe(true);
+      expect(view.currentAgent()?.healthStatus).toBe("ready");
+
+      // En frisk agent kollas inte om: ingen bakgrundspollning via knappen.
+      const healthCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/api/openclaw/health")).length;
+      const before = healthCalls();
+      act(() => view.currentAgent()?.recheckHealth?.());
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(healthCalls()).toBe(before);
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("kollar om en otillgänglig agent när fliken blir synlig igen", async () => {
+    vi.useFakeTimers();
+    try {
+      document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+      fetchMock.mockRejectedValue(new TypeError("network unavailable"));
+      const view = renderProvider();
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(view.seen.at(-1)).toBe(false);
+
+      fetchMock.mockImplementation(healthOkFetch([]));
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(view.seen.at(-1)).toBe(true);
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("säger till när den sparade historiken är inläst", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    let releaseHistory: () => void = () => {};
+    const base = healthOkFetch([]);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/agent-messages")) {
+        await new Promise<void>((resolve) => { releaseHistory = resolve; });
+      }
+      return base(input, init);
+    });
+    const view = renderProvider();
+    await waitFor(() => expect(view.seen.at(-1)).toBe(true));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/agent-messages"))).toBe(true));
+    expect(view.currentAgent()?.historyReady).toBe(false);
+    await act(async () => { releaseHistory(); });
+    await waitFor(() => expect(view.currentAgent()?.historyReady).toBe(true));
+    view.unmount();
   });
 
   it("recovers after one failed readiness check without requiring a remount", async () => {
@@ -1139,4 +1209,121 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     expect(secondIds).toContain("a2");
   });
 
+});
+
+describe("SajtagentProvider — byggresultat i rätt ordning och vid rätt tillfälle", () => {
+  const READ_FILES_REPLY = 'Jag tittar i koden.\n<openclaw-action>{"type":"read_files","paths":["app/page.tsx"]}</openclaw-action>';
+  const builderRow = (id: string, role: "user" | "assistant"): ChatMessage => ({ id, role, content: id });
+
+  // Resultatraden ärvde ankaret från agentens åtgärd och hamnade ovanför
+  // prompten och byggkortet för det bygge den beskriver.
+  it("lägger resultatet för ett agentstartat bygge efter byggets egna rader", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    fetchMock.mockImplementation(healthOkFetch([]));
+    const view = renderProvider("chat_1", {
+      activeVersionStatus: "ready", lastBuilderMessageId: "b2", builderMessageCount: 2,
+    });
+    await waitFor(() => expect(view.seen.at(-1)).toBe(true));
+    act(() => useOpenClawStore.setState({
+      powersOn: true, grantedPowers: ["armed_autonomy"],
+      messages: [
+        { id: "U1", role: "user", kind: "chat", content: "Kan du lägga till en karta?", timestamp: 1,
+          allowBuild: true, anchorBuilderMessageId: "b2", anchorBuilderMessageIndex: 2 },
+        { id: "A1", role: "assistant", kind: "chat", content: "Jag lägger till en karta.", timestamp: 2,
+          delivery: "complete", turnId: "U1", anchorBuilderMessageId: "b2", anchorBuilderMessageIndex: 2 },
+      ],
+    }));
+    markMissionAwaitingResult("U1", "/builder::builder::chat_1", undefined, "A1");
+    // Bygget går genom bryggan: buildern lägger till b3 (prompten) och b4 (byggkortet).
+    view.rerenderWith({ isAnyStreaming: true, activeVersionStatus: "generating", lastBuilderMessageId: "b4", builderMessageCount: 4 });
+    view.rerenderWith({ isAnyStreaming: false, activeVersionId: "v2", activeVersionStatus: "ready", lastBuilderMessageId: "b4", builderMessageCount: 4 });
+    saveBuild("v2", { actionId: "A1", turnId: "U1", baseVersionId: "v1" });
+    await waitFor(() => expect(useOpenClawStore.getState().messages.some((m) => m.id === "build-outcome:v2")).toBe(true));
+
+    const order = buildUnifiedTimeline(
+      [builderRow("b1", "user"), builderRow("b2", "assistant"), builderRow("b3", "user"), builderRow("b4", "assistant")],
+      useOpenClawStore.getState().messages,
+    ).map((entry) => entry.message.id);
+    expect(order).toEqual(["b1", "b2", "U1", "A1", "b3", "b4", "build-outcome:v2"]);
+    view.unmount();
+  });
+
+  // Egna byggen köades även med kommentaren avstängd. När den slogs på kom
+  // ett resultat för varje tidigare bygge i sessionen på en gång.
+  it("rapporterar inga tidigare byggen när kommentaren slås på i efterhand", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    fetchMock.mockImplementation(healthOkFetch(chatCalls));
+    const view = renderProvider("chat_1", { activeVersionStatus: "ready", lastBuilderMessageId: "b2", builderMessageCount: 2 });
+    await waitFor(() => expect(view.seen.at(-1)).toBe(true));
+    for (const [index, versionId] of ["v2", "v3", "v4"].entries()) {
+      view.rerenderWith({ isAnyStreaming: true, activeVersionStatus: "generating" });
+      view.rerenderWith({
+        isAnyStreaming: false, activeVersionId: versionId, activeVersionStatus: "ready",
+        lastBuilderMessageId: `b${4 + index * 2}`, builderMessageCount: 4 + index * 2,
+      });
+      saveBuild(versionId);
+    }
+    view.rerenderWith({
+      activeVersionId: "v4", activeVersionStatus: "ready", lastBuilderMessageId: "b8", builderMessageCount: 8,
+      digestEnabled: true,
+    });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)); });
+    expect(useOpenClawStore.getState().messages).toHaveLength(0);
+    expect(chatCalls).toHaveLength(0);
+
+    // Nästa bygge, med kommentaren på, rapporteras som vanligt.
+    view.rerenderWith({ isAnyStreaming: true, activeVersionStatus: "generating", digestEnabled: true });
+    view.rerenderWith({
+      isAnyStreaming: false, activeVersionId: "v5", activeVersionStatus: "ready",
+      lastBuilderMessageId: "b10", builderMessageCount: 10, digestEnabled: true,
+    });
+    saveBuild("v5");
+    await waitFor(() => expect(chatCalls).toHaveLength(1));
+    expect(String(JSON.parse(chatCalls[0]).messages.at(-1).content)).toContain("[Byggresultat]");
+    view.unmount();
+  });
+
+  // Byggkommentaren och filhämtningen vaknade samtidigt. Kommentaren lade en
+  // ny rad sist, hämtningen avbröts och frågan blev aldrig besvarad.
+  it("låter agenten läsa klart filerna innan ett väntande byggresultat kommenteras", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    const base = healthOkFetch(chatCalls);
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/files")) {
+        return new Response(JSON.stringify({
+          versionId: "v2", filesRevision: "rev-2",
+          files: [{ name: "app/page.tsx", content: "export default function Page() {}" }],
+        }), { status: 200 });
+      }
+      return base(input, init);
+    });
+    const view = renderProvider("chat_1", {
+      activeVersionStatus: "ready", digestEnabled: true, lastBuilderMessageId: "b2", builderMessageCount: 2,
+    });
+    await waitFor(() => expect(view.seen.at(-1)).toBe(true));
+    // Ett bygge pågår; kunden ställer en kodfråga och agenten börjar svara.
+    view.rerenderWith({ isAnyStreaming: true, activeVersionStatus: "generating", digestEnabled: true, lastBuilderMessageId: "b4", builderMessageCount: 4 });
+    act(() => useOpenClawStore.setState({ isStreaming: true, messages: [
+      { id: "Q", role: "user", kind: "chat", content: "Var ligger hero-komponenten?", timestamp: 1 },
+      { id: "R", role: "assistant", kind: "chat", content: "", timestamp: 2, delivery: "streaming", turnId: "Q",
+        builderTarget: { chatId: "chat_1", versionId: "v2" } },
+    ] }));
+    // Bygget blir klart medan agenten fortfarande svarar.
+    view.rerenderWith({ isAnyStreaming: false, activeVersionId: "v2", activeVersionStatus: "ready", digestEnabled: true, lastBuilderMessageId: "b4", builderMessageCount: 4 });
+    saveBuild("v2");
+    // Svaret blir klart: agenten ber om filer.
+    act(() => useOpenClawStore.setState((state) => ({
+      isStreaming: false,
+      messages: state.messages.map((message) => message.id === "R"
+        ? { ...message, content: READ_FILES_REPLY, delivery: "complete" as const } : message),
+    })));
+
+    const turns = () => chatCalls.map((body) => String(JSON.parse(body).messages.at(-1).content));
+    await waitFor(() => expect(turns().some((turn) => turn.startsWith("[Filinnehåll]"))).toBe(true));
+    // Filerna först. Byggkommentaren får vänta tills frågan är besvarad.
+    expect(turns()[0].startsWith("[Filinnehåll]")).toBe(true);
+    view.unmount();
+  });
 });

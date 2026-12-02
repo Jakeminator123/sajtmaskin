@@ -77,6 +77,16 @@ export function describePostBuildOutcome(versionId: string, versionStatus: Termi
   return `Byggresultat för version ${versionId}. Versionen är ${STATUS_LABEL[versionStatus]}.${base}`;
 }
 
+/**
+ * Resultatraden skrivs för modellen: den behöver versions-id:n för att veta
+ * vilket bygge raden gäller. Kunden behöver bara beskedet. Returnerar texten
+ * utan id:n, eller `null` om raden inte är en resultatrad.
+ */
+export function customerFacingBuildOutcome(content: string): string | null {
+  const match = /^Byggresultat för (?:version \S+|kundturen)\.\s*(.+?)(?:\s*Bygget utgick från \S+\.)?$/su.exec(content.trim());
+  return match?.[1]?.trim() || null;
+}
+
 export function rejectPostBuildAction(
   parsed: Pick<ParsedOpenClawMessage, "action" | "actionError">,
   repairAllowed: boolean,

@@ -820,6 +820,49 @@ describe("useSendMessage outcome contract", () => {
     });
   });
 
+  // Kompositören höll utkastet tills hela bygget var klart: rutan visade den
+  // skickade texten och var låst i minuter. Beskedet kommer nu när servern
+  // tagit emot turen, före strömmen.
+  it("tells the caller the turn was accepted before the build stream is read", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
+    const order: string[] = [];
+    handleSseStream.mockImplementation(async () => { order.push("stream"); });
+    const onTurnAccepted = vi.fn(() => { order.push("accepted"); });
+    const { result } = createHarness();
+
+    await send(result, "Uppdatera hero copy", { onTurnAccepted });
+    expect(onTurnAccepted).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(["accepted", "stream"]);
+  });
+
+  // Agentens byggprompt renderades som kundens egen bubbla: den optimistiska
+  // raden saknade märkningen som servern sparar på samma rad.
+  it("marks the optimistic row of an agent build order as the agent's", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
+    handleSseStream.mockResolvedValue(undefined);
+    const { result, messagesBox } = createHarness();
+    const buildOrder = { originalCustomerPrompt: "Kan du lägga till en karta?", agentCustomerTurnId: "u1", agentActionId: "a1" };
+
+    await send(result, "Lägg till en inbäddad karta.", { buildOrder });
+    const userRow = messagesBox.current.find((message) => message.role === "user");
+    expect(userRow?.uiParts).toEqual([{ type: "sajtagent-build-order", ...buildOrder }]);
+
+    await send(result, "Byt rubriken till Välkommen");
+    expect(messagesBox.current.filter((message) => message.role === "user").at(-1)?.uiParts).toBeUndefined();
+  });
+
+  it("does not report acceptance for a refusal the server never wrote down", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(409, { error: "stale_base_version", reason: "stale_base_version", latestVersionId: "ver_new" }),
+    );
+    const onTurnAccepted = vi.fn();
+    const { result } = createHarness({ activeVersionId: "ver_old", latestKnownVersionId: "ver_old" });
+
+    const outcome = await send(result, "Uppdatera hero copy", { onTurnAccepted });
+    expect(outcome).toMatchObject({ status: "rejected", turnRecorded: false });
+    expect(onTurnAccepted).not.toHaveBeenCalled();
+  });
+
   it("reports started/new_chat when no chat existed yet", async () => {
     const { result } = createHarness({ chatId: null });
 

@@ -270,7 +270,8 @@ describe("GenerationSurface", () => {
       />,
     );
     expect(screen.getByText("Uppdatering av sajten")).toBeTruthy();
-    expect(screen.getByText("1 fil i svaret. Se kontrollresultatet i detaljerna.")).toBeTruthy();
+    // Antalet filer står i foten; rubrikraden säger bara vad som behöver ses över.
+    expect(screen.getByText("Se kontrollresultatet i detaljerna.")).toBeTruthy();
     expect(screen.getByTestId("generation-surface").getAttribute("data-attention")).toBe("true");
     expect(screen.queryByText("Typvarningen i detalj")).toBeNull();
   });
@@ -316,7 +317,9 @@ describe("GenerationSurface", () => {
     rerender(<GenerationSurface {...done} toolParts={[postCheck, verdict]} />);
     expect(screen.getByTestId("generation-surface").getAttribute("data-verifying")).toBe("false");
     expect(screen.getByText("Uppdatering av sajten")).toBeTruthy();
-    expect(screen.getByText("1 fil i svaret.")).toBeTruthy();
+    // Klart kort: filantalet en gång (i foten), ingen upprepning i rubrikraden.
+    expect(screen.getAllByText(/1 fil i svaret/)).toHaveLength(1);
+    expect(screen.queryByText("Genereringen har avslutats.")).toBeNull();
     expect(screen.queryByText("Verifieringen pågår")).toBeNull();
   });
 
@@ -376,7 +379,7 @@ describe("GenerationSurface", () => {
       />,
     );
     expect(screen.getByText("Uppdatering av sajten")).toBeTruthy();
-    expect(screen.queryByText("Ursprunglig generering")).toBeNull();
+    expect(screen.queryByText("Första versionen")).toBeNull();
     expect(screen.getByTestId("generation-surface").getAttribute("data-turn-kind")).toBe(
       "followup",
     );
@@ -422,9 +425,9 @@ describe("GenerationSurface", () => {
     const surface = screen.getByTestId("generation-surface");
     expect(surface.getAttribute("data-attention")).toBe("false");
     expect(surface.getAttribute("data-repair-queued")).toBe("true");
-    expect(screen.getByText("Ursprunglig generering")).toBeTruthy();
+    expect(screen.getByText("Första versionen")).toBeTruthy();
     expect(
-      screen.getByText("5 filer i svaret. En automatisk reparation startade."),
+      screen.getByText("En automatisk reparation startade."),
     ).toBeTruthy();
     expect(screen.getByText("5 filer i svaret")).toBeTruthy();
     expect(screen.queryByText("Kontroller att se över")).toBeNull();

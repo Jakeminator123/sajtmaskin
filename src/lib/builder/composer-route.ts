@@ -689,6 +689,14 @@ export function resolveComposerDecision(input: ResolveComposerRouteInput): Compo
       ? { route: "blocked", blockReason: "agent-message-too-long" }
       : { route: "agent" };
   };
+  // Byggmotorn väntar på svar (motfråga eller plan). Ett kort «ja, gör det»
+  // svarar då på den. Förut lästes det som en hänvisning till ett
+  // agentförslag: ingen fick meddelandet, eller så kördes ett äldre förslag.
+  // Fråga-läget och uttryckliga hänvisningar («gör punkt två») går som förut
+  // till agenten.
+  if (input.mode !== "agent" && input.builderAwaitingReply && isImplicitProposalAcceptance(input.text)) {
+    return { route: "build", answersBuilder: true };
+  }
   if (
     input.mode === "agent" ||
     (input.mode === "auto" && Boolean(parseArmingDirective(input.text) || parseStopDirective(input.text, "leading"))) ||

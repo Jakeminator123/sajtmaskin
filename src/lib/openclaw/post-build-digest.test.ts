@@ -3,7 +3,10 @@ import { decideOpenClawRoutingIntent } from "./chat-context-policy";
 import { parseArmingDirective, parseStopDirective } from "./debug/armed-mandate";
 import {
   buildPostBuildDigestPrompt,
+  customerFacingBuildOutcome,
   decidePostBuildDigest,
+  describePostBuildOutcome,
+  describeRejectedPostBuildAction,
   type PostBuildDigestSnapshot,
 } from "./post-build-digest";
 
@@ -138,5 +141,23 @@ describe("buildPostBuildDigestPrompt", () => {
         decideOpenClawRoutingIntent({ messages: user(buildPostBuildDigestPrompt({ versionStatus })) }),
       ).toBe("general");
     }
+  });
+});
+
+describe("customerFacingBuildOutcome", () => {
+  it("ger kunden beskedet utan de versions-id:n som modellen behöver", () => {
+    expect(customerFacingBuildOutcome(describePostBuildOutcome("ver_9f2c", "promoted", "ver_1a7b")))
+      .toBe("Versionen är klar och godkänd.");
+    expect(customerFacingBuildOutcome(describePostBuildOutcome("ver_9f2c", "failed")))
+      .toBe("Versionen är misslyckad.");
+    expect(customerFacingBuildOutcome(describeRejectedPostBuildAction("ver_9f2c")))
+      .toBe("Sajtagenten avvisade den föreslagna åtgärden.");
+    expect(customerFacingBuildOutcome(describeRejectedPostBuildAction(null)))
+      .toBe("Sajtagenten avvisade den föreslagna åtgärden.");
+  });
+
+  it("rör inte ett vanligt svar från agenten", () => {
+    expect(customerFacingBuildOutcome("Rubriken är bytt och bygget gick igenom.")).toBeNull();
+    expect(customerFacingBuildOutcome("Byggresultat för version ver_1.")).toBeNull();
   });
 });

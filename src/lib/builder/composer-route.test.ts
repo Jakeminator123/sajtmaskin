@@ -651,6 +651,22 @@ describe("resolveComposerRoute", () => {
     expect(resolveComposerRoute({ ...order, hasAttachments: true, hasAgentReadableAttachments: true })).toBe("build");
   });
 
+  // «Ja, gör det» lästes som en hänvisning till ett agentförslag även när
+  // byggmotorn väntade på svar: varken bygget eller agenten fick meddelandet.
+  it.each(["Ja, gör det", "Gör det", "Gör så", "Fixa det", "Do it"])(
+    "låter det korta svaret «%s» gå till byggmotorn när den väntar på svar",
+    (text) => {
+      for (const mode of ["auto", "build"] as const) {
+        expect(resolveComposerDecision({ ...base, mode, text, builderAwaitingReply: true }))
+          .toEqual({ route: "build", answersBuilder: true });
+      }
+      // Fråga-läget diskuterar utan att besvara den väntande frågan.
+      expect(resolveComposerRoute({ ...base, mode: "agent", text, builderAwaitingReply: true })).toBe("agent");
+      // Utan väntande fråga syftar svaret på agentens förslag, som förut.
+      expect(resolveComposerRoute({ ...base, text })).toBe("agent");
+    },
+  );
+
   it("håller svar på byggmotorns motfråga/plan i samma flöde, med Fråga som uttryckligt undantag", () => {
     expect(resolveComposerRoute({ ...base, text: "Ja gärna", builderAwaitingReply: true })).toBe("build");
     expect(resolveComposerRoute({ ...base, builderAwaitingReply: true })).toBe("build");

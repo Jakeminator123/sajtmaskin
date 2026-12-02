@@ -18,7 +18,6 @@ vi.mock("@/lib/auth/auth-store", () => ({
 
 import { BuilderHeader } from "./BuilderHeader";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
-import { useComposerMode } from "@/lib/builder/use-composer-mode";
 
 type HeaderProps = React.ComponentProps<typeof BuilderHeader>;
 
@@ -147,25 +146,6 @@ describe("BuilderHeader", () => {
     restoreViewport = stubViewport(false);
     render(<BuilderHeader {...props({ isAnyStreaming: true })} />);
     expect(screen.getByRole("button", { name: "Avbryt pågående generering" })).toBeTruthy();
-  });
-
-  it("kan välja Fråga i Inställningar mitt i ett bygge och återkallar automation direkt", () => {
-    restoreViewport = stubViewport(true);
-    useOpenClawStore.setState({ armedMandate: { mode: "followups", reason: "Test", remaining: 1, createdAt: 1 } });
-    function HeaderWithMode() {
-      const { composerMode, handleComposerModeChange } = useComposerMode("chat_1");
-      return <BuilderHeader {...props({ isAnyStreaming: true, composerSettings: {
-        mode: composerMode, buildLocked: true, onModeChange: handleComposerModeChange,
-      } })} />;
-    }
-    render(<HeaderWithMode />);
-    openMoreMenu();
-    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Inställningar" }), { key: "ArrowRight" });
-    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Chattläge · Auto" }), { key: "ArrowRight" });
-    expect(screen.getByRole("menuitemradio", { name: "Bygg" }).getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Fråga" }));
-    expect(useOpenClawStore.getState().armedMandate).toBeNull();
-    expect(sessionStorage.getItem("sajtmaskin:composerMode:chat_1")).toBe("agent");
   });
 
   it("lets the user opt in to OpenAI Fast from Settings on mobile", () => {

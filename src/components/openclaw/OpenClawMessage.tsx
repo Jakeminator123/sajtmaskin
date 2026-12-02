@@ -253,8 +253,12 @@ function armedReplyAllowsBuild(messages: readonly Msg[], messageId: string): boo
   return true;
 }
 
-/** Swedish status for a builder send that did not run (`SendMessageOutcome`). */
-function describeRejectedOutcome(outcome: SendMessageOutcome): string | null {
+/**
+ * Swedish status for a builder send that did not run (`SendMessageOutcome`).
+ * `accepted` = the builder had already taken the turn (`onTurnAccepted`), so an
+ * abort or failure happened DURING the build, not before it.
+ */
+function describeRejectedOutcome(outcome: SendMessageOutcome, accepted = false): string | null {
   switch (outcome.status) {
     case "started":
     case "settled":
@@ -262,9 +266,11 @@ function describeRejectedOutcome(outcome: SendMessageOutcome): string | null {
     case "rejected":
       return `Buildern tog inte emot bygget (${outcome.reason}).`;
     case "aborted":
-      return "Bygget avbröts innan det startade.";
+      return accepted ? "Bygget avbröts." : "Bygget avbröts innan det startade.";
     case "failed":
-      return `Bygget kunde inte startas: ${outcome.message}`;
+      return accepted
+        ? `Bygget misslyckades: ${outcome.message}`
+        : `Bygget kunde inte startas: ${outcome.message}`;
   }
 }
 
@@ -998,6 +1004,12 @@ async function sendViaBuilderBridge(
     buildOrder?: AgentBuildOrder | null;
     expectedTarget?: OpenClawBuilderTarget | null;
     onDispatch?: () => void;
+    /**
+     * The builder has accepted the turn and started building. The promise
+     * below resolves only when the whole build is over, so a card that says
+     * «startat» must not wait for it.
+     */
+    onAccepted?: () => void;
   } = {},
 ): Promise<{ ok: true; outcome: SendMessageOutcome } | { ok: false; error: string }> {
   const wait = await waitForBuilderSend({
@@ -1052,9 +1064,10 @@ async function sendViaBuilderBridge(
     // Låt den vanliga sendMessage-vägen sätta bas + latest-known så dess
     // befintliga stale-base-grind fortsätter gälla.
     options.onDispatch?.();
-    const outcome = await liveBridge.sendMessage(text, promptSource || options.buildOrder ? {
+    const outcome = await liveBridge.sendMessage(text, promptSource || options.buildOrder || options.onAccepted ? {
       ...(promptSource && { promptSource }),
       ...(options.buildOrder && { buildOrder: options.buildOrder }),
+      ...(options.onAccepted && { onTurnAccepted: options.onAccepted }),
     } : undefined);
     return { ok: true, outcome };
   } catch {
@@ -1116,11 +1129,17 @@ function OpenClawFillTextFieldCard({
     try {
       const buildOrder = resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId);
       recordOpenClawPreparedFill(action, buildOrder);
+      let accepted = false;
       const result = await sendViaBuilderBridge(action.value, {
         buildOrder,
         expectedTarget: targetRef.current,
         isCancelled: () =>
           !mountedRef.current || useOpenClawStore.getState().scopeKey !== scopeKeyRef.current,
+        // Kvittot visas när buildern tagit emot turen, inte när bygget är klart.
+        onAccepted: () => {
+          accepted = true;
+          if (mountedRef.current) setActionState("sent");
+        },
       });
       if (!mountedRef.current) return;
       if (!result.ok) {
@@ -1128,7 +1147,7 @@ function OpenClawFillTextFieldCard({
         setActionError(result.error);
         return;
       }
-      const rejection = describeRejectedOutcome(result.outcome);
+      const rejection = describeRejectedOutcome(result.outcome, accepted);
       if (rejection) {
         setActionState("failed");
         setActionError(rejection);
@@ -1782,6 +1801,7 @@ function OpenClawStartBuildCard({
     const trackedMissionTurnId = automatic ? (mission?.turnId ?? null) : null;
     const buildOrder = resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId, actionRef.current.references);
     if (getBuilderBridge()) {
+      let accepted = false;
       const result = await sendViaBuilderBridge(prompt, {
         buildOrder,
         expectedTarget: targetRef.current,
@@ -1791,11 +1811,21 @@ function OpenClawStartBuildCard({
         onDispatch: () => {
           if (trackedMissionTurnId) markMissionAwaitingResult(trackedMissionTurnId, scopeKey, undefined, messageId);
         },
+        // Bryggans löfte löser först när hela bygget är klart. Kortet stod
+        // därför på «Skickar till buildern…» under bygget och sa «startat»
+        // först när det var över. Builderns mottagande är startkvittot.
+        onAccepted: () => {
+          accepted = true;
+          consumedStartBuilds.add(messageId);
+          if (mountedRef.current) setState("sent");
+        },
       });
       // The bridge resolves with the builder's own verdict (`SendMessageOutcome`):
       // a refusal (credits, stale base, F3 gate) must not read as «started».
-      const rejection = result.ok ? describeRejectedOutcome(result.outcome) : result.error;
+      const rejection = result.ok ? describeRejectedOutcome(result.outcome, accepted) : result.error;
       if (rejection) {
+        // Avbrutet eller misslyckat efter start: kortet går att försöka om.
+        if (accepted) consumedStartBuilds.delete(messageId);
         if (trackedMissionTurnId) clearMissionAwaitingResult(trackedMissionTurnId);
         return { ok: false, error: rejection };
       }

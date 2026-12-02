@@ -279,7 +279,7 @@ export function VideoRecorder({
 
         const transcript = (transcribeResult.transcript || "").trim();
         if (!transcript) {
-          setError("Inget tal upptacktes i videon. Forsok igen.");
+          setError("Inget tal upptäcktes i videon. Försök igen.");
           return;
         }
 
