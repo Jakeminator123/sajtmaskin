@@ -1,5 +1,6 @@
 import { emailLiterals, readCustomerContactOrder } from "@/lib/builder/customer-contact-order";
 import { acceptedRegistryChoiceSchema, type AcceptedRegistryChoice } from "@/lib/openclaw/registry-choice";
+import { readVersionRegistrySourceParts } from "@/lib/gen/context/version-registry-source";
 import { assessCustomerMotion, createCustomerMotionPlan, type CustomerMotionEvidence, type CustomerMotionPlan } from "./customer-motion-contract";
 
 export type CustomerRenderCheck = {
@@ -68,9 +69,7 @@ export function readAcceptedRegistryRenderTarget(input: {
   filesRevision: string;
   planRevision: string | undefined;
 }): AcceptedRegistryRenderTarget | null | undefined {
-  if (!Array.isArray(input.uiParts)) return undefined;
-  const parts = input.uiParts.filter((part) => part?.type === "version-accepted-registry-source" &&
-    part.versionId === input.versionId);
+  const parts = readVersionRegistrySourceParts(input.uiParts, input.versionId);
   if (!parts.length) return undefined;
   if (!input.planRevision || parts.length !== 1) return null;
   const [part] = parts;

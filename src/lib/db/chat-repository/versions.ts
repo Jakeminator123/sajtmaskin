@@ -27,6 +27,7 @@ import {
 } from "@/lib/gen/dossiers/instruction-selection";
 
 import { QuickEditBaseChangedError } from "@/lib/gen/quick-edit/types";
+import { rebindVersionRegistrySourceParts } from "@/lib/gen/context/version-registry-source";
 
 const MAX_VERSION_INSERT_RETRIES = 3;
 
@@ -464,12 +465,20 @@ export async function addAssistantMessageAndUpdateExistingVersion(
       throw new Error("Version not found for chat.");
     }
 
-    const msgRows = await tx.select().from(engineMessages).where(eq(engineMessages.id, messageId)).limit(1);
     const verRows = await tx
       .select()
       .from(engineVersions)
       .where(and(eq(engineVersions.id, versionId), eq(engineVersions.chatId, chatId)))
       .limit(1);
+    const registryParts = rebindVersionRegistrySourceParts(
+      target?.uiParts, versionId, target?.filesRevision ?? null, verRows[0]?.filesRevision ?? null,
+    );
+    if (registryParts.length) {
+      await tx.update(engineMessages).set({
+        uiParts: [...(Array.isArray(uiParts) ? uiParts : []), ...serverParts, ...registryParts],
+      }).where(and(eq(engineMessages.id, messageId), eq(engineMessages.chatId, chatId)));
+    }
+    const msgRows = await tx.select().from(engineMessages).where(eq(engineMessages.id, messageId)).limit(1);
     return {
       message: toRow(msgRows[0]) as unknown as Message,
       version: toRow(verRows[0]) as unknown as Version,

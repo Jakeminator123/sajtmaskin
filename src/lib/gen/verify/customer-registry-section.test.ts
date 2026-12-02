@@ -1,6 +1,7 @@
 import type { Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { verifyAcceptedRegistrySource } from "@/lib/gen/orchestrate/source-receipt";
+import { rebindVersionRegistrySourceParts } from "@/lib/gen/context/version-registry-source";
 import { registryChoiceCustomerOrder, type AcceptedRegistryChoice } from "@/lib/openclaw/registry-choice";
 import { resolveAcceptedRegistryBlock } from "@/lib/openclaw/registry-choice.server";
 import { collectCustomerRenderObservation } from "./customer-render-browser";
@@ -32,6 +33,21 @@ describe("visible source-verified menu", () => {
     expect(readAcceptedRegistryRenderTarget({ ...readInput, filesRevision: "d".repeat(32) })).toBeNull();
     expect(readAcceptedRegistryRenderTarget({ ...readInput, planRevision: "e".repeat(64) })).toBeNull();
     expect(readAcceptedRegistryRenderTarget({ ...readInput, versionId: choice.versionId })).toBeUndefined();
+  });
+
+  it("rechecks the same menu after repair without giving stale data a valid binding", () => {
+    const filesRevision = "f".repeat(32);
+    const rebind = (uiParts: unknown) =>
+      rebindVersionRegistrySourceParts(uiParts, readInput.versionId, readInput.filesRevision, filesRevision);
+    const repairedInput = { ...readInput, filesRevision };
+    expect(readAcceptedRegistryRenderTarget({ ...repairedInput, uiParts: rebind([storePart]) }))
+      .toEqual({ itemId: choice.itemId, route: choice.route });
+    expect(readAcceptedRegistryRenderTarget({ ...repairedInput, uiParts: rebind([{ ...storePart, filesRevision }]) }))
+      .toBeNull();
+    expect(readAcceptedRegistryRenderTarget({ ...repairedInput, uiParts: rebind([storePart, storePart]) }))
+      .toBeNull();
+    expect(readAcceptedRegistryRenderTarget({ ...repairedInput, uiParts: rebind([{ ...storePart, versionId: "other" }]) }))
+      .toBeUndefined();
   });
 
   it("separates a source-installed null render from a visible menu on both widths", async () => {

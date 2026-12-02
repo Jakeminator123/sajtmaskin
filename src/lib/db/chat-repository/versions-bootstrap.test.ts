@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   receipts: [] as Record<string, unknown>[],
   order: [] as string[],
   revision: "db-generated-revision" as string | null,
+  repairRevision: undefined as string | undefined,
   wrongChat: false,
   wrongId: false,
   storedEditKind: null as string | null,
@@ -59,7 +60,10 @@ vi.mock("../client", () => ({
           const [id, chatId] = new PgDialect().sqlToQuery(where).params;
           const index = state.versions.findIndex((v) => v.id === id && v.chatId === chatId);
           if (index < 0) return { rowCount: 0 };
-          state.versions[index] = { ...state.versions[index], ...patch };
+          state.versions[index] = {
+            ...state.versions[index], ...patch,
+            ...("filesJson" in patch && state.repairRevision && { filesRevision: state.repairRevision }),
+          };
           return { rowCount: 1 };
         }
       } }) }),
@@ -151,7 +155,7 @@ const metadata = () => state.receipts[0].meta as Record<string, unknown>;
 
 beforeEach(() => {
   state.messages = []; state.versions = []; state.receipts = []; state.order = [];
-  state.revision = "db-generated-revision"; state.wrongChat = false; state.wrongId = false;
+  state.revision = "db-generated-revision"; state.repairRevision = undefined; state.wrongChat = false; state.wrongId = false;
   state.storedEditKind = null; state.failReceipt = false; state.conflictReceipt = false;
   state.versionConflicts = 0; state.versionError = null;
   eligible.mockClear().mockReturnValue(true);
@@ -250,6 +254,16 @@ describe("atomic trusted new finalize bootstrap", () => {
         }));
         await expect(addAssistantMessageAndCreateDraftVersion("chat", "stale menu", "[]", menuOptions))
           .rejects.toMatchObject({ message: "stale_base_version" });
+        state.repairRevision = "e".repeat(32);
+        const repaired = await addAssistantMessageAndUpdateExistingVersion("chat", accepted.version.id, "repair menu", "[]");
+        expect(repaired.version.id).toBe(accepted.version.id);
+        expect(repaired.version.files_revision).toBe(state.repairRevision);
+        expect(repaired.message.ui_parts).toContainEqual(expect.objectContaining({
+          type: "version-accepted-registry-source", versionId: accepted.version.id,
+          filesRevision: state.repairRevision, baseVersionId: fork.id, planRevision: designPlan.revision,
+          renderVerification: "pending",
+        }));
+        state.repairRevision = undefined;
       } else {
         const versionsBefore = state.versions.length;
         await expect(addAssistantMessageAndCreateDraftVersion("chat", "unproved menu", "[]", menuOptions))

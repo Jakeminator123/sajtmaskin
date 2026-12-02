@@ -183,10 +183,13 @@ function getDefaultPageBody(page: ts.SourceFile): ts.Node | undefined {
     }
     const expression = statement.expression;
     if (ts.isIdentifier(expression)) {
-      const implementation = page.statements.find((entry): entry is ts.FunctionDeclaration =>
-        ts.isFunctionDeclaration(entry) && entry.name?.text === expression.text,
-      );
-      return implementation?.body;
+      for (const entry of page.statements) {
+        if (ts.isFunctionDeclaration(entry) && entry.name?.text === expression.text) return entry.body;
+        if (!ts.isVariableStatement(entry)) continue;
+        const declaration = entry.declarationList.declarations.find(({ name }) => ts.isIdentifier(name) && name.text === expression.text);
+        const initializer = declaration?.initializer;
+        if (initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))) return initializer.body;
+      }
     }
   }
 }

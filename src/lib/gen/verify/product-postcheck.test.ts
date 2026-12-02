@@ -2683,6 +2683,13 @@ describe("outputFileTracingIncludes för browser-routes", () => {
       expect(entry, route).toContain("./node_modules/@sparticuz/chromium/bin/**");
     }
   });
+
+  it("spårar registerblockens filpaket in i följdorderns separata funktion", () => {
+    const config = readFileSync(path.join(process.cwd(), "next.config.ts"), "utf8");
+    const start = config.indexOf('"/api/engine/chats/*/stream": [');
+    expect(start).toBeGreaterThan(-1);
+    expect(config.slice(start, config.indexOf("]", start))).toContain("./src/lib/sajtmaskin-registry/blocks/**");
+  });
 });
 
 describe("shouldIgnoreConsoleError", () => {

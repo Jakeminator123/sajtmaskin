@@ -71,5 +71,12 @@ describe("accepted registry menu", () => {
     expect(verifyAcceptedRegistrySource(block, [unusedPage, ...block.files, manifest], choice.planRevision)).toBeNull();
     const hiddenPage = { ...page, content: imports + "export default function Page() { return <main>{false && <Menu />}</main>; }" };
     expect(verifyAcceptedRegistrySource(block, [hiddenPage, ...block.files, manifest], choice.planRevision)).toBeNull();
+    const verify = (content: string) => verifyAcceptedRegistrySource(
+      block, [{ ...page, content: imports + content }, ...block.files, manifest], choice.planRevision,
+    );
+    expect(verify("const Page = () => <Menu categories={categories} />; export default Page;")).not.toBeNull();
+    expect(verify("const Page = function () { return <Menu categories={categories} />; }; export default Page;")).not.toBeNull();
+    expect(verify("const Preview = () => <Menu />; const Page = () => <h1>Meny</h1>; export default Page;")).toBeNull();
+    expect(verify("const Page = () => <main>{false && <Menu />}</main>; export default Page;")).toBeNull();
   });
 });
