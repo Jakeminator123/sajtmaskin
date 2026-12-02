@@ -1019,6 +1019,21 @@ describe("complete candidate before semantic verification", () => {
     expect(content).toContain("790 kr");
   });
 
+  it.each([["Byt bild", true], ["Byt bilden", true], ["Byt bilder", true], ["Byt bilderna", true], ["Byt inte bild", false]])(
+    "honors the Swedish image noun in an exact-source order: %s", async (action, replacesPhoto) => {
+      const requested = "https://example.com/egen-2.jpg";
+      const old = renderFixture(linjePhoto, "690 kr");
+      const candidate = renderFixture(linjePhoto.replace("https://example.com/linje-approved.jpg", requested), "590 kr");
+      const request = photoFollowUp(`${action} till ${requested} och ändra priset till 590 kr.`, candidate);
+      expect(request.buildSpec.changeScope).toBe("copy");
+      const { content, path } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [old] }));
+      expect(collectJsxImageSources({ name: path, content })[0]?.url).toBe(
+        replacesPhoto ? requested : "https://example.com/linje-approved.jpg",
+      );
+      expect(content).toContain("590 kr");
+    },
+  );
+
   it("uses a stable JSX figure identifier bound to a local constant during a copy edit", async () => {
     const before = renderFixture(linjePhoto.replace("<figure", "<figure id={heroId}"), "690 kr");
     const next = renderFixture(linjePhoto.replace("<figure", "<figure id={heroId}").replace("linje-approved.jpg", "wrong-hero.jpg"));

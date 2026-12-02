@@ -182,16 +182,17 @@ export function addStockPhotoCredits(content: string, credits?: ReadonlyMap<stri
   }, { includeCredits: hasSavedCredits });
 }
 
+const SWEDISH_PHOTO_OBJECT = "bild(?:en|er|erna)?|foto(?:t|n|na)?";
 const IMAGE_ACTION = uWordRegex(
   "(?:byt(?:a)?(?: ut)?|ersätt(?:a)?|ändra|uppdatera|ta bort|lägg till|välj|använd|återställ|replace|swap|change|update|remove|add|choose|use)\\s+" +
   "(?:(?:den|de|en|ett|nya?|befintliga|godkända|the|a|an|new|existing|approved)\\s+){0,3}" +
-  "(?:bilder?|bild(?:en|erna)|foto(?:t|n|na)?|(?:hero|huvud)[ -]?bild(?:en)?|(?:hero|main|primary)[ -](?:image|photo|picture)|images?|pictures?|photos?|gallery|galleri(?:et)?|logo|logga(?:n)?|logotyp(?:en)?|unsplash|https(?=://))",
+  `(?:${SWEDISH_PHOTO_OBJECT}|(?:hero|huvud)[ -]?bild(?:en)?|(?:hero|main|primary)[ -](?:image|photo|picture)|images?|pictures?|photos?|gallery|galleri(?:et)?|logo|logga(?:n)?|logotyp(?:en)?|unsplash|https(?=://))`,
 );
 const IMAGE_SLOT_SWAP = uWordRegex("(?:byt(?:a)?(?: ut)?|ersätt(?:a)?|replace|swap)\\s+(?:(?:the|den)\\s+)?(?:hero(?:n)?|galleri(?:et)?|gallery)\\s+(?:till|med|with|to)");
 const IMAGE_SLOT_SOURCE_EDIT = uWordRegex("(?:ändra|uppdatera|change|update)\\s+(?:(?:the|den)\\s+)?(?:hero(?:n)?|galleri(?:et)?|gallery)\\s+(?:till|med|with|to)\\s+(?:https(?=://)|unsplash)");
 const IMAGE_SEARCH = uWordRegex("sök|leta|hitta|search|find|look for");
 const MULTIPLE_PHOTOS = uWordRegex("bilder|foton|photos|pictures|images");
-const IMAGE_TARGET = uWordRegex("bild(?:en|er|erna)?|foto(?:t|n|na)?|hero(?:n|bild(?:en)?)?|huvudbild(?:en|er|erna)?|images?|pictures?|photos?|gallery|galleri(?:et)?|logo|logga(?:n)?|logotyp(?:en)?|unsplash");
+const IMAGE_TARGET = uWordRegex(`${SWEDISH_PHOTO_OBJECT}|hero(?:n|bild(?:en)?)?|huvudbild(?:en|er|erna)?|images?|pictures?|photos?|gallery|galleri(?:et)?|logo|logga(?:n)?|logotyp(?:en)?|unsplash`);
 const LOGO_TARGET = uWordRegex("logos?|logga(?:n)?|logotyp(?:en)?|wordmark|ordmärke(?:t)?|brandmark");
 
 type PhotoRef = ImageSourceSpan & { stockSlot: StockSlot };
