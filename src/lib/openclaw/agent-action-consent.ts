@@ -95,7 +95,7 @@ function isLiveConsentTurn(message: OpenClawMessage | undefined): boolean {
       classifyAgentMessage(message) === "chat" &&
       message.allowBuild === true &&
       !message.hydrated &&
-      composerAllowsAgentBuild({ mode: "auto", text: message.content }),
+      composerAllowsAgentBuild({ mode: "auto", text: message.content, proposalInstruction: message.proposalInstruction }),
   );
 }
 

@@ -14,8 +14,8 @@
  * - En fråga blir aldrig tyst ett bygge. Saknas agentvägen (okonfigurerad,
  *   otillgänglig eller bilaga) blockeras utskicket med ett skäl som komposern
  *   visar, och utkastet ligger kvar (UX-05/06, 2026-11-11).
- * - Oklart → agenten. Den kan starta bygget själv (`start_build`) när den har
- *   befogenhet, och en felroutad fråga till byggmotorn kostar en generation.
+ * - Oklart → agenten. Verkställande i Auto kräver en beställning eller
+ *   ett entydigt valt åtgärdsförslag.
  *
  * Ordmatchning använder Unicode-gränser (`uWordRegex`) så svenska ord med
  * å/ä/ö matchar (unicode-regex.mdc).
@@ -25,7 +25,7 @@ import { uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import { isExplicitOpenClawWebSearch, requestedSourcePageUrl } from "@/lib/openclaw/source-page";
 import { parseArmingDirective, parseStopDirective } from "@/lib/openclaw/debug/armed-mandate";
 import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "@/lib/openclaw/message-validation";
-import { registryAdviceKind } from "@/lib/openclaw/registry-advice";
+import { hasRegistrySiteOrder, registryAdviceKind } from "@/lib/openclaw/registry-advice";
 
 export type ComposerMode = "auto" | "agent" | "build";
 export type ComposerRoute = "agent" | "build" | "blocked";
@@ -96,6 +96,14 @@ const QUESTION_OPENERS = uWordRegex(
 const REVIEW_TERMS = uWordRegex(
   [
     "granska",
+    "läs koden",
+    "läsa koden",
+    "läs igenom",
+    "läsa igenom",
+    "read the code",
+    "beskriv",
+    "beskriva",
+    "föreslå",
     "buggranska",
     "kontrollera",
     "kolla igenom",
@@ -161,6 +169,7 @@ const BUILD_OPENERS = uWordRegex(
     "gör",
     "gor",
     "fixa",
+    "laga",
     "rätta",
     "ratta",
     "infoga",
@@ -277,11 +286,8 @@ function isFirstSiteOrder(text: string): boolean {
 }
 /** Distinguish a polite order with a site object from a question about capability. */
 export function isPoliteSiteChange(text: string): boolean {
-  const opener = POLITE_BUILD_REQUEST.exec(text);
-  if (!opener || REVIEW_TERMS.test(text) || isReadOnlyComposerRequest(text)) return false;
-  const target = text.slice(opener[0].length).trim();
-  return (matchesAtStart(REVIEW_SITE_TARGET, target) || matchesAtStart(REVIEW_REWRITE_TARGET, target)) &&
-    reviewClauseChange(text) === "positive";
+  return POLITE_BUILD_REQUEST.test(text) && !REVIEW_TERMS.test(text) &&
+    !isReadOnlyComposerRequest(text) && reviewClauseChange(text) === "positive";
 }
 
 /**
@@ -326,13 +332,12 @@ const POLITE_REVIEW_OBJECT = uWordRegex(REVIEW_ASSESSMENT_NOUN, "iu");
  */
 export function isAttachmentBuildRequest(rawText: string): boolean {
   const text = normalize(rawText);
-  if (!text) return false;
-  if (matchesAtStart(BUILD_OPENERS, text.toLowerCase())) return true;
-  return (
-    POLITE_BUILD_REQUEST.test(text) &&
-    !REVIEW_TERMS.test(text) &&
-    !POLITE_REVIEW_OBJECT.test(text)
-  );
+  if (isReadOnlyComposerRequest(text) || REVIEW_TERMS.test(text) || POLITE_REVIEW_OBJECT.test(text)) return false;
+  if (isDirectComposerOrder(text.replace(/[?？]$/u, "")) || isPoliteSiteChange(text)) return true;
+  const opener = POLITE_BUILD_REQUEST.exec(text);
+  if (!opener || !/(?:använda|anvanda|use)$/iu.test(opener[0])) return false;
+  const place = /\s+(?:som|as)\s+([^?？]+)[?？]?$/iu.exec(text);
+  return Boolean(place && matchesAtStart(REVIEW_SITE_TARGET, place[1].trim()));
 }
 
 const ABSOLUTE_READ_ONLY = uWordRegex(
@@ -346,6 +351,18 @@ const NEGATED_BUILD = uWordRegex(
 );
 
 const SCOPED_CHANGE_RESTRICTION = uWordRegex("(?:ändra|andra) (?:inget|ingenting) annat", "iu");
+const DEFERRED_APPROVAL = uWordRegex(
+  "(?:vänta|avvakta)(?: (?:tills|med|på godkännande|på (?:mitt|vårt) godkännande)|(?=[.!?]|$))|(?:wait|hold off)(?: (?:until|on|for (?:my|our) approval)|(?=[.!?]|$))",
+  "iu",
+);
+const FUTURE_APPROVAL = uWordRegex(
+  "(?:när|efter(?: att)?|om|(?:inte|aldrig) (?:innan|förrän)) (?:jag|vi) (?:väl )?(?:har |hunnit |fått )?godkän(?:ner|t|na)|" +
+  "efter (?:mitt|vårt) godkännande|" +
+  "(?:(?:jag|vi) (?:vill|behöver|måste)(?: få)?|låt (?:mig|oss)) godkänna(?: (?:det|den|ändringen|förslaget))? (?:först|innan)|" +
+  "(?:after|once|when|not (?:before|until)) (?:i|we) (?:have )?approv(?:e|ed)|after (?:my|our) approval|" +
+  "(?:i|we) (?:want|need) to approve(?: (?:it|the change))? (?:first|before)",
+  "iu",
+);
 
 function withoutScopedRestriction(text: string): string {
   return text.replace(new RegExp(SCOPED_CHANGE_RESTRICTION.source, "giu"), "");
@@ -366,6 +383,17 @@ export function hasScopedComposerChangeRestriction(rawText: string): boolean {
 export function isReadOnlyComposerRequest(rawText: string): boolean {
   if (registryAdviceKind(rawText)) return true;
   if (isExplicitOpenClawWebSearch(rawText) || requestedSourcePageUrl(rawText)) return true;
+  const outsideQuotes = rawText
+    .replace(/"[^"]*"|“[^”]*”|”[^”]*”|«[^»]*»|‘[^’]*’|(?<!\p{L})'[^']*'/gu, "")
+    .replace(/^(?:jag sa|i said) [\p{L}-]+,\s*(?:inte|not) [\p{L}-]+\b/iu, "")
+    .replace(/\b(?:t\.ex|e\.g)\.\s*/giu, "exempelvis ");
+  if (parseStopDirective(outsideQuotes)) return true;
+  if (FUTURE_APPROVAL.test(normalize(outsideQuotes))) return true;
+  if (DEFERRED_APPROVAL.test(outsideQuotes) &&
+      outsideQuotes.split(DIRECT_ORDER_SEPARATORS).some((part) =>
+        part.split(REVIEW_CLAUSE_SEPARATORS).some((clause) => matchesAtStart(DEFERRED_APPROVAL, clause.trim())))) {
+    return true;
+  }
   const normalized = normalize(rawText);
   const text = hasScopedComposerChangeRestriction(normalized)
     ? withoutScopedRestriction(normalized) : normalized;
@@ -409,6 +437,11 @@ function matchProposalReference(rawText: string): { text: string; match: RegExpE
 /** A short acceptance refers to what was just discussed in this conversation. */
 export function isImplicitProposalAcceptance(rawText: string): boolean {
   return /^(?:ja[\s,]+|yes[\s,]+)?(?:fixa (?:den|det)|rätta (?:den|det)|gör (?:det|så)|genomför (?:det|förslaget)|fix (?:it|that)|do (?:it|that))[\s.!]*$/iu.test(normalize(rawText));
+}
+
+/** A bare yes must be tied to the latest concrete proposal before it can act. */
+export function isBareProposalConfirmation(rawText: string): boolean {
+  return /^(?:ja|yes)(?:[\s,]+(?:gärna|tack|please))?[\s.!]*$/iu.test(normalize(rawText));
 }
 
 /** Only this narrow grammar may resolve exactly one recommendation. */
@@ -506,7 +539,11 @@ const REVIEW_ACTION_NEGATION = uWordRegex("inte|ej|aldrig|ingen|inget|inga|not|n
 const REVIEW_OBJECT_DETAIL = uWordRegex("som|vilken|vilket|vilka|så att|so that|that|which|till|to|with", "iu");
 const REVIEW_REPORT_OBJECT = uWordRegex(
   String.raw`(?:(?:en|ett|den|det|de|din|ditt|dina|min|mitt|mina|the|a|an|your|my)\s+(?:[\p{L}-]+\s+){0,3})?` +
-    String.raw`(?:(?:${REVIEW_ASSESSMENT_NOUN}|sammanfattning|beskrivning|redogörelse|rapport|svar|observation|översikt|punktuppställning|sammanställning|genomlysning|rekommendation|utredning|prioritering|motivering)(?:en|et|ar(?:na)?|er(?:na)?)?|[\p{L}-]*list(?:a|an|or(?:na)?)|summary|description|report|answer)`,
+    String.raw`(?:(?:${REVIEW_ASSESSMENT_NOUN}|sammanfattning|beskrivning|redogörelse|rapport|svar|observation|översikt|punktuppställning|sammanställning|genomlysning|rekommendation|utredning|prioritering|motivering|(?:projekt)?plan|utkast|prompt|råd)(?:en|et|ar(?:na)?|er(?:na)?)?|[\p{L}-]*list(?:a|an|or(?:na)?)|summary|description|report|answer|(?:project )?plan|draft|advice)`,
+  "iu",
+);
+const CHAT_PROSE_OBJECT = uWordRegex(
+  "(?:en|a|an) (?:[\\p{L}-]+ ){0,3}(?:text|artikel|article)(?= (?:om|för|till|about|for) |[.!?]|$)",
   "iu",
 );
 const REVIEW_REWRITE_VERB = uWordRegex("(?:skriv(?:a)? om|rewrite)$", "iu");
@@ -533,7 +570,7 @@ const REVIEW_REFERENCE_APPEARANCE = uWordRegex(
 const REVIEW_SITE_TARGET = uWordRegex(
   REVIEW_REWRITE_TARGET.source + "|" + REVIEW_REFERENCE_APPEARANCE.source + "|" +
     String.raw`(?:(?:en|ett|a|an|den|det|de|min|mitt|mina|din|ditt|dina|vår|vårt|våra|ny|nytt|nya|the|my|our|your|[\p{L}-]+s)\s+){0,3}` +
-    "(?:(?:knapp|sektion)(?:en|ar(?:na)?)?|bild(?:en|er(?:na)?)?|logg(?:a|an|or(?:na)?)|" +
+    "(?:(?:knapp|sektion)(?:en|ar(?:na)?)?|bild(?:en|er(?:na)?)?|logg(?:a|an|or(?:na)?)|logos?|" +
     "bakgrund(?:en|er(?:na)?)?|färg(?:en|er(?:na)?)?|storlek(?:en)?|layout(?:en)?|design(?:en)?|" +
     "sida(?:n|or(?:na)?)?|sajt(?:en|er(?:na)?)?|(?:kontakt)?formulär(?:et|en(?:a)?)?|meny(?:n|er(?:na)?)?|hero|header|footer)",
   "iu",
@@ -542,6 +579,8 @@ const REVIEW_REPORT_REFERENCE = uWordRegex("(?:det|den|what) (?:du|ni|you) (?:se
 // Meningsgränserna behövs även när en ändringsorder följer ett nekande.
 const REVIEW_DETAIL_SEPARATORS = /(?<=[?!.])\s+|[\r\n]+/u;
 const REVIEW_CLAUSE_SEPARATORS = /[:,;]|\s+(?:och|samt|men|utan|istället|istallet|sedan|sen|därefter|and|then|also|but|instead)\s+/iu;
+const DIRECT_ORDER_SEPARATORS = /(?<=[?!.])\s+|[\r\n]+|\s+[–—]\s+/u;
+const POLITE_REVIEW_PREFIX = /^(?:(?:kan|vill) (?:du|ni)|(?:can|could|would) you)\s+/iu;
 
 function reviewClauseChange(clause: string): "positive" | "read" | undefined {
   const request = normalize(clause).replace(/^(?:(?:snälla|vänligen|please)\s*,?\s*|(?:också|även|ocksa|aven)\s+)*/iu, "");
@@ -559,7 +598,8 @@ function reviewClauseChange(clause: string): "positive" | "read" | undefined {
   // «Skriv om dina observationer» kan be om en rapport. En omskrivning
   // behöver ett uttryckligt textobjekt eller en referens till det granskade.
   if (REVIEW_REWRITE_VERB.test(opener[0]) && !matchesAtStart(REVIEW_REWRITE_TARGET, object)) return "read";
-  if (REVIEW_GENERIC_CHANGE.test(opener[0]) && !matchesAtStart(REVIEW_SITE_TARGET, object)) return "read";
+  if (REVIEW_GENERIC_CHANGE.test(opener[0]) &&
+      (matchesAtStart(CHAT_PROSE_OBJECT, object) || !matchesAtStart(REVIEW_SITE_TARGET, object))) return "read";
   // «Gör en bedömning» skriver ett svar; «gör rubriken större efter din
   // bedömning» beställer däremot en sajtändring.
   // Nekandet behöver inte följa direkt på verbet («korta absolut inte»),
@@ -599,33 +639,61 @@ export function isExplicitOpenClawSiteReview(rawText: string): boolean {
   });
 }
 
-/**
- * Bär komposerturen medgivande för Sajtagenten att agera direkt
- * (`agent-action-consent.ts`)? Ägarbeslut 2026-11-20: agenten är orkestrator
- * och avgör själv om en text är en ändring — «Kan du lägga till en karta?» ska
- * inte kräva ett klick till. Den deterministiska spärren är därför smal och
- * gäller bara där ett bygge säkert vore fel:
- *
- * - läget Fråga («Fråga – ändrar inget»),
- * - en uttrycklig «ändra inget»-formulering,
- * - en uttrycklig bildgranskning av den aktuella sajten,
- * - ett stopp,
- * - text som öppnar med ett frågeord («Vad tycker du om startsidan?»): en
- *   fråga blir aldrig tyst ett bygge.
- *
- * Tidigare krävdes en komplett order som började med ett ändringsverb. Den
- * regeln skickade i praktiken varje agentbygge till ett godkännandekort.
- */
-export function composerAllowsAgentBuild(input: { mode: ComposerMode; text: string }): boolean {
-  if (input.mode === "agent" || !normalize(input.text) || isSocialMessage(input.text)) return false;
-  if (isReadOnlyComposerRequest(input.text) || isExplicitOpenClawSiteReview(input.text) || parseStopDirective(input.text)) {
+function isDirectComposerOrder(text: string): boolean {
+  const opener = BUILD_OPENERS.exec(text);
+  if (!opener || !matchesAtStart(BUILD_OPENERS, text) || /[?？]\s*$/u.test(text)) return false;
+  const object = text.slice(opener.index + opener[0].length).trim();
+  return Boolean(object) && !matchesAtStart(REVIEW_REPORT_OBJECT, object) &&
+    !(REVIEW_GENERIC_CHANGE.test(opener[0]) && matchesAtStart(CHAT_PROSE_OBJECT, object)) &&
+    !REVIEW_ACTION_NEGATION.test(object.split(REVIEW_OBJECT_DETAIL)[0]);
+}
+
+/** A follow-up mandate needs an order, even when it mentions a review. */
+export function isExplicitArmedFollowupOrder(text: string): boolean {
+  return parseArmingDirective(text)?.mode === "followups" &&
+    /^(?:gör|gora|kör|kor|skapa|starta|påbörja|utför|generera|do|run|create|start|launch)(?:\s|$)/iu.test(text.trim());
+}
+
+/** Only positive orders or a resolved site-edit proposal confer consent in Auto. */
+export function composerAllowsAgentBuild(input: { mode: ComposerMode; text: string; proposalInstruction?: string }): boolean {
+  const text = input.text.trim();
+  if (input.mode === "agent" || !text || isSocialMessage(text)) return false;
+  if (isReadOnlyComposerRequest(text) || isExplicitOpenClawSiteReview(text)) {
     return false;
   }
-  return isPoliteSiteChange(input.text) || !opensWithQuestionWord(input.text);
+  if (isAgentProposalReference(text) || isBareProposalConfirmation(text)) {
+    return Boolean(input.proposalInstruction && isActionableSiteProposal(input.proposalInstruction));
+  }
+  // The reference parser recognizes a fully specified command after a colon
+  // as its own order, even when the referenced proposal is unavailable.
+  if (matchProposalReference(text)) return true;
+  if (isExplicitArmedFollowupOrder(text)) return true;
+  if (isPoliteSiteChange(text) || hasRegistrySiteOrder(text)) return true;
+  const requestedObject = /^(?:jag vill ha|kan vi få|i['’]d like)\s+(.+)$/iu.exec(text)?.[1];
+  if (requestedObject && !REVIEW_TERMS.test(text) &&
+      !matchesAtStart(REVIEW_REPORT_OBJECT, requestedObject) && REVIEW_SITE_TARGET.test(requestedObject)) return true;
+
+  // An imperative can stand on its own alongside a question or review.
+  return text.split(DIRECT_ORDER_SEPARATORS).some((part) => {
+    const request = part.trim();
+    if (isPoliteSiteChange(request)) return true;
+    if (!/[?？]\s*$/u.test(request) &&
+        (reviewClauseChange(request) === "positive" || isDirectComposerOrder(request))) return true;
+    const startsReview = matchesAtStart(REVIEW_TERMS, request.replace(POLITE_REVIEW_PREFIX, ""));
+    const [opening, ...following] = request.split(REVIEW_CLAUSE_SEPARATORS);
+    if (!startsReview && reviewClauseChange(opening) !== "read") return false;
+    return following.some((clause) => reviewClauseChange(clause) === "positive");
+  });
+}
+
+/** Short selections and confirmations can answer a pending builder question. */
+function isBuilderChoiceReply(text: string): boolean {
+  return /^(?:(?:ja|nej|yes|no|ok(?:ej|ay)?)(?:[\s,.]+(?:gärna|tack|please|thanks|avsluta(?: det)?))?|(?:alternativ(?:et)?|option)\s+[\p{L}\p{N}-]+|[a-d1-9])[.!\s]*$/iu.test(text.trim());
 }
 
 export interface ResolveComposerRouteInput {
   mode: ComposerMode;
+  hasCompetingProposal?: boolean;
   text: string;
   /** A saved project chat exists. */
   hasChat: boolean;
@@ -667,6 +735,7 @@ export interface ComposerDecision {
   blockReason?: ComposerBlockReason;
   /** Bygget svarar på byggmotorns egen motfråga eller plan. */
   answersBuilder?: boolean;
+  clarifyBuilderOrProposal?: boolean;
 }
 
 function agentBlockReason(input: ResolveComposerRouteInput): ComposerBlockReason {
@@ -694,7 +763,9 @@ export function resolveComposerDecision(input: ResolveComposerRouteInput): Compo
   // agentförslag: ingen fick meddelandet, eller så kördes ett äldre förslag.
   // Fråga-läget och uttryckliga hänvisningar («gör punkt två») går som förut
   // till agenten.
-  if (input.mode !== "agent" && input.builderAwaitingReply && isImplicitProposalAcceptance(input.text)) {
+  if (input.mode !== "agent" && input.builderAwaitingReply &&
+      (isImplicitProposalAcceptance(input.text) || isBuilderChoiceReply(input.text))) {
+    if (input.mode === "auto" && input.hasCompetingProposal) return { route: "agent", clarifyBuilderOrProposal: true };
     return { route: "build", answersBuilder: true };
   }
   if (
@@ -705,25 +776,26 @@ export function resolveComposerDecision(input: ResolveComposerRouteInput): Compo
   ) {
     return toAgent();
   }
-  if (input.mode === "build") return { route: "build" };
-  if (input.builderAwaitingReply) return { route: "build", answersBuilder: true };
+  if (input.mode === "build") return { route: "build", ...(input.builderAwaitingReply && { answersBuilder: true }) };
+  const explicitOrder = composerAllowsAgentBuild({ mode: "auto", text: input.text });
+  const attachmentOrder = input.hasAttachments && isAttachmentBuildRequest(input.text);
+  if (input.builderAwaitingReply && (input.hasAttachments ? attachmentOrder : explicitOrder)) {
+    return { route: "build", answersBuilder: true };
+  }
   // Studio can discuss an idea before the first build. A request for a specific
   // site still creates it directly, including when phrased as a polite question.
   if (!input.hasChat) {
-    if (input.welcomeConversation && !input.hasAttachments) {
-      const intent = classifyComposerIntent(input.text);
-      if (parseStopDirective(input.text) ||
-        (REVIEW_ACTION_NEGATION.test(input.text) && reviewClauseChange(input.text) === "read")) return toAgent();
-      if (isFirstSiteOrder(input.text)) return { route: "build" };
-      if (input.welcomeHasTurns || intent !== "unsure") return toAgent();
+    if (input.welcomeConversation) {
+      const text = input.text.trim();
+      if (isFirstSiteOrder(text) ||
+          (/^(?:en|ett|a|an)\s/iu.test(text) && !/[?？]/u.test(text) && hasFirstSiteObject(text))) return { route: "build" };
+      return toAgent();
     }
     return { route: "build" };
   }
-  const intent = classifyComposerIntent(input.text);
-  if (input.agentCanBuild === false && isPoliteSiteChange(input.text)) return { route: "build" };
-  if (intent === "build") {
-    // En längdgräns får inte flytta en stopptur förbi agentens spärrar.
-    if (agentMessageTooLong && parseStopDirective(input.text)) return toAgent();
+  if (input.hasAttachments) return attachmentOrder ? { route: "build" } : toAgent();
+  if (explicitOrder && (classifyComposerIntent(input.text) === "build" || !agentReachable ||
+      input.agentCanBuild === false || agentMessageTooLong)) {
     // Auto lets the armed orchestrator choose a quick edit or a full build.
     // Attachments stay on the builder path until every edit input can be
     // carried through the agent's action handoff.
@@ -731,12 +803,7 @@ export function resolveComposerDecision(input: ResolveComposerRouteInput): Compo
       ? { route: "agent" }
       : { route: "build" };
   }
-  if (intent === "agent") {
-    if (input.hasAttachments && isAttachmentBuildRequest(input.text)) return { route: "build" };
-    return toAgent();
-  }
-  if (!agentReachable || input.hasAttachments) return { route: "build" };
-  return input.agentCanBuild === false ? { route: "build" } : toAgent();
+  return toAgent();
 }
 
 /** Slutgiltigt val för ett utskick från komposern. */

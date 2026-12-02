@@ -654,7 +654,7 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
   it.each([
     "Kan du göra hero-sektionen tydligare?",
     "Jag vill ha en rosa knapp i headern",
-    "Blåare knappar",
+    "Gör knapparna blå",
   ])("startar bygget direkt på en artig eller kort begäran: %s", async (text) => {
     grantPowers();
     const bridge = makeBridge();

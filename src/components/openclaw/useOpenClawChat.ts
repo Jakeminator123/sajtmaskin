@@ -47,7 +47,12 @@ import {
   readBuilderAnchorIndex,
 } from "@/lib/openclaw/builder-target";
 import { normalizeOpenClawClientMessages } from "@/lib/openclaw/message-validation";
-import { composerAllowsAgentBuild, hasScopedComposerChangeRestriction, isReadOnlyComposerRequest } from "@/lib/builder/composer-route";
+import {
+  composerAllowsAgentBuild,
+  hasScopedComposerChangeRestriction,
+  isExplicitArmedFollowupOrder,
+  isReadOnlyComposerRequest,
+} from "@/lib/builder/composer-route";
 import { registryAdviceKind } from "@/lib/openclaw/registry-advice";
 import { readRegistryAdviceHeader } from "@/lib/openclaw/registry-advice-receipt";
 import { resolveAgentActionConsent } from "@/lib/openclaw/agent-action-consent";
@@ -229,13 +234,6 @@ export function useOpenClawChat() {
       // uppdrag, så nästa byggresultat inte för det vidare.
       const stopRequested = !options?.internal && options?.allowArming !== false &&
         Boolean(parseStopDirective(trimmed));
-      if (
-        !options?.internal &&
-        (buildRestricted || stopRequested || hasScopedComposerChangeRestriction(trimmed))
-      ) {
-        revokeOpenClawBuildConsent();
-      }
-
       // Read the live values rather than the render-time ones: the continuation
       // loop calls `send` from a timer, and a closure that has not caught up
       // with the store would drop that turn silently. The powers follow the
@@ -245,8 +243,18 @@ export function useOpenClawChat() {
       const powers = readOpenClawPowers();
       const armingDirective = !options?.internal && options?.allowArming !== false && !buildRestricted
         ? parseArmingDirective(trimmed) : null;
-      const explicitFollowupOrder = powers.armedAutonomy && armingDirective?.mode === "followups" &&
-        /^(?:gör|gora|kör|kor|skapa|starta|påbörja|utför|generera|do|run|create|start|launch)(?:\s|$)/iu.test(trimmed);
+      const explicitFollowupOrder = powers.armedAutonomy && Boolean(armingDirective) && isExplicitArmedFollowupOrder(trimmed);
+      const proposalInstruction = options?.proposalReference?.instruction;
+      const allowBuild = !buildRestricted && !stopRequested && (explicitFollowupOrder ||
+        (options?.allowBuild === true && composerAllowsAgentBuild({ mode: "auto", text: trimmed, proposalInstruction })));
+      // The builder composer marks every customer turn with a decision.
+      // Standalone arming/continuation callers may omit it.
+      const composerDeniedBuild = options?.allowBuild !== undefined && !allowBuild;
+      const customerRevokesBuild = options?.allowArming !== false &&
+        (buildRestricted || stopRequested || composerDeniedBuild || hasScopedComposerChangeRestriction(trimmed));
+      if (!options?.internal && (readTask || options?.restrictBuild === true || customerRevokesBuild)) {
+        revokeOpenClawBuildConsent();
+      }
 
       // Armed autonomy (Mode A): the user's own message is the consent. A stop
       // directive disarms IMMEDIATELY — handled before the streaming guard so
@@ -333,15 +341,7 @@ export function useOpenClawChat() {
           ? missionRootTurnId && repairMission
             ? { allowBuild: true, missionTurnId: missionRootTurnId, postBuildRepair: repairMission.repair }
             : { allowBuild: false }
-          : {
-              // Försvar på djupet: även en uppringare som skickar `allowBuild`
-              // får textens egen spärr prövad en gång till här (frågeord,
-              // «ändra inget», stopp — `composerAllowsAgentBuild`).
-              allowBuild: !buildRestricted && !stopRequested &&
-                (explicitFollowupOrder ||
-                  (options?.allowBuild === true &&
-                    composerAllowsAgentBuild({ mode: "auto", text: trimmed }))),
-            }),
+          : { allowBuild, ...(allowBuild && proposalInstruction && { proposalInstruction }) }),
         anchorBuilderMessageId,
         anchorBuilderMessageIndex,
       };

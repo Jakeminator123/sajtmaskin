@@ -67,6 +67,8 @@ export interface OpenClawMessage {
    * vidare. Hydreras och persisteras aldrig.
    */
   allowBuild?: boolean;
+  /** Wording of the exact proposal selected by this live customer turn. */
+  proposalInstruction?: string;
   /**
    * Uppdragets ägartur för en intern tur som bär `allowBuild`: den riktiga
    * användartur vars budget turen räknas mot. Saknas på riktiga användarturer

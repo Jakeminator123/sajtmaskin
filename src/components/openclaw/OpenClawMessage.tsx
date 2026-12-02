@@ -84,10 +84,9 @@ import {
   consumeMandateStep,
   describeMandate,
   isMandateActive,
-  parseArmingDirective,
 } from "@/lib/openclaw/debug/armed-mandate";
 import { OPENCLAW_EMPTY_REPLY_COPY } from "@/lib/openclaw/gateway-response";
-import { classifyComposerIntent, isReadOnlyComposerRequest } from "@/lib/builder/composer-route";
+import { composerAllowsAgentBuild } from "@/lib/builder/composer-route";
 import {
   bindMissionResultVersion,
   claimMissionAction,
@@ -268,11 +267,8 @@ function armedReplyAllowsBuild(messages: readonly Msg[], messageId: string): boo
       if (candidate.content.trimStart().startsWith(READ_FILES_TURN_PREFIX)) continue;
       return true;
     }
-    const explicitFollowupOrder = parseArmingDirective(candidate.content)?.mode === "followups" &&
-      /^(?:gör|gora|kör|kor|skapa|starta|påbörja|utför|generera|do|run|create|start|launch)(?:\s|$)/iu.test(candidate.content);
     return candidate.allowBuild === true && !candidate.hydrated &&
-      !isReadOnlyComposerRequest(candidate.content) &&
-      (explicitFollowupOrder || classifyComposerIntent(candidate.content) !== "agent");
+      composerAllowsAgentBuild({ mode: "auto", text: candidate.content, proposalInstruction: candidate.proposalInstruction });
   }
   return true;
 }
