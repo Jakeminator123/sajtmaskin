@@ -11,6 +11,8 @@ import {
   type PreviewLifecycleStage,
 } from "@/lib/gen/preview/env-local";
 import { SHADCN_COMPONENTS } from "@/lib/gen/data/shadcn-components";
+import { findAppRouterRootFiles, resolveAppRouterRoot } from "@/lib/gen/route-plan/path-utils";
+import { PLACEHOLDER_API_ROUTE } from "./placeholder-route";
 
 /**
  * Download/export scaffold.
@@ -141,55 +143,6 @@ const nextConfig: NextConfig = {
 export default nextConfig;
 `;
 
-export const PLACEHOLDER_API_ROUTE = `import { NextRequest } from "next/server";
-
-function escapeXml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-export async function GET(request: NextRequest) {
-  const params = request.nextUrl.searchParams;
-  const width = Math.min(
-    Math.max(parseInt(params.get("width") || params.get("w") || "600", 10) || 600, 1),
-    2000,
-  );
-  const height = Math.min(
-    Math.max(parseInt(params.get("height") || params.get("h") || "400", 10) || 400, 1),
-    2000,
-  );
-  const text = params.get("label") || params.get("text") || \`\${width} × \${height}\`;
-  const fontSize = Math.max(12, Math.min(24, width / 20));
-  const subFontSize = Math.max(10, Math.min(14, width / 30));
-
-  const svg = \`<svg xmlns="http://www.w3.org/2000/svg" width="\${width}" height="\${height}" viewBox="0 0 \${width} \${height}">
-  <defs>
-    <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" style="stop-color:#1e293b"/>
-      <stop offset="100%" style="stop-color:#0f172a"/>
-    </linearGradient>
-  </defs>
-  <rect width="100%" height="100%" fill="url(#g)"/>
-  <rect x="1" y="1" width="\${width - 2}" height="\${height - 2}" fill="none" stroke="#334155" stroke-width="1" rx="4"/>
-  <text x="50%" y="48%" text-anchor="middle" dominant-baseline="middle" fill="#64748b" font-family="system-ui,sans-serif" font-size="\${fontSize}">
-    \${escapeXml(text)}
-  </text>
-  <text x="50%" y="58%" text-anchor="middle" dominant-baseline="middle" fill="#475569" font-family="system-ui,sans-serif" font-size="\${subFontSize}">
-    Placeholder
-  </text>
-</svg>\`;
-
-  return new Response(svg, {
-    headers: {
-      "Content-Type": "image/svg+xml",
-      "Cache-Control": "public, max-age=31536000, immutable",
-    },
-  });
-}
-`;
 
 const POSTCSS_CONFIG = `const config = {
   plugins: {
@@ -906,9 +859,9 @@ function moduleStemForCollision(path: string): string | null {
  * generated sibling at a different extension (`.ts` vs `.tsx`) so the
  * baseline file is the single canonical source after merge.
  */
-function buildBaselineOwnedStems(): Map<string, string> {
+function buildBaselineOwnedStems(baselineFiles: ReadonlyArray<readonly [string, string]>): Map<string, string> {
   const stems = new Map<string, string>();
-  for (const baselinePath of Object.keys(SCAFFOLD_FILES)) {
+  for (const [baselinePath] of baselineFiles) {
     const stem = moduleStemForCollision(baselinePath);
     if (stem) stems.set(stem, baselinePath);
   }
@@ -966,6 +919,15 @@ function uiComponentStem(filename: string): string {
     .toLowerCase();
 }
 
+function providesDocumentMarkup(content: string): boolean {
+  const source = content.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/[^\n]*/gm, "");
+  const jsxDocument = /<html[\s>]/i.test(source) && /<\/html>/i.test(source) &&
+    /<body[\s>]/i.test(source) && /<\/body>/i.test(source);
+  const reactDocument = /\b(?:createElement|h)\(\s*["']html["']/.test(source) &&
+    /\b(?:createElement|h)\(\s*["']body["']/.test(source);
+  return jsxDocument || reactDocument;
+}
+
 export function buildCompleteProject(
   generatedFiles: CodeFile[],
   uiComponents?: Array<{ filename: string; content: string }>,
@@ -973,7 +935,18 @@ export function buildCompleteProject(
 ): CodeFile[] {
   const result: CodeFile[] = [];
 
-  const baselineOwnedStems = buildBaselineOwnedStems();
+  const appRoot = resolveAppRouterRoot(generatedFiles);
+  const baselineFiles = Object.entries(SCAFFOLD_FILES).map(([path, content]) => [
+    path.replace(/^app\//, `${appRoot}/`), content,
+  ] as const);
+  const baselineOwnedStems = buildBaselineOwnedStems(baselineFiles);
+  // The baseline can fill a missing layout. Any existing supported extension
+  // already owns that route entry.
+  const rootLayout = `${appRoot}/layout.tsx`;
+  const hasRootLayout = findAppRouterRootFiles(generatedFiles, "layout").some(({ path, content }) =>
+    path.replace(/\\/g, "/").startsWith(`${appRoot}/layout.`) || providesDocumentMarkup(content),
+  );
+  if (hasRootLayout) baselineOwnedStems.delete(`${appRoot}/layout`);
 
   // Stems for which a canonical replacement is actually available to inject.
   // We only drop an LLM-emitted canonical shadcn file when its host-provided
@@ -1046,7 +1019,8 @@ export function buildCompleteProject(
     }
   };
 
-  for (const [filePath, content] of Object.entries(SCAFFOLD_FILES)) {
+  for (const [filePath, content] of baselineFiles) {
+    if (filePath === rootLayout && hasRootLayout) continue;
     if (filePath === "package.json" && !generatedPaths.has(filePath)) {
       result.push(applyBaselinePackageJsonMerge([], detected)[0]!);
       continue;

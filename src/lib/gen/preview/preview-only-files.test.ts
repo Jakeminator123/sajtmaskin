@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CodeFile } from "../parser";
 import { buildPreviewHtml } from "./build-preview-document";
-import { applyPreviewOnlyRulesToFiles } from "./preview-only-files";
+import { applyPreviewOnlyRulesToFiles, prepareVerbatimPreviewFiles } from "./preview-only-files";
 
 const PAGE_WITH_SERVER_IMPORT = [
   'import { headers } from "next/headers";',
@@ -50,5 +50,33 @@ describe("buildPreviewHtml", () => {
     expect(html).toBeTruthy();
     expect(html).toContain("stripped for preview compatibility");
     expect(html).not.toMatch(/(^|\n)\s*import\s+\{\s*headers\s*\}\s+from/);
+  });
+});
+
+describe("prepareVerbatimPreviewFiles", () => {
+  const next = file("package.json", '{"dependencies":{"next":"16.4.6"}}', "json");
+
+  it("adds a neutral config only to the Next runtime copy", () => {
+    const stored = [next, file("app/page.jsx", "export default () => <main>Hej</main>", "jsx")];
+    const runtime = prepareVerbatimPreviewFiles(stored);
+    expect(stored.map(({ path }) => path)).toEqual(["package.json", "app/page.jsx"]);
+    expect(runtime).toContainEqual(file("next.config.mjs", "export default {};\n", "js"));
+  });
+
+  it.each(["next.config.js", "next.config.mjs", "next.config.ts", "next.config.mts"])("keeps an authored %s byte for byte", (path) => {
+    const config = file(path, [
+      'const config = { basePath: "/owned",',
+      '  async redirects() { return [{ source: "/start", destination: "/kontakt", permanent: false }]; },',
+      '};',
+      'export default config;',
+      '',
+    ].join("\n"), "js");
+    const runtime = prepareVerbatimPreviewFiles([next, config]);
+    expect(runtime.filter((file) => file.path.startsWith("next.config."))).toEqual([config]);
+  });
+
+  it("does not inject a Next config into a project without Next", () => {
+    const runtime = prepareVerbatimPreviewFiles([file("package.json", '{"devDependencies":{"vite":"8"}}', "json")]);
+    expect(runtime.some((file) => file.path.startsWith("next.config."))).toBe(false);
   });
 });

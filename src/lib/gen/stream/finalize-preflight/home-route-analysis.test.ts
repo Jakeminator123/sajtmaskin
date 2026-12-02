@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildMissingHomeRouteIssue,
   findHomePageFile,
+  resolveMissingHomeRoutePath,
 } from "./home-route-analysis";
 
 function trivialHomeIssue(
@@ -17,6 +18,32 @@ const THIN_DEFAULT_IMPORT_PAGE = [
   "  return <TurtleLanding />;",
   "}",
 ].join("\n");
+
+describe("active App Router home entry", () => {
+  it("ignores an inactive src tree and parallel or intercepted route entries", () => {
+    const files = [
+      { path: "src/app/page.tsx", content: "Inactive" },
+      { path: "app/@modal/page.jsx", content: "Parallel" },
+      { path: "app/(.)page.jsx", content: "Not an entry file" },
+      { path: "app/(.)/page.jsx", content: "Intercepted" },
+      { path: "app/(publik)/layout.jsx", content: "Active group layout" },
+    ];
+    expect(findHomePageFile(files)).toBeNull();
+    expect(resolveMissingHomeRoutePath(files)).toBe("app/(publik)/page.jsx");
+    expect(trivialHomeIssue(files)?.message).toContain("Required home route is missing");
+  });
+
+  it("blocks two ordinary pages for /, including a grouped one", () => {
+    const files = [
+      { path: "app/page.jsx", content: "First" },
+      { path: "app/(publik)/page.jsx", content: "Different" },
+    ];
+    expect(trivialHomeIssue(files)).toMatchObject({
+      severity: "error",
+      message: expect.stringContaining("app/page.jsx, app/(publik)/page.jsx"),
+    });
+  });
+});
 
 describe("buildMissingHomeRouteIssue — composed measure", () => {
   it("measures a same-named local function when default export is missing (prod 57027ae6)", () => {

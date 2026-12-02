@@ -1,6 +1,7 @@
 import type { CodeFile } from "@/lib/gen/parser";
 import type { PlannedRoute, RoutePlan } from "@/lib/gen/route-plan";
 import type { OrchestrationContract } from "@/lib/gen/orchestration-contract";
+import { findAppRouterRootFiles } from "@/lib/gen/route-plan/path-utils";
 import { normPath } from "./file-heuristics";
 import { createIssue, type FinalizePreflightIssue } from "./issues";
 
@@ -39,6 +40,10 @@ export function collectOrchestrationContractIssues(
   const fileSet = new Set(files.map((file) => normPath(file.path)));
   const hasRequiredFile = (requiredFile: string): boolean => {
     const normalized = normPath(requiredFile);
+    const rootEntry = /^(?:src\/)?app\/(page|layout)\.tsx$/.exec(normalized)?.[1];
+    if (rootEntry === "page" || rootEntry === "layout") {
+      return findAppRouterRootFiles(files, rootEntry).length > 0;
+    }
     if (fileSet.has(normalized)) return true;
     if (normalized.startsWith("app/")) {
       return fileSet.has(`src/${normalized}`);
