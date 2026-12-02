@@ -7,9 +7,8 @@ import {
 } from "./pipeline-interaction-lock";
 
 describe("isPipelineInteractionLocked", () => {
-  it("låser under pågående generation/verify/repair", () => {
+  it("låser under pågående bygg- och reparationsarbete", () => {
     expect(isPipelineInteractionLocked("generating")).toBe(true);
-    expect(isPipelineInteractionLocked("verifying")).toBe(true);
     expect(isPipelineInteractionLocked("repairing")).toBe(true);
     expect(isPipelineInteractionLocked("autofixing")).toBe(true);
     expect(isPipelineInteractionLocked("validating")).toBe(true);
@@ -26,15 +25,8 @@ describe("isPipelineInteractionLocked", () => {
     expect(isPipelineInteractionLocked("retrying")).toBe(false);
     expect(isPipelineInteractionLocked(null)).toBe(false);
   });
-});
-
-describe("isPipelineInteractionLocked with a visible preview", () => {
-  it("releases only background verification once the preview is on screen", () => {
-    expect(isPipelineInteractionLocked("verifying")).toBe(true);
-    expect(isPipelineInteractionLocked("verifying", { previewVisible: false })).toBe(true);
-    expect(isPipelineInteractionLocked("verifying", { previewVisible: true })).toBe(false);
-    expect(isPipelineInteractionLocked("generating", { previewVisible: true })).toBe(true);
-    expect(isPipelineInteractionLocked("repairing", { previewVisible: true })).toBe(true);
+  it("låser inte för bakgrundsverifiering", () => {
+    expect(isPipelineInteractionLocked("verifying")).toBe(false);
   });
 });
 

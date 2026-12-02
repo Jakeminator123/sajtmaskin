@@ -446,9 +446,12 @@ export function buildRoutePlan(params: {
     earlyExplicitPageCount !== null &&
     countCeilingRoutes(routes) >= earlyExplicitPageCount;
   if (!useFollowUpFreeze && !skipScaffoldDefaults) {
-    // A planned workspace already has its destinations. Optional demo pages
-    // from the shell are still available when a brief or the customer names them.
-    const workspaceHasPagePlan = buildIntent === "app" && (hasBriefRoutes || explicitNamedPages.length > 0);
+    // A home-only brief describes the main screen. Once the brief or customer
+    // specifies other destinations, keep optional demo routes out of that plan.
+    const workspaceHasPagePlan = buildIntent === "app" && (
+      briefRoutes.some(({ path }) => normalizeRoutePath(path) !== "/") ||
+      explicitNamedPages.length > 0
+    );
     applyScaffoldDefaults(buildIntent, resolvedScaffold, routes, excludedFeatureRoutePaths, !workspaceHasPagePlan);
   }
   const scaffoldAddedPaths = new Set(

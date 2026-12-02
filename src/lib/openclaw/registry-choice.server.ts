@@ -2,7 +2,9 @@ import { posix } from "node:path";
 import type { Message, Version } from "@/lib/db/chat-repository/types";
 import { AGENT_BUILD_ORDER_PART, parseAgentBuildOrder, type AgentBuildOrder } from "./agent-build-order";
 import { readVersionDesignPlan } from "@/lib/builder/design-plan";
-import { readRegistryInstallation } from "@/lib/sajtmaskin-registry/installation";
+import {
+  installationPathKey, matchesKnownLegacyMenuInstallation, readRegistryInstallation,
+} from "@/lib/sajtmaskin-registry/installation";
 import type { CodeFile } from "@/lib/gen/parser";
 import { readVersionRegistrySourceParts } from "@/lib/gen/context/version-registry-source";
 import { extractAppRoutePathsFromFilePaths } from "@/lib/gen/route-plan/path-utils";
@@ -103,10 +105,6 @@ function resolveRegistryPagePath(route: string, files: readonly CodeFile[]): str
   return matches.length === 1 ? matches[0].path : null;
 }
 
-function installationPathKey(path: string) {
-  return path.toLowerCase().replace(/^src\//, "").replace(/\.[tj]sx?$/, "");
-}
-
 const CUSTOMER_PROPS = {
   Meny: "Use the actual dishes, prices and category labels already in the project or explicitly ordered by the customer.",
   Hero: "Populate title and available description, CTA links and product details from the site's existing hero or the customer request. Preserve its anchor id. Include optional highlights and the optional product preview only when the customer supplied those facts. The section provides the page's main h1.",
@@ -129,10 +127,17 @@ export function resolveAcceptedRegistryBlock(
   if (!pagePath || !installation || (choice.sourceRevision && installation.sourceRevision !== choice.sourceRevision)) return null;
 
   const occupied = new Map(installation.files.map((file) => [installationPathKey(file.path), file]));
+  let needsLegacyUpgrade = false;
   for (const previous of previousFiles) {
     const incoming = occupied.get(installationPathKey(previous.path));
-    if (incoming && (incoming.path !== previous.path ||
-        incoming.content.trim() !== previous.content.replace(/\r\n/g, "\n").trim())) return null;
+    if (!incoming) continue;
+    if (incoming.path !== previous.path) return null;
+    if (incoming.content.trim() !== previous.content.replace(/\r\n/g, "\n").trim()) needsLegacyUpgrade = true;
+  }
+  if (needsLegacyUpgrade) {
+    if (!choice.sourceRevision) return null;
+    const saved = new Map(previousFiles.map(({ path, content }) => [path, content]));
+    if (saved.size !== previousFiles.length || !matchesKnownLegacyMenuInstallation(installation.entryPath, saved)) return null;
   }
   const entryModule = installation.entryPath.slice(0, -4);
   const relative = posix.relative(posix.dirname(pagePath), entryModule);

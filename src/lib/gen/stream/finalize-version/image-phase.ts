@@ -29,15 +29,17 @@ export async function runDeepImageMaterialization(params: {
   const { content, buildSpec, previousFiles, originalPrompt, maxReplacements } = params;
   const openingImage = buildSpec?.designPlan?.imagery?.opening;
   const homepageFiles = homepagePhotoScope(content, previousFiles);
-  const requestOpening = buildSpec?.designPlan?.composition?.direction === "image-led" ||
+  const requestOpening = (buildSpec?.changeScope !== "copy" && buildSpec?.designPlan?.composition?.direction === "image-led") ||
     buildSpec?.designPlan?.sectionDecisions.some((decision) => decision.aspect === "imagery" && decision.action === "change" &&
-      decision.description === openingImage?.requestedSubject);
+      decision.description === openingImage?.requestedSubject &&
+      (!decision.route || decision.route === "/") && originalPrompt?.includes(decision.evidence));
   const activeOpening = openingImage && (requestOpening ? openingImage : { ...openingImage, requestedSubject: null });
   const customerPhotoUrls = new Set(buildSpec?.designPlan?.assets.flatMap(({ url }) => url ? [url] : []));
   const candidates = ensureRequestedOpeningPhoto(
     markDirectPriorityStockPhotos(content, previousFiles, originalPrompt, activeOpening, homepageFiles, customerPhotoUrls),
     requestOpening ? activeOpening : undefined,
     homepageFiles,
+    previousFiles,
   );
   const image = await materializeImages(candidates, {
     maxReplacements,

@@ -374,6 +374,17 @@ describe("content subjects from Byggval through brief and generation", () => {
     const capped = await resolveOrchestrationBase(generationInput(bearPrompt, { ...manual, pageCountHint: 1 }));
     expect(capped.resolvedScaffold?.id).toBe("app-shell");
     expect(capped.routePlan.routes.map(({ path }) => path)).toEqual(["/"]);
+
+    const planned = await resolveOrchestrationBase(generationInput(bearPrompt, {
+      ...manual,
+      brief: {
+        pages: [
+          { name: "Upptäck", path: "/", purpose: "Läs om björnungar" },
+          { name: "Arter", path: "/arter", purpose: "Läs om olika björnarter" },
+        ],
+      },
+    }));
+    expect(planned.routePlan.routes.map(({ path }) => path)).toEqual(["/", "/arter"]);
   });
 
   it("delivers a requested carousel in F2 and remembers an explicitly chosen hard provider for F3", async () => {

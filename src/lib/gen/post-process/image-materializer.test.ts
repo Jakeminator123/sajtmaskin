@@ -21,6 +21,9 @@ import { homepagePhotoScope } from "./homepage-photo-scope";
 import { addGalleryPhotoCredits } from "./gallery-photo-literals";
 import { applyKnownImageReplacementsToContent } from "@/lib/utils/image-validator";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
+import { deriveBuildSpec } from "@/lib/gen/build-spec";
+import { resolveBuildDesignPlan } from "@/lib/gen/build-spec/design-plan";
+import { runDeepImageMaterialization } from "@/lib/gen/stream/finalize-version/image-phase";
 import { markDirectPriorityStockPhotos } from "./stock-photo-sources";
 
 function renderJsx(markup: string) {
@@ -484,6 +487,61 @@ describe("materializeImages", () => {
     expect(final).toContain('data-stock-photo-fallback="graphic"');
     expect(final).not.toContain("Konsert");
   });
+
+  it.each(["copy edit", "fresh build", "current photo order", "photo order with a mounted hero"] as const)(
+    "materializes only a new opening requested by the %s",
+    async (scenario) => {
+      const file = (path: string, content: string): CodeFile => ({ path, content, language: "tsx" });
+      const page = file("app/page.tsx", `export default () => <section><h1>Ny rubrik</h1></section>`);
+      const mounted = { ...page, content: 'import { HeroPhoto } from "@/components/hero-photo"; export default () => <section><h1>Ny rubrik</h1><HeroPhoto /></section>' };
+      const savedHero = file("components/hero-photo.tsx", 'export const HeroPhoto = () => <img data-sajtmaskin-hero-media src="https://example.com/approved.jpg" alt="Godkänt foto" />');
+      const imageOrder = "Använd en ny herobild med en träverkstad.";
+      const base = { brief: { imagery: { needsImages: true, suggestedSubjects: ["wood workshop"] } },
+        decisions: [], excludedCapabilities: [], routes: ["/"], considerCompositions: true };
+      const priorPlan = resolveBuildDesignPlan({ ...base, mode: "init" })!;
+      expect(priorPlan.composition?.direction).toBe("image-led");
+      const explicit = scenario === "current photo order" || scenario === "photo order with a mounted hero";
+      const generationMode = scenario === "fresh build" ? "init" : "followUp";
+      const originalPrompt = explicit ? imageOrder : scenario === "copy edit" ? "Ändra rubriken till Ny rubrik." : "Bygg en webbplats med ett foto av en träverkstad.";
+      const designPlan = generationMode === "init" ? priorPlan : resolveBuildDesignPlan({
+        ...base, mode: "followUp", priorPlan, considerCompositions: false,
+        decisions: explicit ? [{
+          action: "change", aspect: "imagery", route: "/", section: "hero", direction: null,
+          description: "wood workshop", evidence: imageOrder,
+        }] : [],
+      });
+      const buildSpec = { ...deriveBuildSpec({
+        prompt: originalPrompt, buildIntent: "website", generationMode, resolvedScaffold: null,
+        routePlan: {
+          provenance: { primarySource: "prompt", sources: ["prompt"] },
+          siteType: "one-page", reason: "fixture",
+          routes: [{ path: "/", name: "Home", intent: "Landing page", required: true }],
+        },
+        preGenerationContracts: {
+          contracts: { dataMode: "none", integrations: [], envVars: [] },
+          unresolvedDecisions: [],
+        },
+      }), designPlan };
+      const fetchMock = vi.fn(async (input: string | URL) =>
+        new URL(input).hostname === "api.unsplash.com" ? Response.json({ results: [photo("workshop", "wood workshop")] })
+          : new Response(Uint8Array.of(0xff, 0xd8, 0xff, ...Array(9).fill(0)), { headers: { "content-type": "image/jpeg" } }));
+      vi.stubGlobal("fetch", fetchMock);
+      const keepMounted = scenario === "copy edit" || scenario === "photo order with a mounted hero";
+      const content = serializeCodeProject([keepMounted ? mounted : page]);
+      const result = await runDeepImageMaterialization({
+        content, buildSpec, originalPrompt, maxReplacements: 3,
+        previousFiles: generationMode === "followUp" ? [mounted, savedHero] : undefined,
+      });
+      if (keepMounted) {
+        expect(result.content).toBe(content);
+        expect(fetchMock).not.toHaveBeenCalled();
+      } else {
+        expect(result.content).toContain("/photo-workshop");
+        expect(result.content.match(/<img\b/g)).toHaveLength(1);
+        expect(fetchMock.mock.calls.filter(([url]) => new URL(url).pathname === "/search/photos")).toHaveLength(1);
+      }
+    },
+  );
 
   it("recognizes an exact customer photo already marked by the homepage hero contract", () => {
     const url = "https://example.com/chosen-photo.jpg";

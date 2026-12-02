@@ -105,6 +105,41 @@ function createHarness(
 }
 
 describe("send cancellation ownership", () => {
+  it.each([0, 1])("settles only the replaced message when sends are %d ms apart", async (delay) => {
+    let timestamp = 1_800_000_000_000;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => timestamp);
+    try {
+      let finishFirst!: (response: Response) => void;
+      let finishSecond!: (response: Response) => void;
+      fetchMock
+        .mockReturnValueOnce(new Promise<Response>((resolve) => { finishFirst = resolve; }))
+        .mockReturnValueOnce(new Promise<Response>((resolve) => { finishSecond = resolve; }));
+      const { result, messagesBox, clearStreamSafetyTimer } = createHarness();
+      let first!: Promise<SendMessageOutcome>;
+      let second!: Promise<SendMessageOutcome>;
+      await act(async () => { first = result.current.sendMessage("First edit"); });
+      timestamp += delay;
+      await act(async () => { second = result.current.sendMessage("Second edit"); });
+
+      await act(async () => {
+        finishFirst(sseResponse());
+        expect(await first).toEqual({ status: "aborted", by: "client" });
+      });
+      expect(messagesBox.current.filter((message) => message.role === "assistant")
+        .map((message) => message.isStreaming)).toEqual([false, true]);
+      expect(clearStreamSafetyTimer).not.toHaveBeenCalled();
+
+      await act(async () => {
+        finishSecond(sseResponse());
+        expect(await second).toEqual({ status: "started", via: "stream" });
+      });
+      expect(messagesBox.current.some((message) => message.isStreaming)).toBe(false);
+      expect(clearStreamSafetyTimer).toHaveBeenCalledTimes(1);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it.each(["fetch", "json"])("ignores a late %s response without clearing a newer stream's timer", async (boundary) => {
     let releaseFetch!: (response: Response) => void;
     let releaseJson!: (data: Record<string, unknown>) => void;

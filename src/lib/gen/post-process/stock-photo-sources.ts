@@ -152,17 +152,29 @@ export function ensureRequestedOpeningPhoto(
   content: string,
   openingImage: OpeningImagePlan | undefined,
   homepageFiles: ReadonlySet<string> | undefined,
+  previousFiles: readonly CodeFile[] = [],
 ): string {
   if (!openingImage?.requestedSubject || !homepageFiles?.size) return content;
-  const files = parseCodeProject(content).files.filter(({ path }) => homepageFiles.has(path.replace(/\\/g, "/")) && /\.[jt]sx$/.test(path));
-  const headings: Array<{ file: CodeFile; end: number }> = [];
-  for (const file of files) {
+  const isHomeComponent = ({ path }: CodeFile) =>
+    homepageFiles.has(path.replace(/\\/g, "/")) && /\.[jt]sx?$/.test(path);
+  const emitted = parseCodeProject(content).files.filter(isHomeComponent);
+  if (!emitted.length) return content;
+  const homeComponents = new Map(
+    [...previousFiles.filter(isHomeComponent), ...emitted].map((file) => [file.path.replace(/\\/g, "/"), file]),
+  );
+  // Follow-ups often emit the page alone. Its mounted image can still live
+  // in an unchanged component that the candidate will inherit.
+  for (const file of homeComponents.values()) {
     const refs = collectJsxImageSources({ name: file.path, content: file.content }, { includeStockSlots: true });
     if (refs.some(({ url, alt, stockSlot }) => {
       const priority = stockSlot?.role === "hero" || stockSlot?.heroMedia || stockSlot?.priority ||
+        stockSlot?.crop?.startsWith("hero:") ||
         url.startsWith("/placeholder.svg?") && new URLSearchParams(url.slice("/placeholder.svg?".length)).get("role") === "hero";
       return priority && !/(?:\blogo\b|\blogotyp\b|\bemblem\b)/i.test(alt);
     })) return content;
+  }
+  const headings: Array<{ file: CodeFile; end: number }> = [];
+  for (const file of emitted) {
     const source = createTsxSourceFile(file.path, file.content);
     function visit(node: ts.Node) {
       if (ts.isJsxElement(node) && node.openingElement.tagName.getText(source) === "h1" &&

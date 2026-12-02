@@ -5,7 +5,7 @@ import type { AcceptedRegistryBlock } from "@/lib/openclaw/registry-choice.serve
 import { renderedJsxExports } from "@/lib/gen/context/rendered-jsx";
 import { readVersionRegistrySourceParts } from "@/lib/gen/context/version-registry-source";
 import { acceptedRegistryChoiceSchema, type RegistryChoiceId } from "@/lib/openclaw/registry-choice";
-import { readRegistryInstallation } from "./installation";
+import { matchesCurrentMenuInstallation, matchesKnownLegacyMenuInstallation, readRegistryInstallation } from "./installation";
 
 const text = z.string().trim().min(1);
 const optionalText = text.optional();
@@ -175,38 +175,6 @@ function proposedData(page: ts.SourceFile, block: AcceptedRegistryBlock) {
   return source ? parseCustomerData(block.choice.itemId, propsFrom(source.mount, moduleConstants(page))) : null;
 }
 
-// SHA-256 fingerprints of the complete shipped menu file sets at e31b625,
-// before the blocks accepted an id. Legacy receipts do not store file digests.
-const legacyMenuDigests = new Map<string, Record<string, string>>([
-  ["components/blocks/restaurant-menu-list.tsx", {
-    "components/blocks/restaurant-menu-list.tsx": "c9e533525139af2d3c8f8859740e8da696c3bdbc202cb79841b0a20d197399d2",
-  }],
-  ["components/blocks/restaurant-menu-tabs.tsx", {
-    "components/blocks/restaurant-menu-tabs.tsx": "3ece5f16cdc999ee7335fc32514580dd9a71aa039c394c8e824871a7fd660280",
-    "components/blocks/restaurant-menu-dish.tsx": "27516e32287cd12810b31f7b4a20ccb52b94785e0c7c0d132e035f989bfd8f3f",
-    "components/blocks/restaurant-menu-tabs.module.css": "6589700431529ca37066ed5c5de5b060aac20f0ad8e93ae0c9c3f6bb1f7cae4b",
-  }],
-]);
-
-function installationFileDigest(content: string) {
-  return fileDigest(content.replace(/\r\n/g, "\n").trim());
-}
-
-function matchesLegacyMenuFiles(
-  installed: readonly string[], expected: Readonly<Record<string, string>>, files: ReadonlyMap<string, string>,
-) {
-  const known = Object.entries(expected);
-  if (installed.length !== known.length || !known.every(([path, digest]) => {
-    const content = files.get(path);
-    return installed.includes(path) && content !== undefined && installationFileDigest(content) === digest;
-  })) return false;
-
-  // An extra file resolving to the same module can shadow the known source.
-  const moduleKey = (path: string) => path.toLowerCase().replace(/^src\//, "").replace(/\.[tj]sx?$/, "");
-  const modules = new Set(known.map(([path]) => moduleKey(path)));
-  return [...files.keys()].every((path) => Object.hasOwn(expected, path) || !modules.has(moduleKey(path)));
-}
-
 function matchingFileDigests(
   part: Record<string, unknown>, installation: NonNullable<ReturnType<typeof readRegistryInstallation>>,
   files: ReadonlyMap<string, string>, menu: boolean,
@@ -223,10 +191,8 @@ function matchingFileDigests(
       });
   }
   if (!menu || digests !== undefined) return false;
-  const current = Object.fromEntries(installation.files.map(({ path, content }) => [path, installationFileDigest(content)]));
-  const historical = legacyMenuDigests.get(installation.entryPath);
-  return matchesLegacyMenuFiles(installed, current, files) ||
-    Boolean(historical && matchesLegacyMenuFiles(installed, historical, files));
+  return matchesCurrentMenuInstallation(installation.files, files, installed) ||
+    matchesKnownLegacyMenuInstallation(installation.entryPath, files, installed);
 }
 
 function verifiedRegistryTarget(page: ts.SourceFile, block: AcceptedRegistryBlock, base: RegistrySectionBase | undefined) {

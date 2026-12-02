@@ -51,7 +51,8 @@ const DEFAULT_POLL_INTERVAL_MS = 4_000;
  * constant (not imported from server `defaults.ts`) to avoid pulling server-only
  * code into the client bundle; the value just needs to exceed the server budget.
  */
-const DEFAULT_MAX_NON_TERMINAL_POLL_MS = 15 * 60_000;
+const DEFAULT_MAX_NON_TERMINAL_POLL_MS = 16 * 60_000;
+export const VERSION_STATUS_TIMEOUT = "verification_status_timeout";
 
 /**
  * A `failed` projection is not always final: gate-fail → server repair →
@@ -227,7 +228,7 @@ export function useVersionStatus(params: {
         return now - failedStartRef.current > maxFailedRecheckMs;
       }
       // `null` is a dropped response, not a phase. Restarting the failed
-      // window here — or applying the 15-minute cap — stops the recheck
+      // window here — or applying the non-terminal cap — stops the recheck
       // before a repair can land.
       if (s == null && failedStartRef.current !== null) {
         const lastFailed = lastFailedStatusRef.current;
@@ -275,9 +276,8 @@ export function useVersionStatus(params: {
           if (!cancelled && lastKeyRef.current === key) {
             setState((prevState) => ({
               ...prevState,
-              status: prevState.status,
               loading: false,
-              error: "verification_status_timeout",
+              error: VERSION_STATUS_TIMEOUT,
             }));
           }
           return true;

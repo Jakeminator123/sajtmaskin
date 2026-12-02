@@ -21,6 +21,56 @@ const ALLOWED_PRIMITIVES = new Set(["accordion", "badge", "button", "card"]);
 const ALLOWED_PACKAGES = new Set(["class-variance-authority", "clsx", "lucide-react", "radix-ui", "tailwind-merge"]);
 const BLOCK_FILE = /^components\/blocks\/[a-z][a-z0-9-]*\.(?:tsx|module\.css)$/;
 
+// SHA-256 fingerprints of the complete shipped menu file sets at e31b625,
+// before the blocks accepted an id. Legacy receipts do not store file digests.
+const legacyMenuDigests = new Map<string, Record<string, string>>([
+  ["components/blocks/restaurant-menu-list.tsx", {
+    "components/blocks/restaurant-menu-list.tsx": "c9e533525139af2d3c8f8859740e8da696c3bdbc202cb79841b0a20d197399d2",
+  }],
+  ["components/blocks/restaurant-menu-tabs.tsx", {
+    "components/blocks/restaurant-menu-tabs.tsx": "3ece5f16cdc999ee7335fc32514580dd9a71aa039c394c8e824871a7fd660280",
+    "components/blocks/restaurant-menu-dish.tsx": "27516e32287cd12810b31f7b4a20ccb52b94785e0c7c0d132e035f989bfd8f3f",
+    "components/blocks/restaurant-menu-tabs.module.css": "6589700431529ca37066ed5c5de5b060aac20f0ad8e93ae0c9c3f6bb1f7cae4b",
+  }],
+]);
+
+function installationFileDigest(content: string) {
+  return createHash("sha256").update(content.replace(/\r\n/g, "\n").trim()).digest("hex");
+}
+
+export function installationPathKey(path: string) {
+  return path.toLowerCase().replace(/^src\//, "").replace(/\.[tj]sx?$/, "");
+}
+
+function matchesMenuFileSet(
+  expected: Readonly<Record<string, string>>, files: ReadonlyMap<string, string>, installed?: readonly string[],
+): boolean {
+  const known = Object.entries(expected);
+  if (installed && installed.length !== known.length) return false;
+  if (!known.every(([path, digest]) => {
+    const content = files.get(path);
+    return (!installed || installed.includes(path)) && content !== undefined && installationFileDigest(content) === digest;
+  })) return false;
+
+  // An extra file resolving to the same module can shadow the known source.
+  const modules = new Set(known.map(([path]) => installationPathKey(path)));
+  return [...files.keys()].every((path) => Object.hasOwn(expected, path) || !modules.has(installationPathKey(path)));
+}
+
+export function matchesCurrentMenuInstallation(
+  expected: readonly CodeFile[], files: ReadonlyMap<string, string>, installed: readonly string[],
+): boolean {
+  const digests = Object.fromEntries(expected.map(({ path, content }) => [path, installationFileDigest(content)]));
+  return matchesMenuFileSet(digests, files, installed);
+}
+
+export function matchesKnownLegacyMenuInstallation(
+  entryPath: string, files: ReadonlyMap<string, string>, installed?: readonly string[],
+): boolean {
+  const historical = legacyMenuDigests.get(entryPath);
+  return historical !== undefined && matchesMenuFileSet(historical, files, installed);
+}
+
 function installedFile(path: string, content: string): CodeFile {
   return { path, content: content.replace(/\r\n/g, "\n"), language: path.split(".").at(-1)! };
 }

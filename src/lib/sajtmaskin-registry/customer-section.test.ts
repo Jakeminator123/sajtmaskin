@@ -134,7 +134,27 @@ describe("follow-ups targeting a previously verified registry section", () => {
     expect(mounted?.content).toContain(`${afterProp}={[{"id":"middag","title":"Middag"`);
     expect(mounted?.content).toContain('"price":"199 kr"');
     expect(mounted?.content).toContain("<footer>Kundens sidfot</footer>");
+
+    const saved = save(block, previousFiles, mounted!, 3);
+    expect(saved.files.find((source) => source.path === entry)?.content).toBe(oldFiles[0].content);
+    const reselected = pick(before, 3, saved.files);
+    expect(reselected).toMatchObject({
+      sourceRevision: readRegistryInstallation(before)!.sourceRevision,
+      choice: { versionId: "v3", filesRevision: base(3).filesRevision },
+    });
+    const final = prepareRegistrySection(reselected, mounted!.content,
+      proposal(reselected, `title="Meny" ${beforeProp}={${group}}`), saved);
+    expect(final?.content).toContain('"price":"199 kr"');
+    expect(final?.content).toContain("<footer>Kundens sidfot</footer>");
+    const updated = save(reselected, saved.files, final!, 4);
+    expect(updated.files.find((source) => source.path === entry)?.content)
+      .toBe(readRegistryInstallation(before)!.files[0].content);
+    expect(pick(before, 3, saved.files, true)).toBeNull();
+
     for (const asset of oldFiles) {
+      expect(pick(before, 3, saved.files.map((source) =>
+        source.path === asset.path ? { ...source, content: source.content + "\n/* changed */" } : source,
+      ))).toBeNull();
       expect(prepare(previousFiles.map((source) =>
         source.path === asset.path ? { ...source, content: source.content + "\n/* changed */" } : source,
       ))).toBeNull();

@@ -94,7 +94,7 @@ export function describeInspectSvgTarget(hit: Element | { selector: string; x: n
   let sourcePath: string | null = null;
   for (let node: Element | null = svg; node; node = node.parentElement) {
     const path = node.getAttribute("data-sajtmaskin-source")?.trim();
-    if (path && path.length <= 240 && /^(?:[\w@()[\].-]+\/)*[\w.-]+\.[jt]sx?(?::\d+)?$/i.test(path) && !path.split("/").includes("..")) {
+    if (path && path.length <= 240 && /^(?:[\w@()[\].-]+\/)*[\w.-]+\.[jt]sx?(?::\d+)?$/i.test(path) && !path.split("/").some((segment) => segment === "..")) {
       sourcePath = path;
       break;
     }
@@ -111,6 +111,6 @@ export function readInspectSvgTarget(value: unknown): InspectSvgTarget | undefin
     ? text.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim().slice(0, max) || null : null;
   const sourcePath = typeof candidate.sourcePath === "string" && candidate.sourcePath.length <= 240 &&
     /^(?:[\w@()[\].-]+\/)*[\w.-]+\.[jt]sx?(?::\d+)?$/i.test(candidate.sourcePath) &&
-    !candidate.sourcePath.split("/").includes("..") ? candidate.sourcePath : null;
+    !candidate.sourcePath.split("/").some((segment) => segment === "..") ? candidate.sourcePath : null;
   return { selector: candidate.selector.trim(), name: clean(candidate.name, 160), text: clean(candidate.text, 240), sourcePath };
 }

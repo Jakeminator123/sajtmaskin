@@ -4,6 +4,7 @@ import type { PostBuildRepairExecution } from "@/lib/openclaw/post-build-repair"
 import { registryAdviceContentDigest, signRegistryAdviceReceipt } from "@/lib/openclaw/registry-advice-receipt.server";
 import type { AcceptedRegistryChoice } from "@/lib/openclaw/registry-choice";
 import { readRegistryInstallation } from "@/lib/sajtmaskin-registry/installation";
+import legacyMenu from "@/lib/sajtmaskin-registry/fixtures/legacy-menu-e31b625.json";
 import { prepareRegistrySection } from "@/lib/sajtmaskin-registry/customer-section";
 import { resolveAcceptedRegistryBlock, type AcceptedRegistryBlock } from "@/lib/openclaw/registry-choice.server";
 import { verifyAcceptedRegistrySource } from "@/lib/gen/orchestrate/source-receipt";
@@ -1313,7 +1314,9 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(createGenerationPipeline).not.toHaveBeenCalled();
     });
 
-    it("trådar föregående källkvitto så att ett andra godkänt menyval kan monteras", async () => {
+    it.each([
+      "ingen äldre fil", "oförändrad äldre fil", "kundändrad äldre fil",
+    ] as const)("prövar andra godkända menyvalet med %s", async (previousInstallation) => {
       const firstChoice = { ...choice, itemId: "@sajtmaskin/restaurant-menu-list", versionId: "native-base", filesRevision: "e".repeat(32) } as const;
       const nativePage = { path: "app/meny/page.tsx", language: "tsx", content:
         'export default () => <main><section id="meny"><h2>Meny</h2><h3>Middag</h3><p>Svamp</p><p>199 kr</p></section></main>;' };
@@ -1321,16 +1324,39 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       const data = '[{id:"middag",title:"Middag",dishes:[{id:"svamp",name:"Svamp",price:"199 kr"}]}]';
       const prepared = prepareRegistrySection(first, nativePage.content,
         `import { RestaurantMenuList } from "${first.entryImport}"; export default () => <RestaurantMenuList title="Meny" groups={${data}} />;`)!;
-      const previousFiles = [{ ...nativePage, content: prepared.content }, ...first.files];
+      const archive = previousInstallation === "ingen äldre fil" ? [] : legacyMenu.files
+        .filter(({ path }) => path !== first.entryPath)
+        .map((file) => previousInstallation === "kundändrad äldre fil" && file.path.endsWith("restaurant-menu-tabs.tsx")
+          ? { ...file, content: file.content + "\n/* Kundens ändring */" } : file);
+      const previousFiles = [{ ...nativePage, content: prepared.content }, ...first.files, ...archive];
       const receipt = verifyAcceptedRegistrySource(first, previousFiles, choice.planRevision, prepared);
       expect(receipt).not.toBeNull();
       const part = { ...receipt!, type: "version-accepted-registry-source", versionId: choice.versionId, filesRevision: choice.filesRevision };
-      const response = await post({ previousFiles, previousParts: [part] });
+      const current = readRegistryInstallation(choice.itemId)!;
+      const response = await post({
+        previousFiles, previousParts: [part],
+        ...(archive.length && {
+          selected: { ...choice, sourceRevision: current.sourceRevision },
+          customerRequest: "Byt tillbaka till flikmenyn.",
+        }),
+      });
+      if (previousInstallation === "kundändrad äldre fil") {
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({ error: "registry_choice_unavailable" });
+        expect(prepareCredits).not.toHaveBeenCalled();
+        expect(createGenerationPipeline).not.toHaveBeenCalled();
+        return;
+      }
       expect(response.status).toBe(200);
       await readSseEvents(response);
       const input = writeOrchestrationDynamicDump.mock.calls.at(-1)?.[0] as { acceptedRegistryBlock: AcceptedRegistryBlock };
       const next = input.acceptedRegistryBlock;
       expect(next.previousRegistrySourceParts).toEqual([part]);
+      expect(next).toMatchObject({
+        sourceRevision: current.sourceRevision,
+        choice: { versionId: choice.versionId, filesRevision: choice.filesRevision },
+      });
+      expect(next.files).toEqual(current.files);
       const updated = prepareRegistrySection(next, prepared.content,
         `import { RestaurantMenuTabs } from "${next.entryImport}"; export default () => <RestaurantMenuTabs title="Meny" categories={${data}} />;`,
         { files: previousFiles, uiParts: next.previousRegistrySourceParts });
