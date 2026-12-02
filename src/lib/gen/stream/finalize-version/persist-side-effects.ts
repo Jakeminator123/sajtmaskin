@@ -98,6 +98,7 @@ export async function persistOrchestrationSnapshot(params: {
 export interface PreflightLogPersistParams {
   chatId: string;
   versionId: string;
+  filesRevision: string | null;
   preflightIssues: FinalizePreflightIssue[];
   preflightFileCount: number;
   previewBlockingReason: string | null;
@@ -224,7 +225,9 @@ export async function buildAndPersistPreflightLogs(
   });
 
   try {
-    await createEngineVersionErrorLogs(preflightLogs);
+    await createEngineVersionErrorLogs(preflightLogs.map((log) => ({
+      ...log, meta: { ...log.meta, filesRevision: params.filesRevision },
+    })));
     devLogAppend("in-progress", {
       type: "preflight.logs.persisted",
       chatId,
