@@ -131,6 +131,7 @@ export async function runPreflightPhase(params: {
   routePlan?: RoutePlan | null;
   orchestrationContract?: OrchestrationContract | null;
   previousFiles?: CodeFile[];
+  structuralEdits?: readonly import("@/lib/builder/customer-intent").CustomerStructuralEdit[];
   /** Same resolved base as `previousFiles`. See `FinalizeParams.previousVersionId`. */
   previousVersionId?: string | null;
   /** Keys from that same base row. When set, skip any version re-read. */
@@ -169,6 +170,7 @@ export async function runPreflightPhase(params: {
     routePlan,
     orchestrationContract,
     previousFiles,
+    structuralEdits,
     previousVersionId,
     previousSelectedDossierEnvKeys,
     onProgress,
@@ -189,6 +191,7 @@ export async function runPreflightPhase(params: {
     chatId,
     resolvedScaffold,
     previousFiles,
+    ...(structuralEdits?.length ? { structuralEdits } : {}),
     selectedDossiers,
     preservedDossiers,
     removedDossiers,
