@@ -1562,8 +1562,9 @@ export async function runVerifierPass(
       prompt: [
         "Review this generated project (snippets may be truncated):",
         ...(opts.protectedContacts?.length ? [
-          "These exact addresses are part of the customer order. Keep the requested contact display. Do not flag the addresses as placeholders or ask to remove or replace them.",
+          "These exact email addresses and telephone numbers were requested by the customer. Keep the requested public contact details. Do not flag or ask to replace a listed value solely because its domain or number looks fictional, reserved, or like an example.",
           JSON.stringify(opts.protectedContacts),
+          "Still report a missing contact, dead link, or link whose destination differs from the intended displayed value. For tel: targets compare the dialed number, allowing formatting differences such as spaces, hyphens, and parentheses. The protection only applies to the listed values; report accidental placeholders and other unrelated incorrect customer facts as usual.",
         ] : []),
         ...(demoFormLocations.length > 0
           ? [`Verified local demo confirmation at ${demoFormLocations.join(", ")}.`]

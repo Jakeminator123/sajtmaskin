@@ -3,6 +3,7 @@ import { fixLayoutProviders } from "@/lib/gen/autofix/rules/layout-provider-fixe
 import { collectRequiredUiComponents } from "@/lib/gen/export/project-scaffold-ui-reader";
 import { parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
 import { buildTurnSummary } from "@/lib/gen/stream/turn-summary";
+import { requiredContactLiterals } from "./customer-render-evidence";
 
 const generateObject = vi.hoisted(() => vi.fn());
 const recordLlmUsage = vi.hoisted(() => vi.fn());
@@ -155,6 +156,57 @@ describe("runVerifierPass LLM availability receipt", () => {
 
     expect(result.llmAvailability).toBe("completed");
     expect(result.blocking).toEqual([]);
+  });
+
+  it("sends Kajateljéns ordered phone and email to the verifier, while retaining real contact errors", async () => {
+    const order = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll rubriken Kontakt. Behåll arkivfilmen, 3D-scenen, huvudrubriken ”Sommarkväll vid kajen” och hela sidan /kontakt precis som de är. Ändra inget annat.";
+    const section = '<section id="kontakt"><h2>Kontakt</h2><p>Telefon: <a href="tel:+12025550147">+1 202 555 0147</a></p><p>Mejl: <a href="mailto:atelje@example.org">atelje@example.org</a></p></section>';
+    const project = serializeCodeProject([{
+      path: "app/page.jsx", language: "jsx",
+      content: `export default function Page() { return ${section}; }`,
+    }]);
+    const opts = { resolvedTier: "pro", protectedContacts: requiredContactLiterals(order) } as const;
+    expect(opts.protectedContacts).toEqual(["atelje@example.org", "+1 202 555 0147"]);
+    generateObject.mockResolvedValueOnce({ object: { blocking: [], quality: [] }, usage: {} });
+
+    expect((await runVerifierPass(project, opts)).blocking).toEqual([]);
+    const prompt = String(generateObject.mock.calls[0]?.[0].prompt);
+    expect(prompt).toContain(JSON.stringify(opts.protectedContacts));
+    expect(prompt).toContain("solely because its domain or number looks fictional, reserved, or like an example");
+    expect(prompt).toContain("Still report a missing contact, dead link, or link whose destination differs");
+    expect(prompt).toContain('href="tel:+12025550147"');
+
+    const wrongDestination = { id: "phone-link-mismatch", detail: "app/page.jsx: the phone link dials another number." };
+    const unrelatedFinding = { id: "unrequested-phone", detail: "app/page.jsx: the added support number is a placeholder." };
+    const withExtraContact = project.replace("</section>", '<p><a href="tel:+12025550180">Support +1 202 555 0180</a></p></section>');
+    const broken = withExtraContact.replace("+12025550147", "+12025550199");
+    generateObject.mockResolvedValueOnce({
+      object: { blocking: [wrongDestination], quality: [unrelatedFinding] }, usage: {},
+    });
+    const result = await runVerifierPass(broken, opts);
+    expect(result.blocking).toContainEqual(wrongDestination);
+    expect(result.quality).toContainEqual(unrelatedFinding);
+    expect(String(generateObject.mock.calls[1]?.[0].prompt)).toContain('href="tel:+12025550199"');
+
+    generateObject.mockResolvedValueOnce({
+      object: { blocking: [], quality: [unrelatedFinding] }, usage: {},
+    });
+    const noContactOrder = await runVerifierPass(withExtraContact, {
+      resolvedTier: "pro",
+      protectedContacts: requiredContactLiterals("Ändra bara hur rubriken ser ut."),
+    });
+    expect(noContactOrder.quality).toContainEqual(unrelatedFinding);
+    expect(String(generateObject.mock.calls[2]?.[0].prompt)).not.toContain("requested by the customer");
+  });
+
+  it("carries a telephone role stated after the literal into the real verifier request", async () => {
+    const protectedContacts = requiredContactLiterals("Använd +1 202 555 0147 som klickbart telefonnummer på kontaktsidan.");
+    generateObject.mockResolvedValueOnce({ object: { blocking: [], quality: [] }, usage: {} });
+
+    await runVerifierPass(CLEAN_PAGE, { resolvedTier: "max", protectedContacts });
+
+    expect(protectedContacts).toEqual(["+1 202 555 0147"]);
+    expect(String(generateObject.mock.calls[0]?.[0].prompt)).toContain(JSON.stringify(protectedContacts));
   });
 
   it.each([
