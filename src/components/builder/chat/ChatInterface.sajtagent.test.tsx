@@ -1107,6 +1107,26 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(within(group).getByRole("radio", { name: "Fråga" }).getAttribute("tabindex")).toBe("-1");
   });
 
+  // I Bygg-läget under ett bygge är det valda läget spärrat. Då måste ett
+  // annat läge bära tabbstoppet, annars går väljaren inte att nå med
+  // tangentbordet just när man behöver byta till Auto eller Fråga.
+  it("behåller ett tabbstopp i lägesväljaren när det valda läget är spärrat", () => {
+    sajtagent.value = makeAgent();
+    const view = render(<ComposerUnderTest chatId="chat_1" />);
+    fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+    view.rerender(<ComposerUnderTest chatId="chat_1" isBusy />);
+    const group = screen.getByRole("radiogroup", { name: "Mottagare för nästa meddelande" });
+    const bygg = within(group).getByRole("radio", { name: "Bygg" });
+    expect(bygg.getAttribute("aria-checked")).toBe("true");
+    expect(bygg.hasAttribute("disabled")).toBe(true);
+    expect(bygg.getAttribute("tabindex")).toBe("-1");
+    expect(within(group).getByRole("radio", { name: "Auto" }).getAttribute("tabindex")).toBe("0");
+
+    // Pilarna byter härifrån till ett valbart läge.
+    fireEvent.keyDown(group, { key: "ArrowRight" });
+    expect(within(group).getByRole("radio", { name: "Auto" }).getAttribute("aria-checked")).toBe("true");
+  });
+
   it("håller inputen öppen under ett bygge för frågor, men spärrar byggvägen", async () => {
     const agent = makeAgent();
     sajtagent.value = agent;

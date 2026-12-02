@@ -1870,7 +1870,10 @@ function OpenClawStartBuildCard({
   // the mission's budget.
   useEffect(() => {
     if (!autoRun) return;
-    if (consumedStartBuilds.has(messageId)) return;
+    // Ett förbrukat bygge utan försök i liggaren är klart sedan tidigare. Med
+    // ett försök (kortet monterades om under bygget) lyssnar kortet vidare,
+    // så ett avbrott eller fel efter starten fortfarande når det.
+    if (consumedStartBuilds.has(messageId) && !missionAutoRuns.has(autoRunKey)) return;
     let mounted = true;
     const attempt = beginMissionAutoRun(autoRunKey, mission, () => startBuild(true));
     if (!attempt) {

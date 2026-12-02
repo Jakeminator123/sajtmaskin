@@ -160,4 +160,15 @@ describe("customerFacingBuildOutcome", () => {
     expect(customerFacingBuildOutcome("Rubriken är bytt och bygget gick igenom.")).toBeNull();
     expect(customerFacingBuildOutcome("Byggresultat för version ver_1.")).toBeNull();
   });
+
+  // Modellen ser resultatraderna som egna tidigare svar och kan härma
+  // öppningen. Ett sådant svar får inte tappa sin bubbla och sitt åtgärdskort.
+  it.each([
+    "Byggresultat för version ver_1. Rubriken är bytt, men menyn pekar fel. Vill du att jag lagar den?",
+    'Byggresultat för version ver_1. Versionen är misslyckad.\n<openclaw-action>{"type":"request_repair"}</openclaw-action>',
+    "Byggresultat för version ver_1. Versionen är klar. Nästa steg kan vara öppettider.",
+    "Byggresultat för kundturen. Jag tittar på det.",
+  ])("klassar inte modellens eget svar «%s» som en resultatrad", (reply) => {
+    expect(customerFacingBuildOutcome(reply)).toBeNull();
+  });
 });

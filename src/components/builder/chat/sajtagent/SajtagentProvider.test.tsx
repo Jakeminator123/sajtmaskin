@@ -226,6 +226,28 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     }
   });
 
+  // «Kollar» och nästa «otillgänglig» kan landa i samma rendering (felet
+  // kommer direkt). Knappen ska gå att trycka på igen efter varje omgång.
+  it("går att försöka igen flera gånger när varje koll misslyckas direkt", async () => {
+    vi.useFakeTimers();
+    try {
+      document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+      fetchMock.mockRejectedValue(new TypeError("network unavailable"));
+      const view = renderProvider();
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      for (const expected of [6, 9]) {
+        act(() => view.currentAgent()?.recheckHealth?.());
+        await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+        expect(fetchMock).toHaveBeenCalledTimes(expected);
+        expect(view.currentAgent()?.healthStatus).toBe("unavailable");
+      }
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("kollar om en otillgänglig agent när fliken blir synlig igen", async () => {
     vi.useFakeTimers();
     try {

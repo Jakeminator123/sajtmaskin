@@ -29,6 +29,10 @@ export function ComposerModeSwitch({
   const group = useRef<HTMLDivElement>(null);
   const isDisabled = (mode: ComposerMode) =>
     (mode === "agent" && !agentConfigured) || (mode === "build" && buildLocked);
+  // Tabbstoppet ligger på det valda läget. Är det spärrat (Bygg under ett
+  // bygge) kan det inte få fokus, och då tar första valbara läget stoppet,
+  // annars gick gruppen inte att nå med tangentbordet just när man behöver byta.
+  const tabStop = isDisabled(value) ? COMPOSER_MODES.find((mode) => !isDisabled(mode)) : value;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = event.key === "ArrowRight" || event.key === "ArrowDown"
@@ -37,11 +41,16 @@ export function ComposerModeSwitch({
         ? -1
         : 0;
     if (!step) return;
-    const enabled = COMPOSER_MODES.filter((mode) => !isDisabled(mode));
-    if (enabled.length < 2) return;
+    // Närmaste valbara läge i pilens riktning, räknat från det valda läget även
+    // när det självt är spärrat (Bygg under ett bygge → höger ger Auto).
+    let index = COMPOSER_MODES.indexOf(value);
+    let next: ComposerMode | undefined;
+    for (let moved = 0; moved < COMPOSER_MODES.length && !next; moved += 1) {
+      index = (index + step + COMPOSER_MODES.length) % COMPOSER_MODES.length;
+      if (!isDisabled(COMPOSER_MODES[index])) next = COMPOSER_MODES[index];
+    }
+    if (!next || next === value) return;
     event.preventDefault();
-    const current = Math.max(0, enabled.indexOf(value));
-    const next = enabled[(current + step + enabled.length) % enabled.length];
     onChange(next);
     group.current?.querySelector<HTMLButtonElement>(`[data-mode="${next}"]`)?.focus();
   };
@@ -65,7 +74,7 @@ export function ComposerModeSwitch({
             data-mode={mode}
             aria-checked={active}
             // Roving tabindex: Tab når gruppen en gång, pilarna byter läge.
-            tabIndex={active ? 0 : -1}
+            tabIndex={mode === tabStop ? 0 : -1}
             disabled={isDisabled(mode)}
             title={COMPOSER_MODE_META[mode].title}
             onClick={() => {

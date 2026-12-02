@@ -207,10 +207,14 @@ export function SajtagentProvider({
   // De tre automatiska försöken tar slut inom några sekunder (kallstart,
   // gateway som startar om). Utan en väg tillbaka förblev agenten «svarar inte
   // just nu» tills sidan laddades om, trots att komposern säger «försök igen».
+  // Skrivs där statusen sätts, inte i en effekt: «kollar» och nästa
+  // «otillgänglig» kan hamna i samma rendering, och då skulle en effekt aldrig
+  // se mellanläget och knappen sluta fungera.
   const healthStatusRef = useRef(healthStatus);
-  useEffect(() => {
-    healthStatusRef.current = healthStatus;
-  }, [healthStatus]);
+  const applyHealthStatus = useCallback((status: NonNullable<SajtagentContextValue["healthStatus"]>) => {
+    healthStatusRef.current = status;
+    setHealthStatus(status);
+  }, []);
   const recheckHealth = useCallback(() => {
     if (healthStatusRef.current !== "unavailable") return;
     healthStatusRef.current = "checking";
@@ -242,7 +246,7 @@ export function SajtagentProvider({
       await Promise.resolve();
       if (cancelled) return;
       setConfigured(true);
-      if (attempts === 0) setHealthStatus("checking");
+      if (attempts === 0) applyHealthStatus("checking");
       attempts += 1;
       controller = new AbortController();
       timeoutTimer = setTimeout(() => controller?.abort(), 12_000);
@@ -254,14 +258,14 @@ export function SajtagentProvider({
           data.status === "ok" && data.readiness === "ready";
         setAvailable(ready);
         setFastModeSupported(ready && data?.fastModeSupported === true);
-        setHealthStatus(ready ? "ready" : "unavailable");
+        applyHealthStatus(ready ? "ready" : "unavailable");
         setDebugEnabled(ready && data?.debugEnabled === true);
         setEditEnabled(ready && data?.editEnabled === true);
         if (!ready && attempts < 3) retryTimer = setTimeout(() => void checkHealth(), attempts * 1_000);
       } catch {
         if (cancelled) return;
         setAvailable(false);
-        setHealthStatus("unavailable");
+        applyHealthStatus("unavailable");
         setDebugEnabled(false);
         setEditEnabled(false);
         if (attempts < 3) retryTimer = setTimeout(() => void checkHealth(), attempts * 1_000);
@@ -276,7 +280,7 @@ export function SajtagentProvider({
       clearTimeout(timeoutTimer);
       controller?.abort();
     };
-  }, [setDebugEnabled, setEditEnabled, healthRevision]);
+  }, [setDebugEnabled, setEditEnabled, healthRevision, applyHealthStatus]);
 
   // Beständig historik: fyll på storen när en chatt öppnas — först när ytan
   // bekräftats, så builderns egen laddning (projekt, versioner, filer) inte
@@ -373,6 +377,7 @@ export function SajtagentProvider({
   // hämtningar för samma svar medan den första pågår.
   const handledReadIdsRef = useRef<Set<string>>(new Set());
   const inFlightReadIdRef = useRef<string | null>(null);
+  const [readSettled, bumpReadSettled] = useState(0);
   const readRoundsRef = useRef<{ userMessageId: string | null; rounds: number; limitSent: boolean }>({
     userMessageId: null,
     rounds: 0,
@@ -464,7 +469,12 @@ export function SajtagentProvider({
       } catch {
         // tomt → turen säger att inget kunde läsas
       } finally {
-        if (inFlightReadIdRef.current === last.id) inFlightReadIdRef.current = null;
+        if (inFlightReadIdRef.current === last.id) {
+          inFlightReadIdRef.current = null;
+          // Byggkommentaren väntade på den här hämtningen. Avbryts den utan
+          // att en tur skickas ändras inget annat som väcker kommentaren.
+          bumpReadSettled((count) => count + 1);
+        }
       }
       if (cancelled || chatIdRef.current !== chatId || !useOpenClawStore.getState().scopeKey.endsWith(`::${chatId}`)) return;
       const turn = buildReadFilesTurn(selectRequestedFiles(files, action.paths));
@@ -694,6 +704,7 @@ export function SajtagentProvider({
   }, [
     chatId, activeVersionId, activeVersionStatus, activeVersionRepairObservation, activeVersionIsLatest, isAnyStreaming,
     digestEnabled, agentStreaming, visibleDigests, latestCustomer, lastBuilderMessageId, builderMessageCount,
+    readSettled,
   ]);
 
   const value = useMemo<SajtagentContextValue>(
