@@ -203,6 +203,22 @@ describe("useOpenClawChat — turn ownership", () => {
     expect(useOpenClawStore.getState().messages[0].allowBuild).toBe(false);
   });
 
+  it("saves a version-bound receipt when a completed digest proposes another build", async () => {
+    const action = '{"type":"start_build","label":"Byt typsnitt","prompt":"Byt typsnitt i alla sektioner och behåll resten av sajten."}';
+    vi.stubGlobal("fetch", vi.fn(async () => reply(`Jag startar bygget nu. <openclaw-action>${action}</openclaw-action>`)));
+    const { result } = renderHook(() => useOpenClawChat());
+    const settled = vi.fn();
+    await act(async () => {
+      await result.current.send("[Byggresultat] Builderturen är klar och godkänd.", {
+        internal: true, builderTarget: { chatId: "chat-1", versionId: "v3" },
+        onConversationSettled: settled,
+      });
+    });
+    const answer = useOpenClawStore.getState().messages.at(-1);
+    expect(answer?.content).toBe("Byggresultat för version v3. Sajtagenten avvisade den föreslagna åtgärden.");
+    expect(settled).toHaveBeenLastCalledWith(expect.arrayContaining([answer]));
+  });
+
   it("binds a build-result turn to its mission only while the mission's own turn carries consent", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply("Jag lagar felet.")));
     useOpenClawStore.setState({
@@ -210,9 +226,10 @@ describe("useOpenClawChat — turn ownership", () => {
     });
     const { result } = renderHook(() => useOpenClawChat());
     const internal = { internal: true, allowArming: false, countTowardCampaignQuota: false } as const;
+    const repair = { chatId: "chat-1", versionId: "v1", filesRevision: "r1", diagnosis: "Typecheck saknar signalpanelen.", baseActionId: "build-first" };
 
     await act(async () => {
-      await result.current.send("[Byggresultat] Builderturen är misslyckad.", { ...internal, mission: { rootTurnId: "order" } });
+      await result.current.send("[Byggresultat] Builderturen är misslyckad.", { ...internal, mission: { rootTurnId: "order", repair } });
     });
     const carried = useOpenClawStore.getState().messages.find((message) => message.content.startsWith("[Byggresultat]"));
     expect(carried).toMatchObject({ kind: "internal", allowBuild: true, missionTurnId: "order" });
@@ -224,7 +241,7 @@ describe("useOpenClawChat — turn ownership", () => {
       });
     });
     await act(async () => {
-      await result.current.send("[Byggresultat] Builderturen är klar.", { ...internal, mission: { rootTurnId: "revoked" } });
+      await result.current.send("[Byggresultat] Builderturen är klar.", { ...internal, mission: { rootTurnId: "revoked", repair } });
     });
     await act(async () => {
       await result.current.send("[Byggresultat] Builderturen är klar igen.", internal);

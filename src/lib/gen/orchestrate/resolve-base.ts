@@ -37,6 +37,7 @@ import {
   serializeScaffoldForPrompt,
 } from "../scaffolds/serialize";
 import {
+  explicitlyRequests3D,
   inferCapabilities,
   hasOnlyAuthenticationForms,
   buildCapabilityHints,
@@ -221,6 +222,25 @@ export async function resolveOrchestrationBase(
     .map(normalizeCapabilityId)
     .filter((capability) => !readdedCapabilities.includes(capability) && !instructionOnlyCapabilities.has(capability));
   const activeRemovals = [...new Set([...removedCapabilities, ...inheritedRemovals])];
+  // An address section may be titled “Hitta hit”. Only the original order, a
+  // deliberate choice, or files from the prior version can authorize a map.
+  const explicitDossierIds = detectRequestedDossierIds(intentSourcePrompt);
+  const fileEvidenceCapabilities = resolveCapabilitiesPresentInVersion(input.previousFilePaths ?? []);
+  const rawCustomerDetection = detectFollowUpCapabilities(intentSourcePrompt, { mode: resolvedMode });
+  const mapRequested = initBuildChoices?.dossierIds?.includes("maplibre-map") ||
+    explicitDossierIds.includes("maplibre-map") ||
+    semantic?.requestedIds.has("map-display") ||
+    rawCustomerDetection.capabilityIds.includes("map-display");
+  const hasSavedMap = resolvedMode === "followUp" && fileEvidenceCapabilities.includes("map-display");
+  const speculativeMap = mapRequested || hasSavedMap ? [] : ["map-display"];
+  const explicit3DChoice = [...(initBuildChoices?.dossierIds ?? []), ...explicitDossierIds].some((id) => {
+    const capability = getDossierById(id)?.capability;
+    return capability === "visual-3d" || capability === "physics-3d";
+  });
+  const speculativeInit3D = resolvedMode === "init" && !explicit3DChoice &&
+    !semantic?.requestedIds.has("visual-3d") && !explicitlyRequests3D(intentSourcePrompt)
+    ? ["visual-3d", "physics-3d"]
+    : [];
   // The provider contract resolver understands the source and target of a
   // switch. It needs the original relation to keep the target or leave it unresolved.
   const providerPrompt = providerSwitchRemovedCapabilities.length > 0
@@ -244,6 +264,8 @@ export async function resolveOrchestrationBase(
     ...excluded.capabilities,
     ...activeRemovals,
     ...speculativeCapabilityIds,
+    ...speculativeMap,
+    ...speculativeInit3D,
     ...(excludeBriefGallery ? ["gallery-lightbox"] : []),
   ];
   let scopedBrief = filterRemovedCapabilitiesFromBriefSummary(
@@ -251,6 +273,8 @@ export async function resolveOrchestrationBase(
     [
       ...activeRemovals,
       ...speculativeCapabilityIds,
+      ...speculativeMap,
+      ...speculativeInit3D,
       ...(resolvedMode === "followUp" ? instructionOnlyCapabilities : []),
       ...(excludeBriefGallery ? ["gallery-lightbox"] : []),
       ...excluded.signals,
@@ -785,19 +809,15 @@ export async function resolveOrchestrationBase(
   let instructionDossierIds: string[] = [];
   let mutedCapabilities: string[] = [];
   let mutedDossierIds: string[] = [];
-  // File evidence from the base version — one computation, two consumers: the
-  // F3 capability scope below and the status surfaces that must be able to
-  // tell a contract PROPOSAL apart from a delivered file (spår 01 steg 5).
-  const fileEvidenceCapabilities = resolveCapabilitiesPresentInVersion(
-    input.previousFilePaths ?? [],
-  );
   if (FEATURES.useDossierPipeline) {
     try {
       const rawDossierPrompt = semantic
         ? featurePrompt
         : input.originalCustomerPrompt ?? input.rawPrompt ?? input.capabilitiesPrompt ?? input.prompt;
       const dossierProviderPrompt = providerSwitchRemovedCapabilities.length > 0 ? providerPrompt : rawDossierPrompt;
-      const directDetection = detectFollowUpCapabilities(rawDossierPrompt, { mode: resolvedMode });
+      const directDetection = rawDossierPrompt === intentSourcePrompt
+        ? rawCustomerDetection
+        : detectFollowUpCapabilities(rawDossierPrompt, { mode: resolvedMode });
       const explicitCapabilityIds = semantic ? [...semantic.requestedIds] : directDetection.capabilityIds;
       const inferredCapabilityIds = resolveDossierCapabilitiesFromInferredCapabilities(capabilities, {
         formsAreAuthOnly: !explicitCapabilityIds.includes("contact-form") && hasOnlyAuthenticationForms(rawDossierPrompt),
@@ -823,9 +843,7 @@ export async function resolveOrchestrationBase(
           : [];
       const pickedDossiers = (initBuildChoices?.dossierIds ?? [])
         .map((id) => getDossierById(id)).filter((entry) => entry !== null);
-      const directlyRequestedDossiers = semantic
-        ? detectRequestedDossierIds(intentSourcePrompt).flatMap((id) => getDossierById(id) ?? [])
-        : [];
+      const directlyRequestedDossiers = explicitDossierIds.flatMap((id) => getDossierById(id) ?? []);
       const pinnedDossierIds = [...pickedDossiers, ...directlyRequestedDossiers, ...(semantic?.referencedDossiers ?? [])]
         .filter(({ capability }) => !activeRemovals.includes(normalizeCapabilityId(capability)))
         .map(({ id }) => id);
@@ -852,6 +870,7 @@ export async function resolveOrchestrationBase(
           ...(!semantic || isF3ApprovalRound ? callerProvidedCapabilityIds : []),
           ...attachmentCapabilityIds,
           ...pickedCapabilities,
+          ...(mapRequested ? ["map-display"] : []),
           ...(initBuildChoices?.heroChoice?.kind === "video" ? ["video-embed"] : []),
           ...explicitInstructionCapabilities,
         ]),
@@ -860,6 +879,7 @@ export async function resolveOrchestrationBase(
         capabilities: mergedCapsRaw.filter((id) => {
           const capability = normalizeCapabilityId(id);
           return !activeRemovals.includes(capability) &&
+            !speculativeMap.includes(capability) &&
             !excluded.signals.has(id) && !excluded.capabilities.includes(capability) &&
             (resolvedMode === "init" || !instructionOnlyCapabilities.has(capability) ||
               explicitInstructionCapabilities.has(capability));
@@ -906,7 +926,7 @@ export async function resolveOrchestrationBase(
         // F2-mute: keep F3-only integrations parked (don't restore them into
         // the F2 dossier selection); they return when the project is in F3.
         previewPolicy: buildSpec.previewPolicy,
-        removedCapabilities: activeRemovals,
+        removedCapabilities: [...activeRemovals, ...speculativeMap],
       });
       if (capabilityFloor.floorApplied) {
         emitFollowUpFreezeDrift("capabilities", {
@@ -932,7 +952,7 @@ export async function resolveOrchestrationBase(
       // dropped. F2/design rounds are untouched (can-only-grow stays). See
       // docs/architecture/llm-pipeline.md.
       if (input.lifecycleStage === "integrations") {
-        const inactiveCapabilities = new Set(activeRemovals);
+        const inactiveCapabilities = new Set([...activeRemovals, ...speculativeMap]);
         const isRemovedCapability = (capability: string) =>
           inactiveCapabilities.has(normalizeCapabilityId(capability));
         const explicitCapabilities = [
@@ -997,18 +1017,9 @@ export async function resolveOrchestrationBase(
         requestedCapabilities: dossierRequestedCapabilities,
         pinnedDossierIds,
         excludedDossierIds: excluded.ids,
-        // Authoritative empty list — select.ts's brief fallback must not
-        // resurrect caps we already dropped:
-        // - F3 scope (integrations): scoped [] + brief with N caps → N dossiers
-        // - Explicit removals: same resurrection risk
-        // - F2 mute: muted hard caps leave requestedCapabilities empty/soft-only;
-        //   brief fallback would otherwise re-inject openai-chat/clerk-auth into
-        //   F2 (prod 2026-08-11 chat 72cbc979…), fighting the local-demo contract.
-        disableBriefFallback:
-          Boolean(semantic) || input.lifecycleStage === "integrations" ||
-          activeRemovals.length > 0 ||
-          excluded.ids.size > 0 ||
-          mutedCapabilities.length > 0,
+        // The brief has already been considered when building the resolved
+        // list. Even an empty list is authoritative after filtering and scope.
+        disableBriefFallback: true,
         // Lets sibling dossiers under one capability resolve on explicit
         // provider intent via manifest relevanceKeywords (e.g. "logga in med
         // supabase" → supabase-auth instead of the clerk-auth default).
