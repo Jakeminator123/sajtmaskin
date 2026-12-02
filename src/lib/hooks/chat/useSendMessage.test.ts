@@ -349,6 +349,30 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
     expect(outcome).toEqual({ status: "rejected", reason: "hero_correction_unavailable", turnRecorded: false });
   });
 
+  it("sends the original customer and repair attempt IDs with the protected repair revision", async () => {
+    const revision = "a".repeat(32);
+    const execution = {
+      agentCustomerTurnId: "turn-tenn", agentActionId: "repair-tenn", baseActionId: "build-tenn",
+      attemptId: "repair-tenn", trigger: "automatic",
+    } as const;
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(null, { status: 200 });
+    });
+    handleSseStream.mockResolvedValue(undefined);
+    const { result } = createHarness({ activeVersionId: "ver_current" });
+    await send(result, "Reparera verifierat byggfel", {
+      engineBaseVersionIdOverride: "ver_current", postBuildRepairFilesRevision: revision,
+      postBuildRepairExecution: execution,
+      promptSourceMeta: { sourceKind: "autofix", isTechnical: true, preservePayload: true },
+    });
+
+    expect(capturedBody?.meta).toMatchObject({
+      engineBaseVersionId: "ver_current", postBuildRepairFilesRevision: revision,
+      postBuildRepairExecution: execution, promptSourceKind: "autofix",
+    });
+  });
+
   // S3 client half: an explicit base override (F3 "Bygg integrationer" /
   // autofix) deliberately targets a specific version, so it must skip the
   // known-latest signal and stay exempt from the gate.
