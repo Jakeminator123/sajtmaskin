@@ -21,7 +21,6 @@ import { extractAppRoutePathsFromFilePaths } from "@/lib/gen/route-plan/path-uti
 import { getPreviewHostBaseUrl } from "@/lib/gen/preview/tier2-config";
 import { readProductPostcheckVerdictForVersion } from "@/lib/integrations/tier3-readiness-gate";
 import { isLiveReviewEnabled } from "@/lib/openclaw/live-review-access";
-import { readVersionDesignPlan } from "@/lib/builder/design-plan";
 import { runProductPostcheck, type ProductPostcheckResult } from "./product-postcheck";
 import { beginLiveReviewSession, finishLiveReviewSession, type LiveReviewSession } from "./live-review-session";
 import { LIVE_REVIEW_TOTAL_TIMEOUT_MS, summarizeBrief } from "./live-review";
