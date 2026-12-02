@@ -46,7 +46,12 @@ export function ensureDeferredRouteShells(params: {
   for (const shellPath of realization.shellRoutePaths) {
     const route = routePlan.routes.find((candidate) => normalizeRoutePath(candidate.path) === shellPath);
     if (!route) continue;
-    const existing = findAppRouterPageFiles(nextFiles, shellPath);
+    const scaffoldPath = routePathToPageFilePath(shellPath);
+    const physicalRoute = scaffoldPath.slice("app".length).replace(/\/page\.tsx$/, "") || "/";
+    const authored = findAppRouterPageFiles(nextFiles, shellPath);
+    const existing = authored.length > 0 || physicalRoute === shellPath
+      ? authored
+      : findAppRouterPageFiles(nextFiles, physicalRoute);
     const [page] = existing;
     // Replace only a single rendered-empty placeholder. Real pages and
     // ambiguous entries keep their bytes.
@@ -54,7 +59,7 @@ export function ensureDeferredRouteShells(params: {
       preservedRealPaths.push(shellPath);
       continue;
     }
-    const path = page?.path ?? routePathToPageFilePath(shellPath)
+    const path = page?.path ?? scaffoldPath
       .replace(/^app\//, `${appDirectory}/`)
       .replace(/\.tsx$/, extension);
     const replacement = {
