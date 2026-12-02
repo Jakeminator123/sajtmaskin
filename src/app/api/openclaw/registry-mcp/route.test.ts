@@ -92,11 +92,22 @@ it("discovers two read-only tools, searches for menu blocks and reads both actua
     });
     for (const id of ITEM_IDS) {
       const read = await client.callTool({ name: "read_registry_item", arguments: { id } });
+      const expectedPackage = id === "@sajtmaskin/restaurant-menu-tabs"
+        ? {
+          files: [
+            "components/blocks/restaurant-menu-tabs.tsx",
+            "components/blocks/restaurant-menu-dish.tsx",
+            "components/blocks/restaurant-menu-tabs.module.css",
+          ],
+          dependencies: ["radix-ui"],
+          includesCss: true,
+        }
+        : { files: ["components/blocks/restaurant-menu-list.tsx"], includesCss: false };
       expect(read.structuredContent).toEqual(expect.objectContaining({
         id,
         available: true,
         type: "registry:block",
-        files: [`components/blocks/${id.split("/")[1]}.tsx`],
+        ...expectedPackage,
       }));
       expect(read.structuredContent).not.toHaveProperty("content");
     }
