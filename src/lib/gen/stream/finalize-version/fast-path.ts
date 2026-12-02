@@ -453,7 +453,7 @@ export async function runFinalizeFastPath(params: {
         ? preserveCopyEditPhotos(repairedContent, currentFiles)
         : repairedContent;
       const healedRepair = applyKnownImageReplacementsToContent(repairWithSavedPhotos, knownImageReplacements);
-      const repairedFiles = parseCodeProject(addStockPhotoCredits(healedRepair.content)).files
+      const repairedFiles = parseCodeProject(addStockPhotoCredits(healedRepair.content, stockPhotoCredits)).files
         .filter((file) => !isEnvArtifactPath(file.path));
       const emittedFiles = updateEmittedFilesAfterRepair(
         preflightOutcome.emittedFiles, currentFiles, repairedFiles, source,

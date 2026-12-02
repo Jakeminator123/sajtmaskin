@@ -7,7 +7,7 @@ export type ImageLiteralSpan = {
   attributeQuote?: string;
 };
 
-export type ImageSlotContainer = { key: string; end: number };
+export type ImageSlotContainer = { key: string; end: number; hasUnresolvedImage?: boolean };
 export type StockPhotoCreditSpan = ImageLiteralSpan & {
   source?: string;
   tag: "figcaption" | "span";
@@ -76,6 +76,7 @@ export function collectJsxImageSources(
   const identifiers: ts.Identifier[] = [];
   const declarations: ts.VariableDeclaration[] = [];
   const unresolvedCredits = new Set<number>();
+  const unresolvedContainers = new Set<number>();
 
   function visit(node: ts.Node) {
     if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) &&
@@ -248,10 +249,17 @@ export function collectJsxImageSources(
     return [];
   }
 
-  function noteUnresolvedCredit(element: ts.JsxOpeningLikeElement) {
-    if (!stockCredits?.length) return;
+  function noteUnresolvedImage(element: ts.JsxOpeningLikeElement) {
+    if (!containers && !stockCredits?.length) return;
     const image = ts.isJsxSelfClosingElement(element) ? element : element.parent;
-    for (const credit of containingImageCredits(image)) unresolvedCredits.add(credit.start);
+    if (stockCredits?.length) {
+      for (const credit of containingImageCredits(image)) unresolvedCredits.add(credit.start);
+    }
+    if (containers) {
+      for (let node = imageMedia(image).parent; node && node !== source; node = node.parent) {
+        if (ts.isJsxElement(node)) unresolvedContainers.add(node.closingElement.getStart(source));
+      }
+    }
   }
 
   function fallbackFrame(element: ts.JsxOpeningLikeElement) {
@@ -380,14 +388,14 @@ export function collectJsxImageSources(
     // A later spread can override this source at runtime.
     const attributes = element.attributes.properties;
     if (!src || !initializer) {
-      if (attributes.some(ts.isJsxSpreadAttribute)) noteUnresolvedCredit(element);
+      if (attributes.some(ts.isJsxSpreadAttribute)) noteUnresolvedImage(element);
       continue;
     }
     if (attributes.slice(attributes.indexOf(src) + 1).some(
       (property) => ts.isJsxSpreadAttribute(property) ||
         (ts.isIdentifier(property.name) && property.name.text === "src"),
     )) {
-      noteUnresolvedCredit(element);
+      noteUnresolvedImage(element);
       continue;
     }
 
@@ -403,12 +411,15 @@ export function collectJsxImageSources(
         ...(includeStockSlots ? { stockSlot: stockSlot(element, url, altExpression) } : {}),
       });
     } else {
-      noteUnresolvedCredit(element);
+      noteUnresolvedImage(element);
     }
   }
 
   for (const credit of stockCredits ?? []) {
     if (unresolvedCredits.has(credit.start)) credit.hasUnresolvedImage = true;
+  }
+  for (const container of containers ?? []) {
+    if (unresolvedContainers.has(container.end)) container.hasUnresolvedImage = true;
   }
 
   // Preserve replay for a standalone legacy scalar only when it has no

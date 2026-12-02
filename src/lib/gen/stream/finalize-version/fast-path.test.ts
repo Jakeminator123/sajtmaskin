@@ -6,6 +6,7 @@ import { getDossierById, getDossierFileContent } from "@/lib/gen/dossiers/regist
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import { deriveBuildSpec } from "@/lib/gen/build-spec";
 import { collectJsxImageSources } from "@/lib/utils/image-jsx-sources";
+import { buildUnsplashUrl } from "@/lib/gen/post-process/unsplash-stock-photos";
 import { runFinalizeFastPath } from "./fast-path";
 import { resolveFinalizePathPolicy } from "./policy";
 import { serializeProjectCandidateForVerifier } from "../finalize-merge";
@@ -858,6 +859,75 @@ describe("complete candidate before semantic verification", () => {
       action === "byt loggan" ? nextLogo : previousLogo, "https://example.com/linje-approved.jpg",
     ]);
     expect(content).toContain("790 kr");
+  });
+
+  it.each([true, false])("restores a missing hero without duplicating dynamic media already in its figure: %s", async (hasImage) => {
+    const savedImage = '<img src="https://example.com/hero.jpg" alt="Godkänd verkstad" data-stock-photo-role="hero" />';
+    const old = renderFixture(`<figure id="hero-figure">${savedImage}</figure>`, "690 kr");
+    const candidate = renderFixture(`<figure id="hero-figure">${hasImage ? '<img src={photos[0].src} alt="Godkänd verkstad" />' : ""}</figure>`);
+    candidate.content = 'const photos = [{ src: "https://example.com/hero.jpg" }];\n' + candidate.content;
+    const request = photoFollowUp("Ändra priset till 790 kr.", candidate);
+    const { content } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [old] }));
+    expect(content.match(/<img\b/g)).toHaveLength(1);
+    expect(content).toContain(hasImage ? 'src={photos[0].src}' : 'src="https://example.com/hero.jpg"');
+    expect(content).toContain("790 kr");
+  });
+
+  it("writes one shared credit in a figure with a desktop and mobile instance of the same selected source", async () => {
+    const url = buildUnsplashUrl("https://images.unsplash.com/photo-shared?ixid=sample", 1440);
+    const img = (className: string) => `<img className="${className}" src="/placeholder.svg?role=hero&text=wood+workshop" alt="Verkstaden" />`;
+    const picture = `<figure>${img("hidden md:block")}${img("md:hidden")}<figcaption data-stock-photo-credit="${url}">Foto: Gammalt</figcaption></figure>`;
+    const fetchMock = vi.fn(async (input: string | URL) =>
+      new URL(input).hostname === "api.unsplash.com" ? Response.json({ results: [providerPhoto("shared", "wood workshop")] })
+        : new Response(jpegHeader, { headers: { "content-type": "image/jpeg" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { content, path } = resultPage(await runFinalizeFastPath({
+        ...params("init"), contentForVersion: serializeCodeProject([renderFixture(picture)]),
+      }));
+      expect(collectJsxImageSources({ name: path, content }).map(({ url }) => url)).toEqual([url, url]);
+      expect(content.match(/data-stock-photo-credit=/g)).toHaveLength(1);
+      expect(content).toContain("Anna Olsson");
+      const syntax = ts.transpileModule(content, { fileName: path, reportDiagnostics: true, compilerOptions: { jsx: ts.JsxEmit.ReactJSX } });
+      expect(syntax.diagnostics?.map(({ code }) => code)).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reapplies the selected photo credit when an accepted init repair drops its markup", async () => {
+    const picture = '<figure data-stock-photo-frame><img src="/placeholder.svg?role=hero&text=wood+workshop" alt="Verkstaden" /></figure>';
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const { hostname } = new URL(input);
+      if (hostname === "api.unsplash.com") return Response.json({ results: [providerPhoto("init-credit", "wood workshop")] });
+      if (hostname === "images.unsplash.com") return new Response(jpegHeader, { headers: { "content-type": "image/jpeg" } });
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    runVerifierPass.mockResolvedValueOnce({
+      blocking: [{ id: "semantic-fixture", detail: "Use more descriptive contact text." }], quality: [], llmAvailability: "completed",
+    });
+    runLlmRepairGate.mockImplementationOnce(async ({ content }) => {
+      expect(content).toContain("Anna Olsson");
+      const fixedContent = content.replace(/<figcaption data-stock-photo-credit[\s\S]*?<\/figcaption>/, "")
+        .replace("Contact our team for a conversation", "Contact the workshop");
+      expect(fixedContent).not.toContain("Anna Olsson");
+      return { result: { success: true, fixedContent, partial: false }, fixerModel: "offline" };
+    });
+    try {
+      const { content, path } = resultPage(await runFinalizeFastPath({
+        ...params("init"), contentForVersion: serializeCodeProject([renderFixture(picture)]),
+      }));
+      expect(runVerifierPass).toHaveBeenCalledTimes(2);
+      const confirmed = parseCodeProject(String(runVerifierPass.mock.calls[1][0])).files.find((item) => item.path === path);
+      expect(confirmed?.content).toContain("Anna Olsson");
+      expect(content).toContain("Contact the workshop");
+      expect(content).toContain("Anna Olsson");
+      expect(content.match(/data-stock-photo-credit=/g)).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("preserves an attached standalone credit through copy edits and clears it after a replacement or removal", async () => {

@@ -149,6 +149,7 @@ export function addStockPhotoCredits(content: string, credits?: ReadonlyMap<stri
   return editJsx(content, (_file, refs, _containers, markers) => {
     const edits: LiteralEdit[] = [];
     const retainedMarkers = new Set<number>();
+    const updatedMarkers = new Set<number>();
     for (const ref of refs) {
       const slot = ref.stockSlot;
       if (!slot) continue;
@@ -166,7 +167,11 @@ export function addStockPhotoCredits(content: string, credits?: ReadonlyMap<stri
           raw: " unoptimized",
         });
       }
-      if (existing) retainedMarkers.add(existing.start);
+      if (existing) {
+        retainedMarkers.add(existing.start);
+        if (updatedMarkers.has(existing.start)) continue;
+        updatedMarkers.add(existing.start);
+      }
       edits.push(...placeCredit(slot, (tag) => creditMarkup(tag, ref.url, credit)));
     }
     for (const marker of markers) {
@@ -282,6 +287,7 @@ export function preserveCopyEditPhotos(
     const nextSlots = next.filter(isPhotoRef);
     const edits: LiteralEdit[] = [];
     const used = new Set<PhotoRef>();
+    const restoredCreditSpans = new Set<number>();
     let restoredNextImage = false;
     for (const ref of nextSlots) {
       const available = before.filter((item) => !used.has(item));
@@ -335,7 +341,9 @@ export function preserveCopyEditPhotos(
           edits.push({ span: { start: end, end }, raw: old ? ` ${old}` : "" });
         }
       }
-      if (savedPhoto.credit) {
+      const currentCredit = currentPhoto.credit;
+      if (savedPhoto.credit && (!currentCredit || !restoredCreditSpans.has(currentCredit.start))) {
+        if (currentCredit) restoredCreditSpans.add(currentCredit.start);
         const credit = base.slice(savedPhoto.credit.start, savedPhoto.credit.end);
         edits.push(...placeCredit(currentPhoto, (tag) =>
           credit.replace(/^<(?:span|figcaption)\b/, `<${tag}`).replace(/<\/(?:span|figcaption)>$/, `</${tag}>`)));
@@ -348,7 +356,7 @@ export function preserveCopyEditPhotos(
       // omitting its image. Put only the image and its credit back in that frame.
       const frames = containers.filter(({ key }) => key === slot.frameCrop?.key);
       const matching = frames.length === 1 ? frames : containers.filter(({ key }) => key === slot.containerKey);
-      if (matching.length !== 1) continue;
+      if (matching.length !== 1 || matching[0].hasUnresolvedImage) continue;
       if (slot.tag === "Image") {
         if (!/\bimport\s+Image\s+from\s+["']next\/image["']/.test(base)) continue;
         restoredNextImage = true;
