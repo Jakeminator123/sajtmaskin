@@ -49,12 +49,37 @@ describe("customer market-data order", () => {
     ])).toBe("demo_only");
   });
 
+  it("keeps a stock demo pending alongside unrelated embeds, network reads and rewrites", () => {
+    const files = [...offline,
+      file("components/video.tsx", 'export default () => <iframe src="https://www.youtube.com/embed/abc" />;'),
+      file("lib/news.ts", 'export const headlines = () => fetch("https://news.example/articles");'),
+      file("components/headlines.tsx", 'export const news = () => fetch("https://news.example/stock-news");'),
+      file("lib/stock-news.ts", 'import axios from "axios"; export async function headlines() { return axios.get("https://news.example/articles"); }'),
+      file("lib/articles.ts", 'export const entries = () => db.query("articles");'),
+      file("vercel.json", '{"rewrites":[{"source":"/api/quotes","destination":"/demo"},{"source":"/news","destination":"https://news.example/feed"}]}'),
+    ];
+    expect(inspectMarketDataSource(files)).toBe("demo_only");
+    expect(pendingMarketDataOrder([user("1", request), assistant("1")], version("1"), files)).toBeTruthy();
+  });
+
+  it("recovers a legacy in-place repair from the exact version receipt or its unique creation timestamp", () => {
+    const original = user("1", "Show live stock quotes.");
+    const sibling = [user("2", "Show only demo stock prices."), assistant("2")];
+    const repair = [user("fix", "AUTO-FIX REQUEST: fix syntax"), { id: "repair", role: "assistant" as const, content: "fixed" }];
+    const saved = { ...version("1"), message_id: "repair", created_at: "2026-11-30T14:00:00.000Z" };
+    const unmarked = { id: "a1", role: "assistant" as const, content: "design", created_at: saved.created_at };
+    expect(marketDataOrderForVersion([original, assistant("1"), ...sibling, ...repair], saved)).toBe("Show live stock quotes");
+    expect(marketDataOrderForVersion([original, unmarked, ...sibling, ...repair], saved)).toBe("Show live stock quotes");
+    expect(marketDataOrderForVersion([original, unmarked, sibling[0], repair[1]], saved)).toBe("Show live stock quotes");
+  });
+
   it.each([
     ["app/api/prices/route.ts", "export async function GET() { return fetch(process.env.QUOTES_URL!); }"],
     ["lib/prices.ts", 'import yahooFinance from "yahoo-finance2"; export const lookup = (s: string) => yahooFinance.quote(s);'],
     ["components/widget.tsx", 'export default () => <iframe src="https://feed.example/chart" />;'],
     ["vercel.json", '{"rewrites":[{"source":"/api/quotes","destination":"https://upstream.example/quotes"}]}'],
     ["lib/stocks.ts", 'import { adapter } from "@vendor/cloud"; export async function quotes() { return adapter.latestPrices(); }'],
+    ["lib/prices.ts", 'export async function latest() { const result = await fetch("https://api.example/data"); const row = await result.json(); return row.price; }'],
   ])("accepts a possible live implementation in %s without claiming a quote was verified", (path, code) => {
     const files = [...offline, file(path, code)];
     expect(pendingMarketDataOrder([user("1", "Show live stock quotes"), assistant("1")], version("1"), files)).toBeUndefined();

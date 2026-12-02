@@ -108,7 +108,11 @@ describe("checkTier3ReadinessForVersion (L1)", () => {
     const messages = [{ role: "user", id: "u", content: "Show live stock prices." }, { role: "assistant", id: "a", content: "" }];
     getChat.mockResolvedValue({ messages });
     getVersionById.mockResolvedValue({ id: "v2", chat_id: "chat_1", message_id: "a" });
-    const files = [{ path: "lib/stocks.ts", language: "ts", content: "export const demoQuotes = [120];" }];
+    const files = [
+      { path: "lib/stocks.ts", language: "ts", content: "export const demoQuotes = [120];" },
+      { path: "components/video.tsx", language: "tsx", content: '<iframe src="https://www.youtube.com/embed/sample" />' },
+      { path: "lib/news.ts", language: "ts", content: 'export const loadNews = () => fetch("https://news.example/articles");' },
+    ];
     const base = { versionId: "v2", chatId: "chat_1", projectId: null, orchestrationSnapshot: null, preloadedFiles: files };
     const fork = { ...base, versionId: "v3", parentVersionId: "v2", requireF2Parent: true };
     expect((await checkTier3ReadinessForVersion(base)).ready).toBe(true);

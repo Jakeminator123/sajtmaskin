@@ -90,6 +90,11 @@ describe("POST finalize-design", () => {
   });
 
   it("sends a requested live market feed to codegen even with zero dossiers and zero build keys", async () => {
+    getVersionFiles.mockResolvedValue([
+      { path: "lib/stocks.ts", content: "export const DEMO_QUOTES = [120];" },
+      { path: "components/video.tsx", content: '<iframe src="https://www.youtube.com/embed/sample" />' },
+      { path: "lib/news.ts", content: 'export const loadNews = () => fetch("https://news.example/articles");' },
+    ]);
     getEngineChatByIdForRequest.mockResolvedValue({ id: "chat_1", project_id: null, messages: [
       { role: "user", id: "u", content: "Anslut en verklig marknadsdatakälla." },
       { role: "assistant", id: "a", content: "Design" },
