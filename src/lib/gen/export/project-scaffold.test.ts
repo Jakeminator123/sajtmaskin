@@ -947,7 +947,46 @@ describe("buildExportableProject", () => {
     expect(paths).toContain("pnpm-lock.yaml");
     // Preview↔verify parity: the placeholder API route the preview VM injects
     // (startPreviewSession skipProjectScaffold path) ships in verify/export too.
-    expect(paths).toContain("app/api/placeholder/route.ts");
+    expect(paths).toContain("src/app/api/placeholder/route.ts");
+    expect(paths).not.toContain("app/api/placeholder/route.ts");
+  });
+
+  it.each(["app", "src/app"])("exports a JavaScript import under %s without injecting TypeScript", async (appRoot) => {
+    const files: CodeFile[] = [
+      { path: "package.json", content: '{"dependencies":{"next":"16.2.3"}}', language: "json" },
+      { path: `${appRoot}/page.js`, content: "export default function Page() { return <main>Ateljén</main>; }", language: "js" },
+      { path: `${appRoot}/layout.jsx`, content: "export default function Layout({ children }) { return <html><body>{children}</body></html>; }", language: "jsx" },
+    ];
+    const exported = await buildExportableProject(files, { verbatimRepo: true });
+    const routes = exported.filter((file) => file.path.includes("/api/placeholder/"));
+    expect(exported.slice(0, files.length)).toEqual(files);
+    expect(routes).toHaveLength(1);
+    expect(routes[0]).toMatchObject({
+      path: `${appRoot}/api/placeholder/route.js`,
+      language: "js",
+      content: expect.stringContaining("function GET(request)"),
+    });
+    expect(routes[0]!.content).not.toContain("NextRequest");
+  });
+
+  it("uses the root App Router when both directories are present and honors an owned placeholder", async () => {
+    const owned = { path: "app/api/placeholder/route.jsx", content: "export function GET(){ return new Response('owned'); }", language: "jsx" };
+    const files: CodeFile[] = [
+      { path: "src/app/page.tsx", content: "export default function Legacy() { return null; }", language: "tsx" },
+      { path: "app/page.jsx", content: "export default function Active() { return null; }", language: "jsx" },
+      owned,
+    ];
+    const exported = await buildExportableProject(files, { verbatimRepo: true });
+    expect(exported.filter((file) => file.path.includes("/api/placeholder/"))).toEqual([owned]);
+  });
+
+  it("assembles scaffold files beside the existing src App Router without replacing its JSX layout", () => {
+    const layout = { path: "src/app/layout.jsx", content: "export default function Layout({ children }) { return <html><body>{children}</body></html>; }", language: "jsx" };
+    const page = { path: "src/app/page.jsx", content: "export default function Page() { return <main>Ateljén</main>; }", language: "jsx" };
+    const assembled = buildCompleteProject([layout, page]);
+    expect(assembled).toEqual(expect.arrayContaining([layout, page]));
+    expect(assembled.map(({ path }) => path)).toContain("src/app/globals.css");
+    expect(assembled.some(({ path }) => path.startsWith("app/") || path === "src/app/layout.tsx")).toBe(false);
   });
 
   // Codex P2 on #594, ownership rule: a TEMPLATE-authored `.env.local` (not

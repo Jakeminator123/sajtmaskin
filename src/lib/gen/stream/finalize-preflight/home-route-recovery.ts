@@ -1,14 +1,14 @@
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import type { RoutePlan } from "@/lib/gen/route-plan";
+import { findAppRouterRootFiles } from "@/lib/gen/route-plan/path-utils";
 import { runLlmRepairGate, type RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { partitionGeneratedFilesForProtectedPaths } from "@/lib/gen/scaffolds/protected-paths";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import type { BuildSpec } from "@/lib/gen/build-spec";
 import { normPath } from "./file-heuristics";
-import { buildMissingHomeRouteIssue, findHomePageFile } from "./home-route-analysis";
+import { buildMissingHomeRouteIssue, findHomePageFile, resolveMissingHomeRoutePath } from "./home-route-analysis";
 
-export const HOME_ROUTE_RECOVERY_PATH = "app/page.tsx";
 const HOME_ROUTE_RECOVERY_TIMEOUT_MS = 60_000;
 
 function formatRoutePlanForHomeRecovery(routePlan: RoutePlan | null | undefined): string {
@@ -50,17 +50,21 @@ export async function tryRecoverMissingHomeRoute(params: {
   routePlan: RoutePlan | null | undefined;
   repairLedger?: RepairLedger;
   repairScopeId?: string;
-}): Promise<{ files: CodeFile[]; recovered: boolean; attempted: boolean; message?: string }> {
+}): Promise<
+  | { files: CodeFile[]; recovered: false; attempted: false }
+  | { files: CodeFile[]; recovered: boolean; attempted: true; path: string; message?: string }
+> {
   const detectedHome = findHomePageFile(params.files);
-  const homeIssue = buildMissingHomeRouteIssue(detectedHome, params.files);
+  const path = detectedHome?.path ?? resolveMissingHomeRoutePath(params.files);
+  const homeIssue = buildMissingHomeRouteIssue(detectedHome, params.files, path);
   if (!homeIssue) {
     return { files: params.files, recovered: false, attempted: false };
   }
 
   const content = serializeCodeProject(params.files);
   const errors = [
-    `${HOME_ROUTE_RECOVERY_PATH}:1:1 CRITICAL: ${homeIssue.message}`,
-    `Create or replace ${HOME_ROUTE_RECOVERY_PATH} with a complete Next.js App Router page. The scaffold default is blocked by LLM_ONLY_PATHS and must not be used as a silent fallback.`,
+    `${path}:1:1 CRITICAL: ${homeIssue.message}`,
+    `Create or replace only ${path} with a complete Next.js App Router page. Use its existing file extension and the syntax that it supports. Do not emit a second entry for the home route or add TypeScript syntax to a JavaScript file.`,
     "The recovered page must be a real branded startsida with hero, CTA, and relevant sections; never return an empty, trivial, placeholder, or skeleton-only page.",
     `Original prompt / brief: ${params.originalPrompt?.trim() || "unavailable"}`,
     formatBuildSpecForHomeRecovery(params.buildSpec),
@@ -74,7 +78,7 @@ export async function tryRecoverMissingHomeRoute(params: {
       errors,
       chatId: params.chatId,
       timeoutMs: HOME_ROUTE_RECOVERY_TIMEOUT_MS,
-      requiredFiles: [HOME_ROUTE_RECOVERY_PATH],
+      requiredFiles: [path],
       resolvedTier: params.resolvedTier,
       scopeId: params.repairScopeId,
       phase: "home-route-recovery",
@@ -86,10 +90,11 @@ export async function tryRecoverMissingHomeRoute(params: {
         files: params.files,
         recovered: false,
         attempted: true,
+        path,
         message:
           repairResult.missingFiles?.length
             ? `missing required files: ${repairResult.missingFiles.join(", ")}`
-            : "repair gate did not return a successful app/page.tsx",
+            : `repair gate did not return a successful ${path}`,
       };
     }
 
@@ -106,22 +111,24 @@ export async function tryRecoverMissingHomeRoute(params: {
         droppedPaths,
       });
     }
-    const recoveredHome = findHomePageFile(recoveredFiles);
-    if (!recoveredHome || normPath(recoveredHome.path) !== HOME_ROUTE_RECOVERY_PATH) {
+    const homes = findAppRouterRootFiles(recoveredFiles, "page");
+    if (homes.length !== 1 || normPath(homes[0]!.path) !== path) {
       return {
         files: params.files,
         recovered: false,
         attempted: true,
-        message: "repair gate output did not include app/page.tsx",
+        path,
+        message: `repair gate output did not keep ${path} as the sole home route`,
       };
     }
 
-    return { files: recoveredFiles, recovered: true, attempted: true };
+    return { files: recoveredFiles, recovered: true, attempted: true, path };
   } catch (error) {
     return {
       files: params.files,
       recovered: false,
       attempted: true,
+      path,
       message: error instanceof Error ? error.message : "unknown home route recovery error",
     };
   }

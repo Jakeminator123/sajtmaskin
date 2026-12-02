@@ -1,3 +1,6 @@
+import { findAppRouterRootFiles, resolveAppRouterRoot } from "@/lib/gen/route-plan/path-utils";
+import type { CodeFile } from "@/lib/gen/parser";
+import { normPath } from "./file-heuristics";
 import { createIssue, type FinalizePreflightIssue } from "./issues";
 
 /**
@@ -27,7 +30,6 @@ import { createIssue, type FinalizePreflightIssue } from "./issues";
  * a truly empty `<main />` is still blocked.
  */
 const HOME_PAGE_MIN_RENDERED_CHARS = 200;
-const HOME_PAGE_REQUIRED_PATHS = ["app/page.tsx", "src/app/page.tsx"] as const;
 
 function measureRenderedContentLength(content: string): number {
   // Strip imports/exports + obvious whitespace so a 60-line file of
@@ -430,25 +432,43 @@ function measureComposedHomeRenderedLength(
 }
 
 export function findHomePageFile(
-  files: Array<{ path: string; content: string }>,
+  files: readonly { path: string; content: string }[],
 ): { path: string; content: string } | null {
-  const wantsNorm = new Set<string>(HOME_PAGE_REQUIRED_PATHS);
-  for (const file of files) {
-    const norm = file.path.replace(/\\/g, "/");
-    if (wantsNorm.has(norm)) return { path: norm, content: file.content };
-  }
-  return null;
+  const [file] = findAppRouterRootFiles(files, "page");
+  return file ? { path: normPath(file.path), content: file.content } : null;
+}
+
+export function resolveMissingHomeRoutePath(files: readonly { path: string }[]): string {
+  const [layout] = findAppRouterRootFiles(files, "layout");
+  const extension = /\.jsx?$/.test(layout?.path ?? "") ? "jsx" : "tsx";
+  return `${resolveAppRouterRoot(files)}/page.${extension}`;
+}
+
+export function findNewIdenticalHomeAliases(
+  files: CodeFile[],
+  previousFiles: readonly { path: string; content: string }[],
+): CodeFile[] {
+  const previousPages = findAppRouterRootFiles(previousFiles, "page");
+  if (previousPages.length !== 1) return [];
+  const previousPath = normPath(previousPages[0]!.path);
+  const pages = findAppRouterRootFiles(files, "page");
+  const kept = pages.find((file) => normPath(file.path) === previousPath);
+  if (!kept) return [];
+
+  const previousPaths = new Set(previousFiles.map((file) => normPath(file.path)));
+  return pages.filter((file) => !previousPaths.has(normPath(file.path)) && file.content === kept.content);
 }
 
 export function buildMissingHomeRouteIssue(
   detected: { path: string; content: string } | null,
   allFiles?: Array<{ path: string; content: string }>,
+  missingPagePath = "app/page.tsx",
 ): FinalizePreflightIssue | null {
   if (!detected) {
     return createIssue(
-      "app/page.tsx",
+      missingPagePath,
       "error",
-      "Required home route is missing — neither app/page.tsx nor src/app/page.tsx exists in the merged file set. Scaffold defaults are blocked from filling this slot (LLM_ONLY_PATHS); the LLM must emit it.",
+      "Required home route is missing from the active App Router directory. Scaffold defaults are blocked from filling this slot (LLM_ONLY_PATHS); the LLM must emit it.",
       "code_structure_failure",
     );
   }

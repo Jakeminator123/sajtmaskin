@@ -20,7 +20,9 @@ const TRANSFORMABLE_EXT = /\.(tsx?|jsx?)$/;
 function loaderForFile(path: string): Loader {
   if (path.endsWith(".tsx")) return "tsx";
   if (path.endsWith(".ts")) return "ts";
-  if (path.endsWith(".jsx")) return "jsx";
+  if (path.endsWith(".jsx") || /^(?:src\/)?app\/(?:.*\/)?(?:page|layout)\.js$/.test(path)) {
+    return "jsx";
+  }
   return "js";
 }
 

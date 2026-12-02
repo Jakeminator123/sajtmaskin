@@ -27,7 +27,7 @@ import {
 import { getPreviewHostBaseUrl } from "@/lib/gen/preview/tier2-config";
 import { tryResumeTier2Runtime } from "@/lib/gen/preview/tier2-resume";
 import { buildCompleteProject } from "../export/project-scaffold";
-import { PLACEHOLDER_API_ROUTE } from "../export/project-scaffold";
+import { resolveRuntimePlaceholderRoute } from "../export/placeholder-route";
 import { collectRequiredUiComponents } from "../export/project-scaffold-ui-reader";
 import { repairGeneratedFiles } from "../autofix/repair-generated-files";
 import { applyPreviewOnlyRulesToFiles } from "./preview-only-files";
@@ -801,14 +801,11 @@ async function runStartPreviewSession(
       // placeholder API route or later follow-ups silently drop it from the
       // live VM while verify still ships it.
       if (skipScaffoldForUpdate) {
-        const hasPlaceholderForUpdate = runtimeForUpdate.some(
-          (f) =>
-            f.name === "app/api/placeholder/route.ts" || f.name === "app/api/placeholder/route.js",
-        );
-        if (!hasPlaceholderForUpdate) {
+        const placeholder = resolveRuntimePlaceholderRoute(updateFiles);
+        if (placeholder) {
           runtimeForUpdate.push({
-            name: "app/api/placeholder/route.ts",
-            content: PLACEHOLDER_API_ROUTE,
+            name: placeholder.path,
+            content: placeholder.content,
           });
         }
       }
@@ -957,11 +954,9 @@ async function runStartPreviewSession(
       );
 
   if (skipProjectScaffold) {
-    const hasPlaceholder = runtimeFiles.some(
-      (f) => f.name === "app/api/placeholder/route.ts" || f.name === "app/api/placeholder/route.js",
-    );
-    if (!hasPlaceholder) {
-      runtimeFiles.push({ name: "app/api/placeholder/route.ts", content: PLACEHOLDER_API_ROUTE });
+    const placeholder = resolveRuntimePlaceholderRoute(filesForProject);
+    if (placeholder) {
+      runtimeFiles.push({ name: placeholder.path, content: placeholder.content });
     }
   }
 

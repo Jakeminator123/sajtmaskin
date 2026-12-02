@@ -117,6 +117,8 @@ describe("runFinalizePreflight", () => {
     const arr = Array.isArray(files) ? [...files] : [];
     const typed = arr as Array<{ path: string; content: string; language?: string }>;
     const paths = new Set(typed.map((file) => file.path));
+    const appRoot = typed.some(({ path }) => path.startsWith("src/app/")) &&
+      !typed.some(({ path }) => path.startsWith("app/")) ? "src/app" : "app";
 
     if (!paths.has("package.json")) {
       typed.push({
@@ -145,7 +147,7 @@ describe("runFinalizePreflight", () => {
 
     if (!paths.has("app/layout.tsx") && !paths.has("src/app/layout.tsx")) {
       typed.push({
-        path: "app/layout.tsx",
+        path: `${appRoot}/layout.tsx`,
         content:
           "export default function RootLayout({ children }: { children: React.ReactNode }) { return <html><body>{children}</body></html>; }",
         language: "tsx",
@@ -154,7 +156,7 @@ describe("runFinalizePreflight", () => {
 
     if (!paths.has("app/globals.css") && !paths.has("src/app/globals.css")) {
       typed.push({
-        path: "app/globals.css",
+        path: `${appRoot}/globals.css`,
         content: "@theme inline { --color-background: 0 0% 100%; }",
         language: "css",
       });
@@ -613,9 +615,9 @@ describe("runFinalizePreflight", () => {
     });
 
     const finalFiles = JSON.parse(result.filesJson) as Array<{ path: string; content: string }>;
-    expect(finalFiles.some((file) => file.path === "app/about/page.tsx")).toBe(true);
+    expect(finalFiles.some((file) => file.path === "src/app/about/page.tsx")).toBe(true);
     expect(
-      finalFiles.find((file) => file.path === "app/about/page.tsx")?.content,
+      finalFiles.find((file) => file.path === "src/app/about/page.tsx")?.content,
     ).toContain("Skapa sida");
     expect(result.preflightIssues.some((issue) => issue.message.includes("/about"))).toBe(false);
   });
@@ -683,7 +685,7 @@ describe("runFinalizePreflight", () => {
           language: "tsx",
         },
         {
-          path: "app/about/page.tsx",
+          path: "src/app/about/page.tsx",
           content: realAbout,
           language: "tsx",
         },
@@ -691,7 +693,7 @@ describe("runFinalizePreflight", () => {
     });
 
     const finalFiles = JSON.parse(result.filesJson) as Array<{ path: string; content: string }>;
-    const about = finalFiles.find((file) => file.path === "app/about/page.tsx");
+    const about = finalFiles.find((file) => file.path === "src/app/about/page.tsx");
     expect(about?.content).toContain("Om oss på Acme");
     expect(about?.content).not.toContain("Skapa sida");
   });
@@ -749,6 +751,98 @@ describe("runFinalizePreflight", () => {
     expect(homeIssue?.message).toMatch(/Required home route is missing/);
     expect(result.previewStart.canStartPreview).toBe(false);
     expect(result.previewStart.hasCriticalCodeFailure).toBe(true);
+  });
+
+  it.each([
+    "app/page.js", "app/page.jsx", "app/page.ts", "app/page.tsx",
+    "src/app/page.js", "src/app/page.jsx", "src/app/page.ts", "src/app/page.tsx",
+  ])("keeps the existing %s without requesting a second home page", async (path) => {
+    buildPreviewHtml.mockReturnValue("<html><body>preview</body></html>");
+    const root = path.slice(0, path.lastIndexOf("/"));
+    const page = {
+      path,
+      content: path.endsWith(".ts")
+        ? `import { createElement as h } from "react";
+          export default function Page() {
+            return h("main", null, h("h1", null, "Kajateljén"),
+              h("p", null, "${"En sommarkväll vid kajen, med utsikt över hamnen. ".repeat(5)}"),
+              h("section", null, h("h2", null, "Kontakt"),
+                h("a", { href: "tel:+12025550147" }, "Telefon"),
+                h("a", { href: "mailto:atelje@example.org" }, "Mejl")));
+          }`
+        : RICH_PAGE_CONTENT.replace(
+        "</main>",
+        '<section><h2>Kontakt</h2><a href="tel:+12025550147">Telefon</a><a href="mailto:atelje@example.org">Mejl</a></section></main>',
+      ),
+      language: path.split(".").at(-1),
+    };
+    const previousFiles = [
+      { ...page, content: page.content.replace("mailto:atelje@example.org", "mailto:gamla@example.org") },
+      { path: root + "/layout.jsx", content: "export default function Layout({ children }) { return <html><body>{children}</body></html>; }", language: "jsx" },
+      { path: root + "/kontakt/page.jsx", content: "export default function Contact() { return <main>Kontakt</main>; }", language: "jsx" },
+      { path: "package.json", content: '{"dependencies":{"next":"16.2.3","react":"19.2.4","react-dom":"19.2.4"}}', language: "json" },
+    ];
+    const files = [page, ...previousFiles.slice(1)];
+    const result = await runFinalizePreflight({
+      chatId: "imported-contact-edit",
+      model: "test",
+      importedRepoMode: true,
+      previousFiles,
+      filesJson: JSON.stringify(files),
+    });
+
+    expect(runLlmRepairGate).not.toHaveBeenCalled();
+    expect(runAutoFix).not.toHaveBeenCalled();
+    expect(JSON.parse(result.filesJson)).toEqual(files);
+    expect(result.preflightIssues.some((issue) => issue.category === "code_structure_failure")).toBe(false);
+  });
+
+  it("drops a newly emitted identical home alias without deleting an existing or distinct file", async () => {
+    const existing = { path: "app/page.jsx", content: RICH_PAGE_CONTENT, language: "jsx" };
+    const updated = { ...existing, content: RICH_PAGE_CONTENT.replace("Acme", "Kajateljén") };
+    const oldAlias = { ...existing, path: "app/page.ts", language: "ts" };
+    const newAlias = { ...updated, path: "app/page.tsx", language: "tsx" };
+    const distinct = { ...updated, path: "app/page.js", content: RICH_PAGE_CONTENT + "\n// Distinct code", language: "js" };
+    const run = (files: typeof existing[], previousFiles: typeof existing[]) => runFinalizePreflight({
+      chatId: "imported-home-alias",
+      model: "test",
+      importedRepoMode: true,
+      previousFiles,
+      filesJson: JSON.stringify(files),
+    });
+
+    const cleaned = await run([updated, newAlias, distinct], [existing]);
+    expect(JSON.parse(cleaned.filesJson)).toEqual([updated, distinct]);
+    const preserved = await run([updated, oldAlias], [existing, oldAlias]);
+    expect(JSON.parse(preserved.filesJson)).toEqual([updated, oldAlias]);
+  });
+
+  it("keeps the original JavaScript home when recovery returns TypeScript syntax", async () => {
+    const existing = { path: "src/app/page.js", content: "export default function Page() { return <main />; }", language: "js" };
+    const invalid = { ...existing, content: RICH_PAGE_CONTENT.replace("function Page()", "function Page(): React.ReactNode") };
+    validateGeneratedCode.mockResolvedValueOnce({ valid: true, errors: [] });
+    validateGeneratedCode.mockResolvedValueOnce({
+      valid: false,
+      errors: [{ file: existing.path, line: 1, column: 10, message: "Expected JavaScript" }],
+    });
+    runLlmRepairGate.mockResolvedValueOnce({
+      result: { success: true, fixedContent: serializeCodeProject([invalid]) },
+    });
+    const result = await runFinalizePreflight({
+      chatId: "wrong-language-home-recovery",
+      model: "test",
+      importedRepoMode: true,
+      filesJson: JSON.stringify([existing]),
+    });
+
+    expect(runLlmRepairGate).toHaveBeenCalledWith(
+      expect.objectContaining({ requiredFiles: ["src/app/page.js"] }),
+    );
+    expect(JSON.parse(result.filesJson)).toEqual([existing]);
+    expect(result.preflightIssues).toContainEqual(
+      expect.objectContaining({ file: existing.path, message: expect.stringContaining("syntax error") }),
+    );
+    expect(result.previewStart.canStartPreview).toBe(false);
   });
 
   it("P2: recovers a missing app/page.tsx with a targeted home-route repair", async () => {

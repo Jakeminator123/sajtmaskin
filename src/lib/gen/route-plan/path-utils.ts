@@ -15,6 +15,22 @@ export function normalizeRoutePath(value: string): string {
   return normalizedSegments.replace(/\/$/, "") || "/";
 }
 
+export function resolveAppRouterRoot(files: readonly { path: string }[]): "app" | "src/app" {
+  const paths = files.map(({ path }) => path.replace(/\\/g, "/"));
+  // Next prefers the root app directory when both directories exist.
+  if (paths.some((path) => path.startsWith("app/"))) return "app";
+  return paths.some((path) => path.startsWith("src/app/")) ? "src/app" : "app";
+}
+
+export function findAppRouterRootFiles<File extends { path: string }>(
+  files: readonly File[],
+  basename: "page" | "layout",
+): File[] {
+  const stem = `${resolveAppRouterRoot(files)}/${basename}`;
+  const paths = [".js", ".jsx", ".ts", ".tsx"].map((extension) => stem + extension);
+  return files.filter(({ path }) => paths.includes(path.replace(/\\/g, "/")));
+}
+
 export function extractAppRoutePathsFromFilePaths(filePaths: string[]): string[] {
   const routes = new Set<string>();
   for (const rawFilePath of filePaths) {

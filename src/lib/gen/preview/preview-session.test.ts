@@ -33,7 +33,6 @@ vi.mock("@/lib/gen/preview/preview-host-client", () => ({
 }));
 
 vi.mock("../export/project-scaffold", () => ({
-  PLACEHOLDER_API_ROUTE: "export async function GET(){ return new Response('ok'); }",
   buildCompleteProject,
 }));
 
@@ -240,9 +239,9 @@ describe("startPreviewSession update path", () => {
     const result = await startPreviewSession(
       [
         {
-          path: "app/page.tsx",
+          path: "app/page.jsx",
           content: "export default function Page(){return <main/>;}",
-          language: "typescript",
+          language: "jsx",
         },
       ],
       {
@@ -259,6 +258,11 @@ describe("startPreviewSession update path", () => {
     expect(startPreviewHostSession.mock.calls[0]?.[0]?.filesJson?.[".env.local"]).toBe(
       preparedEnv,
     );
+    expect(startPreviewHostSession.mock.calls[0]?.[0]?.filesJson).toHaveProperty(
+      ["app/api/placeholder/route.js"],
+      expect.stringContaining("function GET(request)"),
+    );
+    expect(startPreviewHostSession.mock.calls[0]?.[0]?.filesJson).not.toHaveProperty(["app/api/placeholder/route.ts"]);
     expect(getStoredProjectEnvVarMap).not.toHaveBeenCalled();
   });
 
@@ -282,9 +286,9 @@ describe("startPreviewSession update path", () => {
     const result = await startPreviewSession(
       [
         {
-          path: "app/page.tsx",
+          path: "src/app/page.js",
           content: "export default function Page(){return <main/>;}",
-          language: "typescript",
+          language: "js",
         },
       ],
       {
@@ -301,6 +305,11 @@ describe("startPreviewSession update path", () => {
     expect(updatePreviewHostSession.mock.calls[0]?.[0]?.filesJson?.[".env.local"]).toBe(
       preparedEnv,
     );
+    expect(updatePreviewHostSession.mock.calls[0]?.[0]?.filesJson).toHaveProperty(
+      ["src/app/api/placeholder/route.js"],
+      expect.stringContaining("function GET(request)"),
+    );
+    expect(Object.keys(updatePreviewHostSession.mock.calls[0]?.[0]?.filesJson)).not.toContain("app/api/placeholder/route.ts");
     expect(getStoredProjectEnvVarMap).not.toHaveBeenCalled();
   });
 

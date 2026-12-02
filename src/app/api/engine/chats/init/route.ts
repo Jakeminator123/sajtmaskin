@@ -24,7 +24,7 @@ import { DEFAULT_MODEL_ID } from "@/lib/models/catalog";
 import { resolveEngineModelId } from "@/lib/models/selection";
 import type { CodeFile } from "@/lib/gen/parser";
 import { startPreviewSession } from "@/lib/gen/preview/preview-session";
-import { PLACEHOLDER_API_ROUTE } from "@/lib/gen/export/project-scaffold";
+import { resolveRuntimePlaceholderRoute } from "@/lib/gen/export/placeholder-route";
 import { buildPreviewEnvLocalContents } from "@/lib/gen/preview/env-local";
 import { applyPreviewOnlyRulesToFiles } from "@/lib/gen/preview/preview-only-files";
 import { previewUrlField } from "@/lib/api/preview-url-contract";
@@ -95,14 +95,11 @@ async function prepareImportedPreviewTransport(
 ): Promise<{ envLocalContents: string }> {
   const previewFiles = applyPreviewOnlyRulesToFiles(files);
   const runtimeFiles = previewFiles.map((file) => ({ name: file.path, content: file.content }));
-  const filesJson = Object.fromEntries(runtimeFiles.map((file) => [file.name, file.content]));
-  if (
-    filesJson["app/api/placeholder/route.ts"] === undefined &&
-    filesJson["app/api/placeholder/route.js"] === undefined
-  ) {
-    filesJson["app/api/placeholder/route.ts"] = PLACEHOLDER_API_ROUTE;
-    runtimeFiles.push({ name: "app/api/placeholder/route.ts", content: PLACEHOLDER_API_ROUTE });
+  const placeholder = resolveRuntimePlaceholderRoute(previewFiles);
+  if (placeholder) {
+    runtimeFiles.push({ name: placeholder.path, content: placeholder.content });
   }
+  const filesJson = Object.fromEntries(runtimeFiles.map((file) => [file.name, file.content]));
   const envLocalContents = await buildPreviewEnvLocalContents({
     appProjectId,
     includeStoredProjectEnvVars,

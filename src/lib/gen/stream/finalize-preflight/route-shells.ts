@@ -1,7 +1,9 @@
 import type { CodeFile } from "@/lib/gen/parser";
 import { normalizeRoutePath, type RoutePlan } from "@/lib/gen/route-plan";
+import { findAppRouterRootFiles, resolveAppRouterRoot } from "@/lib/gen/route-plan/path-utils";
 import type { BuildSpec } from "@/lib/gen/build-spec";
 import { looksLikeEmptyPage, normPath } from "./file-heuristics";
+import { resolveMissingHomeRoutePath } from "./home-route-analysis";
 import { buildShellPageContent, routePathToPageFilePath } from "./shell-pages";
 
 export function ensureDeferredRouteShells(params: {
@@ -35,21 +37,37 @@ export function ensureDeferredRouteShells(params: {
   }
 
   const nextFiles = [...files];
+  const appRoot = resolveAppRouterRoot(files);
   const addedPaths: string[] = [];
   const preservedRealPaths: string[] = [];
 
   for (const shellPath of realization.shellRoutePaths) {
     const route = routePlan.routes.find((candidate) => normalizeRoutePath(candidate.path) === shellPath);
     if (!route) continue;
-    const pagePath = routePathToPageFilePath(shellPath);
-    const candidatePagePaths = [pagePath, `src/${pagePath}`].map((candidate) => normPath(candidate));
+    if (shellPath === "/") {
+      // The home gate handles an existing primary entry, including blank
+      // entries that must be repaired in their original file and language.
+      if (findAppRouterRootFiles(nextFiles, "page").length > 0) {
+        preservedRealPaths.push(shellPath);
+        continue;
+      }
+      const path = resolveMissingHomeRoutePath(nextFiles);
+      nextFiles.push({
+        path,
+        content: buildShellPageContent(route),
+        language: path.endsWith(".jsx") ? "jsx" : "tsx",
+      });
+      addedPaths.push(shellPath);
+      continue;
+    }
+    const pagePath = routePathToPageFilePath(shellPath).replace(/^app\//, `${appRoot}/`);
     const shellContent = buildShellPageContent(route);
     let materializedExisting = false;
     let preservedRealExisting = false;
 
     for (let index = 0; index < nextFiles.length; index += 1) {
       const normalizedExistingPath = normPath(nextFiles[index]!.path);
-      if (!candidatePagePaths.includes(normalizedExistingPath)) continue;
+      if (pagePath !== normalizedExistingPath) continue;
       // Add-only guard (P7 fix/autofix-fidelity-guards): a deferred-route
       // shell must never silently overwrite a real, content-rich page the
       // model already emitted for this route. Only materialize the shell over
