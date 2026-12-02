@@ -14,8 +14,10 @@ vi.mock("@/lib/db/services/agent-messages", () => ({
   listAgentMessages: listMessages,
   appendAgentMessages: appendMessages,
 }));
+vi.mock("@/lib/config", () => ({ OPENCLAW: { gatewayToken: "receipt-test-secret" } }));
 
 import { GET, POST } from "./route";
+import { signRegistryAdviceReceipt } from "@/lib/openclaw/registry-advice-receipt.server";
 
 function context(chatId: string) {
   return { params: Promise.resolve({ chatId }) };
@@ -134,5 +136,30 @@ describe("POST /api/engine/chats/[chatId]/agent-messages", () => {
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ persisted: false, count: 1 });
+  });
+
+  it("only persists a registry receipt for its bound assistant reply, chat and content", async () => {
+    getChat.mockResolvedValue({ id: "chat_1" });
+    const content = "1. @sajtmaskin/restaurant-menu-list";
+    const id = "receipt-1";
+    const receipt = signRegistryAdviceReceipt({ chatId: "chat_1", assistantMessageId: id }, content, {
+      itemIds: ["@sajtmaskin/restaurant-menu-list"], versionId: "v1", filesRevision: "a".repeat(32),
+    }, "receipt-test-secret");
+    const row = { id, role: "assistant", content, meta: { verifiedRegistryChoices: receipt } };
+    const res = await POST(req("POST", { messages: [
+      row,
+      { ...row, id: "replayed-1" },
+      { ...row, content: "Ändrat svar" },
+      { ...row, role: "user" },
+      { ...row, meta: { verifiedRegistryChoices: { ...receipt, signature: "1".repeat(64) } } },
+    ] }), context("chat_1"));
+    expect(res.status).toBe(200);
+    const persisted = appendMessages.mock.calls[0][1] as typeof row[];
+    expect(persisted.map((entry) => entry.meta.verifiedRegistryChoices)).toEqual([
+      receipt, undefined, undefined, undefined, undefined,
+    ]);
+
+    await POST(req("POST", { messages: [row] }), context("chat_other"));
+    expect(appendMessages.mock.calls[1][1][0].meta.verifiedRegistryChoices).toBeUndefined();
   });
 });

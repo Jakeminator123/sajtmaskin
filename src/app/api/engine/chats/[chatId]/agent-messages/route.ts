@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { quickEditReceiptSchema } from "@/lib/openclaw/quick-edit-receipt";
+import { OPENCLAW } from "@/lib/config";
+import { verifiedRegistryChoicesSchema } from "@/lib/openclaw/registry-advice-receipt";
+import { verifyRegistryAdviceReceipt } from "@/lib/openclaw/registry-advice-receipt.server";
 import { withRateLimit } from "@/lib/rate-limit";
 import { getEngineChatByIdForRequest } from "@/lib/tenant";
 import {
@@ -39,6 +42,7 @@ const messageSchema = z.object({
       turnId: z.string().min(1).max(120).optional(),
       originatingTurnId: z.string().min(1).max(120).optional(),
       quickEditReceipt: quickEditReceiptSchema.optional(),
+      verifiedRegistryChoices: verifiedRegistryChoicesSchema.optional(),
     })
     .nullable()
     .optional(),
@@ -107,6 +111,11 @@ export async function POST(req: Request, context: RouteContext) {
       if (target && target.chatId !== chatId) {
         row.meta = { ...row.meta, builderTarget: null };
       }
+      if (row.meta?.verifiedRegistryChoices && (row.role !== "assistant" || !verifyRegistryAdviceReceipt(
+        row.meta.verifiedRegistryChoices,
+        { chatId, assistantMessageId: row.id, content: row.content },
+        OPENCLAW.gatewayToken,
+      ))) delete row.meta.verifiedRegistryChoices;
     }
     const persisted = await appendAgentMessages(chatId, rows);
     return NextResponse.json({ persisted, count: rows.length });

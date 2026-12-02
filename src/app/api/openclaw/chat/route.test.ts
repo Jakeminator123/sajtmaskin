@@ -100,6 +100,9 @@ import {
   OPENCLAW_DISPATCH_STARTED,
 } from "@/lib/openclaw/gateway-response";
 import { POST } from "./route";
+import { readRegistryAdviceHeader } from "@/lib/openclaw/registry-advice-receipt";
+import { verifyRegistryAdviceReceipt } from "@/lib/openclaw/registry-advice-receipt.server";
+import * as registryService from "@/lib/shadcn/registry-service";
 
 it("answers a read-only attachment turn in chat without dispatching the gateway", async () => {
   mocks.answerReadTask.mockResolvedValue(Response.json({ answer: "En stol.", sources: [] }));
@@ -207,6 +210,76 @@ it("passes literal deferred registry discovery and direct-tool instructions to t
   expect(advice?.content).toContain("först efter ett riktigt svar från shadcn__search_registry");
   expect(advice?.content).toContain("unavailableRegistries");
   expect(call.body.messages.at(-1)).toEqual({ role: "user", content });
+});
+
+const menuQuestion = "Visa två sätt att presentera menyn.";
+const menuIds = ["@sajtmaskin/restaurant-menu-list", "@sajtmaskin/restaurant-menu-tabs"];
+const adviceVersion = { id: "v1", files_revision: "a".repeat(32) };
+
+function adviceRequest(deltas: string[], terminal = true) {
+  const messages = [{ role: "user", content: menuQuestion }];
+  mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+  mocks.latestVersion.mockResolvedValueOnce({ chat: { id: "my-chat" }, version: adviceVersion });
+  const data = deltas.map((content) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
+  mocks.gateway.mockResolvedValueOnce({
+    response: new Response(data.join("") + (terminal ? "data: [DONE]\n\n" : "")),
+    route: { lane: "primary" },
+  });
+  return request(JSON.stringify({ messages, context: { chatId: "my-chat" }, assistantMessageId: "assistant-1" }));
+}
+
+it("reads both exact registry items over the real MCP tool before publishing a search-only native comparison", async () => {
+  const reads = vi.spyOn(console, "info").mockImplementation(() => undefined);
+  const answer = `1. **${menuIds[0]}** — Grupperad lista.\n2. **${menuIds[1]}** — Meny med flikar.`;
+  try {
+    const response = await POST(adviceRequest([answer.slice(0, 27), answer.slice(27)]));
+    for (const id of menuIds) {
+      expect(reads).toHaveBeenCalledWith("[shadcn/mcp] read_registry_item", { id, available: true });
+    }
+    const receipt = readRegistryAdviceHeader(response.headers);
+    expect(receipt).toMatchObject({ itemIds: menuIds, versionId: "v1", filesRevision: adviceVersion.files_revision });
+    expect(verifyRegistryAdviceReceipt(receipt, {
+      chatId: "my-chat", assistantMessageId: "assistant-1", content: answer,
+    }, "secret")).toBe(true);
+    expect(await response.text()).toContain(JSON.stringify(answer));
+  } finally {
+    reads.mockRestore();
+  }
+});
+
+it.each([
+  { deltas: [`1. ${menuIds[0]}\n2. @sajtmaskin/no-such-option`], terminal: true },
+  { deltas: [`1. ${menuIds[0]}\n2. ${menuIds[1]}`], terminal: false },
+])("never presents a failed or incomplete comparison as verified", async ({ deltas, terminal }) => {
+  const response = await POST(adviceRequest(deltas, terminal));
+  expect(readRegistryAdviceHeader(response.headers)).toBeUndefined();
+  const output = await response.text();
+  expect(output).toContain("Jag kunde inte kontrollera registerposterna");
+  expect(output).not.toContain("@sajtmaskin/");
+  expect(output).toContain("[DONE]");
+});
+
+it("preserves honest local advice during a registry outage without issuing a choice receipt", async () => {
+  const answer = "Det officiella registret är otillgängligt. Föreslå ett eget FAQ-block med rubrik och utfällbara svar.";
+  const response = await POST(adviceRequest([answer]));
+  expect(readRegistryAdviceHeader(response.headers)).toBeUndefined();
+  expect(await response.text()).toContain(JSON.stringify(answer));
+});
+
+it("attaches the official preview from the exact read instead of the model's image", async () => {
+  const read = vi.spyOn(registryService, "fetchRegistryItemWithOptions").mockResolvedValueOnce({
+    name: "sidebar-01", type: "registry:block",
+  });
+  try {
+    const response = await POST(adviceRequest(["1. @shadcn/sidebar-01\n![resultat](https://example.test/guessed.png)"]));
+    const output = await response.text();
+    expect(read).toHaveBeenCalledWith("sidebar-01", undefined, { signal: expect.any(AbortSignal) });
+    expect(output).toContain("https://ui.shadcn.com/r/styles/new-york/sidebar-01-light.png");
+    expect(output).not.toContain("guessed.png");
+    expect(readRegistryAdviceHeader(response.headers)?.itemIds).toEqual(["@shadcn/sidebar-01"]);
+  } finally {
+    read.mockRestore();
+  }
 });
 
 it.each([
