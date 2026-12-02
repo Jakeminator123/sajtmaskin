@@ -12,18 +12,22 @@ export function isThreeDCapability(capability: string): capability is ThreeDCapa
 
 const NEW_OR_EXPANDED = String.raw`lägg\s+(?:till|in|dit|tillbaka)|sätt\s+(?:in|dit)|bädda\s+in|bygg(?:\s+(?:om|ut|in))?|skapa|gör|infoga|installera|aktivera|implementera|uppgradera|visa|vill\s+ha|behöver|använd|add|embed|build(?:\s+out)?|create|make|install|enable|implement|upgrade|include|use|want|need`;
 const REPLACEMENT = String.raw`byt(?:\s+ut)?|ersätt|konvertera|replace|swap|switch|convert|turn`;
-const KEEP_OR_EDIT = String.raw`behåll|bevara|låt|lämna|ändra|uppdatera|flytta|justera|ta\s+bort|keep|retain|preserve|leave|change|update|move|adjust|remove`;
-const ACTION_SOURCE = `${NEW_OR_EXPANDED}|${REPLACEMENT}`;
+const CHANGE = "ändra|change";
+const KEEP_OR_EDIT = String.raw`behåll|bevara|låt|lämna|uppdatera|flytta|justera|ta\s+bort|keep|retain|preserve|leave|update|move|adjust|remove`;
+const ACTION_SOURCE = `${NEW_OR_EXPANDED}|${REPLACEMENT}|${CHANGE}`;
 const SCENE_EDIT_SOURCE = `${ACTION_SOURCE}|${KEEP_OR_EDIT}`;
 const ACTION = uWordRegex(ACTION_SOURCE);
 const SCENE_EDIT = uWordRegex(SCENE_EDIT_SOURCE);
 const REPLACE = uWordRegex(REPLACEMENT);
+const CHANGE_TARGET = uWordRegex(CHANGE);
 const KEEP = uWordRegex("behåll|bevara|låt|lämna|keep|retain|preserve|leave");
 const CLAUSE_SEPARATOR = new RegExp(
   String.raw`[;!?\n]|\.(?![\p{L}\p{N}])|(?:,\s*|\s+(?:och|and|men|but|sedan|then)\s+)(?=(?:(?:och|and|men|but|sedan|then)\s+)?${uWord(SCENE_EDIT_SOURCE)})`,
   "iu",
 );
 const REPLACEMENT_DESTINATION = /(?:^|\s)(?:med|mot|till|with|for|to|into)\s+/iu;
+const CHANGE_DESTINATION = /(?:^|\s)(?:till|to|into)\s+/iu;
+const NEGATED_TARGET = /^(?:inte|aldrig|ej|never|not)(?![\p{L}\p{N}])/iu;
 const EXISTING_SCENE = /^(?:(?:den|det|the)\s+)?(?:(?:befintlig[at]?|nuvarande|existerande|existing|current)\s+|(?:3d[-\s]?)?(?:scenen|modellen|objektet|kuben|figuren|animationen|canvasen)(?![\p{L}\p{N}]))/iu;
 const THREE_D_SHORTHAND = /^(?:(?:en|ett|a|an)\s+)?(?:3d(?:[-\s]?(?:scen|scene|objekt|object|modell|model|visualisering|animation))?|webgl(?:[-\s](?:scen|scene))?)$/iu;
 const TEXT_TARGET = /^(?:(?:en|ett|den|det|a|an|the|new|ny|nytt)\s+)*(?:pris(?:et|uppgift)?|price|rubrik(?:en)?|heading|title|text(?:en)?|copy|etikett(?:en)?|label|kontaktuppgift(?:er|erna)?|contact details)(?![\p{L}\p{N}])/iu;
@@ -44,11 +48,13 @@ function requestedTargets(clause: string): string[] {
   if (!action) return THREE_D_SHORTHAND.test(clause) ? [clause] : [];
   if (KEEP.test(clause.slice(0, action.index)) || isNegatedAction(clause, action)) return [];
   let target = clause.slice(action.index + action[0].length).trim();
-  if (REPLACE.test(action[0]) || EXISTING_SCENE.test(target)) {
+  if (NEGATED_TARGET.test(target)) return [];
+  const isChange = CHANGE_TARGET.test(action[0]);
+  if (isChange || REPLACE.test(action[0]) || EXISTING_SCENE.test(target)) {
     // A replacement may name the old scene while asking for a non-3D result.
     // Ordinary edits to an existing scene can use its current implementation.
     if (TEXT_TARGET.test(target)) return [];
-    const destination = REPLACEMENT_DESTINATION.exec(target);
+    const destination = (isChange ? CHANGE_DESTINATION : REPLACEMENT_DESTINATION).exec(target);
     if (!destination) return [];
     target = target.slice(destination.index + destination[0].length);
   }

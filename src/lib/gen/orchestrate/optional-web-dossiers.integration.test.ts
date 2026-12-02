@@ -186,6 +186,9 @@ describe("valbara funktioner för webbscaffolds", () => {
     "Behåll den rörliga 3D-scenen och lägg till telefonnumret.",
     "Fix the opening hours next to the 3D scene, and keep the existing scene.",
     "Ersätt 3D-scenen med en statisk bild på startsidan.",
+    "Ändra inte bilden till en interaktiv 3D-scen.",
+    "Ändra 3D-scenens färg till blått.",
+    "Change the hero image for the existing 3D scene.",
     "Lägg till en knapp för att pausa den befintliga 3D-scenen.",
     "Add a heading and a button to switch between the existing canvas and a 3D model.",
   ])("does not add 3D tooling to a local imported follow-up (%s)", async (order) => {
@@ -257,6 +260,23 @@ describe("valbara funktioner för webbscaffolds", () => {
     expect(base.dossierSelection?.byCapability["visual-3d"]).toEqual(["three-fiber-canvas"]);
     expect(base.dossierSelection?.byCapability["physics-3d"]).toBeUndefined();
     expect(base.capabilities.needs3D).toBe(true);
+  });
+
+  it.each([
+    "Ändra bilden till en interaktiv 3D-scen",
+    "Change the hero image to an interactive 3D scene",
+  ])("uses an explicitly ordered 3D replacement with and without structured intent (%s)", async (order) => {
+    const request = { capability: "visual-3d", description: "Replace the hero image with an interactive 3D scene", evidence: order };
+    for (const customerIntent of [undefined, {
+      subject: null, requested: [request], excluded: [], preserve: [], references: [],
+    }]) {
+      const base = await resolveOrder("landing-page", order, {
+        generationMode: "followUp", previousFiles: importedFiles, customerIntent,
+      });
+      expect(base.dossierSelection?.byCapability["visual-3d"]).toEqual(["three-fiber-canvas"]);
+      expect(base.capabilities.needs3D).toBe(true);
+      if (customerIntent) expect(base.customerIntent?.requested).toEqual([request]);
+    }
   });
 
   it("supports an explicit physics extension of an existing 3D scene", async () => {
