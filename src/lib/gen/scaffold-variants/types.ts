@@ -84,6 +84,8 @@ export interface ScaffoldVariant {
    * import still do. The scaffold remains authoritative.
    */
   sourceTemplateIds?: string[];
+  /** Variant choices added to the parent scaffold's optional dossiers. */
+  optionalDossierIds?: string[];
   default?: boolean;
 }
 

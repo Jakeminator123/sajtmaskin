@@ -112,6 +112,7 @@ export interface DossierOverviewResponse {
     planned: number;
   };
   dossiers: DossierOverviewEntry[];
+  recommendedDossierIds?: string[];
 }
 
 /**
