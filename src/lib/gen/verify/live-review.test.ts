@@ -522,14 +522,24 @@ describe("bundle helpers (files/brief)", () => {
 });
 
 describe("persistLiveReviewJpeg", () => {
-  it("använder stabil nyckel per viewport + filesRevision", () => {
-    expect(
-      liveReviewJpegFilename({
-        viewport: "desktop",
-        versionId: "v1",
-        filesRevision: "rev_a",
-      }),
-    ).toBe("live-review-desktop-rev_a.jpg");
+  it("uses separate keys for restored versions sharing the same file revision and for new capture attempts", () => {
+    const base = { viewport: "desktop", versionId: "v1", filesRevision: "rev_a", captureId: "capture_a" } as const;
+    expect(liveReviewJpegFilename(base)).toBe("live-review-desktop-v1-rev_a-capture_a.jpg");
+    expect(liveReviewJpegFilename({ ...base, versionId: "v2" })).toBe("live-review-desktop-v2-rev_a-capture_a.jpg");
+    expect(liveReviewJpegFilename({ ...base, captureId: "capture_b" })).toBe("live-review-desktop-v1-rev_a-capture_b.jpg");
+  });
+
+  it("retries the same capture at a stable, overwrite-safe pathname in the owning chat", async () => {
+    const url = "https://abc.blob.vercel-storage.com/owner/projects/chat_1/media/live-review-desktop-v1-rev_a-capture_a.jpg";
+    uploadBlob.mockResolvedValueOnce({ url }).mockResolvedValueOnce({ url });
+    const capture = { buffer: Buffer.from("jpg"), userId: "owner", chatId: "chat_1", versionId: "v1",
+      filesRevision: "rev_a", captureId: "capture_a", viewport: "desktop" } as const;
+    await expect(persistLiveReviewJpeg(capture)).resolves.toBe(url);
+    await expect(persistLiveReviewJpeg(capture)).resolves.toBe(url);
+    const metadata = { userId: "owner", projectId: "chat_1", filename: "live-review-desktop-v1-rev_a-capture_a.jpg", allowOverwrite: true };
+    expect(uploadBlob.mock.calls.slice(-2).map(([call]) => call)).toEqual([
+      expect.objectContaining(metadata), expect.objectContaining(metadata),
+    ]);
   });
 
   it("returnerar null när blob-uppladdning misslyckas", async () => {
@@ -539,6 +549,7 @@ describe("persistLiveReviewJpeg", () => {
         buffer: Buffer.from("jpg"),
         chatId: "chat_1",
         versionId: "v1",
+        captureId: "capture_a",
         viewport: "desktop",
       }),
     ).resolves.toBeNull();

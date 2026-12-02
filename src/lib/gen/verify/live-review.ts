@@ -219,9 +219,12 @@ export function liveReviewJpegFilename(params: {
   viewport: "desktop" | "mobile";
   versionId: string;
   filesRevision?: string | null;
+  captureId: string;
 }): string {
+  const version = sanitizePathSegment(params.versionId, "version");
   const revision = sanitizePathSegment(params.filesRevision || params.versionId, "revision");
-  return `live-review-${params.viewport}-${revision}.jpg`;
+  const capture = sanitizePathSegment(params.captureId, "capture");
+  return `live-review-${params.viewport}-${version}-${revision}-${capture}.jpg`;
 }
 
 export async function persistLiveReviewJpeg(params: {
@@ -231,6 +234,7 @@ export async function persistLiveReviewJpeg(params: {
   viewport: "desktop" | "mobile";
   userId?: string;
   filesRevision?: string | null;
+  captureId: string;
 }): Promise<string | null> {
   try {
     const uploaded = await uploadBlob({
@@ -240,6 +244,7 @@ export async function persistLiveReviewJpeg(params: {
       contentType: "image/jpeg",
       projectId: sanitizePathSegment(params.chatId, "chat"),
       category: "media",
+      allowOverwrite: true,
     });
     return uploaded?.url ?? null;
   } catch (error) {

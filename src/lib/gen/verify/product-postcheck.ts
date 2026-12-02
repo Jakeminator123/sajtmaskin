@@ -1487,6 +1487,7 @@ function buildDomSummary(
 async function persistCapturedScreenshots(params: {
   chatId: string;
   versionId: string;
+  captureId: string;
   userId?: string;
   filesRevision?: string | null;
   desktop: Buffer | null;
@@ -1499,6 +1500,7 @@ async function persistCapturedScreenshots(params: {
           buffer: params.desktop,
           chatId: params.chatId,
           versionId: params.versionId,
+          captureId: params.captureId,
           viewport: "desktop",
           userId: params.userId,
           filesRevision: params.filesRevision,
@@ -1509,6 +1511,7 @@ async function persistCapturedScreenshots(params: {
           buffer: params.mobile,
           chatId: params.chatId,
           versionId: params.versionId,
+          captureId: params.captureId,
           viewport: "mobile",
           userId: params.userId,
           filesRevision: params.filesRevision,
@@ -2300,6 +2303,7 @@ export async function runProductPostcheck(params: {
       ? await persistCapturedScreenshots({
           chatId: params.chatId,
           versionId: params.versionId,
+          captureId: captureDiagnostics.captureRunId,
           userId: params.captureUserId,
           filesRevision: params.filesRevision,
           desktop: desktopJpeg,

@@ -21,6 +21,7 @@ export interface BlobUploadOptions {
   contentType: string;
   projectId?: string;
   category?: BlobCategory;
+  allowOverwrite?: boolean;
 }
 
 const MAX_SERVER_UPLOAD_BYTES = 4.5 * 1024 * 1024;
@@ -110,6 +111,7 @@ export async function uploadBlob(options: BlobUploadOptions): Promise<BlobUpload
       access: "public",
       contentType,
       addRandomSuffix: false,
+      ...(options.allowOverwrite === true ? { allowOverwrite: true } : {}),
     });
     const url = stored.url ?? stored.fsPath;
 

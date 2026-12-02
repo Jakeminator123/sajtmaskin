@@ -139,7 +139,14 @@ export async function collectCustomerRenderObservation(input: {
       });
       const visibleH1 = Array.from(headings.entries());
       const mainH1 = visibleH1.filter(([element]) => element.closest("main,[role=main]"));
-      const primaryHeadings = (mainH1.length ? mainH1 : visibleH1).map(([, heading]) => heading.text);
+      const headingCharacters = (value: string) => value.normalize("NFC").toLowerCase().replace(/\s+/g, "");
+      const primaryHeadings = (mainH1.length ? mainH1 : visibleH1).map(([element, heading]) => {
+        const rendered = element.innerText;
+        // The text walk checks visibility. The browser's rendered whitespace
+        // keeps line breaks in tightly spaced headings with overlapping rects.
+        return typeof rendered === "string" && headingCharacters(rendered) === headingCharacters(heading.text)
+          ? rendered : heading.text;
+      });
       const factBlocks = Array.from(factText.values()).filter((parts) => parts.length <= 32)
         .map((parts) => parts.join(" ")).filter((block) => block.length <= 420);
       return {

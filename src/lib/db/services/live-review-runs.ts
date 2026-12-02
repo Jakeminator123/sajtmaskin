@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { db, dbConfigured } from "@/lib/db/client";
 import { engineChats, engineVersionJobs, engineVersions, liveReviewRuns } from "@/lib/db/schema";
@@ -337,14 +337,24 @@ function isRequiredBlobDeleteTarget(target: string): boolean {
   return target.includes(".blob.vercel-storage.com");
 }
 
-async function deleteRunBlobs(row: LiveReviewRunRow): Promise<boolean> {
-  const targets = [
+function runBlobTargets(row: LiveReviewRunRow): string[] {
+  return [
     ...new Set(
       [row.desktopUrl, row.mobileUrl, row.desktopBlobPath, row.mobileBlobPath].filter(
         (value): value is string => Boolean(value),
       ),
     ),
   ];
+}
+
+function blobTargetPath(target: string): string {
+  if (!isRequiredBlobDeleteTarget(target)) return target;
+  try { return decodeURIComponent(new URL(target).pathname.replace(/^\/+/, "")); }
+  catch { return target; }
+}
+
+async function deleteRunBlobs(row: LiveReviewRunRow, retainedPaths?: ReadonlySet<string>): Promise<boolean> {
+  const targets = runBlobTargets(row).filter((target) => !retainedPaths?.has(blobTargetPath(target)));
   if (targets.length === 0) return true;
   const required = targets.filter(isRequiredBlobDeleteTarget);
   const optional = targets.filter((target) => !isRequiredBlobDeleteTarget(target));
@@ -365,19 +375,16 @@ export async function deletePreviousLiveReviewBlobs(input: {
     const rows = await db
       .select()
       .from(liveReviewRuns)
-      .where(
-        and(
-          eq(liveReviewRuns.chatId, input.chatId),
-          or(
-            ne(liveReviewRuns.versionId, input.keepVersionId),
-            ne(liveReviewRuns.filesRevision, input.keepFilesRevision),
-          ),
-        ),
-      );
+      .where(eq(liveReviewRuns.chatId, input.chatId));
+    const records = rows.map(mapRow);
+    const current = records.find((row) =>
+      row.versionId === input.keepVersionId && row.filesRevision === input.keepFilesRevision);
+    // Historical file-revision-only names can still be shared by two records.
+    const retainedPaths = new Set((current ? runBlobTargets(current) : []).map(blobTargetPath));
     let deleted = 0;
-    for (const raw of rows) {
-      const row = mapRow(raw);
-      const removed = await deleteRunBlobs(row);
+    for (const row of records) {
+      if (row === current) continue;
+      const removed = await deleteRunBlobs(row, retainedPaths);
       if (!removed) continue;
       await db
         .update(liveReviewRuns)
