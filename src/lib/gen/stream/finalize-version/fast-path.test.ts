@@ -1000,6 +1000,53 @@ describe("complete candidate before semantic verification", () => {
     }
   });
 
+  it.each([
+    ["Ändra priset till 790 kr och byt huvudbilden till https://example.com/requested.jpg.", true],
+    ["Ändra priset till 790 kr och byt inte huvudbilden till https://example.com/requested.jpg.", false],
+    ["Change the price to 790 kr and replace the main image with https://example.com/requested.jpg.", true],
+  ])("scopes main-photo aliases without unlocking the gallery: %s", async (order, replacesPhoto) => {
+    const gallery = '<figure id="gallery"><img data-stock-photo-role="gallery-lead" src="https://example.com/approved-gallery.jpg" alt="Galleriet" /></figure>';
+    const old = renderFixture(linjePhoto + gallery, "690 kr");
+    const emitted = renderFixture(linjePhoto.replace("linje-approved.jpg", "requested.jpg") + gallery.replace("approved-gallery.jpg", "wrong.jpg"));
+    const request = photoFollowUp(order, emitted);
+    expect(request.buildSpec.changeScope).toBe("copy");
+    const { content, path } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [old] }));
+    const images = collectJsxImageSources({ name: path, content });
+    expect(images.map(({ url }) => url)).toEqual([
+      replacesPhoto ? "https://example.com/requested.jpg" : "https://example.com/linje-approved.jpg",
+      "https://example.com/approved-gallery.jpg",
+    ]);
+    expect(content).toContain("790 kr");
+  });
+
+  it("uses a stable JSX figure identifier bound to a local constant during a copy edit", async () => {
+    const before = renderFixture(linjePhoto.replace("<figure", "<figure id={heroId}"), "690 kr");
+    const next = renderFixture(linjePhoto.replace("<figure", "<figure id={heroId}").replace("linje-approved.jpg", "wrong-hero.jpg"));
+    const localId = 'const heroId = "hero-figure";\n';
+    before.content = localId + before.content;
+    next.content = localId + next.content;
+    const request = photoFollowUp("Ändra priset till 790 kr.", next);
+    const { content, path } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [before] }));
+    const [image] = collectJsxImageSources({ name: path, content });
+    expect(image.url).toBe("https://example.com/linje-approved.jpg");
+    expect(content).toContain("790 kr");
+  });
+
+  it("resolves a JSX credit source bound to a local constant after AST collection", async () => {
+    const url = "https://example.com/linje-approved.jpg";
+    const picture = linjePhoto.replace("</figure>", '<figcaption data-stock-photo-credit={credited}>Foto: Linje</figcaption></figure>');
+    const old = renderFixture(picture, "690 kr");
+    const changed = renderFixture(picture);
+    old.content = `const credited = ${JSON.stringify(url)};\n` + old.content;
+    changed.content = `const credited = ${JSON.stringify(url)};\n` + changed.content;
+    const request = photoFollowUp("Ändra priset till 790 kr.", changed);
+    const { content, path } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [old] }));
+    const [image] = collectJsxImageSources({ name: path, content }, { includeStockSlots: true });
+    expect(image.stockSlot?.credit?.source).toBe(url);
+    expect(content).toContain("Foto: Linje");
+    expect(content).toContain("790 kr");
+  });
+
   it("preserves an attached standalone credit through copy edits and clears it after a replacement or removal", async () => {
     const orderId = "Dwu85P9SOIk";
     const fetchMock = vi.fn(async (input: string | URL) => {

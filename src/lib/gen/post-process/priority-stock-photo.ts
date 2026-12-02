@@ -16,11 +16,11 @@ export function readStockPhotoRole(value: string | undefined): StockPhotoRole | 
   return value === "hero" || value === "gallery-lead" ? value : undefined;
 }
 
-const HERO_REQUEST = uWordRegex("hero(?:n|bild(?:en)?|[ -](?:bild(?:en)?|image|photo))?");
+const HERO_REQUEST = uWordRegex("hero(?:n|bild(?:en)?|[ -](?:bild(?:en)?|image|photo))?|huvudbild(?:en|er|erna)?|(?:main|primary)[ -](?:image|photo|picture)");
 const GALLERY_REQUEST = uWordRegex("gallery|galleri(?:et)?");
 const NEGATED_IMAGE_CHANGE = uWordRegex("ändra inte|byt inte|ersätt inte|uppdatera inte|rör inte|använd inte|välj inte|sök inte|leta inte|hitta inte|utan att (?:ändra|byta|ersätta)|do not|don't|without changing");
 const ROLE_PREFIX = /^\s*(?:for|för|till)\s+/iu;
-const ROLE_CONTINUATION = /^\s*(?:(?:the|to|till|in|i)\s+)?(?:hero(?:n|[ -]?(?:bild(?:en)?|image|photo))?|gallery|galleri(?:et)?)\s*$/iu;
+const ROLE_CONTINUATION = /^\s*(?:(?:the|to|till|in|i)\s+)?(?:hero(?:n|[ -]?(?:bild(?:en)?|image|photo))?|huvudbild(?:en|er|erna)?|(?:main|primary)[ -](?:image|photo|picture)|gallery|galleri(?:et)?)\s*$/iu;
 
 export function stockPhotoOrderClauses(order: string): string[] {
   return order.split(/[.!?;](?=\s|$)|\r?\n/u)

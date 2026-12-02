@@ -88,6 +88,8 @@ export function collectJsxImageSources(
   const source = createTsxSourceFile(`/image-source.${file.name.split(".").pop()}`, file.content);
   const refs: ImageSourceSpan[] = [];
   const elements: ts.JsxOpeningLikeElement[] = [];
+  const containerElements: ts.JsxElement[] = [];
+  const creditElements: Array<ts.JsxElement | ts.JsxSelfClosingElement> = [];
   const identifiers: ts.Identifier[] = [];
   const declarations: ts.VariableDeclaration[] = [];
   const unresolvedCredits = new Set<number>();
@@ -99,13 +101,8 @@ export function collectJsxImageSources(
       elements.push(node);
     }
     if (ts.isIdentifier(node)) identifiers.push(node);
-    if (containers && ts.isJsxElement(node)) {
-      containers.push({ key: containerKey(node), end: node.closingElement.getStart(source) });
-    }
-    if (stockCredits) {
-      const credit = readStockCredit(node);
-      if (credit) stockCredits.push(credit);
-    }
+    if (containers && ts.isJsxElement(node)) containerElements.push(node);
+    if (stockCredits && (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node))) creditElements.push(node);
     if (ts.isVariableDeclaration(node) && node.initializer && ts.isIdentifier(node.name) &&
         /(?:image|photo|picture|thumbnail|poster|logo)(?:url|src)?$/i.test(node.name.text)) {
       declarations.push(node);
@@ -444,6 +441,10 @@ export function collectJsxImageSources(
     };
   }
 
+  for (const element of creditElements) {
+    const credit = readStockCredit(element);
+    if (credit) stockCredits?.push(credit);
+  }
   for (const element of elements) {
     const src = jsxAttribute(element, "src");
     const initializer = src?.initializer;
@@ -480,8 +481,9 @@ export function collectJsxImageSources(
   for (const credit of stockCredits ?? []) {
     if (unresolvedCredits.has(credit.start)) credit.hasUnresolvedImage = true;
   }
-  for (const container of containers ?? []) {
-    if (unresolvedContainers.has(container.end)) container.hasUnresolvedImage = true;
+  for (const element of containerElements) {
+    const end = element.closingElement.getStart(source);
+    containers?.push({ key: containerKey(element), end, hasUnresolvedImage: unresolvedContainers.has(end) });
   }
 
   // Preserve replay for a standalone legacy scalar only when it has no
