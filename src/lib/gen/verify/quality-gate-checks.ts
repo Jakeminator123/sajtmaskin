@@ -7,8 +7,9 @@
  *     Runs on preview-host right after F2 generation via the client's
  *     `runTier2VerifyLane` in `post-checks.ts`. Also used by background
  *     `triggerServerVerification` after finalize. Since 2026-04-23:
- *     `typecheck` only in F2 (`designPreview`). `build` is reserved for
- *     F3 (`integrationsBuild`) where integrations must pass full build/lint.
+ *     Requests `typecheck` by default in F2 (`designPreview`). The
+ *     server gate resolves that request to a real build for Next
+ *     projects made solely of JavaScript. F3 keeps its full build.
  *
  *  2. **Integrations build lane** (`INTEGRATIONS_BUILD_QUALITY_GATE_CHECKS`):
  *     Used for F3 ("bygg integrationer") and deploy-promotion paths.
@@ -41,7 +42,7 @@ const qualityGateTiers = getQualityGateTiersFromManifest();
 // Defaults match the manifest baseline.
 //
 // 2026-04-23 change — F2 `designPreview` reduced to `typecheck` only.
-// F2 remains typecheck-only and keeps its render-first Advisory semantics.
+// The F2 typecheck keeps its render-first Advisory semantics.
 // F3 (`integrationsBuild`) is the single authoritative VM ReleaseGate:
 // typecheck first, then the full Next build.
 //

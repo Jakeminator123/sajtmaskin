@@ -1,4 +1,9 @@
-import { emailLiterals, readCustomerContactOrder } from "@/lib/builder/customer-contact-order";
+import { load } from "cheerio";
+import ts from "typescript";
+import { createTsxSourceFile } from "@/lib/gen/autofix/rules/import-binding-ast";
+import {
+  emailLiterals, normalizeTelephone, orderedPhoneLiterals, phoneLiterals, readCustomerContactOrder,
+} from "@/lib/builder/customer-contact-order";
 import { assessCustomerMotion, createCustomerMotionPlan, type CustomerMotionEvidence, type CustomerMotionPlan } from "./customer-motion-contract";
 
 export type CustomerRenderCheck = {
@@ -671,7 +676,39 @@ export function requiredContactLiterals(prompt: string): string[] {
   return Array.from(new Set([
     ...preservedContactLiterals(prompt).filter((address) => !order.suppresses(address)),
     ...order.visible.map(({ address }) => address.toLowerCase()),
+    ...orderedPhoneLiterals(prompt),
   ]));
+}
+
+function telephoneLinks(path: string, content: string): Set<string> {
+  const links = new Set<string>();
+  if (!/tel:/i.test(content)) return links;
+  const record = (href: string | undefined) => {
+    const target = href?.trim();
+    if (target && /^tel:/i.test(target)) links.add(normalizeTelephone(target.slice(4)));
+  };
+  if (/\.html?$/i.test(path)) {
+    const page = load(content);
+    page("a[href], area[href]").each((_, node) => record(page(node).attr("href")));
+  } else if (/\.[cm]?[jt]sx?$/i.test(path)) {
+    const source = createTsxSourceFile(path, content);
+    const visit = (node: ts.Node) => {
+      if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+          /^(?:a|area|Link)$/.test(node.tagName.getText(source))) {
+        // A later explicit href wins. A subsequent spread may override it.
+        const attribute = node.attributes.properties.findLast((property) =>
+          ts.isJsxSpreadAttribute(property) || property.name.getText(source) === "href",
+        );
+        if (attribute && ts.isJsxAttribute(attribute) && attribute.initializer) {
+          const value = ts.isJsxExpression(attribute.initializer) ? attribute.initializer.expression : attribute.initializer;
+          if (value && (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value))) record(value.text);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return links;
 }
 
 export function customerContactRegressed(
@@ -681,12 +718,24 @@ export function customerContactRegressed(
 ): boolean {
   const protectedContacts = requiredContactLiterals(prompt);
   if (!protectedContacts.length) return false;
+  const protectedEmails = protectedContacts.filter((value) => value.includes("@"));
+  const protectedPhones = protectedContacts.filter((value) => !value.includes("@")).map(normalizeTelephone);
   const afterByPath = new Map(after.map((file) => [file.path, file.content]));
   return before.some((file) => {
+    const updated = afterByPath.get(file.path) ?? "";
     const previous = emailLiterals(file.content);
-    const current = new Set(emailLiterals(afterByPath.get(file.path) ?? ""));
+    const current = new Set(emailLiterals(updated));
     // A fixer should never delete this customer's contact while repairing a
     // different defect. Preserve its individual file placements.
-    return protectedContacts.some((email) => previous.includes(email) && !current.has(email));
+    if (protectedEmails.some((email) => previous.includes(email) && !current.has(email))) return true;
+    if (!protectedPhones.length) return false;
+    const beforePhones = new Set(phoneLiterals(file.content).map(normalizeTelephone));
+    const afterPhones = new Set(phoneLiterals(updated).map(normalizeTelephone));
+    const beforeLinks = telephoneLinks(file.path, file.content);
+    const afterLinks = beforeLinks.size ? telephoneLinks(file.path, updated) : beforeLinks;
+    return protectedPhones.some((phone) =>
+      (beforePhones.has(phone) && !afterPhones.has(phone)) ||
+      (beforeLinks.has(phone) && !afterLinks.has(phone)),
+    );
   });
 }

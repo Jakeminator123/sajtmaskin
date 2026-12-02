@@ -11,6 +11,72 @@ import {
 const address = "verkstad@tennochton.example";
 const tennInit = 'Bygg hela svenska startsidan för fiktiva Tenn & Ton, en liten verkstad i Malmö för analog ljudutrustning. Ge sajten ett eget redaktionellt uttryck inspirerat av restaurerade mätinstrument: varm elfenbensvit, mörkt kaffe, kopparaccent, monospaced detaljetiketter och tydlig typografi. En sida. Använd exakt en synlig huvudrubrik med texten "Ge din förstärkare ett andra liv". Ordmärket ska vara "Tenn & Ton". Menyn ska bestå av Tjänster, Så funkar det och Kontakt med ankare till faktiska sektioner. Knappen "Se hur vi jobbar" ska rulla till Så funkar det. Visa fakta i sina sektioner: felsökning från 399 kr, normalt besked inom 7–10 arbetsdagar, och kontakt via verkstad@tennochton.example. Visa en liten egen illustration av analog signal eller mätare om det hjälper designen. Håll allt på svenska och fungerande från mobil till desktop. Skapa inget formulär eller bokningssystem.';
 
+describe("explicit public telephone number", () => {
+  const phone = "+1 202 555 0147";
+  const next = "+1 202 555 0199";
+  const order = "Visa telefon " + phone + " som klickbar kontaktuppgift.";
+
+  it("uses only the explicitly assigned number in ordinary display and replacement wording", () => {
+    expect(requiredContactLiterals("Använd telefonnumret " + phone + ".")).toEqual([phone]);
+    expect(requiredContactLiterals("Ring oss på " + phone + ".")).toEqual([phone]);
+    expect(requiredContactLiterals("Visa telefon " + phone + " och ordernummer 123456789.")).toEqual([phone]);
+    expect(requiredContactLiterals("Byt telefonnumret från " + phone + " till " + next + ".")).toEqual([next]);
+    expect(requiredContactLiterals("Byt telefonnumret från " + phone + " till " + next + " med en diskret ikon.")).toEqual([next]);
+  });
+
+  it("binds a later telephone role to its own number", () => {
+    expect(requiredContactLiterals("Använd +1 202 555 0147 som klickbart telefonnummer på kontaktsidan.")).toEqual([phone]);
+    expect(requiredContactLiterals("Use " + phone + " as our public phone number and show order 123456789.")).toEqual([phone]);
+    expect(requiredContactLiterals("Byt från " + phone + " till " + next + " som vårt nya telefonnummer.")).toEqual([next]);
+  });
+
+  it.each([
+    "Ändra telefonnumret, nuvarande: " + phone,
+    "Byt telefonnumret: " + phone + " är det gamla numret.",
+    "Visa telefonnumret " + phone + ", men ta bort telefon +12025550147.",
+    "Visa telefonnumret " + phone + " bara i JSON-LD.",
+    "Lägg inte till telefon " + phone,
+    "Använd inte telefonnumret " + phone,
+    "Använd inte " + phone + " som klickbart telefonnummer.",
+    "Använd " + phone + " som exempel på ett telefonnummer.",
+    "Ersätt kontaktformuläret med bara e-post och inget telefonnummer " + phone,
+    "På referenssajten står telefon " + phone + ".",
+    "Visa ordernummer 123456789 och behåll övriga kontaktuppgifter.",
+  ])("excludes old, negative and ungrounded values (%s)", (prompt) => {
+    expect(requiredContactLiterals(prompt)).toEqual([]);
+  });
+
+  it("protects the existing correct phone link while allowing a broken destination to be repaired", () => {
+    const correct = { path: "app/page.jsx", content: `<a href="tel:+12025550147">${phone}</a>` };
+    const wrong = { ...correct, content: correct.content.replace("+12025550147", "+12025550199") };
+    const differentlyFormatted = { ...correct, content: correct.content.replace("+12025550147", "+1-202-555-0147") };
+    expect(customerContactRegressed(order, [correct], [wrong])).toBe(true);
+    expect(customerContactRegressed(order, [wrong], [correct])).toBe(false);
+    expect(customerContactRegressed(order, [correct], [differentlyFormatted])).toBe(false);
+    expect(customerContactRegressed(order, [correct], [])).toBe(true);
+    expect(customerContactRegressed("Ändra rubriken.", [correct], [])).toBe(false);
+  });
+
+  it.each([
+    ["app/page.jsx", '<a href="tel:+12025550147">Rätt nummer</a>',
+      `<a data-href="tel:+12025550147" href="tel:+12025550199">${phone}</a>`],
+    ["app/page.tsx", "<Link href={`tel:+12025550147`}>Rätt nummer</Link>",
+      `<Link data-href="tel:+12025550147" href={'tel:+12025550199'}>${phone}</Link>`],
+    ["app/page.js", "<a href={'tel:+12025550147'}>Rätt nummer</a>",
+      `<a title={'href="tel:+12025550147"'} href={'tel:+12025550199'}>${phone}</a>`],
+    ["public/contact.html", "<a HREF=tel:+12025550147>Rätt nummer</a>",
+      `<!-- <a href="tel:+12025550147">Gammal mall</a> --><a data-href="tel:+12025550147" href="tel:+12025550199">${phone}</a>`],
+  ])("claims only a real static href for %s", (path, working, deceptive) => {
+    const correct = { path, content: working.replace("Rätt nummer", phone) };
+    const wrong = { path, content: deceptive };
+    expect(customerContactRegressed(order, [correct], [wrong])).toBe(true);
+    expect(customerContactRegressed(order, [wrong], [correct])).toBe(false);
+    expect(customerContactRegressed(order, [wrong], [{
+      ...wrong, content: `<a href="tel:+12025550199">${phone}</a>`,
+    }])).toBe(false);
+  });
+});
+
 describe("explicit public contact address", () => {
   it("uses the exact Tenn & Ton init order for the prompt and the rendered checklist", () => {
     const prompt = formatCustomerContactOrderForPrompt(tennInit, ["kontakt via " + address]);
