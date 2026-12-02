@@ -6,13 +6,13 @@
 > Source: `src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities`
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
-<!-- source-fingerprint: validated dossier registry sha256:172a0c93e5815983 -->
+<!-- source-fingerprint: validated dossier registry sha256:7cea5d60dd215cb0 -->
 <!-- source-fingerprint: src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities sha256:4c270839b579be81 -->
-<!-- source-fingerprint: src/lib/builder/dossier-groups.ts#resolveDossierGroup sha256:2187455b4ca28fdb -->
+<!-- source-fingerprint: src/lib/builder/dossier-groups.ts#resolveDossierGroup sha256:66fc185148746e77 -->
 
 # Capabilities
 
-This index contains 22 capabilities derived from 24 validated dossier manifests.
+This index contains 25 capabilities derived from 27 validated dossier manifests.
 Capability is the selection key. Dossier groups are presentation only. Designläge disposition and the integrationsbygge/build-server contract are independent: Analytics is currently planned in designläge while having no build/server requirement.
 Canonical owners: dossier manifest `capability`; `resolveDossierGroup()` for presentation groups; `getF2MutedIntegrationCapabilities()` for designläge disposition; `dossierRequiresF3()` for the build/server contract.
 
@@ -25,6 +25,7 @@ Canonical owners: dossier manifest `capability`; `resolveDossierGroup()` for pre
 | `media` (Media & galleri)        | `carousel`             | Available          | `embla-carousel`                      | `embla-carousel`            | `soft`  | `none`              | —                              |
 | `search-maps` (Sök & karta)      | `command-palette`      | Available          | `cmdk-command-palette`                | `cmdk-command-palette`      | `soft`  | `none`              | —                              |
 | `contact` (Kontakt & utskick)    | `contact-form`         | Planned (deferred) | `resend-contact-form`                 | `resend-contact-form`       | `hard`  | `success`           | `resend-contact-form`          |
+| `data-content` (Data & innehåll) | `content-comparison`   | Available          | `content-comparison`                  | `content-comparison`        | `soft`  | `none`              | —                              |
 | `interactive` (Interaktivt & 3D) | `dashboard-charts`     | Available          | `dashboard-charts`                    | `dashboard-charts`          | `soft`  | `none`              | —                              |
 | `data-content` (Data & innehåll) | `database`             | Planned (deferred) | `postgres-drizzle`                    | `postgres-drizzle`          | `hard`  | `seed`              | `postgres-drizzle`             |
 | `media` (Media & galleri)        | `gallery-lightbox`     | Available          | `gallery-lightbox`                    | `gallery-lightbox`          | `soft`  | `none`              | —                              |
@@ -35,6 +36,8 @@ Canonical owners: dossier manifest `capability`; `resolveDossierGroup()` for pre
 | `commerce` (Betalning & handel)  | `payments`             | Planned (deferred) | `stripe-checkout`                     | `stripe-checkout`           | `hard`  | `visual`            | `stripe-checkout`              |
 | `interactive` (Interaktivt & 3D) | `physics-2d`           | Available          | `matter-physics-2d`                   | `matter-physics-2d`         | `soft`  | `none`              | —                              |
 | `interactive` (Interaktivt & 3D) | `physics-3d`           | Available          | `three-fiber-physics`                 | `three-fiber-physics`       | `soft`  | `none`              | —                              |
+| `interactive` (Interaktivt & 3D) | `playable-piano`       | Available          | `playable-piano`                      | `playable-piano`            | `soft`  | `none`              | —                              |
+| `data-content` (Data & innehåll) | `reading-progress`     | Available          | `reading-progress`                    | `reading-progress`          | `soft`  | `none`              | —                              |
 | `interactive` (Interaktivt & 3D) | `scroll-story`         | Available          | `scroll-story-orchestrator`           | `scroll-story-orchestrator` | `soft`  | `none`              | —                              |
 | `search-maps` (Sök & karta)      | `site-search`          | Available          | `local-site-search`                   | `local-site-search`         | `soft`  | `none`              | —                              |
 | `interactive` (Interaktivt & 3D) | `spatial-canvas`       | Available          | `xyflow-spatial-canvas`               | `xyflow-spatial-canvas`     | `soft`  | `none`              | —                              |
