@@ -11,6 +11,11 @@ const DIAL_INSTRUCTION = String.raw`(?<![\p{L}\d])(?:ring(?:a)?\s+(?:oss|mig)\s+
 const PHONE_VALUE = new RegExp(PHONE_FIELD, "iu");
 const PHONE_VIA = new RegExp(DIAL_INSTRUCTION, "iu");
 const PHONE_LABEL = new RegExp(`(?:${PHONE_FIELD}|${DIAL_INSTRUCTION})` + String.raw`\.?\s*(?:(?:är|is)\s+)?[:–-]?\s*["'“]?\s*$`, "iu");
+const PHONE_ROLE_AFTER = new RegExp(
+  String.raw`^["'”]?\s+(?:som|as)\s+(?:(?:ett?|vårt|mitt|ert|sajtens|a|an|the|our)\s+)?(?:(?:klickbar[at]?|publik[at]?|synlig[at]?|ny(?:tt|a)?|clickable|public|visible|new)\s+)*` +
+  PHONE_FIELD,
+  "iu",
+);
 const PHONE_DIRECTIVE = /(?<![\p{L}\d])(?:använd|ange|sätt|behåll|use|set|keep)\b/iu;
 const NEGATED_PHONE_DISPLAY = /(?<![\p{L}\d])(?:lägg\s+inte\s+till|(?:länka|publicera|använd|ange|sätt|behåll)\s+inte|(?:do not|don['’]t)\s+(?:add|display|include|link|use|set|keep)|(?:ingen|inget|utan|no|without)\s+(?:telefon(?:nummer)?|phone(?: number)?))\b/iu;
 const CONTACT_VALUE = /kontakt(?:mejl|mail|adress)|e-?post(?:adress)?|mejl(?:adress|en)?|mail(?:adress|en)?|\bemail(?: address)?\b|contact (?:email|address)/i;
@@ -56,7 +61,11 @@ function explicitlyDisplaysEmail(text: string): boolean {
 }
 
 function labeledPhones(text: string, values: readonly string[]): string[] {
-  return values.filter((value) => PHONE_LABEL.test(text.slice(0, text.indexOf(value))));
+  return values.filter((value) => {
+    const start = text.indexOf(value);
+    return PHONE_LABEL.test(text.slice(0, start)) ||
+      PHONE_ROLE_AFTER.test(text.slice(start + value.length));
+  });
 }
 
 function phoneReplacementDestinations(clause: string, replacements: RegExpExecArray[]): string[] {

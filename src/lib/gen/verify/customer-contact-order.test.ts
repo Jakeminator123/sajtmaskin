@@ -24,6 +24,12 @@ describe("explicit public telephone number", () => {
     expect(requiredContactLiterals("Byt telefonnumret från " + phone + " till " + next + " med en diskret ikon.")).toEqual([next]);
   });
 
+  it("binds a later telephone role to its own number", () => {
+    expect(requiredContactLiterals("Använd +1 202 555 0147 som klickbart telefonnummer på kontaktsidan.")).toEqual([phone]);
+    expect(requiredContactLiterals("Use " + phone + " as our public phone number and show order 123456789.")).toEqual([phone]);
+    expect(requiredContactLiterals("Byt från " + phone + " till " + next + " som vårt nya telefonnummer.")).toEqual([next]);
+  });
+
   it.each([
     "Ändra telefonnumret, nuvarande: " + phone,
     "Byt telefonnumret: " + phone + " är det gamla numret.",
@@ -31,6 +37,8 @@ describe("explicit public telephone number", () => {
     "Visa telefonnumret " + phone + " bara i JSON-LD.",
     "Lägg inte till telefon " + phone,
     "Använd inte telefonnumret " + phone,
+    "Använd inte " + phone + " som klickbart telefonnummer.",
+    "Använd " + phone + " som exempel på ett telefonnummer.",
     "Ersätt kontaktformuläret med bara e-post och inget telefonnummer " + phone,
     "På referenssajten står telefon " + phone + ".",
     "Visa ordernummer 123456789 och behåll övriga kontaktuppgifter.",
@@ -47,6 +55,25 @@ describe("explicit public telephone number", () => {
     expect(customerContactRegressed(order, [correct], [differentlyFormatted])).toBe(false);
     expect(customerContactRegressed(order, [correct], [])).toBe(true);
     expect(customerContactRegressed("Ändra rubriken.", [correct], [])).toBe(false);
+  });
+
+  it.each([
+    ["app/page.jsx", '<a href="tel:+12025550147">Rätt nummer</a>',
+      `<a data-href="tel:+12025550147" href="tel:+12025550199">${phone}</a>`],
+    ["app/page.tsx", "<Link href={`tel:+12025550147`}>Rätt nummer</Link>",
+      `<Link data-href="tel:+12025550147" href={'tel:+12025550199'}>${phone}</Link>`],
+    ["app/page.js", "<a href={'tel:+12025550147'}>Rätt nummer</a>",
+      `<a title={'href="tel:+12025550147"'} href={'tel:+12025550199'}>${phone}</a>`],
+    ["public/contact.html", "<a HREF=tel:+12025550147>Rätt nummer</a>",
+      `<!-- <a href="tel:+12025550147">Gammal mall</a> --><a data-href="tel:+12025550147" href="tel:+12025550199">${phone}</a>`],
+  ])("claims only a real static href for %s", (path, working, deceptive) => {
+    const correct = { path, content: working.replace("Rätt nummer", phone) };
+    const wrong = { path, content: deceptive };
+    expect(customerContactRegressed(order, [correct], [wrong])).toBe(true);
+    expect(customerContactRegressed(order, [wrong], [correct])).toBe(false);
+    expect(customerContactRegressed(order, [wrong], [{
+      ...wrong, content: `<a href="tel:+12025550199">${phone}</a>`,
+    }])).toBe(false);
   });
 });
 

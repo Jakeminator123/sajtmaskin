@@ -199,6 +199,16 @@ describe("runVerifierPass LLM availability receipt", () => {
     expect(String(generateObject.mock.calls[2]?.[0].prompt)).not.toContain("requested by the customer");
   });
 
+  it("carries a telephone role stated after the literal into the real verifier request", async () => {
+    const protectedContacts = requiredContactLiterals("Använd +1 202 555 0147 som klickbart telefonnummer på kontaktsidan.");
+    generateObject.mockResolvedValueOnce({ object: { blocking: [], quality: [] }, usage: {} });
+
+    await runVerifierPass(CLEAN_PAGE, { resolvedTier: "max", protectedContacts });
+
+    expect(protectedContacts).toEqual(["+1 202 555 0147"]);
+    expect(String(generateObject.mock.calls[0]?.[0].prompt)).toContain(JSON.stringify(protectedContacts));
+  });
+
   it.each([
     { previewPolicy: "fidelity2", toaster: "vendored", files: APP_TOASTER_FILES },
     { previewPolicy: "fidelity2", toaster: "direct", files: [APP_DIRECT_TOASTER] },
