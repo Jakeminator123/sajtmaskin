@@ -47,6 +47,12 @@
       "maxLength": 60,
       "description": "Human-readable display name (e.g. 'Corporate Grid', 'Warm Local')."
     },
+    "optionalDossierIds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+      "description": "Optional dossier choices in addition to those inherited from the scaffold."
+    },
     "description": {
       "type": "string",
       "maxLength": 500,
