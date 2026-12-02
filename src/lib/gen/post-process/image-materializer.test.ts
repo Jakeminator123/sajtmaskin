@@ -10,6 +10,7 @@ vi.mock("@/lib/config", () => ({
 }));
 
 import { materializeImages } from "./image-materializer";
+import { STOCK_PHOTO_FALLBACK } from "./priority-stock-photo";
 
 const originalFetch = global.fetch;
 
@@ -298,5 +299,68 @@ describe("materializeImages", () => {
 
     expect(result.content).toContain("https://images.unsplash.com/photo-safe");
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("evil.example"))).toBe(false);
+  });
+
+  const heroPhoto = "/placeholder.svg?role=hero&width=1440&height=900&mobileWidth=375&mobileHeight=500&text=choir+rehearsal+room&avoid=concert+audience+stage+performance";
+  const photo = (slug: string, alt_description: string, width = 3000, height = 2200) => ({
+    urls: { raw: `https://images.unsplash.com/photo-${slug}?ixid=sample` },
+    alt_description, width, height,
+    user: { name: "Anna Olsson", links: { html: "https://unsplash.com/@anna" } },
+  });
+
+  it("compares the preferred ID, setting and feasible mobile crops before selecting a hero", async () => {
+    const fetchMock = vi.fn(async (input: string | URL, options?: RequestInit) => {
+      const url = new URL(input);
+      if (url.pathname === "/photos/preferred-id") {
+        return Response.json(photo("audience", "Concert audience at a choir rehearsal event"));
+      }
+      if (url.pathname === "/search/photos") {
+        return Response.json({ results: [
+          photo("audience", "Concert audience at a choir rehearsal event"),
+          photo("panorama", "Choir rehearsal room", 9000, 900),
+          photo("rehearsal", "Choir rehearsal in a small rehearsal room"),
+        ]});
+      }
+      expect(options?.headers).toEqual({ Range: "bytes=0-63" });
+      return new Response(Uint8Array.of(0xff, 0xd8, 0xff, ...Array(9).fill(0)), {
+        headers: { "content-type": "image/jpeg" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const input = `<img src="${heroPhoto}&preferred=preferred-id" alt="Körrepetition" />`;
+    const result = await materializeImages(input);
+    expect(result).toMatchObject({ searchHitCount: 1, fallbackCount: 0 });
+    expect(result.content).toContain("photo-rehearsal?ixid=sample&w=1440&fit=max&q=80");
+    const calls = fetchMock.mock.calls.map(([url]) => new URL(url).pathname);
+    expect(calls).toEqual(["/photos/preferred-id", "/search/photos", "/photo-rehearsal"]);
+  });
+
+  it.each(["no results", "broken source"] as const)("uses local fallback for %s", async (scenario) => {
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      if (String(input).includes("/search/photos")) {
+        return Response.json({ results: scenario === "no results" ? [] : [
+          photo("broken", "Choir rehearsal in a small room"),
+        ]});
+      }
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await materializeImages(`<img src="${heroPhoto}" alt="Körrepetition" />`);
+    expect(result).toMatchObject({ searchHitCount: 0, fallbackCount: 1 });
+    expect(result.content).toContain(STOCK_PHOTO_FALLBACK);
+    expect(result.content).not.toContain("images.unsplash.com");
+    expect(result.resolvedUrls.size).toBe(0);
+  });
+
+  it("prioritizes the opening ahead of secondary photos and caps provider calls per build", async () => {
+    const input = [
+      '<img src="/placeholder.svg?text=secondary" />',
+      `<img src="${heroPhoto}" />`,
+      `<img src="${heroPhoto.replace("role=hero", "role=gallery-lead")}&mood=warm" />`,
+      `<img src="${heroPhoto}&mood=dramatic" />`,
+    ].join("\n");
+    const result = await materializeImages(input, { maxReplacements: 2 });
+    expect(result).toMatchObject({ skippedCount: 1, fallbackCount: 3 });
+    expect(vi.mocked(global.fetch).mock.calls.filter(([url]) => String(url).includes("/search/photos"))).toHaveLength(2);
   });
 });

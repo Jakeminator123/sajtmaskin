@@ -32,10 +32,16 @@ import { runAutoFix } from "@/lib/gen/autofix/pipeline";
 import { customerContactRegressed, requiredContactLiterals } from "@/lib/gen/verify/customer-render-evidence";
 import { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { validateAndFix } from "@/lib/gen/autofix/validate-and-fix";
-import { materializeImages } from "@/lib/gen/post-process/image-materializer";
+import { materializeImages, type MaterializeResult } from "@/lib/gen/post-process/image-materializer";
+import {
+  addStockPhotoCredits,
+  applyStockPhotoFallback,
+  markDirectPriorityStockPhotos,
+  preserveCopyEditPhotos,
+} from "@/lib/gen/post-process/stock-photo-sources";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { devLogAppend } from "@/lib/logging/dev-log";
-import { applyKnownImageReplacementsToContent } from "@/lib/utils/image-validator";
+import { applyKnownImageReplacementsToContent, type KnownImageReplacementMap } from "@/lib/utils/image-validator";
 import { createFinalizeStepTelemetry } from "./step-telemetry";
 import {
   ensureNonEmptyGenerationContent,
@@ -297,8 +303,14 @@ export async function runFinalizeFastPath(params: {
     stage: "after_validation",
   });
 
+  const isCopyFollowUp = buildSpec?.generationMode === "followUp" && buildSpec.changeScope === "copy";
+  if (isCopyFollowUp) {
+    contentForVersion = preserveCopyEditPhotos(contentForVersion, previousFiles ?? [], originalPrompt);
+  }
+
+  let knownImageReplacements: KnownImageReplacementMap = {};
   try {
-    const knownImageReplacements = await chatRepo.getKnownBrokenImageReplacements(chatId);
+    knownImageReplacements = await chatRepo.getKnownBrokenImageReplacements(chatId);
     const knownImageHeal = applyKnownImageReplacementsToContent(
       contentForVersion,
       knownImageReplacements,
@@ -317,12 +329,17 @@ export async function runFinalizeFastPath(params: {
   }
 
   // ── Phase 2: materialize images (deep path only) ────────────────────────
+  let stockPhotoCredits: MaterializeResult["credits"] | undefined;
   if (finalizePath.runDeepPath) {
     const imageStartedAt = Date.now();
     const maxReplacements = resolveImageMaterializationLimit(buildSpec);
     onProgress?.("materialize_images", { phase: "start" });
     try {
-      const imgResult = await materializeImages(contentForVersion, { maxReplacements });
+      const candidates = markDirectPriorityStockPhotos(contentForVersion, previousFiles, originalPrompt);
+      const imgResult = await materializeImages(candidates, {
+        maxReplacements,
+        originalPrompt,
+      });
       const imageCounts = {
         replacedCount: imgResult.replacedCount,
         searchHitCount: imgResult.searchHitCount,
@@ -330,7 +347,8 @@ export async function runFinalizeFastPath(params: {
         skippedCount: imgResult.skippedCount,
       };
       if (imgResult.replacedCount > 0) {
-        contentForVersion = imgResult.content;
+        contentForVersion = applyStockPhotoFallback(imgResult.content);
+        stockPhotoCredits = imgResult.credits;
         devLogAppend("in-progress", {
           type: "image-materialization",
           chatId,
@@ -358,6 +376,7 @@ export async function runFinalizeFastPath(params: {
       reason: finalizePath.reason,
     });
   }
+  contentForVersion = addStockPhotoCredits(contentForVersion, stockPhotoCredits);
 
   // ── Phase 3: verifier pass (+ optional LLM-fixer rerun) ─────────────────
   const verifierTier = resolvedTier ?? "pro";
@@ -428,7 +447,14 @@ export async function runFinalizeFastPath(params: {
       const currentFiles = JSON.parse(preflightOutcome.filesJson) as CodeFile[];
       // The model sees env keys only. Never replace persisted env bytes with
       // that redacted view, or accept model-written values as configured secrets.
-      const repairedFiles = parseCodeProject(repairedContent).files.filter((file) => !isEnvArtifactPath(file.path));
+      // Copy repair starts from the photo already selected and credited in the
+      // prepared candidate, including a source that changed during this turn.
+      const repairWithSavedPhotos = isCopyFollowUp
+        ? preserveCopyEditPhotos(repairedContent, currentFiles)
+        : repairedContent;
+      const healedRepair = applyKnownImageReplacementsToContent(repairWithSavedPhotos, knownImageReplacements);
+      const repairedFiles = parseCodeProject(addStockPhotoCredits(healedRepair.content, stockPhotoCredits)).files
+        .filter((file) => !isEnvArtifactPath(file.path));
       const emittedFiles = updateEmittedFilesAfterRepair(
         preflightOutcome.emittedFiles, currentFiles, repairedFiles, source,
       );

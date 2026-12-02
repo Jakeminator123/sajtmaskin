@@ -68,6 +68,8 @@ function looksLikeImageUrl(rawUrl: string): boolean {
 
   if (u.protocol !== "http:" && u.protocol !== "https:") return false;
   const host = u.hostname.toLowerCase();
+  // Keep Unsplash images on the original CDN for view tracking.
+  if (host === "images.unsplash.com") return false;
   if (host.includes(".blob.vercel-storage.com")) return false;
   if (host === "localhost" || host === "127.0.0.1") return false;
   const path = u.pathname.toLowerCase();
