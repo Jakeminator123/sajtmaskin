@@ -6,10 +6,13 @@ import { isHostedBookingSection } from "../route-plan/planning-helpers";
 // Presentation vocabulary includes a restaurant's "Boka bord" CTA, even
 // though that wording alone is not a request for an appointment provider.
 const BOOKING_DIRECTION = /(?<![\p{L}\p{N}])(?:boka|(?:online|tids|bords)?bokning(?:ar(?:na)?|en|s(?:formulär(?:et)?|knapp(?:en)?|kalender(?:n)?|sida(?:n)?|system(?:et)?|flöde(?:t)?|funktion(?:en)?))?|reservera|reservations?|reservations?form|reserve|bookings?|appointments?|book\s+(?:now|online|a(?:n)?\s+(?:table|room|appointment)|your\s+\w+)|cal\.com)(?![\p{L}\p{N}])/iu;
+// Mask only the phone action. A separate web booking instruction in the
+// same field must still reach the exclusion filter.
+const BOOK_BY_PHONE = /(?<!\p{L})(?:(?:boka|reservera)(?:\s+(?:bord|tid|rum))?\s+(?:via|per|på)\s+telefon(?:en)?|(?:book|reserve)(?:\s+(?:an?\s+)?(?:table|room|appointment))?\s+(?:by|via|over the)\s+phone)(?!\p{L})(?!\s+(?:eller|or)\s+(?:online|på webben|on (?:our|the) (?:website|site)))/giu;
 
 export function proposesBooking(value: unknown): boolean {
   if (typeof value !== "string") return false;
-  const wording = withoutEmailLiterals(value);
+  const wording = withoutEmailLiterals(value).replace(BOOK_BY_PHONE, "");
   return BOOKING_DIRECTION.test(wording) && !isTermFullyNegated(wording, BOOKING_DIRECTION);
 }
 
@@ -25,7 +28,7 @@ const VISITOR_BOOKING = /(?<!\p{L})(?:besökare|gäster|kunder|du|visitors|guest
 const BOOKING_VERB = /(?<!\p{L})(?:boka|reservera|book|reserve)(?!\p{L})/iu;
 const WEB_DESTINATION = /(?<!\p{L})(?:på (?:webben|(?:vår |den här )?(?:webbplats(?:en)?|hemsida(?:n)?|sajt(?:en)?))|här på sidan|online|on (?:this|our|the) (?:website|site))(?!\p{L})/iu;
 const EXTERNAL_CUSTOMER = /^(?:vår kund|våra kunder|our (?:clients?|customers?))(?!\p{L})|(?<!\p{L})(?:på|on) (?:kundens|kundernas|deras|their) (?:egen |egna |own )?(?:webbplats|hemsida|sajt|website|site)(?!\p{L})/iu;
-const COPY_CLAUSES = /(?<=[.!?;])\s+|\n+|(?:\s+[–—-]\s+|,\s*|\s+(?:och|and)\s+)(?=(?:boka|reservera|book|reserve|lägg till|skapa|placera|add|create|show)\s)/iu;
+const COPY_CLAUSES = /(?<=[.!?;])\s+|\n+|(?:\s+[–—-]\s+|,\s*|\s+(?:och|and|eller|or)\s+)(?=(?:boka|reservera|book|reserve|lägg till|skapa|placera|add|create|show)\s)/iu;
 const OWNED_FIELDS = new Set(["brandName", "path", "avoid", "customerIntent", "requestedCapabilities", "designCompositions"]);
 
 function isBookingInterfaceCopy(sentence: string) {
@@ -75,11 +78,20 @@ function projectBookingFreeBrief(brief: Record<string, unknown> | null, excluded
   return project(brief, "") as Record<string, unknown>;
 }
 
+export function imagesRemovedFrom(decisions: readonly CustomerDesignDecision[], route: "/" | null) {
+  const choice = decisions.findLast(decision => decision.aspect === "imagery" && decision.action !== "preserve" &&
+    !decision.section && (decision.route === null || decision.route === route));
+  return choice?.action === "remove";
+}
+
 /** Project speculative brief values once for planning, codegen and stream metadata. */
 export function projectDesignBrief(
   brief: Record<string, unknown> | null, excluded: readonly string[], decisions: readonly CustomerDesignDecision[],
 ) {
-  const projected = projectBookingFreeBrief(brief, excluded);
+  let projected = projectBookingFreeBrief(brief, excluded);
+  if (projected?.imagery && imagesRemovedFrom(decisions, null)) {
+    projected = { ...projected, imagery: { needsImages: false } };
+  }
   const visual = projected?.visualDirection;
   if (!visual || typeof visual !== "object" || !decisions.some(({ aspect }) =>
       aspect === "typography" || aspect === "palette")) return projected;

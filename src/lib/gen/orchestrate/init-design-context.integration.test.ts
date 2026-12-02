@@ -103,6 +103,7 @@ const output = execFileSync(
       sectionOrder: ["Meny", "Boka bord"], rhythm: "Leda ögat mot bokningsformuläret", signature: "En Boka bord-knapp" };
     const business = "Vi utvecklar bokningssystem åt restauranger.";
     const customerFact = "Vår kund Kajkrogen berättar att gäster kan boka bord på deras egen webbplats.";
+    const phone = "Boka bord via telefon 08-123 45 67.";
     const productSection = { type: "features", heading: "Våra bokningssystem",
       bullets: ["Integration med kassasystem", "Support dygnet runt", business] };
     const bookingCta = { type: "cta", heading: "Boka bord i kväll", bullets: ["Välj ditt bord"] };
@@ -112,7 +113,7 @@ const output = execFileSync(
     const badBrief = { brandName: "Kajkrogen", domainProfile: "restaurant", primaryCallToAction: "Boka bord",
       oneSentencePitch: [business, ...pitchActions, customerFact].join(" "),
       mustHave: ["E-post: bokning@kajkrogen.se", "Lägg till ett bokningsformulär"],
-      pages: [{ path: "/", sections: [{ type: "kontakt", heading: "Kontakt", bullets: ["Email: booking@example.com"] },
+      pages: [{ path: "/", sections: [{ type: "kontakt", heading: "Kontakt", bullets: ["Email: booking@example.com", phone + " Boka bord på webben."] },
         { ...productSection, bullets: [...productSection.bullets, "Bokningsknapp", "Cal.com", "Lägg till ett bokningsformulär"] },
         bookingCta, shortCta, hostedScheduler] }],
       uiNotes: { interactions: ["Knapp i menyn: Boka bord.", "Öppna veckans meny."], components: ["Bokningsknapp"] },
@@ -143,6 +144,11 @@ const output = execFileSync(
         keptInteraction: base.effectiveBrief.uiNotes.interactions,
         keptVeto: base.effectiveBrief.avoid,
         contacts: ["bokning@kajkrogen.se", "booking@example.com"].filter(email => final.engineSystemPrompt.includes(email)),
+        phoneInPrompt: final.engineSystemPrompt.includes(phone),
+        phoneBullet: base.effectiveBrief.pages[0].sections.find(s => s.heading === "Kontakt")?.bullets.at(-1),
+        inheritedCrop: final.engineSystemPrompt.includes("subject-aware image crop"),
+        inheritedOpening: final.engineSystemPrompt.includes("Lead with the relevant customer or brief image"),
+        suggestsDiningPhoto: final.engineSystemPrompt.includes("Matsalen i kvällsljus"),
         productSectionInPrompt: final.engineSystemPrompt.includes(
           "features — " + productSection.heading + ": " + productSection.bullets.join("; ")),
         productBullets: base.effectiveBrief.pages[0].sections.find(s => s.type === "features")?.bullets,
@@ -193,7 +199,20 @@ const output = execFileSync(
     const partial = await run({ ...follow, priorDesignPlan: joint.plan, rawPrompt: newFont, prompt: newFont,
       customerIntent: { ...intent, designDecisions: [replacement] } });
     const neutral = await run({ ...follow, priorDesignPlan: partial.plan });
-    console.log(JSON.stringify({ result, designChecks: { ordered, withoutIntent, upgraded, older, redesigned, allowed, footer, afterFont, later, unscopedFooter, partial, neutral } }));
+    const chooseImage = "Använd en bildledd öppning på startsidan.";
+    const chooseDecision = { ...refine, direction: "image-led", evidence: chooseImage, description: chooseImage };
+    const imageBase = await run({ ...initial, prompt: chooseImage, rawPrompt: chooseImage, brief: { ...badBrief, designCompositions: [] },
+      customerIntent: { ...intent, designDecisions: [chooseDecision] } });
+    async function removeImages(route, section, request) {
+      return run({ ...follow, priorDesignPlan: imageBase.plan, prompt: request, rawPrompt: request,
+        customerIntent: { ...intent, designDecisions: [{ action: "remove", aspect: "imagery", route, section,
+          description: request, evidence: request, direction: null }] } });
+    }
+    const removed = await removeImages(null, null, "Ta bort alla bilder från sajten.");
+    const afterRemoval = await run({ ...follow, priorDesignPlan: removed.plan });
+    const otherRoute = await removeImages("/besok", null, "Ta bort alla bilder på /besok.");
+    const footerImages = await removeImages("/", "sidfoten", "Ta bara bort bilderna i sidfoten.");
+    console.log(JSON.stringify({ result, designChecks: { ordered, withoutIntent, upgraded, older, redesigned, allowed, footer, afterFont, later, unscopedFooter, partial, neutral, imageBase, removed, afterRemoval, otherRoute, footerImages } }));
   })().catch(error => { console.error(error); process.exitCode = 1; });
 `,
     JSON.stringify(inputs),
@@ -225,6 +244,8 @@ describe("design and content precedence in the final init system prompt", () => 
       expect(turn.keptInteraction).toEqual(["Öppna veckans meny."]);
       expect(turn.keptVeto).toContain("Boka bord-knappar");
       expect(turn.contacts).toEqual(["bokning@kajkrogen.se", "booking@example.com"]);
+      expect(turn.phoneInPrompt).toBe(true);
+      expect(turn.phoneBullet).toBe("Boka bord via telefon 08-123 45 67.");
       expect(turn.includesBookingForm).toBe(false);
       expect(turn.productSectionInPrompt).toBe(true);
       expect(turn.productBullets).toEqual(["Integration med kassasystem", "Support dygnet runt", facts[0]]);
@@ -245,10 +266,32 @@ describe("design and content precedence in the final init system prompt", () => 
     expect(allowed.briefCTA).toBe("Boka bord");
     expect(allowed.pitchActionsInPrompt).toHaveLength(3);
     expect(allowed.pitchActionsInMetadata).toEqual(allowed.pitchActionsInPrompt);
+    expect(allowed.phoneBullet).toBe("Boka bord via telefon 08-123 45 67. Boka bord på webben.");
     expect(allowed.productSectionInPrompt).toBe(true);
     expect(allowed.productBullets).toContain("Bokningsknapp");
     expect(allowed.productBullets).toContain("Cal.com");
     expect(allowed.bookingSectionsInPrompt).toEqual(["Boka bord i kväll", "Boka", "Bokningskalender"]);
+  });
+
+  it("revises the saved home composition after a site-wide image removal and keeps a scoped removal local", () => {
+    const { imageBase, removed, afterRemoval, otherRoute, footerImages } = designChecks;
+    expect(imageBase.plan.composition.direction).toBe("image-led");
+    for (const turn of [removed, afterRemoval]) {
+      expect(turn.matchesSse).toBe(true);
+      expect(turn.plan.composition.direction).toBe("type-led");
+      expect(turn.plan.composition.primaryAction).toBe(imageBase.plan.composition.primaryAction);
+      expect(turn.plan.composition.sectionOrder).toEqual(imageBase.plan.composition.sectionOrder);
+      expect(turn.inheritedOpening).toBe(false);
+      expect(turn.inheritedCrop).toBe(false);
+      expect(turn.suggestsDiningPhoto).toBe(false);
+      expect(turn.plan.sectionDecisions).not.toContainEqual(expect.objectContaining({ direction: "image-led" }));
+    }
+    expect(afterRemoval.plan.revision).toBe(removed.plan.revision);
+    for (const turn of [otherRoute, footerImages]) {
+      expect(turn.plan.composition).toEqual(imageBase.plan.composition);
+      expect(turn.suggestsDiningPhoto).toBe(true);
+      expect(turn.inheritedCrop).toBe(true);
+    }
   });
 
   it("revises the mobile and visual direction together after a scoped composition change", () => {

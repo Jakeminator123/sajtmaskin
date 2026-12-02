@@ -8,7 +8,7 @@ import {
 } from "@/lib/builder/design-plan";
 import type { InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
 import type { DesignReferenceAsset } from "../system-prompt";
-import { proposesBooking } from "./design-exclusions";
+import { imagesRemovedFrom, proposesBooking } from "./design-exclusions";
 
 type PlanContents = Omit<DesignPlan, "revision">;
 
@@ -39,7 +39,9 @@ function fallbackCompositions(primaryAction: string, sections: string[], hasImag
       direction: "type-led",
       opening: "Lead with the strongest customer headline, arranged across an editorial grid.",
       primaryAction,
-      visualRole: "Use type scale and spacing to carry the opening. Use imagery below as supporting material when available.",
+      visualRole: hasImage
+        ? "Use type scale and spacing to carry the opening. Use imagery below as supporting material when available."
+        : "Use type scale and spacing to carry the opening.",
       mobile: "Read in a single column beginning with headline, supporting sentence and primary action.",
       sectionOrder,
       rhythm: "A spacious opening followed by tighter, quieter reading sections.",
@@ -173,8 +175,13 @@ export function resolveBuildDesignPlan(input: {
     .sort()
     .slice(0, 64);
   const excludeBooking = exclusions.includes("booking");
-  const decisions = mergeDecisions(prior?.sectionDecisions ?? [], input.decisions)
+  const merged = mergeDecisions(prior?.sectionDecisions ?? [], input.decisions)
     .filter((decision) => !excludeBooking || decision.action === "remove" || !proposesBooking(decision.description));
+  const imageExcluded = input.initChoices?.heroChoice?.kind === "none" || imagesRemovedFrom(merged, "/");
+  const siteImagesRemoved = imagesRemovedFrom(merged, null);
+  const decisions = imageExcluded
+    ? merged.filter(decision => !(decision.direction === "image-led" && changesHomeComposition(decision)))
+    : merged;
   const routes = input.routes.flatMap((route) => {
     const parsed = designRouteSchema.safeParse(route);
     return parsed.success ? [parsed.data] : [];
@@ -193,13 +200,17 @@ export function resolveBuildDesignPlan(input: {
   if (inherit) {
     const saved = prior?.composition;
     const sections = (saved?.sectionOrder ?? []).filter((section) => !excludeBooking || !proposesBooking(section));
-    const alternatives = fallbackCompositions(action, sections, true);
-    const targetDirection = direction ?? saved?.direction;
+    const alternatives = fallbackCompositions(action, sections, !imageExcluded);
+    const replaceImageOpening = imageExcluded && saved?.direction === "image-led";
+    const targetDirection = direction ?? (replaceImageOpening ? "type-led" : saved?.direction);
     const fallback = alternatives.find((option) => option.direction === targetDirection);
+    const inherited = replaceImageOpening ? fallback : saved;
     const composition = fallback && compositionChange
       ? { ...fallback, opening: compositionChange.description, sectionOrder: sections.length ? sections : fallback.sectionOrder }
-      : saved && fallback ? projectComposition(saved, fallback, excludeBooking) : null;
-    if (prior && !input.decisions.length && primaryAction === prior.primaryAction &&
+      : inherited && fallback ? projectComposition(inherited, fallback, excludeBooking) : null;
+    const savedAssets = prior?.assets ?? [];
+    const assets = siteImagesRemoved ? savedAssets.filter(asset => asset.kind === "figma") : savedAssets;
+    if (prior && !input.decisions.length && primaryAction === prior.primaryAction && assets.length === savedAssets.length &&
         JSON.stringify(composition) === JSON.stringify(prior.composition) &&
         JSON.stringify(decisions) === JSON.stringify(prior.sectionDecisions) &&
         JSON.stringify(exclusions) === JSON.stringify(prior.excludedCapabilities)) return prior;
@@ -211,7 +222,7 @@ export function resolveBuildDesignPlan(input: {
       site: prior?.site ?? null,
       primaryAction,
       routes,
-      assets: prior?.assets ?? [],
+      assets,
     });
   }
   if (!input.considerCompositions && !input.brief && !decisions.length && !exclusions.length) return undefined;
@@ -228,10 +239,8 @@ export function resolveBuildDesignPlan(input: {
     }),
     ...subjects.map((label) => ({ kind: "brief" as const, label })),
   ];
-  const effectiveAssets = assets.length ? assets : prior?.assets ?? [];
-  const imageExcluded = input.initChoices?.heroChoice?.kind === "none" ||
-    decisions.some((decision) => decision.aspect === "imagery" && decision.action === "remove" &&
-      (!decision.route || decision.route === "/") && !decision.section);
+  const availableAssets = assets.length ? assets : prior?.assets ?? [];
+  const effectiveAssets = siteImagesRemoved ? availableAssets.filter(asset => asset.kind === "figma") : availableAssets;
   const hasImage = effectiveAssets.some(({ kind }) => kind === "image" || kind === "brief") ||
     direction === "image-led" || input.initChoices?.heroChoice?.kind === "image";
   const sections = briefSections(input.brief).filter((section) => !excludeBooking || !proposesBooking(section));
