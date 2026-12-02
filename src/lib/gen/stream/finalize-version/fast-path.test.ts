@@ -479,10 +479,12 @@ describe("complete candidate before semantic verification", () => {
     }
   });
 
-  it.each(["both", "omitted preferred", "missing gallery"])("honors two different exact Unsplash choices by role: %s", async (scenario) => {
+  it.each(["both", "omitted preferred", "missing gallery", "leading comma role"])("honors two different exact Unsplash choices by role: %s", async (scenario) => {
     const heroId = "Dwu85P9SOIk";
     const galleryId = "gALLERYpH01";
-    const originalPrompt = `Använd Unsplash-ID ${heroId} som herobild och https://unsplash.com/photos/cykel-${galleryId} i galleriet.`;
+    const originalPrompt = scenario === "leading comma role"
+      ? `For the hero, use Unsplash ID ${heroId}. For the gallery, use Unsplash ID ${galleryId}.`
+      : `Använd Unsplash-ID ${heroId} som herobild och https://unsplash.com/photos/cykel-${galleryId} i galleriet.`;
     const fetchMock = vi.fn(async (input: string | URL) => {
       const { pathname } = new URL(input);
       if (pathname === `/photos/${heroId}`) return Response.json(providerPhoto("my-hero", "Selected hero"));
@@ -491,8 +493,9 @@ describe("complete candidate before semantic verification", () => {
       if (pathname === "/search/photos") return Response.json({ results: [] });
       return new Response(jpegHeader, { headers: { "content-type": "image/jpeg" } });
     });
+    const hasPreferred = scenario === "both" || scenario === "missing gallery";
     const picture = (role: string, id: string) =>
-      `<figure data-stock-photo-frame><img src="/placeholder.svg?role=${role}&text=wood+workshop${scenario === "omitted preferred" ? "" : `&preferred=${id}`}" alt="${role}" /></figure>`;
+      `<figure data-stock-photo-frame><img src="/placeholder.svg?role=${role}&text=wood+workshop${hasPreferred ? `&preferred=${id}` : ""}" alt="${role}" /></figure>`;
     vi.stubGlobal("fetch", fetchMock);
     try {
       const { content, path } = resultPage(await runFinalizeFastPath({
@@ -548,6 +551,39 @@ describe("complete candidate before semantic verification", () => {
       }
     },
   );
+
+  it.each([true, false])("cleans a saved dynamic gallery credit only when its image disappears: %s", async (hasImage) => {
+    const picture = (showImage: boolean) =>
+      '{photos.map(photo => <figure key={photo.src}>' +
+      (showImage ? '<img src={photo.src} alt={photo.alt} />' : "") +
+      '<figcaption data-stock-photo-credit="https://example.com/choir.jpg">Foto: Fotograf</figcaption></figure>)}';
+    const gallery = (showImage: boolean, price: string) => {
+      const candidate = renderFixture(picture(showImage), price);
+      return { ...candidate, content: 'const photos = [{ src: "https://example.com/choir.jpg", alt: "Kör" }];\n' + candidate.content };
+    };
+    const request = photoFollowUp("Ändra priset till 790 kr.", gallery(hasImage, "790 kr"));
+    const { content } = resultPage(await runFinalizeFastPath({
+      ...params("followup"), ...request, previousFiles: [gallery(true, "690 kr")],
+    }));
+    expect(content).toContain("790 kr");
+    expect(content.includes("Foto: Fotograf")).toBe(hasImage);
+  });
+
+  it("restores a dimensionless native photo when a facts-only edit emits Next Image", async () => {
+    const saved = renderFixture(linjePhoto, "690 kr");
+    const changed = renderFixture(linjePhoto.replace("<img ", "<Image width={1440} height={900} "));
+    changed.content = 'import Image from "next/image";\n' + changed.content;
+    const request = photoFollowUp("Ändra priset till 790 kr.", changed);
+    const { path, content } = resultPage(await runFinalizeFastPath({
+      ...params("followup"), ...request, previousFiles: [saved],
+    }));
+    const [image] = collectJsxImageSources({ name: path, content }, { includeStockSlots: true });
+    expect(content).toContain("790 kr");
+    expect(image.url).toBe("https://example.com/linje-approved.jpg");
+    expect(image.alt).toBe("Godkänt foto från Linjes verkstad");
+    expect(image.stockSlot?.tag).toBe("img");
+    expect(content).toContain('className="object-left h-80"');
+  });
 
   it("preserves an attached standalone credit through copy edits and clears it after a replacement or removal", async () => {
     const orderId = "Dwu85P9SOIk";

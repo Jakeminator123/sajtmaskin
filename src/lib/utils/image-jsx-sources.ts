@@ -8,7 +8,11 @@ export type ImageLiteralSpan = {
 };
 
 export type ImageSlotContainer = { key: string; end: number };
-export type StockPhotoCreditSpan = ImageLiteralSpan & { source?: string; tag: "figcaption" | "span" };
+export type StockPhotoCreditSpan = ImageLiteralSpan & {
+  source?: string;
+  tag: "figcaption" | "span";
+  hasUnresolvedImage?: boolean;
+};
 
 export type ImageSourceSpan = ImageLiteralSpan & {
   url: string;
@@ -69,6 +73,7 @@ export function collectJsxImageSources(
   const elements: ts.JsxOpeningLikeElement[] = [];
   const identifiers: ts.Identifier[] = [];
   const declarations: ts.VariableDeclaration[] = [];
+  const unresolvedCredits = new Set<number>();
 
   function visit(node: ts.Node) {
     if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) &&
@@ -218,6 +223,23 @@ export function collectJsxImageSources(
     return children.length === 2 && children.some(readStockCredit) ? parent : undefined;
   }
 
+  function isStockFrame(node: ts.JsxElement) {
+    const opening = node.openingElement;
+    return opening.tagName.getText(source) === "figure" || jsxAttribute(opening, "data-stock-photo-frame");
+  }
+
+  function noteUnresolvedCredit(element: ts.JsxOpeningLikeElement) {
+    if (!stockCredits?.length) return;
+    const image = ts.isJsxSelfClosingElement(element) ? element : element.parent;
+    for (let node = image.parent; node && node !== source; node = node.parent) {
+      if (!ts.isJsxFragment(node) && !(ts.isJsxElement(node) && isStockFrame(node))) continue;
+      const credit = node.children.map(readStockCredit).find(Boolean);
+      if (!credit) continue;
+      unresolvedCredits.add(credit.start);
+      break;
+    }
+  }
+
   function fallbackFrame(element: ts.JsxOpeningLikeElement) {
     const image = ts.isJsxSelfClosingElement(element) ? element : element.parent;
     function presentational(node: ts.JsxChild): boolean {
@@ -243,9 +265,8 @@ export function collectJsxImageSources(
     // child frame. Keep that author's markup intact and clear the fallback alt.
     let node = image.parent;
     while (ts.isJsxElement(node)) {
-      const opening = node.openingElement;
       if (node.parent && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent)) &&
-          (opening.tagName.getText(source) === "figure" || jsxAttribute(opening, "data-stock-photo-frame")) &&
+          isStockFrame(node) &&
           node.children.every(presentational)) return node;
       node = node.parent;
     }
@@ -309,13 +330,19 @@ export function collectJsxImageSources(
   for (const element of elements) {
     const src = jsxAttribute(element, "src");
     const initializer = src?.initializer;
-    if (!src || !initializer) continue;
     // A later spread can override this source at runtime.
     const attributes = element.attributes.properties;
+    if (!src || !initializer) {
+      if (attributes.some(ts.isJsxSpreadAttribute)) noteUnresolvedCredit(element);
+      continue;
+    }
     if (attributes.slice(attributes.indexOf(src) + 1).some(
       (property) => ts.isJsxSpreadAttribute(property) ||
         (ts.isIdentifier(property.name) && property.name.text === "src"),
-    )) continue;
+    )) {
+      noteUnresolvedCredit(element);
+      continue;
+    }
 
     const altExpression = expressionFor(jsxAttribute(element, "alt"));
     const expression = expressionFor(src);
@@ -328,7 +355,13 @@ export function collectJsxImageSources(
         ...(ts.isStringLiteral(initializer) ? { attributeQuote: file.content[initializer.getStart(source)] } : {}),
         ...(includeStockSlots ? { stockSlot: stockSlot(element, altExpression) } : {}),
       });
+    } else {
+      noteUnresolvedCredit(element);
     }
+  }
+
+  for (const credit of stockCredits ?? []) {
+    if (unresolvedCredits.has(credit.start)) credit.hasUnresolvedImage = true;
   }
 
   // Preserve replay for a standalone legacy scalar only when it has no

@@ -163,7 +163,7 @@ export function addStockPhotoCredits(content: string, credits?: ReadonlyMap<stri
       edits.push(...placeCredit(slot, (tag) => creditMarkup(tag, ref.url, credit)));
     }
     for (const marker of markers) {
-      if (!retainedMarkers.has(marker.start)) edits.push({ span: marker });
+      if (!retainedMarkers.has(marker.start) && !marker.hasUnresolvedImage) edits.push({ span: marker });
     }
     return edits;
   }, { includeCredits: hasSavedCredits });
@@ -271,7 +271,9 @@ export function preserveCopyEditPhotos(
       if (targets?.has(JSON.stringify([name, ref.start])) || changesPhoto(ref) || changesPhoto(saved)) continue;
       const currentPhoto = ref.stockSlot;
       const savedPhoto = saved.stockSlot;
-      if (currentPhoto.tag === savedPhoto.tag) {
+      // The customer's native img can rely on CSS sizing; Next Image requires a
+      // width/height pair or fill. Restore the original native element with its crop.
+      if (currentPhoto.tag === savedPhoto.tag || savedPhoto.tag === "img") {
         const old = base.slice(savedPhoto.image.start, savedPhoto.image.end);
         if (ref.url !== saved.url || ref.alt !== saved.alt ||
             candidate.slice(currentPhoto.image.start, currentPhoto.image.end) !== old) {
