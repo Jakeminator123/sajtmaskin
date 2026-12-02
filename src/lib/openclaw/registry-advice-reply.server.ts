@@ -2,6 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
 import { createCustomerRegistryMcp } from "@/lib/shadcn/customer-registry-mcp";
+import { readRegistryInstallation } from "@/lib/sajtmaskin-registry/installation";
 import { consumeGatewayStream, type GatewayErrorKind } from "./gateway-response";
 import { REGISTRY_ADVICE_MAX_ITEMS, registryItemIdSchema } from "./registry-advice-receipt";
 import { parseOpenClawMessage } from "./text-field-actions";
@@ -76,6 +77,7 @@ async function readProposedItems(itemIds: string[], signal: AbortSignal) {
           title: title ? markdownText(title) : null,
           description: description ? markdownText(description) : null,
           preview: previewImageUrl ?? null,
+          sourceRevision: readRegistryInstallation(id)?.sourceRevision,
         };
       } catch {
         return null;
@@ -86,7 +88,9 @@ async function readProposedItems(itemIds: string[], signal: AbortSignal) {
   }
 }
 
-type RegistryAdviceReply = { content: string; itemIds: string[] } | { gatewayError: GatewayErrorKind };
+type RegistryAdviceReply =
+  | { content: string; itemIds: string[]; sourceRevisions?: Record<string, string> }
+  | { gatewayError: GatewayErrorKind };
 
 export async function readRegistryAdviceReply(
   body: ReadableStream<Uint8Array>,
@@ -144,5 +148,7 @@ export async function readRegistryAdviceReply(
   return {
     content: withTypography(["Här är alternativen jag kunde läsa i registret.", ...verifiedOptions].join("\n\n")),
     itemIds,
+    sourceRevisions: Object.fromEntries(items.flatMap(({ id, sourceRevision }) =>
+      sourceRevision ? [[id, sourceRevision]] : [])),
   };
 }

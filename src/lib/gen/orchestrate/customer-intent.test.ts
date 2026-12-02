@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 import { readCustomerIntentForPrompt, type CustomerIntent } from "@/lib/builder/customer-intent";
 import { buildPersistedOrchestrationSnapshot, buildFollowUpContract } from "../orchestration-snapshot";
@@ -27,6 +28,135 @@ const resolve = (input: Partial<Parameters<typeof resolveOrchestrationBase>[0]>)
   resolveOrchestrationBase({ prompt: request, buildIntent: "website", scaffoldMode: "off", ...input }, { includeRemoteUiRecipes: false });
 
 describe("grounded customer intentions", () => {
+  it("folds conflicting brief pages into the one-page order without dropping their sections", async () => {
+    const introduction = "Create a one-page consultant website with hero, services, testimonials, pricing, FAQ, and contact form in Swedish";
+    const result = await resolve({
+      prompt: "Create separate pricing, support and contact pages",
+      originalCustomerPrompt: introduction,
+      generationMode: "init",
+      pageCountHint: 3,
+      brief: { pages: [
+        { path: "/", name: "Start", sections: [{ type: "hero", heading: "Hero" }, { type: "services", heading: "Tjänster" }] },
+        { path: "/pricing", name: "Priser", sections: [{ type: "pricing", heading: "Priser" }] },
+        { path: "/support", name: "Support", sections: [{ type: "faq", heading: "Vanliga frågor" }] },
+        { path: "/contact", name: "Kontakt", sections: [{ type: "contact", heading: "Kontakt" }] },
+      ] },
+    });
+    expect(result.routePlan).toMatchObject({ explicitPageCount: 1, routes: [{ path: "/" }] });
+    expect(result.buildSpec.designPlan?.routes).toEqual(["/"]);
+    expect(result.effectiveBrief?.pages).toEqual([expect.objectContaining({
+      path: "/", sections: expect.arrayContaining(["Hero", "Tjänster", "Priser", "Vanliga frågor", "Kontakt"]
+        .map((heading) => expect.objectContaining({ heading }))),
+    })]);
+  });
+  it("builds the real final prompt from confirmed game and storefront orders", () => {
+    const videoVeto = "Hela webbplatsen ska vara utan videospelare.";
+    const fabricatedVideoIntent = (evidence: string): CustomerIntent => ({ subject: null, excluded: [], preserve: [], references: [],
+      requested: [{ capability: "video-embed", description: "Bädda in en video", evidence }] });
+    const neutralOrder = "Ändra rubriken till Sortiment.";
+    const inputs = [
+      { prompt: request },
+      { prompt: request, customerIntent: { ...noFeatureIntent, requested: [{
+        capability: "interactive-game", description: "Build a playable game", evidence: "ljud till film och spel",
+      }] }, brief: { domainProfile: "ecommerce" } },
+      { prompt: "Bygg ett fungerande minispel där besökaren samlar poäng." },
+      { prompt: "Build a playable browser game where visitors guide a fish through gates." },
+      { prompt: "Build an online store with product pages, cart and checkout." },
+      { key: "catalog", prompt: "Bygg en webbshop med en varukorg, utan checkout och kontaktformulär." },
+      { prompt: "Visa vårt sortiment.", scaffoldMode: "manual", scaffoldId: "ecommerce" },
+      { prompt: "Bygg ett Tetris-inspirerat bildgalleri." },
+      { prompt: "Build a Pong tournament landing page." },
+      { key: "video-veto", prompt: videoVeto, requestedDossierCapabilities: ["video-embed"] },
+      { prompt: videoVeto, requestedDossierCapabilities: ["video-embed"], customerIntent: fabricatedVideoIntent(videoVeto) },
+      { prompt: "Lämna startsidan utan videospelare i heron. Bädda in en video på /projekt." },
+      { after: "video-veto", prompt: neutralOrder, requestedDossierCapabilities: ["video-embed"],
+        customerIntent: fabricatedVideoIntent(neutralOrder) },
+      { after: "catalog", prompt: neutralOrder, requestedDossierCapabilities: ["payments"], brief: {
+        requestedCapabilities: ["payments"], pages: [{ path: "/checkout", name: "Checkout" }, { path: "/cart", name: "Cart" }],
+      } },
+    ];
+    // Use the real CJS static core loader, as the normal codegen host does.
+    const output = execFileSync(process.execPath, ["--import", "tsx", "-e", `
+      const { prepareGenerationContext } = require("./src/lib/gen/orchestrate.ts");
+      const { detectFollowUpCapabilities } = require("./src/lib/builder/follow-up-capability-detection.ts");
+      const { buildFollowUpContract, buildPersistedOrchestrationSnapshot } = require("./src/lib/gen/orchestration-snapshot.ts");
+      const { buildVersionDesignPlanPart, readVersionDesignPlan } = require("./src/lib/builder/design-plan.ts");
+      (async () => {
+        const results = [];
+        const saved = new Map();
+        for (const { key, after, ...input } of JSON.parse(process.argv[1])) {
+          const previous = saved.get(after);
+          const mode = previous ? "followUp" : "init";
+          const detected = detectFollowUpCapabilities(input.prompt, { mode });
+          const result = await prepareGenerationContext({ buildIntent: "website", scaffoldMode: "auto",
+            ...previous, ...input, generationMode: mode, rawPrompt: input.prompt, embeddingScaffoldMatch: false,
+            sessionSeed: "eval_t10-ljudstudio", requestedDossierCapabilities: input.requestedDossierCapabilities ?? detected.capabilityIds,
+            requestedCapabilityTiers: detected.tierByCapability,
+          }, { includeRemoteUiRecipes: false });
+          const prompt = result.engineSystemPrompt;
+          const paths = result.routePlan.routes.map(({ path }) => path);
+          const plan = result.buildSpec.designPlan;
+          if (key) {
+            const snapshot = buildPersistedOrchestrationSnapshot({ versionId: key, chatId: "chat-test", streamMeta: {
+              buildSpec: result.buildSpec, removedCapabilities: result.removedCapabilities,
+            } });
+            const persistedScaffoldId = result.resolvedScaffold?.id ?? null;
+            saved.set(key, {
+              priorDesignPlan: readVersionDesignPlan(JSON.parse(JSON.stringify([buildVersionDesignPlanPart(key, plan)])), key),
+              followUpContract: buildFollowUpContract({ snapshot, persistedScaffoldId, persistedVariantId: null,
+                existingRoutePaths: paths, existingShellRoutePaths: [] }),
+              persistedScaffoldId, previousFilesCount: paths.length,
+            });
+          }
+          results.push({
+            game: result.capabilities.needsGame,
+            gameDossier: result.dossierSelection?.byCapability["interactive-game"] ?? [],
+            gameInstruction: prompt.includes("interactive-game-loop"),
+            shopProfile: prompt.includes("**ecommerce**"),
+            briefShopProfile: prompt.includes("**Domain profile:** ecommerce"),
+            shopInstruction: prompt.includes("Treat this as a real online store/storefront."),
+            checkoutInstruction: prompt.includes("Include checkout when it belongs to the requested purchasing flow."),
+            videoDossier: result.dossierSelection?.byCapability["video-embed"] ?? [],
+            videoVeto: prompt.includes("Lämna hela webbplatsen utan videospelare."),
+            paths, exclusions: plan?.excludedCapabilities,
+          });
+        }
+        console.log(JSON.stringify(results));
+      })().catch(error => { console.error(error); process.exitCode = 1; });
+    `, JSON.stringify(inputs)], { encoding: "utf8", env: {
+      ...process.env, OPENAI_API_KEY: "", NODE_ENV: "development", SAJTMASKIN_DOSSIER_PIPELINE: "true",
+    } });
+    const [studio, contaminated, swedish, english, shop, noCheckout, lockedShop, gallery, tournament,
+      noVideo, noVideoWithModelClaim, localVideo, laterWithoutVideo, laterWithoutCheckout] = JSON.parse(output.trimEnd().split("\n").at(-1)!);
+    expect(studio).toMatchObject({ game: false, gameDossier: [], gameInstruction: false, shopProfile: false,
+      shopInstruction: false, checkoutInstruction: false, paths: ["/"], exclusions: expect.arrayContaining([
+        "fabricated-testimonials", "booking", "ecommerce", "contact-form",
+      ]) });
+    expect(contaminated).toMatchObject({ game: false, gameDossier: [], gameInstruction: false, briefShopProfile: false });
+    for (const order of [swedish, english]) {
+      expect(order).toMatchObject({ game: true, gameInstruction: true, gameDossier: ["interactive-game-loop"] });
+    }
+    expect(shop).toMatchObject({ shopProfile: true, shopInstruction: true, checkoutInstruction: true });
+    expect(noCheckout).toMatchObject({ shopProfile: true, shopInstruction: true, checkoutInstruction: false,
+      exclusions: expect.arrayContaining(["payments", "contact-form"]), paths: expect.arrayContaining(["/cart"]) });
+    expect(lockedShop).toMatchObject({ shopProfile: true, shopInstruction: true });
+    for (const ref of [gallery, tournament]) {
+      expect(ref).toMatchObject({ game: false, gameDossier: [], gameInstruction: false });
+    }
+    for (const banned of [noVideo, noVideoWithModelClaim, laterWithoutVideo]) {
+      expect(banned).toMatchObject({ videoDossier: [], videoVeto: true, exclusions: expect.arrayContaining(["video-embed"]) });
+    }
+    expect(localVideo).toMatchObject({ videoDossier: ["native-video-embed"], videoVeto: false });
+    expect(localVideo.exclusions).not.toContain("video-embed");
+    for (const catalog of [noCheckout, laterWithoutCheckout]) {
+      expect(catalog.paths).toContain("/cart");
+      expect(catalog.paths).not.toContain("/checkout");
+      expect(catalog.paths).not.toContain("/kassa");
+      expect(catalog.exclusions).toContain("payments");
+      expect(catalog.exclusions).not.toContain("ecommerce");
+    }
+  }, 60_000);
+
   it("keeps a local video edit out of the site-wide removal contract", async () => {
     const order = "Ta bort videon på startsidan.";
     const customerIntent: CustomerIntent = {

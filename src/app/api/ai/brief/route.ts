@@ -3,6 +3,7 @@ import { requireNotBot } from "@/lib/bot-protection";
 import { withRateLimit } from "@/lib/rate-limit";
 import { getRequestUserId } from "@/lib/tenant";
 import { debugLog, errorLog } from "@/lib/utils/debug";
+import { isProviderOutputSchemaRejected } from "@/lib/providers/own-engine/provider-error-messages";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { flushPendingUsageWrites, getLlmUsageContext, runWithLlmUsageContext, setLlmUsageContext } from "@/lib/observability/llm-usage";
 import { normalizeAssistModel } from "@/lib/builder/prompt-assist";
@@ -294,6 +295,12 @@ export async function POST(req: Request) {
         });
       } catch (briefErr) {
         errorLog("AI", "AI brief generation failed", briefErr);
+        if (isProviderOutputSchemaRejected(briefErr)) {
+          return NextResponse.json({
+            code: "brief_schema_unavailable",
+            error: "Sajtmaskins briefsteg är tillfälligt otillgängligt.",
+          }, { status: 500 });
+        }
         return NextResponse.json(
           {
             error: "AI kunde inte generera brief. Försök igen eller förenkla prompten.",

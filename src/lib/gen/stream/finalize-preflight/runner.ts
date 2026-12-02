@@ -1,3 +1,4 @@
+import { describeRetainedOnePageRoute, findRetainedOnePageRoutes } from "@/lib/gen/route-plan/route-plan-verify";
 import { buildPreviewHtml } from "@/lib/gen/preview/build-preview-document";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { buildCompleteProject } from "@/lib/gen/export/project-scaffold";
@@ -745,6 +746,11 @@ export async function runFinalizePreflight({
     }
 
     const missingPlannedRoutes = findMissingPlannedRoutes(effectiveRoutePlan, actualRoutes);
+    if (!importedRepoMode && previousContentByPath.size === 0) {
+      for (const path of findRetainedOnePageRoutes(effectiveRoutePlan, actualRoutes)) {
+        preflightIssues.push(createIssue(path, "warning", describeRetainedOnePageRoute(path), "non_blocking_quality_warning"));
+      }
+    }
 
     // Deterministic href ↔ actual-route cross-check. Today this only emits
     // non-blocking warnings while we measure false-positive rate; the gate

@@ -80,7 +80,7 @@ beforeEach(() => {
   acquireVersionLease.mockResolvedValue({ runId: "run_1" });
   releaseVersionLease.mockResolvedValue(undefined);
   addAssistantMessageAndCreateDraftVersion.mockResolvedValue({
-    version: { id: "ver_new" },
+    version: { id: "ver_new", files_revision: "revision_new" },
     message: { id: "msg_new" },
   });
   updateVersionPreviewUrl.mockResolvedValue(true);
@@ -96,7 +96,7 @@ beforeEach(() => {
 describe("runQuickEdit — base-version lease (M#qe1)", () => {
   it("acquires the lease on the base version before persisting and releases it after", async () => {
     const result = await runQuickEdit(runParams());
-    expect(result.ok).toBe(true);
+    expect(result).toMatchObject({ ok: true, versionId: "ver_new", filesRevision: "revision_new" });
     expect(acquireVersionLease).toHaveBeenCalledWith("ver_base", "quick_edit");
     expect(releaseVersionLease).toHaveBeenCalledWith("ver_base", "run_1");
     expect(acquireVersionLease.mock.invocationCallOrder[0]).toBeLessThan(

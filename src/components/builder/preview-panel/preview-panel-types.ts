@@ -1,4 +1,5 @@
 import type { PlacementSelectEventDetail } from "@/lib/builder/inspect-events";
+import type { InspectSvgTarget } from "@/lib/builder/inspect-svg-target";
 import type { ShadcnInsertHandler } from "@/lib/builder/shadcn-insert";
 import type {
   PreviewBuildErrorState,
@@ -27,6 +28,7 @@ export type CaptureResponse = {
     href?: string | null;
     selector?: string | null;
     nearestHeading?: string | null;
+    svgTarget?: InspectSvgTarget;
   };
   clip?: {
     x: number;

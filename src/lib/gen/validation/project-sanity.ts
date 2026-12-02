@@ -1,6 +1,7 @@
 import type { PreflightIssueCategory } from "@/lib/gen/stream/preflight-contract";
 import type { CodeFile } from "@/lib/gen/parser";
 import { isSonnerBoilerplate } from "@/lib/gen/autofix/rules/layout-provider-fixer";
+import { collectDuplicateImportBindingNames } from "@/lib/gen/autofix/rules/import-binding-ast";
 import { isRuntimeProvidedImport } from "@/lib/gen/autofix/runtime-imports";
 import { findAppRouterRootFiles, resolveAppRouterRoot } from "@/lib/gen/route-plan/path-utils";
 import { isNodeCoreModule } from "@/lib/gen/validation/node-core-modules";
@@ -520,6 +521,10 @@ export function runProjectSanityChecks(
 
   for (const file of files) {
     if (!file.path.match(/\.(tsx?|jsx?)$/)) continue;
+
+    for (const binding of collectDuplicateImportBindingNames(file.content, file.path)) {
+      issues.push(createSanityIssue(file.path, "error", `Duplicate import binding: ${binding}`, "code_structure_failure"));
+    }
 
     const suspiciousPartialSnippet = detectSuspiciousPartialFileSnippet(file.content);
     if (suspiciousPartialSnippet) {

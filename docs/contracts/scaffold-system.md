@@ -22,7 +22,7 @@ inventarier.
 
 ### Valbara byggblock
 
-Scaffoldets och variantens `optionalDossierIds` refererar till befintliga poster i dossierregistret. Varianten ärver scaffoldets val och kan lägga till egna. Dossiern äger funktion, filer, paket och villkoren för design- eller integrationsläge. I Byggblock visas rekommendationerna för den version som har ett tillhörande scaffoldbesked. Valet använder byggblockets ordinarie kundorder. Rekommendationen ensam aktiverar inget byggblock.
+Scaffoldets och variantens `optionalDossierIds` refererar till befintliga poster i dossierregistret. Varje rekommendation ska ha en dokumenterad, konkret uppgift som kunden eller besökaren ska kunna utföra med byggblocket i den sidtypen. Ett scaffold eller en variant får ha en tom lista. Varianten ärver scaffoldets val och kan lägga till egna. Dossiern äger funktion, filer, paket och villkoren för design- eller integrationsläge. I Byggblock visas rekommendationerna för den version som har ett tillhörande scaffoldbesked. Valet använder byggblockets ordinarie kundorder. Rekommendationen ensam aktiverar inget byggblock.
 
 ### Variant-detaljer (sammanfattning)
 

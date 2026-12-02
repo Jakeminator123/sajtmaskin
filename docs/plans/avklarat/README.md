@@ -9,6 +9,10 @@ Egna detaljfiler behålls **bara** om kod/contract eller `*.stability.test.ts`
 
 ## Levererade initiativ
 
+### Granskade mallutdrag
+
+Fem mallutdrag integrerades på Preview den 1 december 2026. A/B-provet visade vilka utdrag som nådde slutprompten för två fasta briefar. Provets omfattning var promptbygget. [Underlag och tabell](https://github.com/Jakeminator123/sajtmaskin/blob/e31b625a94ed0506e5e679c0f888a9cc5ae7edb4/docs/plans/active/2026-11-30-granska-fler-addenda.md#lokalt-ab-prov)
+
 **Byggkvalitet och kundorder (2026-12-02).** A–K är mergade till Preview.
 Pilotmätningarna är genomförda. På [fryst G](https://github.com/Jakeminator123/sajtmaskin/commit/dae96a245c341867d4d60aeee364e0ede13a8f69)
 gav restaurangens publicerade chatt typografiråd men kunde inte verifiera menyregistret.

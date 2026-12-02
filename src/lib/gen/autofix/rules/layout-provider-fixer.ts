@@ -1,5 +1,7 @@
+import ts from "typescript";
 import type { CodeFile } from "@/lib/gen/parser";
 import type { FixEntry } from "../types";
+import { createTsxSourceFile } from "./import-binding-ast";
 
 // ---------------------------------------------------------------------------
 // Detects missing provider wrapping in root layout and injects it.
@@ -26,7 +28,6 @@ const TOAST_USAGE_RE = /\btoast\s*\(|\bsonner\b|\bToaster\b/;
 const SONNER_BOILERPLATE_RE = /^(?:src\/)?components\/ui\/sonner\.tsx$/;
 
 const THEME_PROVIDER_IMPORT = 'import { ThemeProvider } from "next-themes";';
-const TOASTER_IMPORT = 'import { Toaster } from "@/components/ui/sonner";';
 
 function isRootLayout(path: string): boolean {
   return LAYOUT_FILE_RE.test(path.replace(/\\/g, "/"));
@@ -34,10 +35,6 @@ function isRootLayout(path: string): boolean {
 
 function hasThemeProvider(content: string): boolean {
   return /\bThemeProvider\b/.test(content);
-}
-
-function hasToaster(content: string): boolean {
-  return /\bToaster\b/.test(content) && /from\s+["']@\/components\/ui\/sonner["']/.test(content);
 }
 
 export function isSonnerBoilerplate(path: string): boolean {
@@ -58,6 +55,7 @@ function projectUsesToasts(files: CodeFile[]): boolean {
   return files.some(
     (f) =>
       !isRootLayout(f.path) &&
+      !isSonnerBoilerplate(f.path) &&
       /\.(tsx?|jsx?)$/.test(f.path) &&
       TOAST_USAGE_RE.test(f.content),
   );
@@ -137,15 +135,68 @@ function wrapBodyContentWithProvider(
   );
 }
 
-function insertSiblingBeforeClosingBody(
-  content: string,
-  jsx: string,
-): string {
-  const re = /(\s*)((<\/body>)|(<\/html>))/;
-  const m = content.match(re);
-  if (!m) return content;
-  const indent = m[1] ?? "        ";
-  return content.replace(re, `${indent}${jsx}\n$2`);
+function fixSonnerHost(content: string, filePath: string, needsHost: boolean): string {
+  if (!needsHost && !content.includes("@/components/ui/sonner")) return content;
+  const file = createTsxSourceFile(filePath, content);
+  const hosts: string[] = [];
+  let directToaster = false;
+  let wrapperImport: ts.ImportDeclaration | undefined;
+  for (const statement of file.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) ||
+        !["sonner", "@/components/ui/sonner"].includes(statement.moduleSpecifier.text)) continue;
+    const clause = statement.importClause;
+    if (!clause?.namedBindings || clause.isTypeOnly) continue;
+    if (ts.isNamespaceImport(clause.namedBindings)) {
+      hosts.push(`${clause.namedBindings.name.text}.Toaster`);
+    } else {
+      for (const binding of clause.namedBindings.elements) {
+        if (!binding.isTypeOnly && (binding.propertyName ?? binding.name).text === "Toaster") {
+          hosts.push(binding.name.text);
+          if (binding.name.text !== "Toaster" || binding.propertyName) continue;
+          if (statement.moduleSpecifier.text === "sonner") directToaster = true;
+          else if (!clause.name && clause.namedBindings.elements.length === 1) wrapperImport = statement;
+        }
+      }
+    }
+  }
+  const names = new Set<string>();
+  const mounted = new Set<string>();
+  let body: ts.JsxElement | undefined;
+  function visit(node: ts.Node) {
+    if (ts.isIdentifier(node)) names.add(node.text);
+    if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) mounted.add(node.tagName.getText(file));
+    if (ts.isJsxElement(node) && node.openingElement.tagName.getText(file) === "body") body = node;
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  if (!body) return content;
+  // An older fixer appended an empty host after the customer's own Toaster.
+  // Only remove the exact extra import and trailing sibling it used to generate.
+  if (directToaster && wrapperImport) {
+    const children = body.children.filter(child => !ts.isJsxText(child) || child.text.trim());
+    const last = children.at(-1);
+    const previous = children.at(-2);
+    if (last && previous && ts.isJsxSelfClosingElement(last) && last.tagName.getText(file) === "Toaster" &&
+        !last.attributes.properties.length && ts.isJsxSelfClosingElement(previous) &&
+        previous.tagName.getText(file) === "Toaster" && wrapperImport.end <= last.getStart(file)) {
+      return content.slice(0, wrapperImport.getStart(file)) + content.slice(wrapperImport.end, last.getStart(file)) +
+        content.slice(last.end);
+    }
+  }
+  if (!needsHost || hosts.some(host => mounted.has(host))) return content;
+  const endOfBody = body.closingElement.getStart(file);
+  let host = hosts[0] ?? "Toaster";
+  if (!hosts.length && names.has(host)) {
+    host = "SonnerToaster";
+    for (let suffix = 2; names.has(host); suffix++) host = `SonnerToaster${suffix}`;
+  }
+  const withHost = content.slice(0, endOfBody) + `<${host} />\n` + content.slice(endOfBody);
+  if (hosts.length) return withHost;
+  // Keep the directive prologue first and never split an existing import.
+  const anchor = file.statements.find(s =>
+    !(ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression)))?.getStart(file) ?? 0;
+  const specifier = host === "Toaster" ? host : `Toaster as ${host}`;
+  return withHost.slice(0, anchor) + `\nimport { ${specifier} } from "@/components/ui/sonner";\n` + withHost.slice(anchor);
 }
 
 const THEME_PROVIDER_CLOSE = "</ThemeProvider>";
@@ -615,16 +666,13 @@ export function fixLayoutProviders(files: CodeFile[]): {
   }
 
   // --- Toaster ---
-  const needsToaster =
-    !hasToaster(content) && projectUsesToasts(files);
-
-  if (needsToaster) {
-    content = addImport(content, TOASTER_IMPORT);
-    content = insertSiblingBeforeClosingBody(content, "<Toaster />");
+  const withToaster = fixSonnerHost(content, layout.path, projectUsesToasts(files));
+  if (withToaster !== content) {
+    content = withToaster;
     fixes.push({
       fixer: "layout-provider-fixer",
       category: "mechanical",
-      description: "Injected <Toaster /> from sonner before closing body in root layout",
+      description: "Restored a single usable Sonner notification host in the root layout",
       file: layout.path,
     });
   }

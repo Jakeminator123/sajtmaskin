@@ -28,7 +28,7 @@
  *    instrument noun).
  *
  * **Parallel implementations — INTENTIONALLY SEPARATE:**
- * The 3D / game / physics / canvas signal families also live in two other
+ * The 3D / physics / canvas signal families also live in two other
  * files because each consumer has a different decision threshold. Do NOT
  * merge them blindly into one shared regex bank — they emit different
  * outputs:
@@ -48,8 +48,8 @@
  * "follow-up signal regression matrix") before merging.
  */
 
-import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
-import { EXCLUDE_PIANO_AFTER_PLAYABILITY, PLAYABLE_PIANO_PATTERN } from "./playable-piano-intent";
+import { PLAYABLE_GAME_ORDER_PATTERNS } from "./playable-game-intent";
+import { PLAYABLE_PIANO_PATTERN } from "./playable-piano-intent";
 
 export interface CapabilityVocabularyEntry {
   /** Require the original customer order, a catalog choice, or saved project files. */
@@ -168,49 +168,9 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
   // detected by `capability-inference.ts` (`needsParallax`) which now drives
   // freehand parallax guidance instead of dossier injection.
   {
-    // Interactive game / playable mechanic — distinct from decorative visual-3d.
-    // When the user asks for a playable thing (Pac-Man, Snake, Tetris, arcade,
-    // quiz-game, "spel", "playable canvas") the prompt MUST reach the
-    // interactive-game-loop dossier so the codegen LLM sees the
-    // state+loop+controls+collision+score+restart contract.
-    //
-    // Vetoes keep generic nouns that collide with non-game domains from
-    // over-triggering: "spelet i marknaden" / "spela upp musik" / gaming-news
-    // sites are NOT game builds.
     capability: "interactive-game",
-    patterns: [
-      // Narrow arcade/mechanic nouns — these are game-builds almost always.
-      /(?<![\p{L}\p{N}_])(?:pac-?man|pacman|snake(?:-?game)?|tetris|breakout|pong|arkanoid|space-?invaders|flappy(?:-?bird)?|asteroids|frogger|galaga)(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])(?:platformer|shoot-?em-?up|shmup|bullet-?hell|roguelike|rogue-?like|idle-?clicker|idle-?game)(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])(?:mini-?game|mini-?spel|quiz-?game|quiz-?spel|reaction-?game|reaktionsspel|memory-?game|minnesspel|puzzle-?game|pusselspel|typing-?game|skrivspel)(?![\p{L}\p{N}_])/iu,
-      // A playable instrument is its own capability. Keep explicit game signals even when both are requested.
-      uWordRegex(String.raw`(?:playable|spelbar(?:t)?)${EXCLUDE_PIANO_AFTER_PLAYABILITY}|interactive\s+game|interaktivt\s+spel|playable\s+canvas|game\s+loop|spelloop|game-?mekanik|game-?mechanic|arcade(?:-?game)?|spelhall`),
-      // Bare "spel" / "game" — widest trigger, so vetoes below must catch
-      // the common non-game uses ("tv-spel"-butik sales pitch, gaming news,
-      // "spelade upp musiken"). Veto-driven prompt domain disambiguation.
-      /(?<![\p{L}\p{N}_])(?:tv-?spel|video-?spel|dator-?spel|browser-?spel|webb-?spel)(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])(?:(?:bygg(?:a)?|skapa(?:r)?|lägg(?:a)?\s+(?:till|tillbaka))\s+(?:(?:ett|det|mitt|litet)\s+){0,2}spel(?:et)?|(?:build|create|add|restore)\s+(?:(?:a|the|me|my|small)\s+){0,2}game)(?![\p{L}\p{N}_])/iu,
-      // Game-mechanic verbs that imply actual play — score/collision/win/lose
-      // in active voice, not just "show scores on a page".
-      /(?<![\p{L}\p{N}_])(?:keyboard-?controls?|tangentbords-?kontroller|pil-?tangenter|arrow-?keys|wasd)(?![\p{L}\p{N}_])/iu,
-      /(?<![\p{L}\p{N}_])(?:samla\s+poäng|score-?tracking|high-?score|poängjakt|win-?condition|lose-?condition|vinstvillkor|förlorar-villkor)(?![\p{L}\p{N}_])/iu,
-    ],
-    // Non-game usages of "spel" / "game" / "play" that must NOT activate the
-    // dossier. Vetoes are intentionally narrow: each matches a concrete
-    // non-game phrase, not a broad keyword family.
-    vetoes: [
-      // "spela upp musik/video/ljud" = media playback, not a game.
-      /(?<![\p{L}\p{N}_])spela\s+upp\s+(?:musik|en\s+video|en\s+låt|ljud|en\s+podcast)(?![\p{L}\p{N}_])/iu,
-      // Analytics / gaming-news sales pages mention "gaming" / "e-sport"
-      // without wanting a game build. Allow optional separator (bindestreck
-      // eller mellanslag) mellan "gaming"/"spel" och butiks-/nyhetsnomen
-      // så vi fångar både "gaming-news" och "gaming news".
-      /(?<![\p{L}\p{N}_])(?:spel[-\s]?butik|tv-?spel\s+butik|game[-\s]?store|gaming[-\s]?news|gaming[-\s]?blog|e-?sport(?:[-\s]?nyheter)?|esport[-\s]?site)(?![\p{L}\p{N}_])/iu,
-      // "spel" as part of a compound for something that is not a real game:
-      // "rollspel" (role-play) in team-building context, "skådespel"
-      // (theatrical performance).
-      /(?<![\p{L}\p{N}_])(?:skådespel|rollspel(?:sövning)?|teaterspel)(?![\p{L}\p{N}_])/iu,
-    ],
+    patterns: PLAYABLE_GAME_ORDER_PATTERNS,
+    requiresOrderEvidence: true,
   },
   {
     capability: "payments",

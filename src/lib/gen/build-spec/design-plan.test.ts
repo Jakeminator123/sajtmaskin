@@ -36,7 +36,7 @@ const basic = {
   },
   decisions: [],
   excludedCapabilities: ["booking"],
-  assets: [{ kind: "image", label: "matsal.jpg" }] as const,
+  assets: [{ kind: "image", label: "matsal.jpg", purpose: "homepage-hero", url: "https://example.com/matsal.jpg" }] as const,
   routes: ["/"],
   mode: "init",
   considerCompositions: true,
@@ -44,6 +44,36 @@ const basic = {
 const initial = { ...basic, assets: [...basic.assets], routes: ["/"], excludedCapabilities: ["booking"] };
 
 describe("version design plans", () => {
+  it("keeps a requested subject separate from selected media", () => {
+    const request = {
+      ...initial,
+      assets: [],
+      brief: { ...initial.brief, imagery: { needsImages: true, suggestedSubjects: ["Matsal i kvällsljus"] } },
+    };
+    const pending = resolveBuildDesignPlan(request);
+    expect(pending?.assets).toEqual([]);
+    expect(pending?.imagery?.opening).toMatchObject({
+      route: "/", section: "hero", requestedSubject: "Matsal i kvällsljus", selected: null, fallback: "graphic",
+    });
+
+    const uploaded = { kind: "image" as const, label: "matsal.jpg", purpose: "homepage-hero", url: "https://example.com/kundfoto.jpg" };
+    const withUpload = resolveBuildDesignPlan({ ...request, assets: [uploaded] });
+    expect(withUpload?.imagery?.opening.selected).toMatchObject({ source: "customer-upload", url: uploaded.url });
+    const choice = { kind: "image" as const, placement: "after-title" as const, url: "https://example.com/valt.jpg" };
+    const selected = resolveBuildDesignPlan({ ...request, assets: [uploaded], initChoices: { heroChoice: choice } });
+    expect(selected?.imagery?.opening.selected).toMatchObject({
+      source: "customer-choice", url: choice.url, desktop: { width: 1440, height: 900 }, mobile: { width: 375, height: 500 },
+    });
+  });
+
+  it.each(["logo", "hero:/projekt/aterbruk", undefined])("keeps attached %s available without assigning it to the opening", (purpose) => {
+    const asset = { kind: "image" as const, label: "bilaga.jpg", purpose, url: "https://example.com/bilaga.jpg" };
+    const plan = resolveBuildDesignPlan({ ...initial, assets: [asset] });
+    expect(plan?.assets).toEqual([expect.objectContaining({ url: asset.url, ...(purpose && { purpose }) })]);
+    expect(plan?.imagery?.opening.selected).toBeNull();
+    expect(plan?.composition?.direction).toBe("type-led");
+  });
+
   it("keeps the existing action when only the main button color changes", () => {
     const priorPlan = resolveBuildDesignPlan(initial);
     const evidence = "Byt huvudknappens färg till ”koboltblå”.";
@@ -107,6 +137,49 @@ describe("version design plans", () => {
     expect(prompt).toContain('"booking"');
   });
 
+  it("uses a work surface as the app fallback and leaves the exact layout available to the customer", () => {
+    const app = { ...initial, brief: null, excludedCapabilities: [], buildIntent: "app" as const };
+    const plan = resolveBuildDesignPlan(app);
+    expect(plan?.composition).toMatchObject({
+      direction: "content-led",
+      sectionOrder: ["Main workspace"],
+      sectionNeeds: [{ section: "Main workspace", media: "none", density: "compact", mobile: "stack" }],
+    });
+    expect(formatVersionDesignPlan(plan, { inherit: false, currentDecisions: [] }))
+      .toContain("Use the selected composition for layout and visual treatment where the customer leaves choices open");
+    const locked = resolveBuildDesignPlan({ ...app, brief: initial.brief, considerCompositions: false });
+    expect(locked?.composition).toBeNull();
+    expect(formatVersionDesignPlan(locked, { inherit: false, currentDecisions: [] }))
+      .not.toContain("Use the selected composition");
+    expect(resolveBuildDesignPlan({ ...app, mode: "followUp", priorPlan: plan, clearRedesign: true, considerCompositions: false })
+      ?.composition).toBeNull();
+  });
+
+  it("preserves scoped task needs across versions and projects out customer exclusions", () => {
+    const menu = { section: "Meny", visitorTask: "Hitta dagens rätt", route: "/", query: "tryckt meny i rader",
+      material: "type", media: "none", textSpace: "long", mobile: "single-column" } as const;
+    const option: DesignComposition = { ...typeLed, motif: "En tryckt menyrad", signature: null,
+      sectionOrder: ["Meny", "Bokning", "Karta", "Omdömen"],
+      sectionNeeds: [
+        menu,
+        { section: "Bokning", visitorTask: "Boka bord", query: "Visa ett bokningsformulär" },
+        { section: "Karta", visitorTask: "Hitta till oss", query: "Bädda in en karta" },
+        { section: "Omdömen", visitorTask: "Läs gästernas omdömen", query: "Omdömen i en vertikal lista" },
+      ],
+    };
+    const request = { ...initial, brief: { ...initial.brief, designCompositions: [option] },
+      excludedCapabilities: ["booking", "map-display"],
+      decisions: [{ action: "remove", aspect: "section", route: "/", section: "Omdömen", direction: null,
+        evidence: "Visa inga omdömen", description: "Ta bort omdömen" }] satisfies CustomerDesignDecision[],
+    };
+    const plan = resolveBuildDesignPlan(request);
+    if (!plan) throw new Error("Missing design plan");
+    expect(plan.composition).toMatchObject({ motif: option.motif, sectionOrder: ["Meny"], sectionNeeds: [menu] });
+    expect(readVersionDesignPlan([buildVersionDesignPlanPart("v", plan)], "v")).toEqual(plan);
+    expect(resolveBuildDesignPlan({ ...request, mode: "followUp", priorPlan: plan, decisions: [], considerCompositions: false }))
+      .toBe(plan);
+  });
+
   it("keeps a requested booking action and preserves independent choices when booking is removed", () => {
     const option = { ...typeLed, primaryAction: "Boka bord", signature: "En Boka bord-knapp",
       sectionOrder: ["Meny", "Boka bord", "Öppettider"] };
@@ -117,7 +190,7 @@ describe("version design plans", () => {
       considerCompositions: false });
     expect(noBooking?.composition).toMatchObject({ direction: "type-led", opening: typeLed.opening,
       sectionOrder: ["Meny", "Öppettider"], mobile: typeLed.mobile });
-    expect(noBooking?.composition?.signature).not.toContain("Boka bord");
+    expect(noBooking?.composition?.signature).toBeNull();
     expect(noBooking?.primaryAction).toBeNull();
     expect(noBooking?.revision).not.toBe(booked?.revision);
     const withMenu = resolveBuildDesignPlan({ ...initial, brief: { ...brief,

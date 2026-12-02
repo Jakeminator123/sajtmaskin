@@ -140,6 +140,7 @@ export function computeLineageHash(pkg: {
   designReferences?: unknown;
   variantId?: string | null;
   variantTemplateId?: string | null;
+  uiRecipeCandidates?: unknown;
   importedRepoMode?: boolean;
   importedRepoBaselineHash?: string | null;
   importedRepoCurrentHash?: string | null;
@@ -159,6 +160,7 @@ export function computeLineageHash(pkg: {
   h.update(JSON.stringify(pkg.designReferences ?? null));
   h.update(pkg.variantId ?? "");
   h.update(pkg.variantTemplateId ?? "");
+  if (pkg.uiRecipeCandidates) h.update(JSON.stringify(pkg.uiRecipeCandidates));
   h.update(pkg.importedRepoMode ? "imported-repo" : "standard-project");
   h.update(pkg.importedRepoBaselineHash ?? "");
   h.update(pkg.importedRepoCurrentHash ?? "");

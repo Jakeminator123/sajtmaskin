@@ -22,6 +22,7 @@ export type RunQuickEditResult =
   | {
       ok: true;
       versionId: string;
+      filesRevision: string | null;
       messageId: string;
       changedPaths: string[];
       structuralChange: boolean;
@@ -264,6 +265,7 @@ export async function runQuickEdit(params: {
   return {
     ok: true,
     versionId: newVersionId,
+    filesRevision: persisted.version.files_revision ?? null,
     messageId: persisted.message.id,
     changedPaths: applied.changedPaths,
     structuralChange,

@@ -232,6 +232,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
         ok: true,
         baseFilesRevision,
         versionId: result.versionId,
+        filesRevision: result.filesRevision,
         messageId: result.messageId,
         changedFiles: result.changedPaths,
         structuralChange: result.structuralChange,

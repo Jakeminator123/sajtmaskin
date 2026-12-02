@@ -9,7 +9,8 @@
 
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { ThemeColors, ThemePalette } from "@/lib/builder/theme-presets";
-import { isDomainProfile } from "@/lib/builder/domain-inference";
+import { hasNegatedPaymentIntent, isTermFullyNegated } from "@/lib/builder/prompt-negation";
+import { detectLiteralCustomerExclusions } from "../../orchestrate/customer-intent";
 import { resolveGuidanceBlocks, type ColorPalette } from "../../guidance-resolvers";
 import { proposesBooking } from "../../build-spec/design-exclusions";
 import type { Brief, DesignReferenceAsset, MediaCatalogItem } from "../types";
@@ -301,12 +302,19 @@ export function renderGuidanceBlocks(params: {
   toneKeywords: string[];
   styleKeywords: string[];
   excludedCapabilities?: readonly string[];
+  storefrontSelected?: boolean;
 }): string[] {
   const { userPrompt, intent, brief, themeOverride, toneKeywords, styleKeywords } = params;
   // ── Guidance blocks (domain, motion, quality bar) ────────────────────────
   // Level 3 (INFERRED): guidance-resolvers provide deterministic heuristics.
   // Level 4 (DEFAULT): directive file text is used when resolvers have no signal.
   if (!userPrompt) return [];
+
+  const excludedCapabilities = new Set([
+    ...params.excludedCapabilities ?? [],
+    ...detectLiteralCustomerExclusions(userPrompt),
+    ...(hasNegatedPaymentIntent(userPrompt) ? ["payments"] : []),
+  ]);
 
   const briefPalette = brief?.visualDirection?.colorPalette;
   const briefPaletteForGuidance: ColorPalette = briefPalette
@@ -334,6 +342,8 @@ export function renderGuidanceBlocks(params: {
       .filter(Boolean)
       .join(" "),
     briefDomainProfile: str(brief?.domainProfile) || undefined,
+    storefrontSelected: params.storefrontSelected,
+    excludedCapabilities: [...excludedCapabilities],
     briefMotionLevel: brief?.motionLevel,
     briefQualityBar: brief?.qualityBar,
     briefSeasonalHints: brief?.seasonalHints?.filter(Boolean),
@@ -342,9 +352,8 @@ export function renderGuidanceBlocks(params: {
   const parts: string[] = [];
 
   if (guidance.domainProfile !== "general") {
-    const domainSource = brief?.domainProfile && isDomainProfile(brief.domainProfile)
-      ? "from brief"
-      : "inferred from prompt keywords";
+    const domainSource = params.storefrontSelected && guidance.domainProfile === "ecommerce" ? "from site choice"
+      : brief?.domainProfile === guidance.domainProfile ? "from brief" : "inferred from prompt keywords";
     parts.push(
       "## Domain Inference",
       "",
@@ -352,7 +361,12 @@ export function renderGuidanceBlocks(params: {
       "",
     );
   }
-  const keepHint = (hint: string) => !params.excludedCapabilities?.includes("booking") || !proposesBooking(hint);
+  const isPositive = (hint: string, terms: RegExp) => terms.test(hint) && !isTermFullyNegated(hint, terms);
+  const keepHint = (hint: string) =>
+    (!excludedCapabilities.has("booking") || !proposesBooking(hint)) &&
+    (!excludedCapabilities.has("contact-form") || !isPositive(hint, /\bcontact forms?\b/i)) &&
+    (!excludedCapabilities.has("ecommerce") || !isPositive(hint, /\b(?:storefront|online store|cart|checkout)\b/i)) &&
+    (!excludedCapabilities.has("payments") || !isPositive(hint, /\b(?:checkout|stripe|payments?|payment.providers?)\b/i));
   const structure = guidance.domainStructureHints.filter(keepHint);
   const contracts = guidance.domainContractHints.filter(keepHint);
   if (structure.length > 0) {
@@ -481,6 +495,25 @@ function excerptCode(code: string): string {
 /** Heading followed by one fragment group per recipe, in resolver order. */
 export function renderUiRecipeGroups(uiRecipes: ShadcnUiRecipe[]): string[][] {
   if (uiRecipes.length === 0) return [];
+  const shortlist = uiRecipes.filter(({ selection }) => selection);
+  if (shortlist.length === uiRecipes.length) {
+    const heading = [
+      "## UI Recipes",
+      "",
+      "Optional reference candidates for the selected composition. Compare their section fit, media, text space, density and mobile behavior. Unknown attributes still need judgment.",
+      "Use readUiRecipeSource once, for one or two candidate IDs, if a reference will improve the implementation. Otherwise build the section directly. Adapt any source to the project and use only media allowed and available in the customer order.",
+      "",
+    ];
+    return [heading, ...shortlist.map(({ name, title, description, selection }) => [
+      `### ${name}`,
+      `- Section: ${selection!.section}${selection!.route ? ` (${selection!.route})` : ""}.`,
+      `- ${[title !== name ? title : null, description].filter(Boolean).join(" — ").replace(/\s+/gu, " ").slice(0, 360)}`,
+      ...(selection!.toolkit ? [`- Existing shadcn primitive at @/components/ui/${name}.`] : []),
+      `- Media: ${selection!.media === "slot" ? "caller-supplied content" : selection!.media ?? "unknown"}${selection!.kind ? ` (${selection!.kind})` : ""}; text space: ${selection!.textSpace ?? "unknown"}; density: ${selection!.density ?? "unknown"}; mobile: ${selection!.mobile ?? "unknown"}; preview: ${selection!.previewUrl ?? "unverified"}.`,
+      ...(selection!.avoidImages ? ["- Use an image-free section for this request."] : []),
+      "",
+    ])];
+  }
   const heading = [
     "## UI Recipes",
     "",

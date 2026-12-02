@@ -1,6 +1,6 @@
 # Valbara byggblock för webbscaffolderna
 
-De fem webbscaffolderna och deras 25 registrerade varianter får minst ett nytt byggblock i Byggblock. Varianten ärver scaffoldets val. Före katalogändringen var de tre nya blocken frånvarande från det gemensamma dossierregistret. [Fryst förematris](02-paketbaslinje.md)
+De fem webbscaffoldernas rekommendationer i Byggblock motiveras av uppgifterna nedan. Varianten ärver scaffoldets val. [Fryst förematris](02-paketbaslinje.md)
 
 | Scaffold | Varianter som ärver valet | Ny kunduppgift |
 | --- | --- | --- |
@@ -10,7 +10,7 @@ De fem webbscaffolderna och deras 25 registrerade varianter får minst ett nytt 
 | `blog` | `editorial-serif`, `field-notebook`, `tech-minimal` | Se läsläget i en längre artikel. |
 | `base-nextjs` | `fresh-mint`, `playground-mono`, `poster-canvas`, `starter-neutral`, `studio-soft` | Jämför två konfigureringar eller andra val med egna uppgifter. |
 
-`futuristic-investment-landing` erbjuder också spelbart piano och den befintliga 3D-scenen. Jämförelse, läsförlopp och piano använder React och webbläsarens egna gränssnitt. 3D-provet använder `three@0.185.1`, `@react-three/fiber@9.8.2` och `@react-three/drei@10.7.9`. [Jämförelse](../../../../data/dossiers/soft/content-comparison/manifest.json) · [Läsförlopp](../../../../data/dossiers/soft/reading-progress/manifest.json) · [Piano](../../../../data/dossiers/soft/playable-piano/manifest.json) · [3D](../../../../data/dossiers/soft/three-fiber-canvas/manifest.json)
+`landing-page` rekommenderar även karta för besökare som ska hitta till en kundangiven plats. `futuristic-investment-landing` rekommenderar en 3D-scen för att visa ett rörligt 3D-motiv i sidans öppning. Det spelbara pianot finns i den gemensamma katalogen och kan beställas uttryckligen. Jämförelse, läsförlopp och piano använder React och webbläsarens egna gränssnitt. 3D-provet använder `three@0.185.1`, `@react-three/fiber@9.8.2` och `@react-three/drei@10.7.9`. [Jämförelse](../../../../data/dossiers/soft/content-comparison/manifest.json) · [Läsförlopp](../../../../data/dossiers/soft/reading-progress/manifest.json) · [Piano](../../../../data/dossiers/soft/playable-piano/manifest.json) · [3D](../../../../data/dossiers/soft/three-fiber-canvas/manifest.json)
 
 ## Prov av byggvägen
 

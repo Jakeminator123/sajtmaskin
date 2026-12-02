@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { registrySourceRevisionSchema } from "./registry-choice";
 
 export const REGISTRY_ADVICE_HEADER = "X-Sajtmaskin-Registry-Advice";
 export const REGISTRY_ADVICE_MAX_ITEMS = 6;
@@ -11,6 +12,10 @@ export const verifiedRegistryChoicesSchema = z.object({
   versionId: z.string().regex(/^[A-Za-z0-9_-]{1,120}$/),
   filesRevision: z.string().regex(/^[a-f0-9]{32}$/).nullable(),
   bodyDigest: digest,
+  installation: z.strictObject({
+    sourceRevisions: z.record(registryItemIdSchema, registrySourceRevisionSchema),
+    customerRequestDigest: digest,
+  }).optional(),
   signature: digest,
 }).strict();
 

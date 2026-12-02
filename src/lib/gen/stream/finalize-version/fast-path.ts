@@ -33,13 +33,8 @@ import { customerContactRegressed, requiredContactLiterals } from "@/lib/gen/ver
 import { customerFormReplacementDrift } from "@/lib/gen/context/customer-form-replacement";
 import { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { validateAndFix } from "@/lib/gen/autofix/validate-and-fix";
-import { materializeImages, type MaterializeResult } from "@/lib/gen/post-process/image-materializer";
-import {
-  addStockPhotoCredits,
-  applyStockPhotoFallback,
-  markDirectPriorityStockPhotos,
-  preserveCopyEditPhotos,
-} from "@/lib/gen/post-process/stock-photo-sources";
+import { preserveCopyEditPhotos } from "@/lib/gen/post-process/stock-photo-sources";
+import { applyMaterializedPhotoCredits, runDeepImageMaterialization, type MaterializedPhotoCredits } from "./image-phase";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { applyKnownImageReplacementsToContent, type KnownImageReplacementMap } from "@/lib/utils/image-validator";
@@ -114,6 +109,7 @@ export async function runFinalizeFastPath(params: {
   previousFiles?: CodeFile[];
   formReplacement?: import("@/lib/gen/context/customer-form-replacement").CustomerFormReplacement;
   structuralEdits?: readonly import("@/lib/builder/customer-intent").CustomerStructuralEdit[];
+  focusedIllustration?: import("@/lib/gen/context/focused-illustration").FocusedIllustration;
   previousVersionId?: string | null;
   previousSelectedDossierEnvKeys?: string[];
   onProgress?: FinalizeProgressCallback;
@@ -188,6 +184,7 @@ export async function runFinalizeFastPath(params: {
     previousFiles,
     formReplacement,
     structuralEdits,
+    focusedIllustration,
     previousVersionId,
     previousSelectedDossierEnvKeys,
     onProgress,
@@ -332,16 +329,14 @@ export async function runFinalizeFastPath(params: {
   }
 
   // ── Phase 2: materialize images (deep path only) ────────────────────────
-  let stockPhotoCredits: MaterializeResult["credits"] | undefined;
+  let photoCredits: MaterializedPhotoCredits | undefined;
   if (finalizePath.runDeepPath) {
     const imageStartedAt = Date.now();
     const maxReplacements = resolveImageMaterializationLimit(buildSpec);
     onProgress?.("materialize_images", { phase: "start" });
     try {
-      const candidates = markDirectPriorityStockPhotos(contentForVersion, previousFiles, originalPrompt);
-      const imgResult = await materializeImages(candidates, {
-        maxReplacements,
-        originalPrompt,
+      const imgResult = await runDeepImageMaterialization({
+        content: contentForVersion, previousFiles, buildSpec, originalPrompt, maxReplacements,
       });
       const imageCounts = {
         replacedCount: imgResult.replacedCount,
@@ -350,8 +345,9 @@ export async function runFinalizeFastPath(params: {
         skippedCount: imgResult.skippedCount,
       };
       if (imgResult.replacedCount > 0) {
-        contentForVersion = applyStockPhotoFallback(imgResult.content);
-        stockPhotoCredits = imgResult.credits;
+        contentForVersion = imgResult.content;
+        const { credits, galleryCredits, galleryFallbacks } = imgResult;
+        photoCredits = { credits, galleryCredits, galleryFallbacks };
         devLogAppend("in-progress", {
           type: "image-materialization",
           chatId,
@@ -379,7 +375,7 @@ export async function runFinalizeFastPath(params: {
       reason: finalizePath.reason,
     });
   }
-  contentForVersion = addStockPhotoCredits(contentForVersion, stockPhotoCredits);
+  contentForVersion = applyMaterializedPhotoCredits(contentForVersion, photoCredits);
 
   // ── Phase 3: verifier pass (+ optional LLM-fixer rerun) ─────────────────
   const verifierTier = resolvedTier ?? "pro";
@@ -412,6 +408,7 @@ export async function runFinalizeFastPath(params: {
     resolvedScaffold, routePlan, orchestrationContract, previousFiles,
     ...(formReplacement ? { formReplacement } : {}),
     ...(structuralEdits?.length ? { structuralEdits } : {}),
+    ...(focusedIllustration && { focusedIllustration }),
     previousVersionId, previousSelectedDossierEnvKeys, onProgress,
     selectedDossiers, preservedDossiers, removedDossiers, repairLedger, repairScopeId,
   };
@@ -457,7 +454,8 @@ export async function runFinalizeFastPath(params: {
         ? preserveCopyEditPhotos(repairedContent, currentFiles)
         : repairedContent;
       const healedRepair = applyKnownImageReplacementsToContent(repairWithSavedPhotos, knownImageReplacements);
-      const repairedFiles = parseCodeProject(addStockPhotoCredits(healedRepair.content, stockPhotoCredits)).files
+      const credited = applyMaterializedPhotoCredits(healedRepair.content, photoCredits);
+      const repairedFiles = parseCodeProject(credited).files
         .filter((file) => !isEnvArtifactPath(file.path));
       const emittedFiles = updateEmittedFilesAfterRepair(
         preflightOutcome.emittedFiles, currentFiles, repairedFiles, source,

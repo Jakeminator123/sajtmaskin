@@ -1,5 +1,5 @@
 import { classifyAgentMessage, type AgentMessageKindInput } from "./agent-message-kind";
-import { acceptedRegistryChoiceSchema, type AcceptedRegistryChoice } from "./registry-choice";
+import { acceptedRegistryChoiceSchema, registryCustomerRequestSchema, type AcceptedRegistryChoice } from "./registry-choice";
 import { verifiedRegistryChoicesSchema, type VerifiedRegistryChoices } from "./registry-advice-receipt";
 
 /** Suggested engineering references. The engine resolves available catalog entries. */
@@ -17,6 +17,7 @@ export interface AgentBuildOrder {
   references?: AgentBuildReferences;
   registryChoice?: AcceptedRegistryChoice;
   registryAdviceReceipt?: VerifiedRegistryChoices;
+  registryCustomerRequest?: string;
 }
 
 export const AGENT_BUILD_ORDER_PART = "sajtagent-build-order";
@@ -68,11 +69,16 @@ export function parseAgentBuildOrder(value: unknown): AgentBuildOrder | null {
     ? undefined
     : verifiedRegistryChoicesSchema.safeParse(source.registryAdviceReceipt);
   if (registryAdviceReceipt?.success === false) return null;
+  const registryCustomerRequest = source.registryCustomerRequest === undefined
+    ? undefined
+    : registryCustomerRequestSchema.safeParse(source.registryCustomerRequest);
+  if (registryCustomerRequest?.success === false) return null;
   return {
     originalCustomerPrompt, agentCustomerTurnId, agentActionId,
     ...(references && { references }),
     ...(registryChoice?.success && { registryChoice: registryChoice.data }),
     ...(registryAdviceReceipt?.success && { registryAdviceReceipt: registryAdviceReceipt.data }),
+    ...(registryCustomerRequest?.success && { registryCustomerRequest: registryCustomerRequest.data }),
   };
 }
 

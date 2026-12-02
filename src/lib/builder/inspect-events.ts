@@ -1,3 +1,5 @@
+import type { InspectSvgTarget } from "./inspect-svg-target";
+
 export const INSPECT_CAPTURE_EVENT = "sajtmaskin:inspect-capture";
 const PLACEMENT_SELECT_EVENT = "sajtmaskin:placement-select";
 
@@ -18,6 +20,7 @@ export type InspectCapturedElement = {
    */
   sourcePath?: string | null;
   sourceLine?: number | null;
+  svgTarget?: InspectSvgTarget;
 };
 
 export type InspectCaptureEventDetail = {

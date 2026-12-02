@@ -51,7 +51,7 @@ import {
 import { matchesOpenClawDebugToken } from "@/lib/openclaw/debug/owner-token";
 import { registryAdviceKind, registryAdvicePrompt, requestsRegistryTypography } from "@/lib/openclaw/registry-advice";
 import { REGISTRY_ADVICE_HEADER, registryAdviceMessageIdSchema } from "@/lib/openclaw/registry-advice-receipt";
-import { signRegistryAdviceReceipt } from "@/lib/openclaw/registry-advice-receipt.server";
+import { registryAdviceContentDigest, signRegistryAdviceReceipt } from "@/lib/openclaw/registry-advice-receipt.server";
 import { readRegistryAdviceReply, type RegistryAdviceTypography } from "@/lib/openclaw/registry-advice-reply.server";
 import { queryDebugFindings } from "@/lib/db/services/debug-findings";
 import {
@@ -348,7 +348,8 @@ export async function POST(req: NextRequest) {
     let registryTypography: RegistryAdviceTypography | undefined = asksRegistryTypography ? {} : undefined;
     const versionHeaders: Record<string, string> = {};
 
-    if ((!greeting || fastMode) && body.context && typeof body.context === "object") {
+    const expectedFilesRevision = body.context?.expectedFilesRevision;
+    if ((!greeting || fastMode || expectedFilesRevision !== undefined) && body.context && typeof body.context === "object") {
       const reviewChatId =
         typeof body.context.chatId === "string" ? body.context.chatId : null;
       const reviewVersionId =
@@ -376,6 +377,15 @@ export async function POST(req: NextRequest) {
           : await getLatestEngineVersionForChatForRequest(req, reviewChatId).catch(
               () => null,
             );
+      // A file-reading turn already contains bytes from a specific revision.
+      // Decline before the model can propose an edit against a newer revision.
+      if (expectedFilesRevision !== undefined &&
+          (!reviewVersionId || !scopedVersion || expectedFilesRevision !== (scopedVersion.version.files_revision ?? null))) {
+        return NextResponse.json({
+          error: "Filerna i versionen ändrades innan Sajtagenten hann läsa dem. Försök igen från aktuell version.",
+          reason: "stale_base_revision",
+        }, { status: 409 });
+      }
       if (scopedVersion) {
         versionHeaders["x-sajtmaskin-version-id"] = scopedVersion.version.id;
         if (scopedVersion.version.files_revision) {
@@ -678,11 +688,20 @@ export async function POST(req: NextRequest) {
           return singleGatewayFrame({ error: { code } }, versionHeaders);
         }
         const assistantId = registryAdviceMessageIdSchema.safeParse(body.assistantMessageId);
-        if (registryAdviceTarget && assistantId.success && reply.itemIds.length > 0) {
+        if (registryAdviceTarget && assistantId.success && latestTurn?.role === "user" && reply.itemIds.length > 0) {
           const { chatId, versionId, filesRevision } = registryAdviceTarget;
           const receipt = signRegistryAdviceReceipt(
             { chatId, assistantMessageId: assistantId.data }, reply.content,
-            { versionId, filesRevision, itemIds: reply.itemIds }, gatewayToken,
+            {
+              versionId,
+              filesRevision,
+              itemIds: reply.itemIds,
+              installation: {
+                sourceRevisions: reply.sourceRevisions ?? {},
+                customerRequestDigest: registryAdviceContentDigest(latestTurn.content),
+              },
+            },
+            gatewayToken,
           );
           versionHeaders[REGISTRY_ADVICE_HEADER] = JSON.stringify(receipt);
         }

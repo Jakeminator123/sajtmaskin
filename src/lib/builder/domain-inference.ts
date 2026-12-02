@@ -9,6 +9,9 @@
  */
 
 import { buildDomainKeywordPattern, domainRules } from "./domain-keywords";
+import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
+import { hasFullyNegatedEcommerceIntent, isTermFullyNegated, negatedWindowRanges } from "./prompt-negation";
+import { outsidePageSubject } from "./page-subject";
 
 export const DOMAIN_PROFILES = [
   "restaurant",
@@ -47,22 +50,39 @@ export function isDomainProfile(value: string): value is DomainProfile {
   return (DOMAIN_PROFILES as readonly string[]).includes(value);
 }
 
-export function inferDomain(prompt: string): DomainProfile {
-  const lower = prompt.toLowerCase();
-  for (const rule of DOMAIN_RULES) {
-    if (rule.pattern.test(lower)) {
-      return rule.domain;
-    }
+function findDomainRule(prompt: string, accepts?: (domain: DomainProfile) => boolean) {
+  // Mask whole clauses using the same exclusion windows as feature inference.
+  // Their industry words can never be the positive reason to pick a domain.
+  let positive = prompt;
+  for (const { start, end } of negatedWindowRanges(prompt).reverse()) {
+    positive = positive.slice(0, start) + " ".repeat(end - start) + positive.slice(end);
   }
-  return "general";
+  return DOMAIN_RULES.find(({ domain, pattern }) => (!accepts || accepts(domain)) && pattern.test(positive));
+}
+
+export function inferDomain(prompt: string, accepts?: (domain: DomainProfile) => boolean): DomainProfile {
+  return findDomainRule(prompt, accepts)?.domain ?? "general";
 }
 
 export function inferSiteTypeHintFromDomain(prompt: string): string | null {
-  const lower = prompt.toLowerCase();
-  for (const rule of DOMAIN_RULES) {
-    if (rule.pattern.test(lower)) {
-      return rule.briefHint;
-    }
-  }
-  return null;
+  return findDomainRule(prompt)?.briefHint ?? null;
+}
+
+const STOREFRONT = String.raw`(?:webb?shop|webbutik|nätbutik|näthandel|e-?handel|e-?commerce(?:\s+(?:site|store|website))?|storefront|online\s+(?:store|shop))`;
+const PURCHASE_SURFACE = String.raw`(?:${STOREFRONT}|cart|varukorg(?:en)?|kundvagn(?:en)?|checkout|kassa(?:n)?)`;
+const STOREFRONT_ORDERS = [
+  uWordRegex(String.raw`(?:bygg(?:a)?|skapa|starta|gör|lägg(?:\s+nu)?\s+till|behöver|vill ha|build|create|start|make|add|need|want|show|visa)\s+(?:(?:en|ett|a|an|the|my|our|vår|min|ny|new|enkel|simple|fungerande|working)\s+){0,4}${PURCHASE_SURFACE}`),
+  uWordRegex(String.raw`(?:inklusive|including|med|with)\s+(?:(?:en|a|the|fungerande|working)\s+){0,3}(?:${STOREFRONT}|varukorg|shopping\s+cart|checkout)`),
+  new RegExp(String.raw`^\s*(?:(?:en|a|an)\s+)?${STOREFRONT}(?:\s+(?:för|for)\s+[^.!?]+)?[.!?]?\s*$`, "iu"),
+];
+
+/** Industry mentions can suggest a visual direction without authorizing sales flows. */
+export function explicitlyRequestsStorefront(prompt: string): boolean {
+  const order = outsidePageSubject(prompt) ?? prompt;
+  return STOREFRONT_ORDERS.some((pattern) => pattern.test(order) && !isTermFullyNegated(order, pattern));
+}
+
+export function permitsStorefrontGuidance(prompt: string, selected: boolean | undefined, exclusions: readonly string[] | undefined) {
+  return !exclusions?.includes("ecommerce") && !hasFullyNegatedEcommerceIntent(prompt) &&
+    Boolean(selected || explicitlyRequestsStorefront(prompt));
 }

@@ -1,4 +1,5 @@
 import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
+import { stripFocusPointAppendix } from "@/lib/builder/focus-point-prompt";
 import { outsidePageSubject, splitPageSubject } from "@/lib/builder/page-subject";
 import { isTermFullyNegated } from "@/lib/builder/prompt-negation";
 import type { BuildIntent } from "@/lib/builder/build-intent";
@@ -118,7 +119,8 @@ const RESTRICTIVE_ONE_PAGE_RE = new RegExp(
       String.raw`|allt(?:\s+\p{L}+){0,3}\s+på\s+en\s+${PAGE_NOUN_SINGULAR}` +
       String.raw`|(?:only|just)\s+one\s+${PAGE_NOUN_SINGULAR}` +
       String.raw`|a\s+single\s+${PAGE_NOUN_SINGULAR}` +
-      String.raw`|single-${PAGE_NOUN_SINGULAR}` +
+      String.raw`|(?:single|one)-${PAGE_NOUN_SINGULAR}` +
+      String.raw`|ensides(?:sajt|webbsajt|webbplats|hemsida)` +
       String.raw`|one\s+${PAGE_NOUN_SINGULAR}\s+only` +
       // Bare "on one page" is location ("put X on one page and Y on another"),
       // not a site cap — require all/just/only/everything.
@@ -159,6 +161,7 @@ const GLOBAL_ONE_PAGE_SCOPE_RE = new RegExp(
 const NEGATED_ONE_PAGE_SCOPE_RE = new RegExp(
   `${uWord(String.raw`(?:don['’]?t|do\s+not|not|never|inte|aldrig|ska\s+inte|bör\s+inte|får\s+inte)`)}(?:(?!(?:and|but|och|men)\\s)[^,;.!?\\n]){0,80}${uWord(String.raw`(?:` +
     String.raw`(?:on|be)\s+(?:a\s+)?(?:one|1)\s+${PAGE_NOUN_SINGULAR}` +
+    String.raw`|(?:a\s+)?(?:one|single)-${PAGE_NOUN_SINGULAR}` +
     String.raw`|(?:a\s+)?1\s+${PAGE_NOUN_SINGULAR}` +
     String.raw`|(?:på|ha|vara)\s+(?:en|1)\s+${PAGE_NOUN_SINGULAR}` +
     String.raw`)`)}`,
@@ -666,6 +669,25 @@ export function extractExplicitNamedPages(
   return out;
 }
 
+/** Capture URL paths that are directly ordered, not paths mentioned as link targets. */
+export function extractExplicitPathPages(prompt: string): ExplicitNamedPage[] {
+  const pattern = new RegExp(
+    uWord(String.raw`(?:add|create|build|plus|lägg\s+till|skapa|bygg)`) +
+    String.raw`\s+(?:(?:(?:an?|en|ett)\s+)?(?:[\p{L}-]+\s+){0,3}(?:page|route|sida|rutt)\s+(?:at|på|under)\s+)?` +
+    String.raw`[\x60"']?(\/[a-z0-9][a-z0-9/_-]*)(?=$|[\s\x60"'.,;!?)])`,
+    "giu",
+  );
+  const pages = new Map<string, ExplicitNamedPage>();
+  for (const match of prompt.matchAll(pattern)) {
+    if (NEGATED_ADD_PREFIX_RE.test(prompt.slice(0, match.index))) continue;
+    const path = normalizeRoutePath(match[1]!);
+    if (path === "/api" || path.startsWith("/api/")) continue;
+    const segment = path.split("/").at(-1)?.replace(/[-_]/g, " ") ?? "";
+    pages.set(path, { path, name: segment.charAt(0).toUpperCase() + segment.slice(1) });
+  }
+  return [...pages.values()];
+}
+
 /** Remove already-resolved explicit page-name literals before keyword matching. */
 export function neutralizeExplicitPageNameLiterals(
   prompt: string,
@@ -900,6 +922,51 @@ function briefPagePath(page?: BriefPageLike | null) {
 
 type BriefSectionLike = { type?: string; heading?: string; bullets?: unknown[] };
 
+/** Include an order that describes its homepage as one page and asks for a companion separately. */
+export function hasOnePageWording(prompt: string): boolean {
+  return findFinalExplicitPageCount(stripFocusPointAppendix(prompt))?.count === 1;
+}
+
+export function hasExplicitOnePageWebsite(prompt: string, buildIntent: BuildIntent, mode?: "init" | "followUp"): boolean {
+  const request = stripFocusPointAppendix(prompt);
+  return mode !== "followUp" && buildIntent === "website" && detectExplicitPageCount(request) === 1 &&
+    extractExplicitNamedPages(request, { includeSubjects: true, buildIntent }).length === 0 &&
+    extractExplicitPathPages(request).length === 0;
+}
+
+/** Preserve requested content when a speculative Deep Brief splits it into pages. */
+export function scopeOnePageBrief(brief: Record<string, unknown> | null) {
+  if (!brief || !Array.isArray(brief.pages) || brief.pages.length === 0) return brief;
+  const pages = brief.pages.filter(
+    (page): page is BriefPageLike & { sections?: BriefSectionLike[] } =>
+      Boolean(page && typeof page === "object" && !Array.isArray(page)),
+  );
+  if (pages.length === 0 || (pages.length === 1 && briefPagePath(pages[0]) === "/")) return brief;
+  const home = pages.find((page) => briefPagePath(page) === "/");
+  const sections = new Map<string, BriefSectionLike>();
+  for (const page of [home, ...pages.filter((page) => page !== home)]) {
+    if (!page) continue;
+    const entries = Array.isArray(page.sections) && page.sections.length > 0
+      ? page.sections
+      : page !== home && asString(page.name)
+        ? [{ type: "custom", heading: asString(page.name), bullets: [asString(page.purpose)].filter(Boolean) }]
+        : [];
+    for (const section of entries) {
+      if (!section || typeof section !== "object") continue;
+      const key = `${asString(section.type)}:${asString(section.heading).toLowerCase()}`;
+      const previous = sections.get(key);
+      sections.set(key, previous ? {
+        ...previous,
+        bullets: [...new Set([
+          ...(Array.isArray(previous.bullets) ? previous.bullets : []),
+          ...(Array.isArray(section.bullets) ? section.bullets : []),
+        ])],
+      } : section);
+    }
+  }
+  return { ...brief, pages: [{ ...(home ?? { name: "Home", purpose: "Main website" }), path: "/", sections: [...sections.values()] }] };
+}
+
 export function isHostedBookingSection(section: BriefSectionLike | null) {
   if (section?.type !== "custom") return false;
   // Deep Brief has no booking section type. Require the hosted scheduler in
@@ -1093,8 +1160,10 @@ export function applyScaffoldDefaults(
   resolvedScaffold: ScaffoldManifest | null,
   routes: RouteLike[],
   excludedPaths?: ReadonlySet<string>,
+  includeOptional = true,
 ): void {
   for (const route of getScaffoldDefaultRoutes(buildIntent, resolvedScaffold)) {
+    if (!includeOptional && !route.required) continue;
     if (excludedPaths?.has(normalizeRoutePath(route.path))) continue;
     upsertRoute(routes, route);
   }

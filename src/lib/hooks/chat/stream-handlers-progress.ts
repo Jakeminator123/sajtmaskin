@@ -290,9 +290,9 @@ const buildProgressSteps = (step: string, phase: string, payload: Record<string,
             .filter((l): l is string => Boolean(l))
         : [];
       lines.push(
-        `Ändringen i ${file} återställdes till föregående version för att bevara viktiga element${
-          labels.length > 0 ? ` (${labels.join(", ")})` : ""
-        } — beskriv ändringen tydligare och försök igen om den var avsiktlig`,
+        `Byggaren avvisade filändringen i ${file} när den kontrollerade befintligt innehåll${
+          labels.length > 0 ? ` (${[...new Set(labels)].join(", ")})` : ""
+        }.`,
       );
     }
     for (const entry of shrinks) {

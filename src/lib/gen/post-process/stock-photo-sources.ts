@@ -1,4 +1,8 @@
 import { parseCodeProject, replaceCodeProjectFileContent, type CodeFile } from "@/lib/gen/parser";
+import { buildStructuralSnapshot, isConfirmedMarkup } from "@/lib/gen/context/structural-markup";
+import ts from "typescript";
+import { createTsxSourceFile } from "@/lib/gen/autofix/rules/import-binding-ast";
+import type { OpeningImagePlan } from "@/lib/builder/design-plan";
 import { fixNextImageImport } from "@/lib/gen/autofix/common-import-fixer";
 import {
   collectJsxImageSources,
@@ -14,6 +18,8 @@ import {
 } from "./priority-stock-photo";
 import { readExplicitUnsplashPhotoIds, trustedUnsplashUrl } from "./unsplash-stock-photos";
 import type { StockPhotoCredit } from "./verified-stock-photos";
+import type { PriorityPhotoBinding } from "./image-materializer";
+import { homepagePhotoFiles, homepagePhotoScope } from "./homepage-photo-scope";
 
 type LiteralEdit = { span: ImageLiteralSpan; value?: ImageResolvedAttribute["value"]; raw?: string };
 type StockSlot = NonNullable<ImageSourceSpan["stockSlot"]>;
@@ -73,34 +79,61 @@ export function markDirectPriorityStockPhotos(
   content: string,
   previousFiles: readonly CodeFile[] = [],
   originalPrompt = "",
+  openingImage?: OpeningImagePlan,
+  homepageFiles = homepagePhotoScope(content, previousFiles),
+  customerPhotoUrls: ReadonlySet<string> = new Set(),
 ) {
   const choices = explicitStockPhotoChoices(originalPrompt);
-  if (!content.includes("images.unsplash.com") && !choices.length) return content;
+  const approved = openingImage?.selected;
+  const newCustomerPhoto = approved && (approved.source === "customer-choice" || approved.source === "customer-upload");
+  if (!content.includes("images.unsplash.com") && !content.includes("/placeholder.svg?") && !choices.length &&
+      !newCustomerPhoto && !openingImage?.requestedSubject) return content;
   const previous = new Map(previousFiles.map((file) => [file.path, file.content]));
   return editJsx(content, ({ name }, refs) => {
+    const isHome = !homepageFiles || homepageFiles.has(name.replace(/\\/g, "/"));
     let savedUrls: ReadonlySet<string> | undefined;
     return refs.flatMap((ref) => {
       const stock = ref.stockSlot;
       if (!stock) return [];
       const role = readStockPhotoRole(stock.role) ??
-        (stock.priority && !/(?:\blogo\b|\bemblem\b|\bordmärke\b)/i.test(ref.alt) ? "hero" : undefined);
+        ((stock.heroMedia || stock.priority) && !/(?:\blogo\b|\blogotyp\b|\bemblem\b|\bordmärke\b)/i.test(ref.alt) ? "hero" : undefined);
       const direct = trustedUnsplashUrl(ref.url, "images.unsplash.com");
       const referencedIds = readExplicitUnsplashPhotoIds(ref.url);
       const explicit = choices.find(({ id, role: target }) => (!role || !target || role === target) &&
+        ((role !== "hero" && target !== "hero") || isHome) &&
         (ref.url === id || direct?.pathname === `/photo-${id}` || referencedIds.includes(id)));
       if (explicit) {
         const params = new URLSearchParams({ role: explicit.role ?? role ?? "gallery-lead", preferred: explicit.id });
         return [{ span: ref, value: `/placeholder.svg?${params}` }];
       }
-      if (role && choices.some((choice) => choice.role === role) && ref.url.startsWith("/placeholder.svg?")) {
+      if (isHome && stock.heroMedia && ref.url === approved?.url) return [];
+      if (isHome && newCustomerPhoto && role === "hero" && !stock.crop && !ref.url.startsWith("/placeholder.svg?")) {
+        const params = new URLSearchParams({
+          role,
+          width: String(stock.width ?? approved.desktop.width), height: String(stock.height ?? approved.desktop.height),
+          mobileWidth: String(approved.mobile.width), mobileHeight: String(approved.mobile.height),
+        });
+        return [{ span: ref, value: `/placeholder.svg?${params}` }];
+      }
+      const preservesPhoto = () => originalPrompt.includes(ref.url) || customerPhotoUrls.has(ref.url) ||
+        (savedUrls ??= savedPhotoUrls(name, previous.get(name))).has(ref.url);
+      if (isHome && role === "hero" && openingImage?.requestedSubject && !stock.crop &&
+          !ref.url.startsWith("/placeholder.svg?") && !preservesPhoto()) {
+        const params = new URLSearchParams({
+          role, text: openingImage.requestedSubject, avoid: stock.avoid ?? "",
+          width: String(stock.width ?? ""), height: String(stock.height ?? ""),
+        });
+        return [{ span: ref, value: `/placeholder.svg?${params}` }];
+      }
+      if (role && ref.url.startsWith("/placeholder.svg?") &&
+          (readStockPhotoRole(stock.role) || (isHome && (openingImage || choices.some((choice) => choice.role === role))))) {
         const params = new URLSearchParams(ref.url.slice("/placeholder.svg?".length));
         if (params.get("role") === role) return [];
         params.set("role", role);
         return [{ span: ref, value: `/placeholder.svg?${params}` }];
       }
       // Supplied links and the matching saved slot bypass the stock-photo adapter.
-      if (!role || !direct?.pathname.startsWith("/photo-") || originalPrompt.includes(ref.url) ||
-          (savedUrls ??= savedPhotoUrls(name, previous.get(name))).has(ref.url)) return [];
+      if (!role || !direct?.pathname.startsWith("/photo-") || preservesPhoto()) return [];
       const params = new URLSearchParams({
         role,
         source: direct.href,
@@ -114,20 +147,185 @@ export function markDirectPriorityStockPhotos(
   });
 }
 
-export function applyStockPhotoFallback(content: string) {
-  if (!content.includes(STOCK_PHOTO_FALLBACK)) return content;
-  return editJsx(content, (file, refs) => refs.flatMap((ref): LiteralEdit[] => {
-    if (ref.url !== STOCK_PHOTO_FALLBACK) return [];
-    const frame = ref.stockSlot?.fallbackFrame;
-    if (frame) {
-      // figcaption is only valid inside figure. Keep authored content and its
-      // attributes in standalone markup after removing the photo frame.
-      const raw = frame.captions.map(({ start, end }) => file.content.slice(start, end)
-        .replace(/^<figcaption\b/, "<div").replace(/<\/figcaption(?=\s*>$)/, "</div")).join("");
-      return [{ span: frame, raw }];
+/** An explicit opening request can still be placed if the model only wrote
+ * the text. Insert at the single unambiguous heading owned by the homepage. */
+export function ensureRequestedOpeningPhoto(
+  content: string,
+  openingImage: OpeningImagePlan | undefined,
+  homepageFiles: ReadonlySet<string> | undefined,
+  previousFiles: readonly CodeFile[] = [],
+): string {
+  if (!openingImage?.requestedSubject || !homepageFiles?.size) return content;
+  const isHomeComponent = ({ path }: CodeFile) =>
+    homepageFiles.has(path.replace(/\\/g, "/")) && /\.[jt]sx?$/.test(path);
+  const projectFiles = parseCodeProject(content).files;
+  const emitted = projectFiles.filter(isHomeComponent);
+  if (!emitted.length) return content;
+  const merged = new Map(
+    [...previousFiles, ...projectFiles].map((file) => {
+      const path = file.path.replace(/\\/g, "/");
+      return [path, { ...file, path }];
+    }),
+  );
+  // Resolve the JSX actually mounted on the homepage. Imports and other
+  // exports in the same file cannot by themselves supply an opening image.
+  const home = buildStructuralSnapshot([...merged.values()]).contextsByRoute.get("/") ?? [];
+  const mountedByPath = new Map<string, Map<number, number>>();
+  for (const context of home) {
+    if (!homepageFiles.has(context.chain[0])) continue;
+    const mounted = mountedByPath.get(context.path) ?? new Map<number, number>();
+    for (const markup of context.markup) {
+      if (isConfirmedMarkup(context, markup)) mounted.set(markup.end, (mounted.get(markup.end) ?? 0) + 1);
     }
-    return ref.stockSlot?.altSpan ? [{ span: ref.stockSlot.altSpan, value: "" }] : [];
-  }));
+    mountedByPath.set(context.path, mounted);
+  }
+  for (const [path, mounted] of mountedByPath) {
+    const file = merged.get(path);
+    if (!file || !mounted.size) continue;
+    const refs = collectJsxImageSources({ name: file.path, content: file.content }, { includeStockSlots: true });
+    if (refs.some(({ url, alt, stockSlot }) => {
+      if (!stockSlot || !mounted.has(stockSlot.image.end)) return false;
+      const priority = stockSlot.role === "hero" || stockSlot.heroMedia || stockSlot.priority ||
+        stockSlot.crop?.startsWith("hero:") ||
+        url.startsWith("/placeholder.svg?") && new URLSearchParams(url.slice("/placeholder.svg?".length)).get("role") === "hero";
+      return priority && !/(?:\blogo\b|\blogotyp\b|\bemblem\b)/i.test(alt);
+    })) return content;
+  }
+  const headings: Array<{ file: CodeFile; end: number }> = [];
+  for (const file of emitted) {
+    const mounted = mountedByPath.get(file.path.replace(/\\/g, "/"));
+    if (!mounted?.size) continue;
+    const source = createTsxSourceFile(file.path, file.content);
+    function visit(node: ts.Node) {
+      if (ts.isJsxElement(node) && node.openingElement.tagName.getText(source) === "h1" &&
+          mounted?.get(node.end) === 1 &&
+          (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))) {
+        headings.push({ file, end: node.end });
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  if (headings.length !== 1) return content;
+  const { file, end } = headings[0];
+  const params = new URLSearchParams({ role: "hero", text: openingImage.requestedSubject });
+  const markup = `<figure data-stock-photo-frame><img src={${JSON.stringify(`/placeholder.svg?${params}`)}} alt={${JSON.stringify(openingImage.requestedSubject)}} data-stock-photo-role="hero" /></figure>`;
+  return replaceCodeProjectFileContent(content, file, file.content.slice(0, end) + markup + file.content.slice(end));
+}
+
+function isBoundPhotoSlot(slot: ImageSourceSpan["stockSlot"]) {
+  return !!slot && (Boolean(readStockPhotoRole(slot.role)) || Boolean(slot.crop));
+}
+
+export function priorityPhotoUrls(file: { name: string; content: string }) {
+  if (!/data-stock-photo-(?:crop|role)=/.test(file.content)) return [];
+  return collectJsxImageSources(file, { includeStockSlots: true }).flatMap(({ url, stockSlot }) =>
+    isBoundPhotoSlot(stockSlot) ? [url] : []);
+}
+
+export function applyStockPhotoFallback(
+  content: string,
+  failedUrls?: ReadonlySet<string>,
+  onReplaced?: (url: string) => void,
+) {
+  if (!content.includes(STOCK_PHOTO_FALLBACK) && (!failedUrls?.size || !/data-stock-photo-(?:crop|role)=/.test(content))) return content;
+  return editJsx(content, (file, refs) => {
+    const edits = new Map<number, LiteralEdit>();
+    for (const { url, stockSlot } of refs) {
+      if (!stockSlot || (url !== STOCK_PHOTO_FALLBACK && (!failedUrls?.has(url) || !isBoundPhotoSlot(stockSlot)))) continue;
+      const { fallbackFrame, media } = stockSlot;
+      const span = fallbackFrame ?? media;
+      if (edits.has(span.start)) continue;
+      onReplaced?.(url);
+      // The title and action stay in the normal document flow. The replacement
+      // needs no external image, Javascript, alt text or invented caption.
+      const graphic = `<div aria-hidden="true" data-stock-photo-fallback="graphic" style={{minHeight:"clamp(10rem, 26vw, 23rem)", width:"100%", backgroundColor:"#192724", backgroundImage:${JSON.stringify(`url("${STOCK_PHOTO_FALLBACK}")`)}, backgroundPosition:"center", backgroundSize:"cover"}} />`;
+      const captions = fallbackFrame?.captions.map(({ start, end }) => file.content.slice(start, end)
+        .replace(/^<figcaption\b/, "<div").replace(/<\/figcaption(?=\s*>$)/, "</div")).join("") ?? "";
+      edits.set(span.start, { span, raw: captions ? `<>${graphic}${captions}</>` : graphic });
+    }
+    return [...edits.values()];
+  });
+}
+
+// Keep the subject fixed across responsive layouts. Next's fill mode takes
+// its dimensions from the enclosing photo frame when the frame is available.
+export function bindPriorityPhotoCrops(
+  content: string,
+  bindings: PriorityPhotoBinding[],
+  homepageFiles = homepagePhotoScope(content),
+) {
+  if (!bindings.length) return content;
+  const byUrl = Map.groupBy(bindings, ({ url }) => url);
+  return editJsx(content, ({ name, content: source }, refs) => {
+    const path = name.replace(/\\/g, "/");
+    const groups = new Map<number, { span: ImageLiteralSpan; isChild: boolean; styles: Set<string>; edits: Map<number, LiteralEdit> }>();
+    for (const ref of refs) {
+      const slot = ref.stockSlot;
+      if (!slot || slot.crop) continue;
+      const candidates = byUrl.get(ref.url)?.filter((item) =>
+        (!item.file || item.file === path) && (!item.opening || !homepageFiles || homepageFiles.has(path)));
+      const binding = candidates?.find(({ role }) => slot.role === role) ?? (candidates?.length === 1 ? candidates[0] : undefined);
+      if (!binding || (slot.role && slot.role !== binding.role)) continue;
+      const { width, height } = binding.desktop;
+      const { width: mobileWidth, height: mobileHeight } = binding.mobile;
+      const crop = [binding.role, binding.source, width, height, mobileWidth, mobileHeight].join(":");
+      const selector = `[data-stock-photo-crop="${crop}"]`;
+      const fill = slot.tag === "Image" && slot.fills;
+      const box = fill ? (slot.fallbackFrame ? `[data-stock-photo-frame]:has(${selector})` : "") : selector;
+      const cropStyle = `${selector}{object-fit:cover!important;object-position:center!important${fill ? "" : ";width:100%;height:auto"}}`;
+      const boxStyle = box ? `${box}{aspect-ratio:${width}/${height}!important}@media(max-width:767px){${box}{aspect-ratio:${mobileWidth}/${mobileHeight}!important}}` : "";
+      let group = groups.get(slot.media.start);
+      if (!group) {
+        group = { span: slot.media, isChild: slot.mediaIsChild, styles: new Set(), edits: new Map() };
+        groups.set(slot.media.start, group);
+      }
+      group.styles.add(cropStyle + boxStyle);
+      group.edits.set(slot.propsEnd, {
+        span: { start: slot.propsEnd, end: slot.propsEnd },
+        raw: ` data-stock-photo-crop=${JSON.stringify(crop)}${slot.tag === "Image" && !slot.unoptimized ? " unoptimized" : ""}`,
+      });
+      if (slot.unoptimized) group.edits.set(slot.unoptimized.start, { span: slot.unoptimized, raw: " unoptimized" });
+      for (const span of slot.sourceSets) group.edits.set(span.start, { span, raw: `srcSet={${JSON.stringify(binding.url)}}` });
+    }
+    return [...groups.values()].map(({ span, isChild, styles, edits }) => {
+      const markup = rewrite(source.slice(span.start, span.end), [...edits.values()].map((edit) => ({
+        ...edit,
+        span: { start: edit.span.start - span.start, end: edit.span.end - span.start },
+      })));
+      const styled = `${markup}<style data-stock-photo-crop-style>{${JSON.stringify([...styles].join(""))}}</style>`;
+      return { span, raw: isChild ? styled : `<>${styled}</>` };
+    });
+  });
+}
+
+export function materializedOpeningImage(
+  files: ReadonlyArray<{ path: string; content: string }>,
+  opening?: OpeningImagePlan,
+): OpeningImagePlan["selected"] {
+  if (!opening) return null;
+  const homepageFiles = homepagePhotoFiles(files);
+  const selections = new Map<string, NonNullable<OpeningImagePlan["selected"]>>();
+  for (const { path, content } of files) {
+    if (!homepageFiles.has(path.replace(/\\/g, "/")) || !JSX_FILE.test(path) ||
+        (!content.includes("data-stock-photo-crop") && !content.includes(opening.selected?.url ?? "\0"))) continue;
+    const refs = collectJsxImageSources({ name: path, content }, { includeStockSlots: true });
+    for (const { url, stockSlot } of refs) {
+      const [role, source, width, height, mobileWidth, mobileHeight] = stockSlot?.crop?.split(":") ?? [];
+      if (role === "hero" && (source === "customer-choice" || source === "customer-upload" || source === "unsplash" || source === "open-photo") &&
+          /^https:\/\/[^\s<>"`\\]+$/u.test(url) && [width, height, mobileWidth, mobileHeight].every((n) => /^[1-9]\d{0,3}$/.test(n) && Number(n) <= 4096)) {
+        selections.set(url, {
+          source,
+          url,
+          desktop: { width: Number(width), height: Number(height), position: "center" },
+          mobile: { width: Number(mobileWidth), height: Number(mobileHeight), position: "center" },
+        });
+      } else if (opening.selected?.url === url && (stockSlot?.role === "hero" || stockSlot?.heroMedia || stockSlot?.priority)) {
+        selections.set(url, opening.selected);
+      }
+    }
+  }
+  return selections.size === 1 ? selections.values().next().value ?? null : null;
 }
 
 function creditMarkup(tag: "figcaption" | "span", source: string, credit: StockPhotoCredit): string {

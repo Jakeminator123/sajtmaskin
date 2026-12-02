@@ -44,6 +44,7 @@ export function buildGenerationInputPackage(
   const effectiveBrief = finalized.effectiveBrief ?? base.effectiveBrief ?? input.brief ?? null;
   const order = input.confirmedHeroOrder;
   const buildSpec = order ? { ...base.buildSpec, initBuildChoices: { heroChoice: order.choice } } : base.buildSpec;
+  const uiRecipeCandidates = base.uiRecipes?.filter(({ selection }) => selection);
   const lineageHash = computeLineageHash({
     userPrompt: input.prompt,
     brief: effectiveBrief,
@@ -59,6 +60,7 @@ export function buildGenerationInputPackage(
     designReferences: input.designReferences ?? null,
     variantId: finalized.variantId,
     variantTemplateId: finalized.variantTemplateId,
+    uiRecipeCandidates: uiRecipeCandidates?.length ? uiRecipeCandidates : undefined,
     importedRepoMode: input.importedRepoMode === true,
     importedRepoBaselineHash:
       input.importedRepoContractContext?.baseline?.contract.contractHash ?? null,

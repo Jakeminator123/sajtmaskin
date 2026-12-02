@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SelectedDossier } from "@/lib/gen/dossiers/types";
-import { buildInstructionDossierPart } from "@/lib/gen/dossiers/instruction-selection";
+import { buildInstructionDossierPart, readInstructionDossierIds, updateInstructionDossierIds } from "@/lib/gen/dossiers/instruction-selection";
 import { getDossierById } from "@/lib/gen/dossiers/registry";
 import type { PlanIntegrationContract } from "@/lib/gen/plan/schema";
 import type { ProjectProviderEvidence } from "@/lib/gen/contract/project-provider-evidence";
@@ -267,7 +267,7 @@ describe("GET dossiers overview", () => {
       orchestration_snapshot: {
         lastVersionId: "ver_1",
         scaffoldId: "landing-page",
-        variantId: "warm-local",
+        variantId: "futuristic-investment-landing",
       },
     });
     resolveSelectedDossiersFromSnapshot.mockReturnValue([]);
@@ -279,11 +279,13 @@ describe("GET dossiers overview", () => {
 
     const current = await GET(request(), ctx);
     expect(current.status).toBe(200);
-    expect(await current.json()).toMatchObject({
+    const currentData = await current.json();
+    expect(currentData).toMatchObject({
       versionId: "ver_1",
-      recommendedDossierIds: expect.arrayContaining(["maplibre-map"]),
+      recommendedDossierIds: expect.arrayContaining(["maplibre-map", "three-fiber-canvas"]),
       dossiers: [],
     });
+    expect(currentData.recommendedDossierIds).not.toContain("playable-piano");
 
     const older = await GET(request("ver_0"), ctx);
     expect(older.status).toBe(200);
@@ -325,9 +327,12 @@ describe("GET dossiers overview", () => {
     expect(resolveSelectedDossiersFromSnapshot).not.toHaveBeenCalled();
   });
 
-  it("reports selected instructions only from the opened version, even with a stale saved brief", async () => {
+  it("keeps game and video through a neutral edit and branch switch and removes them only from the edited branch", async () => {
     const selected = {
       id: "ver_with_game", chat_id: "chat_1", lifecycle_stage: "design", message_id: "msg_with_game",
+    };
+    const neutral = {
+      id: "ver_neutral_copy", chat_id: "chat_1", lifecycle_stage: "design", message_id: "msg_neutral_copy",
     };
     const removed = {
       id: "ver_without_game", chat_id: "chat_1", lifecycle_stage: "design", message_id: "msg_without_game",
@@ -339,6 +344,16 @@ describe("GET dossiers overview", () => {
       id: "ver_f3_fork", chat_id: "chat_1", lifecycle_stage: "integrations",
       message_id: null, parent_version_id: selected.id,
     };
+    const selectedIds = ["interactive-game-loop", "native-video-embed"];
+    const chosenPart = buildInstructionDossierPart(selected.id, updateInstructionDossierIds([], selectedIds, []));
+    const neutralPart = buildInstructionDossierPart(neutral.id, updateInstructionDossierIds(
+      readInstructionDossierIds([chosenPart], selected.id), [], [],
+    ));
+    const afterRemoval = updateInstructionDossierIds(
+      readInstructionDossierIds([neutralPart], neutral.id), selectedIds, ["interactive-game", "video-embed"],
+    );
+    expect(afterRemoval).toEqual([]);
+
     getEngineChatByIdForRequest.mockResolvedValue({
       id: "chat_1",
       project_id: "proj_1",
@@ -351,13 +366,20 @@ describe("GET dossiers overview", () => {
           id: "msg_with_game",
           chat_id: "chat_1",
           role: "assistant",
-          ui_parts: [buildInstructionDossierPart(selected.id, ["interactive-game-loop"])],
+          ui_parts: [chosenPart],
+        },
+        {
+          id: "msg_neutral_copy",
+          chat_id: "chat_1",
+          role: "assistant",
+          ui_parts: [neutralPart],
         },
         {
           id: "msg_without_game",
           chat_id: "chat_1",
           role: "assistant",
-          ui_parts: [buildInstructionDossierPart(removed.id, [])],
+          content: "Föreningen spelar in video om brädspel men visar ingen spelare.",
+          ui_parts: afterRemoval.length ? [buildInstructionDossierPart(removed.id, afterRemoval)] : [],
         },
         {
           id: "msg_legacy",
@@ -370,33 +392,30 @@ describe("GET dossiers overview", () => {
     extractBriefSummaryFromSnapshot.mockReturnValue({
       requestedCapabilities: ["interactive-game", "video-embed", "payments"],
     });
-    resolveSelectedDossiersFromSnapshot.mockReturnValue([{
-      entry: getDossierById("interactive-game-loop")!,
+    resolveSelectedDossiersFromSnapshot.mockReturnValue(selectedIds.map((id) => ({
+      entry: getDossierById(id)!,
       configured: true,
       reason: "capability-match",
-    }]);
+    })));
     deriveTier3BuildSpecForVersion.mockResolvedValue({ requirements: [] });
     getEngineVersionForChatByIdForRequest.mockImplementation(async (_request, _chatId, versionId) => ({
-      version: [selected, removed, legacy, f3Fork].find((version) => version.id === versionId),
+      version: [selected, neutral, removed, legacy, f3Fork].find((version) => version.id === versionId),
     }));
 
-    const chosen = await GET(request(selected.id), ctx);
-    expect(chosen.status).toBe(200);
-    expect(await chosen.json()).toMatchObject({
-      versionId: selected.id,
-      counts: { total: 1, builtLive: 0, builtDemo: 0, planned: 0 },
-      dossiers: [{ id: "interactive-game-loop", status: "instruction-selected", requiresF3: false }],
-    });
-    const fork = await GET(request(f3Fork.id), ctx);
-    expect(fork.status).toBe(200);
-    expect(await fork.json()).toMatchObject({
-      versionId: f3Fork.id,
-      dossiers: [{ id: "interactive-game-loop", status: "instruction-selected" }],
-    });
-    for (const version of [removed, legacy]) {
+    for (const version of [selected, neutral, f3Fork, removed, selected, legacy]) {
       const result = await GET(request(version.id), ctx);
       expect(result.status).toBe(200);
-      expect(await result.json()).toMatchObject({ versionId: version.id, dossiers: [] });
+      const body = await result.json() as DossierOverviewResponse;
+      expect(body.versionId).toBe(version.id);
+      if (version === removed || version === legacy) {
+        expect(body.dossiers).toEqual([]);
+      } else {
+        expect(body.counts).toMatchObject({ total: 2, builtLive: 0, builtDemo: 0, planned: 0 });
+        expect(body.dossiers).toHaveLength(2);
+        expect(body.dossiers).toEqual(expect.arrayContaining(selectedIds.map((id) => expect.objectContaining({
+          id, status: "instruction-selected", requiresF3: false,
+        }))));
+      }
     }
     expect(selectDossiersForRequest).not.toHaveBeenCalled();
   });

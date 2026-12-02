@@ -138,6 +138,12 @@ export function useInitBrief(params: PromptAssistConfig) {
           if (isBriefRouteAuthRefusal(res.status, err)) {
             throw new BuilderAuthRequiredError(readAuthRequiredMessage(err));
           }
+          if (err?.code === "brief_schema_unavailable") {
+            toast("Briefsteget är tillfälligt otillgängligt. Bygget fortsätter med din beskrivning.", {
+              id: "sajtmaskin:dynamic-instructions",
+            });
+            return null;
+          }
           const msg =
             extractErrorMessage(err) ||
             `Dynamic instructions failed (HTTP ${res.status})`;

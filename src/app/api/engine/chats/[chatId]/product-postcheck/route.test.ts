@@ -21,6 +21,7 @@ const waitForProductPostcheckPreviewRunning = vi.hoisted(() => vi.fn());
 const readProductPostcheckPreviewProbe = vi.hoisted(() => vi.fn());
 const claimProductPostcheckRun = vi.hoisted(() => vi.fn());
 const commitProductPostcheckResult = vi.hoisted(() => vi.fn());
+const getLatestEngineVersionErrorLogForCategory = vi.hoisted(() => vi.fn());
 const storeProductPostcheckPolicySkip = vi.hoisted(() => vi.fn());
 const lookupProductPostcheckRun = vi.hoisted(() => vi.fn());
 const acquireVersionLease = vi.hoisted(() => vi.fn());
@@ -32,7 +33,9 @@ vi.mock("@/lib/db/chat-repository-pg", () => ({
   getVersionById: async () => { const value = await getVersion(); return value ? { chat_id: "chat_1", ...value.version } : null; },
   getChat: async () => ({ id: "chat_1", messages: [], ...(await getVersion())?.chat }),
 }));
-vi.mock("@/lib/db/services/version-errors", () => ({ commitProductPostcheckResult, storeProductPostcheckPolicySkip }));
+vi.mock("@/lib/db/services/version-errors", () => ({
+  commitProductPostcheckResult, getLatestEngineVersionErrorLogForCategory, storeProductPostcheckPolicySkip,
+}));
 const readProductPostcheckVerdictForVersion = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/rate-limit", () => ({
@@ -255,6 +258,7 @@ describe("POST product-postcheck", () => {
       owner: "user_1",
     });
     commitProductPostcheckResult.mockResolvedValue({ status: "stored", logs: [] });
+    getLatestEngineVersionErrorLogForCategory.mockResolvedValue(null);
     storeProductPostcheckPolicySkip.mockResolvedValue({ status: "stored", logs: [{ id: "server_policy" }] });
     lookupProductPostcheckRun.mockResolvedValue({ kind: "unclaimed" });
     acquireVersionLease.mockResolvedValue({ runId: "holder_test" });
@@ -1243,12 +1247,29 @@ describe("POST product-postcheck", () => {
       verdict: "passed",
       retryable: false,
     });
-    claimProductPostcheckRun.mockResolvedValue({
+    lookupProductPostcheckRun.mockResolvedValue({
       kind: "settled",
       runId: "run_winner",
       claimGeneration: 2,
       status: "passed",
     });
+    const customerRender = {
+      status: "unverified",
+      checks: [],
+      beforeRevision: null,
+      behaviors: [
+        { kind: "motion", route: "/", status: "passed" },
+        { kind: "control", route: "/projekt", status: "unverified" },
+      ],
+      routesWithOpeningHours: [],
+    };
+    getLatestEngineVersionErrorLogForCategory.mockResolvedValueOnce({ meta: {
+      verificationRunId: "run_winner",
+      attestedPreviewSessionId: "ps_n",
+      attestedLifecycleToken: "life_n",
+      attestedFilesRevision: "rev_n",
+      customerRender,
+    } });
 
     const res = await POST(req({ versionId: "v1", previewUrl: "[REDACTED]/chat_1" }), {
       params: Promise.resolve({ chatId: "chat_1" }),
@@ -1265,6 +1286,10 @@ describe("POST product-postcheck", () => {
       lifecycleToken: "life_n",
       filesRevision: "rev_n",
     });
+    expect(body.customerRender).toEqual(customerRender);
+    expect(getLatestEngineVersionErrorLogForCategory).toHaveBeenCalledWith("v1", "product_postcheck.summary");
+    expect(acquireVersionLease).not.toHaveBeenCalled();
+    expect(claimProductPostcheckRun).not.toHaveBeenCalled();
     expect(runProductPostcheck).not.toHaveBeenCalled();
     expect(beginLiveReviewSession).not.toHaveBeenCalled();
     expect(emitBusEvent).not.toHaveBeenCalled();
@@ -1295,6 +1320,9 @@ describe("POST product-postcheck", () => {
     expect(body.skipped).toBe(false);
     expect(body.productBlocked).toBe(false);
     expect(body.activeRunId).toBe("run_winner");
+    expect(body).not.toHaveProperty("customerRender");
+    expect(releaseVersionLease).toHaveBeenCalledWith("v1", "holder_test");
+    expect(commitProductPostcheckResult).not.toHaveBeenCalled();
     expect(runProductPostcheck).not.toHaveBeenCalled();
   });
 
@@ -1311,14 +1339,23 @@ describe("POST product-postcheck", () => {
       claimGeneration: 2,
       status: "passed",
     });
+    getLatestEngineVersionErrorLogForCategory.mockResolvedValueOnce({ meta: {
+      verificationRunId: "run_winner",
+      attestedPreviewSessionId: "ps_n",
+      attestedLifecycleToken: "life_n",
+      attestedFilesRevision: "rev_old",
+      customerRender: { status: "passed", behaviors: [{ kind: "motion", route: "/", status: "passed" }] },
+    } });
 
     const res = await POST(req({ versionId: "v1", previewUrl: "[REDACTED]/chat_1" }), {
       params: Promise.resolve({ chatId: "chat_1" }),
     });
     const body = await res.json();
+    expect(res.status).toBe(200);
     expect(body.skipped).toBe(false);
     expect(body.productBlocked).toBe(true);
     expect(body.activeRunId).toBe("run_winner");
+    expect(body).not.toHaveProperty("customerRender");
     expect(runProductPostcheck).not.toHaveBeenCalled();
   });
 

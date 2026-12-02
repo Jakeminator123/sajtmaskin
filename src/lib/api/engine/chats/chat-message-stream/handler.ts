@@ -13,7 +13,7 @@ import {
 import { runWithGenerationWork } from "@/lib/gen/stream/generation-work";
 import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { registryChoiceCustomerOrder } from "@/lib/openclaw/registry-choice";
-import { hasVerifiedRegistryChoice, readRegistryChoiceBase, registryBlockInstructions, resolveAcceptedRegistryBlock, wasRegistryChoiceSubmitted } from "@/lib/openclaw/registry-choice.server";
+import { hasVerifiedRegistryChoice, readRegistryChoiceBase, readRegistryChoicePreviousSourceParts, registryBlockInstructions, resolveAcceptedRegistryBlock, wasRegistryChoiceSubmitted } from "@/lib/openclaw/registry-choice.server";
 import { OPENCLAW } from "@/lib/config";
 import { NextResponse } from "next/server";
 import { ensureSessionIdFromRequest } from "@/lib/auth/session";
@@ -317,7 +317,7 @@ export async function handleMessageStreamRequest(
             parsedMeta.originalCustomerPrompt !== message || !registryOrder ||
             !hasVerifiedRegistryChoice(chatId, registryOrder, OPENCLAW.gatewayToken))) {
           return attachSessionCookie(NextResponse.json({
-            error: "invalid_registry_choice", message: "Menyvalet kunde inte bindas till byggordern.",
+            error: "invalid_registry_choice", message: "Blockvalet kunde inte bindas till byggordern.",
           }, { status: 409 }));
         }
         const heroCorrectionRevision = meta?.heroCorrectionFilesRevision;
@@ -407,12 +407,14 @@ export async function handleMessageStreamRequest(
           : null;
         const acceptedRegistryBlock = acceptedRegistryChoice && registryChat
           ? resolveAcceptedRegistryBlock(acceptedRegistryChoice,
-              await readRegistryChoiceBase(registryChat.id, existingVersionsForChat[0], registryChat.messages), previousFiles)
+              await readRegistryChoiceBase(registryChat.id, existingVersionsForChat[0], registryChat.messages),
+              previousFiles, registryOrder?.registryCustomerRequest,
+              readRegistryChoicePreviousSourceParts(existingVersionsForChat[0], existingVersionsForChat, registryChat.messages))
           : null;
         if (registryChat && parsedMeta.buildOrder) {
           if (wasRegistryChoiceSubmitted(registryChat.messages, parsedMeta.buildOrder)) {
             return attachSessionCookie(NextResponse.json({
-              error: "registry_choice_already_submitted", message: "Det här menyförslaget har redan skickats.",
+              error: "registry_choice_already_submitted", message: "Det här blockförslaget har redan skickats.",
             }, { status: 409 }));
           }
           engineChat.messages = registryChat.messages;
@@ -420,7 +422,7 @@ export async function handleMessageStreamRequest(
         if (acceptedRegistryChoice && !acceptedRegistryBlock) {
           return attachSessionCookie(NextResponse.json({
             error: "registry_choice_unavailable",
-            message: "Menyvalet går inte längre att bygga från den här versionen. Be om ett nytt förslag eller välj att skapa en egen meny.",
+            message: "Blockvalet går inte längre att bygga från den här versionen. Be om ett nytt förslag från den senaste designversionen.",
           }, { status: 409 }));
         }
         if (postBuildRepairRevision && previousBase.filesRevision !== postBuildRepairRevision) {

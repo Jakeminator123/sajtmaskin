@@ -38,11 +38,15 @@ interface MarkupNode {
   tag: string;
   element: StructuralElement | undefined;
   anchors: string[];
+  domId?: string;
+  ancestorIds: string[];
+  svgSource?: string;
   scopes: string[];
   regions: string[];
   section: string[];
   fingerprint: string;
   href?: string;
+  searchForm: boolean;
   start: number;
   end: number;
   importBinding?: { source: string; name: string };
@@ -208,12 +212,15 @@ function jsxNames(node: Opening): string[] {
 function ancestorScopes(opening: Opening) {
   const scopes: string[] = [];
   const regions: string[] = [];
+  const ids: string[] = [];
   let node: ts.Node | undefined = opening.parent;
   while (node) {
     if (ts.isJsxElement(node) && node.openingElement !== opening &&
         ts.isIdentifier(node.openingElement.tagName)) {
       const parent = node.openingElement;
       const tag = node.openingElement.tagName.text;
+      const id = staticAttribute(parent, "id");
+      if (id) ids.push(id);
       if (["section", "article", "aside", "header", "footer", "div"].includes(tag)) {
         const heading = node.children.find((child) =>
           ts.isJsxElement(child) && ts.isIdentifier(child.openingElement.tagName) &&
@@ -228,7 +235,7 @@ function ancestorScopes(opening: Opening) {
     }
     node = node.parent;
   }
-  return { scopes, regions };
+  return { scopes, regions, ids };
 }
 
 function importedBindings(source: ts.SourceFile) {
@@ -262,14 +269,23 @@ function importedBindings(source: ts.SourceFile) {
   return bindings;
 }
 
-export function extractMarkup(filePath: string, content: string): MarkupNode[] {
+export function extractMarkup(filePath: string, content: string, forwardingImports: ReadonlySet<string> = new Set()): MarkupNode[] {
   if (!content.includes("<") || !isGuardablePath(filePath) || isAutofixStubContent(content)) return [];
   const source = createTsxSourceFile(/\.js$/i.test(filePath) ? filePath + "x" : filePath, content);
   const bindings = importedBindings(source);
+  const liveForwarders = new Set(forwardingImports);
+  function removeShadowedForwarders(node: ts.Node) {
+    if ((ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node) ||
+        ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name && ts.isIdentifier(node.name)) {
+      liveForwarders.delete(node.name.text);
+    }
+    ts.forEachChild(node, removeShadowedForwarders);
+  }
+  if (liveForwarders.size) removeShadowedForwarders(source);
   const renderedBy = renderedJsxExports(source, inspectPresentation, (opening, literal) => {
     const binding = ts.isIdentifier(opening.tagName) ? bindings.get(opening.tagName.text) : undefined;
     return readImageSource(opening, literal, binding?.source === "next/image" && binding.name === "default");
-  });
+  }, (opening) => ts.isIdentifier(opening.tagName) && liveForwarders.has(opening.tagName.text));
   const markup: MarkupNode[] = [];
   function visit(node: ts.Node) {
     if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ts.isIdentifier(node.tagName)) {
@@ -282,12 +298,15 @@ export function extractMarkup(filePath: string, content: string): MarkupNode[] {
         const value = staticAttribute(node, key);
         return value ? [key + "=" + value] : [];
       });
+      let searchForm = false;
       if (element?.kind === "form") {
+        searchForm = staticAttribute(node, "role")?.toLowerCase().split(/\s+/u).includes("search") ?? false;
         function inputNames(child: ts.Node) {
           if ((ts.isJsxOpeningElement(child) || ts.isJsxSelfClosingElement(child)) &&
               ts.isIdentifier(child.tagName) && /^(input|select|textarea)$/.test(child.tagName.text)) {
             const name = staticAttribute(child, "name");
             if (name) identity.push("field=" + name);
+            searchForm ||= child.tagName.text === "input" && staticAttribute(child, "type")?.toLowerCase() === "search";
           }
           ts.forEachChild(child, inputNames);
         }
@@ -300,7 +319,10 @@ export function extractMarkup(filePath: string, content: string): MarkupNode[] {
       let location: ReturnType<typeof ancestorScopes> | undefined;
       const getLocation = () => location ??= ancestorScopes(node);
       markup.push({
-        tag, element, anchors, fingerprint, start: whole.pos, end: whole.end,
+        tag, element, anchors, fingerprint, searchForm, start: whole.pos, end: whole.end,
+        domId: staticAttribute(node, "id"),
+        get ancestorIds() { return getLocation().ids; },
+        get svgSource() { return tag === "svg" ? whole.getText(source) : undefined; },
         href: tag === "a" && node.attributes.properties.every((attribute) =>
           ts.isJsxAttribute(attribute) && attribute.name.getText(source).toLowerCase() !== "onclick")
           ? staticAttribute(node, "href")
@@ -318,6 +340,68 @@ export function extractMarkup(filePath: string, content: string): MarkupNode[] {
   return markup;
 }
 
+/** A wrapper can authorize its JSX children only when it forwards the prop once through known visible native markup. */
+function readForwardingExports(file: Pick<CodeFile, "path" | "content">) {
+  const exports = new Set<string>();
+  if (!file.content.includes("children") || !isGuardablePath(file.path)) return exports;
+  const source = createTsxSourceFile(/\.js$/i.test(file.path) ? file.path + "x" : file.path, file.content);
+  const isLiteral: ReadJsxLiteral = (node) => ts.isStringLiteralLike(node) ? node.text
+    : node.kind === ts.SyntaxKind.TrueKeyword ? true : node.kind === ts.SyntaxKind.FalseKeyword ? false : undefined;
+  function forwards(fn: ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression) {
+    const prop = fn.parameters[0]?.name;
+    if (!prop || !ts.isObjectBindingPattern(prop) || !fn.body) return false;
+    const binding = prop.elements.find(({ propertyName, name, dotDotDotToken }) =>
+      !dotDotDotToken && ts.isIdentifier(name) && (propertyName ?? name).getText(source) === "children")?.name;
+    if (!binding || !ts.isIdentifier(binding)) return false;
+    const childName = binding.text;
+    let childReferences = 0;
+    function findReferences(node: ts.Node) {
+      if (ts.isIdentifier(node) && node.text === childName) childReferences += 1;
+      ts.forEachChild(node, findReferences);
+    }
+    findReferences(fn.body);
+    if (childReferences !== 1) return false;
+    let markup: ts.Expression | undefined = ts.isBlock(fn.body) ? undefined : fn.body;
+    if (ts.isBlock(fn.body)) {
+      const returns: ts.ReturnStatement[] = [];
+      function collect(node: ts.Node) {
+        if (ts.isFunctionLike(node)) return;
+        if (ts.isReturnStatement(node)) returns.push(node);
+        else ts.forEachChild(node, collect);
+      }
+      collect(fn.body);
+      if (returns.length !== 1 || returns[0].parent !== fn.body) return false;
+      markup = returns[0].expression;
+    }
+    if (markup && ts.isParenthesizedExpression(markup)) markup = markup.expression;
+    function countSlots(node: ts.Node | undefined): number {
+      if (!node) return 0;
+      if (ts.isJsxExpression(node) && node.expression && ts.isIdentifier(node.expression)) {
+        return node.expression.text === childName ? 1 : 0;
+      }
+      if (ts.isJsxFragment(node)) return node.children.reduce((sum, child) => sum + countSlots(child), 0);
+      if (!ts.isJsxElement(node) || !ts.isIdentifier(node.openingElement.tagName) ||
+          !/^[a-z]/.test(node.openingElement.tagName.text) || inspectPresentation(node.openingElement, isLiteral) !== "visible") return 0;
+      return node.children.reduce((sum, child) => sum + countSlots(child), 0);
+    }
+    return countSlots(markup) === 1;
+  }
+  for (const statement of source.statements) {
+    if (ts.isExportAssignment(statement) && (ts.isArrowFunction(statement.expression) || ts.isFunctionExpression(statement.expression))) {
+      if (forwards(statement.expression)) exports.add("default");
+    } else if (ts.isFunctionDeclaration(statement) && statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword) && forwards(statement)) {
+      exports.add(statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.DefaultKeyword) ? "default" : statement.name?.text ?? "");
+    } else if (ts.isVariableStatement(statement) && statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)) {
+      for (const { name, initializer } of statement.declarationList.declarations) {
+        if (ts.isIdentifier(name) && initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer)) && forwards(initializer)) {
+          exports.add(name.text);
+        }
+      }
+    }
+  }
+  return exports;
+}
+
 export interface StructuralOccurrence extends StructuralElement {
   context: RenderContext;
   route: string | null;
@@ -332,6 +416,7 @@ interface RenderContext {
   chain: string[];
   incoming?: { context: RenderContext; markup: MarkupNode };
   anchors: string[];
+  ancestorIds: string[];
   scopes: string[];
   regions: string[];
   section: string[];
@@ -358,13 +443,27 @@ export function readConfirmedMarkupImageSource(context: RenderContext, markup: M
 /** Follows imported components actually used as JSX, including Next layouts. */
 export function buildStructuralSnapshot(
   files: readonly Pick<CodeFile, "path" | "content">[],
-  cache: Map<string, { content: string; markup: MarkupNode[] }> = new Map(),
+  cache: Map<string, { content: string; markup: MarkupNode[]; forwardingImports?: string }> = new Map(),
 ): StructuralSnapshot {
+  const fileMap = new Map(files.map((file) => [file.path, file]));
+  const wrappers = new Map(files.flatMap((file) => {
+    const exports = readForwardingExports(file);
+    return exports.size > 0 ? [[file.path, exports] as const] : [];
+  }));
   const markupByPath = new Map(files.map(({ path, content }) => {
+    const forwarding = new Set<string>();
+    if (wrappers.size && content.includes("<") && isGuardablePath(path)) {
+      const source = createTsxSourceFile(/\.js$/i.test(path) ? path + "x" : path, content);
+      for (const [local, { source: specifier, name }] of importedBindings(source)) {
+        const target = resolveLocalImportPath(fileMap, path, specifier);
+        if (target && wrappers.get(target)?.has(name)) forwarding.add(local);
+      }
+    }
+    const forwardingImports = [...forwarding].join("\0");
     const cached = cache.get(path);
-    if (cached?.content === content) return [path, cached.markup] as const;
-    const markup = extractMarkup(path, content);
-    cache.set(path, { content, markup });
+    if (cached?.content === content && cached.forwardingImports === forwardingImports) return [path, cached.markup] as const;
+    const markup = extractMarkup(path, content, forwarding);
+    cache.set(path, { content, markup, forwardingImports });
     return [path, markup] as const;
   }));
   const contextsByRoute = new Map<string, RenderContext[]>();
@@ -373,7 +472,7 @@ export function buildStructuralSnapshot(
   const rootContext = (path: string, routed = true): RenderContext => ({
     path, exportName: "default", certain: routed,
     markup: (markupByPath.get(path) ?? []).filter((item) => !routed || item.renderedBy.has("default")),
-    chain: [path], anchors: [], scopes: [], regions: [], section: [], invocationKeys: [],
+    chain: [path], anchors: [], ancestorIds: [], scopes: [], regions: [], section: [], invocationKeys: [],
   });
   function collect(context: RenderContext, route: string | null) {
     const { path, chain, scopes, anchors, section } = context;
@@ -406,6 +505,7 @@ export function buildStructuralSnapshot(
         chain: [...chain, target],
         incoming: { context, markup },
         anchors: [...anchors, ...markup.anchors],
+        ancestorIds: [...context.ancestorIds, ...markup.ancestorIds, ...(markup.domId ? [markup.domId] : [])],
         scopes: [...markup.scopes, ...scopes],
         regions: [...markup.regions, ...context.regions],
         section: markup.section.length ? markup.section : section,

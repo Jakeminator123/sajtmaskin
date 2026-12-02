@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { load } from "cheerio";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
 
 vi.mock("@/lib/config", () => ({
   SECRETS: {
@@ -10,7 +14,22 @@ vi.mock("@/lib/config", () => ({
 }));
 
 import { materializeImages } from "./image-materializer";
+import { searchUnsplash } from "./unsplash-stock-photos";
 import { STOCK_PHOTO_FALLBACK } from "./priority-stock-photo";
+import { applyStockPhotoFallback, bindPriorityPhotoCrops, ensureRequestedOpeningPhoto, materializedOpeningImage } from "./stock-photo-sources";
+import { homepagePhotoScope } from "./homepage-photo-scope";
+import { addGalleryPhotoCredits } from "./gallery-photo-literals";
+import { applyKnownImageReplacementsToContent } from "@/lib/utils/image-validator";
+import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
+import { deriveBuildSpec } from "@/lib/gen/build-spec";
+import { resolveBuildDesignPlan } from "@/lib/gen/build-spec/design-plan";
+import { runDeepImageMaterialization } from "@/lib/gen/stream/finalize-version/image-phase";
+import { markDirectPriorityStockPhotos } from "./stock-photo-sources";
+
+function renderJsx(markup: string) {
+  const code = ts.transpileModule(`const view = (${markup});`, { compilerOptions: { jsx: ts.JsxEmit.React } }).outputText;
+  return renderToStaticMarkup(new Function("React", `${code}\nreturn view;`)(React));
+}
 
 const originalFetch = global.fetch;
 
@@ -224,6 +243,34 @@ describe("materializeImages", () => {
     expect(result.content).not.toContain("placeholder.svg");
   });
 
+  it.each([
+    ["0", "rate_limited"],
+    ["12", "invalid_key_or_unauthorized"],
+  ])("reads the remaining quota when a photo search returns 403 (%s left)", async (remaining, failReason) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, {
+      status: 403, headers: { "x-ratelimit-remaining": remaining },
+    })));
+    await expect(searchUnsplash("seedlings", "test-key", "landscape")).resolves.toEqual({ photos: [], failReason });
+  });
+
+  it("preserves explicitly typed audio and video descriptors in a mixed media archive", async () => {
+    const fetchPhoto = vi.fn();
+    vi.stubGlobal("fetch", fetchPhoto);
+    const content = serializeCodeProject([{
+      path: "app/page.tsx", language: "tsx",
+      content: [
+        "const clips = [",
+        '  { type: "audio", src: "/placeholder.svg?text=oral+history", caption: "Intervjun" },',
+        '  { mediaType: "video/mp4", src: "/placeholder.svg?text=workshop+film", caption: "Besöket" },',
+        "];",
+        "export default function Page(){return <audio controls src={clips[0].src} />}",
+      ].join("\n"),
+    }]);
+    const result = await materializeImages(content);
+    expect(result.content).toBe(content);
+    expect(fetchPhoto).not.toHaveBeenCalled();
+  });
+
   it("uses fallback image on network error", async () => {
     vi.stubGlobal(
       "fetch",
@@ -350,6 +397,316 @@ describe("materializeImages", () => {
     expect(result.content).toContain(STOCK_PHOTO_FALLBACK);
     expect(result.content).not.toContain("images.unsplash.com");
     expect(result.resolvedUrls.size).toBe(0);
+    const markup = renderJsx(applyStockPhotoFallback(`<section><h1>Vår kör</h1><a href="/kontakt">Kontakta oss</a>${result.content}</section>`));
+    expect(markup).toContain('<div aria-hidden="true" data-stock-photo-fallback="graphic"');
+    expect(markup).toContain("min-height:clamp(10rem, 26vw, 23rem)");
+    expect(markup).toContain("data:image/svg+xml");
+    expect(markup).toContain('<h1>Vår kör</h1><a href="/kontakt">Kontakta oss</a>');
+    expect(markup).not.toContain("<img");
+  });
+
+  it("uses the chosen customer image in the rendered picture on both screen sizes", async () => {
+    const customer = "https://example.com/kundfoto.jpg";
+    const opening = {
+      route: "/" as const, section: "hero" as const, requestedSubject: "repetition", fallback: "graphic" as const,
+      selected: { source: "customer-upload" as const, url: customer,
+        desktop: { width: 1440, height: 900, position: "center" as const },
+        mobile: { width: 375, height: 500, position: "center" as const } },
+    };
+    const input = `<picture><source media="(max-width: 767px)" srcSet="https://example.com/other-photo.jpg" /><img alt="Körrepetition" src="${heroPhoto}" /></picture>`;
+    const result = await materializeImages(input, { openingImage: opening });
+    const content = bindPriorityPhotoCrops(result.content, result.priorityPhotos ?? []);
+    const markup = renderJsx(content);
+    expect(markup).toContain(`src="${customer}"`);
+    expect(markup).toContain(`srcSet="${customer}"`);
+    expect(markup).toContain("aspect-ratio:1440/900");
+    expect(markup).toContain("@media(max-width:767px)");
+    expect(markup).toContain("aspect-ratio:375/500");
+    expect(markup).not.toContain("other-photo");
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(materializedOpeningImage([{ path: "app/page.tsx", content }], opening)).toEqual(opening.selected);
+
+    const broken = applyKnownImageReplacementsToContent(content, { [customer]: "/api/placeholder?w=1200&h=800" });
+    const recovered = renderJsx(broken.content);
+    expect(recovered).toContain('data-stock-photo-fallback="graphic"');
+    expect(recovered).not.toContain("placeholder");
+    expect(recovered).not.toContain("<picture");
+    expect(materializedOpeningImage([{ path: "app/page.tsx", content: broken.content }], opening)).toBeNull();
+  });
+
+  it("binds the home-only component while keeping the project hero and shared header separate", async () => {
+    const home = "https://example.com/home.jpg";
+    const logo = "https://example.com/logo.jpg";
+    const ownProject = "https://example.com/project.jpg";
+    const opening = {
+      route: "/" as const, section: "hero" as const, requestedSubject: "repetition", fallback: "graphic" as const,
+      selected: { source: "customer-choice" as const, url: home,
+        desktop: { width: 1440, height: 900, position: "center" as const },
+        mobile: { width: 375, height: 500, position: "center" as const } },
+    };
+    const file = (path: string, content: string): CodeFile => ({ path, content, language: "tsx" });
+    const files = [
+      file("app/page.tsx", 'import { Opening } from "@/components/opening"; export default () => <Opening />'),
+      file("app/layout.tsx", 'import { Header } from "@/components/header"; export default ({children}) => <><Header />{children}</>'),
+      file("components/opening.tsx", `export const Opening = () => <img src="${heroPhoto}" data-stock-photo-role="hero" />`),
+      file("components/header.tsx", `export const Header = () => <img src="${logo}" data-stock-photo-role="hero" alt="Logotyp" />`),
+      file("app/projekt/page.tsx", `export default () => <><img src="${ownProject}" data-stock-photo-role="hero" /><img src="/placeholder.svg?role=hero&text=wood+workshop" /></>`),
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) =>
+      new URL(input).hostname === "api.unsplash.com" ? Response.json({ results: [photo("workshop", "wood workshop")] })
+        : new Response(Uint8Array.of(0xff, 0xd8, 0xff, ...Array(9).fill(0)), { headers: { "content-type": "image/jpeg" } })));
+    const candidate = markDirectPriorityStockPhotos(serializeCodeProject(files), [], "", opening);
+    const result = await materializeImages(candidate, { openingImage: opening });
+    const final = parseCodeProject(bindPriorityPhotoCrops(result.content, result.priorityPhotos ?? [])).files;
+    expect(final.find(({ path }) => path === "components/opening.tsx")?.content).toContain(home);
+    expect(final.find(({ path }) => path === "components/header.tsx")?.content).toEqual(files[3].content);
+    const project = final.find(({ path }) => path === "app/projekt/page.tsx")?.content;
+    expect(project).toContain("photo-workshop");
+    expect(project).toContain(ownProject);
+    expect(project).not.toContain(home);
+    expect(materializedOpeningImage(final, opening)).toEqual(opening.selected);
+  });
+
+  it.each(["missing photo", "other motif"])("searches the planned subject before showing the fallback for %s", async (scenario) => {
+    const opening = {
+      route: "/" as const, section: "hero" as const, requestedSubject: "wood workshop", fallback: "graphic" as const, selected: null,
+    };
+    const heading = "<h1>Verkstaden</h1><a href='/kontakt'>Kontakta oss</a>";
+    const alternate = scenario === "other motif" ? '<img src="/placeholder.svg?role=hero&text=concert" alt="Konsert" />' : "";
+    const candidate = serializeCodeProject([{
+      path: "app/page.tsx", language: "tsx", content: `export default () => <section>${heading}${alternate}</section>`,
+    }]);
+    const fetchMock = vi.fn(async (_input: string | URL) => Response.json({ results: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const scope = homepagePhotoScope(candidate);
+    const result = await materializeImages(ensureRequestedOpeningPhoto(candidate, opening, scope), { openingImage: opening });
+    const final = parseCodeProject(applyStockPhotoFallback(result.content)).files[0].content;
+    expect(fetchMock.mock.calls.map(([url]) => new URL(url).searchParams.get("query"))).toEqual(["wood workshop"]);
+    expect(final).toContain("<h1>Verkstaden</h1>");
+    expect(final).toContain("<a href='/kontakt'>Kontakta oss</a>");
+    expect(final).toContain('data-stock-photo-fallback="graphic"');
+    expect(final).not.toContain("Konsert");
+  });
+
+  it.each(["copy edit", "fresh build", "current photo order", "photo order with a mounted hero",
+    "photo order with an unused hero import", "photo order with an unused hero export"] as const)(
+    "materializes only a new opening requested by the %s",
+    async (scenario) => {
+      const file = (path: string, content: string): CodeFile => ({ path, content, language: "tsx" });
+      const page = file("app/page.tsx", `export default () => <section><h1>Ny rubrik</h1></section>`);
+      const mounted = { ...page, content: 'import { HeroPhoto } from "@/components/hero-photo"; export default () => <section><h1>Ny rubrik</h1><HeroPhoto /></section>' };
+      const savedHero = file("components/hero-photo.tsx", 'export const HeroPhoto = () => <img data-sajtmaskin-hero-media src="https://example.com/approved.jpg" alt="Godkänt foto" />; export const StoryLead = () => <p>Redaktionens innehåll</p>;');
+      const shell = file("app/layout.tsx", 'export default function Layout({ children }: { children: React.ReactNode }) { return <html><body><header><img src="https://example.com/workshop-brand.jpg" alt="Verkstaden" fetchPriority="high" /></header>{children}</body></html>; }');
+      const imageOrder = "Använd en ny herobild med en träverkstad.";
+      const base = { brief: { imagery: { needsImages: true, suggestedSubjects: ["wood workshop"] } },
+        decisions: [], excludedCapabilities: [], routes: ["/"], considerCompositions: true };
+      const priorPlan = resolveBuildDesignPlan({ ...base, mode: "init" })!;
+      expect(priorPlan.composition?.direction).toBe("image-led");
+      const explicit = scenario.includes("photo order");
+      const generationMode = scenario === "fresh build" ? "init" : "followUp";
+      const originalPrompt = explicit ? imageOrder : scenario === "copy edit" ? "Ändra rubriken till Ny rubrik." : "Bygg en webbplats med ett foto av en träverkstad.";
+      const designPlan = generationMode === "init" ? priorPlan : resolveBuildDesignPlan({
+        ...base, mode: "followUp", priorPlan, considerCompositions: false,
+        decisions: explicit ? [{
+          action: "change", aspect: "imagery", route: "/", section: "hero", direction: null,
+          description: "wood workshop", evidence: imageOrder,
+        }] : [],
+      });
+      const buildSpec = { ...deriveBuildSpec({
+        prompt: originalPrompt, buildIntent: "website", generationMode, resolvedScaffold: null,
+        routePlan: {
+          provenance: { primarySource: "prompt", sources: ["prompt"] },
+          siteType: "one-page", reason: "fixture",
+          routes: [{ path: "/", name: "Home", intent: "Landing page", required: true }],
+        },
+        preGenerationContracts: {
+          contracts: { dataMode: "none", integrations: [], envVars: [] },
+          unresolvedDecisions: [],
+        },
+      }), designPlan };
+      const fetchMock = vi.fn(async (input: string | URL) =>
+        new URL(input).hostname === "api.unsplash.com" ? Response.json({ results: [photo("workshop", "wood workshop")] })
+          : new Response(Uint8Array.of(0xff, 0xd8, 0xff, ...Array(9).fill(0)), { headers: { "content-type": "image/jpeg" } }));
+      vi.stubGlobal("fetch", fetchMock);
+      const keepMounted = scenario === "copy edit" || scenario === "photo order with a mounted hero";
+      const generated = keepMounted ? mounted
+        : scenario === "photo order with an unused hero import" ? { ...mounted, content: mounted.content.replace("<HeroPhoto />", "") }
+        : scenario === "photo order with an unused hero export" ? { ...mounted, content: mounted.content.replaceAll("HeroPhoto", "StoryLead") }
+        : page;
+      const content = serializeCodeProject([generated]);
+      const result = await runDeepImageMaterialization({
+        content, buildSpec, originalPrompt, maxReplacements: 3,
+        previousFiles: generationMode === "followUp" ? [shell, mounted, savedHero] : undefined,
+      });
+      if (keepMounted) {
+        expect(result.content).toBe(content);
+        expect(fetchMock).not.toHaveBeenCalled();
+      } else {
+        expect(result.content).toContain("/photo-workshop");
+        expect(result.content.match(/<img\b/g)).toHaveLength(1);
+        expect(fetchMock.mock.calls.filter(([url]) => new URL(url).pathname === "/search/photos")).toHaveLength(1);
+      }
+    },
+  );
+
+  it("recognizes an exact customer photo already marked by the homepage hero contract", () => {
+    const url = "https://example.com/chosen-photo.jpg";
+    const opening = {
+      route: "/" as const, section: "hero" as const, requestedSubject: null, fallback: "graphic" as const,
+      selected: { source: "customer-choice" as const, url,
+        desktop: { width: 1440, height: 900, position: "center" as const },
+        mobile: { width: 375, height: 500, position: "center" as const } },
+    };
+    const files = [{ path: "app/page.tsx", language: "tsx", content:
+      `export default () => <section data-sajtmaskin-hero><h1>Titel</h1><figure data-sajtmaskin-hero-media><img src="${url}" alt="Vald bild" /></figure></section>` }];
+    const project = serializeCodeProject(files);
+    expect(markDirectPriorityStockPhotos(project, [], "", opening)).toBe(project);
+    expect(materializedOpeningImage(files, opening)).toEqual(opening.selected);
+  });
+
+  it("binds a matching credited gallery image and keeps customer and fallback frames distinct", async () => {
+    const source = `
+const photos = [
+  { src: "/placeholder.svg?text=white+flowers+vase&width=1000&height=620", alt: "Vita blommor", caption: "Blommorna står i en vas." },
+  { src: "https://example.com/kundfoto.jpg", alt: "Kundens foto", caption: "Kundens bildtext." },
+  { src: "/placeholder.svg?text=young+seedlings+terracotta+pots+potting+bench", alt: "Småplantor", caption: "Småplantor i krukor." },
+  { src: "/placeholder.svg?text=frost+covered+dried+flower+stems+winter+garden", alt: "Frostig stjälk", caption: "Frost på torra stjälkar." },
+  { src: "/placeholder.svg?text=budget+limit", alt: "Bild utanför budget", caption: "Utanför budget." },
+];
+const frame = 0;
+const view = <figure><img src={photos[frame].src} alt={photos[frame].alt} /><figcaption>{photos[frame].caption}</figcaption></figure>;
+`;
+    const fetchMock = vi.fn(async (value: string | URL) => {
+      const request = new URL(value);
+      if (request.hostname === "api.unsplash.com") {
+        const query = request.searchParams.get("query") ?? "";
+        return Response.json({ results: [query.includes("flowers")
+          ? photo("vase", "white flowers in a glass vase")
+          : query.includes("frost") ? photo("frost", "a black and white photo of frost on dried stems")
+            : photo("watering-can", "a yellow watering can sits on grass")] });
+      }
+      return new Response(Uint8Array.of(0xff, 0xd8, 0xff, ...Array(9).fill(0)), { headers: { "content-type": "image/jpeg" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const input = serializeCodeProject([{ path: "app/page.tsx", content: source, language: "tsx" }]);
+    const outcome = await materializeImages(input, { maxReplacements: 3 });
+    const credited = addGalleryPhotoCredits(outcome.content, outcome.galleryCredits, outcome.galleryFallbacks);
+    const result = parseCodeProject(credited).files[0].content;
+    const renderFrame = (frame: number) => {
+      const generated = ts.transpileModule(result.replace("const frame = 0;", `const frame = ${frame};`), {
+        compilerOptions: { jsx: ts.JsxEmit.React },
+      }).outputText;
+      return renderToStaticMarkup(new Function("React", `${generated}\nreturn view;`)(React));
+    };
+    expect(outcome).toMatchObject({ searchHitCount: 2, fallbackCount: 2, skippedCount: 1 });
+    expect(renderFrame(0)).toContain("Anna Olsson");
+    expect(renderFrame(0)).toContain("https://unsplash.com/@anna");
+    expect(renderFrame(0)).toContain("Blommorna står i en vas.");
+    expect(renderFrame(1)).toContain("https://example.com/kundfoto.jpg");
+    expect(renderFrame(1)).toContain("Kundens bildtext.");
+    expect(renderFrame(1)).not.toContain("Anna Olsson");
+    expect(renderFrame(2)).toContain("data:image/svg+xml");
+    expect(renderFrame(2)).toContain("Småplantor i krukor.");
+    expect(renderFrame(2)).toContain('alt=""');
+    expect(renderFrame(2)).toContain('role="status">Illustration');
+    expect(renderFrame(3)).toContain("/photo-frost");
+    expect(renderFrame(3)).toContain("Frost på torra stjälkar.");
+    expect(renderFrame(4)).toContain("data:image/svg+xml");
+    expect(fetchMock.mock.calls.some(([value]) => new URL(value).pathname === "/photo-watering-can")).toBe(false);
+    expect(fetchMock.mock.calls.some(([value]) => new URL(value).searchParams.get("query")?.includes("budget"))).toBe(false);
+    expect(addGalleryPhotoCredits(credited, outcome.galleryCredits, outcome.galleryFallbacks)).toBe(credited);
+  });
+
+  it("merges later gallery attribution, adds a new slot, and keeps list keys and unrelated images", () => {
+    const first = "https://images.unsplash.com/photo-first";
+    const later = "https://images.unsplash.com/photo-later";
+    const third = "https://images.unsplash.com/photo-third";
+    const customer = "https://example.com/kund.jpg";
+    const credit = (name: string) => ({ name, profile: `https://unsplash.com/@${name.toLowerCase()}` });
+    const source = `"use client";
+const photos = [{ src: "${first}", caption: "Första" }, { src: "${customer}", caption: "Kundens" }];
+const profile = { src: "https://example.com/avatar.jpg" };
+const view = <section>{photos.map((photo) => <img key={photo.src} src={photo.src} alt={photo.caption} />)}<img src={profile.src} className="avatar" /></section>;`;
+    const input = serializeCodeProject([{ path: "app/page.tsx", content: source, language: "tsx" }]);
+    const firstTurn = addGalleryPhotoCredits(input, new Map([[first, credit("Anna")]]));
+    const nextTurn = firstTurn.replace('const profile =',
+      `const additional = [{src: "${third}", caption: "Tredje"}];\nconst profile =`)
+      .replace('caption: "Kundens" }]', `caption: "Kundens" }, { src: "${later}", caption: "Andra" }]`)
+      .replace("</section>", "{additional.map((item) => <img key={item.src} src={item.src} alt={item.caption} />)}</section>");
+    const incoming = new Map([[later, credit("Bertil")], [third, credit("Cilla")]]);
+    const result = addGalleryPhotoCredits(nextTurn, incoming);
+    const file = parseCodeProject(result).files[0].content;
+    expect(file).toContain('<img src={profile.src} className="avatar" />');
+    expect(file).toContain('<SajtmaskinGalleryFragment key={photo.src}>');
+    expect(file).toContain('key={item.src}');
+    expect(file).toMatch(/^"use client";\r?\nimport \{ Fragment as SajtmaskinGalleryFragment \}/);
+    expect(file.match(/data-sajtmaskin-gallery-photo-credit/g)).toHaveLength(2);
+    const javascript = ts.transpileModule(file, {
+      compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS },
+    }).outputText;
+    const view = new Function("React", "require", "exports", `${javascript}\nreturn view;`)(React, () => React, {});
+    expect(view.props.children[0].map((node: { key: string }) => node.key)).toEqual([first, customer, later]);
+    const markup = renderToStaticMarkup(view);
+    for (const author of ["Anna", "Bertil", "Cilla"]) expect(markup).toContain(`>${author}</a>`);
+    expect(markup).toContain(customer);
+    expect(addGalleryPhotoCredits(result, incoming)).toBe(result);
+  });
+
+  it("keeps attribution outside a linked image in a filtered keyed gallery", () => {
+    const url = "https://images.unsplash.com/photo-linked";
+    const source = `const photos = [{ src: "${url}", caption: "Kundens bildtext" }];
+const view = <section>{photos.filter(Boolean).map(credit => <a key={credit.src} href={credit.src} data-gallery-open><span>Visa bild</span><img src={credit.src} alt={credit.caption} /></a>)}</section>;`;
+    const input = serializeCodeProject([{ path: "app/page.tsx", content: source, language: "tsx" }]);
+    const credits = new Map([[url, { name: "Anna Olsson", profile: "https://unsplash.com/@anna" }]]);
+    const output = addGalleryPhotoCredits(input, credits);
+    const file = parseCodeProject(output).files[0].content;
+    const javascript = ts.transpileModule(file, {
+      compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS },
+    }).outputText;
+    const view = new Function("React", "require", "exports", `${javascript}\nreturn view;`)(React, () => React, {});
+    expect(view.props.children[0].key).toBe(url);
+    const markup = renderToStaticMarkup(view);
+    const html = load(markup);
+    const link = html("[data-gallery-open]");
+    const credit = html("[data-sajtmaskin-gallery-photo-credit]");
+    expect(link.attr("href")).toBe(url);
+    expect(link.find("img").attr("alt")).toBe("Kundens bildtext");
+    expect(link.find("span").text()).toBe("Visa bild");
+    expect(credit.prev().is("[data-gallery-open]")).toBe(true);
+    expect(credit.parents("a, button").length).toBe(0);
+    expect(credit.find("a").map((_index, anchor) => html(anchor).text()).get()).toEqual(["Anna Olsson", "Unsplash"]);
+    expect(addGalleryPhotoCredits(output, credits)).toBe(output);
+  });
+
+  it("keeps authored control content intact when lifting the credit would cross a callback scope", () => {
+    const url = "https://images.unsplash.com/photo-section";
+    const source = `const photos = [{ src: "${url}", caption: "Kundens bildtext" }];
+const view = <a href="/gallery">{photos.filter(Boolean).map(photo => <img key={photo.src} src={photo.src} alt={photo.caption} />)}</a>;`;
+    const input = serializeCodeProject([{ path: "app/page.tsx", content: source, language: "tsx" }]);
+    const credits = new Map([[url, { name: "Anna Olsson", profile: "https://unsplash.com/@anna" }]]);
+    expect(addGalleryPhotoCredits(input, credits)).toBe(input);
+  });
+
+  it("uses the provider alt for gallery ranking and can select a matching photo beyond the first three", async () => {
+    const fetchMock = vi.fn(async (value: string | URL) => {
+      const request = new URL(value);
+      if (request.hostname === "api.unsplash.com") {
+        expect(request.searchParams.get("query")).toBe("hands holding dark potting soil");
+        expect(request.searchParams.get("per_page")).toBe("10");
+        return Response.json({ results: [
+          { ...photo("marketing", "yellow watering can"), description: "hands holding dark potting soil" },
+          ...Array.from({ length: 5 }, (_, i) => photo(`irrelevant-${i}`, "a bank of clouds")),
+          photo("soil", "hands holding dark soil"),
+        ]});
+      }
+      expect(request.pathname).toBe("/photo-soil");
+      return new Response(Uint8Array.of(0xff, 0xd8, 0xff, ...Array(9).fill(0)), { headers: { "content-type": "image/jpeg" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const input = 'const photos = [{ src: "/placeholder.svg?text=close+up+hands+holding+dark+potting+soil", caption: "Jord i händerna" }];';
+    const result = await materializeImages(input);
+    expect(result.content).toContain("/photo-soil");
+    expect(fetchMock.mock.calls.filter(([url]) => new URL(url).pathname === "/search/photos")).toHaveLength(1);
   });
 
   it("prioritizes the opening ahead of secondary photos and caps provider calls per build", async () => {

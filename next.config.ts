@@ -73,7 +73,9 @@ const nextConfig: NextConfig = {
         "./node_modules/@sparticuz/chromium/bin/**",
         // Accepted registry blocks are read directly from disk by this follow-up route.
         "./src/lib/sajtmaskin-registry/blocks/**",
+        "./src/lib/utils.ts",
       ],
+      "/api/openclaw/chat": ["./src/lib/sajtmaskin-registry/blocks/**", "./src/lib/utils.ts"],
       "/api/engine/postchecks": [
         "./node_modules/playwright-core/browsers.json",
         "./node_modules/@sparticuz/chromium/bin/**",

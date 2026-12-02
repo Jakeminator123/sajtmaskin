@@ -413,6 +413,64 @@ describe("finalizeAndSaveVersion", () => {
     const args = () => ({ accumulatedContent: BASIC_GENERATED_CONTENT, chatId: "chat_1", model: "gpt-5.4",
       urlMap: {}, startedAt: Date.now() - 500, resolvedScaffold: null });
 
+    it.each([
+      "scoped", "paraphrased", "mixed", "ambiguous", "unquoted address", "preserved",
+      "preserved separately", "negated", "invalid revision",
+    ] as const)(
+      "uses the grounded contact form decision through finalize (%s)", async (kind) => {
+        const destination = "klickbara mejlet press@example.org och telefonnumret +46 8 123 45 67";
+        const order = "På /press vill jag ha " + destination + " i stället för formuläret för pressförfrågningar.";
+        const evidence = kind === "paraphrased"
+          ? "För pressförfrågningar på /press väljer jag direktkontakt via " + destination + ". Formuläret behövs inte längre."
+          : kind === "preserved"
+            ? "Behåll formuläret för pressförfrågningar på /press och visa även " + destination + "."
+            : kind === "negated"
+              ? "Formuläret för pressförfrågningar på /press ska inte ersättas. Visa även " + destination + "."
+              : order;
+        const extra = "Ändra också rubriken till Ny pressida.";
+        const keep = "Behåll formuläret för pressförfrågningar precis som det är.";
+        const originalPrompt = evidence + (kind === "mixed" ? " " + extra : kind === "preserved separately" ? " " + keep : "");
+        const form = '<form aria-label="Pressförfrågningar"><input type="email"/><textarea name="message"/></form>';
+        const search = '<form role="search"><input type="search"/><button>Sök</button></form>';
+        const events = '<form aria-label="Eventförfrågningar"><input type="email"/><textarea name="message"/></form>';
+        const home = { path: "app/page.jsx", language: "jsx",
+          content: 'export default function Home(){return <footer><a href="mailto:hej@example.org">hej@example.org</a></footer>}' };
+        const target = { path: "app/press/page.jsx", language: "jsx", content:
+          'export default function Press(){return <main><h1>Pressida</h1><section id="kontakt">'
+          + form + search + events + (kind === "ambiguous" ? form : "") + '</section></main>}' };
+        const edit = {
+          action: "replace" as const, kind: "form" as const, route: "/press", instance: "pressförfrågningar",
+          evidence, destination, contactLinks: { email: kind === "unquoted address" ? "inferred@example.org" : "press@example.org", phone: "+46 8 123 45 67" },
+        };
+        const generationInput = { ...input(), buildSpec: baseBuildSpec({ generationMode: "followUp" }),
+          customerIntent: { subject: null, requested: kind === "mixed" ? [{ capability: null, evidence: extra, description: "Ny rubrik" }] : [],
+            excluded: [], preserve: kind === "preserved separately" ? [{ evidence: keep, description: "Behåll formuläret" }] : [],
+            references: [], structuralEdits: [edit] } };
+        const links = '<p><a href="mailto:press@example.org">press@example.org</a> · <a href="tel:+4681234567">+46 8 123 45 67</a></p>';
+        const preserveForm = kind === "preserved" || kind === "preserved separately" || kind === "negated";
+        const candidate = { ...target, content: preserveForm ? target.content.replace(form, links) :
+          target.content.replace("Pressida", "Ny pressida").replace(form, kind === "mixed" ? links : form) };
+        chatHasImportedRepoVersion.mockResolvedValueOnce(true);
+        const merge = await vi.importActual<typeof import("@/lib/gen/version-file-merge")>("@/lib/gen/version-file-merge");
+        mergeVersionFilesWithWarnings.mockImplementation(merge.mergeVersionFilesWithWarnings);
+        await finalizeAndSaveVersion({
+          ...args(), generationInput, accumulatedContent: mockFinalizeEmissions([candidate]),
+          previousFiles: [home, target], originalPrompt, previousVersionId: "v-source",
+          previousFilesRevision: kind === "invalid revision" ? "unverified" : "b".repeat(32),
+        });
+        const [, summary, bytes, options] = addAssistantMessageAndCreateDraftVersion.mock.calls[0];
+        const saved = JSON.parse(bytes) as CodeFile[];
+        if (kind === "scoped" || kind === "paraphrased") {
+          expect(saved).toEqual(expect.arrayContaining([home, { ...target, content: target.content.replace(form, links) }]));
+          expect(options.contactFormEdit).toEqual(edit);
+          expect(summary).toContain("Jag ersatte kontaktformuläret på /press");
+        } else {
+          expect(saved).toEqual(expect.arrayContaining([home, preserveForm ? target : candidate]));
+          expect(options.contactFormEdit).toBeUndefined();
+        }
+      },
+    );
+
     it("carries the explicit order through the generation package, real preflight and saved version", async () => {
       const { resolveOrchestrationBase } = await import("@/lib/gen/orchestrate/resolve-base");
       const { buildGenerationInputPackage } = await import("@/lib/gen/orchestrate/generation-package");
@@ -687,6 +745,34 @@ export default function Page() {
   });
 
   describe("turn summary", () => {
+    it("persists only actual changes and an honest receipt for a rejected marked illustration", async () => {
+      const actual = await vi.importActual<typeof import("@/lib/gen/version-file-merge")>("@/lib/gen/version-file-merge");
+      mergeVersionFilesWithWarnings.mockImplementation(actual.mergeVersionFilesWithWarnings);
+      const art = '<svg><text>Old print</text>' + '<path d="M0 0h640v360H0z" fill="none" stroke="black" />'.repeat(5) + '</svg>';
+      const home = { path: "app/page.tsx", language: "tsx", content:
+        'export default () => <main><section id="chosen-print">' + art + '</section><section id="other">' + art + '</section></main>;' };
+      const helper = { path: "components/print-trigger.tsx", language: "tsx", content: 'export default () => ' + art.replace("Old print", "New print") + ';' };
+      const proposal = { ...home, content:
+        'import Print from "../components/print-trigger"; export default () => <main><section id="chosen-print"><Print /></section></main>;' };
+      const contact = { path: "app/kontakt/page.tsx", language: "tsx", content: 'export default () => <h1>Contact</h1>;' };
+      const originalPrompt = 'Gör om denna bild så det står "New print" istället. Lägg till kontaktsidan.\n\n' +
+        'Användarens markerade fokuspunkter i preview:\n- CSS-selector: #chosen-print > svg > path:nth-of-type(3)';
+      const claimed = "Klart — jag sparade den nya illustrationen och lade till hela kontaktsidan.";
+      const result = await finalizeAndSaveVersion({
+        accumulatedContent: claimed + "\n\n" + mockFinalizeEmissions([proposal, helper, contact]),
+        chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null, urlMap: {}, previousFiles: [home], originalPrompt,
+        startedAt: Date.now() - 500, buildSpec: baseBuildSpec({ generationMode: "followUp" }),
+      });
+      const [, persisted, saved] = addAssistantMessageAndCreateDraftVersion.mock.calls[0];
+      expect(JSON.parse(saved)).toEqual(expect.arrayContaining([home, contact]));
+      expect(JSON.parse(saved)).not.toContainEqual(helper);
+      expect(persisted).not.toContain(claimed);
+      expect(parseCodeProject(persisted).files).toContainEqual(contact);
+      expect(parseCodeProject(persisted).files).not.toContainEqual(proposal);
+      expect(result.turnSummary).not.toMatch(/^Klart/);
+      expect(result.turnSummary).toContain("Den markerade illustrationen är kvar som den var.");
+    });
+
     it.each(["fidelity2", "fidelity3"] as const)("saves only the ordered homepage contact replacement with %s preflight", async (previewPolicy) => {
       const originalPrompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll rubriken Kontakt. Behåll arkivfilmen, 3D-scenen, huvudrubriken ”Sommarkväll vid kajen” och hela sidan /kontakt precis som de är. Ändra inget annat.";
       const form = '<form><input name="customerEmail" /><button type="button">Skicka</button></form>';

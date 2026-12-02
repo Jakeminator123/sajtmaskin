@@ -107,6 +107,7 @@ export function renderedJsxExports(
   source: ts.SourceFile,
   readPresentation: (opening: Opening, literal: ReadJsxLiteral) => JsxPresentation,
   readImageSource: (opening: Opening, literal: ReadJsxLiteral) => string,
+  forwardsChildren?: (opening: Opening) => boolean,
 ): Map<Opening, Map<string, JsxRenderEvidence>> {
   const declarations = new Map<string, Binding>();
   readLocalBindings(source.statements, declarations);
@@ -211,7 +212,7 @@ export function renderedJsxExports(
         }
         result.set(opening, names);
         if (ts.isIdentifier(tag)) visitBinding(bindings.get(tag.text), visible);
-        for (const child of directChildren) visit(child, bindings, visible && ordinaryTag);
+        for (const child of directChildren) visit(child, bindings, visible && (ordinaryTag || forwardsChildren?.(opening) === true));
       } else if (ts.isConditionalExpression(node)) {
         const test = literalValue(node.condition, bindings);
         if (test === undefined) {

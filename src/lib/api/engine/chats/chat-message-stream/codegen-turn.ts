@@ -51,7 +51,7 @@ import { describeInitHero, type ConfirmedHeroOrder } from "@/lib/builder/init-bu
 import { readVersionDesignPlan } from "@/lib/builder/design-plan";
 import type { AcceptedRegistryBlock } from "@/lib/openclaw/registry-choice.server";
 import { buildBoundedChatHistory } from "../follow-up-history";
-import { buildFollowUpVersionContext } from "../follow-up-version-context";
+import { buildFollowUpVersionContext, explicitlyRequestsHistoricalSource } from "../follow-up-version-context";
 import type { ParsedChatRequestMeta } from "../parse-chat-request-meta";
 import type { F3ContinuationDecision } from "./f3-continuation-phase";
 import { buildQaShortCircuitStream, generateQaShortCircuitText } from "./qa-short-circuit";
@@ -210,6 +210,37 @@ export async function runCodegenTurn(params: {
     (PRIOR_QUALITY_TARGETS as readonly string[]).includes(rawPriorQualityTarget)
       ? (rawPriorQualityTarget as (typeof PRIOR_QUALITY_TARGETS)[number])
       : null;
+  const versionContext = hasFollowUpBase && previousVersionId && !params.confirmedHeroOrder
+    ? buildFollowUpVersionContext({
+        chatId,
+        activeVersionId: previousVersionId,
+        activeFilesRevision: previousFilesRevision,
+        versions: existingVersionsForChat,
+        messages: engineChat.messages,
+        activeFiles: previousFiles,
+        userRequest: followUpIntentMessage,
+        maxChars: versionExcerptBudget ?? 0,
+      })
+    : "";
+  const respondWithoutGeneration = async (assistantText: string) => {
+    await chatRepo.addMessage(chatId, "assistant", assistantText).catch(() => null);
+    return attachSessionCookie(
+      new Response(
+        wrapStreamForPromptToDoneMetric(buildQaShortCircuitStream({ chatId, text: assistantText }), {
+          kind: "followup",
+          promptStartedAt,
+          signal: req.signal,
+          chatId,
+        }),
+        { headers: createSSEHeaders() },
+      ),
+    );
+  };
+  if (!params.confirmedHeroOrder && explicitlyRequestsHistoricalSource(followUpIntentMessage) && !versionContext) {
+    return respondWithoutGeneration(
+      "Jag kunde inte verifiera källan i en tidigare version. Beskriv vad du vill återställa eller öppna rätt version i versionshistoriken. Den aktuella sajten är kvar som den var.",
+    );
+  }
   const requestKindResult = hasFollowUpBase
     ? logRequestKindClassification({
         message: followUpIntentMessage,
@@ -234,22 +265,7 @@ export async function runCodegenTurn(params: {
       if (!assistantText) {
         throw new Error("QA short-circuit returned empty text");
       }
-      await chatRepo.addMessage(chatId, "assistant", assistantText).catch(() => null);
-      const qaStream = buildQaShortCircuitStream({
-        chatId,
-        text: assistantText,
-      });
-      return attachSessionCookie(
-        new Response(
-          wrapStreamForPromptToDoneMetric(qaStream, {
-            kind: "followup",
-            promptStartedAt,
-            signal: req.signal,
-            chatId,
-          }),
-          { headers: createSSEHeaders() },
-        ),
-      );
+      return await respondWithoutGeneration(assistantText);
     } catch (err) {
       devLogAppend("in-progress", {
         type: "request.kind.shortcircuit.failed",
@@ -498,18 +514,6 @@ export async function runCodegenTurn(params: {
   const promptLengths = getSystemPromptLengths(engineSystemPrompt);
   debugLog("prompt-cache", "System prompt lengths", promptLengths);
 
-  const versionContext = hasFollowUpBase && previousVersionId && !order
-    ? buildFollowUpVersionContext({
-        chatId,
-        activeVersionId: previousVersionId,
-        activeFilesRevision: previousFilesRevision,
-        versions: existingVersionsForChat,
-        messages: engineChat.messages,
-        activeFiles: previousFiles,
-        userRequest: followUpIntentMessage,
-        maxChars: versionExcerptBudget ?? 0,
-      })
-    : "";
   const promptForLlm = versionContext ? versionContext + "\n\n" + optimizedMessage : optimizedMessage;
   const { compressed, urlMap } = compressUrls(promptForLlm);
   const enginePrompt = order
@@ -596,7 +600,7 @@ export async function runCodegenTurn(params: {
     }),
     engineModel: generatorModel,
     optimizedMessage,
-    rawPrompt: followUpIntentMessage,
+    rawPrompt: params.originalCustomerPrompt ?? followUpIntentMessage,
     engineIntent,
     generationInput: generationInputPackage,
     urlMap,

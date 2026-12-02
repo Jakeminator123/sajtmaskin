@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import type { PostBuildRepairExecution } from "@/lib/openclaw/post-build-repair";
-import { signRegistryAdviceReceipt } from "@/lib/openclaw/registry-advice-receipt.server";
+import { registryAdviceContentDigest, signRegistryAdviceReceipt } from "@/lib/openclaw/registry-advice-receipt.server";
+import type { AcceptedRegistryChoice } from "@/lib/openclaw/registry-choice";
+import { readRegistryInstallation } from "@/lib/sajtmaskin-registry/installation";
+import legacyMenu from "@/lib/sajtmaskin-registry/fixtures/legacy-menu-e31b625.json";
+import { prepareRegistrySection } from "@/lib/sajtmaskin-registry/customer-section";
+import { resolveAcceptedRegistryBlock, type AcceptedRegistryBlock } from "@/lib/openclaw/registry-choice.server";
+import { verifyAcceptedRegistrySource } from "@/lib/gen/orchestrate/source-receipt";
+import type { CodeFile } from "@/lib/gen/parser";
 
 const delegatedPost = vi.hoisted(() => vi.fn());
 
@@ -1173,34 +1180,43 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     type SignedProof = Parameters<typeof signRegistryAdviceReceipt>;
 
     async function post({
-      latestId = choice.versionId, savedPlan = choice.planRevision, duplicate = false,
-      proofIdentity, proofChoice, proofMissing = false, proofForged = false, f3Plan,
+      selected = choice, latestId = selected.versionId, savedPlan = selected.planRevision, duplicate = false,
+      proofIdentity, proofChoice, proofMissing = false, proofForged = false, f3Plan, customerRequest,
+      previousFiles, previousParts = [],
     }: {
+      selected?: AcceptedRegistryChoice; customerRequest?: string;
+      previousFiles?: CodeFile[]; previousParts?: Record<string, unknown>[];
       latestId?: string; savedPlan?: string; duplicate?: boolean;
       proofIdentity?: Partial<SignedProof[0]>; proofChoice?: Partial<SignedProof[2]>;
       proofMissing?: boolean; proofForged?: boolean;
       f3Plan?: "exact" | "stale";
     } = {}) {
       const { registryChoiceCustomerOrder } = await import("@/lib/openclaw/registry-choice");
+      const choice = selected;
       const message = registryChoiceCustomerOrder(choice);
+      const installation = choice.sourceRevision && customerRequest ? {
+        sourceRevisions: { [choice.itemId]: choice.sourceRevision },
+        customerRequestDigest: registryAdviceContentDigest(customerRequest),
+      } : undefined;
       const signed = signRegistryAdviceReceipt(
         { chatId: "chat_1", assistantMessageId: "a", ...proofIdentity },
         "Två lästa menyförslag",
-        { itemIds: [choice.itemId], versionId: choice.versionId, filesRevision: choice.filesRevision, ...proofChoice },
+        { itemIds: [choice.itemId], versionId: choice.versionId, filesRevision: choice.filesRevision, installation, ...proofChoice },
         registryReceiptTestKey,
       );
       const order = {
         originalCustomerPrompt: message, agentCustomerTurnId: "u", agentActionId: "a", registryChoice: choice,
+        registryCustomerRequest: customerRequest,
         ...(!proofMissing && { registryAdviceReceipt: proofForged ? { ...signed, signature: "0".repeat(64) } : signed }),
       };
       const plan = { revision: savedPlan, origin: "customer", composition: null, sectionDecisions: [],
-        excludedCapabilities: [], site: "Kvällskrogen", primaryAction: null, routes: ["/meny"], assets: [] };
+        excludedCapabilities: [], site: "Kvällskrogen", primaryAction: null, routes: [choice.route], assets: [] };
       readStoredVersionDesignPlan.mockResolvedValue(f3Plan === "exact" ? plan : null);
       const chat = {
         id: "chat_1", project_id: "app_proj_1", scaffold_id: "landing-page",
         messages: f3Plan ? [] : [{ id: "saved-plan", role: "assistant", chat_id: "chat_1", ui_parts: [{
           type: "version-design-plan", versionId: choice.versionId, plan,
-        }] }],
+        }, ...previousParts] }],
       };
       getEngineChatByIdForRequest.mockResolvedValueOnce(chat).mockResolvedValue({
         ...chat, messages: duplicate ? [...chat.messages, { role: "user", ui_parts: [
@@ -1213,8 +1229,8 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       };
       getVersionsByChat.mockResolvedValueOnce([savedVersion]);
       resolveFollowUpPreviousBase.mockResolvedValue({
-        versionId: choice.versionId, filesRevision: choice.filesRevision, selectedDossierEnvKeys: [], files: [{
-          path: "app/meny/page.tsx", content: "export default function Page(){return <main/>}", language: "tsx",
+        versionId: choice.versionId, filesRevision: choice.filesRevision, selectedDossierEnvKeys: [], files: previousFiles ?? [{
+          path: `app${choice.route === "/" ? "" : choice.route}/page.tsx`, content: "export default function Page(){return <main/>}", language: "tsx",
         }],
       });
       const { sendMessageSchema } = await vi.importActual<typeof import("@/lib/validations/chat-schemas")>("@/lib/validations/chat-schemas");
@@ -1267,6 +1283,86 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(prepareCredits).not.toHaveBeenCalled();
       expect(addMessage).not.toHaveBeenCalled();
       expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["@sajtmaskin/saas-hero", "Hero", "/", "SaasHero", "Föreslå en hero med rubriken Nästa station"],
+      ["@sajtmaskin/pricing-section", "Priser", "/priser", "PricingSection", "Föreslå en prisdel för Bas som kostar 230 kr"],
+      ["@sajtmaskin/faq-accordion", "FAQ", "/hjalp", "FaqAccordion", "Föreslå en FAQ om support mellan 9 och 16"],
+    ] as const)("skickar %s med kundens underlag till ordinarie generation", async (itemId, section, route, entryExport, customerRequest) => {
+      const sourceRevision = readRegistryInstallation(itemId)!.sourceRevision;
+      const selected = { ...choice, itemId, section, route, sourceRevision };
+      const response = await post({ selected, customerRequest });
+      expect(response.status).toBe(200);
+      await readSseEvents(response);
+      expect(createGenerationPipeline).toHaveBeenCalledWith(expect.objectContaining({
+        prompt: expect.stringContaining(customerRequest),
+      }));
+      expect(writeOrchestrationDynamicDump).toHaveBeenCalledWith(expect.objectContaining({
+        acceptedRegistryBlock: expect.objectContaining({ choice: selected, sourceRevision, entryExport }),
+      }));
+    });
+
+    it("skyddar mot ändrad registerkälla efter godkännandet före krediter", async () => {
+      const response = await post({
+        selected: { ...choice, itemId: "@sajtmaskin/faq-accordion", section: "FAQ", sourceRevision: "e".repeat(64) },
+        customerRequest: "Föreslå ett FAQ-block.",
+      });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: "registry_choice_unavailable" });
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      "ingen äldre fil", "oförändrad äldre fil", "kundändrad äldre fil",
+    ] as const)("prövar andra godkända menyvalet med %s", async (previousInstallation) => {
+      const firstChoice = { ...choice, itemId: "@sajtmaskin/restaurant-menu-list", versionId: "native-base", filesRevision: "e".repeat(32) } as const;
+      const nativePage = { path: "app/meny/page.tsx", language: "tsx", content:
+        'export default () => <main><section id="meny"><h2>Meny</h2><h3>Middag</h3><p>Svamp</p><p>199 kr</p></section></main>;' };
+      const first = resolveAcceptedRegistryBlock(firstChoice, { ...firstChoice, routes: [choice.route] }, [nativePage])!;
+      const data = '[{id:"middag",title:"Middag",dishes:[{id:"svamp",name:"Svamp",price:"199 kr"}]}]';
+      const prepared = prepareRegistrySection(first, nativePage.content,
+        `import { RestaurantMenuList } from "${first.entryImport}"; export default () => <RestaurantMenuList title="Meny" groups={${data}} />;`)!;
+      const archive = previousInstallation === "ingen äldre fil" ? [] : legacyMenu.files
+        .filter(({ path }) => path !== first.entryPath)
+        .map((file) => previousInstallation === "kundändrad äldre fil" && file.path.endsWith("restaurant-menu-tabs.tsx")
+          ? { ...file, content: file.content + "\n/* Kundens ändring */" } : file);
+      const previousFiles = [{ ...nativePage, content: prepared.content }, ...first.files, ...archive];
+      const receipt = verifyAcceptedRegistrySource(first, previousFiles, choice.planRevision, prepared);
+      expect(receipt).not.toBeNull();
+      const part = { ...receipt!, type: "version-accepted-registry-source", versionId: choice.versionId, filesRevision: choice.filesRevision };
+      const current = readRegistryInstallation(choice.itemId)!;
+      const response = await post({
+        previousFiles, previousParts: [part],
+        ...(archive.length && {
+          selected: { ...choice, sourceRevision: current.sourceRevision },
+          customerRequest: "Byt tillbaka till flikmenyn.",
+        }),
+      });
+      if (previousInstallation === "kundändrad äldre fil") {
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({ error: "registry_choice_unavailable" });
+        expect(prepareCredits).not.toHaveBeenCalled();
+        expect(createGenerationPipeline).not.toHaveBeenCalled();
+        return;
+      }
+      expect(response.status).toBe(200);
+      await readSseEvents(response);
+      const input = writeOrchestrationDynamicDump.mock.calls.at(-1)?.[0] as { acceptedRegistryBlock: AcceptedRegistryBlock };
+      const next = input.acceptedRegistryBlock;
+      expect(next.previousRegistrySourceParts).toEqual([part]);
+      expect(next).toMatchObject({
+        sourceRevision: current.sourceRevision,
+        choice: { versionId: choice.versionId, filesRevision: choice.filesRevision },
+      });
+      expect(next.files).toEqual(current.files);
+      const updated = prepareRegistrySection(next, prepared.content,
+        `import { RestaurantMenuTabs } from "${next.entryImport}"; export default () => <RestaurantMenuTabs title="Meny" categories={${data}} />;`,
+        { files: previousFiles, uiParts: next.previousRegistrySourceParts });
+      expect(updated).toMatchObject({ visible: ["Svamp"] });
+      expect(updated?.content).toContain('id={"meny"}');
+      expect(updated?.content).not.toContain("restaurant-menu-list");
     });
 
     it("skickar rätt paket och sidfil till ordinarie generation", async () => {

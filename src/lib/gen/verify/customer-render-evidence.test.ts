@@ -6,6 +6,58 @@ import { resolveUserRequestForVersion } from "./version-customer-order";
 import { customerRouteUrl, customerSiteRoute, provesCustomerControl } from "./customer-render-browser";
 
 describe("evidence of a rendered customer change", () => {
+  it("keeps a motion and a filter on their respective pages in a combined sentence", () => {
+    const plan = createCustomerRenderPlan({ prompt:
+      'Lägg till skimmer vid hover på prislänken på /priser och lägg till ett filter på /projekt och behåll sökrutan.',
+    isFollowUp: true });
+    expect(plan).toMatchObject({ motion: { route: "/priser", target: "price_anchor" }, controlRoute: "/projekt" });
+    const shorthand = createCustomerRenderPlan({ prompt:
+      'Lägg till skimmer vid hover på prislänken på /priser och ett filter på /projekt.', isFollowUp: true });
+    expect(shorthand).toMatchObject({ motion: { route: "/priser" }, controlRoute: "/projekt" });
+  });
+
+  it("marks ambiguous route selection and unexercised named modes unverified", () => {
+    const ambiguous = createCustomerRenderPlan({ prompt:
+      'Lägg till skimmer vid hover på prislänken på /priser och /paket. Lägg till ett filter på /projekt och /galleri.',
+    isFollowUp: true });
+    expect(ambiguous).toMatchObject({ motionRouteUnverified: true, controlRouteUnverified: true });
+    const plan = createCustomerRenderPlan({ prompt:
+      'Ge loggan skimmer vid hover. Lägg till ett filter på /projekt. Valen ska heta Alla, Reparation och Restaurering.',
+    isFollowUp: true });
+    expect(plan).toMatchObject({ controlLabels: ["Alla", "Reparation", "Restaurering"], controlOtherModesRequested: true });
+    expect(assessCustomerRender({ plan, observations: [], startRoute: "/", control: {
+      route: "/projekt", label: "Reparation", pointer: "changed", keyboardReducedMotion: "changed",
+    }, motion: { target: "brand", route: "/", hover: "observed", repeat: "unobserved", focus: "unobserved",
+      reducedMotion: "unobserved", anchor: "unobserved" } })).toMatchObject({ status: "unverified", behaviors: [
+        { kind: "motion", status: "passed" }, { kind: "control", status: "unverified" },
+      ] });
+  });
+
+  it.each([
+    "Lägg till ett filter på /projekt för Service och Reparation.",
+    "Lägg till ett kategorifilter på /projekt med alternativen Service eller Reparation.",
+    "Låt besökaren filtrera projekten efter Service och Reparation på /projekt.",
+    "Lägg till ett filter. Filtervalen ska kallas Service och Reparation på /projekt.",
+  ])("binds alternatives literally from %s", (order) => {
+    const plan = createCustomerRenderPlan({ prompt: `Ge loggan skimmer vid hover. ${order}`, isFollowUp: true,
+      requestedEvidence: ["Lägg till ett filter för Prylar och Delar.", order] });
+    expect(plan).toMatchObject({ controlLabels: ["Service", "Reparation"], controlRoute: "/projekt", controlOtherModesRequested: true });
+  });
+
+  it("keeps missing alternatives or unrelated observations unverified", () => {
+    for (const prompt of [
+      "Lägg till ett filter på /projekt för att visa aktiva projekt.",
+      'Lägg till ett filter på /projekt med "Reparation".',
+    ]) {
+      const plan = createCustomerRenderPlan({ prompt, isFollowUp: true });
+      expect(plan.controlOptionsUnverified).toBe(prompt.includes("för att") ? true : undefined);
+      const control = { route: "/projekt", label: "Visa arkiv", pointer: "changed", keyboardReducedMotion: "changed" } as const;
+      expect(assessCustomerRender({ plan, observations: [], startRoute: "/", control })).toMatchObject({
+        status: "unverified", control: { pointer: "unobserved", keyboardReducedMotion: "unobserved" },
+      });
+    }
+  });
+
   it("finds old opening hours on the about page on both viewports", () => {
     const plan = createCustomerRenderPlan({
       prompt: "Ändra öppettiderna från 9.00–16.00 till 08:00–15:30 överallt.",

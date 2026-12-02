@@ -21,8 +21,9 @@ import type { OrchestrationInput } from "./types";
  */
 export async function prepareGenerationContext(
   input: OrchestrationInput,
+  options?: Parameters<typeof resolveOrchestrationBase>[1],
 ): Promise<GenerationInputPackage> {
-  const base = await resolveOrchestrationBase(input);
+  const base = await resolveOrchestrationBase(input, options);
   const finalized = await finalizeOrchestrationPrompts(base, input);
   const pkg = buildGenerationInputPackage(base, input, finalized);
   writeOrchestrationDynamicDump(pkg);

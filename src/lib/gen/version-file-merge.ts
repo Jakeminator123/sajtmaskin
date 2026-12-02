@@ -102,6 +102,7 @@ export function mergeVersionFilesWithWarnings(
     checkCompleteness?: boolean;
     rejectDroppedStructuralElements?: boolean;
     structuralEdits?: readonly CustomerStructuralEdit[];
+    focusedIllustration?: import("./context/focused-illustration").FocusedIllustration;
   },
 ): MergeResult {
   const rejectDroppedElements = options?.rejectDroppedStructuralElements === true;
@@ -127,6 +128,7 @@ export function mergeVersionFilesWithWarnings(
       previousFiles,
       newFiles.filter((file) => file.path !== "package.json"),
       options?.structuralEdits,
+      options?.focusedIllustration,
     )) {
       droppedByPath.set(warning.file, warning.droppedElements);
     }
@@ -150,11 +152,11 @@ export function mergeVersionFilesWithWarnings(
     }
 
     const dropped = droppedByPath.get(f.path);
-    if (prev && dropped) {
+    if (dropped) {
       warnings.push({
         type: "structural-elements-dropped",
         file: f.path,
-        previousSize: prev.content.length,
+        previousSize: prev?.content.length ?? 0,
         newSize: f.content.length,
         droppedElements: dropped,
       });

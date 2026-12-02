@@ -52,7 +52,7 @@ const ITEM_DEFINITIONS: RegistryItemDefinition[] = [
     type: "registry:block",
     title: "SaaS Hero",
     description:
-      "Hero section with headline, dual CTA, stat strip and a dashboard-shaped product preview card. Curated from the proven saas-landing scaffold.",
+      "Hero section with customer headline, optional CTA links, highlights and a dashboard-shaped product preview. Stacks content before the preview on mobile.",
     dependencies: ["lucide-react"],
     registryDependencies: ["badge", "button", "card"],
     files: [
@@ -68,7 +68,7 @@ const ITEM_DEFINITIONS: RegistryItemDefinition[] = [
     type: "registry:block",
     title: "Pricing Section",
     description:
-      "Three-tier pricing section with a featured middle plan and per-plan feature lists. Curated from the proven saas-landing scaffold.",
+      "Pricing section with customer plans, prices, feature lists and optional CTA links. Cards stack on mobile and can highlight a featured plan.",
     dependencies: ["lucide-react"],
     registryDependencies: ["badge", "button", "card"],
     files: [
@@ -84,7 +84,7 @@ const ITEM_DEFINITIONS: RegistryItemDefinition[] = [
     type: "registry:block",
     title: "FAQ Accordion",
     description:
-      "Two-column FAQ section with an accordion inside a soft card. Curated from the proven saas-landing scaffold.",
+      "Two-column FAQ section with a keyboard-operable accordion inside a soft card. Customer questions appear below the heading on mobile.",
     registryDependencies: ["accordion", "badge", "card"],
     files: [
       {

@@ -38,6 +38,8 @@ import {
 
 import { dispatchBuilderVersionSaved } from "@/lib/builder/builder-version-saved-event";
 
+let nextOptimisticSendId = 0;
+
 export function useSendMessage(
   params: ChatMessagingParams,
   deps: {
@@ -130,8 +132,9 @@ export function useSendMessage(
 
       const now = Date.now();
       const createdAt = new Date(now).toISOString();
-      const userMessageId = `user-${now}`;
-      const assistantMessageId = `assistant-${now}`;
+      const requestId = `${now}-${++nextOptimisticSendId}`;
+      const userMessageId = `user-${requestId}`;
+      const assistantMessageId = `assistant-${requestId}`;
 
       /**
        * Settle a rejection the server did NOT write down (`turnRecorded:
@@ -759,12 +762,13 @@ export function useSendMessage(
         );
         return { status: "failed", message };
       } finally {
-        if (!streamController || streamAbortRef.current === streamController) {
+        if (streamController && streamAbortRef.current === streamController) {
           clearStreamSafetyTimer();
-          setMessages((prev) =>
-            prev.map((m) => (m.id === assistantMessageId ? { ...m, isStreaming: false } : m)),
-          );
         }
+        // The timer is shared, but each request owns its own optimistic row.
+        setMessages((prev) =>
+          prev.map((m) => (m.id === assistantMessageId && m.isStreaming ? { ...m, isStreaming: false } : m)),
+        );
       }
     },
     [

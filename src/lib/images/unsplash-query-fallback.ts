@@ -153,6 +153,11 @@ function stripStyleWords(raw: string, maxWords = 6): string {
   return words.slice(0, maxWords).join(" ");
 }
 
+export function galleryPhotoSubject(raw: string, maxWords = 8): string {
+  const composition = /\b(?:close[- ]up|wide[- ](?:view|shot|angle)|full[- ]frame|shallow depth of field)\b/giu;
+  return stripStyleWords(normalizeSearchQuery(translateSearchQuery(raw.replace(composition, " ")), maxWords), maxWords);
+}
+
 function buildCompactFallbackQuery(raw: string): string | null {
   const compact = raw.replace(/\s+/g, "");
   if (compact.length >= 4 && compact.length <= 24) return compact;

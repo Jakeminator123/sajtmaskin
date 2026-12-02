@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { readCustomerIntentForPrompt, type CustomerStructuralEdit } from "@/lib/builder/customer-intent";
 import { countUnfulfilledStructuralEdits } from "@/lib/gen/context/structural-edits";
 import { prepareCustomerFormReplacement } from "@/lib/gen/context/customer-form-replacement";
+import { assessFocusedIllustration, readFocusedIllustration } from "@/lib/gen/context/focused-illustration";
 import type { DossierEntry } from "@/lib/gen/dossiers";
 import { serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { resolveLocalImportPath } from "@/lib/gen/preview/utils";
@@ -111,6 +112,118 @@ describe("exclusive homepage form replacement", () => {
 });
 
 describe("structural changes through normal project preparation and rendering", () => {
+  const drawing = (title: string) => '<svg role="img" viewBox="0 0 640 360"><text x="20" y="60">' + title + '</text>' +
+    '<path d="M0 0h640v360H0z" fill="none" stroke="black" />'.repeat(5) + '</svg>';
+  const gallery = (selected: string, second = drawing("Forest"), third = drawing("River")) =>
+    '<><section id="chosen-print"><div>' + selected + '</div></section><section id="forest">' + second +
+    '</section><section id="river">' + third + '</section></>';
+  const originalArt = code("components/gallery.tsx", 'export default () => ' + gallery(drawing("Harbour")) + ';');
+  const galleryPage = page("<Gallery />", undefined, 'import Gallery from "../components/gallery";');
+  const selectedOrder = 'Gör om denna bild så det står "New Harbour" istället.\n\n' +
+    'Användarens markerade fokuspunkter i preview:\n- CSS-selector: #chosen-print > div > svg:nth-of-type(1) > path:nth-of-type(3)';
+  const print = code("components/new-print.tsx", 'export default () => ' + drawing("New Harbour") + ';');
+  const proposedArt = (second?: string, third?: string) => ({ ...originalArt,
+    content: 'import NewPrint from "./new-print"; export default () => ' + gallery("<NewPrint />", second, third) + ';' });
+  const baseGallery = [galleryPage, originalArt];
+
+  function finalizeGallery(emittedFiles: CodeFile[], order = selectedOrder) {
+    const focusedIllustration = readFocusedIllustration(order)!;
+    expect(focusedIllustration).toMatchObject({ anchor: "chosen-print" });
+    const result = prepareGeneratedProjectCandidate({
+      chatId: "marked-artwork", contentForVersion: serializeCodeProject(emittedFiles), resolvedScaffold: null,
+      previousFiles: baseGallery, focusedIllustration,
+    });
+    const files = JSON.parse(result.filesJson) as CodeFile[];
+    const outcome = assessFocusedIllustration(focusedIllustration, baseGallery, files);
+    const receipt = buildTurnSummaryReceipt({ generationMode: "followUp", files, previousFiles: baseGallery,
+      rejectedStructural: result.rejectedStructural, focusedIllustration: outcome });
+    return { files, receipt: receipt.fallbackSummary, outcome, html: renderPage(files) };
+  }
+
+  it("saves a mounted extraction for the selected illustration while preserving the other artwork", () => {
+    const { files, html, outcome, receipt } = finalizeGallery([proposedArt(), print]);
+    expect(files).toEqual([galleryPage, proposedArt(), print]);
+    expect(html).toContain("New Harbour");
+    expect(html).toContain('>Forest</text>');
+    expect(html).toContain('>River</text>');
+    expect(outcome).toBe("updated");
+    expect(receipt).toMatch(/^Klart/);
+  });
+
+  it.each([
+    "Byt titeln på den markerade bilden till Ny titel.",
+    'Gör om denna bild så det står "Harbour" istället.',
+    "Ändra stilen på den markerade bilden.",
+  ])("does not certify a comment-only change for %s", (request) => {
+    const saved = { ...originalArt, content: originalArt.content.replace(">Harbour</text>", ">{/* layout note */}Harbour</text>") };
+    const order = request + selectedOrder.slice(selectedOrder.indexOf("\n\n"));
+    const { files, html, outcome, receipt } = finalizeGallery([saved], order);
+    expect(files).toContainEqual(saved);
+    expect(html).toBe(renderPage(baseGallery));
+    expect(outcome).toBe("unverified");
+    expect(receipt).not.toMatch(/^Klart/);
+    expect(receipt).toContain("Jag kunde inte bekräfta den beställda ändringen av den markerade illustrationen.");
+  });
+
+  it("keeps a style change unverified and rejects a different title that starts with the requested words", () => {
+    const saved = { ...originalArt, content: originalArt.content.replace(drawing("Harbour"),
+      drawing("Harbour").replace('stroke="black"', 'stroke="blue"')) };
+    const order = "Ändra stilen på den markerade bilden." + selectedOrder.slice(selectedOrder.indexOf("\n\n"));
+    const style = finalizeGallery([saved], order);
+    expect(style.html).toContain('stroke="blue"');
+    expect(style.outcome).toBe("unverified");
+
+    const wrongTitle = finalizeGallery([proposedArt(), { ...print, content: print.content.replace("New Harbour", "New Harbours") }]);
+    expect(wrongTitle.files).toEqual(baseGallery);
+    expect(wrongTitle.receipt).not.toMatch(/^Klart/);
+  });
+
+  it("confirms a selected illustration forwarded as JSX children, and refuses a component that ignores the children", () => {
+    const wrapper = code("components/print-trigger.tsx", 'export default function Trigger({ children }: { children: unknown }) { return <button>{children}</button>; }');
+    const proposal = { ...originalArt, content: 'import Trigger from "./print-trigger"; export default () => ' +
+      gallery('<Trigger>' + drawing("New Harbour") + '</Trigger>') + ';' };
+    const order = selectedOrder.replace('Gör om denna bild så det står "New Harbour" istället.',
+      'Byt den tryckta titeln på det markerade omslaget till ’New Harbour’.');
+    const accepted = finalizeGallery([proposal, wrapper], order);
+    expect(accepted.html).toContain('<button>');
+    expect(accepted.html).toContain('>New Harbour</text>');
+    expect(accepted.outcome).toBe("updated");
+
+    const broken = finalizeGallery([proposal, { ...wrapper, content: wrapper.content.replace("{children}</button>", "x</button>") }], order);
+    expect(broken.files).toEqual(baseGallery);
+    expect(broken.html).toContain('>Harbour</text>');
+    expect(broken.outcome).toBe("unchanged");
+  });
+
+  it("rejects unrelated artwork drift, drops the now unused helper and keeps an independent edit", () => {
+    const contact = page("<h1>Kontakta oss</h1>", "app/contact/page.tsx");
+    const { files, html, outcome, receipt } = finalizeGallery([proposedArt(drawing("Overwritten forest"), ""), print, contact]);
+    expect(files).toEqual([contact, galleryPage, originalArt]);
+    expect(html).toContain('>Forest</text>');
+    expect(html).toContain('>River</text>');
+    expect(html).not.toContain("New Harbour");
+    expect(outcome).toBe("unchanged");
+    expect(receipt).not.toMatch(/^Klart/);
+    expect(receipt).toContain("Den markerade illustrationen är kvar som den var.");
+    expect(receipt).not.toContain("new-print.tsx till");
+    const helperOnly = finalizeGallery([print]);
+    expect(helperOnly.files).toEqual(baseGallery);
+    expect(helperOnly.receipt).not.toMatch(/^Klart/);
+  });
+
+  it("keeps a helper with a surviving consumer and keeps interaction unverified until observed", () => {
+    const separateConsumer = page("<NewPrint />", "app/contact/page.tsx", 'import NewPrint from "../../components/new-print";');
+    const rejected = finalizeGallery([proposedArt("", ""), print, separateConsumer]);
+    expect(rejected.files).toContainEqual(print);
+    expect(rejected.files).toContainEqual(separateConsumer);
+    expect(rejected.html).not.toContain("New Harbour");
+    expect(rejected.outcome).toBe("unchanged");
+    const interactiveOrder = selectedOrder.replace("istället.", "istället och gör den interaktiv.");
+    const { outcome, receipt } = finalizeGallery([proposedArt(), print], interactiveOrder);
+    expect(outcome).toBe("interaction_unverified");
+    expect(receipt).toContain("Interaktionen är ännu obekräftad.");
+  });
+
   it("saves the requested new H1 together with the requested video removal", () => {
     const before = page('<main><h1>Välkommen</h1><video src="/intro.mp4" /></main>');
     const proposal = page("<main><h1>Sommarkväll vid kajen</h1></main>");
@@ -245,7 +358,8 @@ describe("structural changes through normal project preparation and rendering", 
     expect(result.rejectedStructural).toEqual([{
       file: "app/page.tsx", droppedElements: [{ kind: "video", label: "<video> element" }],
     }]);
-    expect(receipt.fallbackSummary).toContain("Jag behöll den tidigare versionen av page.tsx");
+    expect(receipt.fallbackSummary).toContain("Jag utelämnade ändringarna i page.tsx");
+    expect(receipt.outcomeSummary).toContain("Jag sparade de delar av ändringen som kunde genomföras.");
     expect(receipt.outcomeSummary).toContain("återstår att rätta");
   });
 

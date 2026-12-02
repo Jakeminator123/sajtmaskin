@@ -11,7 +11,7 @@ import {
   resetAgentMissionLedgerForTests,
 } from "@/lib/openclaw/agent-action-consent";
 import { OPENCLAW_SURFACE_BODY_ATTR } from "@/lib/openclaw/surface-flag";
-import { resetAgentHistoryForTests } from "@/lib/openclaw/agent-history";
+import { hydrateAgentHistory, resetAgentHistoryForTests, toPersistedPayload } from "@/lib/openclaw/agent-history";
 import customerOrders from "@/lib/gen/eval/fixtures/byggkvalitet/data.json";
 import type { FrozenOrderVersion } from "@/lib/gen/eval/customer-order-fixtures";
 import { SajtagentProvider, useSajtagent } from "./SajtagentProvider";
@@ -277,6 +277,7 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
         return new Response(
           JSON.stringify({
             versionId: "v1",
+            filesRevision: "rev-v1",
             files: [
               { name: "app/page.tsx", content: "export default function Page() {}" },
               { name: "app/layout.tsx", content: "layout" },
@@ -329,7 +330,7 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
       expect(turn?.content).toContain("Filer som inte finns i versionen: nope.tsx.");
     });
     await waitFor(() => expect(chatCalls.length).toBe(1));
-    expect(JSON.parse(chatCalls[0]).context.activeVersionId).toBe("v1");
+    expect(JSON.parse(chatCalls[0]).context).toMatchObject({ activeVersionId: "v1", expectedFilesRevision: "rev-v1" });
     expect(useOpenClawStore.getState().messages.at(-1)?.originatingTurnId).toBe("u1");
 
     // Samma svar igen (omrendering) → ingen ny hämtning, ingen ny tur.
@@ -814,7 +815,14 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     const quickEditPosts: unknown[] = [];
     fetchMock.mockImplementation(async (input, init) => {
       if (String(input).endsWith("/quick-edit")) {
-        quickEditPosts.push(JSON.parse(String(init?.body)));
+        const edit = JSON.parse(String(init?.body));
+        quickEditPosts.push(edit);
+        if (edit.baseFilesRevision === "rev-v1-after-verify") {
+          return Response.json({
+            ok: true, baseFilesRevision: edit.baseFilesRevision, versionId: "v2", filesRevision: "rev-v2",
+            changedFiles: ["app/page.tsx"],
+          });
+        }
         return Response.json({
           ok: false, reason: "base_busy", error: "Busy", retryable: true, baseFilesRevision: "rev-v1",
         }, { status: 409, headers: { "Retry-After": "3" } });
@@ -869,6 +877,41 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     expect(screen.getByText(/Snabbändringen på v1 genomfördes inte/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Försök igen" })).toBeNull();
     expect(quickEditPosts).toHaveLength(1);
+
+    const laterAction = {
+      ...action, id: "T3-action", turnId: "T3", originatingTurnId: "T3",
+      builderTarget: { chatId: "chat_1", versionId: "v1", filesRevision: "rev-v1-after-verify" },
+    };
+    act(() => {
+      useOpenClawStore.getState().addMessage({ id: "T3", role: "user", content: "Byt rubrik igen", timestamp: Date.now() });
+      useOpenClawStore.getState().addMessage(laterAction);
+    });
+    card.rerender(<OpenClawMessage key={laterAction.id} msg={laterAction} />);
+    fireEvent.click(screen.getByRole("button", { name: "Godkänn och genomför" }));
+    await waitFor(() => {
+      const messages = useOpenClawStore.getState().messages;
+      expect(messages.find(({ id }) => id === laterAction.id)?.quickEditReceipt).toMatchObject({
+        actionId: laterAction.id, turnId: "T3", baseVersionId: "v1", baseFilesRevision: "rev-v1-after-verify",
+        outcome: { status: "saved", versionId: "v2", filesRevision: "rev-v2" },
+      });
+      expect(messages.find(({ id }) => id === action.id)?.quickEditReceipt?.outcome).toMatchObject({ status: "rejected" });
+    });
+    expect(quickEditPosts).toHaveLength(2);
+
+    const messages = useOpenClawStore.getState().messages
+      .map((row) => ({ ...toPersistedPayload(row), createdAt: new Date(row.timestamp).toISOString() }));
+    fetchMock.mockResolvedValueOnce(Response.json({ messages }));
+    await act(async () => {
+      useOpenClawStore.setState({ messages: [] });
+      await hydrateAgentHistory("chat_1", () => true);
+    });
+    const hydrated = useOpenClawStore.getState().messages;
+    expect(hydrated.find(({ id }) => id === laterAction.id)).toMatchObject({
+      hydrated: true, quickEditReceipt: { outcome: { status: "saved", versionId: "v2", filesRevision: "rev-v2" } },
+    });
+    expect(hydrated.find(({ id }) => id === action.id)).toMatchObject({
+      hydrated: true, quickEditReceipt: { outcome: { status: "rejected" } },
+    });
   });
 
   it.each([

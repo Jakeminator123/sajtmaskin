@@ -1,5 +1,6 @@
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import type { UnsplashCredit } from "./unsplash-stock-photos";
+import { photoMatchesExclusion, stockPhotoOrder } from "./stock-photo-exclusions";
 
 type OpenPhotoCredit = {
   name: string;
@@ -14,6 +15,7 @@ type PhotoBox = { width: number; height: number };
 type VerifiedPhoto = {
   url: string;
   subject: string;
+  tags: string;
   concepts: readonly RegExp[];
   incompatible: RegExp;
   setting: RegExp;
@@ -28,6 +30,7 @@ type VerifiedPhoto = {
 const verifiedPhotos: readonly VerifiedPhoto[] = [{
   url: "https://upload.wikimedia.org/wikipedia/commons/3/3b/Chor_St._Martin_rehearsing_for_service_at_Maria_K%C3%B6nigin%2C_Niedernhausen.jpg",
   subject: "Körsångare med noter under en inomhusrepetition",
+  tags: "indoor church choir rehearsal people singers adults sheet music",
   concepts: [
     uWordRegex("choirs?|choral|singers?|vocal ensemble|kör(?:en|er|erna|sång(?:are)?)?|sångare"),
     uWordRegex("rehears(?:al|als|ing)|practic(?:e|ing)|rep(?:etition(?:en|er|erna|srum(?:met)?)?)?|stämrep|övning(?:en|ar|arna)?"),
@@ -46,8 +49,6 @@ const verifiedPhotos: readonly VerifiedPhoto[] = [{
   },
 }];
 
-const EXCLUDED_ORDER_TEXT = /(?<![\p{L}\p{N}_])(?:utan|undvik|utelämna|ingen|inga|inget|excluding|exclude|avoid|without|not in|no)\s+([^.!?;,\n]+)/giu;
-
 export function matchingVerifiedStockPhoto(
   subject: string,
   avoid: string,
@@ -56,13 +57,16 @@ export function matchingVerifiedStockPhoto(
 ) {
   // A named provider in the order takes precedence over the open-photo set.
   if (!subject || !order || uWordRegex("unsplash").test(order)) return undefined;
-  const exclusions = [avoid, ...Array.from(order.matchAll(EXCLUDED_ORDER_TEXT), ([, excluded]) => excluded)];
-  const requestedSetting = subject + " " + order.replace(EXCLUDED_ORDER_TEXT, "");
+  const request = stockPhotoOrder(order);
+  const slot = stockPhotoOrder(subject);
+  const exclusions = [avoid, ...slot.excluded, ...request.excluded];
+  const requestedSetting = slot.positive + " " + request.positive;
   return verifiedPhotos.find((photo) => {
-    if (photo.incompatible.test(subject) || photo.incompatibleSetting.test(requestedSetting) ||
-        exclusions.some((excluded) => photo.setting.test(excluded))) return false;
-    if (!photo.concepts.every((concept) => concept.test(order))) return false;
-    if (!photo.concepts.some((concept) => concept.test(subject))) return false;
+    if (photo.incompatible.test(slot.positive) || photo.incompatibleSetting.test(requestedSetting) ||
+        exclusions.some((excluded) => photo.setting.test(excluded)) ||
+        photoMatchesExclusion(`${photo.subject} ${photo.tags}`, exclusions)) return false;
+    if (!photo.concepts.every((concept) => concept.test(request.positive))) return false;
+    if (!photo.concepts.some((concept) => concept.test(slot.positive))) return false;
     const ratios = photo.reviewedCrops.map(({ width, height }) => width / height);
     return boxes.every(({ width, height }) =>
       width <= photo.dimensions.width && height <= photo.dimensions.height &&

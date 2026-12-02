@@ -12,9 +12,13 @@ import {
   collectScaffoldRequiredPaths,
   detectExplicitPageCount,
   extractExplicitNamedPages,
+  extractExplicitPathPages,
   getEffectiveFeatureRouteExclusions,
   hasExplicitAddRouteIntent,
+  hasExplicitOnePageWebsite,
+  hasOnePageWording,
   neutralizeExplicitPageNameLiterals,
+  scopeOnePageBrief,
   type ExplicitNamedPage,
   upsertRoute,
 } from "./planning-helpers";
@@ -203,6 +207,8 @@ function inferSiteType(buildIntent: BuildIntent, routeCount: number, productWork
 
 export function buildRoutePlan(params: {
   prompt: string;
+  /** Raw customer order when the planning prompt was expanded by Briefing. */
+  originalCustomerPrompt?: string;
   buildIntent: BuildIntent;
   brief?: Record<string, unknown> | null;
   resolvedScaffold: ScaffoldManifest | null;
@@ -226,14 +232,36 @@ export function buildRoutePlan(params: {
   const { prompt: rawPrompt, buildIntent, brief, resolvedScaffold, generationMode, existingRoutePaths = [], locale = "sv", pageCountHint = null } = params;
   // Focus-point appendix identifies *which element* was marked (e.g. link text
   // PORTFOLIO) — never feed that into keyword route inference.
-  const prompt = stripFocusPointAppendix(rawPrompt);
+  const original = params.originalCustomerPrompt;
+  const hasOriginalPageScope = generationMode !== "followUp" && buildIntent === "website" && original && hasOnePageWording(original);
+  const prompt = stripFocusPointAppendix(hasOriginalPageScope ? original : rawPrompt);
+  if (hasExplicitOnePageWebsite(params.originalCustomerPrompt ?? prompt, buildIntent, generationMode)) {
+    const home = buildRoutesFromBrief(scopeOnePageBrief(brief ?? null))[0];
+    const sources: RoutePlanSource[] = home ? ["prompt", "brief"] : ["prompt"];
+    return {
+      provenance: { primarySource: "prompt", sources },
+      siteType: "one-page",
+      explicitPageCount: 1,
+      reason: "The customer explicitly ordered one page. Deliver all requested content on / as sections and use in-page anchor navigation.",
+      routes: [{
+        path: "/",
+        name: home?.name ?? "Home",
+        intent: "Implement all requested sections on this page. Link navigation to the sections by ID.",
+        required: true,
+      }],
+    };
+  }
+  const explicitPathPages = extractExplicitPathPages(stripFocusPointAppendix(params.originalCustomerPrompt ?? prompt));
   const routes: PlannedRoute[] = [];
   const { briefRoutes, explicitNamedPages } = canonicalizeSoleInitEquivalentPaths(
     buildRoutesFromBrief(brief),
-    extractExplicitNamedPages(prompt, {
-      includeSubjects: generationMode === "followUp" && hasExplicitAddRouteIntent(prompt),
-      buildIntent,
-    }),
+    [
+      ...extractExplicitNamedPages(prompt, {
+        includeSubjects: generationMode === "followUp" && hasExplicitAddRouteIntent(prompt),
+        buildIntent,
+      }),
+      ...explicitPathPages,
+    ],
     resolvedScaffold,
     generationMode,
   );
@@ -401,7 +429,8 @@ export function buildRoutePlan(params: {
     pageCountHint <= 20
       ? pageCountHint
       : null;
-  const requestedExplicitPageCount = structuredPageCount ?? detectExplicitPageCount(prompt);
+  const pageCount = structuredPageCount ?? detectExplicitPageCount(prompt);
+  const requestedExplicitPageCount = pageCount === 1 && explicitPathPages.length > 0 ? null : pageCount;
   // Clamp to the per-round ceiling before anything reads the value, so neither
   // `reason` nor `siteType` can promise more pages than the cap below allows.
   // Follow-ups keep the raw number: their ceiling counts new routes only, and
@@ -417,7 +446,13 @@ export function buildRoutePlan(params: {
     earlyExplicitPageCount !== null &&
     countCeilingRoutes(routes) >= earlyExplicitPageCount;
   if (!useFollowUpFreeze && !skipScaffoldDefaults) {
-    applyScaffoldDefaults(buildIntent, resolvedScaffold, routes, excludedFeatureRoutePaths);
+    // A home-only brief describes the main screen. Once the brief or customer
+    // specifies other destinations, keep optional demo routes out of that plan.
+    const workspaceHasPagePlan = buildIntent === "app" && (
+      briefRoutes.some(({ path }) => normalizeRoutePath(path) !== "/") ||
+      explicitNamedPages.length > 0
+    );
+    applyScaffoldDefaults(buildIntent, resolvedScaffold, routes, excludedFeatureRoutePaths, !workspaceHasPagePlan);
   }
   const scaffoldAddedPaths = new Set(
     routes

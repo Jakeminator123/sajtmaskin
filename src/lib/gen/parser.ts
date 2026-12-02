@@ -81,6 +81,11 @@ export function findUnclosedCodeProjectFile(content: string): string | null {
   return null;
 }
 
+export function getCodeProjectFileRanges(content: string): Array<{ path: string; start: number; end: number }> {
+  return [...scanFileFences(content)].flatMap(({ path, contentStart, contentEnd }) =>
+    path && contentEnd !== undefined ? [{ path, start: contentStart, end: contentEnd }] : []);
+}
+
 /** Replace only the parsed file's own fence, treating its contents as literal text. */
 export function replaceCodeProjectFileContent(
   content: string,

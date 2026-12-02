@@ -77,7 +77,8 @@ export type TurnSummaryInput = {
   /** Files reverted by the element-preservation guard. */
   rejectedStructural?: ReadonlyArray<{ file: string }> | null;
   unfulfilledStructuralEdits?: number;
-  replacedHomepageContactForm?: boolean;
+  focusedIllustration?: ReturnType<typeof import("../context/focused-illustration").assessFocusedIllustration>;
+  replacedContactFormRoute?: string;
   /** Preview was blocked before boot (preflight). */
   previewBlocked?: boolean;
   /**
@@ -391,7 +392,8 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     rejectedShrinks,
     rejectedStructural,
     unfulfilledStructuralEdits = 0,
-    replacedHomepageContactForm = false,
+    focusedIllustration,
+    replacedContactFormRoute,
     previewBlocked = false,
     unresolvedFindings,
   } = input;
@@ -412,6 +414,9 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     dossiers.length === 1 ? `byggblocket ${dossiers[0]}` : `byggblocken ${joinSwedish(dossiers)}`;
   const isRepair = repairPassIndex > 0;
   const isInit = !isRepair && (generationMode === "init" || !previousFiles || previousFiles.length === 0);
+  const rejectedFiles = [...(rejectedShrinks ?? []), ...(rejectedStructural ?? [])];
+  const incompleteEdit = rejectedFiles.length > 0 || unfulfilledStructuralEdits > 0 ||
+    Boolean(focusedIllustration && focusedIllustration !== "updated");
   let nothingChanged = false;
 
   if (isRepair) {
@@ -443,15 +448,17 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     const createdAreas = describeSiteAreas(changes.created, "created");
     if (touchedCount === 0) {
       nothingChanged = true;
-      sentences.push("Klart — inga filer behövde ändras, så sajten är densamma som förut.");
+      if (incompleteEdit) addOutcome("Jag kunde inte genomföra ändringen. Filerna är kvar som förut.");
+      else sentences.push("Klart — inga filer behövde ändras, så sajten är densamma som förut.");
     } else {
-      sentences.push("Klart — jag har sparat en ny version av sajten.");
+      if (incompleteEdit) addOutcome("Jag sparade de delar av ändringen som kunde genomföras.");
+      else sentences.push("Klart — jag har sparat en ny version av sajten.");
       const parts: string[] = [];
       if (modifiedAreas.length > 0) parts.push(`ändrade ${joinSwedish(modifiedAreas)}`);
       if (createdAreas.length > 0) parts.push(`lade till ${joinSwedish(createdAreas)}`);
       sentences.push(
-        replacedHomepageContactForm
-          ? "Jag ersatte kontaktformuläret på startsidan med klickbara länkar för telefon och mejl."
+        replacedContactFormRoute
+          ? `Jag ersatte kontaktformuläret på ${replacedContactFormRoute === "/" ? "startsidan" : replacedContactFormRoute} med klickbara länkar för telefon och mejl.`
           : parts.length > 0
           ? `Jag ${parts.join(", och ")}.`
           : "Ändringarna rörde bara tekniska inställningar.",
@@ -464,19 +471,23 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     if (created) technical.push(`Nya filer: ${created}.`);
   }
 
-  const kept = uniqueLabels([
-    ...(rejectedShrinks ?? []).map((entry) => basename(entry.file)),
-    ...(rejectedStructural ?? []).map((entry) => basename(entry.file)),
-  ]);
-  if (kept.length > 0) {
+  const skipped = uniqueLabels(rejectedFiles.map(({ file }) => basename(file)));
+  if (skipped.length > 0) {
     addOutcome(
-      `Jag behöll den tidigare versionen av ${joinSwedish(kept)} eftersom den föreslagna filen riskerade att ta bort befintligt innehåll.`,
+      `Jag utelämnade ändringarna i ${joinSwedish(skipped)} för att skydda befintligt innehåll och filer som hör ihop.`,
     );
   }
   if (unfulfilledStructuralEdits > 0) {
     addOutcome(unfulfilledStructuralEdits === 1
       ? "En beställd borttagning, ersättning eller flytt återstår att rätta."
       : `${unfulfilledStructuralEdits} beställda borttagningar, ersättningar eller flyttar återstår att rätta.`);
+  }
+  if (focusedIllustration === "unchanged") {
+    addOutcome("Den markerade illustrationen är kvar som den var.");
+  } else if (focusedIllustration === "unverified") {
+    addOutcome("Jag kunde inte bekräfta den beställda ändringen av den markerade illustrationen.");
+  } else if (focusedIllustration === "interaction_unverified") {
+    addOutcome("Den markerade illustrationen ändrades i de sparade filerna. Interaktionen är ännu obekräftad.");
   }
 
   if (autofixFixCount > 0) technical.push(smallFixesSentence(autofixFixCount));

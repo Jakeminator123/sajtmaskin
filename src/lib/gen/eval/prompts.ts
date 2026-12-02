@@ -39,6 +39,19 @@ export const EVAL_PROMPTS: EvalPrompt[] = [
     },
   },
   {
+    id: "editorial-workspace",
+    prompt:
+      "Bygg en svenskspråkig dashboard för redaktionen på blommagasinet Stjälk. Visa nästa nummer av magasinet och två reportage: Vinterljus har status Korrektur och Jord under naglarna har status Bildval. Redaktören ska kunna filtrera på status, öppna ett reportage och bläddra mellan två fotografier med varsin bildtext. Det ska gå att se och byta den valda bilden även på telefon. Du väljer uttryck och teknik.",
+    intent: "app",
+    expected: {
+      minFiles: 1,
+      maxFiles: 18,
+      requiredFiles: ["app/page.tsx"],
+      requiredImports: [],
+      shouldCompile: true,
+    },
+  },
+  {
     id: "portfolio",
     prompt:
       "Create a portfolio website for a photographer with a gallery grid, about section, and contact form",

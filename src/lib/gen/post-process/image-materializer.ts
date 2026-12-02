@@ -4,6 +4,10 @@ import {
   chooseUnsplashOrientation,
 } from "@/lib/images/unsplash-query-fallback";
 import { debugLog, warnLog } from "@/lib/utils/debug";
+import type { OpeningImagePlan } from "@/lib/builder/design-plan";
+import { getCodeProjectFileRanges } from "@/lib/gen/parser";
+import { homepagePhotoScope } from "./homepage-photo-scope";
+import { collectGalleryPhotoLiterals, type GalleryPhotoLiteral } from "./gallery-photo-literals";
 import {
   buildUnsplashUrl,
   searchUnsplash,
@@ -17,6 +21,7 @@ import {
   readStockPhotoRole,
   resolvePriorityStockPhoto,
   STOCK_PHOTO_FALLBACK,
+  type StockPhotoRole,
 } from "./priority-stock-photo";
 
 // Match quoted URLs, unquoted CSS url(), or a static placeholder appended to
@@ -94,12 +99,23 @@ export interface MaterializeResult {
   /** URLs that were freshly resolved from Unsplash -- safe to skip HEAD-check. */
   resolvedUrls: Set<string>;
   credits: Map<string, StockPhotoCredit>;
+  galleryCredits?: Map<string, StockPhotoCredit>;
+  galleryFallbacks?: boolean;
+  priorityPhotos?: PriorityPhotoBinding[];
 }
 
 export interface MaterializeImagesOptions {
   maxReplacements?: number;
   originalPrompt?: string;
+  openingImage?: OpeningImagePlan;
+  homepageFiles?: ReadonlySet<string>;
 }
+
+export type PriorityPhotoBinding = NonNullable<OpeningImagePlan["selected"]> & {
+  role: StockPhotoRole;
+  opening?: boolean;
+  file?: string;
+};
 
 export const DEFAULT_IMAGE_MATERIALIZATION_LIMIT = 3;
 export const IMAGE_MATERIALIZATION_CONCURRENCY = 2;
@@ -110,6 +126,7 @@ type ImageResolution = {
   queryUsed: string;
   source: "search" | "fallback";
   credit?: StockPhotoCredit;
+  binding?: PriorityPhotoBinding;
 };
 
 type PlaceholderMatch = {
@@ -119,10 +136,24 @@ type PlaceholderMatch = {
   width: number;
   height: number;
   priority?: Parameters<typeof resolvePriorityStockPhoto>[0];
+  opening?: boolean;
+  file?: string;
+  gallery?: GalleryPhotoLiteral & {
+    avoid: string;
+    mood: string;
+    mobileWidth: number;
+    mobileHeight: number;
+  };
 };
 
 function resolutionKey(match: PlaceholderMatch): string {
-  return JSON.stringify([match.text, match.width, match.height, match.priority]);
+  if (match.opening) return "home-opening";
+  const gallery = match.gallery;
+  return JSON.stringify([
+    match.priority?.role === "hero" ? match.file : undefined,
+    match.text, match.width, match.height, match.priority,
+    gallery && [gallery.avoid, gallery.mood, gallery.mobileWidth, gallery.mobileHeight],
+  ]);
 }
 
 async function mapWithConcurrency<T, R>(
@@ -169,8 +200,26 @@ export async function materializeImages(
     resolvedUrls: new Set<string>(),
     credits: new Map(),
   });
+  if (!content.includes("/placeholder.svg?")) return unchanged();
   const accessKey = FEATURES.useUnsplash ? SECRETS.unsplashAccessKey ?? "" : "";
   const choices = explicitStockPhotoChoices(options.originalPrompt ?? "");
+  const homeFiles = options.homepageFiles ?? homepagePhotoScope(content);
+  const ranges = homeFiles ? getCodeProjectFileRanges(content) : [];
+  const galleryLiterals = new Map<number, GalleryPhotoLiteral>();
+  const readGalleryLiterals = (path: string, start: number, end: number) => {
+    for (const literal of collectGalleryPhotoLiterals(path, content.slice(start, end))) {
+      galleryLiterals.set(start + literal.start, {
+        ...literal,
+        start: start + literal.start,
+      });
+    }
+  };
+  if (ranges.length) {
+    for (const { path, start, end } of ranges) readGalleryLiterals(path, start, end);
+  } else {
+    readGalleryLiterals("source.tsx", 0, content.length);
+  }
+  let rangeIndex = 0;
   const matches: PlaceholderMatch[] = [];
 
   for (const match of content.matchAll(PLACEHOLDER_URL_RE)) {
@@ -178,15 +227,25 @@ export async function materializeImages(
     const url = match[2] ?? match[3] ?? match[5];
     const original = prefix + url;
     const start = match.index + match[0].indexOf(original);
+    while (rangeIndex < ranges.length && start >= ranges[rangeIndex].end) rangeIndex++;
+    const activeRange = ranges[rangeIndex];
+    const file = activeRange && start >= activeRange.start ? activeRange.path.replace(/\\/g, "/") : undefined;
+    if (homeFiles && !file) continue;
+    const isHome = !homeFiles || !!file && homeFiles.has(file);
     const params = parseParams(url.slice("/placeholder.svg?".length));
     const rawText = sanitizeQuery(params.text ?? "").slice(0, 160);
     const declaredRole = readStockPhotoRole(params.role);
     const preferredChoices = choices.filter(({ id }) => params.preferred === id);
-    const exact = preferredChoices.find(({ role }) => !declaredRole || !role || role === declaredRole);
+    const exact = preferredChoices.find(({ role }) => (!declaredRole || !role || role === declaredRole) &&
+      ((declaredRole !== "hero" && role !== "hero") || isHome));
     const role = declaredRole ?? (exact && (exact.role ?? "gallery-lead"));
+    const opening = role === "hero" && isHome && !!options.openingImage;
+    const requested = opening ? options.openingImage?.requestedSubject : undefined;
+    const gallery = galleryLiterals.get(start);
+    if (gallery?.nonImage) continue;
     if (prefix && !role) continue;
     const explicitId = exact?.id;
-    if (!role && (!accessKey || !isViableImageQuery(rawText))) continue;
+    if (!role && !gallery && (!accessKey || !isViableImageQuery(rawText))) continue;
     const width = parseDimension(params.width, role ? 1440 : 800);
     const height = parseDimension(params.height, role ? 900 : 600);
     const directUrl = params.source && trustedUnsplashUrl(params.source, "images.unsplash.com");
@@ -196,9 +255,18 @@ export async function materializeImages(
       text: rawText,
       width,
       height,
+      opening,
+      file,
+      gallery: gallery && {
+        ...gallery,
+        avoid: sanitizeQuery(params.avoid ?? "").slice(0, 100),
+        mood: sanitizeQuery(params.mood ?? "").slice(0, 100),
+        mobileWidth: parseDimension(params.mobileWidth, width),
+        mobileHeight: parseDimension(params.mobileHeight, height),
+      },
       priority: role ? {
         role,
-        subject: rawText,
+        subject: requested || rawText,
         width,
         height,
         mobileWidth: parseDimension(params.mobileWidth, 375),
@@ -219,7 +287,8 @@ export async function materializeImages(
   for (const role of ["hero", "gallery-lead"] as const) {
     const ids = new Set(choices.filter((choice) => choice.role === role).map(({ id }) => id));
     if (ids.size !== 1) continue;
-    const roleMatches = matches.flatMap((match) => match.priority?.role === role
+    const roleMatches = matches.flatMap((match) => match.priority?.role === role &&
+      (role !== "hero" || !homeFiles || !!match.file && homeFiles.has(match.file))
       ? [{ match, priority: match.priority }]
       : []);
     const distinct = new Set(roleMatches.map(({ match }) => resolutionKey(match)));
@@ -237,6 +306,7 @@ export async function materializeImages(
     .slice(0, Math.max(0, maxReplacements - priorityMatches.length));
   const selectedMatches = [...priorityMatches, ...ordinaryMatches].sort((a, b) => a.start - b.start);
   const skippedCount = Math.max(0, matches.length - selectedMatches.length);
+  const selectedStarts = new Set(selectedMatches.map(({ start }) => start));
 
   debugLog(
     "images",
@@ -249,7 +319,9 @@ export async function materializeImages(
     match: (typeof selectedMatches)[number];
   }> = [];
   const uniqueKeys = new Set<string>();
-  for (const match of selectedMatches) {
+  const resolutionOrder = [...selectedMatches].sort((a, b) =>
+    Number(Boolean(b.priority?.explicitId)) - Number(Boolean(a.priority?.explicitId)));
+  for (const match of resolutionOrder) {
     const cacheKey = resolutionKey(match);
     if (uniqueKeys.has(cacheKey)) continue;
     uniqueKeys.add(cacheKey);
@@ -267,12 +339,43 @@ export async function materializeImages(
     IMAGE_MATERIALIZATION_CONCURRENCY,
     async ({ cacheKey, match }) => {
       if (match.priority) {
-        const selected = prioritySearchKeys.has(cacheKey)
-          ? await resolvePriorityStockPhoto(match.priority, accessKey, options.originalPrompt ?? "")
+        const priority = match.priority;
+        const approved = match.opening ? options.openingImage?.selected : undefined;
+        const customer = !priority.explicitId && (approved?.source === "customer-choice" || approved?.source === "customer-upload")
+          ? { url: approved.url, query: match.text, source: approved.source }
           : null;
-        if (selected?.downloadLocation) {
-          trackUnsplashDownload(selected.downloadLocation, accessKey);
+        const selected = customer ?? (prioritySearchKeys.has(cacheKey)
+          ? await resolvePriorityStockPhoto(priority, accessKey,
+            priority.role === "hero" && homeFiles && !homeFiles.has(match.file ?? "") ? "" : options.originalPrompt ?? "")
+          : null);
+        const binding: PriorityPhotoBinding | undefined = selected ? {
+          role: priority.role,
+          opening: match.opening,
+          file: priority.role === "hero" && !match.opening ? match.file : undefined,
+          source: selected.source,
+          url: selected.url,
+          desktop: { width: priority.width, height: priority.height, position: "center" },
+          mobile: { width: priority.mobileWidth, height: priority.mobileHeight, position: "center" },
+        } : undefined;
+        const credit = selected && "credit" in selected ? selected.credit : undefined;
+        const downloadLocation = selected && "downloadLocation" in selected ? selected.downloadLocation : undefined;
+        if (downloadLocation) {
+          trackUnsplashDownload(downloadLocation, accessKey);
         }
+        seen.set(cacheKey, selected
+          ? { url: selected.url, queryUsed: selected.query, source: "search", credit, binding }
+          : { url: STOCK_PHOTO_FALLBACK, queryUsed: priority.subject, source: "fallback" });
+        return;
+      }
+
+      if (match.gallery) {
+        const selected = await resolvePriorityStockPhoto({
+          role: "gallery-lead", subject: match.text, avoid: match.gallery.avoid,
+          mood: match.gallery.mood, width: match.width, height: match.height,
+          mobileWidth: match.gallery.mobileWidth, mobileHeight: match.gallery.mobileHeight,
+          arrayGallery: true,
+        }, accessKey, options.originalPrompt ?? "");
+        if (selected?.downloadLocation) trackUnsplashDownload(selected.downloadLocation, accessKey);
         seen.set(cacheKey, selected
           ? { url: selected.url, queryUsed: selected.query, source: "search", credit: selected.credit }
           : { url: STOCK_PHOTO_FALLBACK, queryUsed: match.text, source: "fallback" });
@@ -339,20 +442,25 @@ export async function materializeImages(
   let replaced = 0;
   let searchHitCount = 0;
   const queries: string[] = [];
-  let cursor = 0;
-  const chunks: string[] = [];
+  const edits: Array<{ start: number; end: number; value: string }> = [];
+  const galleryCredits = new Map<string, StockPhotoCredit>();
+  let galleryFallbacks = false;
   const appliedKeys = new Set<string>();
 
-  for (const match of selectedMatches) {
+  for (const match of matches) {
     const cacheKey = resolutionKey(match);
-    const resolution = seen.get(cacheKey);
+    const resolution = selectedStarts.has(match.start) ? seen.get(cacheKey)
+      : match.gallery ? { url: STOCK_PHOTO_FALLBACK, source: "fallback", queryUsed: match.text } : undefined;
     if (!resolution) continue;
 
-    chunks.push(content.slice(cursor, match.start), resolution.url);
-    cursor = match.end;
+    edits.push({ start: match.start, end: match.end, value: resolution.url });
+    if (match.gallery) {
+      if ("credit" in resolution && resolution.credit) galleryCredits.set(resolution.url, resolution.credit);
+      galleryFallbacks ||= resolution.source === "fallback";
+    }
     replaced++;
     if (resolution.source === "search") searchHitCount++;
-    queries.push(appliedKeys.has(cacheKey) ? match.text : resolution.queryUsed);
+    queries.push(appliedKeys.has(cacheKey) && !match.opening ? match.text : resolution.queryUsed);
     appliedKeys.add(cacheKey);
   }
 
@@ -361,6 +469,12 @@ export async function materializeImages(
     `Materialized ${replaced}/${matches.length} images` +
       (skippedCount > 0 ? ` (skipped ${skippedCount})` : ""),
   );
+  let cursor = 0;
+  const chunks: string[] = [];
+  for (const { start, end, value } of edits.sort((a, b) => a.start - b.start)) {
+    chunks.push(content.slice(cursor, start), value);
+    cursor = end;
+  }
   return {
     content: chunks.join("") + content.slice(cursor),
     replacedCount: replaced,
@@ -372,5 +486,8 @@ export async function materializeImages(
       .filter((resolution) => resolution.source === "search").map((resolution) => resolution.url)),
     credits: new Map<string, StockPhotoCredit>([...seen.values()]
       .flatMap(({ url, credit }) => credit ? [[url, credit]] : [])),
+    galleryCredits,
+    galleryFallbacks,
+    priorityPhotos: [...seen.values()].flatMap(({ binding }) => binding ? [binding] : []),
   };
 }

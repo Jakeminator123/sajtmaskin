@@ -9,6 +9,7 @@ export const quickEditReceiptSchema = z.object({
     z.object({
       status: z.literal("saved"),
       versionId: z.string().min(1).max(200),
+      filesRevision: z.string().max(128).nullable().optional(),
       changedFiles: z.array(z.string().max(512)).max(50),
       previewError: z.string().max(2_000).optional(),
     }),

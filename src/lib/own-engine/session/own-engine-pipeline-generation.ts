@@ -3,7 +3,8 @@
  * Kept separate from `own-engine-build-session.ts` so unit tests can import meta/contract helpers without loading `generation-stream` → DB-backed finalize chain.
  */
 import type { BuildIntent } from "@/lib/builder/build-intent";
-import type { GenerationFinalizeInput } from "@/lib/gen/generation-input-package";
+import type { GenerationFinalizeInput, GenerationInputPackage } from "@/lib/gen/generation-input-package";
+import { getCompositionRecipeTools } from "@/lib/gen/data/shadcn-composition-recipe-tools";
 import type { CodeFile } from "@/lib/gen/parser";
 import { createGenerationPipeline, type PipelineOptions } from "@/lib/gen/engine";
 import { getAgentTools } from "@/lib/gen/agent-tools";
@@ -37,7 +38,7 @@ export type OwnEnginePipelineAndGenerationInput = {
   optimizedMessage: string;
   rawPrompt?: string;
   engineIntent: BuildIntent;
-  generationInput: GenerationFinalizeInput;
+  generationInput: GenerationFinalizeInput & Pick<Partial<GenerationInputPackage>, "uiRecipes" | "sources">;
   urlMap: Record<string, string>;
   commitCredits: () => Promise<void>;
   previousFiles?: CodeFile[];
@@ -62,9 +63,10 @@ export type OwnEnginePipelineAndGenerationInput = {
 export function createOwnEnginePipelineAndGenerationStream(
   input: OwnEnginePipelineAndGenerationInput,
 ): ReadableStream<Uint8Array> {
-  const tools = getAgentTools({
-    includeIntegrationSignals: input.includeIntegrationSignals !== false,
-  });
+  const tools = {
+    ...getAgentTools({ includeIntegrationSignals: input.includeIntegrationSignals !== false }),
+    ...getCompositionRecipeTools(input.generationInput, { chatId: input.chatId }),
+  };
   const generatorThinking = resolvePhaseThinking(input.resolvedTier, "generator");
   // A saved display preference must not lower the reasoning effort of a build.
   const showReasoningSummary = input.pipeline.thinking === true && generatorThinking.thinking;

@@ -613,6 +613,16 @@ export const FIXER_REGISTRY: readonly FixerRegistryEntry[] = [
       "and does not rewrite other new Date() calls.",
   },
   {
+    id: "svg-seeded-noise-fixer",
+    category: "mechanical-jsx",
+    risk: "safe",
+    sourcePath: "src/lib/gen/autofix/rules/svg-seeded-noise-fixer.ts",
+    targetFailureMode: "Fractional sine noise serializes different SVG numbers during hydration",
+    triggers: ["Private fractional-sine helper used only by inline SVG"],
+    status: "active",
+    ownerPhase: "pre-syntax",
+  },
+  {
     id: "as-const-boolean-keys",
     category: "mechanical-syntax",
     risk: "safe",

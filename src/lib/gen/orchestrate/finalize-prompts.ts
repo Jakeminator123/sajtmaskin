@@ -258,6 +258,10 @@ export async function finalizeOrchestrationPrompts(
     }
   }
 
+  const chosenComposition = base.buildSpec.designPlan?.composition;
+  const templateSelectionBrief = chosenComposition
+    ? { ...brief, designCompositions: undefined, designComposition: chosenComposition }
+    : brief;
   const { inspiration: variantTemplateInspiration, decision: templateDecision } =
     resolveTemplateForGeneration(
       {
@@ -269,7 +273,7 @@ export async function finalizeOrchestrationPrompts(
         searchCatalog: true,
       },
       resolvedVariant,
-      { prompt: designRequest || prompt, brief },
+      { prompt: designRequest || prompt, brief: templateSelectionBrief },
     );
   const variantTemplateReferenceAttachments = buildVariantTemplateReferenceAttachments(
     variantTemplateInspiration,
@@ -359,6 +363,7 @@ export async function finalizeOrchestrationPrompts(
   );
   const dynamicOpts: DynamicContextOptions = {
     intent: finalBuildIntent,
+    explicitStorefront: input.scaffoldMode === "manual" && base.resolvedScaffold?.id === "ecommerce",
     brief: effectiveBrief as DynamicContextOptions["brief"],
     themeOverride: colorThemeOverride,
     imageGenerations,

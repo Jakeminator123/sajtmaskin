@@ -29,6 +29,7 @@ import {
 import { fixTailwindApplyOfComponents } from "../rules/tailwind-apply-component-fixer";
 import { fixAsConstBooleanKeys } from "../rules/as-const-boolean-keys";
 import { fixFooterCopyrightYear } from "../rules/footer-copyright-year-fixer";
+import { fixSvgSeededNoise } from "../rules/svg-seeded-noise-fixer";
 import { fixR3FVectorTuples } from "../rules/r3f-vector-tuple-fixer";
 import { fixZodV4Params } from "../rules/zod-v4-params-fixer";
 import { fixTypeOnlyImports } from "../rules/type-only-import-fixer";
@@ -923,6 +924,10 @@ export async function runAutoFixSinglePass(
           );
         }
       }
+
+      const svgNoise = fixSvgSeededNoise(currentCode, file.path);
+      currentCode = svgNoise.code;
+      allFixes.push(...svgNoise.fixes);
 
       // 5. syntax-validator (esbuild transform check)
       try {

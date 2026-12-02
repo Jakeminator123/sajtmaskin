@@ -347,7 +347,13 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     };
     const finalized = await finalizeOrchestrationPrompts(await resolveOrchestrationBase(input), input);
     expect(finalized.variantId).not.toBe("clean-utility");
-    expect(finalized.engineSystemPrompt).toContain("Use the final scaffold variant for composition and layout");
+    const finalVariantCue = finalized.engineSystemPrompt.split("\n").find((line) => line.startsWith("- **Variant:** "));
+    expect(finalVariantCue).toContain(`(\`${finalized.variantId}\`)`);
+    expect(finalized.engineSystemPrompt).toContain(
+      "Use the selected composition for layout and visual treatment where the customer leaves choices open. " +
+      "Automatic scaffold variant cues and brief styling suggestions support that composition.",
+    );
+    expect(finalized.engineSystemPrompt).not.toContain("Use the final scaffold variant for composition and layout");
     expect(finalized.engineSystemPrompt).toContain("Geist");
   });
 

@@ -19,6 +19,7 @@ import {
   STRONG_ECOMMERCE_INTENT,
 } from "@/lib/builder/domain-keywords";
 import { outsidePageSubject } from "@/lib/builder/page-subject";
+import { explicitlyRequestsPlayableGame } from "@/lib/builder/playable-game-intent";
 import { negatedWindowRanges } from "@/lib/builder/prompt-negation";
 import type { InferredCapabilities } from "@/lib/gen/capability-inference";
 import { getScaffoldById, getScaffoldIds } from "./registry";
@@ -388,41 +389,12 @@ function pickBestScaffold(
  * Synchronous keyword-based scaffold matching.
  * Fast and deterministic -- used as the primary matcher.
  */
-/**
- * Narrow game-prompt gate shared by synchronous and async keyword ranking.
- * Capability inference also boosts/penalises via `buildKeywordScores`, but
- * the synchronous path runs before orchestration has inferred capabilities
- * and would otherwise hand a Pac-Man / Snake prompt to `landing-page`.
- *
- * Narrow by design — pattern must name an actual game noun or verb,
- * not just the token `spel` (which collides with "tv-spel butik" or
- * "rollspel" / "skådespel"). Keep in sync with the high-precision
- * rows of `CAPABILITY_VOCABULARY.interactive-game` in
- * `src/lib/builder/follow-up-capability-vocabulary.ts`.
- */
-const GAME_SYNC_PATTERN =
-  /(?<![\p{L}\p{N}_])(?:pac-?man|pacman|snake(?:-?game)?|tetris|breakout|pong|arkanoid|space-?invaders|flappy(?:-?bird)?|asteroids|frogger|galaga|platformer|arcade-?game|playable\s+canvas|mini-?game|mini-?spel|quiz-?game|quiz-?spel|reaction-?game|reaktionsspel|memory-?game|minnesspel|tv-?spel|video-?spel|dator-?spel|browser-?spel)(?![\p{L}\p{N}_])/iu;
-
-/**
- * Retail / news / commentary signals that mention game-related nouns but
- * are NOT build-a-game requests. Keep in sync with the vetoes in
- * `CAPABILITY_VOCABULARY.interactive-game` so the sync matcher and the
- * follow-up detector agree on the non-game cases.
- *
- * Examples:
- *  - "sajt för en tv-spel butik" → marketing for a retail store
- *  - "bygg en gaming news blog" → content site, not a game
- *  - "esport-site för vår liga" → portal, not a game
- */
-const GAME_SYNC_VETO_PATTERN =
-  /(?<![\p{L}\p{N}_])(?:tv-?spel\s+butik|spel[-\s]?butik|game[-\s]?store|gaming[-\s]?news|gaming[-\s]?blog|e-?sport(?:[-\s]?nyheter)?|esport[-\s]?site)(?![\p{L}\p{N}_])/iu;
-
 function applyGameKeywordPreference(
   scores: Array<{ id: string; score: number }>,
   prompt: string,
   buildIntent?: BuildIntent | null,
 ): Array<{ id: string; score: number }> {
-  if (!GAME_SYNC_PATTERN.test(prompt) || GAME_SYNC_VETO_PATTERN.test(prompt)) {
+  if (!explicitlyRequestsPlayableGame(prompt)) {
     return scores;
   }
 

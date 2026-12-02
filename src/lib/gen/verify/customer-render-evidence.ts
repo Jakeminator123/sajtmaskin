@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { load } from "cheerio";
 import ts from "typescript";
 import { createTsxSourceFile } from "@/lib/gen/autofix/rules/import-binding-ast";
@@ -6,7 +7,13 @@ import {
 } from "@/lib/builder/customer-contact-order";
 import { acceptedRegistryChoiceSchema, type AcceptedRegistryChoice } from "@/lib/openclaw/registry-choice";
 import { readVersionRegistrySourceParts } from "@/lib/gen/context/version-registry-source";
-import { assessCustomerMotion, createCustomerMotionPlan, type CustomerMotionEvidence, type CustomerMotionPlan } from "./customer-motion-contract";
+import { parseStoredCodeFilesJson } from "@/lib/gen/stored-code-files";
+import { digestRegistryContent } from "@/lib/sajtmaskin-registry/customer-section";
+import { FOCUS_POINT_MARKER, stripFocusPointAppendix } from "@/lib/builder/focus-point-prompt";
+import { readFocusedIllustration } from "@/lib/gen/context/focused-illustration";
+import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
+import { assessCustomerMotion, createCustomerMotionPlan, mentionsCustomerMotionTarget, type CustomerMotionEvidence, type CustomerMotionPlan } from "./customer-motion-contract";
+import { readRequestedMotionLibrary, type CustomerMotionLibraryEvidence } from "./customer-motion-library";
 
 export type CustomerRenderCheck = {
   /** Named by the order. The browser also verifies affected routes from earlier evidence. */
@@ -21,21 +28,56 @@ export type CustomerRenderCheck = {
       replaces?: string[];
       context?: string;
       requireMailto?: boolean;
+      registryContentDigests?: string[];
     }
 );
 
 type CustomerOpeningHours = { value: string; weekdays?: number[] };
 
 export type CustomerControlResult = "svg_curve" | "readable_status" | "svg_curve_and_status";
+type CustomerControlOutcome = "changed" | "no_change" | "unobserved";
+export type CustomerRenderControlEvidence = {
+  route: string;
+  pointer: CustomerControlOutcome;
+  keyboardReducedMotion: CustomerControlOutcome;
+};
+type CustomerControlObservation = CustomerRenderControlEvidence & { label?: string };
+export type CustomerRenderStatus = "passed" | "mismatch" | "unverified";
+export type CustomerRenderBehavior = {
+  kind: "motion" | "control" | "framer_motion" |
+    "illustration_text" | "illustration_replacement" | "illustration_interaction";
+  route: string | null;
+  status: CustomerRenderStatus;
+};
+
+export type FocusedIllustrationRenderTarget = {
+  anchor?: string;
+  selector?: string;
+  text: string;
+  previousText?: string;
+};
+
+type FocusedIllustrationRenderPlan = {
+  route: string | null;
+  target?: FocusedIllustrationRenderTarget;
+  replacement: boolean;
+  interaction: boolean;
+};
 
 export type CustomerRenderPlan = {
   checks: CustomerRenderCheck[];
   unsupported: boolean;
   knownRoutes?: readonly string[];
   motion?: CustomerMotionPlan;
+  motionRouteUnverified?: boolean;
+  motionLibrary?: "required" | "if_installed";
   controlRoute?: string;
+  controlRouteUnverified?: boolean;
+  controlOtherModesRequested?: boolean;
+  controlOptionsUnverified?: boolean;
   controlLabels?: readonly string[];
   controlResult?: CustomerControlResult;
+  focusedIllustration?: FocusedIllustrationRenderPlan;
 };
 
 export type CustomerRenderObservation = {
@@ -49,10 +91,11 @@ export type CustomerRenderObservation = {
   unobservedHoursChecks?: number[];
   unobservedContactChecks?: number[];
   unobservedFactChecks?: number[];
+  illustration?: { requestedPresent: boolean; previousPresent: boolean };
 };
 
 export type CustomerRenderReceipt = {
-  status: "passed" | "mismatch" | "unverified";
+  status: CustomerRenderStatus;
   checks: Array<{
     kind: CustomerRenderCheck["kind"];
     route: string;
@@ -61,11 +104,12 @@ export type CustomerRenderReceipt = {
   }>;
   beforeRevision: string | null;
   motion?: CustomerMotionEvidence;
-  control?: { route: string; pointer: string; keyboardReducedMotion: string } | null;
+  control?: CustomerRenderControlEvidence;
+  behaviors?: CustomerRenderBehavior[];
   routesWithOpeningHours: Array<Pick<CustomerRenderObservation, "route" | "viewport" | "observedHours">>;
 };
 
-type AcceptedRegistryRenderTarget = Pick<AcceptedRegistryChoice, "itemId" | "route">;
+type AcceptedRegistryRenderTarget = Pick<AcceptedRegistryChoice, "itemId" | "route"> & { contentDigests?: string[] };
 
 /** A null target means the installation needs verification but its binding is stale or invalid. */
 export function readAcceptedRegistryRenderTarget(input: {
@@ -73,18 +117,38 @@ export function readAcceptedRegistryRenderTarget(input: {
   versionId: string;
   filesRevision: string;
   planRevision: string | undefined;
+  filesJson?: string;
 }): AcceptedRegistryRenderTarget | null | undefined {
   const parts = readVersionRegistrySourceParts(input.uiParts, input.versionId);
   if (!parts.length) return undefined;
   if (!input.planRevision || parts.length !== 1) return null;
   const [part] = parts;
   if (part.origin !== "sajtmaskin" || part.kind !== "ui-recipe" ||
-      part.planRevision !== input.planRevision || part.filesRevision !== input.filesRevision) return null;
+      (part.resultPlanRevision ?? part.planRevision) !== input.planRevision || part.filesRevision !== input.filesRevision) return null;
   const choice = acceptedRegistryChoiceSchema.safeParse({
     itemId: part.id, versionId: part.baseVersionId, filesRevision: part.baseFilesRevision,
-    planRevision: part.planRevision, route: part.route, section: part.section,
+    planRevision: part.planRevision, route: part.route, section: part.section, sourceRevision: part.sourceRevision,
   });
-  return choice.success ? { itemId: choice.data.itemId, route: choice.data.route } : null;
+  if (!choice.success) return null;
+  const { itemId, route } = choice.data;
+  const contentDigests = part.contentDigests;
+  if (!Array.isArray(contentDigests) || !contentDigests.length ||
+      !contentDigests.every((hash): hash is string => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash))) {
+    // Historic menu receipts carry only the visitor-visible dish marker.
+    return contentDigests === undefined && choice.data.section === "Meny" ? { itemId, route } : null;
+  }
+  const files = input.filesJson && parseStoredCodeFilesJson(input.filesJson);
+  if (!files || typeof part.resultFile !== "string") return null;
+  const byPath = new Map(files.map(({ path, content }) => [path, content]));
+  const matchesDigest = (path: string, expected: unknown) => {
+    const content = byPath.get(path);
+    return content !== undefined && createHash("sha256").update(content).digest("hex") === expected;
+  };
+  const installed = part.installedFileDigests;
+  if (!matchesDigest(part.resultFile, part.resultFileDigest) || !installed || typeof installed !== "object" ||
+      Array.isArray(installed) || !Object.keys(installed).length ||
+      !Object.entries(installed).every(([path, digest]) => matchesDigest(path, digest))) return null;
+  return { itemId, route, contentDigests };
 }
 
 const HOURS = /(?<![\d:.])([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s*[-–—−]\s*([01]?\d|2[0-3])(?:[:.]([0-5]\d))?(?!\d|[:.]\d)/g;
@@ -356,6 +420,103 @@ export function preservedContactLiterals(prompt: string, preserveEvidence: reado
   ])).slice(0, 6);
 }
 
+const CONTROL_CLAUSE_BOUNDARY = /[\n;!?]+|[.]\s+(?=\p{L})|\s+(?:och|and)\s+(?=(?:lägg|add|gör|make|bygg|build|skapa|create|inför|byt|utöka|behåll|bevara|keep|retain|preserve|ett filter|a filter)\b)/iu;
+const FILTER_REQUEST = /(?<!\p{L})(?:(?:kategori|projekt|tjänste|pris|produkt|sök)?filter\p{L}*|filtrera[rs]?)(?!\p{L})/iu;
+const QUOTED_CONTROL_LABEL = /["“«]([^"”»\n]{2,80})["”»]/g;
+const CONTROL_MODE_NAME = /\b(?:filtervalen|filterlägena|valen|alternativen|kategorierna|lägena|flikarna|options)\s+(?:(?:ska\s+)?(?:heta|kallas|vara)|är|are|called)\s+/iu;
+const FILTER_AIM = /^(?:att|to|visa|sortera|hitta|söka|välja|matcha|underlätta|hjälpa|de|varje)(?:\s|$)/iu;
+
+const normalizeControlLabel = (label: string) => label.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+
+function readControlLabels(clause: string): string[] {
+  const explicit = CONTROL_MODE_NAME.exec(clause);
+  const filter = FILTER_REQUEST.exec(clause);
+  const tail = filter ? clause.slice(filter.index + filter[0].length).trim() : "";
+  const detail = /\b(med|för|efter|with|for|by)\s+(?:(alternativen|valen|kategorierna|lägena|flikarna|options|categories)\s*:?\s*)?(.+)$/iu.exec(tail);
+  const quotedModes = filter && /(?:val|läge|alternativ)\p{L}*$/iu.test(filter[0]) && /^["“«]/u.test(tail);
+  const source = explicit ? clause.slice(explicit.index + explicit[0].length)
+    : quotedModes ? tail : detail?.[3] ?? "";
+  if (!filter && !explicit) {
+    return [...clause.matchAll(QUOTED_CONTROL_LABEL)].map(([, label]) => label!.trim());
+  }
+  const list = source.trim().replace(/[.?!]\s*$/, "")
+    .replace(/\s+(?:som|that|which)\s+(?:byter|visar|filtrerar|ändrar|changes|shows|filters)\b.*$/iu, "")
+    .replace(/\s+(?:på|on)\s+\/[\p{L}\d/_-]+$/iu, "");
+  if (!list || FILTER_AIM.test(list)) return [];
+  const quoted = [...list.matchAll(QUOTED_CONTROL_LABEL)].map(([, label]) => label!.trim());
+  if (quoted.length && /^[\s,/]*(?:(?:och|samt|eller|and|or)[\s,/]*)*$/iu.test(list.replace(QUOTED_CONTROL_LABEL, ""))) return quoted;
+  const labels = list.split(/\s*,\s*|\s*\/\s*|\s+(?:och|samt|eller|and|or)\s+/iu).map((label) =>
+    label.trim().replace(/^["“«]|["”»]$/g, ""));
+  const named = Boolean(detail?.[2] || (explicit && /\b(?:heta|kallas|called)\s*$/iu.test(explicit[0])));
+  if ((!named && labels.length < 2) || labels.some((label) =>
+    !/^[\p{L}\p{N}][\p{L}\p{N} &+_-]{1,79}$/u.test(label) || FILTER_AIM.test(label))) return [];
+  return labels;
+}
+
+const EDIT_ILLUSTRATION_TEXT = uWordRegex(
+  "(?:byt|ersätt|replace|change)\\s+(?:(?:den|det|the)\\s+)?(?:texten?|titeln?|rubriken?|trycket?|title|heading)|(?:i\\s*stället|instead)",
+);
+function readFocusedIllustrationRenderPlan(
+  prompt: string, resolveFocusRoute: ((url: string) => string | null) | undefined,
+  scopedRequest: string | undefined,
+): FocusedIllustrationRenderPlan | undefined {
+  const marker = prompt.indexOf(FOCUS_POINT_MARKER);
+  if (marker < 0) return;
+  const request = stripFocusPointAppendix(prompt);
+  const appendix = prompt.slice(marker);
+  const points = appendix.split(/^\s*- Punkt \d+:/m);
+  const point = points.length === 2 ? points[1] : undefined;
+  const readLine = (lines: string, field: string) =>
+    lines.split(/\r?\n/).map((line) => line.trim().replace(/^- /, ""))
+      .filter((line) => line.startsWith(field + ":")).map((line) => line.slice(field.length + 1).trim());
+  const oneLine = (lines: string, field: string) => {
+    const matches = readLine(lines, field);
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  // The capture format can annotate the SVG ancestor even when the old
+  // selector stopped at an ID on the clicked leaf.
+  let svgSelector: string | undefined;
+  const annotated = point && oneLine(point, "SVG-träff");
+  if (annotated) {
+    try {
+      const { selector } = JSON.parse(annotated) ?? {};
+      if (typeof selector === "string" && selector.length <= 400 && !/[\r\n]/.test(selector)) svgSelector = selector;
+    } catch { /* Older or malformed marker metadata is not evidence. */ }
+  }
+  const legacySelector = point && oneLine(point, "CSS-selector");
+  const clickedSvg = point && /^<svg>(?:\s|$)/i.test(oneLine(point, "DOM-träff") ?? "");
+  const confirmedSvgMarker = `\n${FOCUS_POINT_MARKER}\n- CSS-selector: svg`;
+  const focus = readFocusedIllustration(prompt) ??
+    (svgSelector || clickedSvg ? readFocusedIllustration(request + confirmedSvgMarker) : undefined);
+  if (!focus) return;
+  const selector = svgSelector ?? (legacySelector && legacySelector.length <= 400 ? legacySelector : undefined);
+  const anchor = /^#([a-z][\w-]{0,100})(?=[\s>+~.:\[]|$)/i.exec(selector ?? "")?.[1] ?? focus.anchor;
+  const source = point && oneLine(points[0], "Källa");
+  const finalUrls = point ? readLine(point, "Slutlig capture-URL") : [];
+  const route = source && finalUrls.length <= 1 && !source.includes(" | ") && resolveFocusRoute?.(source) != null
+    ? resolveFocusRoute(finalUrls[0] ?? source) : null;
+  const literalChange = /["“”«'’]([^"“”»'’\n]{1,100})["“”»'’]\s+(?:till|to)\s+["“”«'’]([^"“”»'’\n]{1,100})["“”»'’]/iu.exec(request);
+  const changeTargetsFocus = literalChange && [literalChange[1].trim(), literalChange[2].trim()].includes(focus.text ?? "");
+  const text = changeTargetsFocus ? literalChange[2].trim() : focus.text;
+  const explicitPrevious = changeTargetsFocus ? literalChange[1].trim() : undefined;
+  const replacement = Boolean(text && (EDIT_ILLUSTRATION_TEXT.test(request) || explicitPrevious));
+  const clickedPrevious = point && /^<text>(?:\s|$)/i.test(oneLine(point, "DOM-träff") ?? "")
+    ? oneLine(point, "Träff-text") : undefined;
+  const previous = explicitPrevious || clickedPrevious;
+  const previousText = replacement && previous && previous.length <= 100 &&
+    normalizeVisible(previous) !== normalizeVisible(text ?? "") ? previous : undefined;
+  const scopedFocus = scopedRequest && focus.interactionRequested
+    ? readFocusedIllustration(scopedRequest + confirmedSvgMarker) : undefined;
+  return {
+    route,
+    ...(point && text && (selector || anchor) ? {
+      target: { text, selector, anchor, previousText },
+    } : {}),
+    replacement,
+    interaction: scopedFocus?.interactionRequested ?? focus.interactionRequested,
+  };
+}
+
 export function createCustomerRenderPlan(params: {
   prompt: string;
   preserveEvidence?: readonly string[];
@@ -363,19 +524,49 @@ export function createCustomerRenderPlan(params: {
   acceptedRegistrySection?: AcceptedRegistryRenderTarget;
   isFollowUp: boolean;
   knownRoutes?: readonly string[];
+  resolveFocusRoute?: (url: string) => string | null;
 }): CustomerRenderPlan {
-  const { prompt, preserveEvidence } = params;
+  const { preserveEvidence } = params;
+  const prompt = stripFocusPointAppendix(params.prompt);
   const contactOrder = readCustomerContactOrder(prompt, params.requestedEvidence);
-  const routes = namedRoutes(prompt);
-  const motion = createCustomerMotionPlan(prompt, routes[0]);
-  const controlClauses = prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u).filter((part) =>
-    !PRESERVE.test(part) &&
-    /lägg|gör|bygg|skapa|inför|byt|utöka|add|build|create|make|change|update/i.test(part) &&
-    /filter|tabbar|\btabs\b|(?:byt|växl|toggle|switch).{0,80}(?:knapp|button|kontroll|control)|(?:knapp|button|kontroll|control).{0,100}(?:byt|växl|toggle|switch)/i.test(part),
+  // Keep the labels of one filter together, while separating a new order or
+  // a preservation instruction introduced in the same sentence.
+  const clauses = prompt.split(CONTROL_CLAUSE_BOUNDARY);
+  const submitted = prompt.normalize("NFC");
+  const evidenceClauses = (params.requestedEvidence ?? []).map((value) => value.normalize("NFC").trim())
+    .filter((value) => value && submitted.includes(value)).flatMap((value) => value.split(CONTROL_CLAUSE_BOUNDARY));
+  const controlClauses = clauses.filter((part) =>
+    (!PRESERVE.test(part) || /^\s*låt\s+(?:\p{L}+\s+){1,6}(?:filtrera|växla)\b/iu.test(part)) &&
+    !/\b(?:utan|ta bort|remove|disable|inte|inga?|inget|without|no)\s+(?:\p{L}+\s+){0,3}(?:filter|filtrera)\b/iu.test(part) &&
+    /lägg|gör|bygg|skapa|inför|byt|utöka|låt|ska kunna|vill kunna|^\s*filtrera\b|add|build|create|make|change|update|^\s*(?:ett|a) filter\b/i.test(part) &&
+    (FILTER_REQUEST.test(part) || /tabbar|\btabs\b|(?:byt|växl|toggle|switch).{0,80}(?:knapp|button|kontroll|control)|(?:knapp|button|kontroll|control).{0,100}(?:byt|växl|toggle|switch)/i.test(part)),
   );
-  const controlLabels = [...new Set(controlClauses.flatMap((part) =>
-    Array.from(part.matchAll(/["“«]([^"”»\n]{2,80})["”»]/g), (match) => match[1]!.trim())))]
-    .filter(Boolean);
+  const otherClauses = clauses.filter((clause) => !controlClauses.includes(clause));
+  const motion = createCustomerMotionPlan(otherClauses.join(" "));
+  let focusedIllustration: FocusedIllustrationRenderPlan | undefined;
+  if (params.isFollowUp && params.prompt !== prompt) {
+    const illustrationClauses = motion
+      ? otherClauses.filter((clause) => !createCustomerMotionPlan(clause)) : otherClauses;
+    focusedIllustration = readFocusedIllustrationRenderPlan(params.prompt, params.resolveFocusRoute,
+      illustrationClauses.length < clauses.length ? illustrationClauses.join(" ") : undefined);
+  }
+  const motionRoutes = motion ? namedRoutes(otherClauses.filter((clause) =>
+    !PRESERVE.test(clause) && mentionsCustomerMotionTarget(clause, motion.target)).join(" ")) : [];
+  if (motion && motionRoutes.length === 1) motion.route = motionRoutes[0]!;
+  const motionRouteUnverified = motionRoutes.length > 1;
+  const motionLibrary = motion && readRequestedMotionLibrary(prompt);
+  const explicitModeClauses = controlClauses.length ? clauses.filter((part) => CONTROL_MODE_NAME.test(part)) : [];
+  const controlRoutes = namedRoutes([...controlClauses, ...explicitModeClauses].join(" "));
+  const orderLabels = controlClauses.length ? [
+    ...evidenceClauses.filter((part) => CONTROL_MODE_NAME.test(part) ||
+      (FILTER_REQUEST.test(part) && controlClauses.some((clause) => clause.normalize("NFC").includes(part)))),
+    ...controlClauses, ...explicitModeClauses,
+  ].flatMap(readControlLabels) : [];
+  const controlLabels = orderLabels.filter((label, index) =>
+    orderLabels.findIndex((other) => normalizeControlLabel(other) === normalizeControlLabel(label)) === index);
+  const controlOptionsUnverified = controlClauses.some((part) => FILTER_REQUEST.test(part)) && !controlLabels.length;
+  const controlOtherModesRequested = controlClauses.length > 1 || controlLabels.length > 1 ||
+    (controlClauses.length > 0 && /(?<!\p{L})(?:återställ\p{L}*|reset\p{L}*|flera (?:filter)?lägen|\d+ (?:filter)?lägen|tre (?:filter)?lägen)(?!\p{L})/iu.test(prompt));
   const controlCurve = controlClauses.some((part) => /kurva|kurvan|kurvor|vågform|waveform|svg curve/i.test(part));
   const controlStatus = controlClauses.some((part) => /statusläge|statustext|läsbar(?:t)? status|readable status|status text/i.test(part));
   const controlResult = controlCurve && controlStatus ? "svg_curve_and_status"
@@ -384,6 +575,7 @@ export function createCustomerRenderPlan(params: {
     kind: "accepted_registry_section",
     value: params.acceptedRegistrySection.itemId,
     routes: [params.acceptedRegistrySection.route],
+    ...(params.acceptedRegistrySection.contentDigests && { registryContentDigests: params.acceptedRegistrySection.contentDigests }),
   }] : [];
   const factClauses = independentlyScopedFactClauses(prompt, params.knownRoutes);
   let unspecifiedExactFact = false;
@@ -497,22 +689,28 @@ export function createCustomerRenderPlan(params: {
       .find((part) => PRESERVE.test(part) && emailLiterals(part).includes(value));
     checks.push({ kind: "preserved_contact", value, routes: clause ? namedRoutes(clause) : [] });
   }
-  for (const clause of prompt.split(/[\n;!?]+|[.]\s+(?=\p{L})/u)) {
+  for (const clause of otherClauses) {
     if (!TEXT_CHANGE.test(clause) || HOURS_INTENT.test(clause) || H1_INTENT.test(clause)) continue;
     const matches = Array.from(clause.matchAll(/["“”«»]([^"“”«»]{3,110})["“”«»]/g));
     const last = matches.at(-1)?.[1]?.trim();
     // Only a quoted replacement target, never a quoted old heading or a route name.
     if (!last || !/\b(?:till|to|med|with|skriv|write|lägg till|add)\s*["“«]/i.test(clause) ||
-        emailLiterals(last).length > 0) continue;
+        (focusedIllustration?.target?.text === last) || emailLiterals(last).length > 0) continue;
     checks.push({ kind: "requested_text", value: last, routes: namedRoutes(clause) });
   }
   const unsupported = unresolvedRequestedContactPage || unspecifiedExactFact ||
     factClauses.some(({ unresolvedContactPage }) => unresolvedContactPage) || ambiguousHours ||
     (hoursClauses.length > 0 && !checks.some(({ kind }) => kind === "opening_hours")) ||
     ((preserveEvidence?.length || (PRESERVE.test(prompt) && CONTACT.test(prompt))) && checks.length === 0) ||
-    (params.isFollowUp && Boolean(prompt.trim()) && checks.length === 0 && !motion);
+    (params.isFollowUp && Boolean(prompt.trim()) && checks.length === 0 && !motion && !controlClauses.length && !focusedIllustration);
   return { checks: checks.slice(0, 8), unsupported: Boolean(unsupported || checks.length > 8), knownRoutes: params.knownRoutes, motion,
-    ...(controlClauses.length ? { controlRoute: routes[0] ?? "/" } : {}),
+    ...(focusedIllustration && { focusedIllustration }),
+    ...(motionRouteUnverified ? { motionRouteUnverified } : {}),
+    ...(motionLibrary ? { motionLibrary } : {}),
+    ...(controlClauses.length ? { controlRoute: controlRoutes.length === 1 ? controlRoutes[0] : "/" } : {}),
+    ...(controlRoutes.length > 1 ? { controlRouteUnverified: true } : {}),
+    ...(controlOtherModesRequested ? { controlOtherModesRequested } : {}),
+    ...(controlOptionsUnverified ? { controlOptionsUnverified } : {}),
     ...(controlLabels.length ? { controlLabels } : {}),
     ...(controlResult ? { controlResult } : {}) };
 }
@@ -526,6 +724,7 @@ export function observeCustomerRender(
     text: string; mailLinks: string[]; visiblyLinkedAddresses?: string[];
     primaryHeadings?: string[]; factBlocks?: string[]; textComplete?: boolean;
     nonEmptyRegistrySections?: string[];
+    registryContent?: ReadonlyArray<{ id: string; values: string[] }>;
   },
 ): CustomerRenderObservation {
   const text = normalizeVisible(visible.text);
@@ -548,9 +747,21 @@ export function observeCustomerRender(
     unobservedHoursChecks,
     unobservedContactChecks,
     unobservedFactChecks,
-    present: plan.checks.map(({ kind, value, replaces, context, weekdays, requireMailto }, index) => {
+    present: plan.checks.map((check, index) => {
+      const { kind, value, replaces, context, weekdays, requireMailto } = check;
       if (kind === "preserved_opening_hours") return false;
       if (kind === "accepted_registry_section") {
+        if (check.registryContentDigests) {
+          if (!visible.registryContent || visible.textComplete === false) {
+            unobservedFactChecks.push(index);
+            return false;
+          }
+          const matching = visible.registryContent.filter(({ id }) => id === value);
+          const rendered = matching[0]?.values.map(digestRegistryContent);
+          const expected = check.registryContentDigests;
+          return matching.length === 1 && rendered?.length === expected.length &&
+            expected.every((digest, offset) => rendered[offset] === digest);
+        }
         const present = visible.nonEmptyRegistrySections?.includes(value) === true;
         if (!present && (!visible.nonEmptyRegistrySections || visible.textComplete === false)) {
           unobservedFactChecks.push(index);
@@ -630,6 +841,9 @@ export function assessCustomerRender(params: {
   observations: readonly CustomerRenderObservation[];
   startRoute: string;
   motion?: CustomerMotionEvidence;
+  motionLibrary?: CustomerMotionLibraryEvidence;
+  control?: CustomerControlObservation | null;
+  mobileControl?: CustomerControlObservation | null;
   before?: Pick<CustomerRenderReceipt, "routesWithOpeningHours"> & { filesRevision: string };
 }): CustomerRenderReceipt {
   const checks: CustomerRenderReceipt["checks"] = [];
@@ -699,13 +913,63 @@ export function assessCustomerRender(params: {
     (kind === "opening_hours" || kind === "price") && routes.length === 0);
   const knownRouteMissing = globalFact && params.plan.knownRoutes?.some((route) =>
     !find(route, "desktop") || !find(route, "mobile"));
-  const motionStatus = params.plan.motion ? assessCustomerMotion(params.plan.motion, params.motion) : null;
-  const status = motionStatus === "mismatch" || checks.some(({ status }) => status === "missing") ? "mismatch"
-    : motionStatus === "unverified" || knownRouteMissing || params.plan.unsupported ||
-      (checks.length === 0 && !params.plan.motion) || checks.some(({ status }) => status === "unobserved")
+  const behaviors: CustomerRenderBehavior[] = [];
+  const illustration = params.plan.focusedIllustration;
+  if (illustration) {
+    const { route, target } = illustration;
+    const observed = route && target
+      ? (["desktop", "mobile"] as const).map((viewport) => find(route, viewport)?.illustration)
+      : [];
+    const status = (matches: (row: NonNullable<CustomerRenderObservation["illustration"]>) => boolean) =>
+      observed.some((row) => row && !matches(row)) ? "mismatch"
+        : !observed.length || observed.some((row) => !row) ? "unverified" : "passed";
+    behaviors.push({ kind: "illustration_text", route, status: status((row) => row.requestedPresent) });
+    if (illustration.replacement) {
+      behaviors.push({ kind: "illustration_replacement", route,
+        status: target?.previousText ? status((row) => !row.previousPresent) : "unverified" });
+    }
+    if (illustration.interaction) behaviors.push({ kind: "illustration_interaction", route, status: "unverified" });
+  }
+  if (params.plan.motion) {
+    behaviors.push({ kind: "motion", route: params.plan.motion.route,
+      status: params.plan.motionRouteUnverified ? "unverified" : assessCustomerMotion(params.plan.motion, params.motion) });
+    if (params.plan.motionLibrary && params.motionLibrary !== "not_required") {
+      const sourceStatus = params.motionLibrary;
+      const hoverObserved = params.motion?.target === params.plan.motion.target &&
+        params.motion.route === params.plan.motion.route && params.motion.hover === "observed";
+      const status = params.plan.motionRouteUnverified ? "unverified"
+        : sourceStatus === "mismatch" ? "mismatch" : sourceStatus === "passed" && hoverObserved ? "passed" : "unverified";
+      behaviors.push({ kind: "framer_motion", route: params.plan.motion.route, status });
+    }
+  }
+  const controlRoute = params.plan.controlRoute;
+  const { controlLabels, controlOptionsUnverified, controlRouteUnverified } = params.plan;
+  const eligible = !controlRouteUnverified && !controlOptionsUnverified;
+  const control = controlRoute ? normalizeControlEvidence(eligible ? params.control : undefined, controlRoute, controlLabels) : undefined;
+  if (control) {
+    const observed = [control];
+    if (params.mobileControl !== undefined) observed.push(normalizeControlEvidence(eligible ? params.mobileControl : undefined, control.route, controlLabels));
+    const outcomes = observed.flatMap(({ pointer, keyboardReducedMotion }) => [pointer, keyboardReducedMotion]);
+    const status = outcomes.includes("no_change") ? "mismatch" :
+      outcomes.includes("unobserved") || params.plan.controlOtherModesRequested ? "unverified" : "passed";
+    behaviors.push({ kind: "control", route: control.route, status });
+  }
+  const status = behaviors.some(({ status }) => status === "mismatch") || checks.some(({ status }) => status === "missing") ? "mismatch"
+    : behaviors.some(({ status }) => status === "unverified") || knownRouteMissing || params.plan.unsupported ||
+      (checks.length === 0 && behaviors.length === 0) || checks.some(({ status }) => status === "unobserved")
       ? "unverified" : "passed";
   return { status, checks, beforeRevision: params.before?.filesRevision ?? null,
-    ...(params.motion ? { motion: params.motion } : {}), routesWithOpeningHours };
+    ...(params.motion ? { motion: params.motion } : {}), ...(control ? { control } : {}),
+    ...(behaviors.length ? { behaviors } : {}), routesWithOpeningHours };
+}
+
+function normalizeControlEvidence(
+  evidence: CustomerControlObservation | null | undefined, route: string, labels: readonly string[] | undefined,
+): CustomerRenderControlEvidence {
+  const observedLabel = evidence?.label && normalizeControlLabel(evidence.label);
+  return evidence?.route === route && (!labels?.length || (observedLabel && labels.some((label) => normalizeControlLabel(label) === observedLabel)))
+    ? { route, pointer: evidence.pointer, keyboardReducedMotion: evidence.keyboardReducedMotion }
+    : { route, pointer: "unobserved", keyboardReducedMotion: "unobserved" };
 }
 
 export function requiredContactLiterals(prompt: string): string[] {

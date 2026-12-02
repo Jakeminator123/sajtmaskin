@@ -6,7 +6,7 @@ import { mapVersionStatusToDisplay } from "@/lib/builder/version-status-display"
 import { resolveEngineVersionLifecycleStatus } from "@/lib/db/engine-version-lifecycle";
 import { dispatchVersionStatusRefreshed } from "@/lib/builder/project-env-events";
 import { shouldBlockPreviewWithLoadingOverlay } from "@/lib/builder/preview-lifecycle";
-import { useVersionStatus } from "@/lib/hooks/chat/useVersionStatus";
+import { useVersionStatus, VERSION_STATUS_TIMEOUT } from "@/lib/hooks/chat/useVersionStatus";
 import {
   isPipelineInteractionLocked,
   usePipelineWorkActive,
@@ -48,6 +48,7 @@ export function useShellVersionFollowup(vm: BuilderViewModel) {
   }, [vm.latestVersionId, vm.effectiveVersionsList]);
   const activeVersionIsLatest =
     !vm.activeVersionId || !vm.latestVersionId || vm.activeVersionId === vm.latestVersionId;
+  const distinctPreferredVersionId = vm.latestVersionId === vm.activeVersionId ? null : vm.latestVersionId;
   // OMTAG-06 / område 6-1: version status now flows from the canonical
   // event-bus projection (`selectVersionStatus`), read client-side via
   // `useVersionStatus`, instead of being inferred from DB row flags
@@ -55,19 +56,20 @@ export function useShellVersionFollowup(vm: BuilderViewModel) {
   // `mapVersionStatusToDisplay` derives `retrying`/`promoted` and guards
   // against false-green (degraded ≠ success). VersionHistory flipped to the
   // bus in område 6-2; the legacy resolver was removed in 6-3.
-  const { status: activeVersionBusStatus, identity: activeVersionStatusIdentity } = useVersionStatus({
+  const {
+    status: activeVersionBusStatus,
+    identity: activeVersionStatusIdentity,
+    error: activeVersionStatusError,
+  } = useVersionStatus({
     chatId: vm.chatId,
     versionId: vm.activeVersionId,
     // The existing /versions poll observes late server completion, including
     // after this status hook has stopped polling. Reopen/reconnect needs no job.
     refreshNonce: `${vm.versionStatusNonce}:${JSON.stringify(activeVersionSummary?.busStatus ?? null)}:${activeVersionSummary?.verificationState ?? ""}:${activeVersionSummary?.releaseState ?? ""}`,
   });
-  const { status: preferredVersionBusStatus } = useVersionStatus({
+  const { status: preferredVersionBusStatus, error: preferredVersionStatusError } = useVersionStatus({
     chatId: vm.chatId,
-    versionId:
-      vm.latestVersionId && vm.latestVersionId !== vm.activeVersionId
-        ? vm.latestVersionId
-        : null,
+    versionId: distinctPreferredVersionId,
     refreshNonce: `${vm.versionStatusNonce}:${JSON.stringify(preferredVersionSummary?.busStatus ?? null)}:${preferredVersionSummary?.verificationState ?? ""}:${preferredVersionSummary?.releaseState ?? ""}`,
   });
   const pipelineWorkActive = usePipelineWorkActive();
@@ -86,7 +88,7 @@ export function useShellVersionFollowup(vm: BuilderViewModel) {
   // numbers and fall back to a shortened id. Distinguish older-selection vs
   // newer-but-rejected — never hide the banner in the rejected case.
   const preferredVersionStatus = useMemo(() => {
-    if (!vm.latestVersionId || vm.latestVersionId === vm.activeVersionId) {
+    if (!distinctPreferredVersionId) {
       return activeVersionStatus;
     }
     return mapVersionStatusToDisplay(
@@ -97,19 +99,19 @@ export function useShellVersionFollowup(vm: BuilderViewModel) {
       },
     ).status;
   }, [
-    vm.latestVersionId,
-    vm.activeVersionId,
+    distinctPreferredVersionId,
     activeVersionStatus,
     preferredVersionBusStatus,
     preferredVersionSummary,
   ]);
-  const previewVisible = vm.previewLifecycle === "live";
   const isInteractionLocked =
     isBusy ||
     pipelineWorkActive ||
     f3FinalizeActive ||
-    isPipelineInteractionLocked(activeVersionStatus, { previewVisible }) ||
-    isPipelineInteractionLocked(preferredVersionStatus, { previewVisible });
+    (activeVersionStatusError !== VERSION_STATUS_TIMEOUT &&
+      isPipelineInteractionLocked(activeVersionStatus)) ||
+    (Boolean(distinctPreferredVersionId) && preferredVersionStatusError !== VERSION_STATUS_TIMEOUT &&
+      isPipelineInteractionLocked(preferredVersionStatus));
   const followUpBaseInfo = useMemo(() => {
     if (activeVersionIsLatest) return null;
     if (!vm.activeVersionId || !vm.latestVersionId) return null;

@@ -32,6 +32,8 @@ import {
 } from "./product-postcheck-preview-wait";
 import { formatProductPostcheckSkippedMessage, isNonFinalProductPostcheckSkipReason } from "./product-postcheck-skip";
 import { assessCustomerRender, createCustomerRenderPlan, readAcceptedRegistryRenderTarget, readObservedOpeningHours, type CustomerRenderReceipt } from "./customer-render-evidence";
+import { assessMotionLibrarySource } from "./customer-motion-library";
+import { customerFocusRoute } from "./customer-render-browser";
 import { filesRevisionFromPostcheckMeta, isNonBlockingPreviewBootResult, productPostcheckResultFromVerdict, PRODUCT_POSTCHECK_SUMMARY_CATEGORY } from "./product-postcheck-verdict";
 import { pilotReviewRoute } from "./live-review-pilot";
 import { PILOT_EVIDENCE_REVISION, PilotReviewAssessmentSchema, type LiveReviewBaseline, type LiveReviewResult } from "./live-review-types";
@@ -156,19 +158,27 @@ async function replay(versionId: string, runId: string, status: string, previewU
     verdict: read.verdict, runId, claimStatus: status as ProductPostcheckResult["claimStatus"], previewUrl,
     attestation: ["passed", "blocked", "allowed_skip"].includes(read.verdict) ? target : null,
   });
-  if (result.attestation && process.env.VERCEL_ENV === "preview") {
-    const category = result.skipped ? "product_postcheck.skipped" : "product_postcheck.live_review";
-    const saved = await getLatestEngineVersionErrorLogForCategory(versionId, category)
-      .catch(() => null);
-    const meta = saved?.meta as {
-      verificationRunId?: string; attestedPreviewSessionId?: string;
-      attestedLifecycleToken?: string | null; liveReview?: LiveReviewResult;
-    } | null | undefined;
-    if (meta?.verificationRunId === runId && meta.attestedPreviewSessionId === target.previewSessionId &&
-      meta.attestedLifecycleToken === target.lifecycleToken && filesRevisionFromPostcheckMeta(meta) === target.filesRevision &&
-      meta.liveReview?.pilot?.evidenceRevision === PILOT_EVIDENCE_REVISION &&
-      PilotReviewAssessmentSchema.safeParse(meta.liveReview.pilot).success) {
-      result.liveReview = meta.liveReview;
+  if (result.attestation) {
+    const category = result.skipped ? "product_postcheck.skipped" : PRODUCT_POSTCHECK_SUMMARY_CATEGORY;
+    const readMatchingMeta = async (category: string) => {
+      const saved = await getLatestEngineVersionErrorLogForCategory(versionId, category).catch(() => null);
+      const meta = saved?.meta as {
+        verificationRunId?: string; attestedPreviewSessionId?: string;
+        attestedLifecycleToken?: string | null; liveReview?: LiveReviewResult; customerRender?: CustomerRenderReceipt;
+      } | null | undefined;
+      return meta?.verificationRunId === runId && meta.attestedPreviewSessionId === target.previewSessionId &&
+        meta.attestedLifecycleToken === target.lifecycleToken && filesRevisionFromPostcheckMeta(meta) === target.filesRevision
+        ? meta : undefined;
+    };
+    const [saved, live] = await Promise.all([
+      readMatchingMeta(category),
+      process.env.VERCEL_ENV === "preview" && !result.skipped ? readMatchingMeta("product_postcheck.live_review") : undefined,
+    ]);
+    if (saved?.customerRender) result.customerRender = saved.customerRender;
+    const liveReview = live?.liveReview ?? (result.skipped && process.env.VERCEL_ENV === "preview" ? saved?.liveReview : undefined);
+    if (liveReview?.pilot?.evidenceRevision === PILOT_EVIDENCE_REVISION &&
+        PilotReviewAssessmentSchema.safeParse(liveReview.pilot).success) {
+      result.liveReview = liveReview;
     }
   }
   return outcome(result);
@@ -228,7 +238,7 @@ async function storedPolicySkip(
   const message = findVersionMessage(await getChat(input.chatId), version);
   const acceptedRegistrySection = readAcceptedRegistryRenderTarget({
     uiParts: message?.ui_parts, versionId: version.id, filesRevision: revision,
-    planRevision: readVersionDesignPlan(message?.ui_parts, version.id)?.revision,
+    planRevision: readVersionDesignPlan(message?.ui_parts, version.id)?.revision, filesJson: version.files_json,
   });
   if (acceptedRegistrySection !== undefined) {
     return outcome(skipped("accepted_registry_section_unverified", input.previewUrl?.trim() || null));
@@ -379,12 +389,13 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
     );
     const acceptedRegistrySection = readAcceptedRegistryRenderTarget({
       uiParts: versionMessage?.ui_parts, versionId: version.id, filesRevision: input.held.filesRevision,
-      planRevision: designPlan?.revision,
+      planRevision: designPlan?.revision, filesJson: version.files_json,
     });
     const userRequest = resolveUserRequestForVersion({ messages: chat?.messages ?? [],
       versionMessageId: version.message_id, versionCreatedAt: version.created_at,
-      versionId: version.id, allowLatestFallback: false });
-    const checkCustomerOrder = version.edit_kind !== "imported_repo";
+      versionId: version.id, versionEditKind: version.edit_kind, allowLatestFallback: false });
+    const checkCustomerOrder = version.edit_kind !== "imported_repo" &&
+      (version.edit_kind !== "quick_edit" || userRequest.source === "version_message_id");
     const baseline = checkCustomerOrder && version.version_number > 1
       ? await readReviewBaseline(input.chatId, input.versionId).catch(() => null)
       : null;
@@ -398,7 +409,19 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
       acceptedRegistrySection: acceptedRegistrySection ?? undefined,
       isFollowUp: version.version_number > 1,
       knownRoutes: knownCustomerPageRoutes(version.files_json),
+      ...(userRequest.source === "version_message_id" && {
+        resolveFocusRoute: (captureUrl) => customerFocusRoute(previewUrl, captureUrl),
+      }),
     }) : undefined;
+    const customerMotionLibrary = customerRenderPlan?.motionLibrary && customerRenderPlan.motion
+      ? assessMotionLibrarySource({ requirement: customerRenderPlan.motionLibrary, motion: customerRenderPlan.motion,
+        filesJson: version.files_json, baselineFilesJson: baseline?.filesJson ?? undefined })
+      : undefined;
+    const withoutRenderObservation = customerRenderPlan &&
+      (customerRenderPlan.motion || customerRenderPlan.controlRoute || customerRenderPlan.focusedIllustration)
+      ? () => assessCustomerRender({ plan: customerRenderPlan, observations: [], startRoute: "/",
+        motionLibrary: customerMotionLibrary, before: customerRenderBefore })
+      : undefined;
     const liveReviewPilotRoute = isLiveReviewPilot
       ? pilotReviewRoute(customerRenderPlan, designPlan)
       : undefined;
@@ -419,7 +442,7 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
         lifecycleToken: target.lifecycleToken, versionNumber: version.version_number,
         liveReviewAllowed: liveReviewSession?.allowed === true,
         ...(liveReviewPilotRoute ? { liveReviewPilotRoute } : {}),
-        ...(customerRenderPlan ? { customerRenderPlan, customerRenderBefore } : {}) });
+        ...(customerRenderPlan ? { customerRenderPlan, customerRenderBefore, customerMotionLibrary } : {}) });
       if (!(await current())) return await discard();
       if (acceptedRegistrySection !== undefined && !productResult.productBlocked &&
           productResult.skippedReason !== "preview_superseded" &&
@@ -472,6 +495,9 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
       productResult = skipped("preview_not_ready", previewUrl, productResult.durationMs);
     } else {
       productResult.attestation = target;
+      if (productResult.skipped && !productResult.customerRender && withoutRenderObservation) {
+        productResult.customerRender = withoutRenderObservation();
+      }
     }
     return await commit(productResult);
   } catch (error) {

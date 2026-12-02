@@ -16,6 +16,7 @@ import {
   type DomainProfile,
   inferDomain,
   isDomainProfile,
+  permitsStorefrontGuidance,
 } from "@/lib/builder/domain-inference";
 
 // ── Keyword arrays ────────────────────────────────────────────────────────
@@ -99,19 +100,21 @@ const MOTION_STATIC_STYLE_KEYWORDS = [
 
 const MOTION_GUIDANCE = {
   detailed: [
-    "Add tasteful motion throughout: hover states, scroll-reveal animations (fade-in, slide-up), micro-interactions.",
-    "Include subtle motion in hero and at least 2 additional sections.",
-    "Use Tailwind animate-* utilities for simple motion and motion-safe/motion-reduce variants to respect user preferences.",
-    "Avoid custom @keyframes or @property CSS rules unless explicitly requested.",
-    "Respect prefers-reduced-motion for accessibility.",
+    "Use motion where it helps the visitor understand an action, a change of state or the relationship between items. Keep other areas still.",
+    "For each meaningful animation, choose the element, trigger and message. A gallery may transition when a visitor selects a different work. A price list can stay still.",
+    "Use CSS transitions or a scoped client component when needed. Preserve the same content, controls and feedback with prefers-reduced-motion enabled.",
   ],
   compact: [
-    "Add tasteful motion throughout: hover states, scroll-reveal animations, micro-interactions.",
-    "Include subtle motion in hero and at least 2 additional sections.",
-    "Use Tailwind animate-* utilities and motion-safe/motion-reduce variants.",
-    "Avoid custom @keyframes or @property CSS rules unless explicitly requested.",
+    "Choose motion by visitor task. Specify the element, trigger and state it communicates, or keep it still.",
+    "Respect prefers-reduced-motion and keep controls and feedback available without animation.",
   ],
 };
+
+const CLEAN_QUALITY_GUIDANCE = [
+  "Use readable typography, comfortable spacing and a clear hierarchy.",
+  "Choose the arrangement and density of each section for its content and the visitor's action.",
+  "Keep focal points and actions clear across screen sizes.",
+];
 
 const QUALITY_BAR_GUIDANCE = {
   detailed: [
@@ -215,37 +218,20 @@ export function resolveMotionGuidance(
 ): string[] {
   if (profile === "static") {
     return [
-      "Keep motion minimal: only subtle hover and focus states.",
-      "Avoid scroll-reveal, autoplay, parallax, looping, and background animations.",
-      "Default to reduced motion (motion-reduce:animate-none) and respect prefers-reduced-motion.",
-      "Add data-animate hooks for future upgrades, but keep animations inactive for now.",
+      "Keep the composition still. Provide visible hover, focus and state feedback without animation.",
     ];
   }
 
-  let base = [...MOTION_GUIDANCE[variant]];
+  const base = [...MOTION_GUIDANCE[variant]];
   if (hasAny(tone, ["playful", "fun", "energetic", "lekfull"])) {
-    base.push("Use bouncy, playful micro-interactions and generous spring easing.");
+    base.push("Where motion serves a task, a playful transition may suit the tone.");
   }
   if (hasAny(tone, ["professional", "corporate", "serious", "formal"])) {
-    base[0] = "Add restrained, professional motion: subtle fades and clean transitions only.";
+    base.push("Keep any motion restrained and its feedback clear.");
   }
-  if (hasAny(styleKeywords, ["minimal", "clean", "simple"])) {
-    base = base.filter((l) => !l.includes("at least 2"));
+  if (profile === "lively" || hasAny(styleKeywords, ["animated", "dynamic", "motion", "animerad"])) {
+    base.push("Use more expressive motion on the surfaces that benefit from it. Follow the scaffold's dependency contract for any implementation.");
   }
-  if (hasAny(styleKeywords, ["animated", "dynamic", "motion", "animerad"])) {
-    base.push("Go heavy on animations — scroll-triggered reveals, parallax, floating elements.");
-  }
-  if (profile === "lively") {
-    base.push(
-      "Add richer motion: staggered entrances, scroll-triggered reveals, gentle parallax, floating accents.",
-    );
-    base.push(
-      "For complex sequences, framer-motion is allowed; otherwise stick to Tailwind animate-* utilities.",
-    );
-  }
-  base.push(
-    "Use consistent animation hooks (data-animate, data-stagger, data-delay) so motion can be extended later.",
-  );
   return base;
 }
 
@@ -258,11 +244,7 @@ export function resolveQualityBarGuidance(
 ): string[] {
   const base = [...QUALITY_BAR_GUIDANCE[variant]];
   if (hasAny(styleKeywords, ["minimal", "clean", "simple"])) {
-    return [
-      "Aim for a clean, minimal look: generous whitespace, sharp typography, few decorative elements.",
-      "Use simple layouts: single-column hero, clean card grid, focused CTAs.",
-      "Avoid visual clutter; let content breathe with consistent spacing.",
-    ];
+    return [...CLEAN_QUALITY_GUIDANCE];
   }
   if (hasAny(styleKeywords, ["bold", "dramatic", "intense", "maximal"])) {
     base.push("Go bold: oversized typography, full-bleed images, high-contrast sections.");
@@ -311,7 +293,8 @@ export function buildDomainStructureHints(domain: DomainProfile): string[] {
     case "ecommerce":
       return [
         "Treat this as a real online store/storefront.",
-        "Strong default pages/sections: home, product/category pages, cart, checkout, trust/returns/shipping information.",
+        "Strong default pages/sections: home, product/category pages, cart, trust/returns/shipping information.",
+        "Include checkout when it belongs to the requested purchasing flow.",
       ];
     case "portfolio":
       return [
@@ -356,7 +339,7 @@ export function buildDomainContractHints(domain: DomainProfile): string[] {
       ];
     case "ecommerce":
       return [
-        "Ecommerce keywords do imply storefront/cart/checkout patterns and may justify payment/provider contracts.",
+        "The requested storefront can use a cart. Add payment/provider contracts only for a requested payment flow.",
       ];
     default:
       return [];
@@ -385,6 +368,8 @@ export interface GuidanceBlocksInput {
   topicSignal?: string;
   /** Brief-LLM-provided overrides (Cascade Level 1-2). When set, skip deterministic inference. */
   briefDomainProfile?: string;
+  storefrontSelected?: boolean;
+  excludedCapabilities?: readonly string[];
   briefMotionLevel?: "minimal" | "moderate" | "lively";
   briefQualityBar?: "clean" | "premium" | "bold-dramatic";
   briefSeasonalHints?: string[];
@@ -415,11 +400,7 @@ function resolveQualityBarFromBrief(
 ): string[] {
   switch (bar) {
     case "clean":
-      return [
-        "Aim for a clean, minimal look: generous whitespace, sharp typography, few decorative elements.",
-        "Use simple layouts: single-column hero, clean card grid, focused CTAs.",
-        "Avoid visual clutter; let content breathe with consistent spacing.",
-      ];
+      return [...CLEAN_QUALITY_GUIDANCE];
     case "bold-dramatic": {
       const base = [...QUALITY_BAR_GUIDANCE["detailed"]];
       base.push("Go bold: oversized typography, full-bleed images, high-contrast sections.");
@@ -437,30 +418,29 @@ function resolveQualityBarFromBrief(
 export function resolveGuidanceBlocks(input: GuidanceBlocksInput): GuidanceBlocks {
   const {
     userPrompt, buildIntent, tone, styleKeywords, topicSignal,
-    briefDomainProfile, briefMotionLevel, briefQualityBar, briefSeasonalHints,
+    briefDomainProfile, briefMotionLevel, briefQualityBar, briefSeasonalHints, storefrontSelected, excludedCapabilities,
   } = input;
 
   // Domain: brief override (Level 1) > deterministic inference (Level 3).
   // Guard the LLM-provided field: an unknown slug should fall back to the
   // deterministic canonical domain inference instead of silently disabling
   // all domain-specific structure/contract hints.
-  const domainProfile: DomainProfile =
-    briefDomainProfile && isDomainProfile(briefDomainProfile)
-      ? briefDomainProfile
-      : inferDomain(userPrompt);
+  const storefrontRequested = permitsStorefrontGuidance(userPrompt, storefrontSelected, excludedCapabilities);
+  const acceptsDomain = (domain: DomainProfile) => domain !== "ecommerce" || storefrontRequested;
+  const inferredDomain = inferDomain(userPrompt, acceptsDomain);
+  const domainProfile: DomainProfile = storefrontSelected && storefrontRequested ? "ecommerce"
+    : briefDomainProfile && isDomainProfile(briefDomainProfile) && acceptsDomain(briefDomainProfile)
+      ? briefDomainProfile : inferredDomain === "general" && storefrontRequested ? "ecommerce" : inferredDomain;
   const domainStructureHints = buildDomainStructureHints(domainProfile);
   const domainContractHints = buildDomainContractHints(domainProfile);
 
   // Motion: brief override (Level 1) > deterministic inference (Level 3)
-  const motionProfile: MotionProfile = briefMotionLevel
-    ? mapBriefMotionLevel(briefMotionLevel)
-    : inferMotionProfile({
-        prompt: userPrompt,
-        tone,
-        styleKeywords,
-        buildIntent,
-        preferLively: true,
-      });
+  const motionProfile: MotionProfile =
+    extractKeywordMatches(userPrompt, MOTION_STATIC_STRICT_KEYWORDS).length > 0
+      ? "static"
+      : briefMotionLevel
+        ? mapBriefMotionLevel(briefMotionLevel)
+        : inferMotionProfile({ prompt: userPrompt, tone, styleKeywords, buildIntent, preferLively: false });
   const motionGuidance = resolveMotionGuidance(tone, styleKeywords, "detailed", motionProfile);
 
   // Quality bar: brief override (Level 1) > deterministic inference (Level 3)

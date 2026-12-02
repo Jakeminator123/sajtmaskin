@@ -30,7 +30,8 @@ vi.mock("@/lib/gen/quick-edit", () => ({ runQuickEdit: vi.fn() }));
 vi.mock("@/lib/gen/preview/preview-session", () => ({ startPreviewSession: vi.fn(), tryPatchPreviewSession: vi.fn() }));
 
 import { POST } from "./route";
-import { acquireVersionLease, addAssistantMessageAndCreateDraftVersion } from "@/lib/db/chat-repository-pg";
+import { acquireVersionLease, addAssistantMessageAndCreateDraftVersion, releaseVersionLease } from "@/lib/db/chat-repository-pg";
+import { tryPatchPreviewSession } from "@/lib/gen/preview/preview-session";
 import { runQuickEdit as runRealQuickEdit } from "@/lib/gen/quick-edit/service";
 
 describe("POST quick-edit", () => {
@@ -107,8 +108,26 @@ describe("POST quick-edit", () => {
       vi.mocked(getVersionFilesSnapshot).mockResolvedValueOnce({ files, filesRevision: "2".repeat(32) } as NonNullable<Awaited<ReturnType<typeof getVersionFilesSnapshot>>>);
       expect(await quickEditChatFiles(edit)).toMatchObject({ ok: false, reason: "stale_base_revision" });
       expect(acquireVersionLease).toHaveBeenCalledTimes(1);
+      const freshRevision = "2".repeat(32);
+      const resultRevision = "3".repeat(32);
+      vi.mocked(getVersionFilesSnapshot).mockResolvedValueOnce({ files, filesRevision: freshRevision } as NonNullable<Awaited<ReturnType<typeof getVersionFilesSnapshot>>>);
+      vi.mocked(runQuickEdit).mockImplementationOnce(runRealQuickEdit);
+      vi.mocked(acquireVersionLease).mockResolvedValueOnce({ runId: "quick-edit" });
+      vi.mocked(releaseVersionLease).mockResolvedValueOnce(undefined);
+      vi.mocked(addAssistantMessageAndCreateDraftVersion).mockResolvedValueOnce({
+        version: { id: "v2", files_revision: resultRevision }, message: { id: "a3" },
+      } as Awaited<ReturnType<typeof addAssistantMessageAndCreateDraftVersion>>);
+      vi.mocked(tryPatchPreviewSession).mockResolvedValueOnce({
+        ok: true, patchMode: "patched", previewUrl: "", previewSessionId: "s3", lifecycleToken: "l3",
+      });
+      expect(await quickEditChatFiles({ ...edit, baseFilesRevision: freshRevision })).toMatchObject({
+        ok: true, baseFilesRevision: freshRevision, versionId: "v2", filesRevision: resultRevision,
+        changedFiles: ["app/page.tsx"],
+      });
+      expect(addAssistantMessageAndCreateDraftVersion).toHaveBeenCalledOnce();
       expect(await Promise.all(requests.map((request) => request.json()))).toEqual([
         expect.objectContaining({ baseFilesRevision: revision }), expect.objectContaining({ baseFilesRevision: revision }),
+        expect.objectContaining({ baseFilesRevision: freshRevision }),
       ]);
     } finally {
       vi.unstubAllGlobals();

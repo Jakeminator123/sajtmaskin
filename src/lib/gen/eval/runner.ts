@@ -1,12 +1,20 @@
 import { generateCode } from "../engine";
+import { getCompositionRecipeTools } from "../data/shadcn-composition-recipe-tools";
 import { ENGINE_MAX_OUTPUT_TOKENS } from "../defaults";
 import { dumpOwnEngineCodegenFromFullSystem } from "../prompt-dump";
 import { prepareGenerationContext } from "../orchestrate";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "../parser";
 import { runAutoFix } from "../autofix/pipeline";
 import { DEFAULT_MODEL } from "../models";
+import { createServerAutoBriefSignal } from "@/lib/builder/server-auto-brief-policy";
+import { tryGenerateServerAutoBrief } from "@/lib/builder/site-brief-generation";
+import { formatBriefBuildChoicesForPrompt } from "@/lib/builder/brief-build-choices-format";
 import { DB_ENV_VARS, resolveConfiguredDbEnv } from "@/lib/db/env";
 import { runFinalizePreflight } from "../stream/finalize-preflight";
+import { applyMaterializedPhotoCredits, runDeepImageMaterialization } from "../stream/finalize-version/image-phase";
+import { resolveImageMaterializationLimit } from "../stream/finalize-version/policy";
+import { matchScaffold, scaffoldForExplicitIntent } from "../scaffolds";
+import { buildVariantHintsForBrief, formatDesignVariantChoices, prepareInitDesignChoices } from "../scaffold-variants/variant-hints";
 import { parseSSEBuffer } from "../stream/sse-parser";
 import { classifyProviderError } from "@/lib/providers/own-engine/provider-error-messages";
 import { runSeoPreflightChecks } from "../validation/seo-preflight";
@@ -650,6 +658,7 @@ function isCompleteSseDataPayload(remaining: string): boolean {
  */
 export async function collectEvalStream(
   stream: ReadableStream<Uint8Array>,
+  observe?: (event: ReturnType<typeof parseSSEBuffer>["events"][number]) => void,
 ): Promise<EvalStreamCollection> {
   const decoder = new TextDecoder();
   const reader = stream.getReader();
@@ -663,6 +672,7 @@ export async function collectEvalStream(
     buffer = remaining;
     pendingEvent = nextPending;
     for (const event of events) {
+      observe?.(event);
       if (event.event === "content") {
         const text = (event.data as { text?: unknown }).text;
         if (typeof text === "string") collection.content += text;
@@ -729,6 +739,33 @@ async function evaluatePrompt(
   streamFailure: EvalStreamFailure | null;
 }> {
   const start = performance.now();
+  const guided = process.env.SAJTMASKIN_EVAL_GUIDED_PROMPT?.trim() === evalPrompt.id;
+  const { prompt, intent } = evalPrompt;
+  let guidedInputs;
+  if (guided) {
+    if (intent === "template") throw new Error("Guided eval requires a website or app prompt");
+    const scaffold = scaffoldForExplicitIntent(matchScaffold(prompt, intent), intent);
+    const choices = { buildIntent: intent, buildIntentExplicit: true } as const;
+    const { pinned, candidates } = prepareInitDesignChoices(scaffold, prompt, choices);
+    const variantHints = [
+      formatBriefBuildChoicesForPrompt(choices, buildVariantHintsForBrief(scaffold, pinned, prompt)),
+      formatDesignVariantChoices(candidates),
+    ].filter(Boolean).join("\n\n");
+    artifactContext.print(`[guided] starting Deep Brief for ${evalPrompt.id}`);
+    const generated = await tryGenerateServerAutoBrief({
+      prompt, originalCustomerPrompt: prompt, assistModelHint: model, imageGenerations: true,
+      signal: createServerAutoBriefSignal(), variantHints,
+    });
+    if (!generated) throw new Error("Guided eval requires a completed Deep Brief");
+    artifactContext.print(`[guided] brief ${JSON.stringify({ model: generated.modelUsed, trace: generated.trace.traceId })}`);
+    guidedInputs = {
+      brief: generated.brief, buildMethod: "wizard" as const, buildIntentExplicit: true, initBuildChoices: choices,
+      imageGenerations: true, isFirstCodeGeneration: true, generationMode: "init" as const,
+      originalCustomerPrompt: prompt, variantHintId: (pinned ?? candidates[0])?.id,
+      variantBriefCandidateIds: candidates.map(({ id }) => id),
+      engineModelId: model,
+    };
+  }
 
   // Run the full orchestration pipeline so eval tests the SAME system prompt
   // that production generates (scaffold, route plan, contracts, variant,
@@ -750,21 +787,45 @@ async function evaluatePrompt(
     sessionSeed: `eval_${evalPrompt.id}`,
     requestedDossierCapabilities: capabilityDetection.capabilityIds,
     requestedCapabilityTiers: capabilityDetection.tierByCapability,
+    ...guidedInputs,
   });
   const systemPrompt = generationInput.engineSystemPrompt;
   dumpOwnEngineCodegenFromFullSystem(systemPrompt, { source: "eval/runner" });
 
+  const referenceTools = getCompositionRecipeTools(generationInput, { evalId: evalPrompt.id });
+  if (guided) {
+    artifactContext.print(`[guided] context ${JSON.stringify({
+      scaffold: generationInput.resolvedScaffold?.id,
+      variant: generationInput.variantId,
+      plan: generationInput.buildSpec.designPlan,
+      recipeCandidates: generationInput.sources.filter(({ kind }) => kind === "ui-recipe"),
+      toolNames: Object.keys(referenceTools),
+    })}`);
+  }
   const stream = generateCode({
     prompt: evalPrompt.prompt,
     systemPrompt,
     model,
     thinking: false,
-    maxTokens: ENGINE_MAX_OUTPUT_TOKENS,
+    maxTokens: guided ? Math.min(12_000, ENGINE_MAX_OUTPUT_TOKENS) : ENGINE_MAX_OUTPUT_TOKENS,
+    ...(guided && { maxSteps: 2 }),
     referenceAttachments:
       generationInput.variantTemplateReferenceAttachments,
+    ...(Object.keys(referenceTools).length ? { tools: referenceTools } : {}),
   });
 
-  const collection = await collectEvalStream(stream);
+  const invoked: string[][] = [];
+  const collection = await collectEvalStream(stream, guided ? (event) => {
+    if (event.event === "tool-call") {
+      const { toolName, args } = event.data as { toolName?: string; args?: { ids?: unknown[] } };
+      if (toolName === "readUiRecipeSource") invoked.push((args?.ids ?? []).filter((id): id is string => typeof id === "string"));
+    }
+    if (event.event === "done") {
+      const { promptTokens, completionTokens } = event.data as { promptTokens?: number; completionTokens?: number };
+      artifactContext.print(`[guided] usage ${JSON.stringify({ promptTokens, completionTokens })}`);
+    }
+  } : undefined);
+  if (guided) artifactContext.print(`[guided] readUiRecipeSource calls ${JSON.stringify(invoked)}`);
   const generationTimeMs = Math.round(performance.now() - start);
 
   const outcome = classifyEvalStreamOutcome(collection);
@@ -795,7 +856,18 @@ async function evaluatePrompt(
 
   // Eval path: standalone mechanical pass on raw stream content. Mirrors the
   // outer autofix in finalize-version.ts but without the surrounding pipeline.
-  const { fixedContent } = await runAutoFix(content);
+  const fixed = await runAutoFix(content);
+  const images = guided ? await runDeepImageMaterialization({
+    content: fixed.fixedContent, buildSpec: generationInput.buildSpec, originalPrompt: prompt,
+    maxReplacements: resolveImageMaterializationLimit(generationInput.buildSpec),
+  }) : null;
+  if (images) {
+    artifactContext.print(`[guided] images ${JSON.stringify({
+      replaced: images.replacedCount, searched: images.searchHitCount, fallback: images.fallbackCount,
+      skipped: images.skippedCount, queries: images.queries, resolvedUrls: [...images.resolvedUrls],
+    })}`);
+  }
+  const fixedContent = images ? applyMaterializedPhotoCredits(images.content, images) : fixed.fixedContent;
   const rawProject = parseCodeProject(content);
   const { prepareGeneratedProjectCandidate } = await import("../stream/finalize-merge");
   const mergeResult = prepareGeneratedProjectCandidate({

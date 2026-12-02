@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Message, Version } from "@/lib/db/chat-repository/types";
 import { buildVersionSnapshotSourcePart } from "@/lib/gen/context/version-snapshot-source";
 import type { CodeFile } from "@/lib/gen/parser";
+import { mergeVersionFilesWithWarnings } from "@/lib/gen/version-file-merge";
 import { buildFollowUpVersionContext } from "./follow-up-version-context";
 
 const chatId = "navigator-chat";
@@ -98,6 +99,75 @@ describe("follow-up version context", () => {
     ]);
     expect(result).toContain("Original navigator header");
     expect(result).not.toContain("Abandoned navigator header");
+  });
+
+  it("offers a verified header as reference while merging the requested header onto the latest footer", () => {
+    const historicalHeader = header('<header><a href="/sports">Sports Navigator</a></header>');
+    const historicalFooter = file("components/footer.tsx", "<footer>Archive address</footer>");
+    const activeFooter = { ...historicalFooter, content: "<footer>Correct new address</footer>" };
+    const active = [...activeFiles, activeFooter];
+    const current = makeVersion(9, active);
+    const previous = makeVersion(2, [layout, historicalHeader, historicalFooter]);
+    const input = {
+      chatId, activeVersionId: current.id, activeFilesRevision: revision(9),
+      versions: [current, previous], messages: [assistant(9, 2)], activeFiles: active,
+      userRequest: "Återställ components/header.tsx från tidigare version och behåll ändringen i sidfoten", maxChars: 4_000,
+    };
+
+    const context = buildFollowUpVersionContext(input);
+    expect(context).toContain(historicalHeader.content);
+    expect(context).not.toContain(historicalFooter.content);
+    expect(context).toContain("keep the active project and unrelated changes intact");
+    expect(buildFollowUpVersionContext({ ...input, messages: [assistant(9)] })).toBe("");
+
+    const { files, warnings } = mergeVersionFilesWithWarnings(active, [historicalHeader], {
+      checkCompleteness: true, rejectDroppedStructuralElements: true,
+    });
+    expect(files).toEqual([layout, activeFooter, historicalHeader]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("requires a changed mounted target and omits the historical footer in the same file", () => {
+    const page = (headerText: string, footerText: string) => file("app/page.tsx",
+      `export default function Page(){return <main><header>${headerText}</header><footer>${footerText}</footer></main>;}`);
+    const currentPage = page("Ny navigering", "Ny adress");
+    const footerOnly = page("Ny navigering", "Tidigare adress");
+    const historicalPage = page("Sports Navigator", "Äldre adress");
+    const input = {
+      chatId, activeVersionId: "v9", activeFilesRevision: revision(9),
+      versions: [makeVersion(9, [currentPage]), makeVersion(4, [footerOnly]), makeVersion(3, [historicalPage]),
+        makeVersion(8, [page("Annan gren", "Annan adress")])],
+      messages: [assistant(9, 4), assistant(4, 3)], activeFiles: [currentPage], maxChars: 4_000,
+      userRequest: "Återställ header från en tidigare version och behåll ändringen i sidfoten.",
+    };
+
+    const context = buildFollowUpVersionContext(input);
+    expect(context).toContain('Version 3 · "app/page.tsx"');
+    expect(context).toContain("<header>Sports Navigator</header>");
+    expect(context).not.toMatch(/<footer>|Äldre adress|Tidigare adress|Version 4/);
+    expect(input.activeFiles).toEqual([currentPage]);
+    expect(buildFollowUpVersionContext({ ...input, versions: input.versions.slice(0, 2) })).toBe("");
+    expect(buildFollowUpVersionContext({ ...input, userRequest: "Återställ header från v4." })).toBe("");
+    expect(buildFollowUpVersionContext({ ...input, userRequest: "Återställ header från v3." })).toBe(context);
+
+    for (const userRequest of [
+      "Återställ header från förra versionen.",
+      "Återställ header från den föregående versionen.",
+      "Återställ header från den närmast föregående versionen.",
+      "Restore the header from the previous version.",
+      "Restore the header from the prior version.",
+      "Restore the header from last version.",
+    ]) {
+      expect(buildFollowUpVersionContext({ ...input, userRequest })).toBe("");
+      const versions = input.versions.map((version) => version.id === "v4"
+        ? makeVersion(4, [page("Grenens föregångare", "Tidigare adress")]) : version);
+      const preceding = buildFollowUpVersionContext({ ...input, versions, userRequest });
+      expect(preceding).toContain('Version 4 · "app/page.tsx"');
+      expect(preceding).not.toMatch(/Annan gren|Sports Navigator/);
+    }
+    expect(buildFollowUpVersionContext({ ...input, userRequest: "Restore the header from an earlier version." })).toBe(context);
+    expect(buildFollowUpVersionContext({ ...input, userRequest: "Restore the header from a previous version." })).toBe(context);
+    expect(buildFollowUpVersionContext({ ...input, userRequest: "Restore the header from that earlier version." })).toBe("");
   });
 
   it("treats unknown lineage, a forward/foreign source or an untrusted message as a boundary", () => {

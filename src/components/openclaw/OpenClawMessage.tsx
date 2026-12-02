@@ -48,11 +48,12 @@ import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
 import { resolveAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import { registryAdviceKind } from "@/lib/openclaw/registry-advice";
 import {
-  acceptedRegistryChoiceSchema, filterRestaurantMenuChoices, registryChoiceBaseSchema,
-  registryChoiceCustomerOrder, REGISTRY_MENU_SECTION, RESTAURANT_MENU_CHOICES,
-  resolveMenuChoiceRoutes, type RegistryChoiceBase, type RegistryMenuChoice, type RegistryMenuRoute,
+  acceptedRegistryChoiceSchema, filterRegistryChoices, registryChoiceBaseSchema,
+  registryChoiceCustomerOrder, REGISTRY_CHOICES, resolveRegistryChoiceRoutes,
+  type RegistryChoiceBase, type RegistryChoiceId,
 } from "@/lib/openclaw/registry-choice";
 import type { VerifiedRegistryChoices } from "@/lib/openclaw/registry-advice-receipt";
+import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "@/lib/openclaw/message-validation";
 import { READ_FILES_TURN_PREFIX } from "@/lib/openclaw/read-files";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 import {
@@ -1585,14 +1586,16 @@ function RegistryChoiceCard({ messageId, target, receipt }: {
     (!target.filesRevision || receipt.filesRevision === target.filesRevision) &&
     order && order.agentCustomerTurnId === lastCustomer?.id &&
     registryAdviceKind(order.originalCustomerPrompt) === "compare");
-  const candidates = filterRestaurantMenuChoices(receipt.itemIds);
+  const revisions = receipt.installation?.sourceRevisions;
+  const candidates = filterRegistryChoices(receipt.itemIds, revisions);
+  const menuOnly = candidates.every((itemId) => REGISTRY_CHOICES[itemId].section === "Meny");
   const key = `${scopeKey}:${order?.agentCustomerTurnId ?? messageId}`;
   const [disposition, setDisposition] = useState(() => resolvedRegistryChoices.get(key));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [revision, setRevision] = useState<(RegistryChoiceBase & { routes: RegistryMenuRoute[] }) | null>(null);
+  const [revision, setRevision] = useState<(RegistryChoiceBase & { routes: string[] }) | null>(null);
   const [unavailable, setUnavailable] = useState(false);
-  const [route, setRoute] = useState<RegistryMenuRoute>("/");
+  const [route, setRoute] = useState("/");
   const enabled = isLive && candidates.length > 0 && !disposition;
 
   useEffect(() => {
@@ -1603,7 +1606,8 @@ function RegistryChoiceCard({ messageId, target, receipt }: {
       if (!response.ok) throw new Error("Missing registry choice base");
       const { agentRegistryBase } = await response.json();
       const base = registryChoiceBaseSchema.safeParse(agentRegistryBase);
-      const routes = Array.isArray(agentRegistryBase?.routes) ? resolveMenuChoiceRoutes(agentRegistryBase.routes) : [];
+      const routes = Array.isArray(agentRegistryBase?.routes) && agentRegistryBase.routes.every((route: unknown) => typeof route === "string")
+        ? resolveRegistryChoiceRoutes(agentRegistryBase.routes, menuOnly) : [];
       if (controller.signal.aborted) return;
       if (!base.success || base.data.versionId !== target.versionId ||
           base.data.filesRevision !== receipt.filesRevision || !routes.length) {
@@ -1617,28 +1621,32 @@ function RegistryChoiceCard({ messageId, target, receipt }: {
       if (!controller.signal.aborted) setUnavailable(true);
     });
     return () => controller.abort();
-  }, [enabled, target.chatId, target.versionId, receipt.filesRevision]);
+  }, [enabled, target.chatId, target.versionId, receipt.filesRevision, menuOnly]);
 
   if (!isLive || candidates.length === 0) return null;
   if (disposition) {
     return <p role="status" className="text-muted-foreground text-xs">
-      {disposition === "sent" ? "Menyvalet skickades till byggmotorn." : "Menyförslagen avböjdes."}
+      {disposition === "sent"
+        ? (menuOnly ? "Menyvalet skickades till byggmotorn." : "Blockvalet skickades till byggmotorn.")
+        : (menuOnly ? "Menyförslagen avböjdes." : "Blockförslagen avböjdes.")}
     </p>;
   }
   if (unavailable) {
     return <p role="status" className="text-muted-foreground text-xs">
-      Menyvalet kan inte användas med den här versionen. Be om ett nytt förslag från den senaste designversionen eller be om en egen meny.
+      Blockvalet är inte tillgängligt för den här versionen. Be om ett nytt förslag från den senaste designversionen.
     </p>;
   }
   if (!revision || revision.versionId !== target.versionId) return null;
 
-  const accept = async (itemId: RegistryMenuChoice) => {
+  const accept = async (itemId: RegistryChoiceId) => {
     if (!order || registryChoiceInFlight.has(key) || resolvedRegistryChoices.has(key)) return;
+    const sourceRevision = revisions?.[itemId];
     const parsed = acceptedRegistryChoiceSchema.safeParse({
       versionId: revision.versionId,
       filesRevision: revision.filesRevision,
       planRevision: revision.planRevision,
-      itemId, route, section: REGISTRY_MENU_SECTION,
+      itemId, route, section: REGISTRY_CHOICES[itemId].section,
+      ...(sourceRevision && { sourceRevision }),
     });
     if (!parsed.success) return;
     const registryChoice = parsed.data;
@@ -1655,7 +1663,10 @@ function RegistryChoiceCard({ messageId, target, receipt }: {
     try {
       const result = await sendViaBuilderBridge(prompt, {
         expectedTarget: target,
-        buildOrder: { ...order, originalCustomerPrompt: prompt, registryChoice, registryAdviceReceipt: receipt },
+        buildOrder: {
+          ...order, originalCustomerPrompt: prompt, registryChoice, registryAdviceReceipt: receipt,
+          ...(receipt.installation && { registryCustomerRequest: order.originalCustomerPrompt.slice(0, OPENCLAW_CHAT_MAX_CONTENT_CHARS) }),
+        },
         isCancelled: cancelled,
       });
       const rejection = result.ok ? describeRejectedOutcome(result.outcome) : result.error;
@@ -1673,7 +1684,7 @@ function RegistryChoiceCard({ messageId, target, receipt }: {
 
   return (
     <ActionCard panelClassName="min-w-0 space-y-2 rounded-2xl border p-3">
-      <ActionCardTitle>Välj menysektion</ActionCardTitle>
+      <ActionCardTitle>{menuOnly ? "Välj menysektion" : "Välj registerblock"}</ActionCardTitle>
       {revision.routes.length > 1 ? (
         <label className="flex items-center gap-2 text-xs">
           Sida
@@ -1689,7 +1700,7 @@ function RegistryChoiceCard({ messageId, target, receipt }: {
       <div className="flex flex-wrap gap-2">
         {candidates.map((itemId) => (
           <Button key={itemId} type="button" size="sm" disabled={busy} onClick={() => void accept(itemId)}>
-            {RESTAURANT_MENU_CHOICES[itemId]}
+            {REGISTRY_CHOICES[itemId].title}
           </Button>
         ))}
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => {
@@ -2410,7 +2421,13 @@ function OpenClawQuickEditCard({
     }
     if (result.baseFilesRevision !== undefined) baseFilesRevision = result.baseFilesRevision;
     quickEditRetryableActions.delete(autoRunKey);
-    report({ status: "saved", versionId: result.versionId, changedFiles: result.changedFiles, previewError: result.previewError?.slice(0, 2_000) });
+    report({
+      status: "saved",
+      versionId: result.versionId,
+      filesRevision: result.filesRevision,
+      changedFiles: result.changedFiles,
+      previewError: result.previewError?.slice(0, 2_000),
+    });
     // Sync the builder (Bugbot P1): without this the builder keeps the
     // superseded base selected — the version list misses the new v.x row and
     // the NEXT quick edit gets a stale_base_version 409. The controller's

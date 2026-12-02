@@ -157,15 +157,23 @@ beforeEach(() => {
   chatUsesVerbatimRepo.mockReset().mockResolvedValue(false);
 });
 
-describe("repair of an explicit homepage contact replacement", () => {
+describe.each(["legacy", "structured"] as const)("repair of a %s contact replacement", (mode) => {
   it.each(["returns the form", "adds the contacts on the sibling", "rewrites the integration manifest", "keeps the approved scope"])("%s", async (attempt) => {
-    const order = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org.";
-    const home = { ...pageFile, content: 'export default function Page(){return <section id="kontakt"><h2>Kontakt</h2><form><input type="email" name="customerEmail" /><button>Skicka</button></form></section>}' };
+    const destination = "klickbara telefonnumret +1 202 555 0147 och mejlet atelje@example.org";
+    const order = mode === "legacy"
+      ? "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org."
+      : "Byt ut kontaktformuläret på /ateljen mot " + destination + ".";
+    const contactFormEdit = mode === "structured" ? {
+      action: "replace" as const, kind: "form" as const, route: "/ateljen", instance: "kontaktformuläret",
+      evidence: order, destination, contactLinks: { phone: "+1 202 555 0147", email: "atelje@example.org" },
+    } : undefined;
+    const home = { ...pageFile, path: mode === "structured" ? "app/ateljen/page.tsx" : pageFile.path,
+      content: 'export default function Page(){return <section id="kontakt"><h2>Kontakt</h2><form><input type="email" name="customerEmail" /><button>Skicka</button></form></section>}' };
     const sibling = { ...pageFile, path: "app/kontakt/page.tsx", content: "export default function Page(){return <main>Övrig kontakt</main>}" };
     const baseline = [home, sibling];
     const manifest = { path: "sajtmaskin.integration-manifest.json", language: "json", content: '{"integrations":[]}' };
-    const approved = [prepareCustomerFormReplacement(order, baseline)!.canonicalFile!, sibling, manifest];
-    const reference = { versionId: "source", filesRevision: "adde08888aaaaabbbcccddeeff00440b" };
+    const approved = [prepareCustomerFormReplacement(order, baseline, contactFormEdit)!.canonicalFile!, sibling, manifest];
+    const reference = { versionId: "source", filesRevision: "adde08888aaaaabbbcccddeeff00440b", contactFormEdit };
     getChat.mockResolvedValue({ messages: [
       { id: "request", role: "user", chat_id: "chat-sm034", content: order },
       { id: "receipt", role: "assistant", chat_id: "chat-sm034",
