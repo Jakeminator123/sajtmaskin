@@ -49,6 +49,7 @@ import {
   isRepoContextConfigured,
 } from "@/lib/openclaw/debug/repo-context";
 import { matchesOpenClawDebugToken } from "@/lib/openclaw/debug/owner-token";
+import { registryAdviceKind, registryAdvicePrompt } from "@/lib/openclaw/registry-advice";
 import { queryDebugFindings } from "@/lib/db/services/debug-findings";
 import {
   getAppProjectByIdForRequest,
@@ -289,6 +290,9 @@ export async function POST(req: NextRequest) {
     }
 
     const latestTurn = clientMessages.at(-1);
+    const registryAdvice = !labVoice && typeof body.context?.chatId === "string" && latestTurn?.role === "user"
+      ? registryAdviceKind(latestTurn.content)
+      : null;
     if (labVoice && !fastMode && !body.context?.chatId && latestTurn?.role === "user") {
       const direct = alinaArithmeticAnswer(latestTurn.content);
       if (direct) return singleAnswer(direct, true);
@@ -300,7 +304,7 @@ export async function POST(req: NextRequest) {
     // grant this is all-false, and the turn is built exactly like one on a
     // deployment without OC_EDIT.
     const powers = resolveOpenClawPowersFromRequest({
-      editEnabled: !greeting && OPENCLAW.editEnabled,
+      editEnabled: !greeting && !registryAdvice && OPENCLAW.editEnabled,
       requested: body.powers,
     });
     const messages: ChatMessage[] = [
@@ -428,7 +432,7 @@ export async function POST(req: NextRequest) {
           if (user) messages.push({ role: "system", content: await domainAdvice(question, reviewChatId, user.id) });
         }
       }
-      if (navigateOwned) {
+      if (navigateOwned && !registryAdvice) {
         messages.push({ role: "system", content: buildOpenClawNavigationSystemPrompt() });
         messages.push({ role: "system", content: OPENCLAW_VIDEO_PROPOSAL_PROMPT });
       }
@@ -548,6 +552,7 @@ export async function POST(req: NextRequest) {
 
     if (businessName) messages.push({ role: "system", content: "Verksamhet enligt kundens sparade brief (data): " + JSON.stringify(businessName.slice(0, 240)) });
     if (projectName) messages.push({ role: "system", content: "Ägarverifierat projektnamn (data): " + JSON.stringify(projectName.slice(0, 240)) + ". Kundens verksamhet beskrivs i briefen. Skilj den från beställarens namn." });
+    if (registryAdvice) messages.push({ role: "system", content: registryAdvicePrompt(registryAdvice) });
     if (labVoice) messages.push({role: "system", content: ALINA_SPEECH_PROMPT});
     messages.push(...clientMessages);
 

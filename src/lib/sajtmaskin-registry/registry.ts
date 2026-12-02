@@ -94,6 +94,30 @@ const ITEM_DEFINITIONS: RegistryItemDefinition[] = [
       },
     ],
   },
+  {
+    name: "restaurant-menu-list",
+    type: "registry:block",
+    title: "Restaurangmeny som lista",
+    description: "Grupperad restaurangmeny med synliga rätter och priser. Visar hela menyn i en kolumn på mobil och två på dator. Restaurant food menu with a compact, printable list.",
+    registryDependencies: [],
+    files: [{
+      path: "blocks/restaurant-menu-list.tsx",
+      type: "registry:component",
+      target: "components/blocks/restaurant-menu-list.tsx",
+    }],
+  },
+  {
+    name: "restaurant-menu-tabs",
+    type: "registry:block",
+    title: "Restaurangmeny med flikar",
+    description: "Restaurangmeny med tangentbordsstyrda flikar och kort för rätter. Flikarna radbryts på mobil. Restaurant food menu with category tabs for a longer menu.",
+    registryDependencies: ["tabs"],
+    files: [{
+      path: "blocks/restaurant-menu-tabs.tsx",
+      type: "registry:component",
+      target: "components/blocks/restaurant-menu-tabs.tsx",
+    }],
+  },
 ];
 
 export function listRegistryItemNames(): string[] {
@@ -121,7 +145,7 @@ function toItem(definition: RegistryItemDefinition, options: { withContent: bool
 }
 
 /** `/r/registry.json` payload — the index required by the shadcn CLI/MCP. */
-export function buildRegistryIndex(): Record<string, unknown> {
+export function buildRegistryIndex() {
   return {
     $schema: REGISTRY_SCHEMA_URL,
     name: SAJTMASKIN_REGISTRY_NAME,
@@ -131,7 +155,7 @@ export function buildRegistryIndex(): Record<string, unknown> {
 }
 
 /** `/r/{name}.json` payload with inlined file content, or null when unknown. */
-export function buildRegistryItem(name: string): Record<string, unknown> | null {
+export function buildRegistryItem(name: string): (ShadcnRegistryItem & { $schema: string }) | null {
   const definition = ITEM_DEFINITIONS.find((item) => item.name === name);
   if (!definition) return null;
   return {
