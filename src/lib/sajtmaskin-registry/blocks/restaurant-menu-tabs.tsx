@@ -20,7 +20,7 @@ export function RestaurantMenuTabs({
   if (categories.length === 0) return null;
 
   return (
-    <section aria-label={title} className="mx-auto max-w-5xl px-5 py-12 sm:px-8 sm:py-16">
+    <section aria-label={title} data-sajtmaskin-registry-menu="@sajtmaskin/restaurant-menu-tabs" className="mx-auto max-w-5xl px-5 py-12 sm:px-8 sm:py-16">
       <h2 className="text-3xl font-semibold sm:text-4xl">{title}</h2>
       <Tabs.Root defaultValue={categories[0].id} className="mt-6">
         <Tabs.List aria-label={title} className={styles.categories}>

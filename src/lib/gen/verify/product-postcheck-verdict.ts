@@ -530,6 +530,7 @@ export function buildProductPostcheckLogItems(
         meta: {
           ...attestationMeta,
           ...(result.heroMediaCheck ? { heroMediaCheck: result.heroMediaCheck } : {}),
+          ...(result.customerRender ? { customerRender: result.customerRender } : {}),
           skippedReason,
           durationMs: result.durationMs ?? null,
           checkedUrl: result.checkedUrl ?? null,

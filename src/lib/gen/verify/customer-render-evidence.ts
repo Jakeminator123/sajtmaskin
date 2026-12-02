@@ -1,4 +1,5 @@
 import { emailLiterals, readCustomerContactOrder } from "@/lib/builder/customer-contact-order";
+import { acceptedRegistryChoiceSchema, type AcceptedRegistryChoice } from "@/lib/openclaw/registry-choice";
 import { assessCustomerMotion, createCustomerMotionPlan, type CustomerMotionEvidence, type CustomerMotionPlan } from "./customer-motion-contract";
 
 export type CustomerRenderCheck = {
@@ -9,7 +10,7 @@ export type CustomerRenderCheck = {
   | { kind: "preserved_opening_hours"; value?: never; replaces?: never; context?: never; requireMailto?: never }
   | {
       kind: "opening_hours" | "price" | "preserved_price" | "preserved_lead_time" |
-        "preserved_contact" | "requested_contact" | "requested_text" | "requested_h1";
+        "preserved_contact" | "requested_contact" | "requested_text" | "requested_h1" | "accepted_registry_section";
       value: string;
       replaces?: string[];
       context?: string;
@@ -57,6 +58,30 @@ export type CustomerRenderReceipt = {
   control?: { route: string; pointer: string; keyboardReducedMotion: string } | null;
   routesWithOpeningHours: Array<Pick<CustomerRenderObservation, "route" | "viewport" | "observedHours">>;
 };
+
+type AcceptedRegistryRenderTarget = Pick<AcceptedRegistryChoice, "itemId" | "route">;
+
+/** A null target means the installation needs verification but its binding is stale or invalid. */
+export function readAcceptedRegistryRenderTarget(input: {
+  uiParts: unknown;
+  versionId: string;
+  filesRevision: string;
+  planRevision: string | undefined;
+}): AcceptedRegistryRenderTarget | null | undefined {
+  if (!Array.isArray(input.uiParts)) return undefined;
+  const parts = input.uiParts.filter((part) => part?.type === "version-accepted-registry-source" &&
+    part.versionId === input.versionId);
+  if (!parts.length) return undefined;
+  if (!input.planRevision || parts.length !== 1) return null;
+  const [part] = parts;
+  if (part.origin !== "sajtmaskin" || part.kind !== "ui-recipe" ||
+      part.planRevision !== input.planRevision || part.filesRevision !== input.filesRevision) return null;
+  const choice = acceptedRegistryChoiceSchema.safeParse({
+    itemId: part.id, versionId: part.baseVersionId, filesRevision: part.baseFilesRevision,
+    planRevision: part.planRevision, route: part.route, section: part.section,
+  });
+  return choice.success ? { itemId: choice.data.itemId, route: choice.data.route } : null;
+}
 
 const HOURS = /(?<![\d:.])([01]?\d|2[0-3])(?:[:.]([0-5]\d))?\s*[-–—−]\s*([01]?\d|2[0-3])(?:[:.]([0-5]\d))?(?!\d|[:.]\d)/g;
 const PRICE_UPDATE = /\bfrån\s+([\d .]+)\s*kr\s+till\s+([\d .]+)\s*kr\b/gi;
@@ -331,6 +356,7 @@ export function createCustomerRenderPlan(params: {
   prompt: string;
   preserveEvidence?: readonly string[];
   requestedEvidence?: readonly string[];
+  acceptedRegistrySection?: AcceptedRegistryRenderTarget;
   isFollowUp: boolean;
   knownRoutes?: readonly string[];
 }): CustomerRenderPlan {
@@ -350,7 +376,11 @@ export function createCustomerRenderPlan(params: {
   const controlStatus = controlClauses.some((part) => /statusläge|statustext|läsbar(?:t)? status|readable status|status text/i.test(part));
   const controlResult = controlCurve && controlStatus ? "svg_curve_and_status"
     : controlCurve ? "svg_curve" : controlStatus ? "readable_status" : undefined;
-  const checks: CustomerRenderCheck[] = [];
+  const checks: CustomerRenderCheck[] = params.acceptedRegistrySection ? [{
+    kind: "accepted_registry_section",
+    value: params.acceptedRegistrySection.itemId,
+    routes: [params.acceptedRegistrySection.route],
+  }] : [];
   const factClauses = independentlyScopedFactClauses(prompt, params.knownRoutes);
   let unspecifiedExactFact = false;
   const unspecifiedH1Scopes: string[][] = [];
@@ -491,6 +521,7 @@ export function observeCustomerRender(
   visible: {
     text: string; mailLinks: string[]; visiblyLinkedAddresses?: string[];
     primaryHeadings?: string[]; factBlocks?: string[]; textComplete?: boolean;
+    nonEmptyRegistrySections?: string[];
   },
 ): CustomerRenderObservation {
   const text = normalizeVisible(visible.text);
@@ -515,6 +546,13 @@ export function observeCustomerRender(
     unobservedFactChecks,
     present: plan.checks.map(({ kind, value, replaces, context, weekdays, requireMailto }, index) => {
       if (kind === "preserved_opening_hours") return false;
+      if (kind === "accepted_registry_section") {
+        const present = visible.nonEmptyRegistrySections?.includes(value) === true;
+        if (!present && (!visible.nonEmptyRegistrySections || visible.textComplete === false)) {
+          unobservedFactChecks.push(index);
+        }
+        return present;
+      }
       if (kind === "requested_h1") {
         const headings = visible.primaryHeadings?.map(normalizedHeading).filter(Boolean);
         if (!headings || visible.textComplete === false) {

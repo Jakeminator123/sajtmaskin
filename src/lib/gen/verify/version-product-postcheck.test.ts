@@ -39,6 +39,8 @@ vi.mock("./live-review", () => ({
 }));
 import { runHeldVersionProductPostcheck, runVersionProductPostcheck } from "./version-product-postcheck";
 import { FEATURES } from "@/lib/config";
+import { buildVersionDesignPlanPart } from "@/lib/builder/design-plan";
+import { verdictFromProductPostcheckResult } from "./product-postcheck-verdict";
 function setF2ProductPostcheck(value: boolean) {
   Object.defineProperty(FEATURES, "f2ProductPostcheck", { value, configurable: true });
 }
@@ -49,6 +51,19 @@ const session = { versionId: "v1", filesRevision: "rev1", previewSessionId: "ps1
   mutationRevision: 2, previewUrl: "https://session.example" };
 const clean = { ok: true, skipped: false, skippedReason: null, warnings: [], warningCount: 0, productBlocked: false,
   routesChecked: 1, durationMs: 3, checkedUrl: session.previewUrl, screenshots: null, domSummary: null };
+function mockInstalledMenuSource(filesRevision = "rev1") {
+  const planRevision = "a".repeat(64);
+  mocks.version.mockResolvedValue({ ...version, message_id: "result" });
+  mocks.chat.mockResolvedValue({ id: "c1", messages: [{
+    id: "result", chat_id: "c1", role: "assistant", ui_parts: [
+      buildVersionDesignPlanPart("v1", { revision: planRevision, origin: "customer", composition: null,
+        routes: ["/meny"], site: null, primaryAction: null, sectionDecisions: [], excludedCapabilities: [], assets: [] }),
+      { type: "version-accepted-registry-source", versionId: "v1", filesRevision,
+        kind: "ui-recipe", origin: "sajtmaskin", id: "@sajtmaskin/restaurant-menu-tabs",
+        planRevision, baseVersionId: "previous", baseFilesRevision: "b".repeat(32), route: "/meny", section: "Meny" },
+    ],
+  }] });
+}
 beforeEach(() => {
   vi.resetAllMocks(); vi.spyOn(console, "warn").mockImplementation(() => {});
   mocks.version.mockResolvedValue(version); mocks.chat.mockResolvedValue({ id: "c1", messages: [] });
@@ -69,6 +84,36 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 describe("wrapper and held core", () => {
+  it.each(["desktop-only", "desktop-and-mobile"])("holds a source-installed menu until both views prove it (%s)", async (coverage) => {
+    mockInstalledMenuSource();
+    const complete = coverage === "desktop-and-mobile";
+    mocks.crawl.mockResolvedValue({ ...clean, customerRender: {
+      status: complete ? "passed" : "unverified",
+      checks: [
+        { kind: "accepted_registry_section", route: "/meny", viewport: "desktop", status: "present" },
+        { kind: "accepted_registry_section", route: "/meny", viewport: "mobile", status: complete ? "present" : "unobserved" },
+      ],
+    } });
+    const response = await runVersionProductPostcheck(input);
+    expect(mocks.crawl).toHaveBeenCalledWith(expect.objectContaining({ customerRenderPlan: expect.objectContaining({
+      checks: expect.arrayContaining([expect.objectContaining({ kind: "accepted_registry_section", routes: ["/meny"] })]),
+    }) }));
+    expect(response).toMatchObject({ kind: "result", result: { skipped: !complete,
+      skippedReason: complete ? null : "accepted_registry_section_unverified" },
+    });
+    expect(verdictFromProductPostcheckResult(response.kind === "result" ? response.result : null))
+      .toBe(complete ? "passed" : "pending");
+  });
+  it.each(["stale source", "disabled browser"])("cannot approve an accepted menu without bound render evidence (%s)", async (reason) => {
+    mockInstalledMenuSource(reason === "stale source" ? "obsolete" : "rev1");
+    if (reason === "disabled browser") setF2ProductPostcheck(false);
+    const response = await runVersionProductPostcheck(input);
+    expect(response).toMatchObject({ kind: "result", result: { skipped: true,
+      skippedReason: "accepted_registry_section_unverified",
+    } });
+    expect(mocks.policySkip).not.toHaveBeenCalled();
+    expect(verdictFromProductPostcheckResult(response.kind === "result" ? response.result : null)).toBe("pending");
+  });
   it.each(["prior-revision", "unrelated-revision"])("requires an attested predecessor summary (%s) for preserved hours", async (attestedFilesRevision) => {
     const before = { route: "/kontakt", viewport: "mobile", observedHours: [{ value: "09:00:17:00", weekdays: [0] }] };
     mocks.version.mockImplementation(async (id: string) => id === "parent"

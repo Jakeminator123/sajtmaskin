@@ -170,6 +170,7 @@ export interface AcceptedRegistrySourceReceipt {
   blockFile: string;
   installedFiles: string[];
   packageVersions: Record<string, string>;
+  renderVerification: "pending";
 }
 
 function getDefaultPageBody(page: ts.SourceFile): ts.Node | undefined {
@@ -256,6 +257,6 @@ export function verifyAcceptedRegistrySource(
     baseVersionId: block.choice.versionId, baseFilesRevision: block.choice.filesRevision,
     planRevision: block.choice.planRevision, route: block.choice.route, section: block.choice.section,
     resultFile: block.pagePath, blockFile: block.entryPath,
-    installedFiles: block.files.map((file) => file.path), packageVersions,
+    installedFiles: block.files.map((file) => file.path), packageVersions, renderVerification: "pending",
   };
 }
