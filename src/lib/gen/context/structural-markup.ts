@@ -74,6 +74,39 @@ function jsxAttributeValue(entry: ts.JsxAttribute, literal: ReadJsxLiteral) {
   return ts.isJsxExpression(init) && init.expression ? literal(init.expression) : undefined;
 }
 
+function usableImageUrl(source: string): boolean {
+  if (!source || /^[#?]|^\.{1,2}\/?$|^\/+$/u.test(source)) return false;
+  if (/^data:/iu.test(source)) return /^data:image\/[\w.+-]+(?:;[^,]+)*,\S/iu.test(source);
+  try {
+    const url = new URL(source, "https://preview.invalid/");
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function usableImageSourceSet(value: string): boolean {
+  let rest = value;
+  while (rest) {
+    const token = rest.match(/^[\s,]*(\S+)/u);
+    if (!token) return false;
+    rest = rest.slice(token[0].length);
+    const source = token[1].replace(/,+$/u, "");
+    // A comma on the URL ends a descriptor-free candidate. Preserve embedded
+    // commas inside URLs, including the separator in a data URL.
+    if (source !== token[1]) {
+      if (usableImageUrl(source)) return true;
+      continue;
+    }
+    const comma = rest.indexOf(",");
+    const descriptor = (comma === -1 ? rest : rest.slice(0, comma)).trim();
+    if ((!descriptor || /^(?:(?:\d*\.)?\d+x|[1-9]\d*w(?:\s+[1-9]\d*h)?)$/u.test(descriptor)) &&
+        usableImageUrl(source)) return true;
+    rest = comma === -1 ? "" : rest.slice(comma + 1);
+  }
+  return false;
+}
+
 function readImageSource(opening: Opening, literal: ReadJsxLiteral, nextImage: boolean): string {
   if (!ts.isIdentifier(opening.tagName)) return "";
   const nativeImage = opening.tagName.text === "img";
@@ -81,8 +114,10 @@ function readImageSource(opening: Opening, literal: ReadJsxLiteral, nextImage: b
   for (const prop of opening.attributes.properties) {
     if (!ts.isJsxAttribute(prop) || !ts.isIdentifier(prop.name)) continue;
     if (prop.name.text !== "src" && !(nativeImage && prop.name.text === "srcSet")) continue;
-    const source = jsxAttributeValue(prop, literal);
-    if (typeof source === "string" && source.trim()) return source.trim();
+    const value = jsxAttributeValue(prop, literal);
+    if (typeof value !== "string") continue;
+    const source = value.trim();
+    if (prop.name.text === "src" ? usableImageUrl(source) : usableImageSourceSet(source)) return source;
   }
   return "";
 }

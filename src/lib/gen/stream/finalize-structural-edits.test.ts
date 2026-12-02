@@ -96,16 +96,22 @@ describe("structural changes through normal project preparation and rendering", 
     expect(receipt.outcomeSummary).toBeNull();
   });
 
-  it("saves a still image in the 3D hero section", () => {
+  it.each([
+    ['src={heroPhoto}', "/kaj.jpg"],
+    ['srcSet="/small.jpg 1x, /large.jpg 2x"', "/small.jpg 1x, /large.jpg 2x"],
+    ['src="https://images.example.test/photo"', "https://images.example.test/photo"],
+    ['src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"', "data:image/gif;base64,"],
+  ])("saves a still image in the 3D hero section with %s", (source, renderedSource) => {
     const before = page('<main><section id="hero"><canvas aria-label="3D-modell" /></section></main>');
-    const proposal = page('<main><section id="hero"><img src={heroPhoto} alt="Kajen i kvällsljus" /></section></main>',
+    const proposal = page('<main><section id="hero"><img ' + source + ' alt="Kajen i kvällsljus" /></section></main>',
       undefined, 'const heroPhoto = "/kaj.jpg";');
     const { files, html, receipt } = finalize([before], [proposal], {
       action: "replace", kind: "visual-3d", route: null, instance: "3D-öppningen",
       evidence: "Byt 3D-öppningen till en stillbild", destination: "stillbild",
     });
     expect(files).toEqual([proposal]);
-    expect(html).toContain('<img src="/kaj.jpg" alt="Kajen i kvällsljus"');
+    expect(html).toMatch(/<img [^>]+alt="Kajen i kvällsljus"/);
+    expect(html).toContain(renderedSource);
     expect(html).not.toContain("<canvas");
     expect(receipt.outcomeSummary).toBeNull();
   });
@@ -135,6 +141,9 @@ describe("structural changes through normal project preparation and rendering", 
   it.each([
     ['<img id="hero-photo" src="" alt="Kajen" />', ""],
     ['<img id="hero-photo" alt="Kajen" />', ""],
+    ['<img id="hero-photo" src="#" alt="Kajen" />', ""],
+    ['<img id="hero-photo" src="" srcSet="," alt="Kajen" />', ""],
+    ['<img id="hero-photo" srcSet="/kaj.jpg 2q" alt="Kajen" />', ""],
     ['<Image id="hero-photo" src="/kaj.jpg" />', 'function Image() { return <span>Ingen bild</span>; }'],
   ])("keeps the existing 3D scene when %s cannot render a replacement photo", (image, prefix) => {
     const before = page('<main><section id="hero"><canvas aria-label="3D-modell" /></section></main>');
