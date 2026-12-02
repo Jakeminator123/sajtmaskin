@@ -49,6 +49,7 @@ import {
   checkTier3ReadinessForVersion,
 } from "@/lib/integrations/tier3-readiness-gate";
 import { hasRequiredRealBuildKeys } from "@/lib/integrations/tier3-build-spec";
+import { pendingMarketDataOrder } from "@/lib/gen/verify/market-data-order";
 import { logTier3MissingEnvBlockedDetached } from "@/lib/integrations/log-tier3-missing-env";
 
 export const runtime = "nodejs";
@@ -343,7 +344,8 @@ export async function POST(
     // enforcement. Only when no dossier remains pending may an empty/no-build-
     // key spec use the byte-for-byte F3 fork below.
     const requirements = gate.spec.requirements;
-    if (pendingDossiers.length > 0 || genericProviderKeys.length > 0) {
+    const hasPlannedProviders = pendingDossiers.length > 0 || genericProviderKeys.length > 0;
+    if (hasPlannedProviders) {
       const pendingCapabilities = Array.from(
         new Set([
           ...pendingDossiers.map((selected) => selected.entry.capability),
@@ -387,6 +389,9 @@ export async function POST(
         );
       }
 
+    }
+
+    if (hasPlannedProviders || pendingMarketDataOrder(chat.messages ?? [], baseVersion, versionFiles, chat.quick_edit_version_ids)) {
       return NextResponse.json({
         ready: true,
         parentVersionId: baseVersion.id,

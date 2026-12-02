@@ -330,6 +330,7 @@ export function useSendMessage(
           promptMeta.complexityHint = initChoicesMeta.complexityHint;
         }
         if (options.planMode) promptMeta.planMode = true;
+        else promptMeta.engineOperation = "build";
         if (options.buildOrder) promptMeta.buildOrder = options.buildOrder;
         if (options.promptSourceMeta && options.promptSourceMeta.sourceKind !== "f3-kick") {
           promptMeta.promptSourceKind = options.promptSourceMeta.sourceKind;

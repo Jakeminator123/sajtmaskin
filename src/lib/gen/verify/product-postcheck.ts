@@ -48,6 +48,7 @@ export type ProductPostcheckWarningCode =
   | "cta_no_handler"
   | "customer_order_mismatch"
   | "customer_order_unverified"
+  | "market_data_unverified"
   | "mobile_menu_failed"
   | "fake_form"
   | "runtime_crash"
@@ -2207,8 +2208,13 @@ export async function runProductPostcheck(params: {
     ];
     for (const behavior of customerRender?.behaviors ?? []) {
       if (behavior.status === "passed") continue;
-      const code = behavior.status === "mismatch" ? "customer_order_mismatch" : "customer_order_unverified";
+      const code = behavior.kind === "live_market_data" ? "market_data_unverified"
+        : behavior.status === "mismatch" ? "customer_order_mismatch" : "customer_order_unverified";
       const messages = {
+        live_market_data: { mismatch: "Den beställda börsdatan saknas.",
+          unverified: renderPlan?.marketData === "possible_source"
+            ? "Ett livevärde från börsen har ännu inte verifierats."
+            : "Den beställda börskopplingen återstår. Välj Bygg integrationer för att ansluta datakällan." },
         motion: { mismatch: "Den uppmätta rörelseeffekten avviker från beställningen.",
           unverified: "Det gick inte att bekräfta den beställda rörelseeffekten." },
         control: { mismatch: "Den beställda kontrollen ändrade inte innehållet som väntat.",

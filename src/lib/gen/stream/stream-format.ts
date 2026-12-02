@@ -858,8 +858,8 @@ export function createCodeGenSSEStream(
             enqueue(
               createBuilderStreamEvent("error", {
                 message: sawContentEvent
-                  ? "Provider avbröt strömmen innan svaret var klart — försök igen eller byt modell."
-                  : "Provider avbröt strömmen — försök igen eller byt modell.",
+                  ? "Modellens svar avbröts innan en färdig version kunde sparas. Försök igen med samma beställning."
+                  : "Modellens svar avbröts innan någon kod kom fram. Försök igen med samma beställning.",
               }),
             );
           }

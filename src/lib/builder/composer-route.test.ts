@@ -21,6 +21,15 @@ describe("registerråd i den ordinarie komposern", () => {
     agentCanBuild: true,
   } as const;
 
+  it("routes a mixed cover edit according to the selected mode and keeps Fråga read-only", () => {
+    const text = 'Rätta omslagstexten till "the Jakob". Vad gick snett?';
+    expect(resolveComposerDecision({ ...builder, mode: "auto", text })).toEqual({ route: "agent" });
+    expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(true);
+    expect(resolveComposerDecision({ ...builder, mode: "build", text })).toEqual({ route: "build" });
+    expect(resolveComposerDecision({ ...builder, mode: "agent", text })).toEqual({ route: "agent" });
+    expect(composerAllowsAgentBuild({ mode: "agent", text })).toBe(false);
+  });
+
   it.each([
     "Visa öppettiderna i en ny komponent på startsidan och spara ändringen.",
     "Visa två rätter i menyn på startsidan.",

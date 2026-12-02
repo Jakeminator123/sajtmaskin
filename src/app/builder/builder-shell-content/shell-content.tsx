@@ -293,6 +293,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
       onF3Ready={handleF3Ready}
       onF3ReleaseSettled={vm.handleDeterministicF3Settled}
       f3RequiresRealBuildKeys={vm.deployReadiness?.info?.hasRealBuildIntegrations ?? null}
+      f3Readiness={vm.deployReadiness?.info ?? null}
       onDossierCountsChange={handleDossierCountsChange}
       activeVersionMeta={activeVersionSummary}
     />

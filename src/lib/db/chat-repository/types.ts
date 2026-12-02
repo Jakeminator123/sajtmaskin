@@ -86,4 +86,5 @@ export interface GenerationLog {
 
 export interface ChatWithMessages extends Chat {
   messages: Message[];
+  quick_edit_version_ids?: string[];
 }

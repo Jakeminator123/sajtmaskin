@@ -82,6 +82,7 @@ export type ChatReadinessInfo = {
    * build) → UI shows an honest conditional-cost tooltip instead of a promise.
    */
   hasRealBuildIntegrations?: boolean;
+  productPostcheckVerdict?: ProductPostcheckVerdict;
   /**
    * Newest `product_postcheck.summary` has `productBlocked: true` from a
    * finding that actually gates (B1). Paints readiness `status: "blocked"`.

@@ -14,7 +14,8 @@ import { getVersionFiles, isStoredCodeFileArray } from "@/lib/gen/version-manage
 import { detectIntegrationsFromVersionFiles } from "@/lib/gen/detect-integrations";
 import { getEngineVersionErrorLogsForCategories } from "@/lib/db/services/version-errors";
 import { getRunningProductPostcheckClaimForVersion } from "@/lib/db/services/product-postcheck-runs";
-import { getVersionById } from "@/lib/db/chat-repository-pg";
+import { getChat, getVersionById } from "@/lib/db/chat-repository-pg";
+import { inspectMarketDataSource, marketDataOrderForVersion } from "./market-data-order";
 import { loadPlaceholderKeySet } from "@/lib/gen/preview/env-local";
 import { getStoredProjectEnvVarMap } from "@/lib/projects/project-env-vars";
 import {
@@ -53,6 +54,7 @@ import {
   productPostcheckF3GateReason,
   type ProductPostcheckF3GateReason,
   type ProductPostcheckVerdict,
+  type ProductPostcheckVerdictLog,
 } from "@/lib/gen/verify/product-postcheck-verdict";
 import {
   matchesExactPreviewReadinessTuple,
@@ -111,6 +113,7 @@ export type Tier3ReadinessReason =
   | "version_files_unavailable"
   | "f3_parent_version_missing"
   | "integration_migration_required"
+  | "market_data_demo_only"
   | ProductPostcheckF3GateReason
   | "preview_not_ready"
   | "readiness_unavailable";
@@ -128,6 +131,7 @@ export type Tier3ReadinessResult =
   | { ready: false; ok: false; reason: "version_files_unavailable"; retryable: true }
   | { ready: false; ok: false; reason: "f3_parent_version_missing"; retryable: false }
   | { ready: false; ok: false; reason: "integration_migration_required"; retryable: false }
+  | { ready: false; ok: false; reason: "market_data_demo_only"; retryable: false }
   | { ready: false; ok: false; reason: "preview_not_ready"; retryable: true }
   | { ready: false; ok: false; reason: "readiness_unavailable"; retryable: true }
   | Tier3ProductPostcheckHold
@@ -194,7 +198,7 @@ export function md5FilesRevision(filesJson: string): string {
  */
 export async function readProductPostcheckVerdictForVersion(
   versionId: string,
-  options?: { claim?: { status?: string | null } | null },
+  options?: { claim?: { status?: string | null } | null; logs?: readonly ProductPostcheckVerdictLog[] },
 ): Promise<ProductPostcheckVerdictRead> {
   try {
     const claim =
@@ -204,7 +208,7 @@ export async function readProductPostcheckVerdictForVersion(
     if (interpretProductPostcheckClaim(claim) === "pending") {
       return { verdict: "pending", retryable: true };
     }
-    const logs = await getEngineVersionErrorLogsForCategories(versionId, [
+    const logs = options?.logs ?? await getEngineVersionErrorLogsForCategories(versionId, [
       PRODUCT_POSTCHECK_SUMMARY_CATEGORY,
       PRODUCT_POSTCHECK_SKIPPED_CATEGORY,
     ]);
@@ -458,6 +462,7 @@ export type CheckTier3ReadinessForVersionParams = {
 export async function checkTier3ReadinessForVersion(
   params: CheckTier3ReadinessForVersionParams,
 ): Promise<Tier3ReadinessResult> {
+  let parent: Awaited<ReturnType<typeof getVersionById>> = null;
   if (params.requireF2Parent) {
     const parentId =
       typeof params.parentVersionId === "string" ? params.parentVersionId.trim() : "";
@@ -465,7 +470,7 @@ export async function checkTier3ReadinessForVersion(
       return { ready: false, ok: false, reason: "f3_parent_version_missing", retryable: false };
     }
     try {
-      const parent = await getVersionById(parentId);
+      parent = await getVersionById(parentId);
       if (!parent) {
         return {
           ready: false,
@@ -524,6 +529,19 @@ export async function checkTier3ReadinessForVersion(
   const versionFiles = isStoredCodeFileArray(rawVersionFiles);
   if (!versionFiles || versionFiles.length === 0) {
     return { ready: false, ok: false, reason: "version_files_unavailable", retryable: true };
+  }
+  if (parent && inspectMarketDataSource(versionFiles) === "demo_only") {
+    // At F3 promotion compare the resulting files to the order of its actual F2
+    // parent. F2 readiness still allows the customer to start this build.
+    try {
+      const chat = await getChat(parent.chat_id);
+      if (!chat) return { ready: false, ok: false, reason: "readiness_unavailable", retryable: true };
+      if (marketDataOrderForVersion(chat.messages, parent, chat.quick_edit_version_ids)) {
+        return { ready: false, ok: false, reason: "market_data_demo_only", retryable: false };
+      }
+    } catch {
+      return { ready: false, ok: false, reason: "readiness_unavailable", retryable: true };
+    }
   }
   const currentContracts = resolveCurrentProviderIntentContracts({
     snapshot: params.orchestrationSnapshot,

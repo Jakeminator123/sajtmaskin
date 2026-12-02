@@ -4,8 +4,8 @@
  *
  * `questionShape` is measurement-only. It must never drive a short-circuit
  * or refuse a build: a missed footer request is worse than an extra
- * generation. Only `kind === "qa-or-score"` may skip codegen, and that
- * gate stays the existing conservative regex (QA hint + `?`, no change verb).
+ * generation. Only an unmarked legacy request may skip codegen on a
+ * `qa-or-score` result (QA hint + `?`, no change verb).
  */
 
 export type RequestKindClass =
@@ -82,6 +82,11 @@ const MULTI_CHANGE = [
 // like "Var ska jag lägga knappen?".
 const CHANGE_VERB =
   /(?<![\p{L}\p{N}_])(?:ändra|ändrar|ändring|byt|byter|byta|lägg(?:a|er)?|lägg\s+till|skapa(?:r|de|t)?|ta\s+bort|flytta(?:r|de|t)?|uppdatera(?:r|de|t)?|fixa(?:r|de|t)?|implementera(?:r|de|t)?)(?![\p{L}\p{N}_])/iu;
+
+// An edit can be followed by a question about the previous attempt. Match
+// these verbs as instructions, so “Hur rättar jag texten?” remains a question.
+const EDIT_INSTRUCTION =
+  /(?:^|[.!?;:\n]\s*)\s*(?:[-*]\s*)?(?:(?:kan|skulle)\s+(?:du|ni)(?:\s+kunna)?\s+|(?:please|can you|could you)\s+)?(?:rätta|ersätt|korrigera|ändra|byt|lägg till|ta bort|flytta|uppdatera|skapa|implementera|correct|replace|edit|fix|change|update|add|remove)\s+(?!(?:inte|mig|me)\s)/iu;
 
 // `visa` alone is ambiguous ("Visa mig sajtens poäng" asks for an
 // evaluation), but an explicit UI placement is an edit instruction. Keep the
@@ -189,7 +194,7 @@ function inspectRequestKindSignals(message: string): RequestKindSignals {
   return {
     hasQaHint: QA_HINT.test(message),
     hasQuestionMark: QUESTION_MARK.test(message),
-    hasChangeVerb: CHANGE_VERB.test(message) || looksLikeScoreDisplayEdit(message),
+    hasChangeVerb: CHANGE_VERB.test(message) || EDIT_INSTRUCTION.test(message) || looksLikeScoreDisplayEdit(message),
     hasScoreHint: SCORE_HINT.test(message),
   };
 }
@@ -260,7 +265,7 @@ function looksLikeMicroEdit(message: string): boolean {
 /**
  * Regex-only classifier. Conservative: returns `unclassified` when signals conflict or are weak.
  */
-export function classifyRequestKind(message: string): ClassifyRequestKindResult {
+export function classifyRequestKind(message: string, operation?: "build"): ClassifyRequestKindResult {
   const trimmed = message.trim();
   const signals = inspectRequestKindSignals(trimmed);
   if (!trimmed) {
@@ -286,7 +291,7 @@ export function classifyRequestKind(message: string): ClassifyRequestKindResult 
     return withSignals("multi-change", signals);
   }
 
-  if (looksLikeQaOrScore(signals)) {
+  if (operation !== "build" && looksLikeQaOrScore(signals)) {
     return withSignals("qa-or-score", signals);
   }
 

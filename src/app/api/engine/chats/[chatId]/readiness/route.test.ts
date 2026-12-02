@@ -23,6 +23,7 @@ const readAllowPlaceholdersInF3 = vi.hoisted(() => vi.fn());
 const resolveSelectedDossiersFromSnapshot = vi.hoisted(() => vi.fn());
 const settleStaleVerificationIfNeeded = vi.hoisted(() => vi.fn());
 const deriveTier3BuildSpecForVersion = vi.hoisted(() => vi.fn());
+const readProductPostcheckVerdictForVersion = vi.hoisted(() => vi.fn());
 const emit = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/db/client", () => ({ db: {}, dbConfigured: false }));
@@ -70,6 +71,7 @@ vi.mock("@/lib/gen/verify/settle-stale-verification", () => ({
 
 vi.mock("@/lib/integrations/tier3-readiness-gate", () => ({
   deriveTier3BuildSpecForVersion,
+  readProductPostcheckVerdictForVersion,
 }));
 
 const { GET } = await import("./route");
@@ -109,6 +111,7 @@ type ReadinessBody = {
       lifecycleStage?: string | null;
       hasRealBuildIntegrations?: boolean;
       productPostcheckBlocksF3?: boolean;
+      productPostcheckVerdict?: string;
       productPostcheckBlockedReason?: string | null;
     };
   };
@@ -137,6 +140,7 @@ describe("GET readiness — ReleaseGate paritet (A#25 / A#12)", () => {
     getEngineVersionErrorLogs.mockResolvedValue([]);
     createEngineVersionErrorLogs.mockResolvedValue(undefined);
     deriveTier3BuildSpecForVersion.mockResolvedValue({ requirements: [] });
+    readProductPostcheckVerdictForVersion.mockResolvedValue({ verdict: "pending", retryable: true });
   });
 
   it.each([
@@ -347,6 +351,21 @@ describe("GET readiness — ReleaseGate paritet (A#25 / A#12)", () => {
     const json = (await (await GET(req, ctx)).json()) as ReadinessBody;
 
     expect(json.readiness?.info.hasRealBuildIntegrations).toBeUndefined();
+  });
+
+  it("reports the outstanding feed as advisory and uses the selected version's F3 release verdict", async () => {
+    getEngineChatByIdForRequest.mockResolvedValue({ id: "chat_1", project_id: "proj_1", messages: [
+      { id: "u", role: "user", content: "Visa börskurser i realtid." }, { id: "a", role: "assistant", content: "Design" },
+    ] });
+    getPreferredVersion.mockResolvedValue({
+      id: "ver_1", chat_id: "chat_1", message_id: "a", lifecycle_stage: "design", verification_state: "passed", release_state: "promoted",
+    });
+    const { req, ctx } = readinessRequest();
+    const json = (await (await GET(req, ctx)).json()) as ReadinessBody;
+    expect(json.readiness?.info).toMatchObject({ hasRealBuildIntegrations: true, productPostcheckVerdict: "pending" });
+    expect(readProductPostcheckVerdictForVersion).toHaveBeenCalledWith("ver_1", { logs: [] });
+    expect(json.readiness?.warnings).toContainEqual(expect.objectContaining({ id: "market-data-order", severity: "warning" }));
+    expect(json.readiness?.blockers.map(item => item.id)).not.toContain("market-data-order");
   });
 
   it("rapporterar true när en härledd spec kräver riktiga byggnycklar", async () => {

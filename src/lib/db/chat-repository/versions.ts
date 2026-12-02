@@ -28,6 +28,7 @@ import {
 
 import { QuickEditBaseChangedError } from "@/lib/gen/quick-edit/types";
 import { rebindVersionRegistrySourceParts } from "@/lib/gen/context/version-registry-source";
+import { buildVersionOrderOriginPart, readVersionOrderOrigin } from "@/lib/gen/context/version-order-origin";
 
 const MAX_VERSION_INSERT_RETRIES = 3;
 
@@ -435,6 +436,15 @@ export async function addAssistantMessageAndUpdateExistingVersion(
     if (inheritedIds.length > 0) serverParts.push(buildInstructionDossierPart(versionId, inheritedIds));
     const designPlan = designPlanFromExactVersion(versionId, target, forkSource);
     if (designPlan) serverParts.push(buildVersionDesignPlanPart(versionId, designPlan));
+    // The version's message_id moves to the repair response. Keep its original
+    // customer turn reachable, even after several repairs or an intervening sibling.
+    const orderSource = target?.messageId ? target : forkSource;
+    const orderVersionId = target?.messageId ? versionId : forkSourceId;
+    if (orderVersionId && orderSource?.messageId) {
+      const origin = readVersionOrderOrigin(orderSource.uiParts, orderVersionId)
+        ?? { versionId: orderVersionId, messageId: orderSource.messageId };
+      serverParts.push(buildVersionOrderOriginPart(versionId, origin));
+    }
     const messageId = uuid();
     await tx.insert(engineMessages).values({
       id: messageId,
