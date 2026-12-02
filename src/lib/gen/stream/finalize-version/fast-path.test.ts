@@ -573,7 +573,9 @@ describe("complete candidate before semantic verification", () => {
     expect(result.content).not.toContain(deadUrl);
   });
 
-  it.each(["byt", "byt inte"])("scopes a gallery search and a separate hero instruction: %s", async (action) => {
+  it.each([
+    ["byt", true], ["byt inte", false], ["ändra", true], ["ändra inte", false],
+  ])("scopes a gallery search and a separate hero instruction: %s", async (action, replacesPhoto) => {
     const oldHero = "https://example.com/hero-saved.jpg";
     const newHero = "https://example.com/new.jpg";
     const order = "Behåll layouten. Ändra priset till 790 kr och sök en ny bild till galleriet och " + action + " hero till " + newHero;
@@ -595,7 +597,7 @@ describe("complete candidate before semantic verification", () => {
       const { content, path } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [prior] }));
       const photos = collectJsxImageSources({ name: path, content });
       expect(photos.map(photo => new URL(photo.url).pathname)).toEqual([
-        new URL(action === "byt" ? newHero : oldHero).pathname, "/photo-fresh-gallery", "/detail.jpg",
+        new URL(replacesPhoto ? newHero : oldHero).pathname, "/photo-fresh-gallery", "/detail.jpg",
       ]);
       expect(content).toContain("790 kr");
       expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(["/search/photos", "/photo-fresh-gallery"]);
