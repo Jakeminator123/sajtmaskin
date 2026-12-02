@@ -10,15 +10,16 @@ export type RequestKindGenerationKind = "init" | "followup";
  */
 export function logRequestKindClassification(params: {
   message: string;
-  submittedBuildOrder?: string;
+  operation?: "build";
   generationKind: RequestKindGenerationKind;
   chatId?: string | null;
 }): ReturnType<typeof classifyRequestKind> {
-  const result = classifyRequestKind(params.message, params.submittedBuildOrder);
+  const result = classifyRequestKind(params.message, params.operation);
   devLogAppend("in-progress", {
     type: "request.kind.classified",
     generationKind: params.generationKind,
     chatId: params.chatId ?? null,
+    ...(params.operation && { engineOperation: params.operation }),
     ...requestKindClassificationFields(result),
   });
   return result;

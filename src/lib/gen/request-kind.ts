@@ -4,8 +4,8 @@
  *
  * `questionShape` is measurement-only. It must never drive a short-circuit
  * or refuse a build: a missed footer request is worse than an extra
- * generation. Only `kind === "qa-or-score"` may skip codegen, and that
- * gate stays the existing conservative regex (QA hint + `?`, no change verb).
+ * generation. Only an unmarked legacy request may skip codegen on a
+ * `qa-or-score` result (QA hint + `?`, no change verb).
  */
 
 export type RequestKindClass =
@@ -265,7 +265,7 @@ function looksLikeMicroEdit(message: string): boolean {
 /**
  * Regex-only classifier. Conservative: returns `unclassified` when signals conflict or are weak.
  */
-export function classifyRequestKind(message: string, submittedBuildOrder?: string): ClassifyRequestKindResult {
+export function classifyRequestKind(message: string, operation?: "build"): ClassifyRequestKindResult {
   const trimmed = message.trim();
   const signals = inspectRequestKindSignals(trimmed);
   if (!trimmed) {
@@ -291,13 +291,7 @@ export function classifyRequestKind(message: string, submittedBuildOrder?: strin
     return withSignals("multi-change", signals);
   }
 
-  if (looksLikeQaOrScore(signals)) {
-    // The customer's conversational turn can be a question even after they
-    // submitted an explicit site edit. Inspect the submitted text, not the
-    // optimized prompt (which also includes engine instructions).
-    if (submittedBuildOrder && EDIT_INSTRUCTION.test(submittedBuildOrder)) {
-      return classifyRequestKind(submittedBuildOrder);
-    }
+  if (operation !== "build" && looksLikeQaOrScore(signals)) {
     return withSignals("qa-or-score", signals);
   }
 

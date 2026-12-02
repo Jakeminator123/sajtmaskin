@@ -341,6 +341,30 @@ describe("qa-or-score does not fall through into codegen", () => {
     vi.mocked(logRequestKindClassification).mockReturnValue({ kind: "qa-or-score" } as never);
   });
 
+  it.each([
+    ["composer build", { engineOperation: "build" }],
+    ["agent order from an older client", { buildOrder: {
+      originalCustomerPrompt: "Vad gick snett?", agentCustomerTurnId: "customer", agentActionId: "action",
+    } }],
+    ["integration build", { lifecycleStage: "integrations", parentVersionId: "design" }],
+  ])("sends a %s to the generator even when the classifier reports a question", async (_label, meta) => {
+    const input = { ...qaTurn(), parsedMeta: parseChatRequestMeta(meta) };
+    vi.mocked(resolveOrchestrationBase).mockResolvedValue({
+      resolvedScaffold: null, routePlan: { routes: [] },
+      preGenerationContracts: { contracts: { dataMode: "none", integrations: [], envVars: [] }, unresolvedDecisions: [] },
+      buildSpec: { qualityTarget: "standard", contextPolicy: "normal" },
+    } as never);
+    vi.mocked(finalizeOrchestrationPrompts).mockResolvedValue({
+      engineSystemPrompt: "build instructions", variantId: null, variantTemplateReferenceAttachments: [],
+    } as never);
+    vi.mocked(buildGenerationInputPackage).mockReturnValue({} as never);
+    vi.mocked(createOwnEnginePipelineAndGenerationStream).mockImplementation(() => { throw stopAtBoundary; });
+    await expect(runCodegenTurn(input)).rejects.toBe(stopAtBoundary);
+    expect(createOwnEnginePipelineAndGenerationStream).toHaveBeenCalledOnce();
+    expect(generateQaShortCircuitText).not.toHaveBeenCalled();
+    expect(buildQaShortCircuitStream).not.toHaveBeenCalled();
+  });
+
   it("persists one assistant answer and does not build", async () => {
     const input = qaTurn();
     vi.mocked(generateQaShortCircuitText).mockResolvedValue("Kort svar om parallax.");

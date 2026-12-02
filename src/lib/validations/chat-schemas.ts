@@ -34,6 +34,9 @@ const MAX_PROMPT_META_LABEL_CHARS = 200;
 
 const promptMetaSchema = z
   .object({
+    // The composer has already routed this send to code generation. Read-only
+    // questions use Sajtagent's chat endpoint.
+    engineOperation: z.literal("build").optional(),
     heroCorrectionSource: z.strictObject({
       versionId: z.string().min(1).max(128),
       filesRevision: z.string().regex(/^[0-9a-f]{32}$/),
@@ -76,7 +79,11 @@ const promptMetaSchema = z
     complexityHint: z.enum(["simple", "medium", "complex"]).optional(),
   })
   .partial()
-  .passthrough();
+  .passthrough()
+  .refine((meta) => !(meta.engineOperation === "build" && meta.planMode), {
+    path: ["engineOperation"],
+    message: "A build command cannot also request plan mode.",
+  });
 
 export const createChatSchema = z.object({
   message: z

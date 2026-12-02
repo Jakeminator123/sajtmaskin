@@ -56,4 +56,18 @@ describe("logRequestKindClassification", () => {
       }),
     );
   });
+
+  it("records the routed command even when the submitted text looks like a question", () => {
+    const result = logRequestKindClassification({
+      message: "Vad gick snett?",
+      operation: "build",
+      generationKind: "followup",
+    });
+
+    expect(result.kind).not.toBe("qa-or-score");
+    expect(devLogAppend).toHaveBeenCalledWith("in-progress", expect.objectContaining({
+      engineOperation: "build",
+      hasQuestionMark: true,
+    }));
+  });
 });

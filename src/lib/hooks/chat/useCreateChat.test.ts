@@ -269,7 +269,7 @@ describe("useCreateChat broken-stream handling", () => {
     const { result } = createHarness();
     await create(result);
     const body = JSON.parse(String(fetchMock.mock.calls[0][1].body));
-    expect(body.meta).toMatchObject({ heroChoice: hero, variantId: "showcase-bold", dossierIds: ["embla-carousel"] });
+    expect(body.meta).toMatchObject({ engineOperation: "build", heroChoice: hero, variantId: "showcase-bold", dossierIds: ["embla-carousel"] });
   });
 
   it.each(["light", "dark", "auto"] as const)("shows the chosen palette in the reloaded Deep Brief blueprint with %s mode and no server visibility metadata", async (colorMode) => {

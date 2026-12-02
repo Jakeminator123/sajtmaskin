@@ -41,6 +41,7 @@ function metaBoolOrNull(meta: unknown, key: string): boolean | null {
 }
 
 export interface ParsedChatRequestMeta {
+  engineOperation?: "build";
   buildOrder?: AgentBuildOrder;
   originalCustomerPrompt?: string;
   initBuildChoices?: InitBuildChoicesMeta;
@@ -110,8 +111,12 @@ export function parseChatRequestMeta(meta: unknown): ParsedChatRequestMeta {
   const { scaffoldMode, scaffoldId } = extractScaffoldSettingsFromMeta(meta);
   const buildMethod = normalizeBuildMethod(metaString(meta, "buildMethod"));
   const buildOrder = parseAgentBuildOrder((meta as { buildOrder?: unknown } | null)?.buildOrder);
+  const planMode = metaBool(meta, "planMode");
+  // An older Sajtagent client identifies a submitted build with its order.
+  const isBuild = !planMode && (metaString(meta, "engineOperation") === "build" || Boolean(buildOrder));
 
   const parsed: ParsedChatRequestMeta = {
+    ...(isBuild && { engineOperation: "build" }),
     ...(buildOrder && { buildOrder, originalCustomerPrompt: buildOrder.originalCustomerPrompt }),
     modelTier: metaString(meta, "modelTier"),
     buildMethod,
@@ -125,7 +130,7 @@ export function parseChatRequestMeta(meta: unknown): ParsedChatRequestMeta {
     promptSourceKind: metaString(meta, "promptSourceKind"),
     promptSourceTechnical: metaBool(meta, "promptSourceTechnical"),
     promptSourcePreservePayload: metaBool(meta, "promptSourcePreservePayload"),
-    planMode: metaBool(meta, "planMode"),
+    planMode,
     appProjectId: extractAppProjectIdFromMeta(meta),
     scaffoldMode,
     scaffoldId,

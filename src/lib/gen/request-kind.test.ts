@@ -50,9 +50,9 @@ describe("classifyRequestKind", () => {
   });
 
   it("detects qa-or-score without imperative edit verbs", () => {
-    expect(classifyRequestKind("Vad gick snett?", "Ändra titeln i omslagsillustrationen.").kind).not.toBe("qa-or-score");
-    expect(classifyRequestKind("Vad gick snett?", "Förklara varför titeln blev fel.").kind).toBe("qa-or-score");
-    expect(classifyRequestKind("Vad gick snett?", "Förklara hur jag kan ändra rubriken.").kind).toBe("qa-or-score");
+    expect(classifyRequestKind("Vad gick snett?").kind).toBe("qa-or-score");
+    expect(classifyRequestKind("Vad gick snett?", "build").kind).not.toBe("qa-or-score");
+    expect(classifyRequestKind("Varför står det fortfarande fel titel på bilden?", "build").kind).not.toBe("qa-or-score");
     expect(classifyRequestKind("Hur promptar jag för parallax?").kind).toBe("qa-or-score");
     expect(classifyRequestKind("Ge ett betyg på designen?").kind).toBe("qa-or-score");
   });

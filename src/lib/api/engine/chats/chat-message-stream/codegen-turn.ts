@@ -242,15 +242,18 @@ export async function runCodegenTurn(params: {
       "Jag kunde inte verifiera källan i en tidigare version. Beskriv vad du vill återställa eller öppna rätt version i versionshistoriken. Den aktuella sajten är kvar som den var.",
     );
   }
+  const operation = parsedMeta.lifecycleStage === "integrations" ? "build" : parsedMeta.engineOperation;
   const requestKindResult = hasFollowUpBase
     ? logRequestKindClassification({
-        message: followUpIntentMessage,
-        submittedBuildOrder: parsedMeta.buildOrder ? message : undefined,
+        message: parsedMeta.buildOrder ? message : followUpIntentMessage,
+        operation,
         generationKind: "followup",
         chatId,
       })
     : null;
-  if (requestKindResult?.kind === "qa-or-score") {
+  // Only an unmarked legacy send lets text choose the answer-only path. A
+  // submitted build remains a build even if the classifier reports a question.
+  if (operation !== "build" && requestKindResult?.kind === "qa-or-score") {
     devLogAppend("in-progress", {
       type: "request.kind.shortcircuit",
       chatId,

@@ -221,6 +221,7 @@ export function createHttpEngineClient(options: HttpEngineClientOptions): BugHun
           // createChat succeeds.
           ...(projectId ? { projectId } : {}),
           meta: {
+            engineOperation: "build",
             promptSourceKind: "oc-debug",
             ...(appProjectId ? { appProjectId } : {}),
           },
@@ -243,6 +244,7 @@ export function createHttpEngineClient(options: HttpEngineClientOptions): BugHun
           thinking: false,
           imageGenerations: false,
           meta: {
+            engineOperation: "build",
             promptSourceKind: "oc-debug",
             // Build the follow-up FROM the version the harness just settled, not
             // the server's latest/preferred one (Bugbot HIGH). Sent as an
