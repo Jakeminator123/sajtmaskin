@@ -989,6 +989,35 @@ describe("buildExportableProject", () => {
     expect(assembled.some(({ path }) => path.startsWith("app/") || path === "src/app/layout.tsx")).toBe(false);
   });
 
+  it.each(["app", "src/app"])("fills a missing %s root layout without altering its grouped child layout", (root) => {
+    const layout = {
+      path: `${root}/(public)/layout.tsx`,
+      content: "// The app layout owns <html><body></body></html>.\nexport default function Layout({ children }) { return <section>{children}</section>; }",
+      language: "tsx",
+    };
+    const page = { path: `${root}/(public)/page.tsx`, content: "export default () => <main>Ateljén</main>", language: "tsx" };
+    const assembled = buildCompleteProject([layout, page]);
+    const rootLayout = assembled.find((file) => file.path === `${root}/layout.tsx`);
+    expect(rootLayout?.content).toContain("<html");
+    expect(rootLayout?.content).toContain("<body");
+    expect(assembled).toContainEqual(layout);
+    expect(assembled).toContainEqual(page);
+  });
+
+  it.each([
+    ["jsx", "export default function Layout({ children }) { return <html><body>{children}</body></html>; }"],
+    ["ts", 'import { createElement as h } from "react"; export default function Layout({ children }) { return h("html", null, h("body", null, children)); }'],
+  ])("keeps a complete grouped %s root layout without a second document", (extension, content) => {
+    const layout = {
+      path: `app/(public)/layout.${extension}`,
+      content,
+      language: extension,
+    };
+    const page = { path: "app/(public)/page.jsx", content: "export default () => <main>Ateljén</main>", language: "jsx" };
+    const assembled = buildCompleteProject([layout, page]);
+    expect(assembled.filter((file) => /\/layout\./.test(file.path))).toEqual([layout]);
+  });
+
   // Codex P2 on #594, ownership rule: a TEMPLATE-authored `.env.local` (not
   // pipeline-authored) is the repo's own file and must pass through verbatim —
   // never be replaced by the placeholder envelope.

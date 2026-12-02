@@ -919,6 +919,15 @@ function uiComponentStem(filename: string): string {
     .toLowerCase();
 }
 
+function providesDocumentMarkup(content: string): boolean {
+  const source = content.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/[^\n]*/gm, "");
+  const jsxDocument = /<html[\s>]/i.test(source) && /<\/html>/i.test(source) &&
+    /<body[\s>]/i.test(source) && /<\/body>/i.test(source);
+  const reactDocument = /\b(?:createElement|h)\(\s*["']html["']/.test(source) &&
+    /\b(?:createElement|h)\(\s*["']body["']/.test(source);
+  return jsxDocument || reactDocument;
+}
+
 export function buildCompleteProject(
   generatedFiles: CodeFile[],
   uiComponents?: Array<{ filename: string; content: string }>,
@@ -934,7 +943,9 @@ export function buildCompleteProject(
   // The baseline can fill a missing layout. Any existing supported extension
   // already owns that route entry.
   const rootLayout = `${appRoot}/layout.tsx`;
-  const hasRootLayout = findAppRouterRootFiles(generatedFiles, "layout").length > 0;
+  const hasRootLayout = findAppRouterRootFiles(generatedFiles, "layout").some(({ path, content }) =>
+    path.replace(/\\/g, "/").startsWith(`${appRoot}/layout.`) || providesDocumentMarkup(content),
+  );
   if (hasRootLayout) baselineOwnedStems.delete(`${appRoot}/layout`);
 
   // Stems for which a canonical replacement is actually available to inject.
