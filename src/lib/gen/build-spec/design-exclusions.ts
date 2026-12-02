@@ -17,9 +17,10 @@ export function proposesBooking(value: unknown): boolean {
 // feature of this website. Instructions and CTA copy still need projection.
 const DESCRIPTIVE_FIELDS = new Set(["oneSentencePitch", "tagline", "targetAudience", "purpose", "metaDescription", "projectTitle", "siteName", "heading", "bullets"]);
 const UI_INSTRUCTION = /(?<!\p{L})(?:knapp\p{L}*|cta|button|widget|(?:boknings|booking |reservation )form\p{L}*|lägg till|skapa|placera|implementera|visa|add|create|implement|show|display|place|enable)(?!\p{L})/iu;
+const BOOKING_CONTROL_LABEL = /^(?:boknings(?:knapp(?:en)?|kalender(?:n)?|formulär(?:et)?)|(?:booking|reservation) (?:button|calendar|form)|cal\.com)[.!]?$/iu;
 // In a pitch, recognize CTA copy both on its own and after an introductory
 // label. A guest-facing promise can qualify the action ("kan enkelt boka").
-const BOOKING_CTA = /(?:^|:\s*)[“”"«»']?(?:boka|reservera|book|reserve)\s/iu;
+const BOOKING_CTA = /(?:^|:\s*)[“”"«»']?(?:boka|reservera|book|reserve)(?:\s|[.!?]?$)/iu;
 const VISITOR_BOOKING = /(?<!\p{L})(?:besökare|gäster|kunder|du|visitors|guests|customers|you)\s+(?:kan|ska|can|should)\s+(?:[\p{L}-]+\s+){0,4}(?:boka|reservera|book|reserve)(?!\p{L})/iu;
 const BOOKING_VERB = /(?<!\p{L})(?:boka|reservera|book|reserve)(?!\p{L})/iu;
 const WEB_DESTINATION = /(?<!\p{L})(?:på (?:webben|(?:vår |den här )?(?:webbplats(?:en)?|hemsida(?:n)?|sajt(?:en)?))|här på sidan|online|on (?:this|our|the) (?:website|site))(?!\p{L})/iu;
@@ -28,7 +29,7 @@ const COPY_CLAUSES = /(?<=[.!?;])\s+|\n+|(?:\s+[–—-]\s+|,\s*|\s+(?:och|and)\
 const OWNED_FIELDS = new Set(["brandName", "path", "avoid", "customerIntent", "requestedCapabilities", "designCompositions"]);
 
 function isBookingInterfaceCopy(sentence: string) {
-  if (UI_INSTRUCTION.test(sentence) || BOOKING_CTA.test(sentence)) return true;
+  if (UI_INSTRUCTION.test(sentence) || BOOKING_CTA.test(sentence) || BOOKING_CONTROL_LABEL.test(sentence)) return true;
   return !EXTERNAL_CUSTOMER.test(sentence) &&
     (VISITOR_BOOKING.test(sentence) || (BOOKING_VERB.test(sentence) && WEB_DESTINATION.test(sentence)));
 }
