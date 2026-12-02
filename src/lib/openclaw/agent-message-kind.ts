@@ -18,11 +18,18 @@ export interface AgentMessageKindInput {
   kind?: AgentMessageKind | null;
 }
 
+export const POST_BUILD_DIGEST_PREFIX = "[Byggresultat]";
+
+export function isPostBuildDigestTurn(message: AgentMessageKindInput): boolean {
+  return message.role === "user" && classifyAgentMessage(message) === "internal" &&
+    message.content.trimStart().startsWith(POST_BUILD_DIGEST_PREFIX);
+}
+
 /** Prefix → statusrad. Ordningen spelar ingen roll; prefixen är disjunkta. */
 const INTERNAL_TURN_LABELS: ReadonlyArray<{ prefix: string; label: string }> = [
   { prefix: "[Automatisk fortsättning]", label: "Sajtagenten läser byggresultatet" },
   { prefix: "[Automatisk väckning]", label: "Sajtagenten förbereder nästa steg" },
-  { prefix: "[Byggresultat]", label: "Sajtagenten tittar på den nya versionen" },
+  { prefix: POST_BUILD_DIGEST_PREFIX, label: "Sajtagenten tittar på den nya versionen" },
   { prefix: "[Filinnehåll]", label: "Sajtagenten läser filer" },
 ];
 
