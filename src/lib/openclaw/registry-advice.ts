@@ -90,7 +90,7 @@ export function registryAdvicePrompt(kind: "compare" | "decline", includeTypogra
     "Läs varje föreslagen post med shadcn__read_registry_item innan du jämför den. Om läsverktyget är uppskjutet, anropa tool_search med query exakt \"shadcn__read_registry_item\" och anropa dess returnerade verktygs-ID med dispatch_action och { id } för varje post.",
     "Skriv varje registeralternativ på en egen numrerad rad med exakt ett ID från läsningen. Sajtagenten visar titel, beskrivning och förhandsbild utifrån den lästa posten.",
     "En tom träff från tool_search gäller verktygskatalogen. Säg att en passande post saknas först efter ett riktigt svar från shadcn__search_registry med tom items-lista för ett tillgängligt register.",
-    "Om verktyget svarar att registret är otillgängligt, börja med 'Registret gick inte att nå'. Om registret faktiskt saknar träffar, börja med 'Registret gav inga träffar'. Följ med ett konkret eget råd i vanlig text utan register-ID eller bilder.",
+    "Om verktyget anger det efterfrågade registret i unavailableRegistries, börja med 'Registret gick inte att nå'. Om registret faktiskt saknar träffar, börja med 'Registret gav inga träffar'. Följ med ett konkret eget råd i vanlig text utan register-ID eller bilder.",
     ...(includeTypography ? [
       "Kunden frågar även om typsnitt. Lägg sist en egen rad på formen 'TYPSNITT: <familjenamn>' med bara ett konkret typsnitt som passar uppdraget. Valet hålls skilt från registret och sajtens sparade typsnitt prioriteras.",
     ] : []),
