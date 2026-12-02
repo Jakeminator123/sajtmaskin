@@ -30,6 +30,7 @@ import {
   STRONG_ECOMMERCE_INTENT,
 } from "@/lib/builder/domain-keywords";
 import { outsidePageSubject } from "@/lib/builder/page-subject";
+import { EXCLUDE_PIANO_AFTER_PLAYABILITY } from "@/lib/builder/playable-piano-intent";
 import { uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import {
   CLAUSE_BOUNDARY_RE,
@@ -125,6 +126,7 @@ export const NEEDS_3D_PATTERNS: RegExp[] = [
   /\b(3d|three\.?js|webgl|mesh|orb|sphere|particle|three-fiber|@react-three|drei|3d-?model)\b/i,
   /\b(3d[-\s]?(canvas|scene|scen)|webgl[-\s]?(canvas|scene)|three[-\s]?(canvas|scene))\b/i,
   /\b3d[a-zåäö-]+\b/i,
+  /(?<![\p{L}\p{N}_])tre[-\s]*dimensionell(?:a|t)?(?![\p{L}\p{N}_])/iu,
   /\b(rotat.*?3d|tilt|perspect.*?card|floating.*?object)\b/i,
   /\b(gltf|glb|usegltf)\b/i,
 ];
@@ -368,9 +370,10 @@ const RULES: CapabilityRule[] = [
   {
     key: "needsGame",
     patterns: [
-      /(?:^|[^\p{L}\p{N}])(?:spel|tv-?spel|minigame|mini-?game|game|playable|arcade|pacman|pac-man|platformer|snake|tetris|quiz.?game|interactive.?game)(?=[^\p{L}\p{N}]|$)/iu,
+      // A playable piano is an instrument; separate game words still match.
+      new RegExp(String.raw`(?:^|[^\p{L}\p{N}])(?:spel|tv-?spel|minigame|mini-?game|game|playable${EXCLUDE_PIANO_AFTER_PLAYABILITY}|arcade|pacman|pac-man|platformer|snake|tetris|quiz.?game|interactive.?game)(?=[^\p{L}\p{N}]|$)`, "iu"),
       uWordRegex("platformer-?spel|pac-?man-?spel|pacmanspel|snake-?spel|tetris-?spel|quiz-?spel|arkadspel|minispel", "iu"),
-      /(?:^|[^\p{L}\p{N}])(?:spelbar|interaktivt spel|interactive canvas game|playable canvas)(?=[^\p{L}\p{N}]|$)/iu,
+      new RegExp(String.raw`(?:^|[^\p{L}\p{N}])(?:spelbar${EXCLUDE_PIANO_AFTER_PLAYABILITY}|interaktivt spel|interactive canvas game|playable canvas)(?=[^\p{L}\p{N}]|$)`, "iu"),
     ],
   },
   {

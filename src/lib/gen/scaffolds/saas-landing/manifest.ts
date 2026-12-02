@@ -11,6 +11,7 @@ export const saasLandingManifest: ScaffoldManifest = {
   structureProfile: "multi-section-marketing",
   contentProfile: "saas-growth",
   features: ["pricing", "feature-grid", "comparison", "cta"],
+  optionalDossierIds: ["content-comparison"],
   allowedBuildIntents: ["website", "template"],
   tags: ["saas", "software", "platform", "pricing", "subscription", "dashboard", "product", "b2b"],
   promptHints: [
