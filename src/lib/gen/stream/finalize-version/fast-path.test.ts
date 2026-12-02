@@ -763,6 +763,42 @@ describe("complete candidate before semantic verification", () => {
     expect(content).toContain('className="object-left h-80"');
   });
 
+  it.each(["caption link", "sibling link"])("keeps matched photo attribution in a figure with a %s", async (linked) => {
+    const url = "https://images.unsplash.com/photo-owned?w=1000";
+    const credit = `<span data-stock-photo-credit="${url}">Foto: Linje</span>`;
+    const link = '<a href="/sizes">Mått</a>';
+    const picture = `<figure><img data-stock-photo-role="hero" src="${url}" alt="Verkstaden" />${credit}${linked === "caption link" ? `<figcaption>${link}</figcaption>` : link}</figure>`;
+    const request = photoFollowUp("Ändra priset till 790 kr.", renderFixture(picture));
+    const { content, path } = resultPage(await runFinalizeFastPath({
+      ...params("followup"), ...request, previousFiles: [renderFixture(picture, "690 kr")],
+    }));
+    const [image] = collectJsxImageSources({ name: path, content }, { includeStockSlots: true });
+    expect(image.url).toBe(url);
+    expect(image.stockSlot?.credit?.source).toBe(url);
+    expect(content).toContain("Foto: Linje");
+    expect(content).toContain(link);
+    expect(content).toContain("790 kr");
+  });
+
+  it.each([true, false])("restores every saved source to its prior slot, with explicit roles: %s", async (hasRoles) => {
+    const hero = { url: "https://example.com/hero.jpg", alt: "Huvudbild", crop: "object-left" };
+    const gallery = { url: "https://example.com/gallery.jpg", alt: "Galleribild", crop: "object-right" };
+    const picture = (slot: string, image: typeof hero, recolor = false) =>
+      `<figure id="slot-${slot}" className="${recolor ? "bg-blue-100" : "bg-white"}"><img ${hasRoles ? `data-stock-photo-role="${slot}"` : ""} src="${image.url}" alt="${image.alt}" className="${image.crop}" /></figure>`;
+    const prior = renderFixture(picture("hero", hero) + picture("gallery-lead", gallery), "690 kr");
+    const candidate = renderFixture(picture("hero", gallery, true) + picture("gallery-lead", hero, true));
+    const request = photoFollowUp("Ändra priset till 790 kr.", candidate);
+    const { content, path } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [prior] }));
+    const images = collectJsxImageSources({ name: path, content }, { includeStockSlots: true });
+    expect(images.map(({ url, alt, stockSlot }) => [url, alt, stockSlot?.role])).toEqual([
+      [hero.url, hero.alt, hasRoles ? "hero" : undefined],
+      [gallery.url, gallery.alt, hasRoles ? "gallery-lead" : undefined],
+    ]);
+    expect(content).toContain("790 kr");
+    expect(content).toMatch(/id="slot-hero"[^>]*><img[^>]*object-left/);
+    expect(content).toMatch(/id="slot-gallery-lead"[^>]*><img[^>]*object-right/);
+  });
+
   it("preserves an attached standalone credit through copy edits and clears it after a replacement or removal", async () => {
     const orderId = "Dwu85P9SOIk";
     const fetchMock = vi.fn(async (input: string | URL) => {

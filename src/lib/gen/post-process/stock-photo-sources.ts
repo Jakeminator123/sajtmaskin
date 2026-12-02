@@ -278,11 +278,12 @@ export function preserveCopyEditPhotos(
       const bySource = available.filter(({ url }) => url === ref.url);
       const byAlt = ref.alt ? available.filter(({ alt }) => alt === ref.alt) : [];
       const byRole = role ? available.filter((item) => photoRole(item) === role) : [];
-      const byContainer = ref.stockSlot.containerKey
-        ? available.filter((item) => item.stockSlot.containerKey === ref.stockSlot.containerKey)
+      const frameKey = ref.stockSlot.frameCrop?.key ?? ref.stockSlot.containerKey;
+      const byContainer = frameKey
+        ? available.filter(({ stockSlot }) => (stockSlot.frameCrop?.key ?? stockSlot.containerKey) === frameKey)
         : [];
       const singleton = nextSlots.length === 1 ? available : [];
-      const saved = [bySource, byAlt, byRole, byContainer, singleton]
+      const saved = [byRole, byContainer, bySource, byAlt, singleton]
         .find((candidates) => candidates.length === 1)?.[0];
       if (!saved) continue;
       used.add(saved);
