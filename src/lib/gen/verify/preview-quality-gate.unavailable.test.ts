@@ -194,6 +194,9 @@ describe("runQualityGateChecks — incomplete verify response", () => {
     { name: "tsconfig.json", content: '{"compilerOptions":{"checkJs":true}}' },
     { name: "packages/core/tsconfig.build.json", content: "{}" },
     { name: "jsconfig.json", content: '{"compilerOptions":{"checkJs":true}}' },
+    { name: "jsconfig.json", content: '{"compilerOptions":{"checkJs" /* documented */ : true,},}' },
+    { name: "jsconfig.json", content: '{"extends": "./client-settings.json"}' },
+    { name: "jsconfig.json", content: '{"compilerOptions":' },
     { name: "next.config.mjs", content: "export default { typescript: { tsconfigPath: 'types.json' } }" },
     { name: "components/Pure.js", content: "// @ts-check\nconst n = 1;" },
     { name: "package.json", content: '{"dependencies":{"next":"16.4.6"},"devDependencies":{"typescript":"5.9.3"}}' },
@@ -213,6 +216,39 @@ describe("runQualityGateChecks — incomplete verify response", () => {
       expect.objectContaining({ checks: ["typecheck"] }),
     );
     expect(gate.firstFailureCheck).toBe("typecheck");
+  });
+
+  it("allows a normal JS build for alias-only JSONC", async () => {
+    runPreviewHostQualityGate.mockResolvedValue(okResponse([passedResult("build")]));
+    await runQualityGateChecks({
+      ...baseParams,
+      files: [...jsNextFiles, { name: "jsconfig.json", content: '{"compilerOptions": {// aliases\n"baseUrl":".",},}' }],
+      checks: ["typecheck"],
+    });
+    expect(runPreviewHostQualityGate).toHaveBeenCalledWith(
+      expect.objectContaining({ checks: ["build"] }),
+    );
+  });
+
+  it.each([false, true])("uses a temporary tsconfig only with declared TypeScript (%s)", async (hasTypescript) => {
+    const jsconfig = '{"compilerOptions":{"checkJs" /* documented */ : true}}';
+    const packageJson = JSON.stringify({
+      dependencies: { next: "16.4.6" },
+      devDependencies: hasTypescript ? { typescript: "5.9.3" } : {},
+    });
+    const files = [
+      ...jsNextFiles.filter((entry) => entry.name !== "package.json"),
+      { name: "package.json", content: packageJson },
+      { name: "jsconfig.json", content: jsconfig },
+    ];
+    runPreviewHostQualityGate.mockResolvedValue(okResponse([passedResult("typecheck")]));
+    await runQualityGateChecks({ ...baseParams, files, checks: ["typecheck"] });
+    const sentFiles = runPreviewHostQualityGate.mock.calls[0][0].filesJson;
+    expect(sentFiles["jsconfig.json"]).toBe(jsconfig);
+    expect(sentFiles["tsconfig.json"]).toBe(
+      hasTypescript ? JSON.stringify({ extends: "./jsconfig.json" }) : undefined,
+    );
+    expect(files.some((file) => file.name === "tsconfig.json")).toBe(false);
   });
 
   it("keeps an early-return install failure as a real failure, not unavailable", async () => {

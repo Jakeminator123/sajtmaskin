@@ -23,6 +23,7 @@ import { hasTraversalSegment } from "@/lib/utils/path-utils";
 import { getServerEnv } from "@/lib/env";
 import { isAffirmativeEnvValue } from "@/lib/env-affirmative";
 import { parsePackageJsonRecord } from "@/lib/gen/validation/package-tree-compat";
+import { parseConfigFileTextToJson } from "typescript";
 
 export type QualityGateCheckResult = {
   check: string;
@@ -85,6 +86,33 @@ export const QUALITY_GATE_COMMANDS: Record<QualityGateCheck, string> = {
   build: "node ./node_modules/next/dist/bin/next build",
 };
 
+function jsconfigTypecheckIntent(path: string, content: string): "none" | "requested" | "unknown" {
+  const { config, error } = parseConfigFileTextToJson(path, content);
+  if (error || !config || typeof config !== "object" || Array.isArray(config)) return "unknown";
+  return config.compilerOptions?.checkJs === true || "extends" in config ? "requested" : "none";
+}
+
+function filesForVerifyWorkspace(
+  filesJson: Record<string, string>,
+  checks: readonly QualityGateCheck[],
+): Record<string, string> {
+  const jsconfig = filesJson["jsconfig.json"];
+  if (!checks.includes("typecheck") || "tsconfig.json" in filesJson || !jsconfig ||
+    jsconfigTypecheckIntent("jsconfig.json", jsconfig) !== "requested") {
+    return filesJson;
+  }
+  const pkg = parsePackageJsonRecord(filesJson["package.json"] ?? "");
+  const dependencies = {
+    ...(pkg?.dependencies as Record<string, unknown>),
+    ...(pkg?.devDependencies as Record<string, unknown>),
+  };
+  if (typeof dependencies.typescript !== "string" || !dependencies.typescript.trim()) return filesJson;
+
+  // The host's plain `tsc --noEmit` only discovers tsconfig.json. Point it at
+  // the authored JS config in the disposable verify workspace.
+  return { ...filesJson, "tsconfig.json": JSON.stringify({ extends: "./jsconfig.json" }) };
+}
+
 export function resolveProjectQualityGateChecks(
   checks: readonly QualityGateCheck[],
   filesJson: Record<string, string>,
@@ -114,7 +142,7 @@ export function resolveProjectQualityGateChecks(
   const hasTypeScriptIntent = files.some(([path, content]) =>
     /\.(?:tsx?|mts|cts)$/i.test(path) ||
     /(?:^|\/)tsconfig(?:\.[^/]+)?\.json$/i.test(path) ||
-    (/(?:^|\/)jsconfig\.json$/i.test(path) && /"checkJs"\s*:\s*true\b/.test(content)) ||
+    (/(?:^|\/)jsconfig\.json$/i.test(path) && jsconfigTypecheckIntent(path, content) !== "none") ||
     (/^next\.config\.(?:mjs|cjs|js)$/.test(path) && /\btsconfigPath\b/.test(content)) ||
     (/\.(?:jsx?|mjs|cjs)$/i.test(path) && /@ts-check\b/.test(content)),
   );
@@ -220,7 +248,7 @@ export async function runQualityGateChecks(params: {
   const verify = await runPreviewHostQualityGate({
     chatId: params.chatId,
     versionId: params.versionId,
-    filesJson,
+    filesJson: filesForVerifyWorkspace(filesJson, checks),
     checks,
     verifyDeadlineEpochMs: params.verifyDeadlineEpochMs,
   });
