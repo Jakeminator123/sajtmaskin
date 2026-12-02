@@ -133,6 +133,7 @@ export async function runPreflightPhase(params: {
   previousFiles?: CodeFile[];
   formReplacement?: import("@/lib/gen/context/customer-form-replacement").CustomerFormReplacement;
   structuralEdits?: readonly import("@/lib/builder/customer-intent").CustomerStructuralEdit[];
+  focusedIllustration?: import("@/lib/gen/context/focused-illustration").FocusedIllustration;
   /** Same resolved base as `previousFiles`. See `FinalizeParams.previousVersionId`. */
   previousVersionId?: string | null;
   /** Keys from that same base row. When set, skip any version re-read. */
@@ -172,6 +173,7 @@ export async function runPreflightPhase(params: {
     orchestrationContract,
     previousFiles,
     structuralEdits,
+    focusedIllustration,
     previousVersionId,
     previousSelectedDossierEnvKeys,
     onProgress,
@@ -197,6 +199,7 @@ export async function runPreflightPhase(params: {
     resolvedScaffold,
     previousFiles,
     ...(structuralEdits?.length ? { structuralEdits } : {}),
+    ...(focusedIllustration && { focusedIllustration }),
     selectedDossiers,
     preservedDossiers,
     removedDossiers,

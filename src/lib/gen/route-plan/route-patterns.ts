@@ -22,6 +22,8 @@ export type RoutePatternEntry = {
   intent: string;
   /** Dedicated feature pages whose automatic plans depend on this capability. */
   requiresCapability?: string;
+  /** Other explicit exclusions that also block this page. */
+  excludedByCapabilities?: readonly string[];
   equivalentPaths?: string[];
 };
 
@@ -72,7 +74,8 @@ export const WEBSITE_ROUTE_PATTERNS: RoutePatternEntry[] = [
   { match: /\b(testimonial|reviews|recensioner|omdömen)\b/i, path: "/testimonials", name: "Testimonials", intent: "Show social proof and customer outcomes." },
   { match: /\b(shop|store|butik|products|product|catalog|katalog)\b/i, path: "/products", name: "Products", intent: "Show product catalog or product overview." },
   { match: /\b(cart|varukorg)\b/i, path: "/cart", name: "Cart", requiresCapability: "ecommerce", equivalentPaths: ["/varukorg"], intent: "Show selected products before checkout." },
-  { match: /\b(checkout|kassa)\b/i, path: "/checkout", name: "Checkout", requiresCapability: "ecommerce", equivalentPaths: ["/kassa"], intent: "Complete the purchase flow." },
+  { match: /\b(checkout|kassa)\b/i, path: "/checkout", name: "Checkout", requiresCapability: "ecommerce",
+    excludedByCapabilities: ["payments"], equivalentPaths: ["/kassa"], intent: "Complete the purchase flow." },
 ];
 
 export const APP_ROUTE_PATTERNS: RoutePatternEntry[] = [
@@ -88,6 +91,7 @@ export const APP_ROUTE_PATTERNS: RoutePatternEntry[] = [
 
 export function getExcludedFeatureRoutePaths(capabilities: readonly string[]): Set<string> {
   return new Set(WEBSITE_ROUTE_PATTERNS
-    .filter((pattern) => pattern.requiresCapability && capabilities.includes(pattern.requiresCapability))
+    .filter((pattern) => (pattern.requiresCapability && capabilities.includes(pattern.requiresCapability)) ||
+      pattern.excludedByCapabilities?.some((capability) => capabilities.includes(capability)))
     .flatMap((pattern) => [pattern.path, ...(pattern.equivalentPaths ?? [])]));
 }

@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import type { VersionHeroReceipt } from "@/lib/builder/version-hero-receipt";
+import type { VersionCustomerRenderReceipt } from "@/lib/builder/version-customer-render-receipt";
 import {
   partitionErrorLogsByPass,
   selectActiveErrorLogs,
@@ -36,6 +37,7 @@ type VersionDiagnosticsLog = {
 };
 
 type DiagnosticsSummary = {
+  customerRenderReceipt?: VersionCustomerRenderReceipt;
   heroReceipt?: VersionHeroReceipt;
   heroCorrectionRevision?: string;
   heroCorrectionSource?: { versionId: string; filesRevision: string; versionNumber: number };
@@ -71,6 +73,21 @@ const heroStatusLabels = {
   verified: "Verifierat",
   mismatch: "Avviker",
   unverified: "Kan ej verifieras",
+};
+
+const customerRenderStatusLabels = {
+  passed: "Verifierat",
+  mismatch: "Avviker",
+  unverified: "Obekräftat",
+};
+
+const customerRenderBehaviorLabels = {
+  motion: "Rörelseeffekt",
+  control: "Filter eller annan interaktiv kontroll",
+  framer_motion: "Framer Motion för rörelseeffekten",
+  illustration_text: "Synlig text i markerad illustration",
+  illustration_replacement: "Borttagen tidigare illustrationstext",
+  illustration_interaction: "Interaktion i markerad illustration",
 };
 
 function formatHeroOrder(order: VersionHeroReceipt["requested"]) {
@@ -488,6 +505,24 @@ export function VersionDiagnosticsDialog({
           ) : null}
         </div>
 
+        {currentSummary?.customerRenderReceipt && (
+          <section aria-label="Kontroll av din beställning" className="rounded-md border px-3 py-2 text-sm">
+            <h3 className="font-semibold">Kontroll av din beställning</h3>
+            <p>
+              {currentSummary.customerRenderReceipt.behaviors.length ? "Samlat resultat" : "Sparat kontrollresultat"}
+              {" · "}{customerRenderStatusLabels[currentSummary.customerRenderReceipt.status]}
+            </p>
+            {currentSummary.customerRenderReceipt.behaviors.length > 0 && (
+              <ul className="mt-1 space-y-1">
+                {currentSummary.customerRenderReceipt.behaviors.map(({ kind, route, status }) => (
+                  <li key={kind + route}>
+                    {customerRenderBehaviorLabels[kind]} {route && route !== "/" && `på ${route}`} · {customerRenderStatusLabels[status]}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
         {currentSummary?.heroReceipt && (
           <section aria-label="Ditt heroval" className="rounded-md border px-3 py-2 text-sm">
             <h3 className="font-semibold">Ditt heroval</h3>

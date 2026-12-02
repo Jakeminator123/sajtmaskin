@@ -30,9 +30,11 @@ import {
   STRONG_ECOMMERCE_INTENT,
 } from "@/lib/builder/domain-keywords";
 import { outsidePageSubject } from "@/lib/builder/page-subject";
-import { EXCLUDE_PIANO_AFTER_PLAYABILITY } from "@/lib/builder/playable-piano-intent";
+import { permitsStorefrontGuidance } from "@/lib/builder/domain-inference";
+import { PLAYABLE_GAME_ORDER_PATTERNS } from "@/lib/builder/playable-game-intent";
 import { uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import {
+  CHECKOUT_FLOW_TERMS,
   CLAUSE_BOUNDARY_RE,
   hasNegatedAuthIntent,
   hasNegatedBackendIntent,
@@ -367,15 +369,7 @@ const RULES: CapabilityRule[] = [
       /\b(form|contact.?form|booking.?form|boka.?bord|survey|questionnaire|formulär|kontaktformulär|wizard.?form|multi.?step.?form)\b/i,
     ],
   },
-  {
-    key: "needsGame",
-    patterns: [
-      // A playable piano is an instrument; separate game words still match.
-      new RegExp(String.raw`(?:^|[^\p{L}\p{N}])(?:spel|tv-?spel|minigame|mini-?game|game|playable${EXCLUDE_PIANO_AFTER_PLAYABILITY}|arcade|pacman|pac-man|platformer|snake|tetris|quiz.?game|interactive.?game)(?=[^\p{L}\p{N}]|$)`, "iu"),
-      uWordRegex("platformer-?spel|pac-?man-?spel|pacmanspel|snake-?spel|tetris-?spel|quiz-?spel|arkadspel|minispel", "iu"),
-      new RegExp(String.raw`(?:^|[^\p{L}\p{N}])(?:spelbar${EXCLUDE_PIANO_AFTER_PLAYABILITY}|interaktivt spel|interactive canvas game|playable canvas)(?=[^\p{L}\p{N}]|$)`, "iu"),
-    ],
-  },
+  { key: "needsGame", patterns: PLAYABLE_GAME_ORDER_PATTERNS },
   {
     key: "needsEcommerce",
     patterns: [
@@ -465,7 +459,14 @@ export function inferCapabilities(message: string): InferredCapabilities {
   // needsEcommerce had no negation guard (unlike payments/auth/backend), so a
   // prompt like "en butik utan varukorg/betalning" still inferred Ecommerce
   // and dragged in cart/checkout scaffolding (prod chat 8bf59f13, 2026-07-01).
-  if (visualOnlyFollowUp || hasNegatedEcommerceIntent(prompt)) result.needsEcommerce = false;
+  const excludesCartAndCheckout = isTermFullyNegated(prompt, uWordRegex("cart|varukorg(?:en)?|kundvagn(?:en)?")) &&
+    isTermFullyNegated(prompt, CHECKOUT_FLOW_TERMS);
+  const storefrontRequested = !excludesCartAndCheckout && permitsStorefrontGuidance(prompt, false, undefined);
+  if (visualOnlyFollowUp || (hasNegatedEcommerceIntent(prompt) && !storefrontRequested)) {
+    result.needsEcommerce = false;
+  } else if (storefrontRequested) {
+    result.needsEcommerce = true;
+  }
   if (visualOnlyFollowUp || hasNegatedBackendIntent(prompt)) {
     result.needsDatabase = false;
     result.needsDataUI = false;
@@ -659,12 +660,12 @@ export function buildCapabilityHints(
   }
   if (caps.needsCharts) {
     lines.push(
-      "- **Charts/data visualization requested**: Use Recharts with shadcn ChartContainer. Provide realistic mock data (10-12 points).",
+      "- **Charts/data visualization requested**: Choose the measure and comparison the visitor needs. Use Recharts with shadcn ChartContainer for interactive charts. Plot the supplied values and units; label sample data as demo when the order calls for a demonstration.",
     );
   }
   if (caps.needsCarousel) {
     lines.push(
-      "- **Carousel/slider requested**: Use shadcn Carousel (wraps embla-carousel-react). Add embla-carousel-autoplay for auto-rotation.",
+      "- **Carousel/slider requested**: shadcn Carousel wraps embla-carousel-react. Keep the active item, caption and previous/next controls usable by touch and keyboard. Enable autoplay only for a requested automated sequence, with pause and reduced-motion support.",
     );
   }
   if (caps.needsPremiumVisuals) {
@@ -715,7 +716,7 @@ export function buildCapabilityHints(
   }
   if (caps.needsAppShell) {
     lines.push(
-      "- **App shell requested**: Use a sidebar + top-bar layout with shadcn Sheet/Sidebar. Include settings, account, and navigation affordances. Dashboards typically combine Chart, Table, Progress, and Skeleton for loading states.",
+      "- **App shell requested**: Organize the workspace around the user's primary task, the items they work on and the action or decision they take. Choose navigation, density and mobile controls for those items. Use charts for measured trends, a comparison view for alternatives, or an ordered collection for browsing when those serve the task. Include account or settings screens only when called for by the order or route plan.",
     );
   }
   if (caps.needsDataUI) {

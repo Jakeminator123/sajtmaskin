@@ -10,14 +10,16 @@ export interface RestaurantMenuGroup {
 }
 
 export function RestaurantMenuList({
+  id,
   title,
   groups,
 }: {
+  id?: string;
   title: string;
   groups: readonly RestaurantMenuGroup[];
 }) {
   return (
-    <section aria-label={title} data-sajtmaskin-registry-menu="@sajtmaskin/restaurant-menu-list" className="mx-auto max-w-4xl px-5 py-12 sm:px-8 sm:py-16">
+    <section id={id} aria-label={title} data-sajtmaskin-registry-menu="@sajtmaskin/restaurant-menu-list" className="mx-auto max-w-4xl px-5 py-12 sm:px-8 sm:py-16">
       <h2 className="text-3xl font-semibold sm:text-4xl">{title}</h2>
       <div className="mt-8 grid gap-x-12 gap-y-10 sm:grid-cols-2">
         {groups.map((group) => (

@@ -1,6 +1,10 @@
-import type { CustomerStructuralEdit } from "@/lib/builder/customer-intent";
+import ts from "typescript";
+import { customerPreservesContactForm, readGroundedContactLinks, type CustomerStructuralEdit } from "@/lib/builder/customer-intent";
+import { normalizeTelephone } from "@/lib/builder/customer-contact-order";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import type { CodeFile } from "../parser";
+import { normalizeFilePath, resolveLocalImportPath } from "../preview/utils";
+import { findFocusedIllustration, focusedIllustrationTextMatches, sameIllustrationSource, type FocusedIllustration } from "./focused-illustration";
 import {
   buildStructuralSnapshot, isConfirmedMarkup, normalizeStructuralReference, readConfirmedMarkupImageSource,
   readConfirmedMarkupText, type StructuralElement, type StructuralOccurrence,
@@ -15,7 +19,7 @@ export interface DroppedElementWarning {
 
 const ACTION_WORDS = {
   remove: uWordRegex("ta bort|plocka bort|stryk|avlägsna|utelämna|remove|delete|drop|omit"),
-  replace: uWordRegex("ersätt|byt ut|byt .+ (?:till|mot)|replace|swap|ta bort .+ och (?:visa|lägg in)|remove .+ and (?:show|add)"),
+  replace: uWordRegex("ersätt|byt ut|byt .+ (?:till|mot)|replace|swap|ta bort .+ och (?:visa|lägg in)|remove .+ and (?:show|add)|i stället för|istället för|instead of"),
   move: uWordRegex("flytta|bryt ut|lyft ut|move|extract"),
 };
 const NEGATED_ACTION = uWordRegex("ta inte bort|byt inte|ersätt inte|flytta inte|" +
@@ -27,7 +31,7 @@ const INNER_CONTENT = uWordRegex(
 );
 const ORDER_TARGET = {
   video: /(?:video|film|trailer|youtube|vimeo)/iu,
-  form: /(?:formulär|\p{Zs}form(?:\P{L}|$))/iu,
+  form: /formulär|(?<!\p{L})form(?!\p{L})/iu,
   "visual-3d": /(?:3d|canvas|three|scen|modell)/iu,
   iframe: /iframe/iu,
   audio: /(?:audio|ljud|musikspelare)/iu,
@@ -57,12 +61,12 @@ function instanceReferences(value: string): string[] {
   return [...new Set([text, stem, ...aliases].filter(Boolean))];
 }
 
-function pageRoute(reference: string): string {
-  const value = reference.trim().toLowerCase();
+export function resolveStructuralEditRoute(reference: string): string {
+  const value = reference.trim();
   if (value.startsWith("/")) return value.replace(/\/+$/, "") || "/";
   const clean = normalizeStructuralReference(reference);
   if (/^(startsida(?:n)?|homepage|home page|home|front page)$/.test(clean)) return "/";
-  return "/" + clean.replace(/sida(?:n)?$| page$/, "").replace(/\s+/g, "-");
+  return "/" + clean.replace(/sida(?:n)?$| page$/, "").trim().replace(/\s+/g, "-");
 }
 
 function kindMatches(element: StructuralOccurrence, kind: CustomerStructuralEdit["kind"]): boolean {
@@ -86,20 +90,30 @@ function nearestSection(element: StructuralOccurrence): readonly string[] {
   return element.markup.section.length ? element.markup.section : element.context.section;
 }
 
-function resolveTarget(before: StructuralSnapshot, edit: CustomerStructuralEdit): StructuralTarget | null {
+export function resolveStructuralEditTarget(before: StructuralSnapshot, edit: CustomerStructuralEdit): StructuralTarget | null {
   const { action, evidence, instance, kind } = edit;
-  if (!ACTION_WORDS[action].test(evidence) || NEGATED_ACTION.test(evidence) ||
+  const contactLinks = readGroundedContactLinks(edit);
+  if ((contactLinks ? customerPreservesContactForm(evidence) : !ACTION_WORDS[action].test(evidence)) || NEGATED_ACTION.test(evidence) ||
       INNER_CONTENT.test(evidence) || !ORDER_TARGET[kind].test(evidence)) {
     return null;
   }
-  const routeScope = edit.route ? pageRoute(edit.route) : null;
+  const routeScope = edit.route ? resolveStructuralEditRoute(edit.route) : null;
   const selectors = instance ? instanceReferences(instance) : [];
+  if (contactLinks) {
+    const identity = selectors[0]?.replace(/^(?:(?:the )?(?:contact )?form (?:for|in)|(?:kontakt)?formular(?:et)? (?:for|i)) /u, "")
+      .replace(/ (?:contact )?form$/u, "");
+    if (identity) selectors.push(identity);
+    if (/^(?:the )?(?:kontakt(?:s)?\s?formular(?:et)?|contact form)$/u.test(selectors[0] ?? "")) {
+      selectors.push("kontakt", "contact");
+    }
+  }
   const matches = before.occurrences.filter((element) => {
-    if (!kindMatches(element, kind) || !element.route || (routeScope && element.route !== routeScope)) {
+    if (!kindMatches(element, kind) || !element.route || (routeScope && element.route !== routeScope) ||
+        (contactLinks && element.markup.searchForm)) {
       return false;
     }
     const anchors = [...element.markup.anchors, ...element.markup.scopes, ...element.context.anchors,
-      ...element.context.scopes, element.route];
+      ...element.context.scopes, ...(contactLinks ? [] : [element.route])];
     return !selectors.length || GENERIC_INSTANCE[kind].test(selectors[0]) ||
       selectors.some((selector) => anchors.some((anchor) => referenceMatches(anchor, selector)));
   });
@@ -174,6 +188,7 @@ function replacementPresent(target: StructuralTarget, before: StructuralSnapshot
       if (scope.length) return scopeMatches([...item.regions, ...context.regions], scope);
       return context.chain.includes(element.context.path) && !item.section.length && !context.section.length;
     }).map((item) => ({
+      href: item.href,
       imageSource: readConfirmedMarkupImageSource(context, item),
       text: readConfirmedMarkupText(context, item),
     })));
@@ -191,6 +206,12 @@ function replacementPresent(target: StructuralTarget, before: StructuralSnapshot
       remaining.set(value, count - 1);
       return false;
     });
+  }
+  const contactLinks = readGroundedContactLinks(target.edit);
+  if (contactLinks) {
+    const addedLinks = addedEvidence(({ href, text }) => href ? [JSON.stringify([href, text.trim()])] : []);
+    return addedLinks.includes(JSON.stringify(["tel:" + normalizeTelephone(contactLinks.phone), contactLinks.phone])) &&
+      addedLinks.includes(JSON.stringify(["mailto:" + contactLinks.email, contactLinks.email]));
   }
   const emails = request.match(EMAIL) ?? [];
   const phones = (request.match(PHONE) ?? []).map((phone) => phone.replace(/\D/g, ""));
@@ -229,18 +250,38 @@ function assessStructuralChanges(
   before: StructuralSnapshot,
   after: StructuralSnapshot,
   edits: readonly CustomerStructuralEdit[],
+  focusedIllustration?: FocusedIllustration,
 ): { dropped: StructuralOccurrence[]; unresolved: number } {
-  const targets = edits.map((edit) => resolveTarget(before, edit));
+  const targets = edits.map((edit) => resolveStructuralEditTarget(before, edit));
   const completed = new Set<StructuralTarget>();
   const matched = new Set<StructuralOccurrence>();
   const stillPresent = new Set<StructuralOccurrence>();
 
+  const focusBefore = focusedIllustration && findFocusedIllustration(before, focusedIllustration);
+  const focusAfter = focusedIllustration && findFocusedIllustration(after, focusedIllustration);
+  const focusSource = focusBefore && before.occurrences.find(({ context, markup }) =>
+    context === focusBefore.context && markup === focusBefore.markup);
+  const protectSiblingSvg = (old: StructuralOccurrence) => old.kind === "svg-block" && old !== focusSource &&
+    old.route === focusBefore?.route && old.context.path === focusBefore?.context.path && !targets.some((entry) => entry?.element === old);
+  const missingFocusedResult = focusSource && (!focusAfter || focusAfter.route !== focusSource.route ||
+    (focusedIllustration && !sameIllustrationSource(focusSource, focusAfter) &&
+      !focusedIllustrationTextMatches(focusAfter, focusedIllustration)));
+  if (focusSource && focusAfter && !missingFocusedResult && !targets.some((entry) => entry?.element === focusSource)) {
+    const next = after.occurrences.find(({ context, markup }) => context === focusAfter.context && markup === focusAfter.markup);
+    // The DOM selection authorizes this exact slot only. The existing pairing
+    // and render-edge checks still protect its siblings and other routes.
+    stillPresent.add(focusSource);
+    if (next) matched.add(next);
+  }
+
   for (const old of before.occurrences) {
+    if (stillPresent.has(old) || (old === focusSource && missingFocusedResult)) continue;
     const matchingPath = after.occurrences.filter((next) =>
       sameFileLocation(old, next) && !matched.has(next));
     const peers = before.occurrences.filter((other) => sameFileLocation(old, other));
     const target = targets.find((entry) => entry?.element === old);
     const inPlace = matchingPath.find((next) => sameInstance(old, next) &&
+      (!protectSiblingSvg(old) || sameIllustrationSource(old, next)) &&
       (peers.filter((peer) => sameInstance(peer, old)).length === 1 ||
         (sameInvocation(old, next) && (!nearestSection(old).length ||
           scopeMatches(nearestSection(old), nearestSection(next))))));
@@ -253,7 +294,8 @@ function assessStructuralChanges(
   // Match exact instances first so a changed source cannot claim another
   // unchanged video. A content edit in a shared file needs a unique location.
   for (const old of before.occurrences) {
-    if (stillPresent.has(old) || targets.some((entry) => entry?.element === old)) continue;
+    if (stillPresent.has(old) || (old === focusSource && missingFocusedResult) || protectSiblingSvg(old) ||
+        targets.some((entry) => entry?.element === old)) continue;
     const peers = before.occurrences.filter((peer) => sameFileLocation(old, peer));
     const matchingPath = after.occurrences.filter((next) => sameFileLocation(old, next) && !matched.has(next));
     const matchingSection = matchingPath.filter((next) => sameSectionInvocation(old, next));
@@ -268,9 +310,14 @@ function assessStructuralChanges(
   const dropped: StructuralOccurrence[] = [];
   for (const old of before.occurrences) {
     if (stillPresent.has(old)) continue;
+    if (old === focusSource && missingFocusedResult) {
+      dropped.push(old);
+      continue;
+    }
     const target = targets.find((entry) => entry?.element === old);
     if (target?.edit.action === "move" || !target) {
       const moved = after.occurrences.find((next) => !matched.has(next) &&
+        (!protectSiblingSvg(old) || sameIllustrationSource(old, next)) &&
         matchingDestination(old, next, target?.edit.destination));
       if (moved) {
         matched.add(moved);
@@ -298,11 +345,48 @@ function assessStructuralChanges(
   return { dropped: dropped.filter((element) => !belongsToCompletedScene(element)), unresolved: edits.length - completed.size };
 }
 
+/**
+ * Keep module edits in sync with a rejected file. Either snapshot may
+ * contain the dependency, for example when an old import is being removed.
+ */
+function buildImportRelationships(...snapshots: ReadonlyMap<string, ProjectFile>[]) {
+  const imports = new Map<string, Set<string>>();
+  const importers = new Map<string, Set<string>>();
+  const addEdge = (graph: Map<string, Set<string>>, from: string, to: string) => {
+    const linked = graph.get(from) ?? new Set<string>();
+    linked.add(to);
+    graph.set(from, linked);
+  };
+  for (const snapshot of snapshots) {
+    const byPath = new Map([...snapshot.values()].map((file) => [normalizeFilePath(file.path), file]));
+    for (const { path, content } of snapshot.values()) {
+      if (!/\.[cm]?[jt]sx?$/i.test(path)) continue;
+      for (const { fileName } of ts.preProcessFile(content, true, true).importedFiles) {
+        const resolved = resolveLocalImportPath(byPath, path, fileName);
+        if (!resolved) continue;
+        const target = byPath.get(resolved)!.path;
+        addEdge(imports, path, target);
+        addEdge(importers, target, path);
+      }
+    }
+  }
+  return [imports, importers];
+}
+
+function pathsReachableFrom(roots: Iterable<string>, edges: ReadonlyMap<string, Set<string>>) {
+  const seen = new Set(roots);
+  for (const path of seen) {
+    for (const linked of edges.get(path) ?? []) seen.add(linked);
+  }
+  return seen;
+}
+
 /** A named move needs equivalent JSX on the same route and a real render edge. */
 export function detectDroppedElements(
   previousFiles: readonly ProjectFile[],
   newFiles: readonly ProjectFile[],
   edits: readonly CustomerStructuralEdit[] = [],
+  focusedIllustration?: FocusedIllustration,
 ): DroppedElementWarning[] {
   const previous = new Map(previousFiles.map((file) => [file.path, file]));
   const emitted = new Map(newFiles.filter((file) => file.content !== previous.get(file.path)?.content)
@@ -311,11 +395,17 @@ export function detectDroppedElements(
   const cache = new Map();
   const before = buildStructuralSnapshot(previousFiles, cache);
   const rejected = new Map<string, StructuralElement[]>();
+  // Syntax repair may have removed the attempted import. New SVG helpers in a
+  // marked edit still need an importer that survived the structural merge.
+  const svgHelpers = focusedIllustration ? [...emitted.values()].filter(({ path, content }) =>
+    !previous.has(path) && /^(?:src\/)?components\/.+\.[jt]sx$/i.test(path) && /<svg[\s>]/i.test(content))
+    .map(({ path }) => path) : [];
+  let importRelationships: ReturnType<typeof buildImportRelationships> | undefined;
   for (;;) {
     const merged = new Map(previous);
     for (const [path, file] of emitted) merged.set(path, file);
     const after = buildStructuralSnapshot([...merged.values()], cache);
-    const { dropped } = assessStructuralChanges(before, after, edits);
+    const { dropped } = assessStructuralChanges(before, after, edits, focusedIllustration);
     const failed = new Map<string, StructuralElement[]>();
     for (const { context, kind, label } of dropped) {
       // An omitted component file can still disappear when its JSX invocation
@@ -326,6 +416,29 @@ export function detectDroppedElements(
         elements.push({ kind, label });
         failed.set(source, elements);
       }
+    }
+    const remainingHelpers = svgHelpers.filter((path) => emitted.has(path));
+    if (!failed.size && !remainingHelpers.length) break;
+    if (failed.size < emitted.size) {
+      importRelationships ??= buildImportRelationships(previous, merged);
+      const directlyRejected = [...failed.keys()];
+      for (const edges of importRelationships) {
+        for (const path of pathsReachableFrom(directlyRejected, edges)) {
+          if (previous.has(path) && emitted.has(path) && !failed.has(path)) failed.set(path, []);
+        }
+      }
+      const relatedNew = new Set(importRelationships.flatMap((edges) => [...pathsReachableFrom(directlyRejected, edges)])
+        .filter((path) => emitted.has(path) && !previous.has(path)));
+      for (const path of remainingHelpers) relatedNew.add(path);
+      const surviving = new Map(merged);
+      for (const path of failed.keys()) {
+        const old = previous.get(path);
+        if (old) surviving.set(path, old);
+        else surviving.delete(path);
+      }
+      const [survivingImports] = buildImportRelationships(surviving);
+      const needed = pathsReachableFrom([...surviving.keys()].filter((path) => !relatedNew.has(path)), survivingImports);
+      for (const path of relatedNew) if (!needed.has(path) && !failed.has(path)) failed.set(path, []);
     }
     if (!failed.size) break;
     for (const [path, elements] of failed) {

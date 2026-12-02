@@ -204,6 +204,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
     /** Actual resolved file source, separate from the F3 anchor and minor-version group. */
     sourceVersionId?: string | null;
     sourceFilesRevision?: string | null;
+    contactFormEdit?: import("@/lib/builder/customer-intent").CustomerStructuralEdit;
     /** When the caller requires the source to remain the preferred chat head. */
     requirePreferredQuickEditBase?: boolean;
     instructionDossierSelection?: { selectedIds: unknown; removedCapabilities: unknown };
@@ -326,7 +327,11 @@ export async function addAssistantMessageAndCreateDraftVersion(
       : [];
     if (sourceId && source && isVersionSnapshotRevision(sourceRevision) &&
         source.filesRevision === sourceRevision && source.versionNumber < version.version_number) {
-      serverParts.push(buildVersionSnapshotSourcePart(version.id, { versionId: sourceId, filesRevision: sourceRevision }));
+      serverParts.push(buildVersionSnapshotSourcePart(version.id, {
+        versionId: sourceId, filesRevision: sourceRevision, contactFormEdit: options.contactFormEdit,
+      }));
+    } else if (options.contactFormEdit) {
+      throw new Error("Contact form replacement source changed while saving");
     }
     const selected = options.instructionDossierSelection;
     const forkSourceId = exactIntegrationForkSource(source);

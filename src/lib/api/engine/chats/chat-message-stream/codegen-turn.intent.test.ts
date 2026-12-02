@@ -129,6 +129,7 @@ describe("codegen consumes the same effective metadata without late promotion", 
   it("passes historical excerpts only to codegen and leaves the active base intact", async () => {
     const input = params("audit");
     const request = "Sätt tillbaka loggan och behåll de nya navigatorknapparna";
+    const originalCustomerPrompt = "Återställ bara loggan och låt navigeringen vara.";
     const previousFiles = [{ path: "components/header.tsx", content: "<nav>Two buttons</nav>", language: "tsx" }];
     const olderFiles = [{ ...previousFiles[0], content: '<nav><img src="/logo.svg" /></nav>' }];
     const activeRevision = "a".repeat(32);
@@ -157,6 +158,7 @@ describe("codegen consumes the same effective metadata without late promotion", 
       ...input,
       message: request,
       followUpIntentMessage: request,
+      originalCustomerPrompt,
       optimizedMessage: "## Current Project Files\n" + previousFiles[0].content + "\n\n" + request,
       hasFollowUpBase: true,
       previousVersionId: "current",
@@ -173,6 +175,7 @@ describe("codegen consumes the same effective metadata without late promotion", 
     expect(generated.pipeline.prompt).toContain('src="/logo.svg"');
     expect(generated.pipeline.prompt).toContain("<nav>Two buttons</nav>");
     expect(generated.pipeline.prompt.endsWith(request)).toBe(true);
+    expect(generated.rawPrompt).toBe(originalCustomerPrompt);
     expect(generated.previousVersionId).toBe("current");
     expect(generated.previousFilesRevision).toBe(activeRevision);
     expect(generated.previousFiles).toBe(previousFiles);
@@ -180,6 +183,45 @@ describe("codegen consumes the same effective metadata without late promotion", 
       expect.objectContaining({ prompt: expect.not.stringContaining("/logo.svg") }),
     );
   });
+  it.each([false, true])("clarifies an unverified historical restore with unrelated history=%s", async (unrelatedHistory) => {
+    const actual = await vi.importActual<typeof import("./qa-short-circuit")>("./qa-short-circuit");
+    vi.mocked(buildQaShortCircuitStream).mockImplementationOnce(actual.buildQaShortCircuitStream);
+    vi.mocked(addMessage).mockResolvedValueOnce(undefined as never);
+    const input = {
+      ...params("audit"),
+      hasFollowUpBase: true,
+      previousVersionId: "current",
+      previousFilesRevision: "a".repeat(32),
+      followUpIntentMessage: "Återställ header från en tidigare version och behåll ändringen i sidfoten.",
+      versionExcerptBudget: 600,
+    };
+    if (unrelatedHistory) {
+      const historicalRevision = "b".repeat(32);
+      const currentPage = { path: "app/page.tsx", language: "tsx",
+        content: "export default () => <><header>Ny logo</header><footer>Ny adress</footer></>" };
+      input.previousFiles = [currentPage];
+      input.existingVersionsForChat = [
+        { id: "current", chat_id: input.chatId, message_id: "m-current", version_number: 2,
+          files_revision: input.previousFilesRevision, files_json: JSON.stringify([currentPage]) } as Version,
+        { id: "older", chat_id: input.chatId, version_number: 1, files_revision: historicalRevision,
+          files_json: JSON.stringify([{ ...currentPage, content: currentPage.content.replace("Ny adress", "Gammal adress") }]) } as Version,
+      ];
+      input.engineChat.messages.push({
+        chat_id: input.chatId, id: "m-current", role: "assistant", content: "Ändrade sidfoten.", token_count: null, created_at: "",
+        ui_parts: [buildVersionSnapshotSourcePart("current", { versionId: "older", filesRevision: historicalRevision })],
+      });
+    }
+
+    const response = await runCodegenTurn(input);
+    const body = await response.text();
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    expect(body).toContain("Jag kunde inte verifiera källan i en tidigare version");
+    expect(body).toContain('"versionId":null');
+    expect(addMessage).toHaveBeenCalledWith(input.chatId, "assistant", expect.stringContaining("Den aktuella sajten är kvar"));
+    expect(resolveOrchestrationBase).not.toHaveBeenCalled();
+    expect(createOwnEnginePipelineAndGenerationStream).not.toHaveBeenCalled();
+  });
+
   it.each([120, 1800])("preserves the original followup deadline with resolved env budget %is", async (seconds) => {
     resolvedEngineBudget.seconds = seconds;
     vi.spyOn(Date, "now").mockReturnValue(120_000);

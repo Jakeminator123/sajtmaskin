@@ -244,7 +244,9 @@ describe("buildTurnSummary", () => {
       previousFiles: previous,
       rejectedStructural: [{ file: "components/hero.tsx" }],
     });
-    expect(summary).toContain("Jag behöll den tidigare versionen av hero.tsx");
+    expect(summary).toContain("Jag sparade de delar av ändringen som kunde genomföras.");
+    expect(summary).toContain("Jag utelämnade ändringarna i hero.tsx");
+    expect(summary).not.toContain("Klart");
   });
 
   it("says so when nothing changed", () => {
@@ -459,7 +461,7 @@ describe("composePersistedAssistantContent", () => {
       rebuiltContent: `${EXPLANATION}\n\n${repaired}`,
       ...receipt,
     });
-    expect(turnSummary).toContain("behöll den tidigare versionen av page.tsx");
+    expect(turnSummary).toContain("utelämnade ändringarna i page.tsx");
     expect(turnSummary).not.toContain("inga filer behövde ändras");
     expect(content.trimEnd().endsWith(turnSummary as string)).toBe(true);
     expect(times(content, EXPLANATION)).toBe(1);

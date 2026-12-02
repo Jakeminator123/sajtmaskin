@@ -2,6 +2,7 @@
 
 import { INSPECT_BRIDGE_MESSAGE } from "@/lib/builder/inspect-bridge-feature";
 import { dispatchInspectCaptureEvent } from "@/lib/builder/inspect-events";
+import { readInspectSvgTarget, type InspectSvgTarget } from "@/lib/builder/inspect-svg-target";
 import type { BridgeSectionCandidate } from "@/lib/builder/section-analyzer";
 import {
   matchCapturedElement,
@@ -38,6 +39,7 @@ export type BridgeElement = {
   nearestHeading?: string | null;
   /** From `data-sajtmaskin-source` when the preview annotates DOM nodes. */
   sourcePath?: string | null;
+  svgTarget?: InspectSvgTarget;
   rect?: BridgeRect;
   viewport?: { w: number; h: number };
   /** Faktisk klickpunkt i viewport-koordinater (B-fix #164/#197). */
@@ -134,6 +136,7 @@ export function dispatchBridgeInspectPoint(pick: BridgePick, previewUrl: string 
   const yPercent = Number(((click.y / vh) * 100).toFixed(2));
   const sourcePath = match?.item.filePath || element.sourcePath || null;
   const sourceLine = match?.item.lineNumber ?? null;
+  const svgTarget = readInspectSvgTarget(element.svgTarget);
   const matchHint = sourcePath
     ? ` → ${sourcePath}${sourceLine != null ? `:${sourceLine}` : ""}`
     : "";
@@ -158,6 +161,7 @@ export function dispatchBridgeInspectPoint(pick: BridgePick, previewUrl: string 
       nearestHeading: element.nearestHeading ?? null,
       sourcePath,
       sourceLine,
+      ...(svgTarget && { svgTarget }),
     },
     source: "local",
   });

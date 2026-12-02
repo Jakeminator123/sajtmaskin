@@ -96,10 +96,13 @@ export interface DesignReferenceAsset {
   kind: "figma" | "image";
   label: string;
   note?: string;
+  url?: string;
+  purpose?: string;
 }
 
 export interface DynamicContextOptions {
   intent: BuildIntent;
+  explicitStorefront?: boolean;
   brief?: Brief | null;
   themeOverride?: ThemeColors | null;
   imageGenerations?: boolean;

@@ -16,6 +16,7 @@ export type UnsplashSearchFailReason =
 export type UnsplashPhoto = {
   rawUrl: string;
   description: string;
+  altDescription?: string;
   width: number;
   height: number;
   downloadLocation?: string;
@@ -59,6 +60,7 @@ function parsePhoto(photo: PhotoResponse | null): UnsplashPhoto | null {
   return {
     rawUrl: rawUrl.href,
     description: [photo.description, photo.alt_description].filter(Boolean).join(" "),
+    altDescription: photo.alt_description?.trim() || undefined,
     width: photo.width ?? 0,
     height: photo.height ?? 0,
     downloadLocation: photo.links?.download_location,
@@ -88,9 +90,10 @@ async function requestPhotos(
   try {
     const res = await fetch(`https://api.unsplash.com${path}`, apiOptions(accessKey, 8_000));
     if (!res.ok) {
+      if (res.status === 429 || (res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0"))
+        return { photos: [], failReason: "rate_limited" };
       if (res.status === 401 || res.status === 403)
         return { photos: [], failReason: "invalid_key_or_unauthorized" };
-      if (res.status === 429) return { photos: [], failReason: "rate_limited" };
       return { photos: [], failReason: "network_or_provider_error" };
     }
     const photos = select(await res.json()).flatMap((data) => parsePhoto(data) ?? []);

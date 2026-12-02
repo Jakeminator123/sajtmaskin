@@ -294,6 +294,9 @@ describe("complete candidate before semantic verification", () => {
     { label: "a request for a choir outside in a park", originalPrompt: "Visa en kör under repetition utomhus i en park.", subject: "outdoor choir rehearsal in a park", expectsPhoto: false },
     { label: "a slot that excludes the catalogue photo's setting", originalPrompt: "Visa en kör under repetition.", subject: "choir rehearsal", avoid: "church indoor", expectsPhoto: false },
     { label: "an explicit setting exclusion missing from a slot", originalPrompt: "Visa en kör under en repetition. Ingen kyrka eller inomhusbild.", subject: "choir rehearsal", expectsPhoto: false },
+    { label: "an explicit people exclusion missing from a slot", originalPrompt: "Visa en körs repetitionsrum. Inga människor på bilderna.", subject: "choir rehearsal room", expectsPhoto: false },
+    { label: "a Swedish adult exclusion for English catalogue metadata", originalPrompt: "Visa en kör under repetition i en kyrka, utan vuxna.", subject: "choir rehearsal room", expectsPhoto: false },
+    { label: "a negated rehearsal subject missing from a slot", originalPrompt: "Visa lokalen. Ingen bild av en kör som repeterar.", subject: "choir rehearsal room", expectsPhoto: false },
     { label: "a request for indoor rehearsal without an outdoor photo", originalPrompt: "Visa en kör under en repetition, utan utomhusbild.", subject: "indoor choir rehearsal", expectsPhoto: true },
   ])("scopes the verified open photo to $label", async ({ originalPrompt, expectsPhoto, brokenSource, subject, avoid }) => {
     const fetchMock = vi.fn(async (input: string | URL, options?: RequestInit) => {
@@ -332,6 +335,7 @@ describe("complete candidate before semantic verification", () => {
       } else {
         expect(photo).toBeUndefined();
         expect(content).not.toContain("data-stock-photo-frame");
+        expect(content).toContain('data-stock-photo-fallback="graphic"');
       }
       expect(fetchMock.mock.calls.map(([url]) => new URL(url).hostname))
         .toEqual(expectsPhoto || brokenSource ? ["api.unsplash.com", "upload.wikimedia.org"] : ["api.unsplash.com"]);
@@ -721,7 +725,7 @@ describe("complete candidate before semantic verification", () => {
         const { content, path } = resultPage(outcome);
         expect(collectJsxImageSources({ name: path, content })[0]?.url).toContain("/photo-selected?ixid=sample");
         expect(content).toContain("Anna Olsson");
-        expect(content).toContain(" unoptimized />");
+        expect(content).toMatch(/\bunoptimized(?=\s+|\/>)/u);
         expect(content).not.toContain("unoptimized={false}");
         expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
           "/photos/Dwu85P9SOIk", "/photo-selected",

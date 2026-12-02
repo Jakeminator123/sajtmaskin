@@ -243,7 +243,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         if (submittedOptions.meta?.buildOrder?.registryChoice) {
           return attachSessionCookie(NextResponse.json({
             error: "registry_choice_requires_version",
-            message: "Välj menyförslaget från en sparad sajtversion.",
+            message: "Välj registerblocket från en sparad sajtversion.",
           }, { status: 409 }));
         }
         // Resolve ownership before rehosting audit media, paid enrichment or
@@ -780,7 +780,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             // codegen (1M-fönster + F2/F3). Spegla samma fält som huvudflödet.
             engineModelId: resolveEngineModelId(resolvedModelTier),
             lifecycleStage: parsedMeta.lifecycleStage,
-          });
+          }, { includeRemoteUiRecipes: false });
           debugLog("orchestration", "Plan mode orchestration prepared", {
             durationMs: Date.now() - planOrchestrationStartedAt,
             qualityTarget: planOrchestration.buildSpec.qualityTarget,

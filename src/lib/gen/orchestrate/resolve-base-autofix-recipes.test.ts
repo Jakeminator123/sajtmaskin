@@ -74,6 +74,18 @@ describe("A4 — freeze UI recipes only on AUTO-FIX / targeted repair", () => {
     mockedResolveShadcnUiRecipes.mockClear();
   });
 
+  it("uses the chosen opening when an unlocked guided initial build has no brief", async () => {
+    const prompt = "Bygg en hemsida för en keramiker";
+    await resolveOrchestrationBase(followUpInput(prompt, {
+      buildMethod: "wizard", generationMode: "init", previousFilesCount: 0,
+    }));
+    expect(mockedResolveShadcnUiRecipes).toHaveBeenCalledWith(expect.objectContaining({
+      composition: expect.objectContaining({
+        sectionNeeds: [expect.objectContaining({ section: "Opening", media: "none" })],
+      }),
+    }));
+  });
+
   it("detects the AUTO-FIX header that buildAutoFixPrompt emits", () => {
     const prompt = buildAutoFixPrompt({
       chatId: "chat_1",

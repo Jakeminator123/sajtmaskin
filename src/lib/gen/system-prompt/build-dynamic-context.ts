@@ -39,6 +39,7 @@
  */
 
 import { hasRawPaletteDirection, hasRawTypographyDirection, projectInitVariant } from "./init-variant";
+import { permitsStorefrontGuidance } from "@/lib/builder/domain-inference";
 import { debugLog } from "@/lib/utils/debug";
 import { SCAFFOLD_PROTECTED_PATHS } from "../scaffolds/protected-paths";
 import { pickScaffoldVariant } from "../scaffold-variants";
@@ -118,7 +119,7 @@ function renderScaffoldProtectedPathsBlock(): string[] {
 export function buildDynamicContext(options: DynamicContextOptions): BuildDynamicContextResult {
   const {
     intent,
-    brief,
+    brief: proposedBrief,
     themeOverride,
     imageGenerations: _imageGenerations = false,
     mediaCatalog,
@@ -145,6 +146,11 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
   } = options;
 
   const isFollowUp = generationMode === "followUp";
+  const storefrontSelected = options.explicitStorefront || buildSpec?.initBuildChoices?.scaffoldId === "ecommerce" ||
+    (isFollowUp && resolvedScaffold?.id === "ecommerce");
+  const exclusions = buildSpec?.designPlan?.excludedCapabilities;
+  const brief = proposedBrief?.domainProfile === "ecommerce" && !permitsStorefrontGuidance(userPrompt ?? "", storefrontSelected, exclusions)
+    ? { ...proposedBrief, domainProfile: undefined } : proposedBrief;
   // Follow-ups render compact unless the user actually asked for a redesign
   // (BuildSpec `changeScope === "redesign"` or explicit `clear-redesign`
   // intent). Previously `contextPolicy: "heavy"` also forced the full
@@ -232,7 +238,7 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
       "- Apply the selected variant across the existing site's visual design. Preserve its content, facts, functionality and routes unless the user separately asks to change them.",
     );
   }
-  if (options.variantChangedAfterBrief) {
+  if (options.variantChangedAfterBrief && !buildSpec?.designPlan?.composition) {
     parts.push(
       "- Use the final scaffold variant for composition and layout. Carry over the brief's customer requirements, palette and typography. Adapt its motif and styling to the final variant.",
     );
@@ -369,7 +375,8 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
   parts.push(...renderDesignReferencesBlock(designReferences));
   parts.push(
     ...renderGuidanceBlocks({
-      excludedCapabilities: buildSpec?.designPlan?.excludedCapabilities,
+      excludedCapabilities: exclusions,
+      storefrontSelected,
       userPrompt,
       intent,
       brief,

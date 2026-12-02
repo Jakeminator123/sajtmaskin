@@ -1,20 +1,33 @@
 import { createHash } from "node:crypto";
+import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
 import {
   compositionOptionsSchema,
   designRouteSchema,
   type CustomerDesignDecision,
   type DesignComposition,
   type DesignPlan,
+  type OpeningImagePlan,
 } from "@/lib/builder/design-plan";
 import type { InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
 import type { DesignReferenceAsset } from "../system-prompt";
 import { imagesRemovedFrom, projectBookingChannels, proposesBooking } from "./design-exclusions";
 
 type PlanContents = Omit<DesignPlan, "revision">;
+const DEFAULT_VISITOR_ACTION = "Guide visitors to the main requested content or action";
 
 function sealDesignPlan(contents: PlanContents): DesignPlan {
   const revision = createHash("sha256").update(JSON.stringify(contents)).digest("hex");
   return { revision, ...contents };
+}
+
+export function withOpeningImageSelection(
+  plan: DesignPlan | undefined,
+  selected: OpeningImagePlan["selected"],
+): DesignPlan | undefined {
+  const opening = plan?.imagery?.opening;
+  if (!plan || !opening || JSON.stringify(opening.selected) === JSON.stringify(selected)) return plan;
+  const { revision: _revision, ...contents } = plan;
+  return sealDesignPlan({ ...contents, imagery: { opening: { ...opening, selected } } });
 }
 
 function text(value: unknown): string | null {
@@ -31,9 +44,17 @@ function briefSections(brief: Record<string, unknown> | null): string[] {
     .slice(0, 14);
 }
 
-function fallbackCompositions(primaryAction: string, sections: string[], hasImage: boolean): DesignComposition[] {
+function fallbackCompositions(
+  primaryAction: string,
+  sections: string[],
+  hasImage: boolean,
+  buildIntent?: "website" | "app",
+): DesignComposition[] {
   const sectionOrder = sections.length ? sections : ["Opening", "Main content", "Primary action"];
   const contentOrder = sections.length >= 2 ? [sections[1], sections[0], ...sections.slice(2)] : sectionOrder;
+  const actionNeed = primaryAction === DEFAULT_VISITOR_ACTION ? {} : {
+    sectionNeeds: [{ section: "Primary action", visitorTask: primaryAction, route: "/", query: primaryAction }],
+  };
   const options: DesignComposition[] = [
     {
       direction: "type-led",
@@ -45,7 +66,8 @@ function fallbackCompositions(primaryAction: string, sections: string[], hasImag
       mobile: "Read in a single column beginning with headline, supporting sentence and primary action.",
       sectionOrder,
       rhythm: "A spacious opening followed by tighter, quieter reading sections.",
-      signature: "Let the first typographic line establish the scale used to connect section headings.",
+      signature: null,
+      ...actionNeed,
     },
     {
       direction: "content-led",
@@ -55,7 +77,8 @@ function fallbackCompositions(primaryAction: string, sections: string[], hasImag
       mobile: "Keep the headline and action together, then show the most important content in a short list.",
       sectionOrder: contentOrder,
       rhythm: "Lead with specific content, then slow down for context.",
-      signature: "Repeat a compact index that visually links the opening detail to its full section.",
+      signature: null,
+      ...actionNeed,
     },
   ];
   if (hasImage) options.unshift({
@@ -66,8 +89,26 @@ function fallbackCompositions(primaryAction: string, sections: string[], hasImag
     mobile: "Keep the headline and action readable in normal document flow with a subject-aware image crop.",
     sectionOrder,
     rhythm: "An expansive image followed by compact information blocks.",
-    signature: "Carry one line of small caption typography from the image to the following section.",
+    signature: null,
+    ...actionNeed,
   });
+  if (buildIntent === "app") {
+    const workspace = sections[0] ?? "Main workspace";
+    options.unshift({
+      direction: "content-led",
+      opening: "Start with the task the user came to complete. Put its necessary state, content and controls in the first viewport.",
+      primaryAction,
+      visualRole: "Let labels, alignment and useful data define the hierarchy. Give the primary action one accent.",
+      mobile: "Show current state and the main action first. Stack supporting groups and keep data and controls readable.",
+      sectionOrder: sections.length ? sections : [workspace],
+      rhythm: "Keep repeated task controls consistent and group secondary information near the task it informs.",
+      signature: null,
+      sectionNeeds: [{
+        section: workspace, visitorTask: primaryAction, route: "/",
+        query: "task workspace with status and primary action", media: "none", density: "compact", mobile: "stack",
+      }],
+    });
+  }
   return options;
 }
 
@@ -184,15 +225,60 @@ function mergeDecisions(
   return [...decisions.values()].slice(-12);
 }
 
-function projectComposition(option: DesignComposition, fallback: DesignComposition, excludeBooking: boolean): DesignComposition {
-  if (!excludeBooking) return option;
+type CompositionConstraints = {
+  decisions: readonly CustomerDesignDecision[];
+  exclusions: readonly string[];
+  imageExcluded: boolean;
+};
+
+function excludedSection(section: string, route: string | null | undefined, decisions: readonly CustomerDesignDecision[]) {
+  return decisions.some((decision) => decision.aspect === "section" && decision.action === "remove" &&
+    (decision.route === null || decision.route === (route ?? "/")) &&
+    decision.section?.toLowerCase() === section.toLowerCase());
+}
+
+function proposesExcludedCapability(copy: string, exclusions: readonly string[]) {
+  const otherExclusions = exclusions.filter((id) => id !== "booking");
+  return (exclusions.includes("booking") && proposesBooking(copy)) ||
+    (otherExclusions.length > 0 && detectFollowUpCapabilities(copy, { mode: "init" }).capabilityIds
+      .some((id) => otherExclusions.includes(id)));
+}
+
+function projectComposition(option: DesignComposition, fallback: DesignComposition, constraints: CompositionConstraints): DesignComposition {
+  const { decisions, exclusions, imageExcluded } = constraints;
+  const excludeBooking = exclusions.includes("booking");
+  const allowed = (copy: string) => !proposesExcludedCapability(copy, exclusions);
+  const project = (copy: string) => excludeBooking ? projectBookingChannels(copy) : copy;
   const result = { ...option };
-  for (const field of ["opening", "primaryAction", "visualRole", "mobile", "rhythm", "signature"] as const) {
-    const copy = projectBookingChannels(option[field]);
-    result[field] = proposesBooking(copy) ? fallback[field] : copy;
+  for (const field of ["opening", "primaryAction", "visualRole", "mobile", "rhythm"] as const) {
+    const copy = project(option[field]);
+    result[field] = allowed(copy) ? copy : fallback[field];
   }
-  const sections = option.sectionOrder.filter((section) => !proposesBooking(section));
+  for (const field of ["signature", "motif", "typographicContrast", "paletteRoles"] as const) {
+    if (typeof option[field] !== "string") continue;
+    const copy = project(option[field]);
+    result[field] = allowed(copy) ? copy : null;
+  }
+  if (result.typographicContrast && decisions.some(({ aspect }) => aspect === "typography")) result.typographicContrast = null;
+  if (result.paletteRoles && decisions.some(({ aspect }) => aspect === "palette")) result.paletteRoles = null;
+  const sections = option.sectionOrder.filter((section) => allowed(section) && !excludedSection(section, "/", decisions));
   result.sectionOrder = sections.length ? sections : fallback.sectionOrder;
+  if (option.sectionNeeds) {
+    result.sectionNeeds = option.sectionNeeds.flatMap((need) => {
+      if (excludedSection(need.section, need.route, decisions)) return [];
+      const needsPhoto = need.material === "photo" || (!need.material && need.media && need.media !== "none");
+      const route = need.route ?? "/";
+      const opening = /^(?:hero|opening|öppning(?:en)?|första skärmen)(?:\b|$)/iu.test(need.section);
+      const imageryChoice = needsPhoto && decisions.findLast((decision) => decision.aspect === "imagery" &&
+        decision.action !== "preserve" && (decision.route === null || decision.route === route) &&
+        (!decision.section || decision.section.toLowerCase() === need.section.toLowerCase()));
+      if (needsPhoto && ((imageryChoice && imageryChoice.action === "remove") || (imageExcluded && opening && route === "/"))) return [];
+      const projected = { ...need, section: project(need.section), visitorTask: project(need.visitorTask), query: project(need.query) };
+      if (need.interaction) projected.interaction = project(need.interaction);
+      return [projected.section, projected.visitorTask, projected.query, projected.interaction]
+        .every((copy) => !copy || allowed(copy)) ? [projected] : [];
+    });
+  }
   return result;
 }
 
@@ -206,6 +292,8 @@ export function resolveBuildDesignPlan(input: {
   routes: string[];
   mode: "init" | "followUp";
   considerCompositions: boolean;
+  buildIntent?: "website" | "app";
+  clearRedesign?: boolean;
 }): DesignPlan | undefined {
   const prior = input.priorPlan;
   const exclusions = [...new Set(input.excludedCapabilities)]
@@ -215,7 +303,12 @@ export function resolveBuildDesignPlan(input: {
   const excludeBooking = exclusions.includes("booking");
   const merged = mergeDecisions(prior?.sectionDecisions ?? [], input.decisions)
     .filter((decision) => !excludeBooking || decision.action === "remove" || !proposesBooking(decision.description));
-  const imageExcluded = input.initChoices?.heroChoice?.kind === "none" || imagesRemovedFrom(merged, "/");
+  const heroImageDecision = merged.findLast((decision) => decision.aspect === "imagery" &&
+    decision.action !== "preserve" && (!decision.route || decision.route === "/") &&
+    !!decision.section && /^(?:(?:startsidans|sidans|the|homepage)\s+)?(?:öppning(?:en)?|opening|huvudbild(?:en)?|hero(?:[- ]?(?:section|sektion(?:en)?|bild(?:en)?))?)$/iu.test(decision.section));
+  const imageExcluded = input.initChoices?.heroChoice?.kind === "none" ||
+    input.initChoices?.heroChoice?.kind === "video" || heroImageDecision?.action === "remove" || imagesRemovedFrom(merged, "/");
+  const choice = input.initChoices?.heroChoice;
   const siteImagesRemoved = imagesRemovedFrom(merged, null);
   const decisions = imageExcluded
     ? merged.filter(decision => !(decision.direction === "image-led" && changesHomeComposition(decision)))
@@ -228,33 +321,43 @@ export function resolveBuildDesignPlan(input: {
   const direction = compositionChange?.direction ?? decisions.findLast(changesHomeComposition)?.direction;
 
   const usable = (value: string | null) => {
-    if (!value || !excludeBooking) return value;
-    const copy = projectBookingChannels(value);
-    return proposesBooking(copy) ? null : copy;
+    if (!value) return value;
+    const copy = excludeBooking ? projectBookingChannels(value) : value;
+    return proposesExcludedCapability(copy, exclusions) ? null : copy;
   };
-  const inherit = input.mode === "followUp" && !input.considerCompositions;
+  const constraints = { decisions, exclusions, imageExcluded };
+  const inherit = input.mode === "followUp" && !input.considerCompositions && !input.clearRedesign;
   const alternatives = compositionOptionsSchema.safeParse(input.brief?.designCompositions);
-  const provided = alternatives.success ? alternatives.data : [];
+  const provided = input.considerCompositions && alternatives.success ? alternatives.data : [];
   const optionAction = provided.map((option) => usable(option.primaryAction)).find((candidate) => candidate !== null);
   const briefAction = usable(text(input.brief?.primaryCallToAction));
   const orderedAction = usable(requestedPrimaryAction(input.decisions, briefAction, prior?.primaryAction ?? null));
   const primaryAction = orderedAction ?? (inherit && prior ? usable(prior.primaryAction) :
     briefAction ?? usable(prior?.primaryAction ?? null) ?? optionAction ?? null);
-  const action = primaryAction ?? "Guide visitors to the main requested content or action";
+  const action = primaryAction ?? DEFAULT_VISITOR_ACTION;
   if (inherit) {
     const saved = prior?.composition;
-    const sections = (saved?.sectionOrder ?? []).filter((section) => !excludeBooking || !proposesBooking(section));
-    const alternatives = fallbackCompositions(action, sections, !imageExcluded);
+    const sections = (saved?.sectionOrder ?? []).filter((section) =>
+      !proposesExcludedCapability(section, exclusions) && !excludedSection(section, "/", decisions));
+    const alternatives = fallbackCompositions(action, sections, !imageExcluded, input.buildIntent);
     const replaceImageOpening = imageExcluded && saved?.direction === "image-led";
     const targetDirection = direction ?? (replaceImageOpening ? "type-led" : saved?.direction);
     const fallback = alternatives.find((option) => option.direction === targetDirection);
     const inherited = replaceImageOpening ? fallback : saved;
     const composition = fallback && compositionChange
       ? { ...fallback, opening: compositionChange.description, sectionOrder: sections.length ? sections : fallback.sectionOrder }
-      : inherited && fallback ? projectComposition({ ...inherited, primaryAction: primaryAction ?? inherited.primaryAction }, fallback, excludeBooking) : null;
+      : inherited && fallback ? projectComposition({ ...inherited, primaryAction: primaryAction ?? inherited.primaryAction }, fallback, constraints) : null;
     const savedAssets = prior?.assets ?? [];
     const assets = siteImagesRemoved ? savedAssets.filter(asset => asset.kind === "figma") : savedAssets;
+    const changedImage = input.decisions.some((decision) => decision === heroImageDecision && decision.action === "change");
+    const imagery = imageExcluded ? undefined : choice?.kind === "image" || changedImage ? {
+      opening: openingImagePlan(
+        text(heroImageDecision?.description),
+        choice?.kind === "image" ? { source: "customer-choice", url: choice.url } : undefined,
+      ),
+    } : prior?.imagery;
     if (prior && !input.decisions.length && primaryAction === prior.primaryAction && assets.length === savedAssets.length &&
+        imagery === prior.imagery &&
         JSON.stringify(composition) === JSON.stringify(prior.composition) &&
         JSON.stringify(decisions) === JSON.stringify(prior.sectionDecisions) &&
         JSON.stringify(exclusions) === JSON.stringify(prior.excludedCapabilities)) return prior;
@@ -267,9 +370,10 @@ export function resolveBuildDesignPlan(input: {
       primaryAction,
       routes,
       assets,
+      ...(imagery && { imagery }),
     });
   }
-  if (!input.considerCompositions && !input.brief && !decisions.length && !exclusions.length) return undefined;
+  if (!input.considerCompositions && !input.brief && !prior && !decisions.length && !exclusions.length) return undefined;
 
   const customerAssets = (input.assets ?? []).slice(0, 6);
   const imagery = input.brief?.imagery as { needsImages?: unknown; suggestedSubjects?: unknown[] } | null | undefined;
@@ -277,28 +381,45 @@ export function resolveBuildDesignPlan(input: {
     ? imagery.suggestedSubjects.map(text).filter((value): value is string => value !== null).slice(0, 6)
     : [];
   const assets = [
-    ...customerAssets.flatMap(({ kind, label }) => {
+    ...customerAssets.flatMap(({ kind, label, url, purpose }) => {
       const name = text(label);
-      return name ? [{ kind, label: name }] : [];
+      const intendedUse = text(purpose);
+      return name ? [{ kind, label: name, ...(url && { url }), ...(intendedUse && { purpose: intendedUse }) }] : [];
     }),
-    ...subjects.map((label) => ({ kind: "brief" as const, label })),
   ];
-  const availableAssets = assets.length ? assets : prior?.assets ?? [];
+  const availableAssets = assets.length ? assets : (prior?.assets ?? []).filter(({ kind }) => kind !== "brief");
   const effectiveAssets = siteImagesRemoved ? availableAssets.filter(asset => asset.kind === "figma") : availableAssets;
-  const hasImage = effectiveAssets.some(({ kind }) => kind === "image" || kind === "brief") ||
-    direction === "image-led" || input.initChoices?.heroChoice?.kind === "image";
-  const sections = briefSections(input.brief).filter((section) => !excludeBooking || !proposesBooking(section));
-  const fallback = fallbackCompositions(action, sections, hasImage && !imageExcluded);
+  const uploads = effectiveAssets.filter(({ kind, url }) => kind === "image" && !!url);
+  const homeUploads = uploads.filter(({ purpose, label, url }) =>
+    /^(?:homepage[- ]hero|home[- ]hero|hero:\/|startsidans (?:hero|huvudbild))$/iu.test(purpose ?? "") ||
+    (heroImageDecision?.action === "change" &&
+      [url, label].some((identifier) => identifier && heroImageDecision.evidence.includes(identifier))));
+  const requestedSubject = text(heroImageDecision?.description) ?? subjects[0] ?? null;
+  const hasImage = homeUploads.length > 0 || choice?.kind === "image";
+  const wantsImage = hasImage || !!requestedSubject || direction === "image-led";
+  const sections = briefSections(input.brief).filter((section) =>
+    !proposesExcludedCapability(section, exclusions) && !excludedSection(section, "/", decisions));
+  const fallback = fallbackCompositions(action, sections, wantsImage && !imageExcluded, input.buildIntent);
+  const typeOpening = fallback.find((option) => option.direction === "type-led")!;
+  const pendingOpening = fallback.find((option) => option.direction === "image-led");
+  if (pendingOpening && !hasImage) {
+    pendingOpening.opening = typeOpening.opening;
+    pendingOpening.visualRole = "A photo may lead after the requested subject is matched and the source is available. Use a graphic opening with the same headline and action if no match is available.";
+  }
   const unique = new Map<DesignComposition["direction"], DesignComposition>();
   for (const option of [...provided, ...fallback]) {
-    if ((imageExcluded || !hasImage) && option.direction === "image-led") continue;
+    if ((imageExcluded || !wantsImage) && option.direction === "image-led") continue;
     const baseline = fallback.find((item) => item.direction === option.direction) ?? fallback[0];
-    if (!unique.has(option.direction)) unique.set(option.direction, projectComposition({ ...option, primaryAction: action }, baseline, excludeBooking));
+    if (!unique.has(option.direction)) unique.set(option.direction, projectComposition({ ...option, primaryAction: action }, baseline, constraints));
   }
   const explicitDirection = input.initChoices?.heroChoice?.kind === "image"
     ? "image-led"
     : direction === "image-led" && imageExcluded ? null : direction;
   const selected = explicitDirection ? unique.get(explicitDirection) : unique.values().next().value;
+  const imageUrl = choice?.kind === "image" ? choice.url : homeUploads.length === 1 ? homeUploads[0].url : undefined;
+  const opening = imageExcluded ? undefined : openingImagePlan(requestedSubject, imageUrl && selected?.direction === "image-led"
+    ? { source: choice?.kind === "image" ? "customer-choice" : "customer-upload", url: imageUrl }
+    : undefined);
   return sealDesignPlan({
     origin: explicitDirection || decisions.some(({ action }) => action === "change") ? "customer" : "model",
     composition: input.considerCompositions ? selected ?? null : null,
@@ -308,7 +429,25 @@ export function resolveBuildDesignPlan(input: {
     primaryAction,
     routes,
     assets: effectiveAssets,
+    ...(opening && { imagery: { opening } }),
   });
+}
+
+function openingImagePlan(
+  requestedSubject: string | null,
+  photo?: Pick<NonNullable<OpeningImagePlan["selected"]>, "source" | "url">,
+): OpeningImagePlan {
+  return {
+    route: "/",
+    section: "hero",
+    requestedSubject,
+    selected: photo ? {
+      ...photo,
+      desktop: { width: 1440, height: 900, position: "center" },
+      mobile: { width: 375, height: 500, position: "center" },
+    } : null,
+    fallback: "graphic",
+  };
 }
 
 export function formatVersionDesignPlan(
@@ -324,7 +463,15 @@ export function formatVersionDesignPlan(
     "## Version-bound design plan",
     input.inherit
       ? "The base version's rendered design and files govern every area outside this customer's order. Keep their typography, palette, media, composition and section order. Use the existing page and stylesheet as the source, including for versions without a recorded composition."
-      : "Build the selected composition for this revision. Explicit current choices outrank design suggestions. Keep supplied facts and adapt the composition to the same customer action on both screen sizes.",
+      : "Explicit customer choices and the locked theme take priority. Preserve supplied facts, route and integration contracts, and the same main action across screen sizes.",
+    ...(!input.inherit && plan.composition ? [
+      "Use the selected composition for layout and visual treatment where the customer leaves choices open. Automatic scaffold variant cues and brief styling suggestions support that composition.",
+      "Where the composition leaves treatment open, choose a focal motif, heading and body contrast, and background, text and accent roles suited to the first viewport and the visitor's task.",
+      "Treat sectionNeeds as scoped design guidance. Use supplied content and available assets, size for text and touch, and support keyboard use and reduced motion. A local React component may use CSS, SVG illustrations, 2D Canvas or Web Audio when the task benefits. Keep browser APIs in a client component and start audio on user action. Follow existing component and dependency contracts.",
+    ] : []),
+    ...(!input.inherit && plan.imagery ? [
+      "An imagery requestedSubject is an asset need. Use selected as the bound source when present. If the opening has no selected source, use its graphic or typographic fallback.",
+    ] : []),
     "Keep every exclusion in this plan out of the site unless the customer explicitly asks to restore it.",
     JSON.stringify({ ...design, sectionDecisions: sectionDecisions.map(instruction), currentDecisions: sectionDecisions.filter((stored) =>
       input.currentDecisions.some((decision) => stored.evidence === decision.evidence && stored.description === decision.description &&

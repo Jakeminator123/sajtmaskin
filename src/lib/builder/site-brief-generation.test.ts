@@ -10,6 +10,7 @@ import {
   siteBriefSchema,
 } from "./site-brief-generation";
 import { readCustomerIntentForPrompt } from "./customer-intent";
+import { designRouteSchema } from "./design-plan";
 import { getTemperatureConfig } from "./direct-model";
 import { getDefaultPromptAssistModel } from "./defaults";
 
@@ -44,19 +45,32 @@ function optionalJsonSchemaPaths(schema: z.ZodType): string[] {
 }
 
 describe("siteBriefSchema", () => {
+  it("keeps Unicode route validation local to the brief parser", () => {
+    const schema = z.toJSONSchema(siteBriefOutputSchema, { io: "input" });
+    expect(JSON.stringify(schema)).not.toContain(String.raw`\\p{L}`);
+    expect(designRouteSchema.parse("/redaktion/årets-nummer")).toBe("/redaktion/årets-nummer");
+    expect(designRouteSchema.safeParse("/redaktion?nummer=1").success).toBe(false);
+  });
+
   it("requires structural edits, design decisions and compositions together at the provider boundary", () => {
     const fields = { customerIntent: true, designCompositions: true } as const;
     const provider = siteBriefOutputSchema.pick(fields);
     const baseIntent = { subject: null, requested: [], excluded: [], preserve: [], references: [] };
     const remove = "Ta bort videon från startsidans öppning.";
     const font = "Använd Garamond för rubriker.";
-    const structuralEdits = [{ action: "remove", kind: "video", route: "startsidan", instance: "öppning", destination: null, evidence: remove }];
+    const structuralEdits = [{ action: "remove", kind: "video", route: "startsidan", instance: "öppning",
+      destination: null, evidence: remove, contactLinks: null }];
     const designDecisions = [{ action: "change", aspect: "typography", route: "/", section: null, description: font, evidence: font, direction: null }];
     const designCompositions = [{ direction: "type-led", opening: "Meny", primaryAction: "Se menyn", visualRole: "Rubrik",
-      mobile: "En kolumn", sectionOrder: ["Meny"], rhythm: "Luftigt", signature: "Stor typ" }];
+      mobile: "En kolumn", sectionOrder: ["Meny"], rhythm: "Luftigt", signature: null,
+      motif: "En tryckt menyrad", typographicContrast: "Serifrubrik och rak lästext", paletteRoles: null,
+      sectionNeeds: [{ section: "Meny", visitorTask: "Hitta dagens rätt", route: "/", query: "tryckt meny i rader",
+        material: "type", media: "none", density: "compact", textSpace: "long", mobile: "single-column", interaction: null }],
+    }];
     const customerIntent = { ...baseIntent, structuralEdits, designDecisions };
     const brief = provider.parse({ customerIntent, designCompositions });
     expect(brief.designCompositions).toEqual(designCompositions);
+    expect(optionalJsonSchemaPaths(siteBriefOutputSchema)).toEqual([]);
     expect(readCustomerIntentForPrompt(brief.customerIntent, remove + " " + font)).toMatchObject({ structuralEdits, designDecisions });
     expect(readCustomerIntentForPrompt(brief.customerIntent, "Ändra öppettiden.")).toMatchObject({ structuralEdits: [], designDecisions: [] });
     for (const payload of [

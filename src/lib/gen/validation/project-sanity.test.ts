@@ -7,6 +7,17 @@ import type { CodeFile } from "@/lib/gen/parser";
 import { INCIDENT_V0_PACKAGE_JSON } from "./package-tree-compat";
 
 describe("runProjectSanityChecks", () => {
+  it("blocks duplicate local imports in a rendered layout", () => {
+    const layout: CodeFile = {
+      path: "app/layout.tsx", language: "tsx",
+      content: 'import { Toaster } from "sonner";\nimport { Toaster } from "@/components/ui/sonner";\nexport default function Layout(){return <html><body><Toaster /></body></html>}',
+    };
+    const sanity = runProjectSanityChecks([layout]);
+    expect(sanity.issues).toContainEqual(expect.objectContaining({
+      file: "app/layout.tsx", severity: "error", message: "Duplicate import binding: Toaster",
+    }));
+    expect(sanity.valid).toBe(false);
+  });
   afterEach(() => {
     delete process.env.SAJTMASKIN_SANITY_ALLOW_UNRESOLVED_IMPORT_WARNINGS;
   });

@@ -25,6 +25,10 @@ const INPUT = /hovr|hover|pekare|musen|mouse|tangentbord|keyboard|fokus|focus/i;
 const PRICE_TARGET = /prisankare|prislänk|prislistans? länk|(?:se|visa)(?: våra)? priser|price anchor|view prices|see prices/i;
 const BRAND_TARGET = /logga|logo|ordmärke|wordmark|headerbrand|varumärke(?:t|slänk)?|brand link/i;
 
+export function mentionsCustomerMotionTarget(text: string, target: CustomerMotionPlan["target"]): boolean {
+  return (target === "price_anchor" ? PRICE_TARGET : BRAND_TARGET).test(text);
+}
+
 export function createCustomerMotionPlan(prompt: string, route = "/"): CustomerMotionPlan | undefined {
   const hasPriceTarget = PRICE_TARGET.test(prompt);
   const hasBrandTarget = BRAND_TARGET.test(prompt);

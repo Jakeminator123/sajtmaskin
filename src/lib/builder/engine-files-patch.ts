@@ -27,6 +27,7 @@ export type QuickEditClientResult =
   | {
       ok: true;
       versionId: string;
+      filesRevision?: string | null;
       baseFilesRevision?: string | null;
       changedFiles: string[];
       previewUrl: string | null;
@@ -77,6 +78,7 @@ export async function quickEditChatFiles(params: {
       | {
           ok?: boolean;
           versionId?: string;
+          filesRevision?: string | null;
           changedFiles?: string[];
           previewUrl?: string | null;
           previewSessionId?: string | null;
@@ -102,6 +104,7 @@ export async function quickEditChatFiles(params: {
     return {
       ok: true,
       versionId: data.versionId,
+      ...(data.filesRevision !== undefined ? { filesRevision: data.filesRevision } : {}),
       ...(data.baseFilesRevision !== undefined ? { baseFilesRevision: data.baseFilesRevision } : {}),
       changedFiles: Array.isArray(data.changedFiles) ? data.changedFiles : [],
       previewUrl: data.previewUrl ?? null,

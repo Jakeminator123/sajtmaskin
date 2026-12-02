@@ -59,6 +59,8 @@ export default defineConfig({
       // subpath must come first (prefix matching, see the clerk note above).
       "@xyflow/react/dist/style.css": path.resolve(__dirname, "tests/stubs/xyflow-react-style.css"),
       "@xyflow/react": path.resolve(__dirname, "tests/stubs/xyflow-react.tsx"),
+      "maplibre-gl/dist/maplibre-gl.css": path.resolve(__dirname, "tests/stubs/maplibre-gl-style.css"),
+      "maplibre-gl": path.resolve(__dirname, "tests/stubs/maplibre-gl.ts"),
     },
   },
   test: {

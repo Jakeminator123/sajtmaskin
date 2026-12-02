@@ -969,7 +969,54 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   });
 });
 
-describe("layout-provider-fixer — Toaster injection (unchanged behavior)", () => {
+describe("layout-provider-fixer — Toaster injection", () => {
+  const toastPage: CodeFile = {
+    path: "app/page.tsx", language: "tsx",
+    content: 'import { toast } from "sonner"; export default function Page(){return <button onClick={()=>toast("OK")}>Välj</button>}',
+  };
+  it.each([
+    ['import { Toaster } from "sonner";', "Toaster"],
+    ['import { Toaster as Notices } from "sonner";', "Notices"],
+    ['import * as Notices from "sonner";', "Notices.Toaster"],
+  ])("keeps the existing mounted host for %s", (source, host) => {
+    const layout = { ...SCAFFOLD_LIKE_LAYOUT, content: `${source}\nexport default function Layout(){return <html><body><${host} richColors /></body></html>}` };
+    expect(layoutOf(fixLayoutProviders([layout, toastPage]).files)).toBe(layout.content);
+  });
+  it("recovers a saved layout containing the old fixer's extra Sonner host", () => {
+    const layout = {
+      ...SCAFFOLD_LIKE_LAYOUT,
+      content: [
+        'import { Toaster } from "sonner";',
+        'import "./globals.css";',
+        'import { Toaster } from "@/components/ui/sonner";',
+        'export default function Layout(){return <html><body>',
+        '<main>Redaktionen</main><Toaster position="bottom-right" />',
+        '<Toaster />',
+        '</body></html>}',
+      ].join("\n"),
+    };
+    const fixed = layoutOf(fixLayoutProviders([layout]).files);
+    expect(fixed).toContain('import { Toaster } from "sonner"');
+    expect(fixed).toContain('<main>Redaktionen</main><Toaster position="bottom-right" />');
+    expect(fixed).not.toContain("@/components/ui/sonner");
+    expect(fixed).not.toContain("<Toaster />");
+    expect(layoutOf(fixLayoutProviders([{ ...layout, content: fixed }, toastPage]).files)).toBe(fixed);
+  });
+  it("reuses an unmounted aliased host and keeps unrelated bindings intact", () => {
+    const layout = { ...SCAFFOLD_LIKE_LAYOUT, content: 'import { Toaster as Notices } from "sonner";\nimport Toaster from "./kitchen";\nexport default function Layout(){return <html><body><Toaster /></body></html>}' };
+    const fixed = layoutOf(fixLayoutProviders([layout, toastPage]).files);
+    expect(fixed).toContain("<Notices />");
+    expect(fixed).toContain("<Toaster />");
+    expect(fixed).not.toContain("@/components/ui/sonner");
+  });
+  it("uses a fresh local name when Toaster belongs to another component", () => {
+    const layout = { ...SCAFFOLD_LIKE_LAYOUT, content: '"use client";\nimport {\n  Toaster,\n  Kettle\n} from "./kitchen";\nexport default function Layout(){return <html><body><Toaster /><Kettle /></body></html>}' };
+    const fixed = layoutOf(fixLayoutProviders([layout, toastPage]).files);
+    expect(fixed.trimStart()).toMatch(/^"use client";/);
+    expect(fixed).toContain('import { Toaster as SonnerToaster } from "@/components/ui/sonner"');
+    expect(fixed).toContain("<SonnerToaster />");
+    expect(layoutOf(fixLayoutProviders([{ ...layout, content: fixed }, toastPage]).files)).toBe(fixed);
+  });
   it("still inserts <Toaster /> before </body> when toasts are used", () => {
     const pageWithToast: CodeFile = {
       path: "app/page.tsx",

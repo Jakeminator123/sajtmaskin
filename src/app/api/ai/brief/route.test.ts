@@ -150,4 +150,17 @@ describe("brief cost receipt", () => {
       suggestion: "Prova att korta ner eller förtydliga din beskrivning.",
     });
   });
+
+  it.each([
+    { statusCode: 400, message: "Invalid schema for response_format 'response': invalid regex." },
+    { cause: { data: { error: { code: "invalid_json_schema" } } } },
+  ])("returns an application error when the provider rejects the brief format", async failure => {
+    generateSiteBriefObject.mockRejectedValue(failure);
+    const response = await POST(request());
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      code: "brief_schema_unavailable", error: "Sajtmaskins briefsteg är tillfälligt otillgängligt.",
+    });
+    expect(response.headers.get("X-Brief-Usage-Claim-Key")).toBeNull();
+  });
 });

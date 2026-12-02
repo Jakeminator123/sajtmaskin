@@ -52,6 +52,7 @@ const SOFT_DIR = path.resolve(__dirname, "../../../../data/dossiers/soft");
 const MOUNTED: Record<string, string> = {
   "cmdk-command-palette/components/command-palette.tsx": "denna fil",
   "gallery-lightbox/components/gallery-lightbox.tsx": "denna fil",
+  "maplibre-map/components/map-display.tsx": "map-display.test.tsx",
   "embla-carousel/components/carousel.tsx": "denna fil",
   "dashboard-charts/components/chart-card.tsx": "denna fil",
   "content-comparison/components/content-comparison.tsx": "denna fil",
@@ -84,8 +85,6 @@ const UNMOUNTABLE: Record<string, string> = {
     "`@visactor/react-vchart` är ett genererad-sajtsberoende som inte är installerat i det här repot och saknar stub; en montering skulle inte ens resolva.",
   "local-site-search/components/site-search.tsx":
     "`minisearch` är inte installerat i det här repot och saknar stub; comboboxen kan inte importeras utan paketet.",
-  "maplibre-map/components/map-display.tsx":
-    "`maplibre-gl` är inte installerat och kartan kräver WebGL/canvas som jsdom inte kan ge.",
   "three-fiber-canvas/components/three-canvas-shell.tsx":
     "R3F `<Canvas>` kräver en WebGL-kontext som jsdom inte kan ge, även om `three` och `@react-three/fiber` finns i repot.",
 };

@@ -402,6 +402,19 @@ describe("detectFollowUpCapabilities — assorted dossier capabilities", () => {
 });
 
 describe("detectFollowUpCapabilities — interactive-game", () => {
+  it.each([
+    "Bygg ett Tetris-inspirerat bildgalleri.",
+    "Build a Pong tournament landing page.",
+  ])("keeps game references out of the dossier for %s", (prompt) => {
+    expect(detectFollowUpCapabilities(prompt, { mode: "init" }).capabilityIds).not.toContain("interactive-game");
+    expect(detectFollowUpCapabilities(prompt).capabilityIds).not.toContain("interactive-game");
+  });
+
+  it("detects a requested visitor action without treating the whole prompt as an add command", () => {
+    const result = detectFollowUpCapabilities("Låt besökarna spela Pong på turneringssidan före matchen.");
+    expect(result.capabilityIds).toEqual(["interactive-game"]);
+  });
+
   it("detects 'Pac-Man' as `interactive-game`", () => {
     const result = detectFollowUpCapabilities("lägg till ett Pac-Man på startsidan");
     expect(result.capabilityIds).toContain("interactive-game");

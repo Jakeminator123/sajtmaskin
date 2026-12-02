@@ -14,6 +14,8 @@ import {
 import type { FollowUpIntentMode } from "@/lib/gen/follow-up-intent-types";
 import type { CodeFile } from "@/lib/gen/parser";
 import { hasDesignFollowUpSignal } from "@/lib/providers/own-engine/follow-up-clarification";
+import { findFocusedIllustration, readFocusedIllustration } from "@/lib/gen/context/focused-illustration";
+import { buildStructuralSnapshot } from "@/lib/gen/context/structural-markup";
 
 /**
  * File-path patterns emitted by typecheck/preflight/eslint/build error text
@@ -156,8 +158,19 @@ export function extractFocusPinnedPathsFromMessage(
   const fromLiteral = resolveFocusSourcePinsByLiteralSearch(message, previousFiles).filter(
     (path) => previousPaths.has(path),
   );
+  const illustration = readFocusedIllustration(message);
+  const marked = illustration && (illustration.anchor || illustration.path)
+    ? findFocusedIllustration(buildStructuralSnapshot(previousFiles), illustration) : undefined;
+  const fromSelector = marked?.context.chain.slice().reverse() ?? [];
+  if (!fromSelector.length && illustration?.anchor) {
+    // For a data-driven DOM ID, the literal data owner is useful context even
+    // when the JSX occurrence cannot be confirmed statically.
+    const owners = previousFiles.filter(({ content }) =>
+      ["\"", "'", "`"].some((quote) => content.includes(quote + illustration.anchor + quote)));
+    if (owners.length === 1) fromSelector.push(owners[0].path);
+  }
 
-  return Array.from(new Set([...fromFocus, ...fromLiteral]));
+  return Array.from(new Set([...fromFocus, ...fromSelector, ...fromLiteral]));
 }
 
 export interface FollowUpFileContextDecision {

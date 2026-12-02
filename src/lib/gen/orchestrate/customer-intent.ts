@@ -1,5 +1,7 @@
 import type { CustomerIntent } from "@/lib/builder/customer-intent";
-import { hasFullyNegatedEcommerceIntent, isTermFullyNegated } from "@/lib/builder/prompt-negation";
+import type { CustomerDesignDecision } from "@/lib/builder/design-plan";
+import { CHECKOUT_FLOW_TERMS, CLAUSE_BOUNDARY_RE, hasFullyNegatedEcommerceIntent, isCapabilityNegated, isTermFullyNegated } from "@/lib/builder/prompt-negation";
+import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import { inferCapabilities, type InferredCapabilities } from "../capability-inference";
 import { INFERRED_CAPABILITY_DOSSIER_BRIDGE } from "../capability-dossier-bridge";
 import { getDossiersByCapability, getDossierById, normalizeCapabilityId } from "../dossiers";
@@ -45,10 +47,30 @@ export function resolveScopedStructuralCapabilities(intent: CustomerIntent | nul
   return scoped;
 }
 
+const VIDEO_PLAYER = uWordRegex(String.raw`videospelar(?:e|en|na)|video[-\s](?:players?|embeds?)|videoinbäddning(?:en)?|inbäddad[e]?\s+video(?:r)?|embedded\s+videos?|native-video-embed`);
+const VIDEO_WHOLE_SITE = uWordRegex(String.raw`hela\s+(?:(?:den|vår|denna)\s+)?(?:webbplats(?:en)?|hemsid(?:an|a)|sajt(?:en)?)|på\s+alla\s+sidor|på\s+hela\s+webben|(?:whole|entire)\s+(?:website|site)|sitewide|every\s+page`);
+const LOCAL_VIDEO_SCOPE = /(?:^|[\s("'`])\/[\p{L}\p{N}][\p{L}\p{N}/_-]*|(?<!\p{L})(?:på|i|från|in|on|from)\s+(?:(?:den|the|our|vår)\s+)?(?:startsidan|hemsidans|sidhuvud(?:et)?|sidfot(?:en)?|footer|header|hero(?:n|sektion(?:en)?)?|home\s?page|[\p{L}-]*(?:sidan|delen|sektionen|blocket)|[\p{L}-]+\s+(?:page|section|block))(?!\p{L})/iu;
+
+export function readGlobalVideoExclusion(prompt: string): CustomerDesignDecision | null {
+  const clause = prompt.split(CLAUSE_BOUNDARY_RE).map((text) => text.trim()).find((text) =>
+    (VIDEO_WHOLE_SITE.test(text) && isCapabilityNegated(text, "video-embed")) ||
+    (isTermFullyNegated(text, VIDEO_PLAYER) && !LOCAL_VIDEO_SCOPE.test(text)));
+  if (!clause || clause.length > 500) return null;
+  return { action: "remove", aspect: "section", section: "videospelare", route: null, direction: null,
+    description: "Lämna hela webbplatsen utan videospelare.", evidence: clause };
+}
+
+export function isGlobalVideoExclusion(decision: CustomerDesignDecision) {
+  return decision.action === "remove" && decision.aspect === "section" && decision.route === null &&
+    Boolean(readGlobalVideoExclusion(decision.evidence));
+}
+
 /** Conservative guard for literal exclusions when the model is unavailable. */
 export function detectLiteralCustomerExclusions(prompt: string): string[] {
   return [
     ...(hasFullyNegatedEcommerceIntent(prompt) ? ["ecommerce"] : []),
+    ...(isTermFullyNegated(prompt, CHECKOUT_FLOW_TERMS) ? ["payments"] : []),
+    ...(readGlobalVideoExclusion(prompt) ? ["video-embed"] : []),
     ...(isTermFullyNegated(prompt, /\b(?:onlinebokning|tidsbokning|bokning(?:sfunktion(?:en)?)?|booking|reservations?)\b/i) ? ["booking"] : []),
     ...(isTermFullyNegated(prompt, /\b(?:kontaktformulär(?:et)?|formulär(?:et)?|contact form|forms?)\b/iu) ? ["contact-form"] : []),
     ...(isTermFullyNegated(prompt, /(?:påhittad[e]?|fabricerad[e]?|fabricated|invented|made-up)\s+(?:omdömen|recensioner|testimonials|reviews)/iu) ? ["fabricated-testimonials"] : []),
@@ -123,6 +145,7 @@ export function filterRecipesForCustomerExclusions(
     if (excluded.has("testimonials-section") && /\b(testimonials?|reviews?)\b/i.test(words)) return false;
     if (excluded.has("booking") && /\b(bookings?|reservations?|appointments?)\b/i.test(words)) return false;
     if (excluded.has("ecommerce") && /\b(ecommerce|e-commerce|cart|checkout|storefront)\b/i.test(words)) return false;
+    if (excluded.has("payments") && CHECKOUT_FLOW_TERMS.test(words)) return false;
     return true;
   });
 }

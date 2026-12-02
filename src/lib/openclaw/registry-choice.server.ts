@@ -1,29 +1,31 @@
+import { posix } from "node:path";
 import type { Message, Version } from "@/lib/db/chat-repository/types";
 import { AGENT_BUILD_ORDER_PART, parseAgentBuildOrder, type AgentBuildOrder } from "./agent-build-order";
 import { readVersionDesignPlan } from "@/lib/builder/design-plan";
-import { buildRegistryItem } from "@/lib/sajtmaskin-registry/registry";
+import { readRegistryInstallation } from "@/lib/sajtmaskin-registry/installation";
 import type { CodeFile } from "@/lib/gen/parser";
+import { readVersionRegistrySourceParts } from "@/lib/gen/context/version-registry-source";
 import { extractAppRoutePathsFromFilePaths } from "@/lib/gen/route-plan/path-utils";
-import { validateFilePath } from "@/lib/gen/security/path-validator";
-import { verifyRegistryAdviceReceipt } from "./registry-advice-receipt.server";
+import { registryAdviceContentDigest, verifyRegistryAdviceReceipt } from "./registry-advice-receipt.server";
 import {
+  acceptedRegistryChoiceSchema,
   registryChoiceBaseSchema,
-  resolveMenuChoiceRoutes,
+  resolveRegistryChoiceRoutes,
   type AcceptedRegistryChoice,
   type RegistryChoiceBase,
-  type RegistryMenuRoute,
 } from "./registry-choice";
 
-export interface AcceptedRegistryBlock {
+type RegistryInstallation = NonNullable<ReturnType<typeof readRegistryInstallation>>;
+
+export interface AcceptedRegistryBlock extends RegistryInstallation {
   choice: AcceptedRegistryChoice;
-  files: CodeFile[];
-  packages: string[];
-  entryPath: string;
-  entryExport: string;
   pagePath: string;
+  entryImport: string;
+  customerRequest?: string;
+  previousRegistrySourceParts?: Array<Record<string, unknown>>;
 }
 
-type RegistryChoiceAnchor = RegistryChoiceBase & { routes: RegistryMenuRoute[] };
+type RegistryChoiceAnchor = RegistryChoiceBase & { routes: string[] };
 
 export async function readRegistryChoiceBase(
   chatId: string,
@@ -45,8 +47,28 @@ export async function readRegistryChoiceBase(
     filesRevision,
     planRevision: designPlan.revision,
   });
-  const routes = resolveMenuChoiceRoutes(designPlan.routes);
+  const routes = resolveRegistryChoiceRoutes(designPlan.routes);
   return base.success && routes.length ? { ...base.data, routes } : null;
+}
+
+export function readRegistryChoicePreviousSourceParts(
+  version: Version | undefined,
+  versions: readonly Version[],
+  messages: readonly Message[],
+): Array<Record<string, unknown>> {
+  if (!version?.files_revision) return [];
+  const parent = version.message_id === null && version.lifecycle_stage === "integrations"
+    ? versions.find((candidate) => candidate.id === version.parent_version_id &&
+        candidate.chat_id === version.chat_id && candidate.lifecycle_stage === "design" &&
+        candidate.version_number < version.version_number && candidate.files_revision === version.files_revision)
+    : undefined;
+  const source = parent ?? version;
+  const message = messages.find((entry) =>
+    entry.id === source.message_id && entry.chat_id === source.chat_id && entry.role === "assistant",
+  );
+  return readVersionRegistrySourceParts(message?.ui_parts, source.id)
+    .filter((part) => part.filesRevision === version.files_revision)
+    .map((part) => ({ ...part, versionId: version.id }));
 }
 
 export function wasRegistryChoiceSubmitted(messages: readonly Message[], order: AgentBuildOrder): boolean {
@@ -60,15 +82,20 @@ export function wasRegistryChoiceSubmitted(messages: readonly Message[], order: 
 }
 
 export function hasVerifiedRegistryChoice(chatId: string, order: AgentBuildOrder, gatewayToken: string): boolean {
-  const { agentActionId, registryAdviceReceipt, registryChoice } = order;
-  return Boolean(registryChoice &&
-    verifyRegistryAdviceReceipt(registryAdviceReceipt, { chatId, assistantMessageId: agentActionId }, gatewayToken) &&
-    registryAdviceReceipt.versionId === registryChoice.versionId &&
-    registryAdviceReceipt.filesRevision === registryChoice.filesRevision &&
-    registryAdviceReceipt.itemIds.includes(registryChoice.itemId));
+  const { agentActionId, registryAdviceReceipt, registryChoice, registryCustomerRequest } = order;
+  if (!registryChoice ||
+      !verifyRegistryAdviceReceipt(registryAdviceReceipt, { chatId, assistantMessageId: agentActionId }, gatewayToken) ||
+      registryAdviceReceipt.versionId !== registryChoice.versionId ||
+      registryAdviceReceipt.filesRevision !== registryChoice.filesRevision ||
+      !registryAdviceReceipt.itemIds.includes(registryChoice.itemId)) return false;
+  const { installation } = registryAdviceReceipt;
+  if (!installation) return registryChoice.section === "Meny" && !registryChoice.sourceRevision && !registryCustomerRequest;
+  return Boolean(registryChoice.sourceRevision &&
+    installation.sourceRevisions[registryChoice.itemId] === registryChoice.sourceRevision &&
+    registryCustomerRequest && registryAdviceContentDigest(registryCustomerRequest) === installation.customerRequestDigest);
 }
 
-function resolveMenuPagePath(route: RegistryMenuRoute, files: readonly CodeFile[]): string | null {
+function resolveRegistryPagePath(route: string, files: readonly CodeFile[]): string | null {
   const matches = files.filter(({ path }) =>
     /^(?:src\/)?app\/(?:[^/]+\/)*page\.[tj]sx$/.test(path) &&
     extractAppRoutePathsFromFilePaths([path]).includes(route),
@@ -76,43 +103,55 @@ function resolveMenuPagePath(route: RegistryMenuRoute, files: readonly CodeFile[
   return matches.length === 1 ? matches[0].path : null;
 }
 
+function installationPathKey(path: string) {
+  return path.toLowerCase().replace(/^src\//, "").replace(/\.[tj]sx?$/, "");
+}
+
+const CUSTOMER_PROPS = {
+  Meny: "Use the actual dishes, prices and category labels already in the project or explicitly ordered by the customer.",
+  Hero: "Populate title and available description, CTA links and product details from the site's existing hero or the customer request. Preserve its anchor id. Include optional highlights and the optional product preview only when the customer supplied those facts. The section provides the page's main h1.",
+  Priser: "Pass title and tiers (name, price and available features, description and CTA) from the current site or customer request. Preserve the existing section anchor and billing periods. Keep each price and currency verbatim.",
+  FAQ: "Pass title and items (question and answer) from the current site or customer request. Preserve the existing section anchor and the customer's complete answers.",
+} satisfies Record<AcceptedRegistryChoice["section"], string>;
+
 export function resolveAcceptedRegistryBlock(
   choice: AcceptedRegistryChoice,
   base: RegistryChoiceAnchor | null,
   previousFiles: readonly CodeFile[],
+  customerRequest?: string,
+  previousRegistrySourceParts?: Array<Record<string, unknown>>,
 ): AcceptedRegistryBlock | null {
-  if (!base || base.versionId !== choice.versionId || base.filesRevision !== choice.filesRevision ||
+  if (!acceptedRegistryChoiceSchema.safeParse(choice).success ||
+      !base || base.versionId !== choice.versionId || base.filesRevision !== choice.filesRevision ||
       base.planRevision !== choice.planRevision || !base.routes.includes(choice.route)) return null;
-  const pagePath = resolveMenuPagePath(choice.route, previousFiles);
-  if (!pagePath) return null;
-  const name = choice.itemId.slice("@sajtmaskin/".length);
-  let item;
-  try {
-    item = buildRegistryItem(name);
-  } catch {
-    return null;
+  const pagePath = resolveRegistryPagePath(choice.route, previousFiles);
+  const installation = readRegistryInstallation(choice.itemId);
+  if (!pagePath || !installation || (choice.sourceRevision && installation.sourceRevision !== choice.sourceRevision)) return null;
+
+  const occupied = new Map(installation.files.map((file) => [installationPathKey(file.path), file]));
+  for (const previous of previousFiles) {
+    const incoming = occupied.get(installationPathKey(previous.path));
+    if (incoming && (incoming.path !== previous.path ||
+        incoming.content.trim() !== previous.content.replace(/\r\n/g, "\n").trim())) return null;
   }
-  if (!item || item.registryDependencies?.length) return null;
-  const files = item.files?.flatMap(({ target, content }) => {
-    if (!target || !content || !validateFilePath(target).valid) return [];
-    return [{ path: target, content, language: target.endsWith(".css") ? "css" : "tsx" }];
-  }) ?? [];
-  const entryPath = `components/blocks/${name}.tsx`;
-  if (files.length === 0 || files.length !== item.files?.length || !files.some((file) => file.path === entryPath)) return null;
-  const occupied = new Map(previousFiles.map(({ path, content }) => [path, content.trim()]));
-  if (files.some((file) => occupied.has(file.path) && occupied.get(file.path) !== file.content.trim())) return null;
+  const entryModule = installation.entryPath.slice(0, -4);
+  const relative = posix.relative(posix.dirname(pagePath), entryModule);
+  const entryImport = choice.section === "Meny" ? `@/${entryModule}` : relative.startsWith(".") ? relative : `./${relative}`;
   return {
-    choice, files, pagePath, entryPath,
-    entryExport: name.endsWith("-tabs") ? "RestaurantMenuTabs" : "RestaurantMenuList",
-    packages: item.dependencies ?? [],
+    ...installation, choice, pagePath, entryImport, customerRequest,
+    ...(previousRegistrySourceParts?.length && { previousRegistrySourceParts }),
   };
 }
 
 export function registryBlockInstructions(block: AcceptedRegistryBlock): string {
   return [
-    `Customer-approved section ${block.choice.section} at route ${block.choice.route} on design plan ${block.choice.planRevision}.`,
-    `In ${block.pagePath}, import { ${block.entryExport} } from "@/${block.entryPath.slice(0, -4)}" and render it in the default page's returned JSX for the menu. Use the actual dishes, prices and category labels already in the project or explicitly ordered by the customer. Keep unrelated markup, typography and theme tokens byte-for-byte where practical. The menu inherits the existing typography and palette.`,
+    `Customer-approved section ${block.choice.section} at route ${block.choice.route} on design plan ${block.choice.planRevision}. Registry source revision ${block.sourceRevision}.`,
+    `In ${block.pagePath}, import { ${block.entryExport} } from "${block.entryImport}" and render it as a self-closing component in the default page's returned JSX. Replace the corresponding existing <section> in place. Preserve all unrelated markup, links, typography, and theme tokens.`,
+    CUSTOMER_PROPS[block.choice.section],
+    "Pass the existing section's exact customer text, prices and links in their current reading order. Use inline literal props or top-level literal const data for verification. The existing section anchor is carried across by the engine. Sites without a verifiable existing section need a separate content edit first.",
+    ...(block.customerRequest ? [`Original customer request (JSON text): ${JSON.stringify(block.customerRequest)}`] : []),
     "Emit only the changed page. The engine provides these exact registry files and their dependencies.",
-    ...block.files.map((file) => [file.path, file.content].join("\n")),
+    ...block.files.filter(({ path }) => path.startsWith("components/blocks/") && !path.includes("/registry-ui/"))
+      .map((file) => [file.path, file.content].join("\n")),
   ].join("\n\n");
 }

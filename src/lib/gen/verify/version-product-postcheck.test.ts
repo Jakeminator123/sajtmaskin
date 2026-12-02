@@ -36,13 +36,13 @@ vi.mock("./product-postcheck", () => ({ runProductPostcheck: mocks.crawl }));
 vi.mock("./live-review-session", () => ({ beginLiveReviewSession: mocks.begin, finishLiveReviewSession: mocks.finish }));
 vi.mock("./live-review", () => ({
   LIVE_REVIEW_TOTAL_TIMEOUT_MS: 90_000, summarizeBrief: () => "",
-  resolveUserRequestForVersion: () => ({ text: "canonical", source: "version_message_id" }),
 }));
 import { runHeldVersionProductPostcheck, runVersionProductPostcheck } from "./version-product-postcheck";
 import { PILOT_EVIDENCE_REVISION } from "./live-review-types";
 import { FEATURES } from "@/lib/config";
 import { buildVersionDesignPlanPart, type DesignPlan } from "@/lib/builder/design-plan";
 import { verdictFromProductPostcheckResult } from "./product-postcheck-verdict";
+import { FOCUS_POINT_MARKER } from "@/lib/builder/focus-point-prompt";
 function setF2ProductPostcheck(value: boolean) {
   Object.defineProperty(FEATURES, "f2ProductPostcheck", { value, configurable: true });
 }
@@ -140,6 +140,23 @@ describe("wrapper and held core", () => {
     const outcome = await runVersionProductPostcheck(input);
     expect(outcome.kind === "result" && outcome.result.liveReview)
       .toEqual(verificationRunId === "product1" ? liveReview : undefined);
+    expect(mocks.crawl).not.toHaveBeenCalled();
+  });
+
+  it.each(["product1", "another-run"])("replays only the ordinary receipt from the same run (%s)", async (verificationRunId) => {
+    const customerRender = { status: "unverified", checks: [], beforeRevision: null, routesWithOpeningHours: [], behaviors: [
+      { kind: "motion", route: "/", status: "passed" }, { kind: "control", route: "/", status: "unverified" },
+    ] };
+    mocks.lookup.mockResolvedValue({ kind: "settled", runId: "product1", status: "passed" });
+    mocks.verdict.mockResolvedValue({ verdict: "passed" });
+    mocks.summary.mockResolvedValue({ meta: {
+      verificationRunId, attestedPreviewSessionId: "ps1", attestedLifecycleToken: "life1",
+      attestedFilesRevision: "rev1", customerRender,
+    } });
+    const result = await runVersionProductPostcheck(input);
+    expect(result.kind === "result" && result.result.customerRender)
+      .toEqual(verificationRunId === "product1" ? customerRender : undefined);
+    expect(mocks.summary).toHaveBeenCalledWith("v1", "product_postcheck.summary");
     expect(mocks.crawl).not.toHaveBeenCalled();
   });
 
@@ -253,6 +270,52 @@ describe("wrapper and held core", () => {
       customerRenderPlan: expect.objectContaining({ checks: [{ kind: "preserved_opening_hours", routes: ["/kontakt"] }] }),
       customerRenderBefore: attestedFilesRevision === "prior-revision"
         ? { filesRevision: "prior-revision", routesWithOpeningHours: [before] } : undefined,
+    }));
+  });
+
+  it("checks preview health for an unpinned quick edit without replaying the previous build order", async () => {
+    const order = { id: "order-old", role: "user", content: "Behåll öppettiderna på /kontakt.", created_at: "2026-12-01T10:00:00Z" };
+    const receipt = { id: "quick-edit", role: "assistant", content: "Direktändring: rubriken uppdaterad." };
+    mocks.version.mockResolvedValue({
+      ...version, edit_kind: "quick_edit", version_number: 2, message_id: receipt.id, created_at: "2026-12-01T11:00:00Z",
+    });
+    mocks.chat.mockResolvedValue({ id: "c1", messages: [order, receipt] });
+
+    expect(await runVersionProductPostcheck(input)).toMatchObject({
+      kind: "result", result: { skipped: false, productBlocked: false },
+    });
+    expect(mocks.crawl).toHaveBeenCalledOnce();
+    expect(mocks.crawl.mock.calls[0][0]).not.toHaveProperty("customerRenderPlan");
+    expect(mocks.crawl.mock.calls[0][0]).not.toHaveProperty("customerRenderBefore");
+  });
+
+  it("uses the marked route and SVG from the order pinned to this file revision", async () => {
+    const previewUrl = session.previewUrl + "/12345678-4321-4abc-8012-bbbbbbbbbbbb";
+    mocks.session.mockResolvedValue({ ...session, previewUrl });
+    const content = (title: string, route: string) => `Ändra omslaget så det står "${title}".
+${FOCUS_POINT_MARKER}
+Källa: ${previewUrl}
+- Punkt 1: x=40%, y=25%, viewport=1000x800
+  - Slutlig capture-URL: ${previewUrl}${route}
+  - CSS-selector: #cover > svg > path`;
+    mocks.version.mockResolvedValue({ ...version, version_number: 2, message_id: "result" });
+    mocks.chat.mockResolvedValue({ id: "c1", messages: [
+      { id: "current-order", role: "user", content: content("Ny våg", "/galleri") },
+      { id: "result", role: "assistant", content: "Kontroll pågår" },
+      { id: "future-order", role: "user", content: content("Annan titel", "/annat") },
+    ] });
+    mocks.crawl.mockResolvedValue({ ...clean, skipped: true, skippedReason: "playwright_unavailable" });
+    expect(await runVersionProductPostcheck(input)).toMatchObject({
+      kind: "result", result: { customerRender: { status: "unverified", behaviors: [
+        { kind: "illustration_text", route: "/galleri", status: "unverified" },
+      ] } },
+    });
+    expect(mocks.crawl).toHaveBeenCalledWith(expect.objectContaining({
+      previewUrl, filesRevision: "rev1", customerRenderPlan: expect.objectContaining({
+        focusedIllustration: expect.objectContaining({
+          route: "/galleri", target: expect.objectContaining({ text: "Ny våg" }),
+        }),
+      }),
     }));
   });
 

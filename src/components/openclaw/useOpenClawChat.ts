@@ -205,7 +205,10 @@ export function useOpenClawChat() {
 
       const target = options?.builderTarget;
       const clientContext = target
-        ? { page: "builder", chatId: target.chatId, activeVersionId: target.versionId }
+        ? {
+            page: "builder", chatId: target.chatId, activeVersionId: target.versionId,
+            ...(target.filesRevision !== undefined ? { expectedFilesRevision: target.filesRevision } : {}),
+          }
         : collectOpenClawClientContext();
       const builderChatId = options?.builderChatId;
       if (builderChatId && (

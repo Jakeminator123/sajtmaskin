@@ -90,11 +90,20 @@ export function pickUserRequest(messages: readonly LiveReviewUserMessage[]): str
 export function resolveUserRequestForVersion(params: {
   messages: readonly LiveReviewUserMessage[];
   versionMessageId?: string | null;
+  versionEditKind?: string | null;
   versionCreatedAt?: string | Date | null;
   versionId?: string | null;
   allowLatestFallback?: boolean;
 }): ResolvedUserRequest {
   const messageId = params.versionMessageId?.trim() || "";
+  if (params.versionEditKind === "quick_edit") {
+    // Quick edits can write an assistant-only receipt to a separate builder
+    // history. A preceding builder prompt is not evidence of this edit's order.
+    const pinned = messageId && extractRealUserRequest(params.messages.find((message) => message.id === messageId));
+    return pinned
+      ? { text: pinned, source: "version_message_id" }
+      : { text: "", source: "empty", reason: "quick_edit_order_unpinned" };
+  }
   if (messageId) {
     const pinned = findUserRequestPinnedToMessage(params.messages, messageId);
     if (pinned) return { text: pinned, source: "version_message_id" };

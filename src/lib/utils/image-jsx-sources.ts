@@ -16,6 +16,21 @@ export type StockPhotoCreditSpan = ImageLiteralSpan & {
   tag: "figcaption" | "span";
   hasUnresolvedImage?: boolean;
 };
+export type DynamicImageSlot = {
+  source: string;
+  collections: ReadonlySet<string>;
+  media: ImageLiteralSpan;
+  alt?: ImageLiteralSpan & { source: string; quoted: boolean };
+  key?: ImageLiteralSpan;
+  followingExpression?: ImageLiteralSpan;
+  wrapperFragment?: ImageLiteralSpan;
+  control?: {
+    span: ImageLiteralSpan;
+    key?: ImageLiteralSpan;
+    followingExpressions: ImageLiteralSpan[];
+    canMoveCredit: boolean;
+  };
+};
 
 export type ImageSourceSpan = ImageLiteralSpan & {
   url: string;
@@ -39,6 +54,11 @@ export type ImageSourceSpan = ImageLiteralSpan & {
     tag: string;
     props: ImageLiteralSpan[];
     propsEnd: number;
+    crop?: string;
+    heroMedia: boolean;
+    fills: boolean;
+    mediaIsChild: boolean;
+    sourceSets: ImageLiteralSpan[];
     creditAt?: number;
     hasCaption?: boolean;
     credit?: StockPhotoCreditSpan;
@@ -54,6 +74,9 @@ const SAVED_PHOTO_PROPS = new Set([
 const JSX_NAMED_ENTITIES = new Map([
   ["amp", "&"], ["quot", '"'], ["apos", "'"], ["lt", "<"], ["gt", ">"], ["nbsp", "\u00a0"],
 ]);
+const COLLECTION_PRESERVING_METHODS = new Set(["filter", "slice", "sort", "reverse", "toSorted", "toReversed"]);
+const INTERACTIVE_TAG = /^(?:a|button|label|summary|select|textarea|option|Link|Button)(?:$|\.)/u;
+const INTERACTIVE_ROLE = /^(?:button|link|menuitem(?:checkbox|radio)?|option|tab|checkbox|radio|switch|combobox)$/u;
 
 function decodeJsxAttributeValue(value: string) {
   return value.replace(/&(?:([a-zA-Z]+)|#(?:(\d+)|x([\da-fA-F]+)));/g, (entity, name, decimal, hex) => {
@@ -79,10 +102,11 @@ function jsxAttribute(node: ts.JsxOpeningLikeElement, name: string): ts.JsxAttri
 /** Rewrite the image use site while leaving the value available to links and videos. */
 export function collectJsxImageSources(
   file: { name: string; content: string },
-  { includeStockSlots = false, containers, stockCredits }: {
+  { includeStockSlots = false, containers, stockCredits, dynamicImages }: {
     includeStockSlots?: boolean;
     containers?: ImageSlotContainer[];
     stockCredits?: StockPhotoCreditSpan[];
+    dynamicImages?: DynamicImageSlot[];
   } = {},
 ): ImageSourceSpan[] {
   const source = createTsxSourceFile(`/image-source.${file.name.split(".").pop()}`, file.content);
@@ -300,6 +324,46 @@ export function collectJsxImageSources(
       ? parent : image;
   }
 
+  function followingExpressions(node: ts.JsxChild): ImageLiteralSpan[] {
+    const parent = node.parent;
+    if (!ts.isJsxElement(parent) && !ts.isJsxFragment(parent)) return [];
+    const expressions: ImageLiteralSpan[] = [];
+    for (const child of parent.children.slice(parent.children.indexOf(node) + 1)) {
+      if (ts.isJsxText(child) && !child.text.trim()) continue;
+      if (!ts.isJsxExpression(child)) break;
+      expressions.push({ start: child.getStart(source), end: child.end });
+    }
+    return expressions;
+  }
+
+  function surroundingImageControl(media: ts.JsxElement | ts.JsxSelfClosingElement): DynamicImageSlot["control"] {
+    let control: DynamicImageSlot["control"];
+    let sameScope = true;
+    for (let node: ts.Node = media.parent; !ts.isSourceFile(node); node = node.parent) {
+      if (ts.isJsxAttribute(node)) break;
+      if (!ts.isJsxElement(node) && !ts.isJsxFragment(node)) sameScope = false;
+      if (!ts.isJsxElement(node)) continue;
+      const { openingElement: opening } = node;
+      const role = expressionFor(jsxAttribute(opening, "role"));
+      const tag = opening.tagName;
+      const importClause = ts.isIdentifier(tag) ? symbolAt(tag)?.declarations?.[0] : undefined;
+      const nextLink = importClause && ts.isImportClause(importClause) &&
+        ts.isImportDeclaration(importClause.parent) && ts.isStringLiteral(importClause.parent.moduleSpecifier) &&
+        importClause.parent.moduleSpecifier.text === "next/link";
+      if (!(INTERACTIVE_TAG.test(tag.getText(source)) || nextLink ||
+          ["href", "onClick", "contentEditable"].some((attr) => jsxAttribute(opening, attr)) ||
+          (role && INTERACTIVE_ROLE.test(staticString(role) ?? "")))) continue;
+      const key = jsxAttribute(opening, "key");
+      control = {
+        span: { start: node.getStart(source), end: node.end },
+        key: key && { start: key.getStart(source), end: key.end },
+        followingExpressions: followingExpressions(node),
+        canMoveCredit: sameScope,
+      };
+    }
+    return control;
+  }
+
   function containingImageCredits(image: ts.JsxSelfClosingElement | ts.JsxElement): StockPhotoCreditSpan[] {
     for (let node = image.parent; node && node !== source; node = node.parent) {
       if (!ts.isJsxFragment(node) && !(ts.isJsxElement(node) && isStockFrame(node))) continue;
@@ -332,6 +396,7 @@ export function collectJsxImageSources(
       const opening = ts.isJsxElement(node) ? node.openingElement : node;
       const name = opening.tagName.getText(source);
       if (readStockCredit(node)) return true;
+      if (name === "style" && jsxAttribute(opening, "data-stock-photo-crop-style")) return true;
       if (name === "figcaption") {
         return ts.isJsxElement(node) && !(node.pos <= media.pos && media.end <= node.end);
       }
@@ -408,6 +473,10 @@ export function collectJsxImageSources(
     const staticMediaAttrs = mediaSources.flatMap((opening) => staticAttributes(opening, [
       "srcSet", "srcset", "sizes", "media", "type", "className", "style", "width", "height", "fill",
     ]));
+    let heroMedia = !!jsxAttribute(element, "data-sajtmaskin-hero-media");
+    for (let ancestor = image.parent; !heroMedia && ts.isJsxElement(ancestor); ancestor = ancestor.parent) {
+      heroMedia = !!jsxAttribute(ancestor.openingElement, "data-sajtmaskin-hero-media");
+    }
     return {
       role: value("data-stock-photo-role"),
       subject: value("data-stock-photo-subject"),
@@ -433,6 +502,14 @@ export function collectJsxImageSources(
       tag: element.tagName.getText(source),
       props,
       propsEnd: element.attributes.end,
+      crop: value("data-stock-photo-crop"),
+      heroMedia,
+      fills: enabled("fill"),
+      mediaIsChild: ts.isJsxElement(media.parent) || ts.isJsxFragment(media.parent),
+      sourceSets: mediaSources.flatMap((opening) => ["srcSet", "srcset"].flatMap((name) => {
+        const attr = jsxAttribute(opening, name);
+        return attr ? [{ start: attr.getStart(source), end: attr.end }] : [];
+      })),
       creditAt: frame?.openingElement.end,
       hasCaption: frame?.children.some((child) =>
         ts.isJsxElement(child) && child.openingElement.tagName.getText(source) === "figcaption"),
@@ -475,6 +552,84 @@ export function collectJsxImageSources(
       });
     } else {
       noteUnresolvedImage(element);
+      if (dynamicImages && (ts.isPropertyAccessExpression(expression) || ts.isElementAccessExpression(expression))) {
+        const isRead = (node: ts.Expression): boolean =>
+          ts.isIdentifier(node) || ts.isLiteralExpression(node) ||
+          (ts.isPropertyAccessExpression(node) && isRead(node.expression)) ||
+          (ts.isElementAccessExpression(node) && isRead(node.expression) && isRead(node.argumentExpression));
+        if (isRead(expression)) {
+          const image = ts.isJsxSelfClosingElement(element) ? element : element.parent;
+          const media = imageMedia(image);
+          const start = media.getStart(source);
+          if (!dynamicImages.some((item) => item.media.start === start)) {
+            const opening = ts.isJsxElement(media) ? media.openingElement : media;
+            const key = jsxAttribute(opening, "key");
+            const parent = media.parent;
+            const children = ts.isJsxElement(parent) || ts.isJsxFragment(parent) ? parent.children : undefined;
+            const visibleChildren = children?.filter((child) => !ts.isJsxText(child) || !!child.text.trim());
+            const following = visibleChildren?.[visibleChildren.indexOf(media) + 1];
+            const collections = new Set<string>();
+            function readCollectionNames(expression: ts.Expression, depth = 0) {
+              if (depth > 4) return;
+              const input = unwrap(expression);
+              if (ts.isIdentifier(input)) {
+                collections.add(input.text);
+                const binding = constant(input);
+                if (binding) readCollectionNames(binding.value, depth + 1);
+                const parameter = symbolAt(input)?.valueDeclaration;
+                if (parameter && ts.isParameter(parameter) && (ts.isArrowFunction(parameter.parent) || ts.isFunctionExpression(parameter.parent))) {
+                  const call = parameter.parent.parent;
+                  if (ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.expression) && call.expression.name.text === "map") {
+                    readCollectionNames(call.expression.expression, depth + 1);
+                  }
+                }
+                if (parameter && ts.isBindingElement(parameter) && ts.isObjectBindingPattern(parameter.parent) &&
+                    ts.isParameter(parameter.parent.parent) && ts.isFunctionDeclaration(parameter.parent.parent.parent)) {
+                  const name = parameter.parent.parent.parent.name;
+                  const prop = parameter.propertyName?.getText(source) ?? parameter.name.getText(source);
+                  if (name) {
+                    function findUses(node: ts.Node) {
+                      if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) &&
+                          ts.isIdentifier(node.tagName) && node.tagName.text === name!.text) {
+                        const supplied = expressionFor(jsxAttribute(node, prop));
+                        if (supplied) readCollectionNames(supplied, depth + 1);
+                      }
+                      ts.forEachChild(node, findUses);
+                    }
+                    findUses(source);
+                  }
+                }
+              } else if (ts.isPropertyAccessExpression(input)) {
+                collections.add(input.name.text);
+                readCollectionNames(input.expression, depth + 1);
+              } else if (ts.isElementAccessExpression(input)) {
+                if (ts.isStringLiteralLike(input.argumentExpression)) collections.add(input.argumentExpression.text);
+                readCollectionNames(input.expression, depth + 1);
+              } else if (ts.isCallExpression(input) && ts.isPropertyAccessExpression(input.expression) &&
+                  COLLECTION_PRESERVING_METHODS.has(input.expression.name.text)) {
+                readCollectionNames(input.expression.expression, depth + 1);
+              }
+            }
+            readCollectionNames(expression);
+            dynamicImages.push({
+              source: expression.getText(source),
+              collections,
+              media: { start, end: media.end },
+              key: key && { start: key.getStart(source), end: key.end },
+              followingExpression: following && ts.isJsxExpression(following)
+                ? { start: following.getStart(source), end: following.end } : undefined,
+              wrapperFragment: ts.isJsxFragment(parent) && visibleChildren?.length === 2 && visibleChildren[0] === media
+                ? { start: parent.getStart(source), end: parent.end } : undefined,
+              control: surroundingImageControl(media),
+              alt: altExpression && {
+                ...spanFor(altExpression),
+                source: ts.isStringLiteral(altExpression) ? JSON.stringify(staticString(altExpression) ?? "") : altExpression.getText(source),
+                quoted: ts.isJsxAttribute(altExpression.parent),
+              },
+            });
+          }
+        }
+      }
     }
   }
 

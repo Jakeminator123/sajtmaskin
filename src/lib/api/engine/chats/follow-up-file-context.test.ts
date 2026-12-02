@@ -20,6 +20,23 @@ const previousFiles: CodeFile[] = [
 ];
 
 describe("buildFollowUpFileContextDecision", () => {
+  it("pins the mounted illustration and its caller from a selected SVG path without a source line", () => {
+    const files: CodeFile[] = [
+      { path: "app/page.tsx", language: "tsx", content:
+        'import Print from "../components/print"; export default () => <section id="chosen-print"><Print /></section>;' },
+      { path: "components/print.tsx", language: "tsx", content:
+        'export default () => <svg><text>Old print</text><path d="M0 0h8v4H0z" /></svg>;' },
+      { path: "components/unused.tsx", language: "tsx", content:
+        'export default () => <section id="chosen-print"><svg><path d="M0 0h8v4H0z" /></svg></section>;' },
+    ];
+    const message = 'Gör om denna bild så det står "New print" istället.\n\n' +
+      'Användarens markerade fokuspunkter i preview:\n- CSS-selector: #chosen-print > svg > path:nth-of-type(3)';
+    const decision = buildFollowUpFileContextDecision({ message, previousFiles: files, followUpIntent: "clear-refine" });
+    expect(decision.pinnedFiles).toContain("components/print.tsx");
+    expect(decision.pinnedFiles).toContain("app/page.tsx");
+    expect(decision.pinnedFiles).not.toContain("components/unused.tsx");
+  });
+
   it("uses light context for short copy edits", () => {
     const decision = buildFollowUpFileContextDecision({
       message: "Byt rubriken i hero till Kaffe med hjärta.",

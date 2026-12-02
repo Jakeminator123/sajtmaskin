@@ -1,6 +1,7 @@
 "use client";
 
 import { dispatchInspectCaptureEvent } from "@/lib/builder/inspect-events";
+import { readInspectSvgTarget } from "@/lib/builder/inspect-svg-target";
 import { buildFileTree } from "@/lib/builder/file-tree";
 import {
   matchCapturedElement,
@@ -351,6 +352,7 @@ export function usePreviewPanelInspectCapture(options: {
           : null;
         setLastCodeMatch(codeMatch);
 
+        const svgTarget = readInspectSvgTarget(data?.element?.svgTarget);
         dispatchInspectCaptureEvent({
           id: captureId,
           demoUrl: previewUrl,
@@ -374,6 +376,7 @@ export function usePreviewPanelInspectCapture(options: {
                 nearestHeading: data.element.nearestHeading || null,
                 sourcePath: codeMatch?.item.filePath ?? null,
                 sourceLine: codeMatch?.item.lineNumber ?? null,
+                ...(svgTarget && { svgTarget }),
               }
             : undefined,
           clip: data?.clip,

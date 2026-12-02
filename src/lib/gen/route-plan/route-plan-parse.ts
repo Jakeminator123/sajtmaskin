@@ -84,5 +84,7 @@ export function parseRoutePlanFromUnknown(data: Record<string, unknown> | null |
     siteType,
     reason,
     routes,
+    ...(typeof data.explicitPageCount === "number" && Number.isInteger(data.explicitPageCount) &&
+      data.explicitPageCount >= 1 && data.explicitPageCount <= 20 ? { explicitPageCount: data.explicitPageCount } : {}),
   };
 }

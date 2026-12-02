@@ -1,6 +1,7 @@
 import type { Browser, Locator, Page, WebSocketRoute } from "playwright-core";
 
 import { emailLiterals } from "@/lib/builder/customer-contact-order";
+import { registryLinkContent } from "@/lib/sajtmaskin-registry/customer-section";
 import { applyCaptureRequestGate, buildCaptureHostGate } from "@/lib/capture/browser";
 import { isTrustedCaptureDnsHost } from "@/lib/capture/preview-allowlist";
 import {
@@ -28,6 +29,15 @@ export function customerRouteUrl(previewUrl: string, path: string): string | nul
   return target.href;
 }
 
+export function customerFocusRoute(previewUrl: string, captureUrl: string): string | null {
+  try {
+    const route = customerSiteRoute(previewUrl, captureUrl);
+    return route && customerRouteUrl(previewUrl, route) ? route : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function collectCustomerRenderObservation(input: {
   page: Page;
   previewUrl: string;
@@ -40,9 +50,10 @@ export async function collectCustomerRenderObservation(input: {
   try {
     if (customerSiteRoute(previewUrl, page.url()) !== expectedRoute ||
         await page.evaluate(input.hasErrorOverlay)) return null;
-    const visible = await page.evaluate(() => {
-      const geometry = new WeakMap<HTMLElement, { style: CSSStyleDeclaration; bounds: DOMRect }>();
-      const metrics = (element: HTMLElement) => {
+    const focusTarget = plan.focusedIllustration?.route === expectedRoute ? plan.focusedIllustration.target : undefined;
+    const visible = await page.evaluate((focusTarget) => {
+      const geometry = new WeakMap<Element, { style: CSSStyleDeclaration; bounds: DOMRect }>();
+      const metrics = (element: Element) => {
         const cached = geometry.get(element);
         if (cached) return cached;
         const entry = { style: getComputedStyle(element), bounds: element.getBoundingClientRect() };
@@ -61,12 +72,13 @@ export async function collectCustomerRenderObservation(input: {
         return length(left, bounds.width) + length(right, bounds.width) >= bounds.width ||
           length(top, bounds.height) + length(bottom, bounds.height) >= bounds.height;
       };
-      const shown = (element: HTMLElement, rects: DOMRect[] = Array.from(element.getClientRects())): boolean => {
+      const shown = (element: Element, rects: DOMRect[] = Array.from(element.getClientRects()), visualOnly = false): boolean => {
         const clips: Array<{ bounds: DOMRect; horizontal: boolean; vertical: boolean }> = [];
-        for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+        for (let node: Element | null = element; node; node = node.parentElement) {
           const { style, bounds } = metrics(node);
           if (style.display === "none" || style.visibility !== "visible" ||
-              style.opacity === "0" || node.hidden || node.inert || node.getAttribute("aria-hidden") === "true" ||
+              style.opacity === "0" || (node instanceof HTMLElement && (node.hidden || (!visualOnly && node.inert))) ||
+              (!visualOnly && node.getAttribute("aria-hidden") === "true") ||
               clippedToZero(style, bounds)) return false;
           const horizontal = /hidden|clip/.test(style.overflowX);
           const vertical = /hidden|clip/.test(style.overflowY);
@@ -88,8 +100,77 @@ export async function collectCustomerRenderObservation(input: {
       const mailLinkSelector = "a[href^='mailto:' i]";
       const textByMailLink = new Map<HTMLAnchorElement, string[]>();
       const nonEmptyRegistrySections = new Set<string>();
+      const registryContent = new Map<HTMLElement, { id: string; markers: Map<HTMLElement, string[]> }>();
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       const range = document.createRange();
+      const readIllustration = () => {
+        if (!focusTarget) return;
+        const { anchor, selector, text, previousText } = focusTarget;
+        let anchored: Element | undefined;
+        if (anchor) {
+          const hits = document.querySelectorAll(`#${CSS.escape(anchor)}`);
+          if (hits.length !== 1) return;
+          anchored = hits[0];
+        }
+        const anchoredSvg = anchored?.closest("svg");
+        let svg: SVGSVGElement | undefined;
+        if (selector) {
+          // A position in a shared wrapper can point to a different SVG
+          // after a reorder or deletion, even when only one SVG remains.
+          if (!anchoredSvg && /:(?:(?:first|last|only)-(?:child|of-type)|nth-(?:last-)?(?:child|of-type)\()/i.test(selector)) return;
+          try {
+            const hits = document.querySelectorAll(selector);
+            if (hits.length > 1 || (anchored && hits.length === 1 && !anchored.contains(hits[0]))) return;
+            if (hits.length === 1) {
+              const parent = hits[0].closest("svg");
+              if (parent instanceof SVGSVGElement && (!anchoredSvg || parent === anchoredSvg)) svg = parent;
+              else return;
+            }
+          } catch { return; }
+        }
+        if (!svg && anchoredSvg instanceof SVGSVGElement) svg = anchoredSvg;
+        if (!svg || !shown(svg, undefined, true)) return;
+        const normalize = (value: string) => value.normalize("NFC").replace(/\s+/gu, " ").trim();
+        const labels: string[] = [];
+        const textNodes = svg.querySelectorAll("text");
+        if (textNodes.length > 120) return;
+        let visited = 0;
+        const transparent = (paint: string) => paint === "none" || paint === "transparent" || /^(?:rgba|hsla)\(.+,\s*0(?:\.0+)?\)$/i.test(paint);
+        for (const label of textNodes) {
+          if (label.closest("svg") !== svg || label.closest("defs,clipPath,mask,pattern,marker,symbol")) continue;
+          const textWalker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+          let visibleText = "";
+          for (let node = textWalker.nextNode(); node; node = textWalker.nextNode()) {
+            if (++visited > 300) return;
+            const parent = node.parentElement;
+            if (!parent || !parent.matches("text,tspan,textPath,a")) continue;
+            const { style } = metrics(parent);
+            if ((transparent(style.fill) || Number(style.fillOpacity) === 0) &&
+                (transparent(style.stroke) || Number(style.strokeOpacity) === 0 || parseFloat(style.strokeWidth) === 0)) continue;
+            range.selectNodeContents(node);
+            if (shown(parent, Array.from(range.getClientRects()), true)) visibleText += node.textContent ?? "";
+          }
+          const normalized = normalize(visibleText);
+          if (normalized) labels.push(normalized);
+        }
+        // A title can be split across positioned SVG text lines. Require an
+        // exact run of visible labels, rather than a substring of unrelated copy.
+        const matches = (wanted: string, ignoreCase = false) => {
+          const canonical = (value: string) => ignoreCase ? normalize(value).toLowerCase() : normalize(value);
+          const expected = canonical(wanted);
+          return labels.some((_, start) => {
+            let joined = "";
+            for (let end = start; end < labels.length; end += 1) {
+              joined = joined ? joined + " " + canonical(labels[end]) : canonical(labels[end]);
+              if (joined === expected) return true;
+              if (!expected.startsWith(joined + " ")) return false;
+            }
+            return false;
+          });
+        };
+        const previousPresent = Boolean(previousText && matches(previousText, true));
+        return { requestedPresent: matches(text), previousPresent };
+      };
       let node = walker.nextNode();
       for (; node && segments.length < 2_500; node = walker.nextNode()) {
         const element = node.parentElement;
@@ -99,9 +180,19 @@ export async function collectCustomerRenderObservation(input: {
         const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0);
         if (!shown(element, rects)) continue;
         segments.push(text);
-        const registrySection = element.closest("[data-sajtmaskin-menu-dish-name]")
-          ?.closest("[data-sajtmaskin-registry-menu]")?.getAttribute("data-sajtmaskin-registry-menu");
-        if (registrySection) nonEmptyRegistrySections.add(registrySection);
+        const marker = element.closest<HTMLElement>(
+          "[data-sajtmaskin-registry-content],[data-sajtmaskin-menu-dish-name],a[data-sajtmaskin-registry-link]",
+        );
+        const section = marker?.closest<HTMLElement>("[data-sajtmaskin-registry-section],[data-sajtmaskin-registry-menu]");
+        const registryId = section?.getAttribute("data-sajtmaskin-registry-section") ?? section?.getAttribute("data-sajtmaskin-registry-menu");
+        if (registryId && marker && section) {
+          nonEmptyRegistrySections.add(registryId);
+          const entry = registryContent.get(section) ?? { id: registryId, markers: new Map<HTMLElement, string[]>() };
+          registryContent.set(section, entry);
+          const parts = entry.markers.get(marker) ?? [];
+          parts.push(text);
+          entry.markers.set(marker, parts);
+        }
         const heading = element.closest<HTMLHeadingElement>("h1");
         if (heading) {
           const previous = headings.get(heading);
@@ -157,15 +248,30 @@ export async function collectCustomerRenderObservation(input: {
         .map((parts) => parts.join(" ")).filter((block) => block.length <= 420);
       return {
         text: segments.join(" "), textComplete: node === null,
+        illustration: readIllustration(),
         mailLinks: links.map(destination), actionableLinks, primaryHeadings, factBlocks,
         nonEmptyRegistrySections: [...nonEmptyRegistrySections],
+        registryContent: [...registryContent.values()].map(({ id, markers }) => ({
+          id,
+          values: [...markers].flatMap(([marker, parts]): Array<{ text: string; href?: string }> => {
+            const text = parts.join(" ");
+            if (!marker.hasAttribute("data-sajtmaskin-registry-link")) return [{ text }];
+            const href = marker.getAttribute("href");
+            return href && marker.getAttribute("aria-disabled") !== "true" && getComputedStyle(marker).pointerEvents !== "none"
+              ? [{ text, href }] : [];
+          }),
+        })),
       };
-    });
-    if (!visible.text.trim()) return null;
+    }, focusTarget);
+    if (!visible.text.trim() && !visible.illustration) return null;
     const visiblyLinkedAddresses = visible.actionableLinks
       .filter(({ address, label }) => emailLiterals(label).includes(address.toLowerCase()))
       .map(({ address }) => address);
-    return observeCustomerRender(plan, { route: expectedRoute, viewport }, { ...visible, visiblyLinkedAddresses });
+    const registryContent = visible.registryContent.map(({ id, values }) => ({
+      id, values: values.map(({ text, href }) => href === undefined ? text : registryLinkContent(text, href)),
+    }));
+    const observation = observeCustomerRender(plan, { route: expectedRoute, viewport }, { ...visible, visiblyLinkedAddresses, registryContent });
+    return { ...observation, ...(visible.illustration && { illustration: visible.illustration }) };
   } catch {
     return null;
   }
@@ -396,6 +502,7 @@ export async function probeCustomerControl(input: {
       const ready = await waitForCustomerProbeTarget(page, async () => {
         const candidate = await candidates.evaluateAll((elements, options) => {
           const risky = /betala|payment|köp|purchase|checkout|boka|book|skicka|send|submit|order|radera|delete|logga|sign.in|sign.up/i;
+          const labelKey = (label: string) => label.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
           const labelled = elements.map((element, index) => {
             const button = element as HTMLButtonElement;
             const label = (button.innerText || button.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
@@ -408,10 +515,10 @@ export async function probeCustomerControl(input: {
           });
           const visibleControls = Array.from(document.querySelectorAll<HTMLElement>("a,button"))
             .filter((element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible")
-            .map((element) => (element.innerText || element.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").toLowerCase());
-          return labelled.find((row) => row && (!options.labelFromPointer || options.labelFromPointer === row.label) &&
-            (!options.labels?.length || options.labels.some((label) => label.toLowerCase() === row.label.toLowerCase())) &&
-            visibleControls.filter((label) => label === row.label.toLowerCase()).length === 1) ?? null;
+            .map((element) => labelKey(element.innerText || element.getAttribute("aria-label") || ""));
+          return labelled.find((row) => row && (!options.labelFromPointer || labelKey(options.labelFromPointer) === labelKey(row.label)) &&
+            (!options.labels?.length || options.labels.some((label) => labelKey(label) === labelKey(row.label))) &&
+            visibleControls.filter((label) => label === labelKey(row.label)).length === 1) ?? null;
         }, { labelFromPointer, labels: input.labels });
         return candidate ? { label: candidate.label, target: candidates.nth(candidate.index) } : null;
       }, input.deadlineAt);

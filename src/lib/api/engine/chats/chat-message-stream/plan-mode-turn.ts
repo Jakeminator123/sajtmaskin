@@ -139,6 +139,7 @@ export async function runPlanModeTurn(params: {
       engineModelId: resolveEngineModelId(resolvedModelTier),
       businessFacts,
     }),
+    { includeRemoteUiRecipes: false },
   );
   debugLog("orchestration", "Follow-up plan orchestration prepared", {
     chatId,

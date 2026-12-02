@@ -32,13 +32,13 @@ import {
 import {
   assessCustomerRender, type CustomerRenderObservation, type CustomerRenderPlan, type CustomerRenderReceipt,
 } from "./customer-render-evidence";
+import type { CustomerMotionLibraryEvidence } from "./customer-motion-library";
 import {
   collectCustomerRenderObservation, customerRouteUrl, customerSiteRoute, probeCustomerControl, provesCustomerControl,
 } from "./customer-render-browser";
 import { collectPilotTypography, waitForPilotView } from "./live-review-pilot";
 import type { PilotTypography } from "./live-review-types";
 
-import { assessCustomerMotion } from "./customer-motion-contract";
 import { probeCustomerMotion } from "./customer-render-motion";
 
 export type ProductPostcheckWarningCode =
@@ -1563,6 +1563,7 @@ export async function runProductPostcheck(params: {
   heroChoice?: InitHeroChoice;
   customerRenderPlan?: CustomerRenderPlan;
   customerRenderBefore?: Pick<CustomerRenderReceipt, "routesWithOpeningHours"> & { filesRevision: string };
+  customerMotionLibrary?: CustomerMotionLibraryEvidence;
 }): Promise<ProductPostcheckResult> {
   const startedAt = Date.now();
   const previewUrl = params.previewUrl.trim();
@@ -2038,6 +2039,7 @@ export async function runProductPostcheck(params: {
     };
     await readCustomerRoute(page, "/", "desktop");
     const requiredRenderRoutes = new Set([
+      ...(renderPlan?.focusedIllustration?.route ? [renderPlan.focusedIllustration.route] : []),
       ...(renderPlan?.checks.flatMap(({ routes }) => routes) ?? []),
       ...(renderPlan?.motion ? [renderPlan.motion.route] : []),
       ...(params.customerRenderBefore?.routesWithOpeningHours.map(({ route }) => route) ?? []),
@@ -2155,10 +2157,11 @@ export async function runProductPostcheck(params: {
     if (mobileResponse?.ok()) await readCustomerRoute(mobilePage, "/", "mobile");
     // Match the desktop's bounded route set so a stale mobile subpage does
     // not inherit the desktop page's evidence.
-    if (renderPlan?.checks.length) {
+    if (renderPlan?.checks.length || renderPlan?.focusedIllustration?.route) {
       for (const routeUrl of crawlRoutes) {
         const siteRoute = customerSiteRoute(previewUrl, routeUrl);
         if (!siteRoute || Date.now() >= startedAt + timeoutMs - 1_000) break;
+        if (!renderPlan.checks.length && siteRoute !== renderPlan.focusedIllustration?.route) continue;
         try {
           currentRoute = pathnameOf(routeUrl);
           const response = await mobilePage.goto(routeUrl, {
@@ -2171,48 +2174,30 @@ export async function runProductPostcheck(params: {
         }
       }
     }
-    const routeWithControls = renderPlan?.controlRoute;
-    const motionPlan = renderPlan?.motion;
-    const motion = motionPlan ? await probeCustomerMotion({
-      browser, previewUrl, plan: motionPlan,
-      deadlineAt: Math.min(startedAt + timeoutMs, Date.now() + 17_000),
-    }) : undefined;
+    const routeWithControls = renderPlan?.controlRouteUnverified || renderPlan?.controlOptionsUnverified ? undefined : renderPlan?.controlRoute;
+    const motionPlan = renderPlan?.motionRouteUnverified ? undefined : renderPlan?.motion;
     // Screenshots and the design review can be reused. Function evidence belongs to this run.
     const pilotFunctionEnabled = Boolean(params.liveReviewPilotRoute && params.liveReviewAllowed);
     const controlDeadline = Math.min(startedAt + timeoutMs, Date.now() + 15_000);
-    const [control, mobileControl] = await Promise.all([
-      routeWithControls && (!motionPlan || pilotFunctionEnabled) ? probeCustomerControl({
+    const [motion, control, mobileControl] = await Promise.all([
+      motionPlan ? probeCustomerMotion({ browser, previewUrl, plan: motionPlan,
+        deadlineAt: Math.min(startedAt + timeoutMs, Date.now() + 17_000) }).catch(() => undefined) : undefined,
+      routeWithControls ? probeCustomerControl({
         browser, previewUrl, route: routeWithControls,
         labels: renderPlan?.controlLabels, result: renderPlan?.controlResult, deadlineAt: controlDeadline,
         ...(pilotFunctionEnabled ? { viewport: { width: HERO_VIEWPORT_WIDTHS.desktop, height: 900 } } : {}),
-      }) : null,
+      }).catch(() => null) : null,
       routeWithControls && pilotFunctionEnabled ? probeCustomerControl({
         browser, previewUrl, route: routeWithControls,
         labels: renderPlan?.controlLabels, result: renderPlan?.controlResult, deadlineAt: controlDeadline,
         viewport: { width: HERO_VIEWPORT_WIDTHS.mobile, height: 667 }, touch: true,
-      }) : null,
+      }).catch(() => null) : null,
     ]);
-    const customerRender = renderPlan ? assessCustomerRender({
-      plan: renderPlan, observations: renderObservations, startRoute: "/", motion, before: params.customerRenderBefore,
-    }) : undefined;
-    if (customerRender && routeWithControls && !motionPlan) {
-      const pointer = control?.pointer ?? "unobserved";
-      const keyboardReducedMotion = control?.keyboardReducedMotion ?? "unobserved";
-      customerRender.control = { route: routeWithControls, pointer, keyboardReducedMotion };
-      if (customerRender.status === "passed" && (pointer !== "changed" || keyboardReducedMotion !== "changed")) {
-        customerRender.status = "unverified";
-      }
-    }
-    let pilotFunctionStatus = customerRender?.status ?? "unverified";
-    if (pilotFunctionEnabled && routeWithControls && pilotFunctionStatus !== "mismatch") {
-      const observed = [control?.pointer, control?.keyboardReducedMotion,
-        mobileControl?.pointer, mobileControl?.keyboardReducedMotion];
-      if (observed.includes("no_change")) pilotFunctionStatus = "mismatch";
-      else if (observed.some((result) => result !== "changed")) pilotFunctionStatus = "unverified";
-      else if (renderPlan && !renderPlan.unsupported && !renderPlan.checks.length && !motionPlan) {
-        pilotFunctionStatus = "passed";
-      }
-    }
+    const renderInput = renderPlan && { plan: renderPlan, observations: renderObservations, startRoute: "/",
+      motion, motionLibrary: params.customerMotionLibrary, control, before: params.customerRenderBefore };
+    const customerRender = renderInput ? assessCustomerRender(renderInput) : undefined;
+    const pilotFunctionStatus = renderInput && routeWithControls && pilotFunctionEnabled
+      ? assessCustomerRender({ ...renderInput, mobileControl }).status : customerRender?.status ?? "unverified";
     const warnings = [
       ...evaluation.warnings.filter((item) =>
         item.code !== "cta_no_handler" || !provesCustomerControl(control, item.text, "/")),
@@ -2220,31 +2205,49 @@ export async function runProductPostcheck(params: {
       ...browserEval.warnings,
       ...hydrationDomEval.warnings,
     ];
-    if (motionPlan && assessCustomerMotion(motionPlan, motion) === "mismatch") {
-      const expected = motionPlan.target === "brand" ? "loggan" : "prislänken";
-      warnings.push(warning("customer_order_mismatch",
-        "Den uppmätta rörelseeffekten på " + expected + " avviker från beställningen.",
-        { route: motionPlan.route, detection: motionPlan.target }));
+    for (const behavior of customerRender?.behaviors ?? []) {
+      if (behavior.status === "passed") continue;
+      const code = behavior.status === "mismatch" ? "customer_order_mismatch" : "customer_order_unverified";
+      const messages = {
+        motion: { mismatch: "Den uppmätta rörelseeffekten avviker från beställningen.",
+          unverified: "Det gick inte att bekräfta den beställda rörelseeffekten." },
+        control: { mismatch: "Den beställda kontrollen ändrade inte innehållet som väntat.",
+          unverified: renderPlan?.controlOptionsUnverified ? "Filteralternativen gick inte att identifiera i beställningen."
+            : renderPlan?.controlOtherModesRequested
+              ? "Samtliga beställda lägen i den interaktiva kontrollen kunde inte bekräftas."
+              : "Det gick inte att bekräfta att den beställda kontrollen ändrar innehållet." },
+        framer_motion: { mismatch: "Källkoden använder inte Framer Motion enligt beställningen.",
+          unverified: "Det gick inte att bekräfta Framer Motion för den beställda effekten." },
+        illustration_text: { mismatch: "Den beställda texten syns inte i den markerade illustrationen.",
+          unverified: "Det gick inte att bekräfta den beställda texten i den markerade illustrationen." },
+        illustration_replacement: { mismatch: "Den tidigare texten syns fortfarande i den markerade illustrationen.",
+          unverified: "Det gick inte att bekräfta att den tidigare illustrationstexten försvann." },
+        illustration_interaction: { mismatch: "Illustrationens interaktion avviker från beställningen.",
+          unverified: "Det gick inte att bekräfta interaktionen i den markerade illustrationen." },
+      };
+      warnings.push(warning(code, messages[behavior.kind][behavior.status],
+        { ...(behavior.route ? { route: behavior.route } : {}), detection: behavior.kind }));
     }
     if (customerRender?.status === "mismatch") {
       const missing = customerRender.checks.filter(({ status }) => status === "missing");
       for (const row of missing.slice(0, 10)) {
         const viewport = row.viewport === "mobile" ? "mobil" : "dator";
         const message = row.kind === "accepted_registry_section"
-          ? "Den valda menyn visar inga maträtter på den beställda sidan (" + viewport + ")."
+          ? "Det valda registerblocket visar inget innehåll på den beställda sidan (" + viewport + ")."
           : "Den beställda uppgiften saknas i den renderade sidan (" + viewport + ").";
         warnings.push(warning("customer_order_mismatch", message,
           { route: row.route, detection: row.kind }));
       }
-    } else if (customerRender?.status === "unverified" && (renderPlan?.checks.length || renderPlan?.unsupported || motionPlan)) {
+    } else if (customerRender?.status === "unverified" &&
+        (customerRender.checks.some(({ status }) => status === "unobserved") || renderPlan?.unsupported)) {
       warnings.push(warning("customer_order_unverified", "Det renderade underlaget räcker inte för att bekräfta kundens ändring."));
     }
     const heroMediaCheck = heroCheck();
     if (heroMediaCheck?.status === "mismatch") {
       warnings.push(warning("hero_media_mismatch", "Startsidans hero avviker från den beställda medietypen, källan eller placeringen."));
     }
-    // productBlocked comes ONLY from DOM + render-fatal evaluators — browser
-    // runtime issues are advisory-only by design.
+    // Product blocking requires a concrete DOM, render or customer-order mismatch.
+    // Advisory browser runtime findings and missing order observations are retained in the receipt.
     // This is the last point before capture buffers are uploaded under the
     // starting filesRevision. A same-version replacement must discard N
     // instead of attaching N+1 DOM/readiness to N's durable evidence.

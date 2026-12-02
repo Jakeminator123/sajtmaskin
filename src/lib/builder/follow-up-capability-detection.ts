@@ -33,6 +33,7 @@ import {
   type CapabilityVocabularyEntry,
 } from "./follow-up-capability-vocabulary";
 import { outsidePageSubject } from "./page-subject";
+import { explicitlyRequestsPlayableGame } from "./playable-game-intent";
 import { excludesPageImages, isCapabilityNegated, isTermFullyNegated } from "./prompt-negation";
 
 export type CapabilitySpecificityTier = "generic" | "specific" | "beyond-dossier";
@@ -425,7 +426,7 @@ export function detectFollowUpCapabilities(
     (veryShortNounOnly && !refineOrMoveVerbPresent) ||
     modifyReferenceMatches.length > 0 ||
     hasIntegrationCredentialCue(trimmed);
-  if (!allowDetection) {
+  if (!allowDetection && !explicitlyRequestsPlayableGame(trimmed)) {
     return {
       capabilities: [],
       capabilityIds: [],
@@ -438,9 +439,12 @@ export function detectFollowUpCapabilities(
 
   const detections: DetectedCapability[] = [];
   for (const entry of CAPABILITY_VOCABULARY) {
+    if (!allowDetection && entry.capability !== "interactive-game") continue;
     const matchedKeywords = findMatches(trimmed, entry.patterns);
     if (matchedKeywords.length === 0) continue;
-    if (isCapabilityNegated(trimmed, entry.capability)) continue;
+    // A video forbidden in one section can still be explicitly requested on
+    // another page. The site-wide exclusion is resolved in the order contract.
+    if (entry.capability !== "video-embed" && isCapabilityNegated(trimmed, entry.capability)) continue;
     // Provider-negation, positiva träffar (Codex P2 på #445, spegelfallet):
     // "add a contact form, no postgres" matchar `database`-mönstret bara via
     // den NEGERADE providern — kräv minst ett mönster med en förekomst
@@ -471,7 +475,7 @@ export function detectFollowUpCapabilities(
   // the prompt would fall through to `clear-refine`, leaving Plan 07 with
   // nothing to build on.
   const detectedCapabilityIds = new Set(detections.map((d) => d.capability));
-  for (const [capability, markers] of Object.entries(BEYOND_DOSSIER_MARKERS)) {
+  for (const [capability, markers] of allowDetection ? Object.entries(BEYOND_DOSSIER_MARKERS) : []) {
     if (detectedCapabilityIds.has(capability)) continue;
     const beyondMatches = findMatches(trimmed, markers);
     if (beyondMatches.length === 0) continue;

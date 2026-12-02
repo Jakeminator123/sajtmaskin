@@ -1,4 +1,4 @@
-import { isTermFullyNegated } from "@/lib/builder/prompt-negation";
+import { CHECKOUT_FLOW_TERMS, isTermFullyNegated } from "@/lib/builder/prompt-negation";
 import { proposesBooking } from "../build-spec/design-exclusions";
 import type { ScaffoldVariant } from "../scaffold-variants";
 import type { DynamicContextOptions } from "./types";
@@ -101,6 +101,8 @@ export function projectInitVariant(
     : [];
   const keep = (line: string) =>
     !(designPlan?.excludedCapabilities.includes("booking") && proposesBooking(line)) &&
+    !(designPlan?.excludedCapabilities.includes("payments") && CHECKOUT_FLOW_TERMS.test(line) &&
+      !isTermFullyNegated(line, CHECKOUT_FLOW_TERMS)) &&
     !(hasPalette && PALETTE_CUE.test(line)) &&
     !(buildSpec?.initBuildChoices?.heroChoice && /\b(?:hero|above[- ]the[- ]fold)\b/i.test(line)) &&
     !unrequestedCues.some(({ cue }) => cue.test(line));

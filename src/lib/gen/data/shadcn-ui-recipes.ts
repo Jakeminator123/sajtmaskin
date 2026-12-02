@@ -1,4 +1,8 @@
 import type { InferredCapabilities } from "../capability-inference";
+import { buildRegistryIndex, buildRegistryItem } from "@/lib/sajtmaskin-registry/registry";
+import { getCommunityRegistryIndexItems } from "@/lib/shadcn/community-registry-index";
+import { buildAvailablePreviewImageUrl } from "@/lib/shadcn/registry-service";
+import { withTimeout } from "@/lib/shadcn/registry-search";
 import { buildCommunityRegistryRequest } from "@/lib/shadcn/community-registry-fetch";
 import { rewriteRegistryImports } from "@/lib/shadcn/registry-utils";
 import {
@@ -21,6 +25,17 @@ import {
   type CommunitySearchPlan,
   type ShadcnUiRecipeCandidate,
 } from "./shadcn-recipe-search";
+import {
+  descriptionRespectsRecipeExclusions,
+  shortlistCompositionRecipes,
+  type CompositionRecipeItem,
+  type RecipeMaterial,
+  type RecipeSectionRequest,
+  type RecipeSelection,
+} from "./shadcn-composition-recipes";
+import { filterRecipesForCustomerExclusions } from "../orchestrate/customer-intent";
+import { buildToolkitRecipeCatalog, SHADCN_TASK_PRIMITIVES } from "./shadcn-task-primitives";
+import { readLocalUiSubpaths } from "./shadcn-toolkit-summary";
 import { MAX_UI_RECIPES_PER_GENERATION } from "./shadcn-ui-recipe-limits";
 
 const FETCH_TIMEOUT_MS = 2_000;
@@ -46,6 +61,8 @@ export interface ShadcnUiRecipe {
   registryDependencies?: string[];
   files: ShadcnUiRecipeFile[];
   reason: string;
+  /** A description-only candidate that the generator can inspect with its tool. */
+  selection?: RecipeSelection;
 }
 
 interface RegistryFile {
@@ -162,6 +179,31 @@ function selectUsefulCommunityFiles(files: RegistryFile[] | undefined): ShadcnUi
   }));
 }
 
+async function readOfficialRecipe<T>(
+  name: string,
+  read: (data: RegistryItemResponse, style: string) => T | null,
+  options?: RequestInit,
+): Promise<T | null> {
+  const base = getRegistryBaseUrl();
+  for (const style of getStyleFallbackChain()) {
+    if (options?.signal?.aborted) break;
+    const url = `${base}/r/styles/${encodeURIComponent(style)}/${encodeURIComponent(name)}.json`;
+    try {
+      const response = await fetch(url, {
+        ...options,
+        signal: options?.signal ?? AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+      if (!response.ok) continue;
+      const data = (await response.json()) as RegistryItemResponse;
+      const result = read(data, style);
+      if (result !== null) return result;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
 async function fetchOfficialRecipe(
   name: string,
   reason: string,
@@ -169,35 +211,23 @@ async function fetchOfficialRecipe(
   const cached = getCached(`official/${name}`);
   if (cached !== undefined) return cached;
 
-  const base = getRegistryBaseUrl();
-  for (const style of getStyleFallbackChain()) {
-    const url = `${base}/r/styles/${encodeURIComponent(style)}/${encodeURIComponent(name)}.json`;
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-      if (!response.ok) continue;
-      const data = (await response.json()) as RegistryItemResponse;
-      const files = selectUsefulFiles(data.files, style);
-      if (files.length === 0) continue;
-      const recipe: ShadcnUiRecipe = {
-        name: data.name || name,
-        title: data.title,
-        description: data.description,
-        source: "official",
-        itemType: registryItemType(data.type, "official"),
-        dependencies: data.dependencies,
-        registryDependencies: data.registryDependencies,
-        files,
-        reason,
-      };
-      setCached(`official/${name}`, recipe);
-      return recipe;
-    } catch {
-      continue;
-    }
-  }
-
-  setCached(`official/${name}`, null);
-  return null;
+  const recipe = await readOfficialRecipe<ShadcnUiRecipe>(name, (data, style) => {
+    const files = selectUsefulFiles(data.files, style);
+    if (files.length === 0) return null;
+    return {
+      name: data.name || name,
+      title: data.title,
+      description: data.description,
+      source: "official",
+      itemType: registryItemType(data.type, "official"),
+      dependencies: data.dependencies,
+      registryDependencies: data.registryDependencies,
+      files,
+      reason,
+    };
+  });
+  setCached(`official/${name}`, recipe);
+  return recipe;
 }
 
 /**
@@ -439,13 +469,111 @@ async function fetchCommunityRecipesFromPlans(
   return recipes;
 }
 
+// Observed public code. The full Shadcnblocks index also names Pro items.
+const PUBLIC_SHADCNBLOCKS = new Set(["hero1", "hero3", "hero7", "feature1", "faq1", "gallery6"]);
+
+// Source-reviewed section attributes. A preview's aspect ratio describes its canvas,
+// not the shape of the images inside the block.
+const REVIEWED_RECIPE_MATERIAL: Record<string, RecipeMaterial> = {
+  "dashboard-01": { media: "none", density: "compact" },
+  "@sajtmaskin/saas-hero": { media: "none", textSpace: "long", density: "airy", mobile: "stack" },
+  "@sajtmaskin/pricing-section": { media: "none", mobile: "single-column" },
+  "@sajtmaskin/faq-accordion": { media: "none", textSpace: "long", mobile: "single-column" },
+  "@sajtmaskin/restaurant-menu-list": { media: "none", density: "compact", mobile: "single-column" },
+  "@tailark-oss/mist-hero-section-1": { media: "image", mobile: "stack" },
+  "@tailark-oss/mist-hero-section-2": { media: "image", textSpace: "long", mobile: "stack" },
+  "@tailark-oss/mist-hero-section-3": { media: "image", textSpace: "long", mobile: "stack" },
+  "@tailark-oss/mist-pricing-1": { media: "none", mobile: "single-column" },
+  "@tailark-oss/mist-faqs-1": { media: "none", textSpace: "long", mobile: "single-column" },
+  "@tailark-oss/mist-stats-1": { media: "none", mobile: "single-column" },
+  "@shadcnblocks/hero1": { media: "image", textSpace: "long", mobile: "stack" },
+  "@shadcnblocks/hero3": { media: "portrait", mobile: "stack" },
+  "@shadcnblocks/feature1": { media: "square", mobile: "stack" },
+  "@shadcnblocks/faq1": { media: "none", mobile: "single-column" },
+};
+
+const TAILARK_DESCRIPTIONS: Record<string, string> = {
+  "mist-hero-section-1": "Left aligned heading beside a product screenshot with company marks below.",
+  "mist-hero-section-2": "Wide centered heading and actions above a framed product screenshot.",
+  "mist-hero-section-3": "Centered headline and supporting copy, stacked actions on mobile, then a framed product screenshot.",
+  "mist-pricing-1": "Plan comparison with a divider and stacked sections on narrow screens.",
+  "mist-faqs-1": "Single-column FAQ with an expandable answer list.",
+  "mist-stats-1": "Three metrics in a divided card that stacks on mobile.",
+};
+
+async function resolveCompositionUiRecipes(
+  request: RecipeSectionRequest, prompt: string, limit: number,
+): Promise<ShadcnUiRecipe[]> {
+  if (request.sectionNeeds.length === 0) return [];
+  const registries = loadDescribeCommunityRegistries();
+  const liveSearch = isShadcnResolverSearchEnabled();
+  const [official, community] = await Promise.all([
+    liveSearch ? fetchOfficialIndexForResolver() : null,
+    liveSearch && registries.some(({ namespace }) => namespace === "@shadcnblocks")
+      ? withTimeout(getCommunityRegistryIndexItems().catch(() => []), 3_000, [])
+      : [],
+  ]);
+  const allowPro = Boolean(process.env.SHADCNBLOCKS_API_KEY?.trim());
+  const seeds = new Map(loadCommunitySeedEntries().map((entry) => [entry.namespace, entry]));
+  const toolkit = buildToolkitRecipeCatalog(readLocalUiSubpaths());
+  const localNames = new Set(toolkit.map(({ name }) => name));
+  const remote: CompositionRecipeItem[] = (official ?? []).flatMap((item) => {
+    if (localNames.has(item.name) || !/^[a-z0-9][a-z0-9-]*$/u.test(item.name) ||
+        !["registry:block", "registry:ui", "registry:example"].includes(item.type)) return [];
+    return [{
+      name: item.name, title: item.title, description: item.description,
+      source: "official", itemType: registryItemType(item.type, "official"), groups: item.categories,
+      material: { ...REVIEWED_RECIPE_MATERIAL[item.name], previewUrl: buildAvailablePreviewImageUrl(item.name, "light") },
+    }];
+  });
+
+  const pool = [...toolkit, ...remote];
+  for (const { namespace, itemNames } of registries) {
+    const mappedSections = seeds.get(namespace)?.sectionMappings ?? {};
+    const groupsFor = (name: string) => Object.keys(mappedSections).filter((key) => mappedSections[key].includes(name));
+    if (namespace === "@sajtmaskin") {
+      for (const item of buildRegistryIndex().items) {
+        const name = `${namespace}/${item.name}`;
+        pool.push({
+          ...item, name, source: "community", itemType: "block",
+          groups: groupsFor(item.name), material: REVIEWED_RECIPE_MATERIAL[name],
+        });
+      }
+    } else if (namespace === "@shadcnblocks") {
+      for (const item of community) {
+        if (!/^[a-z0-9][a-z0-9-]*$/u.test(item.name) || (!allowPro && !PUBLIC_SHADCNBLOCKS.has(item.name))) continue;
+        const name = `${namespace}/${item.name}`;
+        pool.push({
+          name, title: item.title, description: item.description, source: "community", itemType: "block",
+          groups: [item.category, ...groupsFor(item.name)], material: REVIEWED_RECIPE_MATERIAL[name],
+        });
+      }
+    } else if (namespace === "@tailark-oss") {
+      for (const itemName of itemNames) {
+        const name = `${namespace}/${itemName}`;
+        const groups = groupsFor(itemName);
+        pool.push({
+          name, source: "community", itemType: "block", groups,
+          description: TAILARK_DESCRIPTIONS[itemName] ?? `Tailark Mist ${groups.join("/")} section.`,
+          material: REVIEWED_RECIPE_MATERIAL[name],
+        });
+      }
+    }
+  }
+  return shortlistCompositionRecipes(pool, request, prompt, limit);
+}
+
 export async function resolveShadcnUiRecipes(params: {
   capabilities: InferredCapabilities;
   prompt: string;
   maxRecipes?: number;
+  composition?: RecipeSectionRequest;
 }): Promise<ShadcnUiRecipe[]> {
   const maxRecipes = params.maxRecipes ?? MAX_UI_RECIPES_PER_GENERATION;
   if (maxRecipes <= 0) return [];
+  if (params.composition?.sectionNeeds.length) {
+    return resolveCompositionUiRecipes(params.composition, params.prompt, maxRecipes);
+  }
 
   let candidates: ShadcnUiRecipeCandidate[] | null = null;
   let communityPlans: CommunitySearchPlan[] | null = null;
@@ -515,4 +643,102 @@ export async function resolveShadcnUiRecipes(params: {
   }
 
   return recipes.slice(0, maxRecipes);
+}
+
+
+const MAX_RECIPE_SOURCE_CHARS = 12_000;
+const RELATIVE_SOURCE_PATH = /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[a-z0-9._-]+(?:\/[a-z0-9._-]+)*$/iu;
+const SOURCE_EXTENSION = /\.(?:tsx?|jsx?|css|json)$/iu;
+const IMAGE_MARKUP = /<(?:Image|AvatarImage|img|picture)\b|\bbackgroundImage\s*:|url\([^)]*\.(?:jpe?g|png|webp|avif)/iu;
+
+async function readToolkitRecipe(itemName: string): Promise<RegistryItemResponse | null> {
+  if (!Object.hasOwn(SHADCN_TASK_PRIMITIVES, itemName)) return null;
+  const { collectRequiredUiComponents } = await import("../export/project-scaffold-ui-reader");
+  const files = collectRequiredUiComponents([{
+    path: "recipe.tsx", language: "tsx", content: `import "@/components/ui/${itemName}";`,
+  }]);
+  if (!files.some(({ filename }) => filename === `${itemName}.tsx`)) return null;
+  const metadata = SHADCN_TASK_PRIMITIVES[itemName];
+  return {
+    name: itemName,
+    title: metadata.title,
+    description: metadata.description,
+    dependencies: metadata.dependencies,
+    registryDependencies: files.flatMap(({ filename }) => filename === `${itemName}.tsx` ? [] : [filename.replace(/\.tsx$/u, "")]),
+    files: files.map(({ filename, content }) => ({
+      path: `components/ui/${filename}`, type: "registry:ui", content,
+    })),
+  };
+}
+
+async function fetchCompositionRecipeSource(
+  candidate: ShadcnUiRecipe, signal: AbortSignal,
+): Promise<RegistryItemResponse | null> {
+  const match = candidate.name.match(/^(?:(@[a-z0-9-]+)\/)?([a-z0-9-]+)$/u);
+  if (!match) return null;
+  const [, namespace, itemName] = match;
+  signal.throwIfAborted();
+  if (!namespace && candidate.selection?.toolkit) {
+    const local = await readToolkitRecipe(itemName);
+    if (local) return local;
+  }
+  if (namespace === "@sajtmaskin") return buildRegistryItem(itemName);
+
+  const registry = namespace
+    ? loadDescribeCommunityRegistries().find((entry) => entry.namespace === namespace)
+    : null;
+  if (namespace && (!registry || !["@tailark-oss", "@shadcnblocks"].includes(namespace))) return null;
+  if (namespace === "@tailark-oss" && !registry?.itemNames.includes(itemName)) return null;
+  const init: RequestInit = { signal, redirect: "error" };
+  if (!registry) return readOfficialRecipe(itemName, (data) =>
+    (!data.name || data.name === itemName) && data.files?.some(({ content }) => typeof content === "string" && content.length)
+      ? data : null, init);
+
+  const communityUrl = registry.urlTemplate.replace("{name}", encodeURIComponent(itemName));
+  const request = buildCommunityRegistryRequest(communityUrl, init);
+  const response = await fetch(request.url, request.init);
+  return response.ok ? response.json() as Promise<RegistryItemResponse> : null;
+}
+
+/** Called only for a candidate id from the current generation's prompted shortlist. */
+export async function readCompositionRecipeSource(
+  candidate: ShadcnUiRecipe,
+  excluded: ReadonlySet<string>,
+  abortSignal?: AbortSignal,
+) {
+  const unavailable = { id: candidate.name, status: "unavailable" as const };
+  if (!candidate.selection) return unavailable;
+  const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+  try {
+    const source = await fetchCompositionRecipeSource(candidate, abortSignal
+      ? AbortSignal.any([timeout, abortSignal])
+      : timeout);
+    if (!source || (source.name && source.name !== candidate.name.split("/").at(-1))) return unavailable;
+    const described = { ...candidate, dependencies: source.dependencies, registryDependencies: source.registryDependencies };
+    if (!descriptionRespectsRecipeExclusions([source.title, source.description].join(" "), excluded) ||
+        filterRecipesForCustomerExclusions([described], excluded).length === 0) return unavailable;
+
+    const sourceFiles = (source.files ?? []).filter(({ path, target, content }) =>
+      typeof content === "string" && content.length > 0 && typeof path === "string" &&
+      RELATIVE_SOURCE_PATH.test(path) && SOURCE_EXTENSION.test(path) &&
+      (!target || RELATIVE_SOURCE_PATH.test(target)));
+    const files: ShadcnUiRecipeFile[] = [];
+    let remainingChars = MAX_RECIPE_SOURCE_CHARS;
+    for (const { path, target, type, content } of sourceFiles) {
+      if (!content || content.length > remainingChars ||
+          (candidate.selection.avoidImages && IMAGE_MARKUP.test(content))) continue;
+      files.push({ path, target, type, content });
+      remainingChars -= content.length;
+    }
+    if (files.length === 0) return unavailable;
+    return {
+      id: candidate.name,
+      status: files.length === source.files?.length ? "complete" as const : "section-files" as const,
+      files,
+      dependencies: described.dependencies,
+      registryDependencies: described.registryDependencies,
+    };
+  } catch {
+    return unavailable;
+  }
 }

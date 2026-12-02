@@ -214,6 +214,26 @@ describe("structural element guard", () => {
     );
   });
 
+  it("does not save changed importers and imported siblings when their dependent proposal is rejected", () => {
+    const page = tsx("app/page.tsx", 'import { Previous, title } from "@/components/widget"; export default () => <main><Previous />{title}</main>;');
+    const widget = tsx("components/widget.tsx", 'import { oldTitle } from "@/lib/facts"; export const title = oldTitle; export const Previous = () => <video src="/tour.mp4" />;');
+    const facts = tsx("lib/facts.ts", 'export const oldTitle = "Before";');
+    const helper = tsx("components/wrapper.tsx", 'export { Next as Wrapper } from "./widget";');
+    const contact = tsx("app/contact/page.tsx", "export default () => <main>Om oss</main>;");
+    const response = [
+      { ...page, content: 'import { Wrapper } from "@/components/wrapper"; export default () => <main><Wrapper /></main>;' },
+      { ...widget, content: 'export const Next = () => <p>After</p>;' },
+      { ...facts, content: 'export const newTitle = "After";' },
+      helper, contact,
+    ];
+
+    const { files, warnings } = mergeVersionFilesWithWarnings([page, widget, facts], response, guard);
+
+    expect(files).toEqual([contact, page, widget, facts]);
+    expect(warnings.filter(({ type }) => type === "structural-elements-dropped").map(({ file }) => file))
+      .toEqual([page.path, widget.path, facts.path, helper.path]);
+  });
+
   it("keeps the previous form when a changed document only shows it as a string", () => {
     const previous = [tsx("app/contact/page.tsx", "<form><input /></form>")];
     const page = tsx("app/contact/page.tsx", "<main>Ring oss.</main>");

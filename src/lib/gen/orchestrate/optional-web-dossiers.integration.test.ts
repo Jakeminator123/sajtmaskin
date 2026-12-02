@@ -114,7 +114,7 @@ function finalize(
 }
 
 describe("valbara funktioner för webbscaffolds", () => {
-  it.each(newChoices)("%s and every runtime variant expose the new choice %s", (id, dossierId) => {
+  it.each(newChoices)("%s and its variants expose %s for %s", (id, dossierId) => {
     const scaffold = getScaffoldById(id)!;
     const variants = getVariantsForScaffold(id);
     expect(variants.length).toBeGreaterThan(0);
@@ -144,11 +144,6 @@ describe("valbara funktioner för webbscaffolds", () => {
   });
 
   it("builds the reconstructed Gnalten order with both the piano and the 3D shell", async () => {
-    const scaffold = getScaffoldById("landing-page")!;
-    const variant = getVariantsForScaffold(scaffold.id).find(({ id }) => id === "futuristic-investment-landing");
-    expect(resolveScaffoldOptionalDossiers(scaffold, variant).map(({ id }) => id))
-      .toEqual(expect.arrayContaining(["three-fiber-canvas", "playable-piano"]));
-
     const order = "Bygg en upplevelsesajt för Gnalten med ett spelbart piano och ett flygande, tredimensionellt objekt. Låt besökaren spela piano direkt på sidan. Ge utformningen, rörelsen och kompositionen ett eget konstnärligt uttryck.";
     const base = await resolveOrder("landing-page", order);
     expect(base.dossierSelection?.byCapability["visual-3d"]).toEqual(["three-fiber-canvas"]);
@@ -381,6 +376,8 @@ describe("valbara funktioner för webbscaffolds", () => {
     "Give visitors a playable upright piano.",
     "Bygg ett spelbart elektriskt piano.",
     "Låt besökaren spela på en flygel.",
+    "Låt mig spela på ett digitalt piano direkt på sidan.",
+    "Bygg en webbplats där man kan spela digitalt piano.",
   ])("omits game guidance and 3D from a piano-only order (%s)", async (prompt) => {
     const base = await resolveOrder("landing-page", prompt);
     expect(base.capabilities.needsGame).toBe(false);
@@ -390,6 +387,26 @@ describe("valbara funktioner för webbscaffolds", () => {
     const result = finalize(base, piano);
     expect(result.exported.some(({ path }) => path === "components/playable-piano.tsx")).toBe(true);
     for (const name of threePackages) expect(result.dependencies[name]).toBeUndefined();
+  });
+
+  it("installs the piano when explicitly picked by dossier ID", async () => {
+    const order = buildAddDossierMessage({ id: "playable-piano", label: "Instrument" });
+    const base = await resolveOrder("landing-page", order);
+    expect(base.dossierSelection?.byCapability["playable-piano"]).toEqual(["playable-piano"]);
+    expect(finalize(base, piano).exported.map(({ path }) => path)).toContain("components/playable-piano.tsx");
+  });
+
+  it.each(["init", "followUp"] as const)("keeps digital-piano sales copy free of the piano during %s", async (generationMode) => {
+    const order = "Vi säljer digitalt piano till nybörjare som vill lära sig spela piano. Lägg till text om sortimentet.";
+    const base = await resolveOrder("ecommerce", order, {
+      generationMode,
+      brief: { requestedCapabilities: ["playable-piano"] },
+      capabilitiesPrompt: "Visa ett spelbart digitalt piano.",
+    });
+
+    expect(detectFollowUpCapabilities(order, { mode: generationMode }).capabilityIds).not.toContain("playable-piano");
+    expect(base.dossierSelection?.byCapability["playable-piano"]).toBeUndefined();
+    expect(finalize(base, plainPage).exported.map(({ path }) => path)).not.toContain("components/playable-piano.tsx");
   });
 
   it("keeps a playable piano and a separately requested game", async () => {

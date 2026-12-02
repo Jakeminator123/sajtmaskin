@@ -48,7 +48,11 @@ import {
 } from "./customer-intent";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { COMPOSITION_OPTIONS_GUIDANCE, compositionOptionsSchema } from "./design-plan";
+import {
+  COMPOSITION_OPTIONS_GUIDANCE,
+  compositionOptionsOutputSchema,
+  compositionOptionsSchema,
+} from "./design-plan";
 
 export const briefRequestSchema = z.object({
   prompt: z
@@ -245,7 +249,7 @@ export const siteBriefSchema = z.object({
 // Stored and OpenClaw-prepared briefs can predate the provider contract.
 export const siteBriefOutputSchema = siteBriefSchema.extend({
   customerIntent: customerIntentOutputSchema,
-  designCompositions: compositionOptionsSchema,
+  designCompositions: compositionOptionsOutputSchema,
 });
 
 /**
@@ -452,24 +456,21 @@ function resolveAnthropicBriefModelId(model: string): string {
 
 const BRIEF_SYSTEM_PROMPT =
   "You are a senior product designer + information architect. " +
-  "Convert the user request into a concise website brief that is immediately usable for implementation. " +
+  "Convert the user request into a concise site or app brief that is immediately usable for implementation. " +
   "Infer the most likely site type from the user request and adjust pages, sections, and content to fit. " +
   "Be specific about pages/sections, visual direction, and copy direction. " +
   "Include every field in the schema. If a value is unknown, use an empty string. " +
   "Do NOT include any extra keys beyond the schema. Keep strings concise but detailed.\n\n" +
   "CANONICAL INIT SIGNALS:\n" +
   "- `domainProfile` must be one canonical slug from the schema; use `general` when no specific domain is clear.\n" +
-  "- `motionLevel`: use `minimal` for calm/static sites, `moderate` for normal polished interaction, `lively` only when the user asks for strong animation, 3D, immersive, parallax, or highly dynamic visuals.\n" +
-  "- `qualityBar`: use `clean` for simple/local pages, `premium` for polished or high-end work, and `bold-dramatic` only for explicitly cinematic, moody, experimental, or dramatic design directions.\n" +
+  "- `motionLevel`: use `minimal` for calm or still experiences, `moderate` for selective transitions that clarify a visitor action or state, and `lively` for a request or task that benefits from more expressive motion. Match the user's motion constraints.\n" +
+  "- `qualityBar`: choose from the content, desired tone and visitor's task. Use `clean` for a readable, airy hierarchy, `premium` for refined materials and detail, and `bold-dramatic` for a deliberate heightened visual expression. Scope and business location do not dictate the visual direction.\n" +
   "- `seasonalHints` should be an empty array unless the prompt clearly mentions a season, holiday, event, campaign, or location-specific seasonal cue.\n" +
   "- `requestedCapabilities` is for real implementation capabilities only. Prefer existing ids when relevant: `auth`, `payments`, `database`, `media-storage`, `ai-chat`, `visual-3d`, `physics-3d`, `physics-2d`, `scroll-story`, `spatial-canvas`, `carousel`, `command-palette`, `site-search`, `map-display`, `gallery-lightbox`, `dashboard-charts`, `contact-form`, `newsletter-subscribe`. The integration ids are explicit-ask-only: add `payments` ONLY for a real ONE-OFF purchase/checkout ask — recurring subscriptions/memberships have NO capability id anymore (their dossier is parked): describe membership/subscription surfaces as ordinary page content and never route them to `payments`, while a newsletter signup is `newsletter-subscribe`; add `database` ONLY when the user explicitly asks for persistent server-side data storage (saving orders/bookings/submissions to a database, a data backend, or names Postgres/PostgreSQL/MongoDB/Neon — naming a DB brand still means the `database` capability / postgres-drizzle; there is no provider-specific capability id) — NOT for static content pages, NOT for a contact form alone (that is `contact-form`), and NOT for vector/semantic search stores; a content management system / headless CMS has NO capability id anymore (its dossier is parked) — describe editable content, blogs and news sections as ordinary page content and never invent a `cms` id; add `media-storage` ONLY when the user explicitly wants the site to host and show their OWN heavy media — their own MP4/video files, a growing photo library, 'ladda upp egna bilder/filmer', 'mediabibliotek', or names Vercel Blob / file storage — NOT for a few design images from the brief, NOT for embedding YouTube/Vimeo/Instagram, and NOT for visitor uploads; add `ai-chat` for any chatbot / AI-assistant surface — including tool-calling, function-calling, RAG, document Q&A, or 'chatbot som svarar från våra dokument' (those are chatbot asks, not separate capability ids; `ai-tool-calling` and `rag-chat` no longer exist). BE HONEST about what ships: the chat surface is a STANDARD conversational bot without retrieval or tool execution — describe any retrieval/tool wishes as prose in the page description, never as a working feature the chat performs. Add `analytics` ONLY when the user explicitly asks for web/traffic analytics or visitor tracking (Vercel Analytics, Plausible, Google Analytics, PostHog, 'besöksstatistik') — NEVER by default and NEVER just because a site would benefit from measuring traffic. Realtime infrastructure, in-site AI image generation and error/crash monitoring have no capability ids anymore (their dossiers are parked) — treat such asks as ordinary page content or leave them out. For login/auth of any kind use `auth` (there is ONE auth capability; the provider — Clerk by default, Supabase on an explicit Supabase ask — is resolved downstream from the prompt, so never invent a provider-specific capability id). Add `site-search` when visitors should search the site's own content (pages, products, articles) — a cmd+k navigation palette is `command-palette`, and chat-style answers from documents are `ai-chat`. Add `map-display` when the site should show a map with markers ('hitta hit', store locations, venue) — geocoding/routing/'near me' features are NOT covered and must not force this id. Use `physics-3d` only for explicit gravity, bouncing, falling, collisions, rigid bodies or physics simulation IN 3D — ordinary hovering/floating 3D stays `visual-3d`. Use `physics-2d` ONLY when the user explicitly asks for Matter.js, 2D/DOM physics, or physics-driven cards/images/labels that fall, stack, bounce and can be dragged on the page (no 3D, no WebGL) — NOT for CSS hover/bounce effects, confetti, parallax or drag-to-sort lists. Use `scroll-story` ONLY for explicit scrollytelling: 'scrollytelling', 'scrollberättelse', several pinned/sticky scenes or chapters that change while scrolling, an Apple-style product presentation — NOT for a hero parallax, scroll reveal/fade-in, a sticky header or a long landing page; plain parallax stays ordinary page content. Use `spatial-canvas` ONLY for an explicit pannable/zoomable canvas or workspace: React Flow / XYFlow, an infinite canvas, an interactive node graph / mind map / whiteboard with drag, pan, zoom or minimap, a portfolio or service universe visitors navigate spatially — NOT for a static flowchart or process illustration (ordinary page content), NOT a geographic map (`map-display`), NOT charts (`dashboard-charts`), NOT 3D, and persistence of the canvas is a separate `database` ask. Add `visual-3d` ONLY when the user explicitly asks for 3D, WebGL, Three.js, a mesh scene, or a GLB/GLTF model — the bare words 'canvas' or 'scene' are NOT 3D on their own, and NEVER for mood words like 'cinematic', 'immersive', 'dramatic', 'atmospheric', or 'moody' on their own; express that mood through `motionLevel`/`qualityBar` instead. `gallery-lightbox` (click-to-enlarge image gallery) and `dashboard-charts` (DATA charts/graphs or an analytics/dashboard page — NOT flow charts, org charts or process diagrams, which are ordinary page content) are explicit-ask-only. Plain content sections (FAQ, pricing table, testimonials, logo row, stats band, CTA, multi-step form UI, marquee, parallax) are ORDINARY PAGE CONTENT — describe them in `pages[].sections`, never as capability ids. Do NOT list generic structural sections like hero, about, contact, footer, or SEO, and never add a capability just because it would be nice to have.\n\n" +
   "- Add `booking` ONLY for real APPOINTMENT scheduling with provider-owned availability (consultations, treatments, classes or service times; Cal.com is the current provider) — NOT for a decorative date picker, a booking-request form, hotel rooms, restaurant tables, tickets or generic 'Boka' CTA copy.\n\n" +
   "SCOPE AWARENESS (important):\n" +
-  "- Match the scope to the complexity of the user's request.\n" +
-  "- A short, casual request (e.g. 'a page for Lasse's flea market') should produce a compact, single-page brief with 4-6 sections. Do NOT over-engineer it with multiple pages.\n" +
-  "- A detailed, structured request with many requirements should produce a multi-page brief (2-5 pages) with richer sections.\n" +
-  "- When in doubt, lean toward fewer pages with more polished sections rather than many thin pages.\n" +
-  "- Always prefer quality over quantity: a beautiful one-pager beats a mediocre five-page site.";
+  "- Honor an explicit page count and named routes. For a one-page request, put the requested sections and their navigation anchors on /.\n" +
+  "- When the customer leaves scope open, group content by the visitor's tasks. A short local listing can fit on one page. Give an independent destination a route when it helps visitors navigate.";
 
 const BRIEF_SIMPLIFIED_SYSTEM_PROMPT =
   BRIEF_SYSTEM_PROMPT +

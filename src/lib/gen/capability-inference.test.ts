@@ -181,6 +181,26 @@ describe("inferCapabilities", () => {
     expect(caps.needs3D).toBe(false);
   });
 
+  it.each([
+    "En studio som gör ljud till film och spel.",
+    "Build a website for a studio making audio for video games.",
+    "Add game-inspired illustrations and game descriptions.",
+    "Bygg ett Tetris-inspirerat bildgalleri.",
+    "Build a Pong tournament landing page.",
+    'Build a "Pong" tournament landing page.',
+  ])("does not infer playability from subject matter in %s", (prompt) => {
+    expect(inferCapabilities(prompt).needsGame).toBe(false);
+  });
+
+  it.each([
+    "Build a playable Pong game on this page.",
+    "Bygg ett spelbart Tetris-inspirerat spel där besökarna samlar symboler.",
+    "Skapa ett svenskt minispel där besökaren letar stjärnor.",
+    "Låt besökarna spela Pong på turneringssidan.",
+  ])("retains an explicit game or visitor action in %s", (prompt) => {
+    expect(inferCapabilities(prompt).needsGame).toBe(true);
+  });
+
   it("detects Swedish compound game words such as platformerspel without forcing 3D", () => {
     const caps = inferCapabilities("Bygg ett platformerspel med pixelgrafik och poäng");
     expect(caps.needsGame).toBe(true);
@@ -501,12 +521,16 @@ describe("buildCapabilityHints (pack-based)", () => {
     expect(hints).toContain("useTheme");
   });
 
-  it("app shell hint includes dashboard component guidance", () => {
+  it("lets the app shell follow the user's task and keeps explicit chart requirements", () => {
     const caps = inferCapabilities("Build a dashboard with sidebar");
     const hints = buildCapabilityHints(caps)!;
-    expect(hints).toContain("Chart");
-    expect(hints).toContain("Table");
-    expect(hints).toContain("Skeleton");
+    expect(hints).toContain("the user's primary task");
+    expect(hints).toContain("a comparison view for alternatives, or an ordered collection for browsing when those serve the task");
+    expect(hints).not.toContain("ChartContainer");
+
+    const withChart = buildCapabilityHints(inferCapabilities("Build a dashboard with a line chart for monthly revenue."));
+    expect(withChart).toContain("Charts/data visualization requested");
+    expect(withChart).toContain("shadcn ChartContainer");
   });
 
   it("game hint ships the six-point playable contract", () => {

@@ -7,6 +7,7 @@ import {
 } from "@/lib/db/services/version-errors";
 import { buildErrorLogSummary } from "./summary";
 import { buildVersionHeroReceipt } from "@/lib/builder/version-hero-receipt";
+import { buildVersionCustomerRenderReceipt } from "@/lib/builder/version-customer-render-receipt";
 import { getActivePreviewSessionAsync } from "@/lib/gen/preview/session-store";
 import {
   isProductPostcheckAttestation,
@@ -289,8 +290,10 @@ export async function GET(request: Request, ctx: RouteParams) {
       error: "Herovalet kunde inte hämtas. Försök igen.", retryable: true,
     }, { status: 503, headers: { "Cache-Control": "private, no-store", "Retry-After": "3" } });
     const { order, source } = hero;
+    const customerRenderReceipt = buildVersionCustomerRenderReceipt(logs, revision);
     const summary = {
       ...buildErrorLogSummary(logs),
+      ...(customerRenderReceipt && { customerRenderReceipt }),
       ...(source && { heroCorrectionSource: source }),
       ...(includeHero && { heroReceipt: buildVersionHeroReceipt(order, logs, revision) }),
       ...((order || source) && revision && version.lifecycle_stage === "design" && { heroCorrectionRevision: revision }),

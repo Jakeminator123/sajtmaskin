@@ -100,6 +100,7 @@ import {
   OPENCLAW_DISPATCH_STARTED,
   describeGatewayError,
 } from "@/lib/openclaw/gateway-response";
+import { getEngineVersionForChatByIdForRequest } from "@/lib/tenant";
 import { POST } from "./route";
 import { readRegistryAdviceHeader } from "@/lib/openclaw/registry-advice-receipt";
 import { verifyRegistryAdviceReceipt } from "@/lib/openclaw/registry-advice-receipt.server";
@@ -262,6 +263,22 @@ it("reads both exact registry items over the real MCP tool before publishing a s
 });
 
 it.each([
+  ["@sajtmaskin/saas-hero", "Föreslå ett heroblock från registret för vår reseplattform."],
+  ["@sajtmaskin/pricing-section", "Föreslå en prisdel från registret för våra abonnemang."],
+  ["@sajtmaskin/faq-accordion", "Jämför FAQ-alternativ för våra leveransvillkor."],
+])("signs the source of %s after reading the actual registry entry", async (id, question) => {
+  const response = await POST(adviceRequest([`1. ${id}`], true, { question }));
+  const receipt = readRegistryAdviceHeader(response.headers);
+  expect(receipt).toMatchObject({
+    itemIds: [id],
+    installation: {
+      sourceRevisions: { [id]: expect.stringMatching(/^[a-f0-9]{64}$/) },
+      customerRequestDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+    },
+  });
+});
+
+it.each([
   { deltas: [`1. ${menuIds[0]}\n2. @sajtmaskin/no-such-option`], terminal: true },
   { deltas: [`1. ${menuIds[0]}\n2. ${menuIds[1]}`], terminal: false },
   { deltas: [`1. ${menuIds[0]}\n2. @annat-register/imaginar-meny`], terminal: true },
@@ -400,6 +417,29 @@ it("skips builder lookups for a greeting with the editor open", async () => {
   expect(mocks.gateway).toHaveBeenCalledOnce();
   expect(mocks.latestVersion).not.toHaveBeenCalled();
   expect(mocks.buildContext).not.toHaveBeenCalled();
+});
+
+it("will neither dispatch stale file bytes nor rebind them to a newer file revision", async () => {
+  const filesRevision = "2".repeat(32);
+  const owned = { chat: { id: "my-chat" }, version: { id: "v1", files_revision: filesRevision } };
+  vi.mocked(getEngineVersionForChatByIdForRequest)
+    .mockResolvedValueOnce(owned as Awaited<ReturnType<typeof getEngineVersionForChatByIdForRequest>>)
+    .mockResolvedValueOnce(owned as Awaited<ReturnType<typeof getEngineVersionForChatByIdForRequest>>);
+  const sendReadFilesTurn = (expectedFilesRevision: string) => POST(request(JSON.stringify({
+    messages: [{ role: "user", content: "[Filinnehåll] från den lästa revisionen" }],
+    context: { chatId: "my-chat", activeVersionId: "v1", expectedFilesRevision },
+  })));
+
+  const stale = await sendReadFilesTurn("1".repeat(32));
+  expect(stale.status).toBe(409);
+  expect(stale.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_NOT_STARTED);
+  expect(await stale.json()).toMatchObject({ reason: "stale_base_revision" });
+  expect(mocks.gateway).not.toHaveBeenCalled();
+
+  const fresh = await sendReadFilesTurn(filesRevision);
+  expect(fresh.status).toBe(200);
+  expect(fresh.headers.get("x-sajtmaskin-files-revision")).toBe(filesRevision);
+  expect(mocks.gateway).toHaveBeenCalledOnce();
 });
 
 describe("OpenAI Fast", () => {

@@ -316,6 +316,7 @@ export function summarizeDesignReferences(
   return visualAttachments.map((attachment, index) => {
     const filename =
       asTrimmedString(attachment.filename) || getFilenameFromUrl(attachment.url) || `reference-${index + 1}`;
+    const purpose = asTrimmedString(attachment.purpose).slice(0, 240);
     if (attachment.purpose === "figma-reference") {
       return {
         kind: "figma",
@@ -327,6 +328,10 @@ export function summarizeDesignReferences(
     return {
       kind: "image",
       label: filename,
+      ...(purpose && { purpose }),
+      ...(!isVariantTemplateStyleReference(attachment) && /^https:\/\/[^\s<>"`\\]+$/u.test(attachment.url)
+        ? { url: attachment.url }
+        : {}),
       note: "Use it as a visual reference for composition, style, or UI treatment when relevant.",
     };
   });

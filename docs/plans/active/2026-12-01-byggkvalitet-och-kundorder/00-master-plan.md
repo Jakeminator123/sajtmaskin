@@ -14,7 +14,7 @@ Arbetsordningen och utgångsläget nedan beskriver planeringen den 1 december. [
 | Därefter | 3. Välj en sididé och bevara kundens beslut | En kort, versionsbunden designplan följer byggordern. Lokala ändringar bevarar resten av sidan. |
 | Parallellt med 1–2 | 4. Välj bilder för den avsedda ytan | Runa får ett trovärdigt repetitionsrum på både dator och mobil. Kundens egna bilder överlever nästa ändring. |
 | Efter 3 | 5. Koppla shadcn-MCP till Sajtagenten i kundchatten | Kunden kan be att få se och jämföra block och funktioner. Ett accepterat förslag går som byggorder till motorn. |
-| Efter baslinjen, oberoende av agentpiloten | 6. Ge alla scaffolds och varianter fler valbara beroenden | Varje registrerad grund och variant får tillgång till fler användbara funktioner med kompatibla paket. Gnalten och två kontrasterande restaurangbyggen visar om motorn väljer och använder dem rätt. |
+| Efter baslinjen, oberoende av agentpiloten | 6. Knyt rekommenderade byggblock till kunduppgifter | Varje rekommendation löser en konkret uppgift för sidtypen. Gnalten och två kontrasterande restaurangbyggen visar om motorn väljer och använder funktionerna rätt. |
 | För varje paket | 7. Verifiera resultatet där kunden ser det | Samla separat besked om beställningen, den visuella helheten och tiden till rätt resultat. |
 
 ## Vad utgångsläget faktiskt visar
@@ -63,11 +63,11 @@ Starta med egna och uttryckligen tillåtna register. Kontrollera Sajtmaskins eve
 
 **Separat produktbeslut efter försöket.** Jämför direktorder, rådgivning följd av accepterad byggorder och dagens delegerade Auto på samma startversion och kunduppgift. För direkt beställda arbeten kan Auto välja komposition inom givna ramar. Mät om rådgivningen förbättrar sidan till rimlig tidskostnad och om lokala ändringar lyckas på första försöket. Använd resultaten för att avgöra när agenten ska ge råd, ta emot en order eller få utföra en snabbändring.
 
-## 6. Bredda beroendena för alla scaffolds och varianter
+## 6. Knyt rekommenderade byggblock till kunduppgifter
 
-**Leverans för hela katalogen.** Utgå från runtime-registrens 10 scaffolds och 41 varianter vid planeringen. Ta fram en före/efter-matris per scaffold och variant över vilka tillägg som faktiskt kan väljas, vilken kunduppgift de löser och vilka paket de kräver. Utöka urvalet för varje rad. En variant kan ärva tillägg från sitt scaffold och ange egna rekommendationer för sitt uttryck. Låt dossiern eller den valda registerposten äga filerna och paketkraven på ett ställe. Motorn tar med beroendet i den genererade sajten när funktionen används. [Scaffoldkatalog](../../../generated/scaffolds.generated.md) · [Variantkatalog](../../../generated/variants.generated.md) · [Scaffoldkontrakt](../../../contracts/scaffold-system.md)
+Gå igenom rekommendationerna i de aktuella runtime-registren. Kartlägg vilka tillägg som faktiskt kan väljas, vilken kunduppgift de löser och vilka paket de kräver. En variant kan ärva rekommendationer från sitt scaffold och ange egna för relevanta kunduppgifter. Låt dossiern eller den valda registerposten äga filerna och paketkraven på ett ställe. Motorn tar med beroendet i den genererade sajten när funktionen används. [Scaffoldkatalog](../../../generated/scaffolds.generated.md) · [Variantkatalog](../../../generated/variants.generated.md) · [Scaffoldkontrakt](../../../contracts/scaffold-system.md)
 
-**Godkänn när hela katalogen är täckt.** Läs de aktuella registren vid provet. Varje scaffold och variant ska ha fått minst ett relevant, tidigare otillgängligt val som går att beställa genom byggflödet. Ett ärvt val får räknas när det fungerar för varianten. Visa vilka tillägg som använder redan stödda paket och var ett nytt npm-paket behövdes. Kontrollera kompatibilitet och provbygge per ny paketkombination. Kör dessutom ett positivt och ett negativt kundfall för att visa när extraberoendet hamnar i slutmanifestet.
+Varje rekommendation behöver en dokumenterad kunduppgift för sidtypen och ska gå att beställa genom byggflödet. Det gäller även ärvda rekommendationer. En tom lista är giltig. Visa vilka tillägg som använder redan stödda paket och var ett nytt npm-paket behövdes. Kontrollera kompatibilitet och provbygge per ny paketkombination. Kör dessutom ett positivt och ett negativt kundfall för att visa när extraberoendet hamnar i slutmanifestet.
 
 ### Gnalten som jämförelsefall
 
@@ -95,7 +95,7 @@ Bilaga 1 identifierar **Gnalten** från 1 november som ett annat bygge än **Joh
 | Spår | Avgränsat nästa steg |
 | --- | --- |
 | Spårbarhet per sektion | Utöka källkvittot med beställd sektion, fil/komponent, vald referens eller egen lösning och renderad/funktionellt verifierad effekt. Bilaga 1:s 31/44 i produktion och 55/66 i Preview/dev avsåg Shadcnblocks i prompten bland versioner med minst ett loggat UI-recept. Faktisk användning kräver fil- och besökarbevis. [Källkvitto](../../../../src/lib/gen/orchestrate/source-receipt.ts) |
-| Mallutdrag (addenda) | De fem tidigare utpekade är granskade. Rapportens fördelning var 16 granskade, 41 genererade och 7 avstängda av 64. Välj nästa omgång efter verklig användning och verksamhetstyper som saknar bra underlag. [Pågående kurering](../2026-11-30-granska-fler-addenda.md) |
+| Mallutdrag (addenda) | De fem tidigare utpekade är granskade. Rapportens fördelning var 16 granskade, 41 genererade och 7 avstängda av 64. Välj nästa omgång efter verklig användning och verksamhetstyper som saknar bra underlag. [Genomförd kurering](../../avklarat/README.md#granskade-mallutdrag) |
 | Tolkning av följdorder | Bilaga 1 rapporterade noll loggade `match_classifier`-anrop och noll parade etiketter i sina tidsfönster. Kontrollera Previews faktiska `SAJTMASKIN_MATCH_FOLLOW_UP_INTENT` och jämför båda tolkarnas etiketter med förväntan **och** slutresultat för lokala ändringar, bortval och omdesign. [Klassificeraren](../../../../src/lib/providers/own-engine/follow-up-intent-llm-classifier.ts) |
 | Backa en del | Prova ”återställ loggan från v3, behåll resten”. Utgå från dagens begränsade historiska filutdrag. Om fallet inte klaras och behovet återkommer, läs exakt fil från vald version och tillämpa en avgränsad ändring mot dagens basrevision. [Versionsunderlag](../../../../src/lib/api/engine/chats/follow-up-version-context.ts) |
 

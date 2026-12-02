@@ -39,6 +39,11 @@ export interface RoutePlan {
   explicitPageCount?: number;
 }
 
+export function isExplicitOnePagePlan(plan: RoutePlan | null | undefined): boolean {
+  return plan?.explicitPageCount === 1 && plan.siteType === "one-page" &&
+    plan.routes.length === 1 && plan.routes[0]?.path === "/";
+}
+
 export function isRoutePlanSource(value: unknown): value is RoutePlanSource {
   return value === "brief" || value === "prompt" || value === "scaffold";
 }

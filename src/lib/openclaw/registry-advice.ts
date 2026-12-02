@@ -7,8 +7,8 @@ const DISCOVERY_OPENER = new RegExp(
   ASK_POLITELY + uWord("sök|sok|hitta|jämför|jamfor|föreslå|foresla|presentera|rekommendera|find|search|compare|suggest|recommend"),
   "iu",
 );
-const REGISTRY_SUBJECT = uWordRegex("shadcn|register(?:post(?:er)?)?|registry|menyblock|menu blocks?|blockförslag|blockforslag|blockalternativ");
-const COMPARISON_SUBJECT = uWordRegex("meny(?:n|er|erna)?|menus?|komponent(?:er|alternativ)?|components?");
+const REGISTRY_SUBJECT = uWordRegex("shadcn|register(?:post(?:er)?|block)?|registry|menyblock|menu blocks?|hero[- ]?block|pris[- ]?block|faq[- ]?block|blockförslag|blockforslag|blockalternativ");
+const COMPARISON_SUBJECT = uWordRegex("meny(?:n|er|erna)?|menus?|komponent(?:er|alternativ)?|components?|hero(?:n|sektion(?:en)?)?|pris(?:del(?:en)?|sektion(?:en)?)|pricing|faq|vanliga frågor");
 const OPTIONS = uWordRegex("alternativ|förslag|forslag|sätt|satt|options?|alternatives?|suggestions?|ways");
 const TYPOGRAPHY = uWordRegex("typsnitt|typografi|fonts?|typefaces?|typography");
 const COUNTED_BLOCKS = uWordRegex(
@@ -29,7 +29,7 @@ const USE_CLAUSE_SEPARATOR = /[.!?;:\n]\s*|,(?!\s*(?:om|if)\b)\s*|\s+(?:och|and|
 const SITE_USE_OPENER = new RegExp(ASK_POLITELY + uWord("använd|anvand|use"), "iu");
 const SITE_USE_TARGET = new RegExp([
   SITE_PLACEMENT.source,
-  uWord("(?:i|under|in)\\s+(?:(?:den|the)\\s+)?(?:menysektionen|menyavsnittet|(?:menu|hero|services|contact) section)"),
+  uWord("(?:i|under|in)\\s+(?:(?:den|the)\\s+)?(?:menysektionen|menyavsnittet|heron|herosektionen|prisdelen|prissektionen|faq(?:-sektionen)?|(?:menu|hero|pricing|faq|services|contact) section)"),
   /(?<![\p{L}\p{N}])(?:på|on)\s+\/[\p{L}\p{N}_-]+(?:\/[\p{L}\p{N}_-]+)*\/?(?=$|[\s.!?,;:#])/u.source,
 ].join("|"), "iu");
 const CONDITION_OPENER = new RegExp("^(?:(?:men|but)\\s+)?" + uWord("om|if"), "iu");
@@ -87,6 +87,7 @@ export function registryAdvicePrompt(kind: "compare" | "decline", includeTypogra
     "Anropa shadcn__search_registry direkt om verktyget visas. Om det är uppskjutet, anropa tool_search med query exakt \"shadcn__search_registry\". Vid behov, använd \"shadcn\" som query. Använd tool_describe vid behov och anropa det returnerade verktygs-ID:t med dispatch_action.",
     "Skicka kundens ämne som query till shadcn__search_registry. Ange kundens valda registry, exempelvis @shadcn för det officiella registret.",
     "För matmeny, sök 'restaurant food menu' i @sajtmaskin. Jämför hur rätter och priser visas på mobil och dator.",
+    "När kunden vill kunna välja en hero, prisdel eller FAQ utan att ha beställt ett särskilt register, sök också efter 'saas hero', 'pricing section' respektive 'faq accordion' i @sajtmaskin. Ett verifierat alternativ räcker när bara ett matchar uppdraget.",
     "Läs varje föreslagen post med shadcn__read_registry_item innan du jämför den. Om läsverktyget är uppskjutet, anropa tool_search med query exakt \"shadcn__read_registry_item\" och anropa dess returnerade verktygs-ID med dispatch_action och { id } för varje post.",
     "Skriv varje registeralternativ på en egen numrerad rad med exakt ett ID från läsningen. Sajtagenten visar titel, beskrivning och förhandsbild utifrån den lästa posten.",
     "En tom träff från tool_search gäller verktygskatalogen. Säg att en passande post saknas först efter ett riktigt svar från shadcn__search_registry med tom items-lista för ett tillgängligt register.",

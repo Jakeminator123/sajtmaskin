@@ -280,18 +280,26 @@ describe("atomic trusted new finalize bootstrap", () => {
       }
     },
   );
-  it("binds exact snapshot source and preserves tracked instructions through neutral edits and repairs", async () => {
+  it.each(["ordinary", "contact form"] as const)("preserves the exact source and scope on %s versions through repair", async (kind) => {
     const sourceFilesRevision = "a".repeat(32);
     state.revision = sourceFilesRevision;
     const root = await addAssistantMessageAndCreateDraftVersion("chat", "initial", "[]", {
       instructionDossierSelection: { selectedIds: ["native-video-embed"], removedCapabilities: [] },
     });
+    const destination = "klickbara mejlet press@example.org och telefonnumret +46 8 123 45 67";
+    const contactFormEdit = kind === "contact form" ? {
+      action: "replace" as const, kind: "form" as const, route: "/press", instance: "kontaktformuläret",
+      evidence: "Visa " + destination + " i stället för kontaktformuläret på /press.",
+      destination, contactLinks: { email: "press@example.org", phone: "+46 8 123 45 67" },
+    } : undefined;
     const child = await addAssistantMessageAndCreateDraftVersion("chat", "neutral", "[]", {
       sourceVersionId: root.version.id,
       sourceFilesRevision,
+      contactFormEdit,
     });
     const expected = [
-      { type: "version-snapshot-source", versionId: child.version.id, sourceVersionId: root.version.id, sourceFilesRevision },
+      { type: "version-snapshot-source", versionId: child.version.id, sourceVersionId: root.version.id, sourceFilesRevision,
+        ...(contactFormEdit && { contactFormEdit }) },
       { type: "version-instruction-dossiers", versionId: child.version.id, dossierIds: ["native-video-embed"] },
     ];
     expect(child.message.ui_parts).toEqual(expected);

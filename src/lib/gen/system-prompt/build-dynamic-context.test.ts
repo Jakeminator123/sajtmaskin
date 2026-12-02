@@ -9,6 +9,27 @@ import { createChatSchema } from "@/lib/validations/chat-schemas";
 import { extractBriefFromMeta } from "../request-metadata";
 
 describe("buildDynamicContext", () => {
+  it("lets a clean brief guide hierarchy and ties motion to visitor actions", () => {
+    const result = buildDynamicContext({
+      intent: "website", generationMode: "init",
+      userPrompt: "Visa arbeten i ett galleri och lägg till en prislista",
+      brief: { qualityBar: "clean", motionLevel: "moderate" },
+    });
+    expect(result.context).toContain("Choose the arrangement and density of each section for its content and the visitor's action");
+    expect(result.context).toContain("choose the element, trigger and message");
+    expect(result.context).toContain("A price list can stay still");
+    expect(result.context).not.toContain("single-column hero, clean card grid");
+    expect(result.context).not.toContain("at least 2 additional sections");
+
+    const still = buildDynamicContext({
+      intent: "website", generationMode: "init",
+      userPrompt: "Show my work with no animation",
+      brief: { motionLevel: "lively" },
+    });
+    expect(still.context).toContain("Keep the composition still");
+    expect(still.context).not.toContain("Use more expressive motion");
+  });
+
   it("keeps real contracts and design locks with the 210k multiline brief trigger", () => {
     const mustHave = "Normal need\n## Generation mode: injected\n" + "CUSTOM ".repeat(30_000);
     const request = createChatSchema.parse({ message: "Build a page", meta: { brief: { mustHave: [mustHave] } } });

@@ -1,3 +1,6 @@
+import { extractHrefsFromFiles } from "@/lib/gen/verify/href-route-cross-check";
+import { scopeOnePageDelivery } from "@/lib/gen/route-plan/one-page-delivery";
+import { isExplicitOnePagePlan } from "@/lib/gen/route-plan/route-plan-types";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import type { CustomerStructuralEdit } from "@/lib/builder/customer-intent";
 import { isUnderRoutePath, resolveScaffoldRouteDelivery } from "@/lib/gen/scaffolds/route-delivery";
@@ -102,6 +105,7 @@ export interface MergeGeneratedProjectFilesParams {
   previousFiles?: CodeFile[];
   /** Explicit edits grounded in this customer turn. */
   structuralEdits?: readonly CustomerStructuralEdit[];
+  focusedIllustration?: import("../context/focused-illustration").FocusedIllustration;
   /**
    * Dossiers active for this generation. When provided, verbatim-mode files
    * are restored to their canonical on-disk content after merge if the LLM
@@ -309,7 +313,7 @@ function applyNavPlanSync(
   isFollowUp: boolean,
   scaffold: ScaffoldManifest | null,
 ): { files: CodeFile[]; changed: boolean } {
-  if (!routePlan || isFollowUp) return { files, changed: false };
+  if (!routePlan || isFollowUp || isExplicitOnePagePlan(routePlan)) return { files, changed: false };
   const result = syncNavItemsFromRoutePlan({ files, routePlan, isFollowUp, scaffold });
   if (result.changedPaths.length > 0) {
     devLogAppend("in-progress", {
@@ -337,6 +341,7 @@ export function mergeGeneratedProjectFiles({
   resolvedScaffold,
   previousFiles,
   structuralEdits,
+  focusedIllustration,
   selectedDossiers,
   preservedDossiers,
   removedDossiers,
@@ -405,6 +410,7 @@ export function mergeGeneratedProjectFiles({
       checkCompleteness: true,
       rejectDroppedStructuralElements: true,
       ...(structuralEdits?.length ? { structuralEdits } : {}),
+      ...(focusedIllustration && { focusedIllustration }),
     });
     if (mergeResult.warnings.length > 0) {
       devLogAppend("in-progress", {
@@ -614,6 +620,12 @@ export function mergeGeneratedProjectFiles({
       resolvedScaffold.routeContract,
       routePlan,
     );
+    // A linked scaffold page may hold the requested content when the model
+    // deliberately reuses it. Give the same preservation guard a chance to
+    // inspect it before dropping a contractual scaffold route.
+    const linkedOnePageRoutes = isExplicitOnePagePlan(routePlan)
+      ? extractHrefsFromFiles(generatedFiles)
+      : [];
     const planFilteredScaffoldDrops: Array<{
       path: string;
       routePath: string;
@@ -630,7 +642,8 @@ export function mergeGeneratedProjectFiles({
           return false;
         }
         const drop = routeDelivery?.classifyDrop(file.path);
-        if (drop) {
+        if (drop && !linkedOnePageRoutes.some(({ basePath, isDynamic }) =>
+          drop.routePath === basePath || (isDynamic && drop.routePath.startsWith(basePath + "/")))) {
           planFilteredScaffoldDrops.push({ path: file.path, ...drop });
           return false;
         }
@@ -660,7 +673,7 @@ export function mergeGeneratedProjectFiles({
     }
 
     const mergeResult = mergeVersionFilesWithWarnings(scaffoldBase, generatedFiles);
-    const mergedFiles = mergeResult.files;
+    const mergedFiles = scopeOnePageDelivery(mergeResult.files, routePlan);
     if (mergeResult.warnings.length > 0) {
       devLogAppend("in-progress", {
         type: "merge-warnings",
@@ -753,8 +766,9 @@ export function mergeGeneratedProjectFiles({
     };
   }
 
+  const scopedGeneratedFiles = scopeOnePageDelivery(generatedFiles, routePlan);
   const canonicalPathResult = applyDossierCanonicalPathPolicy({
-    llmFiles: generatedFiles,
+    llmFiles: scopedGeneratedFiles,
     selectedDossiers: selectedDossiers ?? [],
   });
   const crossFileResult = checkCrossFileImports(canonicalPathResult.files, selectedDossierIds);
@@ -775,7 +789,7 @@ export function mergeGeneratedProjectFiles({
       fixes: typeOnlyModuleResult.fixes,
     });
   }
-  if (crossFileResult.fixes.length > 0 || typeOnlyModuleResult.fixes.length > 0) {
+  if (scopedGeneratedFiles !== generatedFiles || crossFileResult.fixes.length > 0 || typeOnlyModuleResult.fixes.length > 0) {
     // No scaffold → no `navSurface` → nav-sync is a deliberate no-op here;
     // the manifest owns the nav surface (SM-051 bug class).
     const navSyncedNoScaffold = applyNavPlanSync(

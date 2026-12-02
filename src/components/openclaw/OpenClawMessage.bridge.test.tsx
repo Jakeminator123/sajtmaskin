@@ -1151,10 +1151,13 @@ describe("menyval från Sajtagentens rådgivning", () => {
     bodyDigest: "c".repeat(64), signature: "d".repeat(64),
   };
 
-  function renderComparison(verifiedRegistryChoices: Msg["verifiedRegistryChoices"] | null = receipt) {
+  function renderComparison(
+    verifiedRegistryChoices: Msg["verifiedRegistryChoices"] | null = receipt,
+    question = "Visa två sätt att presentera menyn.",
+  ) {
     const bridge = makeBridge();
     registerBuilderBridge(bridge);
-    const turn = userTurn("u-menu", "Visa två sätt att presentera menyn.", "chat", { allowBuild: false });
+    const turn = userTurn("u-menu", question, "chat", { allowBuild: false });
     const advice: Msg = {
       id: "a-menu", role: "assistant", delivery: "complete", timestamp: Date.now(),
       turnId: turn.id, builderTarget: { chatId: "chat_1", versionId: "version_1" },
@@ -1196,6 +1199,28 @@ describe("menyval från Sajtagentens rådgivning", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Avstå från förslagen" }));
     expect((await screen.findByRole("status")).textContent).toBe("Menyförslagen avböjdes.");
     expect(bridge.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("skickar ett godkänt block med aktuell källa, sektion, vald sida och kundens text", async () => {
+    const itemId = "@sajtmaskin/faq-accordion";
+    const sourceRevision = "e".repeat(64);
+    const question = "Föreslå ett FAQ-block i registret. Leveransen tar två dagar.";
+    const sourceReceipt = {
+      ...receipt, itemIds: [itemId, "@shadcn/accordion"],
+      installation: { sourceRevisions: { [itemId]: sourceRevision }, customerRequestDigest: "f".repeat(64) },
+    };
+    const bridge = renderComparison(sourceReceipt, question);
+    const button = await screen.findByRole("button", { name: "Vanliga frågor med utfällbara svar" });
+    fireEvent.change(screen.getByRole("combobox", { name: "Sida" }), { target: { value: "/meny" } });
+    fireEvent.click(button);
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledWith(
+      expect.stringContaining("i sektionen FAQ på /meny"),
+      expect.objectContaining({ buildOrder: expect.objectContaining({
+        registryCustomerRequest: question,
+        registryAdviceReceipt: sourceReceipt,
+        registryChoice: { itemId, route: "/meny", section: "FAQ", versionId: "version_1", filesRevision, planRevision, sourceRevision },
+      }) }),
+    ));
   });
 
   it("skickar exakt ett versionsbundet bygge vid dubbelklick", async () => {

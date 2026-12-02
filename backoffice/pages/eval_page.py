@@ -24,7 +24,7 @@ ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 _MODE_FREE = "Gratis (follow-up + scaffold, noll kostnad)"
 _MODE_SMOKE = "Smoke (gratis + 3 codegen-prompts, kostar OPENAI-quota)"
-_MODE_FULL = "Full (gratis + 18 codegen-prompts, kostar OPENAI-quota)"
+_MODE_FULL = "Full (gratis + hela codegensviten, kostar OPENAI-quota)"
 
 
 def _load_env_file(path: Path, env: dict[str, str]) -> None:

@@ -144,14 +144,20 @@ describe("matchScaffold", () => {
   });
 
   it("does NOT reroute a gaming-news blog prompt to base-nextjs", () => {
-    // "gaming-news" + "blog" is a content site, not a game build.
-    // The sync matcher's GAME_SYNC_PATTERN must not match "gaming-news"
-    // alone — a real game noun or verb is required.
     const result = matchScaffold(
       "Bygg en gaming-news blog med senaste spel-nyheterna",
       "website",
     );
     expect(result?.id).not.toBe("base-nextjs");
+  });
+
+  it.each([
+    "Bygg ett Tetris-inspirerat bildgalleri.",
+    "Build a Pong tournament landing page.",
+  ])("does not give a gameplay scaffold preference to %s", async (prompt) => {
+    expect(matchScaffold(prompt, "website")?.id).not.toBe("base-nextjs");
+    const result = await matchScaffoldAuto(prompt, "website", { useEmbeddings: false, capabilities: inferCapabilities(prompt) });
+    expect(result.scaffold?.id).not.toBe("base-nextjs");
   });
 
   it("does NOT reroute a 'gaming news' (space-separated) blog to base-nextjs", () => {
@@ -212,9 +218,6 @@ describe("matchScaffold", () => {
   });
 
   it("does NOT reroute a 'tv-spel butik' retail prompt to base-nextjs", () => {
-    // "tv-spel butik" (space between tv-spel and butik) is a retail
-    // store, not a game build. `GAME_SYNC_PATTERN` still matches
-    // `tv-spel`, but `GAME_SYNC_VETO_PATTERN` must vetoa it.
     const result = matchScaffold(
       "Bygg en hemsida för en tv-spel butik med öppettider och lagerstatus",
       "website",

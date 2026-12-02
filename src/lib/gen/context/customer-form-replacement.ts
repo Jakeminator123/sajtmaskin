@@ -4,7 +4,14 @@ import {
   orderedPhoneLiterals,
   readCustomerContactOrder,
 } from "@/lib/builder/customer-contact-order";
-import type { CustomerStructuralEdit } from "@/lib/builder/customer-intent";
+import {
+  customerPreservesContactForm,
+  readCustomerIntentForPrompt,
+  readCustomerStructuralEditForPrompt,
+  readGroundedContactLinks,
+  type CustomerIntent,
+  type CustomerStructuralEdit,
+} from "@/lib/builder/customer-intent";
 import { isIntegrationManifestPath } from "@/lib/integrations/integration-manifest";
 import { isEnvArtifactPath } from "@/lib/integrations/stub-env-filter";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
@@ -12,8 +19,9 @@ import { createTsxSourceFile } from "../autofix/rules/import-binding-ast";
 import type { CodeFile } from "../parser";
 import { resolveLocalImportPath } from "../preview/utils";
 import { findAppRouterPageFiles } from "../route-plan/path-utils";
+import { resolveStructuralEditRoute, resolveStructuralEditTarget } from "./structural-edits";
 import {
-  buildStructuralSnapshot, isConfirmedMarkup, normalizeStructuralReference, readConfirmedMarkupText,
+  buildStructuralSnapshot, isConfirmedMarkup, normalizeStructuralReference, readConfirmedMarkupText, type StructuralOccurrence,
 } from "./structural-markup";
 
 type ProjectFile = Pick<CodeFile, "path" | "content">;
@@ -25,6 +33,7 @@ export type CustomerFormReplacement = {
   canonicalFile?: CodeFile;
   contacts: readonly { href: string; text: string }[];
   edit: CustomerStructuralEdit;
+  route: string;
 };
 
 const EXCLUSIVE_FORM_REPLACEMENT = /^(?:(?:ersätt (?:bara|endast|enbart) kontaktformuläret på startsidan med|byt (?:bara|endast|enbart) ut kontaktformuläret på startsidan mot) två klickbara kontaktuppgifter|replace only the contact form on the (?:home page|homepage) with two clickable contact details)\s*:\s*(.+)$/iu;
@@ -36,11 +45,16 @@ const CONTACT_FIELD = /(?:e-?mail|e-?post|telefon|telephone|phone)/iu;
 const CONTACT_FORM = uWordRegex("kontakt(?:a|formulär(?:et)?)?|contact(?:[-_ ]?form)?|meddelande|message");
 const CONTACT_LINK_CONTENT = new Set(["div", "p", "span", "a", "small"]);
 
+function isPreservationClause(value: string): boolean {
+  const clause = value.trim().replace(/[.!?]+$/u, "");
+  return KEEP.test(clause) && !SECOND_ACTION.test(clause.replace(/^(?:ändra inget annat|change nothing else)$/iu, ""));
+}
+
 function readFormOrder(prompt: string) {
   const [sentence, ...rest] = prompt.trim().split(/[.!?](?=\s|$)/u).map((text) => text.trim()).filter(Boolean);
   const destination = sentence?.match(EXCLUSIVE_FORM_REPLACEMENT)?.[1];
-  if (!destination || rest.some((clause) =>
-    !KEEP.test(clause) || SECOND_ACTION.test(clause.replace(/^(?:ändra inget annat|change nothing else)$/iu, "")))) {
+  if (!destination || rest.some((clause) => !isPreservationClause(clause)) ||
+      customerPreservesContactForm(sentence, prompt, "kontaktformuläret")) {
     return null;
   }
   const [email, ...otherEmails] = readCustomerContactOrder(sentence).visible;
@@ -52,11 +66,30 @@ function readFormOrder(prompt: string) {
       !/^(?:e-post|mejl|email)\s+(?:och|and)\s+(?:telefon(?:nummer)?|phone(?: number)?)$/iu.test(remainder)) {
     return null;
   }
-  return { sentence, destination, email: email.address, phone, replaceEmailFirst: destination.indexOf(email.address) < destination.indexOf(phone) };
+  return { sentence, destination, email: email.address, phone };
 }
 
 export function isExclusiveHomepageContactFormOrder(prompt: string): boolean {
   return readFormOrder(prompt) !== null;
+}
+
+export function resolveContactFormEdit(prompt: string, value: CustomerIntent | null | undefined): CustomerStructuralEdit | undefined {
+  const intent = readCustomerIntentForPrompt(value, prompt);
+  const [edit, ...otherEdits] = intent?.structuralEdits ?? [];
+  if (!intent || !edit || otherEdits.length || !readGroundedContactLinks(edit) ||
+      intent.designDecisions?.length || intent.references.length) return;
+  const evidence = edit.evidence.normalize("NFC");
+  if ([...intent.requested, ...intent.excluded].some((claim) =>
+    (claim.capability !== null && claim.capability !== "contact-form") ||
+    !evidence.includes(claim.evidence.normalize("NFC")))) return;
+  // An unmatched clause may contain an order the classifier missed.
+  let rest = prompt.normalize("NFC").replace(evidence, "");
+  for (const { evidence: preserve } of intent.preserve) {
+    if (isPreservationClause(preserve)) {
+      rest = rest.replace(preserve.normalize("NFC"), "");
+    }
+  }
+  if (!/[\p{L}\p{N}]/u.test(rest)) return edit;
 }
 
 function isDirectExportReturn(node: ts.JsxElement, exportName: string): boolean {
@@ -110,7 +143,7 @@ function contactFormStart(source: ts.SourceFile, start: number, end: number, exp
   function visit(node: ts.Node) {
     if (node.pos === start && node.end === end && ts.isJsxElement(node) &&
         node.openingElement.tagName.getText(source) === "form") {
-      if (!isDirectExportReturn(node, exportName) ||
+      if (!isDirectExportReturn(node, exportName) || node.openingElement.attributes.properties.some(ts.isJsxSpreadAttribute) ||
           literal(node.openingElement, "role")?.toLowerCase().split(/\s+/).includes("search")) return;
       let contactField = false;
       let searchField = false;
@@ -156,27 +189,30 @@ function hasIndependentImport(file: CodeFile, files: readonly CodeFile[], onlyIm
       resolveLocalImportPath(byPath, path, fileName) === file.path));
 }
 
-/**
- * An exclusive literal edit can be prepared from the saved source. Only a
- * Bind the order to a confirmed native contact form on the homepage. An
- * inline form can be replaced directly. A separately mounted component
- * has to supply a conforming proposal through the normal build path.
- */
+/** Bind the replacement to one confirmed, unshared form in the saved source. */
 export function prepareCustomerFormReplacement(
   prompt: string,
   previousFiles: readonly CodeFile[],
+  decidedEdit?: CustomerStructuralEdit,
 ): CustomerFormReplacement | null {
-  const order = readFormOrder(prompt);
-  if (!order) return null;
-  const [page, ...duplicates] = findAppRouterPageFiles(previousFiles, "/");
+  const edit = decidedEdit ? readCustomerStructuralEditForPrompt(decidedEdit, prompt) : undefined;
+  const links = edit && readGroundedContactLinks(edit);
+  const legacy = decidedEdit ? null : readFormOrder(prompt);
+  const order = links ?? legacy;
+  const destination = edit?.destination ?? legacy?.destination;
+  if (!order || !destination) return null;
+  const route = edit?.route ? resolveStructuralEditRoute(edit.route) : "/";
+  const [page, ...duplicates] = findAppRouterPageFiles(previousFiles, route);
   if (!page || duplicates.length) return null;
   const snapshot = buildStructuralSnapshot(previousFiles);
-  const forms = snapshot.occurrences.filter(({ kind, route, context, markup }) =>
-    kind === "form" && route === "/" && context.chain[0] === page.path &&
-    isConfirmedMarkup(context, markup) &&
-    [...markup.anchors, ...markup.scopes, ...context.anchors, ...context.scopes]
-      .some((value) => CONTACT_REGION.test(normalizeStructuralReference(value))),
-  ).flatMap(({ context, markup }) => {
+  const target = edit ? resolveStructuralEditTarget(snapshot, edit) : null;
+  if (edit && !target) return null;
+  const matches: StructuralOccurrence[] = target ? [target.element] : snapshot.occurrences
+    .filter(({ markup, context }) => [...markup.anchors, ...markup.scopes, ...context.anchors, ...context.scopes]
+      .some((value) => CONTACT_REGION.test(normalizeStructuralReference(value))));
+  const forms = matches.flatMap(({ kind, route: formRoute, context, markup }) => {
+    if (kind !== "form" || formRoute !== route || context.chain[0] !== page.path ||
+        !isConfirmedMarkup(context, markup)) return [];
     const file = previousFiles.find(({ path }) => path === context.path);
     if (!file) return [];
     const source = createTsxSourceFile(/\.js$/i.test(file.path) ? file.path + "x" : file.path, file.content);
@@ -187,30 +223,31 @@ export function prepareCustomerFormReplacement(
   if (!form || otherForms.length) return null;
   const { start, end } = form.markup;
   const mountPath = form.context.chain;
-  const sharedByRoute = [...snapshot.contextsByRoute].some(([route, contexts]) =>
-    route !== "/" && contexts.some((context) => mountPath.includes(context.path)));
+  const mountedPaths = [...snapshot.contextsByRoute.values()].flatMap((contexts) => contexts.map(({ path }) => path));
+  const sharedMount = mountPath.some((path) => mountedPaths.filter((mounted) => mounted === path).length > 1);
   const sharedImport = mountPath.some((path, index) => {
     const file = previousFiles.find((item) => item.path === path);
     return file && hasIndependentImport(file, previousFiles, mountPath[index - 1]);
   });
-  if (sharedByRoute || sharedImport ||
+  if (sharedMount || sharedImport ||
       form.context.markup.some((item) => item.start > start && item.end < end && !FORM_CONTENT.has(item.tag))) {
     return null;
   }
   const phone = { href: "tel:" + normalizeTelephone(order.phone), text: order.phone };
   const email = { href: "mailto:" + order.email, text: order.email };
-  const contacts = order.replaceEmailFirst ? [email, phone] : [phone, email];
-  const inline = form.file.path === page.path && form.context.chain.length === 1;
+  const contacts = destination.indexOf(order.email) < destination.indexOf(order.phone) ? [email, phone] : [phone, email];
+  const canonical = Boolean(edit) || form.file.path === page.path && mountPath.length === 1;
   const replacement = "<p>" + contacts.map(({ href, text }) => '<a href="' + href + '">' + text + "</a>").join(" · ") + "</p>";
   return {
     source: form.file,
     start: form.tagStart,
     end,
     contacts,
-    canonicalFile: inline ? { ...page, content: page.content.slice(0, form.tagStart) + replacement + page.content.slice(end) } : undefined,
-    edit: {
+    route,
+    canonicalFile: canonical ? { ...form.file, content: form.file.content.slice(0, form.tagStart) + replacement + form.file.content.slice(end) } : undefined,
+    edit: edit ?? {
       action: "replace", kind: "form", route: "/", instance: "kontaktformuläret",
-      evidence: order.sentence, destination: order.destination,
+      evidence: legacy?.sentence ?? prompt, destination,
     },
   };
 }
@@ -220,7 +257,7 @@ function provesContactLinks(replacement: CustomerFormReplacement, files: readonl
   const suffix = replacement.source.content.slice(replacement.end);
   if (!content.startsWith(prefix) || !content.endsWith(suffix)) return false;
   const replacementEnd = content.length - suffix.length;
-  const contexts = buildStructuralSnapshot(files).contextsByRoute.get("/") ?? [];
+  const contexts = buildStructuralSnapshot(files).contextsByRoute.get(replacement.route) ?? [];
   const [context, ...others] = contexts.filter(({ path }) => path === replacement.source.path);
   if (!context || others.length) return false;
   const items = context.markup.filter(({ end }) => end > replacement.start && end <= replacementEnd);

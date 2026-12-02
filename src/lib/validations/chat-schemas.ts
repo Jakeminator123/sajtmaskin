@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { acceptedRegistryChoiceSchema } from "@/lib/openclaw/registry-choice";
+import { acceptedRegistryChoiceSchema, registryCustomerRequestSchema } from "@/lib/openclaw/registry-choice";
 import { verifiedRegistryChoicesSchema } from "@/lib/openclaw/registry-advice-receipt";
 import { MAX_CHAT_MESSAGE_CHARS, MAX_CHAT_SYSTEM_CHARS } from "@/lib/builder/prompt-limits";
 import {
@@ -50,6 +50,7 @@ const promptMetaSchema = z
     buildOrder: z.object({
       registryChoice: acceptedRegistryChoiceSchema.optional(),
       registryAdviceReceipt: verifiedRegistryChoicesSchema.optional(),
+      registryCustomerRequest: registryCustomerRequestSchema.optional(),
     }).passthrough().optional(),
     promptOriginal: z.string().max(MAX_PROMPT_META_TEXT_CHARS).optional(),
     promptFormatted: z.string().max(MAX_PROMPT_META_TEXT_CHARS).optional(),

@@ -14,6 +14,7 @@ const persistLiveReviewJpegMock = vi.hoisted(() =>
   vi.fn(async () => "https://blob.example/live-review.jpg"),
 );
 const probeCustomerControlMock = vi.hoisted(() => vi.fn());
+const probeCustomerMotionMock = vi.hoisted(() => vi.fn());
 const collectCustomerRenderObservationMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/capture/browser", () => ({
@@ -40,6 +41,7 @@ vi.mock("./customer-render-browser", async (importOriginal) => ({
   probeCustomerControl: probeCustomerControlMock,
   collectCustomerRenderObservation: collectCustomerRenderObservationMock,
 }));
+vi.mock("./customer-render-motion", () => ({ probeCustomerMotion: probeCustomerMotionMock }));
 
 import { createCustomerRenderPlan } from "./customer-render-evidence";
 import {
@@ -1059,8 +1061,8 @@ describe("runProductPostcheck browser-startpunkt", () => {
   });
 
   it.each([
-    ["changed", "changed", "passed"],
-    ["no_change", "unobserved", "unverified"],
+    ["changed", "changed", "unverified"],
+    ["unobserved", "unobserved", "unverified"],
   ] as const)("binder kontrollbevis %s/%s till orderns kontroll i produktkvittot", async (pointer, keyboardReducedMotion, status) => {
     const snapshot = {
       anchors: [], images: [], forms: [],
@@ -1091,6 +1093,42 @@ describe("runProductPostcheck browser-startpunkt", () => {
     expect(warnedLabels.includes("Före service")).toBe(pointer !== "changed");
   });
 
+  it.each([
+    [null, "unverified"], ["no_change", "mismatch"], ["changed", "passed"],
+  ] as const)("keeps both ordinary customer behavior results when control evidence is %s", async (pointer, status) => {
+    collectCustomerRenderObservationMock.mockResolvedValue(null);
+    probeCustomerMotionMock.mockResolvedValueOnce({ route: "/", target: "brand", hover: "observed" });
+    probeCustomerControlMock.mockResolvedValueOnce(pointer && { route: "/", label: "Reparation", pointer,
+      keyboardReducedMotion: "changed" });
+    const prompt = 'Ge loggan skimmer vid hover. Lägg till ett filter med "Reparation".';
+    const result = await runProductPostcheck({ previewUrl: previewSession.previewUrl, chatId: "chat_1", versionId: "v1",
+      customerRenderPlan: createCustomerRenderPlan({ prompt, isFollowUp: true }) });
+
+    expect(probeCustomerMotionMock).toHaveBeenCalledTimes(1);
+    expect(probeCustomerControlMock).toHaveBeenCalledTimes(1);
+    expect(result.customerRender).toMatchObject({ status, behaviors: [
+      { kind: "motion", route: "/", status: "passed" }, { kind: "control", route: "/", status },
+    ] });
+    expect(result.productBlocked).toBe(status === "mismatch");
+    expect(result.warnings.find(({ detection }) => detection === "control")?.code).toBe(
+      status === "mismatch" ? "customer_order_mismatch" : status === "unverified" ? "customer_order_unverified" : undefined);
+  });
+
+  it("probes only the named project filters and rejects evidence from another control", async () => {
+    const prompt = "Ge loggan skimmer vid hover. Lägg till ett filter på /projekt för Service och Reparation.";
+    collectCustomerRenderObservationMock.mockResolvedValue(null);
+    probeCustomerMotionMock.mockResolvedValueOnce({ route: "/", target: "brand", hover: "observed" });
+    probeCustomerControlMock.mockResolvedValueOnce({ route: "/projekt", label: "Sortering", pointer: "changed", keyboardReducedMotion: "changed" });
+    const result = await runProductPostcheck({ previewUrl: previewSession.previewUrl, chatId: "chat_1", versionId: "v1",
+      customerRenderPlan: createCustomerRenderPlan({ prompt, isFollowUp: true }) });
+
+    expect(probeCustomerControlMock).toHaveBeenCalledWith(expect.objectContaining({ route: "/projekt", labels: ["Service", "Reparation"] }));
+    expect(result.customerRender).toMatchObject({ status: "unverified", control: { pointer: "unobserved" }, behaviors: [
+      { kind: "motion", status: "passed" }, { kind: "control", route: "/projekt", status: "unverified" },
+    ] });
+    expect(result.warnings).toContainEqual(expect.objectContaining({ code: "customer_order_unverified", detection: "control" }));
+  });
+
   it.each(["no_change", "unobserved", "changed"] as const)(
     "reruns pilot mobile controls without a new screenshot capture (%s)",
     async (mobilePointer) => {
@@ -1108,7 +1146,7 @@ describe("runProductPostcheck browser-startpunkt", () => {
       }).mockResolvedValueOnce({
         route: "/", label: "Efter service", pointer: mobilePointer, keyboardReducedMotion: "changed",
       });
-      const prompt = 'Lägg till två kontroller "Före service" och "Efter service" som byter kurva. Behåll kontakt via verkstad@tennochton.example.';
+      const prompt = 'Lägg till en kontroll "Efter service" som byter kurva. Behåll kontakt via verkstad@tennochton.example.';
       const result = await runProductPostcheck({ previewUrl: previewSession.previewUrl, chatId: "chat_1", versionId: "v1",
         captureEnabled: false, liveReviewAllowed: true, liveReviewPilotRoute: "/",
         customerRenderPlan: createCustomerRenderPlan({ prompt, isFollowUp: true, knownRoutes: ["/"] }) });

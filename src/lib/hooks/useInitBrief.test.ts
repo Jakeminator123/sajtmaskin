@@ -180,6 +180,18 @@ describe("useInitBrief — B1: returnerar briefen, ingen addendum-sträng", () =
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it("explains that the original order can still build when the brief format is unavailable", async () => {
+    const { result } = renderHook(() => useInitBrief({ model: "openai/gpt-4.1", deep: true, imageGenerations: false }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: "brief_schema_unavailable",
+    }), { status: 500 })));
+    try {
+      await expect(result.current.generateDynamicInstructions("En serietidningssajt", { forceDeepBrief: true })).resolves.toBeNull();
+      expect(toast).toHaveBeenCalledWith(expect.stringContaining("fortsätter med din beskrivning"), expect.any(Object));
+      expect(toast.error).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("carries the server's paid brief receipt into the generation payload", async () => {
     const { result } = renderHook(() => useInitBrief({ model: "openai/gpt-4.1", deep: true, imageGenerations: false }));
     const brief = { projectTitle: "Testfika" };

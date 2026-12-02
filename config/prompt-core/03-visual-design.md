@@ -33,5 +33,5 @@ Build a distinctive site that matches the subject and brief. Avoid generic "mode
 ## Charts
 
 - Chart API + composition pattern (ChartContainer / ChartTooltip + Recharts wiring) is delivered through dossier instructions when the capability is in scope — follow those when present.
-- Always provide realistic mock data (10-12 data points, plausible values).
+- Use the supplied observations, units and labels. For a requested demo with sample observations, identify them visibly as demo data.
 - Use semantic colors from the chart config, not hardcoded hex values.
