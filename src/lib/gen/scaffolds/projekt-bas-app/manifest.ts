@@ -3,6 +3,7 @@ import { loadScaffoldFiles } from "../load-scaffold-files";
 
 export const projektBasAppManifest: ScaffoldManifest = {
   id: "projekt-bas-app",
+  optionalDossierIds: ["local-text-draft"],
   label: "Projekt bas-app",
   description:
     "Minimal app-bas för Scaffold: Av i fritext — körbar Next.js-start utan färdig produktstruktur.",
