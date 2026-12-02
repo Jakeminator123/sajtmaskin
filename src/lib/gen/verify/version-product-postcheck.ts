@@ -347,7 +347,15 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
     const chat = await getChat(input.chatId).catch(() => null);
     const versionMessage = chat?.messages.find((message) =>
       message.id === version.message_id && message.role === "assistant");
-    const designPlan = readVersionDesignPlan(versionMessage?.ui_parts, version.id);
+    const isLiveReviewPilot = pilotRequested && liveReviewSession?.pilotGranted === true;
+    // F3 copies can have no message. The repository checks the exact saved revision and parent.
+    const designPlan = readVersionDesignPlan(versionMessage?.ui_parts, version.id) ?? (
+      isLiveReviewPilot && version.lifecycle_stage === "integrations" &&
+      version.message_id === null && version.parent_version_id
+        ? await import("@/lib/db/chat-repository/versions").then(({ readStoredVersionDesignPlan }) =>
+          readStoredVersionDesignPlan(input.chatId, version.id, input.held.filesRevision)).catch(() => null)
+        : null
+    );
     const userRequest = resolveUserRequestForVersion({ messages: chat?.messages ?? [],
       versionMessageId: version.message_id, versionCreatedAt: version.created_at,
       versionId: version.id, allowLatestFallback: false });
@@ -365,7 +373,7 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
       isFollowUp: version.version_number > 1,
       knownRoutes: knownCustomerPageRoutes(version.files_json),
     }) : undefined;
-    const liveReviewPilotRoute = pilotRequested && liveReviewSession?.pilotGranted
+    const liveReviewPilotRoute = isLiveReviewPilot
       ? pilotReviewRoute(customerRenderPlan, designPlan)
       : undefined;
     if (!(await current())) return await discard();
