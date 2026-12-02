@@ -39,7 +39,6 @@ import {
   markDirectPriorityStockPhotos,
   preserveCopyEditPhotos,
 } from "@/lib/gen/post-process/stock-photo-sources";
-import { readExplicitUnsplashPhotoId } from "@/lib/gen/post-process/unsplash-stock-photos";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { applyKnownImageReplacementsToContent } from "@/lib/utils/image-validator";
@@ -338,7 +337,6 @@ export async function runFinalizeFastPath(params: {
       const candidates = markDirectPriorityStockPhotos(contentForVersion, previousFiles, originalPrompt);
       const imgResult = await materializeImages(candidates, {
         maxReplacements,
-        explicitUnsplashId: readExplicitUnsplashPhotoId(originalPrompt ?? ""),
         originalPrompt,
       });
       const imageCounts = {

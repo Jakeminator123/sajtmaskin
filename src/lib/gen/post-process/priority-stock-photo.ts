@@ -4,6 +4,7 @@ import {
   buildUnsplashUrl,
   isUsableUnsplashPhoto,
   lookupUnsplashPhoto,
+  readExplicitUnsplashPhotoIds,
   searchUnsplash,
   type UnsplashPhoto,
 } from "./unsplash-stock-photos";
@@ -17,11 +18,25 @@ export function readStockPhotoRole(value: string | undefined): StockPhotoRole | 
 
 const HERO_REQUEST = uWordRegex("hero(?:n|bild(?:en)?|[ -](?:bild(?:en)?|image|photo))?");
 const GALLERY_REQUEST = uWordRegex("gallery|galleri(?:et)?");
+const NEGATED_IMAGE_CHANGE = uWordRegex("ändra inte|byt inte|ersätt inte|uppdatera inte|rör inte|använd inte|välj inte|sök inte|leta inte|hitta inte|do not|don't|without changing");
+
+export function stockPhotoOrderClauses(order: string): string[] {
+  return order.split(/[.!?;,](?=\s|$)|\r?\n|\s+(?:och|samt|and)\s+/iu)
+    .filter((clause) => !NEGATED_IMAGE_CHANGE.test(clause));
+}
 
 export function requestedStockPhotoRole(order: string): StockPhotoRole | undefined {
   if (HERO_REQUEST.test(order)) return "hero";
   if (GALLERY_REQUEST.test(order)) return "gallery-lead";
   return undefined;
+}
+
+export function explicitStockPhotoChoices(order: string) {
+  return stockPhotoOrderClauses(order).flatMap((clause) => {
+    const ids = readExplicitUnsplashPhotoIds(clause);
+    const role = ids.length === 1 ? requestedStockPhotoRole(clause) : undefined;
+    return ids.map((id) => ({ id, role }));
+  });
 }
 
 // Transparent and self-contained so the authored typography, backdrop and CTA

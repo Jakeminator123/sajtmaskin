@@ -448,6 +448,71 @@ describe("complete candidate before semantic verification", () => {
     }
   });
 
+  it.each(["byt", "byt inte"])("scopes a gallery search and a separate hero instruction: %s", async (action) => {
+    const oldHero = "https://example.com/hero-saved.jpg";
+    const newHero = "https://example.com/new.jpg";
+    const order = "Behåll layouten. Ändra priset till 790 kr och sök en ny bild till galleriet och " + action + " hero till " + newHero;
+    const picture = (hero: string, gallery: string, detail: string) =>
+      `<figure><img data-stock-photo-role="hero" src="${hero}" alt="Hero" /></figure>` +
+      `<figure><img data-stock-photo-role="gallery-lead" src="${gallery}" alt="Galleri" /></figure>` +
+      `<figure><img src="${detail}" alt="Detalj" /></figure>`;
+    const prior = renderFixture(picture(oldHero, "https://example.com/gallery.jpg", "https://example.com/detail.jpg"), "690 kr");
+    const next = renderFixture(picture(newHero, "/placeholder.svg?role=gallery-lead&text=wood+workshop", "https://example.com/wrong.jpg"));
+    const request = photoFollowUp(order, next);
+    expect(request.buildSpec.changeScope).toBe("copy");
+    const fetchMock = vi.fn(async (input: string | URL) =>
+      new URL(input).pathname === "/search/photos"
+        ? Response.json({ results: [providerPhoto("fresh-gallery", "wood workshop")] })
+        : new Response(jpegHeader, { headers: { "content-type": "image/jpeg" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { content, path } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [prior] }));
+      const photos = collectJsxImageSources({ name: path, content });
+      expect(photos.map(photo => new URL(photo.url).pathname)).toEqual([
+        new URL(action === "byt" ? newHero : oldHero).pathname, "/photo-fresh-gallery", "/detail.jpg",
+      ]);
+      expect(content).toContain("790 kr");
+      expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(["/search/photos", "/photo-fresh-gallery"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["both", "omitted preferred", "missing gallery"])("honors two different exact Unsplash choices by role: %s", async (scenario) => {
+    const heroId = "Dwu85P9SOIk";
+    const galleryId = "gALLERYpH01";
+    const originalPrompt = `Använd Unsplash-ID ${heroId} som herobild och https://unsplash.com/photos/cykel-${galleryId} i galleriet.`;
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const { pathname } = new URL(input);
+      if (pathname === `/photos/${heroId}`) return Response.json(providerPhoto("my-hero", "Selected hero"));
+      if (pathname === `/photos/${galleryId}`) return scenario === "missing gallery"
+        ? new Response(null, { status: 404 }) : Response.json(providerPhoto("my-gallery", "Selected gallery"));
+      if (pathname === "/search/photos") return Response.json({ results: [] });
+      return new Response(jpegHeader, { headers: { "content-type": "image/jpeg" } });
+    });
+    const picture = (role: string, id: string) =>
+      `<figure data-stock-photo-frame><img src="/placeholder.svg?role=${role}&text=wood+workshop${scenario === "omitted preferred" ? "" : `&preferred=${id}`}" alt="${role}" /></figure>`;
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { content, path } = resultPage(await runFinalizeFastPath({
+        ...params("init"), originalPrompt,
+        contentForVersion: serializeCodeProject([renderFixture(picture("hero", heroId) + picture("gallery-lead", galleryId))]),
+      }));
+      const photos = collectJsxImageSources({ name: path, content });
+      expect(photos.map(photo => [photo.alt, new URL(photo.url).pathname])).toEqual([
+        ["hero", "/photo-my-hero"], ...(scenario === "missing gallery" ? [] : [["gallery-lead", "/photo-my-gallery"]]),
+      ]);
+      expect(content.match(/data-stock-photo-credit=/g)).toHaveLength(scenario === "missing gallery" ? 1 : 2);
+      expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname).sort()).toEqual([
+        `/photos/${heroId}`, `/photos/${galleryId}`, "/photo-my-hero",
+        ...(scenario === "missing gallery" ? [] : ["/photo-my-gallery"]),
+      ].sort());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     ["Använd Unsplash-ID Dwu85P9SOIk.", "/placeholder.svg?role=hero&preferred=Dwu85P9SOIk&text=choir+rehearsal"],
     ["Använd https://unsplash.com/photos/example-Dwu85P9SOIk.", "https://unsplash.com/photos/example-Dwu85P9SOIk"],

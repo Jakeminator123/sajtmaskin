@@ -13,8 +13,8 @@ import {
 } from "./unsplash-stock-photos";
 import type { StockPhotoCredit } from "./verified-stock-photos";
 import {
+  explicitStockPhotoChoices,
   readStockPhotoRole,
-  requestedStockPhotoRole,
   resolvePriorityStockPhoto,
   STOCK_PHOTO_FALLBACK,
 } from "./priority-stock-photo";
@@ -98,7 +98,6 @@ export interface MaterializeResult {
 
 export interface MaterializeImagesOptions {
   maxReplacements?: number;
-  explicitUnsplashId?: string;
   originalPrompt?: string;
 }
 
@@ -171,9 +170,7 @@ export async function materializeImages(
     credits: new Map(),
   });
   const accessKey = FEATURES.useUnsplash ? SECRETS.unsplashAccessKey ?? "" : "";
-  const requestedRole = options.explicitUnsplashId
-    ? requestedStockPhotoRole(options.originalPrompt ?? "")
-    : undefined;
+  const choices = explicitStockPhotoChoices(options.originalPrompt ?? "");
   const matches: PlaceholderMatch[] = [];
 
   for (const match of content.matchAll(PLACEHOLDER_URL_RE)) {
@@ -183,12 +180,12 @@ export async function materializeImages(
     const start = match.index + match[0].indexOf(original);
     const params = parseParams(url.slice("/placeholder.svg?".length));
     const rawText = sanitizeQuery(params.text ?? "").slice(0, 160);
-    const preferredIsExplicit = Boolean(options.explicitUnsplashId && params.preferred === options.explicitUnsplashId);
-    const role = readStockPhotoRole(params.role) ?? (preferredIsExplicit ? requestedRole ?? "gallery-lead" : undefined);
+    const declaredRole = readStockPhotoRole(params.role);
+    const preferredChoices = choices.filter(({ id }) => params.preferred === id);
+    const exact = preferredChoices.find(({ role }) => !declaredRole || !role || role === declaredRole);
+    const role = declaredRole ?? (exact && (exact.role ?? "gallery-lead"));
     if (prefix && !role) continue;
-    const explicitId = preferredIsExplicit && (!requestedRole || requestedRole === role)
-      ? options.explicitUnsplashId
-      : undefined;
+    const explicitId = exact?.id;
     if (!role && (!accessKey || !isViableImageQuery(rawText))) continue;
     const width = parseDimension(params.width, role ? 1440 : 800);
     const height = parseDimension(params.height, role ? 900 : 600);
@@ -208,7 +205,7 @@ export async function materializeImages(
         mobileHeight: parseDimension(params.mobileHeight, 500),
         avoid: sanitizeQuery(params.avoid ?? "").slice(0, 100),
         mood: sanitizeQuery(params.mood ?? "").slice(0, 100),
-        preferred: preferredIsExplicit && !explicitId ? undefined : params.preferred,
+        preferred: preferredChoices.length && !exact ? undefined : params.preferred,
         explicitId,
         directUrl: directUrl ? directUrl.href : undefined,
       } : undefined,
@@ -219,13 +216,15 @@ export async function materializeImages(
     return unchanged();
   }
 
-  if (requestedRole) {
-    const roleMatches = matches.flatMap((match) => match.priority?.role === requestedRole
+  for (const role of ["hero", "gallery-lead"] as const) {
+    const ids = new Set(choices.filter((choice) => choice.role === role).map(({ id }) => id));
+    if (ids.size !== 1) continue;
+    const roleMatches = matches.flatMap((match) => match.priority?.role === role
       ? [{ match, priority: match.priority }]
       : []);
     const distinct = new Set(roleMatches.map(({ match }) => resolutionKey(match)));
     if (distinct.size === 1) {
-      for (const { priority } of roleMatches) priority.explicitId = options.explicitUnsplashId;
+      for (const { priority } of roleMatches) priority.explicitId = ids.values().next().value;
     }
   }
 

@@ -8,8 +8,10 @@ import {
   type StockPhotoCreditSpan,
 } from "@/lib/utils/image-jsx-sources";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
-import { readStockPhotoRole, requestedStockPhotoRole, STOCK_PHOTO_FALLBACK } from "./priority-stock-photo";
-import { readExplicitUnsplashPhotoId, trustedUnsplashUrl } from "./unsplash-stock-photos";
+import {
+  explicitStockPhotoChoices, readStockPhotoRole, requestedStockPhotoRole, stockPhotoOrderClauses, STOCK_PHOTO_FALLBACK,
+} from "./priority-stock-photo";
+import { readExplicitUnsplashPhotoIds, trustedUnsplashUrl } from "./unsplash-stock-photos";
 import type { StockPhotoCredit } from "./verified-stock-photos";
 
 type LiteralEdit = { span: ImageLiteralSpan; value?: string; raw?: string };
@@ -65,9 +67,8 @@ export function markDirectPriorityStockPhotos(
   previousFiles: readonly CodeFile[] = [],
   originalPrompt = "",
 ) {
-  const explicitId = readExplicitUnsplashPhotoId(originalPrompt);
-  if (!content.includes("images.unsplash.com") && !explicitId) return content;
-  const requestedRole = explicitId ? requestedStockPhotoRole(originalPrompt) : undefined;
+  const choices = explicitStockPhotoChoices(originalPrompt);
+  if (!content.includes("images.unsplash.com") && !choices.length) return content;
   const previous = new Map(previousFiles.map((file) => [file.path, file.content]));
   return editJsx(content, ({ name }, refs) => refs.flatMap((ref) => {
     const stock = ref.stockSlot;
@@ -75,12 +76,14 @@ export function markDirectPriorityStockPhotos(
     const role = readStockPhotoRole(stock.role) ??
       (stock.priority && !/(?:\blogo\b|\bemblem\b|\bordmärke\b)/i.test(ref.alt) ? "hero" : undefined);
     const direct = trustedUnsplashUrl(ref.url, "images.unsplash.com");
-    if (explicitId && (ref.url === explicitId || direct?.pathname === `/photo-${explicitId}` ||
-        readExplicitUnsplashPhotoId(ref.url) === explicitId)) {
-      const params = new URLSearchParams({ role: role ?? requestedRole ?? "gallery-lead", preferred: explicitId });
+    const referencedIds = readExplicitUnsplashPhotoIds(ref.url);
+    const explicit = choices.find(({ id, role: target }) => (!role || !target || role === target) &&
+      (ref.url === id || direct?.pathname === `/photo-${id}` || referencedIds.includes(id)));
+    if (explicit) {
+      const params = new URLSearchParams({ role: explicit.role ?? role ?? "gallery-lead", preferred: explicit.id });
       return [{ span: ref, value: `/placeholder.svg?${params}` }];
     }
-    if (requestedRole && role === requestedRole && ref.url.startsWith("/placeholder.svg?")) {
+    if (role && choices.some((choice) => choice.role === role) && ref.url.startsWith("/placeholder.svg?")) {
       const params = new URLSearchParams(ref.url.slice("/placeholder.svg?".length));
       if (params.get("role") === role) return [];
       params.set("role", role);
@@ -169,8 +172,7 @@ export function addStockPhotoCredits(content: string, credits?: ReadonlyMap<stri
 const IMAGE_ACTION = uWordRegex("byt(?:a)?|ersätt(?:a)?|ändra|uppdatera|ta bort|lägg till|välj|använd|återställ|replace|swap|change|update|remove|add|choose|use");
 const IMAGE_SEARCH = uWordRegex("sök|leta|hitta|search|find|look for");
 const MULTIPLE_PHOTOS = uWordRegex("bilder|foton|photos|pictures|images");
-const IMAGE_TARGET = uWordRegex("bild(?:en|er|erna)?|foto(?:t|n|na)?|hero(?:n|bild(?:en)?)?|images?|pictures?|photos?|gallery|galleri|logo|logga(?:n)?|unsplash");
-const NEGATED_IMAGE_CHANGE = uWordRegex("ändra inte|byt inte|ersätt inte|uppdatera inte|rör inte|sök inte|leta inte|hitta inte|do not|don't|without changing");
+const IMAGE_TARGET = uWordRegex("bild(?:en|er|erna)?|foto(?:t|n|na)?|hero(?:n|bild(?:en)?)?|images?|pictures?|photos?|gallery|galleri(?:et)?|logo|logga(?:n)?|unsplash");
 
 type PhotoRef = ImageSourceSpan & { stockSlot: StockSlot };
 
@@ -231,10 +233,16 @@ export function preserveCopyEditPhotos(
   originalPrompt = "",
 ) {
   if (!previousFiles.length) return content;
-  const imageClauses = originalPrompt.split(/[.!?;\n]|\b(?:och|samt|and)\b/iu)
-    .filter((clause) => IMAGE_TARGET.test(clause) && !NEGATED_IMAGE_CHANGE.test(clause));
+  const imageClauses = stockPhotoOrderClauses(originalPrompt).filter((clause) => IMAGE_TARGET.test(clause));
   const searches = imageClauses.filter((clause) => IMAGE_SEARCH.test(clause));
-  if (!searches.length && imageClauses.some((clause) => IMAGE_ACTION.test(clause))) return content;
+  const changes = imageClauses.filter((clause) => IMAGE_ACTION.test(clause) && !IMAGE_SEARCH.test(clause));
+  const changeRoles = changes.map(requestedStockPhotoRole);
+  if (!searches.length && changeRoles.includes(undefined)) return content;
+  const changesPhoto = (slot: PhotoRef) => {
+    const role = readStockPhotoRole(photoRole(slot));
+    return (role && changeRoles.includes(role)) ||
+      (slot.url.startsWith("https://") && changes.some((clause) => clause.includes(slot.url)));
+  };
   const previous = new Map(previousFiles.map((file) => [file.path, file.content]));
   const targets = searches.length ? searchTargets(content, previous, searches) : undefined;
   return editJsx(content, ({ name, content: candidate }, next, containers) => {
@@ -260,7 +268,7 @@ export function preserveCopyEditPhotos(
         .find((candidates) => candidates.length === 1)?.[0];
       if (!saved) continue;
       used.add(saved);
-      if (targets?.has(JSON.stringify([name, ref.start]))) continue;
+      if (targets?.has(JSON.stringify([name, ref.start])) || changesPhoto(ref) || changesPhoto(saved)) continue;
       const currentPhoto = ref.stockSlot;
       const savedPhoto = saved.stockSlot;
       if (currentPhoto.tag === savedPhoto.tag) {
@@ -296,7 +304,7 @@ export function preserveCopyEditPhotos(
     }
     for (const ref of before) {
       const slot = ref.stockSlot;
-      if (used.has(ref) || (!slot.priority && slot.role !== "hero") || !slot.containerKey) continue;
+      if (used.has(ref) || changesPhoto(ref) || (!slot.priority && slot.role !== "hero") || !slot.containerKey) continue;
       // The author may have kept the figure and changed the caption while
       // omitting its image. Put only the image and its credit back in that frame.
       const frames = containers.filter(({ key }) => key === slot.frameCrop?.key);

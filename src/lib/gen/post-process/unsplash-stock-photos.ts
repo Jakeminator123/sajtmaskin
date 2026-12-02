@@ -66,10 +66,9 @@ function parsePhoto(photo: PhotoResponse | null): UnsplashPhoto | null {
   };
 }
 
-export function readExplicitUnsplashPhotoId(prompt: string): string | undefined {
-  const canonical = prompt.match(/https:\/\/(?:www\.)?unsplash\.com\/photos\/([\w-]+)/i)?.[1];
-  if (canonical) return canonical.length > 11 ? canonical.slice(-11) : canonical;
-  return prompt.match(/\bunsplash(?:[ -]+(?:photo|foto|bild))?[ -]+id\s*[:=]?\s*[`"']?([\w-]{6,32})(?![\w-])/i)?.[1];
+export function readExplicitUnsplashPhotoIds(prompt: string): string[] {
+  const mentions = /https:\/\/(?:www\.)?unsplash\.com\/photos\/([\w-]+)|\bunsplash(?:[ -]+(?:photo|foto|bild))?[ -]+id\s*[:=]?\s*[`"']?([\w-]{6,32})(?![\w-])/gi;
+  return [...new Set(Array.from(prompt.matchAll(mentions), ([, slug, id]) => slug ? slug.slice(-11) : id))];
 }
 
 function apiOptions(accessKey: string, timeoutMs: number): RequestInit {
