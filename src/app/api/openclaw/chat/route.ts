@@ -669,7 +669,8 @@ export async function POST(req: NextRequest) {
       if (registryAdvice === "compare") {
         const reply = await readRegistryAdviceReply(upstream.body, req.signal);
         if ("gatewayError" in reply) {
-          return singleGatewayFrame({ error: { code: reply.gatewayError } }, versionHeaders);
+          const code = reply.gatewayError === "auth" ? "authentication_error" : reply.gatewayError;
+          return singleGatewayFrame({ error: { code } }, versionHeaders);
         }
         const assistantId = registryAdviceMessageIdSchema.safeParse(body.assistantMessageId);
         if (registryAdviceTarget && assistantId.success && reply.itemIds.length > 0) {

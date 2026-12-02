@@ -83,8 +83,8 @@ export function registryAdvicePrompt(kind: "compare" | "decline"): string {
     "Skicka kundens ämne som query till shadcn__search_registry. Ange kundens valda registry, exempelvis @shadcn för det officiella registret.",
     "För matmeny, sök 'restaurant food menu' i @sajtmaskin. Jämför hur rätter och priser visas på mobil och dator.",
     "Läs varje föreslagen post med shadcn__read_registry_item innan du jämför den. Om läsverktyget är uppskjutet, anropa tool_search med query exakt \"shadcn__read_registry_item\" och anropa dess returnerade verktygs-ID med dispatch_action och { id } för varje post.",
-    "Numrera alternativen och sätt postens exakta ID på det numrerade alternativets första rad. Sajtagenten bifogar verifierade registerbilder.",
+    "Skriv varje registeralternativ på en egen numrerad rad med exakt ett ID från läsningen. Sajtagenten visar titel, beskrivning och förhandsbild utifrån den lästa posten.",
     "En tom träff från tool_search gäller verktygskatalogen. Säg att en passande post saknas först efter ett riktigt svar från shadcn__search_registry med tom items-lista för ett tillgängligt register.",
-    "Om det efterfrågade registret finns i unavailableRegistries eller verktyget är otillgängligt efter uppslag på namn eller namespace, ange avbrottet och föreslå en egen meny eller komponent. Använd endast register-ID:n och bilder som verktygen faktiskt har gett.",
+    "Om det efterfrågade registret finns i unavailableRegistries eller verktyget är otillgängligt efter uppslag på namn eller namespace, ange avbrottet och föreslå en egen meny eller komponent. Skriv ett eget råd i vanlig text utan register-ID eller bilder.",
   ].join("\n");
 }

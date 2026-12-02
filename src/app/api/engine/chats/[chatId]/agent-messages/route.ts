@@ -54,6 +54,17 @@ const bodySchema = z.object({
 
 type RouteContext = { params: Promise<{ chatId: string }> };
 
+function historyMeta(chatId: string, row: AgentMessageInsert) {
+  const { meta } = row;
+  if (!meta || !Object.hasOwn(meta, "verifiedRegistryChoices")) return meta;
+  const { verifiedRegistryChoices, ...rest } = meta;
+  return row.role === "assistant" && row.kind === "chat" && verifyRegistryAdviceReceipt(
+    verifiedRegistryChoices,
+    { chatId, assistantMessageId: row.id, content: row.content },
+    OPENCLAW.gatewayToken,
+  ) ? meta : rest;
+}
+
 async function resolveChatId(req: Request, context: RouteContext): Promise<string | null> {
   const { chatId } = await context.params;
   const trimmed = typeof chatId === "string" ? chatId.trim() : "";
@@ -75,7 +86,7 @@ export async function GET(req: Request, context: RouteContext) {
         role: row.role,
         kind: row.kind,
         content: row.content,
-        meta: row.meta,
+        meta: historyMeta(chatId, row),
         createdAt: row.createdAt.toISOString(),
       })),
     });
@@ -111,11 +122,7 @@ export async function POST(req: Request, context: RouteContext) {
       if (target && target.chatId !== chatId) {
         row.meta = { ...row.meta, builderTarget: null };
       }
-      if (row.meta?.verifiedRegistryChoices && (row.role !== "assistant" || !verifyRegistryAdviceReceipt(
-        row.meta.verifiedRegistryChoices,
-        { chatId, assistantMessageId: row.id, content: row.content },
-        OPENCLAW.gatewayToken,
-      ))) delete row.meta.verifiedRegistryChoices;
+      row.meta = historyMeta(chatId, row);
     }
     const persisted = await appendAgentMessages(chatId, rows);
     return NextResponse.json({ persisted, count: rows.length });

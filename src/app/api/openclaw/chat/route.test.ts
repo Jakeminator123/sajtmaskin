@@ -98,6 +98,7 @@ import {
   OPENCLAW_DISPATCH_HEADER,
   OPENCLAW_DISPATCH_NOT_STARTED,
   OPENCLAW_DISPATCH_STARTED,
+  describeGatewayError,
 } from "@/lib/openclaw/gateway-response";
 import { POST } from "./route";
 import { readRegistryAdviceHeader } from "@/lib/openclaw/registry-advice-receipt";
@@ -238,10 +239,16 @@ it("reads both exact registry items over the real MCP tool before publishing a s
     }
     const receipt = readRegistryAdviceHeader(response.headers);
     expect(receipt).toMatchObject({ itemIds: menuIds, versionId: "v1", filesRevision: adviceVersion.files_revision });
+    const payload = (await response.text()).split("\n")[0].slice("data: ".length);
+    const { content } = JSON.parse(payload).choices[0].delta;
     expect(verifyRegistryAdviceReceipt(receipt, {
-      chatId: "my-chat", assistantMessageId: "assistant-1", content: answer,
+      chatId: "my-chat", assistantMessageId: "assistant-1", content,
     }, "secret")).toBe(true);
-    expect(await response.text()).toContain(JSON.stringify(answer));
+    expect(content).toContain("Restaurangmeny som lista");
+    expect(content).toContain("Restaurangmeny med flikar");
+    expect(content).toContain(menuIds[0]);
+    expect(content).toContain(menuIds[1]);
+    expect(content).not.toContain("Grupperad lista.");
   } finally {
     reads.mockRestore();
   }
@@ -250,28 +257,48 @@ it("reads both exact registry items over the real MCP tool before publishing a s
 it.each([
   { deltas: [`1. ${menuIds[0]}\n2. @sajtmaskin/no-such-option`], terminal: true },
   { deltas: [`1. ${menuIds[0]}\n2. ${menuIds[1]}`], terminal: false },
+  { deltas: [`1. ${menuIds[0]}\n2. @annat-register/imaginar-meny`], terminal: true },
+  { deltas: [`1. ${menuIds[0]}.json\n2. ${menuIds[1]}`], terminal: true },
+  { deltas: ["1. Imaginär meny A\n2. Imaginär meny B\n![Förhandsbild](https://example.test/uppfunnen.png)"], terminal: true },
 ])("never presents a failed or incomplete comparison as verified", async ({ deltas, terminal }) => {
   const response = await POST(adviceRequest(deltas, terminal));
   expect(readRegistryAdviceHeader(response.headers)).toBeUndefined();
   const output = await response.text();
   expect(output).toContain("Jag kunde inte kontrollera registerposterna");
   expect(output).not.toContain("@sajtmaskin/");
+  expect(output).not.toContain("Imaginär meny");
+  expect(output).not.toContain("uppfunnen.png");
   expect(output).toContain("[DONE]");
 });
 
 it("preserves honest local advice during a registry outage without issuing a choice receipt", async () => {
-  const answer = "Det officiella registret är otillgängligt. Föreslå ett eget FAQ-block med rubrik och utfällbara svar.";
+  const answer = "Det officiella registret är otillgängligt. Ett eget FAQ-block kan ha:\n1. En rubrik\n2. Utfällbara svar.";
   const response = await POST(adviceRequest([answer]));
   expect(readRegistryAdviceHeader(response.headers)).toBeUndefined();
   expect(await response.text()).toContain(JSON.stringify(answer));
 });
 
-it("attaches the official preview from the exact read instead of the model's image", async () => {
+it("keeps the gateway auth classification without forwarding provider detail in registry advice", async () => {
+  const advice = adviceRequest([]);
+  mocks.gateway.mockReset().mockResolvedValueOnce({
+    response: new Response('data: {"error":{"message":"401 unauthorized secret-provider"}}\n\ndata: [DONE]\n\n'),
+    route: { lane: "primary" },
+  });
+  const response = await POST(advice);
+  const body = await response.text();
+  expect(describeGatewayError(JSON.parse(body.split("\n")[0].slice("data: ".length)))?.kind).toBe("auth");
+  expect(body).not.toContain("secret-provider");
+});
+
+it.each([
+  "![resultat](https://example.test/guessed.png)",
+  "![Förhandsbild][bild]\n\n[bild]: https://example.test/guessed.png",
+])("attaches the official preview from the exact read instead of the model's image (%s)", async (modelImage) => {
   const read = vi.spyOn(registryService, "fetchRegistryItemWithOptions").mockResolvedValueOnce({
     name: "sidebar-01", type: "registry:block",
   });
   try {
-    const response = await POST(adviceRequest(["1. @shadcn/sidebar-01\n![resultat](https://example.test/guessed.png)"]));
+    const response = await POST(adviceRequest([`1. @shadcn/sidebar-01\n${modelImage}`]));
     const output = await response.text();
     expect(read).toHaveBeenCalledWith("sidebar-01", undefined, { signal: expect.any(AbortSignal) });
     expect(output).toContain("https://ui.shadcn.com/r/styles/new-york/sidebar-01-light.png");
