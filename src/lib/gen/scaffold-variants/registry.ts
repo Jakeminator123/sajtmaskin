@@ -134,6 +134,7 @@ function parseVariant(filePath: string, expectedScaffoldId: ScaffoldId): Scaffol
     signaturePatterns: readSignaturePatterns(raw.signaturePatterns),
     themeTokens: readThemeTokens(raw.themeTokens),
     sourceTemplateIds: readStringArray(raw.sourceTemplateIds),
+    ...(Array.isArray(raw.optionalDossierIds) && { optionalDossierIds: readStringArray(raw.optionalDossierIds) }),
     default: Boolean(raw.default),
   };
 }

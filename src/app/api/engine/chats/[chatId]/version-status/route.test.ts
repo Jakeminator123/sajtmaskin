@@ -197,6 +197,26 @@ describe("GET version-status (engine)", () => {
     },
   );
 
+  it("reports when repair proof stops waiting even if the displayed failure is unchanged", async () => {
+    readAll.mockReturnValue([{
+      t: "version.verifier.done", id: "done", ts: "2026-10-05T00:00:00Z", runId: "root",
+      versionId: "v1", chatId: "chat_1", outcome: "failed", blocked: true, findings: [],
+    }]);
+    const version = { id: "v1", release_state: "draft", files_revision: "rev1" };
+    async function read(verification_state: string) {
+      getEngineVersionForChatByIdForRequest.mockResolvedValue({ version: { ...version, verification_state } });
+      const response = await GET(
+        new Request("http://localhost/api/engine/chats/chat_1/version-status?versionId=v1"),
+        { params: Promise.resolve({ chatId: "chat_1" }) },
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()).status;
+    }
+
+    expect(await read("verifying")).toMatchObject({ phase: "failed", postBuildRepairPending: true, eventCount: 1 });
+    expect(await read("failed")).toMatchObject({ phase: "failed", postBuildRepairPending: false, eventCount: 1 });
+  });
+
   it("surfaces degradations from the projection", async () => {
     getEngineVersionForChatByIdForRequest.mockResolvedValue({ version: { id: "v1" } });
     readAll.mockReturnValue([

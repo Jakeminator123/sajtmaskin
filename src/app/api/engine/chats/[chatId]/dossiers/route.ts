@@ -57,6 +57,9 @@ import { withRateLimit } from "@/lib/rate-limit";
 import { getEngineChatByIdForRequest, getEngineVersionForChatByIdForRequest } from "@/lib/tenant";
 import { getLatestVersion, getPreferredVersion } from "@/lib/db/chat-repository-pg";
 import { selectDossiersForRequest } from "@/lib/gen/dossiers/select";
+import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
+import { getVariantById } from "@/lib/gen/scaffold-variants/registry";
+import { resolveScaffoldOptionalDossiers } from "@/lib/gen/scaffolds/optional-dossiers";
 import {
   resolveDossiersPresentInVersion,
   resolveSelectedDossiersWithVersionPresence,
@@ -456,6 +459,22 @@ async function buildDossierOverview(
     planned: visibleDossiers.filter((d) => d.status === "planned").length,
   };
 
+  // Recommendations use only the snapshot bound to the displayed version.
+  // Older versions without design identity can still browse the full catalog.
+  const snapshot = chat.orchestration_snapshot;
+  const boundSnapshot = version && snapshot?.lastVersionId === version.id ? snapshot : null;
+  const scaffold = typeof boundSnapshot?.scaffoldId === "string"
+    ? getScaffoldById(boundSnapshot.scaffoldId)
+    : null;
+  const variant = scaffold && typeof boundSnapshot?.variantId === "string"
+    ? getVariantById(scaffold.id, boundSnapshot.variantId)
+    : null;
+  const recommendedDossierIds = scaffold
+    ? resolveScaffoldOptionalDossiers(scaffold, variant)
+        .filter((entry) => !visibleDossiers.some((existing) => existing.id === entry.id))
+        .map((entry) => entry.id)
+    : [];
+
   return {
     ok: true,
     response: {
@@ -466,6 +485,7 @@ async function buildDossierOverview(
       versionFilesAvailable,
       counts,
       dossiers: visibleDossiers,
+      ...(recommendedDossierIds.length > 0 && { recommendedDossierIds }),
     },
   };
 }

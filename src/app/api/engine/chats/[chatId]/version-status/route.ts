@@ -29,6 +29,7 @@
 import { NextResponse } from "next/server";
 import { transientDbResponseIfRetryable } from "@/lib/api/transient-db-response";
 import { withRateLimit } from "@/lib/rate-limit";
+import { isPostBuildRepairPending } from "@/lib/openclaw/post-build-repair.server";
 import { getEngineVersionForChatByIdForRequest } from "@/lib/tenant";
 import { getEngineVersionErrorLogs } from "@/lib/db/services/version-errors";
 import { emit as emitBusEvent, readAll } from "@/lib/logging/event-bus";
@@ -309,7 +310,7 @@ async function handleGET(req: Request, ctx: { params: Promise<{ chatId: string }
     return NextResponse.json<VersionStatusApiResponse>({
       ok: true,
       versionId: dbVersion.id,
-      status,
+      status: { ...status, postBuildRepairPending: isPostBuildRepairPending(dbVersion) },
     });
   } catch (err) {
     // A1: a pool connect-timeout during a redeploy is transient — answer 503 +
