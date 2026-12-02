@@ -24,6 +24,7 @@ import {
   COPY_GUARD_PATTERNS,
   COPY_PATTERNS,
   FACT_EDIT_PATTERNS,
+  FACT_EDIT_WITH_SECTION_LOCATION,
   IMAGERY_FOLLOWUP_ESCAPE_PATTERNS,
   INTEGRATION_PATTERNS,
   LAYOUT_PATTERNS,
@@ -175,9 +176,10 @@ export function inferChangeScope(params: {
   ) {
     return "page-addition";
   }
+  const layoutPrompt = promptLower.replace(FACT_EDIT_WITH_SECTION_LOCATION, "$1");
   if (
     (includesAny(COPY_PATTERNS, promptLower) || includesAny(FACT_EDIT_PATTERNS, promptLower)) &&
-    (!includesAny(LAYOUT_PATTERNS, promptLower) || includesAny(COPY_GUARD_PATTERNS, promptLower))
+    (!includesAny(LAYOUT_PATTERNS, layoutPrompt) || includesAny(COPY_GUARD_PATTERNS, promptLower))
   ) {
     return "copy";
   }

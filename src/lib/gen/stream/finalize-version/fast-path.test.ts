@@ -289,7 +289,11 @@ describe("complete candidate before semantic verification", () => {
     { label: "an unrelated order", originalPrompt: "Bygg en svensk landningssida för en cykelverkstad.", expectsPhoto: false },
     { label: "an explicit provider", originalPrompt: runaOriginalOrder + " Välj bilder från Unsplash.", expectsPhoto: false },
     { label: "a verified source that now returns 404", originalPrompt: runaOriginalOrder, expectsPhoto: false, brokenSource: true },
-  ])("scopes the verified open photo to $label", async ({ originalPrompt, expectsPhoto, brokenSource }) => {
+    { label: "a request for a choir outside in a park", originalPrompt: "Visa en kör under repetition utomhus i en park.", subject: "outdoor choir rehearsal in a park", expectsPhoto: false },
+    { label: "a slot that excludes the catalogue photo's setting", originalPrompt: "Visa en kör under repetition.", subject: "choir rehearsal", avoid: "church indoor", expectsPhoto: false },
+    { label: "an explicit setting exclusion missing from a slot", originalPrompt: "Visa en kör under en repetition. Ingen kyrka eller inomhusbild.", subject: "choir rehearsal", expectsPhoto: false },
+    { label: "a request for indoor rehearsal without an outdoor photo", originalPrompt: "Visa en kör under en repetition, utan utomhusbild.", subject: "indoor choir rehearsal", expectsPhoto: true },
+  ])("scopes the verified open photo to $label", async ({ originalPrompt, expectsPhoto, brokenSource, subject, avoid }) => {
     const fetchMock = vi.fn(async (input: string | URL, options?: RequestInit) => {
       const { hostname } = new URL(input);
       if (hostname === "api.unsplash.com") return Response.json({ results: [] });
@@ -301,7 +305,9 @@ describe("complete candidate before semantic verification", () => {
     vi.stubGlobal("fetch", fetchMock);
     try {
       // The live builder generated both the Fly base path and a space before mood.
-      const picture = '<figure data-stock-photo-frame><Image src={`${previewBasePath}/placeholder.svg?role=hero&width=608&height=456&mobileWidth=375&mobileHeight=281&text=small%20adult%20community%20choir%20singing%20from%20sheet%20music%20with%20a%20conductor%20in%20an%20everyday%20indoor%20rehearsal%20room&avoid=concert%20audience%20stage%20performance%20microphone%20recording%20studio& mood=warm%20natural%20window%20light%20documentary`} width={608} height={456} unoptimized alt="En liten kör sjunger tillsammans i ett repetitionsrum." /><figcaption>Från repetitionsrummet</figcaption></figure>';
+      let picture = '<figure data-stock-photo-frame><Image src={`${previewBasePath}/placeholder.svg?role=hero&width=608&height=456&mobileWidth=375&mobileHeight=281&text=small%20adult%20community%20choir%20singing%20from%20sheet%20music%20with%20a%20conductor%20in%20an%20everyday%20indoor%20rehearsal%20room&avoid=concert%20audience%20stage%20performance%20microphone%20recording%20studio& mood=warm%20natural%20window%20light%20documentary`} width={608} height={456} unoptimized alt="En liten kör sjunger tillsammans i ett repetitionsrum." /><figcaption>Från repetitionsrummet</figcaption></figure>';
+      if (subject) picture = picture.replace(/&text=[^&]+/, `&text=${encodeURIComponent(subject)}`);
+      if (avoid) picture = picture.replace(/&avoid=[^&]+/, `&avoid=${encodeURIComponent(avoid)}`);
       const generated = renderFixture(picture);
       generated.content = 'import Image from "next/image";\nconst previewBasePath = process.env.SAJTMASKIN_PREVIEW_BASE_PATH?.trim() || "";\n' + generated.content;
       const outcome = await runFinalizeFastPath({
@@ -482,6 +488,59 @@ describe("complete candidate before semantic verification", () => {
       }
     },
   );
+
+  it.each([
+    ["Ändra priset i hero till 790 kr.", false],
+    ["Change the price in the hero to 790 kr.", false],
+    ["Behåll layouten. Ändra text i hero till 790 kr.", false],
+    ["Behåll layouten. Ändra priset till 790 kr och byt hero till https://example.com/new.jpg.", true],
+    ["Behåll layouten. Ändra priset till 790 kr och använd en ny herobild från https://example.com/new.jpg.", true],
+  ])("separates a photo change from edits to hero text: %s", async (order, replacesPhoto) => {
+    const saved = renderFixture(linjePhoto, "690 kr");
+    const candidate = renderFixture(linjePhoto.replace("linje-approved.jpg", "new.jpg"));
+    const request = photoFollowUp(order, candidate);
+    const { content, path } = resultPage(await runFinalizeFastPath({
+      ...params("followup"), ...request, previousFiles: [saved],
+    }));
+    expect(collectJsxImageSources({ name: path, content })[0]?.url).toBe(
+      replacesPhoto ? "https://example.com/new.jpg" : "https://example.com/linje-approved.jpg",
+    );
+    expect(content).toContain("790 kr");
+  });
+
+  it("uses the materialized Wikimedia photo as the base for the verifier repair", async () => {
+    const old = renderFixture(linjePhoto, "690 kr");
+    const placeholder = '<figure data-stock-photo-frame><img src="/placeholder.svg?role=hero&text=indoor+choir+rehearsal&avoid=concert+audience" fetchPriority="high" alt="Körrepetition i rummet" /></figure>';
+    const request = photoFollowUp("Behåll layouten. Ändra priset till 790 kr och sök en ny bild till hero av en kör under repetition.", renderFixture(placeholder));
+    const buildSpec = { ...request.buildSpec, verificationPolicy: "strict" as const };
+    const fetchMock = vi.fn(async (input: string | URL) =>
+      new URL(input).hostname === "api.unsplash.com" ? Response.json({ results: [] })
+        : new Response(jpegHeader, { headers: { "content-type": "image/jpeg" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    runVerifierPass.mockResolvedValueOnce({
+      blocking: [{ id: "semantic-fixture", detail: "Use more descriptive contact text." }], quality: [], llmAvailability: "completed",
+    });
+    runLlmRepairGate.mockImplementationOnce(async ({ content }) => {
+      expect(content).toContain("https://upload.wikimedia.org/");
+      return { result: { success: true, fixedContent: content.replace("Contact our team for a conversation", "Contact the choir"), partial: false }, fixerModel: "offline" };
+    });
+    try {
+      const { content, path } = resultPage(await runFinalizeFastPath({
+        ...params("followup"), ...request, buildSpec, previousFiles: [old, layout, base, globals, pkg],
+      }));
+      expect(runVerifierPass).toHaveBeenCalledTimes(2);
+      const confirmedPage = parseCodeProject(String(runVerifierPass.mock.calls[1][0])).files.find((item) => item.path === path);
+      expect(confirmedPage?.content).toContain("https://upload.wikimedia.org/");
+      expect(content).toContain("Contact the choir");
+      expect(content).toContain("790 kr");
+      expect(content).toContain("Gerda Arendt");
+      expect(collectJsxImageSources({ name: path, content })[0]?.url).toMatch(/^https:\/\/upload\.wikimedia\.org\//);
+      expect(fetchMock.mock.calls.map(([url]) => new URL(url).hostname)).toEqual(["api.unsplash.com", "upload.wikimedia.org"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("keeps a known live image through an accepted semantic repair of the same file", async () => {
     const deadUrl = "https://example.com/old-hero.jpg";

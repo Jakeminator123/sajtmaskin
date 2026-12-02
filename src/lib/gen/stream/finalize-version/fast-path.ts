@@ -447,8 +447,10 @@ export async function runFinalizeFastPath(params: {
       const currentFiles = JSON.parse(preflightOutcome.filesJson) as CodeFile[];
       // The model sees env keys only. Never replace persisted env bytes with
       // that redacted view, or accept model-written values as configured secrets.
+      // Copy repair starts from the photo already selected and credited in the
+      // prepared candidate, including a source that changed during this turn.
       const repairWithSavedPhotos = isCopyFollowUp
-        ? preserveCopyEditPhotos(repairedContent, previousFiles ?? [], originalPrompt)
+        ? preserveCopyEditPhotos(repairedContent, currentFiles)
         : repairedContent;
       const healedRepair = applyKnownImageReplacementsToContent(repairWithSavedPhotos, knownImageReplacements);
       const repairedFiles = parseCodeProject(addStockPhotoCredits(healedRepair.content)).files

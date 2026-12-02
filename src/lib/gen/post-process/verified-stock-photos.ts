@@ -16,6 +16,8 @@ type VerifiedPhoto = {
   subject: string;
   concepts: readonly RegExp[];
   incompatible: RegExp;
+  setting: RegExp;
+  incompatibleSetting: RegExp;
   dimensions: PhotoBox;
   reviewedCrops: readonly PhotoBox[];
   credit: OpenPhotoCredit;
@@ -31,6 +33,8 @@ const verifiedPhotos: readonly VerifiedPhoto[] = [{
     uWordRegex("rehears(?:al|als|ing)|practic(?:e|ing)|rep(?:etition(?:en|er|erna|srum(?:met)?)?)?|stämrep|övning(?:en|ar|arna)?"),
   ],
   incompatible: uWordRegex("concerts?|stage|audience|performance|konsert(?:en|er)?|scen(?:en)?|publik(?:en)?|framträdande"),
+  setting: uWordRegex("indoor(?:s)?|church(?:es)?|sanctuary|inomhus(?:bild(?:er)?)?|kyrk(?:a|an|or|orna)|kyrkolokal(?:en)?"),
+  incompatibleSetting: uWordRegex("outdoor(?:s)?|open air|park(?:en|er|erna)?|gardens?|outside|utomhus(?:bild(?:er)?)?|trädgård(?:en)?"),
   dimensions: { width: 3816, height: 2890 },
   // The singers and scores are visible in centered crops at both extremes.
   reviewedCrops: [{ width: 1440, height: 900 }, { width: 375, height: 500 }],
@@ -42,15 +46,21 @@ const verifiedPhotos: readonly VerifiedPhoto[] = [{
   },
 }];
 
+const EXCLUDED_ORDER_TEXT = /(?<![\p{L}\p{N}_])(?:utan|undvik|utelämna|ingen|inga|inget|excluding|exclude|avoid|without|not in|no)\s+([^.!?;,\n]+)/giu;
+
 export function matchingVerifiedStockPhoto(
   subject: string,
+  avoid: string,
   order: string,
   boxes: readonly PhotoBox[],
 ) {
   // A named provider in the order takes precedence over the open-photo set.
   if (!subject || !order || uWordRegex("unsplash").test(order)) return undefined;
+  const exclusions = [avoid, ...Array.from(order.matchAll(EXCLUDED_ORDER_TEXT), ([, excluded]) => excluded)];
+  const requestedSetting = subject + " " + order.replace(EXCLUDED_ORDER_TEXT, "");
   return verifiedPhotos.find((photo) => {
-    if (photo.incompatible.test(subject)) return false;
+    if (photo.incompatible.test(subject) || photo.incompatibleSetting.test(requestedSetting) ||
+        exclusions.some((excluded) => photo.setting.test(excluded))) return false;
     if (!photo.concepts.every((concept) => concept.test(order))) return false;
     if (!photo.concepts.some((concept) => concept.test(subject))) return false;
     const ratios = photo.reviewedCrops.map(({ width, height }) => width / height);

@@ -169,7 +169,12 @@ export function addStockPhotoCredits(content: string, credits?: ReadonlyMap<stri
   }, { includeCredits: hasSavedCredits });
 }
 
-const IMAGE_ACTION = uWordRegex("byt(?:a)?|ersätt(?:a)?|ändra|uppdatera|ta bort|lägg till|välj|använd|återställ|replace|swap|change|update|remove|add|choose|use");
+const IMAGE_ACTION = uWordRegex(
+  "(?:byt(?:a)?(?: ut)?|ersätt(?:a)?|ändra|uppdatera|ta bort|lägg till|välj|använd|återställ|replace|swap|change|update|remove|add|choose|use)\\s+" +
+  "(?:(?:den|de|en|ett|nya?|befintliga|godkända|the|a|an|new|existing|approved)\\s+){0,3}" +
+  "(?:bilder?|bild(?:en|erna)|foto(?:t|n|na)?|(?:hero|huvud)[ -]?bild(?:en)?|hero[ -](?:image|photo)|images?|pictures?|photos?|gallery|galleri(?:et)?|logo|logga(?:n)?|unsplash|https(?=://))",
+);
+const IMAGE_SLOT_SWAP = uWordRegex("(?:byt(?:a)?(?: ut)?|ersätt(?:a)?|replace|swap)\\s+(?:(?:the|den)\\s+)?(?:hero(?:n)?|galleri(?:et)?|gallery)\\s+(?:till|med|with|to)");
 const IMAGE_SEARCH = uWordRegex("sök|leta|hitta|search|find|look for");
 const MULTIPLE_PHOTOS = uWordRegex("bilder|foton|photos|pictures|images");
 const IMAGE_TARGET = uWordRegex("bild(?:en|er|erna)?|foto(?:t|n|na)?|hero(?:n|bild(?:en)?)?|images?|pictures?|photos?|gallery|galleri(?:et)?|logo|logga(?:n)?|unsplash");
@@ -237,7 +242,8 @@ export function preserveCopyEditPhotos(
   if (!previousFiles.length) return content;
   const imageClauses = stockPhotoOrderClauses(originalPrompt).filter((clause) => IMAGE_TARGET.test(clause));
   const searches = imageClauses.filter((clause) => IMAGE_SEARCH.test(clause));
-  const changes = imageClauses.filter((clause) => IMAGE_ACTION.test(clause) && !IMAGE_SEARCH.test(clause));
+  const changes = imageClauses.filter((clause) =>
+    !IMAGE_SEARCH.test(clause) && (IMAGE_ACTION.test(clause) || IMAGE_SLOT_SWAP.test(clause)));
   const changeRoles = changes.map(requestedStockPhotoRoles);
   if (!searches.length && changeRoles.some((roles) => roles.length === 0)) return content;
   const targetedChanges = new Set(changeRoles.flat());

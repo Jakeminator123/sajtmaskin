@@ -45,6 +45,11 @@ export const FACT_EDIT_PATTERNS = [
   /(?:^|[^\p{L}])(?:ändra|uppdatera|korrigera|justera|sätt|byt|change|update|correct|set)\s+(?:(?:the|vårt|våra)\s+)?(?:pris(?:et|er|erna)?|belopp(?:et)?|datum(?:et)?|telefonnummer(?:et)?|öppettider(?:na)?|e-postadress(?:en)?|adress(?:en)?|prices?|amount|date|phone number|opening hours|email address|address)(?![\p{L}])/iu,
 ];
 
+export const FACT_EDIT_WITH_SECTION_LOCATION = new RegExp(
+  `(${FACT_EDIT_PATTERNS[0].source})\\s+(?:i|på|in|on)\\s+(?:(?:the|sidans)\\s+)?(?:hero(?:n)?|footer(?:n)?|header(?:n)?)\\b`,
+  "giu",
+);
+
 export const COPY_GUARD_PATTERNS = [
   /\bbehåll(?:er)?\b.*\bdesign(?:en)?\b/i,
   /\bbehåll(?:er)?\b.*\blayout(?:en)?\b/i,

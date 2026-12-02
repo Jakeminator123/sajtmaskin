@@ -166,7 +166,7 @@ export async function resolvePriorityStockPhoto(
   const selected = await findUnsplashPhoto(intent, accessKey);
   if (selected) return selected;
   if (intent.role !== "hero") return null;
-  const verified = matchingVerifiedStockPhoto(intent.subject, order, [
+  const verified = matchingVerifiedStockPhoto(intent.subject, intent.avoid, order, [
     { width: intent.width, height: intent.height },
     { width: intent.mobileWidth, height: intent.mobileHeight },
   ]);
