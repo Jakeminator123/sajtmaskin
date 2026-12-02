@@ -286,20 +286,22 @@ describe("complete candidate before semantic verification", () => {
     { label: "Runa's exact original order", originalPrompt: runaOriginalOrder, expectsPhoto: true },
     { label: "an unrelated order", originalPrompt: "Bygg en svensk landningssida för en cykelverkstad.", expectsPhoto: false },
     { label: "an explicit provider", originalPrompt: runaOriginalOrder + " Välj bilder från Unsplash.", expectsPhoto: false },
-  ])("scopes the verified open photo to $label", async ({ originalPrompt, expectsPhoto }) => {
+    { label: "a verified source that now returns 404", originalPrompt: runaOriginalOrder, expectsPhoto: false, brokenSource: true },
+  ])("scopes the verified open photo to $label", async ({ originalPrompt, expectsPhoto, brokenSource }) => {
     const fetchMock = vi.fn(async (input: string | URL, options?: RequestInit) => {
       const { hostname } = new URL(input);
       if (hostname === "api.unsplash.com") return Response.json({ results: [] });
       expect(hostname).toBe("upload.wikimedia.org");
       expect(options?.headers).toEqual({ Range: "bytes=0-63" });
-      return new Response(jpegHeader, { headers: { "content-type": "image/jpeg" } });
+      return brokenSource ? new Response(null, { status: 404 }) :
+        new Response(jpegHeader, { headers: { "content-type": "image/jpeg" } });
     });
     vi.stubGlobal("fetch", fetchMock);
     try {
-      // The historically generated image's Swedish alt is the only subject hint.
-      const picture = '<figure data-stock-photo-frame><Image src="https://images.unsplash.com/photo-runa-stage" width={1600} height={1150} priority alt="Körsångare med noter samlade kring en dirigent" /><figcaption>När stämmorna möts</figcaption></figure>';
+      // The live builder generated both the Fly base path and a space before mood.
+      const picture = '<figure data-stock-photo-frame><Image src={`${previewBasePath}/placeholder.svg?role=hero&width=608&height=456&mobileWidth=375&mobileHeight=281&text=small%20adult%20community%20choir%20singing%20from%20sheet%20music%20with%20a%20conductor%20in%20an%20everyday%20indoor%20rehearsal%20room&avoid=concert%20audience%20stage%20performance%20microphone%20recording%20studio& mood=warm%20natural%20window%20light%20documentary`} width={608} height={456} unoptimized alt="En liten kör sjunger tillsammans i ett repetitionsrum." /><figcaption>Från repetitionsrummet</figcaption></figure>';
       const generated = renderFixture(picture);
-      generated.content = 'import Image from "next/image";\n' + generated.content;
+      generated.content = 'import Image from "next/image";\nconst previewBasePath = process.env.SAJTMASKIN_PREVIEW_BASE_PATH?.trim() || "";\n' + generated.content;
       const outcome = await runFinalizeFastPath({
         ...params("init"), originalPrompt,
         contentForVersion: serializeCodeProject([generated]),
@@ -308,17 +310,21 @@ describe("complete candidate before semantic verification", () => {
       const [photo] = collectJsxImageSources({ name: path, content });
       expect(content).toContain("<h1>");
       expect(content).toContain('href="/contact"');
+      expect(content).not.toContain("/placeholder.svg");
+      expect(content).not.toContain("${previewBasePath}");
       if (expectsPhoto) {
         expect(photo?.url).toMatch(/^https:\/\/upload\.wikimedia\.org\/.*Chor_St\._Martin_/);
         expect(content).toContain("Gerda Arendt");
         expect(content).toContain("https://creativecommons.org/publicdomain/zero/1.0/");
-        expect(content).toContain(" unoptimized />");
+        expect(content).toMatch(/\bunoptimized(?=\s)/);
+        expect(photo?.alt).toBe("En liten kör sjunger tillsammans i ett repetitionsrum.");
         expect(content.match(/<figcaption\b/g)).toHaveLength(1);
       } else {
         expect(photo).toBeUndefined();
         expect(content).not.toContain("data-stock-photo-frame");
-        expect(fetchMock.mock.calls.every(([url]) => new URL(url).hostname === "api.unsplash.com")).toBe(true);
       }
+      expect(fetchMock.mock.calls.map(([url]) => new URL(url).hostname))
+        .toEqual(expectsPhoto || brokenSource ? ["api.unsplash.com", "upload.wikimedia.org"] : ["api.unsplash.com"]);
     } finally {
       vi.unstubAllGlobals();
     }

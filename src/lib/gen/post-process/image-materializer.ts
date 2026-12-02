@@ -19,15 +19,16 @@ import {
   STOCK_PHOTO_FALLBACK,
 } from "./priority-stock-photo";
 
-// Match complete quoted URL literals or the argument of an unquoted CSS url().
-// Each branch leaves the surrounding code intact, including CSS parentheses.
+// Match quoted URLs, unquoted CSS url(), or a static placeholder appended to
+// a single local preview-base variable. Keep the surrounding quotes/parens.
 const PLACEHOLDER_URL_RE =
-  /(["'`])(\/placeholder\.svg\?[^"'\s`\\<>{}]+)\1|\b[uU][rR][lL]\(\s*(\/placeholder\.svg\?[^"'\s`()\\<>{}]+)\s*\)/g;
+  /(["'`])(\/placeholder\.svg\?[^"'\r\n`\\<>{}]+)\1|\b[uU][rR][lL]\(\s*(\/placeholder\.svg\?[^"'\s`()\\<>{}]+)\s*\)|`(\$\{[a-zA-Z_$][\w$]*\})(\/placeholder\.svg\?[^"'`\r\n\\<>{}]+)`/g;
 
 function parseParams(qs: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const pair of qs.replace(/&amp;/gi, "&").split("&")) {
-    const [k, v] = pair.split("=");
+    const [key, v] = pair.split("=");
+    const k = key?.trim();
     if (!k || !v) continue;
     try {
       out[k] = decodeURIComponent(v.replace(/\+/g, " "));
@@ -176,12 +177,15 @@ export async function materializeImages(
   const matches: PlaceholderMatch[] = [];
 
   for (const match of content.matchAll(PLACEHOLDER_URL_RE)) {
-    const url = match[2] ?? match[3];
-    const start = match.index + match[0].indexOf(url);
+    const prefix = match[4] ?? "";
+    const url = match[2] ?? match[3] ?? match[5];
+    const original = prefix + url;
+    const start = match.index + match[0].indexOf(original);
     const params = parseParams(url.slice("/placeholder.svg?".length));
     const rawText = sanitizeQuery(params.text ?? "").slice(0, 160);
     const preferredIsExplicit = Boolean(options.explicitUnsplashId && params.preferred === options.explicitUnsplashId);
     const role = readStockPhotoRole(params.role) ?? (preferredIsExplicit ? requestedRole ?? "gallery-lead" : undefined);
+    if (prefix && !role) continue;
     const explicitId = preferredIsExplicit && (!requestedRole || requestedRole === role)
       ? options.explicitUnsplashId
       : undefined;
@@ -191,7 +195,7 @@ export async function materializeImages(
     const directUrl = params.source && trustedUnsplashUrl(params.source, "images.unsplash.com");
     matches.push({
       start,
-      end: start + url.length,
+      end: start + original.length,
       text: rawText,
       width,
       height,
