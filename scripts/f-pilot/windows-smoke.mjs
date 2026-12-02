@@ -12,10 +12,13 @@ const state = join(temp, "f-pilot-private");
 const cli = join(temp, "f-pilot-prefix/node_modules/openclaw/openclaw.mjs");
 const configPath = join(state, "openclaw.json");
 const gatewayToken = randomUUID(), registryToken = randomUUID(), providerToken = randomUUID();
-const itemId = "item-" + randomUUID(), receipt = "read-" + randomUUID();
+const items = ["item-" + randomUUID(), "item-" + randomUUID()];
+const receipts = items.map(() => "read-" + randomUUID());
 const providerModel = "qwen3-1.7b", model = "pilot-local/" + providerModel;
 const tools = ["search_registry", "read_registry_item"];
 const calls = [];
+const readIds = [];
+const discoveries = [];
 const registryArgs = [{ query: { type: "string" } }, { id: { type: "string" } }];
 const gatewayPort = 19431, gatewayUrl = "http://127.0.0.1:" + gatewayPort;
 const local = createServer(async (req, res) => {
@@ -31,9 +34,10 @@ const local = createServer(async (req, res) => {
         annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: registryArgs[i], required: Object.keys(registryArgs[i]) } })) };
       else if (body.method === "tools/call") {
         const { name, arguments: args } = body.params;
-        assert.ok((name === tools[0] && args.query === "menu") || (name === tools[1] && args.id === itemId));
+        assert.ok((name === tools[0] && args.query === "menu") || (name === tools[1] && items.includes(args.id)));
         calls.push(name);
-        result = { content: [{ type: "text", text: name === tools[0] ? itemId : receipt }] };
+        if (name === tools[1]) readIds.push(args.id);
+        result = { content: [{ type: "text", text: name === tools[0] ? items.join(" ") : receipts[items.indexOf(args.id)] }] };
       } else { json({ jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "Unknown method" } }); return; }
       json({ jsonrpc: "2.0", id: body.id, result }); return;
     }
@@ -41,12 +45,30 @@ const local = createServer(async (req, res) => {
       res.writeHead(404).end(); return;
     }
     const offered = (body.tools ?? []).map(t => t.function?.name);
-    assert.ok(tools.every(t => offered.includes("shadcn__" + t)), "Gateway did not offer both registry tools");
+    console.log("Synthetic provider tool names:", offered.join(", "));
     const history = JSON.stringify(body.messages.filter(m => m.role === "tool"));
-    const index = history.includes(receipt) ? 2 : history.includes(itemId) ? 1 : 0;
-    const finish = index === 2 ? "stop" : "tool_calls";
-    const delta = index === 2 ? { content: receipt } : { tool_calls: [{ index: 0, id: "call-" + index, type: "function",
-      function: { name: "shadcn__" + tools[index], arguments: JSON.stringify(index ? { id: itemId } : { query: "menu" }) } }] };
+    const resultIndex = receipts.findIndex(receipt => !history.includes(receipt));
+    const searched = items.every(item => history.includes(item));
+    const target = searched ? tools[1] : tools[0];
+    let action;
+    if (resultIndex !== -1) {
+      const name = "shadcn__" + target;
+      const args = searched ? { id: items[resultIndex] } : { query: "menu" };
+      if (offered.includes(name)) action = { name, args };
+      else {
+        assert.ok(offered.includes("tool_search") && offered.includes("dispatch_action"), "Missing discovery/dispatch controls");
+        const found = ["mcp:shadcn:" + target, name].find(id => history.includes(id));
+        if (found) action = { name: "dispatch_action", args: { id: found, args } };
+        else {
+          assert.ok(!discoveries.includes(name), "Exact search did not return " + name);
+          discoveries.push(name);
+          action = { name: "tool_search", args: { query: name, limit: 3 } };
+        }
+      }
+    }
+    const finish = action ? "tool_calls" : "stop";
+    const delta = action ? { tool_calls: [{ index: 0, id: "call-" + randomUUID(), type: "function",
+      function: { name: action.name, arguments: JSON.stringify(action.args) } }] } : { content: receipts.join(" / ") };
     const meta = { id: "chatcmpl-pilot", created: Math.floor(Date.now()/1000), model: providerModel };
     if (!body.stream) { json({ ...meta, object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", ...delta }, finish_reason: finish }] }); return; }
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -54,7 +76,7 @@ const local = createServer(async (req, res) => {
       res.write("data: " + JSON.stringify({ ...meta, object: "chat.completion.chunk", choices: [{ index: 0, delta: chunk, finish_reason: reason }] }) + "\n\n");
     }
     res.end("data: [DONE]\n\n");
-  } catch (error) { console.error("Local fixture rejected request:", error.message); res.writeHead(500).end(); }
+  } catch (error) { console.error("Local fixture rejected request:", error.message); res.writeHead(400).end(); }
 });
 
 await mkdir(state, { recursive: true });
@@ -93,12 +115,14 @@ try {
   }
   assert.ok(ready, "gateway failed to become ready");
   const response = await fetch(gatewayUrl + "/v1/chat/completions", { method: "POST", headers,
-    body: JSON.stringify({ model: "openclaw/sajtagenten", messages: [{ role: "user", content: "Search the pilot menu registry and read the matching item." }] }),
+    body: JSON.stringify({ model: "openclaw/sajtagenten", messages: [{ role: "user", content: "Search the pilot menu registry and read both matching items." }] }),
     signal: AbortSignal.timeout(120000) });
   assert.equal(response.status, 200);
-  assert.ok((await response.json()).choices[0].message.content.includes(receipt));
-  assert.deepEqual(calls, tools);
-  await writeFile(join(temp, "f-pilot-proof.json"), JSON.stringify({ version, gatewayReady: true, tools: probe.tools, calls, textReceipt: true }));
+  const text = (await response.json()).choices[0].message.content;
+  assert.ok(receipts.every(receipt => text.includes(receipt)));
+  assert.deepEqual(calls, [tools[0], tools[1], tools[1]]);
+  assert.deepEqual(readIds, items);
+  await writeFile(join(temp, "f-pilot-proof.json"), JSON.stringify({ version, gatewayReady: true, tools: probe.tools, discoveries, calls, distinctReads: readIds.length, textReceipt: true }));
   console.log("Pinned CLI, config, discovery, both MCP calls and the returned text passed.");
 } finally {
   gateway?.kill();
