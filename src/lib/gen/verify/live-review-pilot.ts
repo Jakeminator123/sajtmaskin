@@ -8,8 +8,9 @@ import type { PilotTypography } from "./live-review-types";
 export function pilotReviewRoute(plan?: CustomerRenderPlan, design?: DesignPlan | null): string {
   const designRoute = design?.sectionDecisions.find((decision) =>
     decision.action === "change" && decision.route && !decision.route.includes("["))?.route;
-  return plan?.controlRoute ?? plan?.motion?.route ?? designRoute ??
+  const route = plan?.controlRoute ?? plan?.motion?.route ?? designRoute ??
     plan?.checks.find((check) => check.routes.length === 1)?.routes[0] ?? "/";
+  return route.length > 1 && route.endsWith("/") && !route.endsWith("//") ? route.slice(0, -1) : route;
 }
 
 /**

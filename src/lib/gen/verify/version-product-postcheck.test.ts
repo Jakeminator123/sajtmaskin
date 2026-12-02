@@ -56,7 +56,7 @@ const plan: DesignPlan = {
   revision: "a".repeat(64), origin: "customer", composition: null, site: null, primaryAction: null,
   routes: ["/besok"], excludedCapabilities: [], assets: [],
   sectionDecisions: [{
-    action: "change", aspect: "typography", route: "/besok", section: "Om oss",
+    action: "change", aspect: "typography", route: "/besok/", section: "Om oss",
     description: "Använd serif här.", evidence: "Använd serif här.", direction: null,
   }],
 };
@@ -110,7 +110,7 @@ describe("wrapper and held core", () => {
       { id: "result", role: "assistant", ui_parts: [buildVersionDesignPlanPart("v1", plan)] },
       { id: "future", role: "assistant", ui_parts: [buildVersionDesignPlanPart("v2", { ...plan, revision: "b".repeat(64) })] },
     ] });
-    mocks.crawl.mockResolvedValue({ ...clean, customerRender: { status: "passed" } });
+    mocks.crawl.mockResolvedValue({ ...clean, pilotFunctionStatus: "passed" });
 
     await runVersionProductPostcheck(input);
     expect(mocks.begin).toHaveBeenCalledWith(expect.objectContaining({ pilotRequested: true }));
@@ -159,6 +159,19 @@ describe("wrapper and held core", () => {
 
     expect(mocks.storedDesignPlan).not.toHaveBeenCalled();
     expect(mocks.finish).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ designPlan: null }));
+  });
+
+  it("uses unverified when a cached review lacks fresh pilot function evidence", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS", "c1");
+    mocks.begin.mockResolvedValue({ captureEnabled: false, allowed: true, pilotGranted: true, claim: null, earlyResult: null });
+    mocks.crawl.mockResolvedValue({ ...clean, customerRender: { status: "passed" } });
+
+    await runVersionProductPostcheck(input);
+
+    expect(mocks.finish).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      pilot: expect.objectContaining({ functionStatus: "unverified" }),
+    }));
   });
 
   it.each([

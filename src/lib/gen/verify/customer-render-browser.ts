@@ -18,7 +18,9 @@ export function customerSiteRoute(previewUrl: string, pageUrl: string): string |
 }
 
 export function customerRouteUrl(previewUrl: string, path: string): string | null {
-  if (!/^\/(?:[\p{L}\d][\p{L}\d/_-]*)?$/u.test(path) || path.includes("//")) return null;
+  // Concrete local routes may contain dots. Reject traversal before URL normalization.
+  if (!/^\/(?:[\p{L}\p{N}._-]+\/)*[\p{L}\p{N}._-]*$/u.test(path) ||
+      path.split("/").some((segment) => segment === "." || segment === "..")) return null;
   const target = new URL(previewUrl);
   if (path !== "/") target.pathname = target.pathname.replace(/\/$/, "") + path;
   target.search = "";

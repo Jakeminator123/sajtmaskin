@@ -2176,15 +2176,16 @@ export async function runProductPostcheck(params: {
       browser, previewUrl, plan: motionPlan,
       deadlineAt: Math.min(startedAt + timeoutMs, Date.now() + 17_000),
     }) : undefined;
-    const pilotCapture = Boolean(captureEnabled && params.liveReviewPilotRoute && params.liveReviewAllowed);
+    // Screenshots and the design review can be reused. Function evidence belongs to this run.
+    const pilotFunctionEnabled = Boolean(params.liveReviewPilotRoute && params.liveReviewAllowed);
     const controlDeadline = Math.min(startedAt + timeoutMs, Date.now() + 15_000);
     const [control, mobileControl] = await Promise.all([
-      routeWithControls && (!motionPlan || pilotCapture) ? probeCustomerControl({
+      routeWithControls && (!motionPlan || pilotFunctionEnabled) ? probeCustomerControl({
         browser, previewUrl, route: routeWithControls,
         labels: renderPlan?.controlLabels, result: renderPlan?.controlResult, deadlineAt: controlDeadline,
-        ...(pilotCapture ? { viewport: { width: HERO_VIEWPORT_WIDTHS.desktop, height: 900 } } : {}),
+        ...(pilotFunctionEnabled ? { viewport: { width: HERO_VIEWPORT_WIDTHS.desktop, height: 900 } } : {}),
       }) : null,
-      routeWithControls && pilotCapture ? probeCustomerControl({
+      routeWithControls && pilotFunctionEnabled ? probeCustomerControl({
         browser, previewUrl, route: routeWithControls,
         labels: renderPlan?.controlLabels, result: renderPlan?.controlResult, deadlineAt: controlDeadline,
         viewport: { width: HERO_VIEWPORT_WIDTHS.mobile, height: 667 }, touch: true,
@@ -2202,7 +2203,7 @@ export async function runProductPostcheck(params: {
       }
     }
     let pilotFunctionStatus = customerRender?.status ?? "unverified";
-    if (pilotCapture && routeWithControls && pilotFunctionStatus !== "mismatch") {
+    if (pilotFunctionEnabled && routeWithControls && pilotFunctionStatus !== "mismatch") {
       const observed = [control?.pointer, control?.keyboardReducedMotion,
         mobileControl?.pointer, mobileControl?.keyboardReducedMotion];
       if (observed.includes("no_change")) pilotFunctionStatus = "mismatch";
@@ -2336,7 +2337,7 @@ export async function runProductPostcheck(params: {
       heroMediaCheck,
       domSummary,
       customerRender,
-      ...(pilotCapture ? { pilotFunctionStatus, pilotTypography } : {}),
+      ...(pilotFunctionEnabled ? { pilotFunctionStatus, ...(captureEnabled ? { pilotTypography } : {}) } : {}),
     });
   } catch (err) {
     if (err instanceof PreviewTargetSupersededError) {

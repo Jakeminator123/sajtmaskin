@@ -409,7 +409,7 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
           baseline,
           ...(liveReviewPilotRoute ? {
             pilot: { route: liveReviewPilotRoute,
-              functionStatus: productResult.pilotFunctionStatus ?? productResult.customerRender?.status ?? "unverified",
+              functionStatus: productResult.pilotFunctionStatus ?? "unverified",
               comparePrevious: version.version_number > 1,
               ...(productResult.pilotTypography ? { typography: productResult.pilotTypography } : {}),
             },
