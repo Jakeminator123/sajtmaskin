@@ -9,7 +9,7 @@ import {
 } from "@/lib/utils/image-jsx-sources";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import {
-  explicitStockPhotoChoices, readStockPhotoRole, requestedStockPhotoRole, stockPhotoOrderClauses, STOCK_PHOTO_FALLBACK,
+  explicitStockPhotoChoices, readStockPhotoRole, requestedStockPhotoRoles, stockPhotoOrderClauses, STOCK_PHOTO_FALLBACK,
 } from "./priority-stock-photo";
 import { readExplicitUnsplashPhotoIds, trustedUnsplashUrl } from "./unsplash-stock-photos";
 import type { StockPhotoCredit } from "./verified-stock-photos";
@@ -214,13 +214,15 @@ function searchTargets(content: string, previous: Map<string, string>, orders: s
   });
   const targets = new Set<string>();
   for (const clause of orders) {
-    const role = requestedStockPhotoRole(clause);
-    let matches = role ? candidates.filter((slot) => slot.role === role) : candidates;
-    if (MULTIPLE_PHOTOS.test(clause)) {
-      for (const slot of matches) targets.add(slot.key);
-    } else {
-      if (!role && matches.length > 1) matches = matches.filter((slot) => slot.role === "hero");
-      if (matches.length === 1) targets.add(matches[0].key);
+    const roles = requestedStockPhotoRoles(clause);
+    for (const role of roles.length ? roles : [undefined]) {
+      let matches = role ? candidates.filter((slot) => slot.role === role) : candidates;
+      if (MULTIPLE_PHOTOS.test(clause)) {
+        for (const slot of matches) targets.add(slot.key);
+      } else {
+        if (!role && matches.length > 1) matches = matches.filter((slot) => slot.role === "hero");
+        if (matches.length === 1) targets.add(matches[0].key);
+      }
     }
   }
   return targets;
@@ -236,11 +238,12 @@ export function preserveCopyEditPhotos(
   const imageClauses = stockPhotoOrderClauses(originalPrompt).filter((clause) => IMAGE_TARGET.test(clause));
   const searches = imageClauses.filter((clause) => IMAGE_SEARCH.test(clause));
   const changes = imageClauses.filter((clause) => IMAGE_ACTION.test(clause) && !IMAGE_SEARCH.test(clause));
-  const changeRoles = changes.map(requestedStockPhotoRole);
-  if (!searches.length && changeRoles.includes(undefined)) return content;
+  const changeRoles = changes.map(requestedStockPhotoRoles);
+  if (!searches.length && changeRoles.some((roles) => roles.length === 0)) return content;
+  const targetedChanges = new Set(changeRoles.flat());
   const changesPhoto = (slot: PhotoRef) => {
     const role = readStockPhotoRole(photoRole(slot));
-    return (role && changeRoles.includes(role)) ||
+    return (role && targetedChanges.has(role)) ||
       (slot.url.startsWith("https://") && changes.some((clause) => clause.includes(slot.url)));
   };
   const previous = new Map(previousFiles.map((file) => [file.path, file.content]));

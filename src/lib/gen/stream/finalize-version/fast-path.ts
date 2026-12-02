@@ -41,7 +41,7 @@ import {
 } from "@/lib/gen/post-process/stock-photo-sources";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { devLogAppend } from "@/lib/logging/dev-log";
-import { applyKnownImageReplacementsToContent } from "@/lib/utils/image-validator";
+import { applyKnownImageReplacementsToContent, type KnownImageReplacementMap } from "@/lib/utils/image-validator";
 import { createFinalizeStepTelemetry } from "./step-telemetry";
 import {
   ensureNonEmptyGenerationContent,
@@ -308,8 +308,9 @@ export async function runFinalizeFastPath(params: {
     contentForVersion = preserveCopyEditPhotos(contentForVersion, previousFiles ?? [], originalPrompt);
   }
 
+  let knownImageReplacements: KnownImageReplacementMap = {};
   try {
-    const knownImageReplacements = await chatRepo.getKnownBrokenImageReplacements(chatId);
+    knownImageReplacements = await chatRepo.getKnownBrokenImageReplacements(chatId);
     const knownImageHeal = applyKnownImageReplacementsToContent(
       contentForVersion,
       knownImageReplacements,
@@ -449,7 +450,8 @@ export async function runFinalizeFastPath(params: {
       const repairWithSavedPhotos = isCopyFollowUp
         ? preserveCopyEditPhotos(repairedContent, previousFiles ?? [], originalPrompt)
         : repairedContent;
-      const repairedFiles = parseCodeProject(addStockPhotoCredits(repairWithSavedPhotos)).files
+      const healedRepair = applyKnownImageReplacementsToContent(repairWithSavedPhotos, knownImageReplacements);
+      const repairedFiles = parseCodeProject(addStockPhotoCredits(healedRepair.content)).files
         .filter((file) => !isEnvArtifactPath(file.path));
       const emittedFiles = updateEmittedFilesAfterRepair(
         preflightOutcome.emittedFiles, currentFiles, repairedFiles, source,

@@ -14,11 +14,12 @@ import * as finalizePreflight from "../finalize-preflight";
 const runVerifierPass = vi.hoisted(() => vi.fn());
 const runLlmRepairGate = vi.hoisted(() => vi.fn());
 const importedRepo = vi.hoisted(() => vi.fn());
+const knownImageReplacements = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/db/client", () => ({ db: {}, dbConfigured: false }));
 vi.mock("@/lib/db/chat-repository-pg", () => ({
   chatHasImportedRepoVersion: importedRepo,
-  getKnownBrokenImageReplacements: vi.fn(async () => []),
+  getKnownBrokenImageReplacements: knownImageReplacements,
   getChatOrchestrationSnapshot: vi.fn(async () => null),
   getChat: vi.fn(async () => null),
   getVersionById: vi.fn(async () => null),
@@ -97,6 +98,7 @@ beforeEach(() => {
   runVerifierPass.mockReset().mockResolvedValue({ blocking: [], quality: [], llmAvailability: "completed" });
   runLlmRepairGate.mockReset().mockImplementation(() => { throw new Error("Unexpected repair in offline fixture"); });
   importedRepo.mockReset().mockResolvedValue(false);
+  knownImageReplacements.mockReset().mockResolvedValue({});
 });
 
 const motionPage = file("app/page.tsx", [
@@ -446,6 +448,70 @@ describe("complete candidate before semantic verification", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it.each([["hero och galleri", true], ["hero och behåll galleriet", false]])(
+    "materializes the explicitly coordinated photo search for %s", async (targets, searchGallery) => {
+      const oldHero = "https://example.com/hero.jpg";
+      const oldGallery = "https://example.com/gallery.jpg";
+      const picture = (hero: string, gallery: string) =>
+        `<figure><img data-stock-photo-role="hero" src="${hero}" alt="Hero" /></figure>` +
+        `<figure><img data-stock-photo-role="gallery-lead" src="${gallery}" alt="Galleri" /></figure>`;
+      const previous = renderFixture(picture(oldHero, oldGallery), "690 kr");
+      const generated = renderFixture(picture(
+        "/placeholder.svg?role=hero&text=wood+workshop",
+        "/placeholder.svg?role=gallery-lead&text=cabinet+studio",
+      ));
+      const fetchMock = vi.fn(async (input: string | URL) => {
+        const url = new URL(input);
+        if (url.pathname !== "/search/photos") return new Response(jpegHeader, { headers: { "content-type": "image/jpeg" } });
+        const subject = url.searchParams.get("query") ?? "";
+        return Response.json({ results: [providerPhoto(subject.includes("cabinet") ? "found-gallery" : "found-hero", subject)] });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      try {
+        const request = photoFollowUp(`Behåll layouten. Ändra priset till 790 kr och sök nya bilder till ${targets}.`, generated);
+        expect(request.buildSpec.changeScope).toBe("copy");
+        const { path, content } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [previous] }));
+        expect(collectJsxImageSources({ name: path, content }).map(({ url }) => new URL(url).pathname)).toEqual([
+          "/photo-found-hero", searchGallery ? "/photo-found-gallery" : "/gallery.jpg",
+        ]);
+        expect(fetchMock.mock.calls.filter(([url]) => new URL(url).pathname === "/search/photos")).toHaveLength(searchGallery ? 2 : 1);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it("keeps a known live image through an accepted semantic repair of the same file", async () => {
+    const deadUrl = "https://example.com/old-hero.jpg";
+    const liveUrl = "https://example.com/live-hero.jpg";
+    const picture = (url: string) => `<img data-stock-photo-role="hero" src="${url}" alt="Verkstaden" />`;
+    const previous = renderFixture(picture(deadUrl), "690 kr");
+    const request = photoFollowUp("Ändra priset till 790 kr.", renderFixture(picture(deadUrl)));
+    knownImageReplacements.mockResolvedValue({ [deadUrl]: liveUrl });
+    runVerifierPass.mockResolvedValueOnce({
+      blocking: [{ id: "semantic-fixture", detail: "Use more descriptive contact text." }], quality: [], llmAvailability: "completed",
+    });
+    runLlmRepairGate.mockImplementationOnce(async ({ content }) => {
+      expect(content).toContain(liveUrl);
+      return { result: { success: true, fixedContent: content.replace("Contact our team for a conversation", "Contact the workshop"), partial: false }, fixerModel: "offline" };
+    });
+    const buildSpec = { ...request.buildSpec, verificationPolicy: "strict" as const };
+    const finalizePath = resolveFinalizePathPolicy({
+      buildSpec, originalPrompt: request.originalPrompt, repairPassIndex: 0,
+    });
+    const result = resultPage(await runFinalizeFastPath({
+      ...params("followup"), ...request, buildSpec, finalizePath, previousFiles: [previous, layout, base, globals, pkg],
+    }));
+    expect(knownImageReplacements).toHaveBeenCalledTimes(1);
+    expect(runVerifierPass).toHaveBeenCalledTimes(2);
+    const confirmedPage = parseCodeProject(String(runVerifierPass.mock.calls[1][0])).files.find((item) => item.path === page.path);
+    expect(confirmedPage?.content).toContain(liveUrl);
+    expect(result.content).toContain("Contact the workshop");
+    expect(result.content).toContain("790 kr");
+    expect(result.content).toContain(liveUrl);
+    expect(result.content).not.toContain(deadUrl);
   });
 
   it.each(["byt", "byt inte"])("scopes a gallery search and a separate hero instruction: %s", async (action) => {
