@@ -10,9 +10,9 @@ const PREVIEW_NEXT_CONFIG = {
   language: "js",
 };
 
-/** Match the config files the preview host can apply its basePath to. */
+/** Match Next's owned project configs, including its native TypeScript module. */
 export function isPreviewNextConfigPath(path: string): boolean {
-  return /^next\.config\.(ts|mjs|js)$/.test(path);
+  return /^next\.config\.(mts|ts|mjs|js)$/.test(path);
 }
 
 export function resolveRuntimeNextConfig(files: readonly CodeFile[]): CodeFile | null {

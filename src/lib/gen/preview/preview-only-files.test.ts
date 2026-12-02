@@ -63,8 +63,14 @@ describe("prepareVerbatimPreviewFiles", () => {
     expect(runtime).toContainEqual(file("next.config.mjs", "export default {};\n", "js"));
   });
 
-  it.each(["next.config.js", "next.config.mjs", "next.config.ts"])("keeps an authored %s byte for byte", (path) => {
-    const config = file(path, 'const config = { basePath: "/owned" };\nexport default config;\n', "js");
+  it.each(["next.config.js", "next.config.mjs", "next.config.ts", "next.config.mts"])("keeps an authored %s byte for byte", (path) => {
+    const config = file(path, [
+      'const config = { basePath: "/owned",',
+      '  async redirects() { return [{ source: "/start", destination: "/kontakt", permanent: false }]; },',
+      '};',
+      'export default config;',
+      '',
+    ].join("\n"), "js");
     const runtime = prepareVerbatimPreviewFiles([next, config]);
     expect(runtime.filter((file) => file.path.startsWith("next.config."))).toEqual([config]);
   });
