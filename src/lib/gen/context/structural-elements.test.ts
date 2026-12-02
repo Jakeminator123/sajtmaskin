@@ -235,7 +235,7 @@ describe("detectDroppedElements", () => {
   it("treats an element that arrives in another emitted file as moved, not dropped", () => {
     const prev = [makeFile("app/page.tsx", `<main><form><input /></form></main>`)];
     const next = [
-      makeFile("app/page.tsx", `<main><ContactForm /></main>`),
+      makeFile("app/page.tsx", `import ContactForm from "@/components/contact-form";\nexport default function Page() { return <main><ContactForm /></main>; }`),
       makeFile("components/contact-form.tsx", `<form><input /></form>`),
     ];
     expect(detectDroppedElements(prev, next)).toHaveLength(0);

@@ -51,6 +51,7 @@ import {
 } from "@/lib/gen/dossiers/version-presence";
 import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import type { GenerationFinalizeInput } from "@/lib/gen/generation-input-package";
+import { countUnfulfilledStructuralEdits } from "@/lib/gen/context/structural-edits";
 import { readProviderContractsFromSnapshot } from "@/lib/gen/orchestration-snapshot";
 import { resolveExistingDossierCorePlan } from "@/lib/gen/contract/provider-compatibility";
 import { detectProjectProviderEvidence } from "@/lib/gen/contract/project-provider-evidence";
@@ -474,6 +475,7 @@ export async function finalizeAndSaveVersion(
     generationInput,
   );
   const { removedDossiers } = existingCorePlan;
+  const structuralEdits = previousFiles?.length ? generationInput?.customerIntent?.structuralEdits ?? [] : [];
 
   // 3–4. Fast path: validate syntax → materialize images → verifier →
   // parse/merge/preflight (with scaffold-retry + partial-file repair).
@@ -505,6 +507,7 @@ export async function finalizeAndSaveVersion(
     routePlan,
     orchestrationContract,
     previousFiles,
+    ...(structuralEdits.length ? { structuralEdits } : {}),
     previousVersionId,
     previousSelectedDossierEnvKeys,
     onProgress,
@@ -599,7 +602,7 @@ export async function finalizeAndSaveVersion(
       userPrompt: originalPrompt ?? null,
       files: turnSummaryFiles,
       previousFiles: previousFiles ?? null,
-      routeNames: routePlan?.routes?.map((route) => route.name) ?? null,
+      plannedRoutes: routePlan?.routes ?? null,
       dossierLabels: resolveTurnSummaryDossierLabels({
         isFollowUp: buildSpec?.generationMode === "followUp",
         selectedDossiers,
@@ -609,6 +612,7 @@ export async function finalizeAndSaveVersion(
       autofixFixCount: autoFixFixCount,
       rejectedShrinks,
       rejectedStructural,
+      unfulfilledStructuralEdits: countUnfulfilledStructuralEdits(previousFiles ?? [], turnSummaryFiles, structuralEdits),
       previewBlocked: Boolean(previewBlockingReason),
       // "The review could not run" is not something it found: leave that
       // marker out, or a provider hiccup reads as a defect in the site.
@@ -768,6 +772,7 @@ export async function finalizeAndSaveVersion(
   } = await buildAndPersistPreflightLogs({
     chatId,
     versionId: version.id,
+    filesRevision: version.files_revision,
     preflightIssues,
     preflightFileCount,
     previewBlockingReason,

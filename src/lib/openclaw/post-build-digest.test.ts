@@ -100,32 +100,25 @@ describe("buildPostBuildDigestPrompt", () => {
   });
 
   it("ger ett rent besked utan uppdrag: sammanfattningen får aldrig starta nästa bygge", () => {
-    for (const continuation of [undefined, null]) {
-      const prompt = buildPostBuildDigestPrompt({ versionStatus: "failed", continuation });
+    for (const repairDiagnosis of [undefined, null]) {
+      const prompt = buildPostBuildDigestPrompt({ versionStatus: "failed", repairDiagnosis });
       expect(prompt).toContain("Starta inget bygge och fyll inget fält nu");
       expect(prompt).not.toContain("automatisk");
     }
   });
 
-  it("låter agenten föra sitt eget uppdrag vidare, med stegen som återstår", () => {
-    const prompt = buildPostBuildDigestPrompt({
-      versionStatus: "failed",
-      continuation: { remaining: 2 },
-    });
-    expect(prompt.startsWith("[Byggresultat]")).toBe(true);
-    expect(prompt).toContain("status: failed");
-    expect(prompt).toContain("Bygget startades av dig inom användarens uppdrag");
+  it("tillåter en verifierad reparation av det senaste misslyckade bygget", () => {
+    const prompt = buildPostBuildDigestPrompt({ versionStatus: "failed", repairDiagnosis: "Typecheck saknar SignalPanel." });
     expect(prompt).toContain("request_repair");
-    expect(prompt).toContain("start_build");
-    expect(prompt).toContain("2 automatiska steg kvar");
-    expect(prompt).toContain("Hitta inte på nya uppgifter");
-    expect(prompt).not.toContain("Starta inget bygge");
-    // Fortfarande en intern tur: varken armering eller stopp.
+    expect(prompt).not.toContain("start_build");
     expect(parseArmingDirective(prompt)).toBeNull();
     expect(parseStopDirective(prompt)).toBe(false);
-    expect(
-      buildPostBuildDigestPrompt({ versionStatus: "ready", continuation: { remaining: 1 } }),
-    ).toContain("ett automatiskt steg kvar");
+  });
+
+  it.each(["ready", "promoted", "degraded"])("avslutar resultatet %s även om en reparation skulle begäras", (versionStatus) => {
+    const prompt = buildPostBuildDigestPrompt({ versionStatus, repairDiagnosis: "Typecheck saknar SignalPanel." });
+    expect(prompt).toContain("Svara utan action-block");
+    expect(prompt).not.toContain("request_repair");
   });
 
   // En reparation ska grundas i faktiska fynd. Servern bifogar [BUGGFYND] och
@@ -136,7 +129,7 @@ describe("buildPostBuildDigestPrompt", () => {
     expect(
       decideOpenClawRoutingIntent({
         messages: user(
-          buildPostBuildDigestPrompt({ versionStatus: "failed", continuation: { remaining: 2 } }),
+          buildPostBuildDigestPrompt({ versionStatus: "failed", repairDiagnosis: "Typecheck saknar SignalPanel." }),
         ),
       }),
     ).toBe("review");

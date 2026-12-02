@@ -27,6 +27,32 @@ const resolve = (input: Partial<Parameters<typeof resolveOrchestrationBase>[0]>)
   resolveOrchestrationBase({ prompt: request, buildIntent: "website", scaffoldMode: "off", ...input }, { includeRemoteUiRecipes: false });
 
 describe("grounded customer intentions", () => {
+  it("keeps a local video edit out of the site-wide removal contract", async () => {
+    const order = "Ta bort videon på startsidan.";
+    const customerIntent: CustomerIntent = {
+      subject: null, requested: [], preserve: [], references: [],
+      excluded: [{ capability: "video-embed", description: "Remove the home video", evidence: order }],
+      structuralEdits: [{
+        action: "remove", kind: "video", route: "startsidan", instance: "videon", destination: null, evidence: order,
+      }],
+    };
+    const local = await resolve({
+      prompt: order, originalCustomerPrompt: order, customerIntent, generationMode: "followUp", previousFilesCount: 3,
+    });
+    expect(local.removedCapabilities).not.toContain("video-embed");
+    expect(local.customerIntent?.structuralEdits).toEqual(customerIntent.structuralEdits);
+
+    const wholeSite = "Sajten ska vara helt fri från videospelare.";
+    const global = await resolve({
+      prompt: order + " " + wholeSite, generationMode: "followUp", previousFilesCount: 3,
+      customerIntent: {
+        ...customerIntent,
+        excluded: [{ capability: "video-embed", description: "Exclude video players site-wide", evidence: wholeSite }],
+      },
+    });
+    expect(global.removedCapabilities).toContain("video-embed");
+  });
+
   it("uses the original order after the brief and callers put excluded features back", async () => {
     const result = await resolve({
       prompt: "Prepared spec: Ship a game, a Stripe shop, calendar booking and a contact form",

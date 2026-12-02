@@ -489,7 +489,7 @@ function renderScaffolds(scaffolds) {
           scaffold.siteKind ? code(scaffold.siteKind) : "—"
         } | ${scaffold.complexity ? code(scaffold.complexity) : "—"} | ${list(
           scaffold.allowedBuildIntents,
-        )} | ${list(scaffold.features ?? [])} | ${scaffold.files.length} |`,
+        )} | ${list(scaffold.features ?? [])} | ${list(scaffold.optionalDossierIds ?? [])} | ${scaffold.files.length} |`,
     );
 
   return [
@@ -500,14 +500,15 @@ function renderScaffolds(scaffolds) {
     "Scaffold file contents and prompt hints are intentionally excluded.",
     "Canonical owner: scaffold manifests registered by the runtime scaffold registry. The registry is the runtime consumer and validator boundary.",
     "",
-    "| ID | Label | Site kind | Complexity | Build intents | Features | Runtime files |",
-    "|---|---|---|---|---|---|---|",
+    "| ID | Label | Site kind | Complexity | Build intents | Features | Optional dossiers | Runtime files |",
+    "|---|---|---|---|---|---|---|---|",
     ...rows,
     "",
   ].join("\n");
 }
 
-function renderVariants(variants, scaffoldCount) {
+function renderVariants(variants, scaffolds) {
+  const choicesByScaffold = new Map(scaffolds.map((scaffold) => [scaffold.id, scaffold.optionalDossierIds ?? []]));
   const sortedVariants = variants.toSorted(
     (left, right) =>
       compareText(left.scaffoldId, right.scaffoldId) || compareText(left.id, right.id),
@@ -519,7 +520,7 @@ function renderVariants(variants, scaffoldCount) {
         "\\|",
       )} | ${code(variant.colorMode)} | ${yesNo(variant.default)} | ${list(
         variant.fontPairings.map((pairing) => `${pairing.heading} / ${pairing.body}`),
-      )} | ${variant.signatureMotif.replaceAll("|", "\\|")} |`,
+      )} | ${variant.signatureMotif.replaceAll("|", "\\|")} | ${list([...new Set([...(choicesByScaffold.get(variant.scaffoldId) ?? []), ...(variant.optionalDossierIds ?? [])])])} |`,
   );
 
   return [
@@ -534,11 +535,11 @@ function renderVariants(variants, scaffoldCount) {
     "",
     "# Scaffold variants",
     "",
-    `This catalog contains ${sortedVariants.length} variants accepted by the runtime registry for ${scaffoldCount} registered scaffolds.`,
+    `This catalog contains ${sortedVariants.length} variants accepted by the runtime registry for ${scaffolds.length} registered scaffolds.`,
     "Canonical owner: variant JSON files. Runtime consumer/parser: scaffold-variant registry. Strict shape validator: backoffice:test.",
     "",
-    "| Scaffold | Variant | Label | Color mode | Default | Font pairings | Signature motif |",
-    "|---|---|---|---|---|---|---|",
+    "| Scaffold | Variant | Label | Color mode | Default | Font pairings | Signature motif | Optional dossiers (including inherited) |",
+    "|---|---|---|---|---|---|---|---|",
     ...rows,
     "",
   ].join("\n");
@@ -870,7 +871,6 @@ export async function buildGeneratedDocs(overrides = {}) {
   const {
     dossiers,
     scaffolds,
-    scaffoldIds,
     variants,
     modelManifest,
     dossierRequiresF3,
@@ -895,7 +895,7 @@ export async function buildGeneratedDocs(overrides = {}) {
       renderDossiers(dossiers, dossierRequiresF3, resolveDossierGroup, f2MutedCapabilities),
     ],
     [GENERATED_DOC_FAMILIES.scaffolds.output, renderScaffolds(scaffolds)],
-    [GENERATED_DOC_FAMILIES.variants.output, renderVariants(variants, scaffoldIds.length)],
+    [GENERATED_DOC_FAMILIES.variants.output, renderVariants(variants, scaffolds)],
     [GENERATED_DOC_FAMILIES.models.output, renderModels(modelManifest, phaseCallers)],
     [
       GENERATED_DOC_FAMILIES.policies.output,

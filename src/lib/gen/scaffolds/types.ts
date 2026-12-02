@@ -183,6 +183,8 @@ export interface ScaffoldManifest {
   siteKind?: ScaffoldSiteKind;
   complexity?: ScaffoldComplexity;
   features?: string[];
+  /** Optional dossier choices available for explicit customer selection. */
+  optionalDossierIds?: string[];
   allowedBuildIntents: Array<"website" | "app" | "template">;
   /**
    * Embeddings-only signal. `scaffold-embeddings-core.ts` concatenates these

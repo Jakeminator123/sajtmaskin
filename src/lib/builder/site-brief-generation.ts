@@ -41,6 +41,7 @@ import type { OpenAIReasoningEffort } from "@/lib/models/openai-capabilities";
 import { generateObject } from "ai";
 import {
   CUSTOMER_INTENT_GUIDANCE,
+  customerIntentOutputSchema,
   customerIntentSchema,
   customerIntentOutputSchema,
   readCustomerIntentForPrompt,
