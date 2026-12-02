@@ -30,6 +30,7 @@ import {
   STRONG_ECOMMERCE_INTENT,
 } from "@/lib/builder/domain-keywords";
 import { outsidePageSubject } from "@/lib/builder/page-subject";
+import { EXCLUDE_PIANO_AFTER_PLAYABILITY } from "@/lib/builder/playable-piano-intent";
 import { uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import {
   CLAUSE_BOUNDARY_RE,
@@ -370,9 +371,9 @@ const RULES: CapabilityRule[] = [
     key: "needsGame",
     patterns: [
       // A playable piano is an instrument; separate game words still match.
-      /(?:^|[^\p{L}\p{N}])(?:spel|tv-?spel|minigame|mini-?game|game|playable(?![-\s]+piano(?:t)?(?![\p{L}\p{N}_]))|arcade|pacman|pac-man|platformer|snake|tetris|quiz.?game|interactive.?game)(?=[^\p{L}\p{N}]|$)/iu,
+      new RegExp(String.raw`(?:^|[^\p{L}\p{N}])(?:spel|tv-?spel|minigame|mini-?game|game|playable${EXCLUDE_PIANO_AFTER_PLAYABILITY}|arcade|pacman|pac-man|platformer|snake|tetris|quiz.?game|interactive.?game)(?=[^\p{L}\p{N}]|$)`, "iu"),
       uWordRegex("platformer-?spel|pac-?man-?spel|pacmanspel|snake-?spel|tetris-?spel|quiz-?spel|arkadspel|minispel", "iu"),
-      /(?:^|[^\p{L}\p{N}])(?:spelbar(?![-\s]+piano(?:t)?(?![\p{L}\p{N}_]))|interaktivt spel|interactive canvas game|playable canvas)(?=[^\p{L}\p{N}]|$)/iu,
+      new RegExp(String.raw`(?:^|[^\p{L}\p{N}])(?:spelbar${EXCLUDE_PIANO_AFTER_PLAYABILITY}|interaktivt spel|interactive canvas game|playable canvas)(?=[^\p{L}\p{N}]|$)`, "iu"),
     ],
   },
   {

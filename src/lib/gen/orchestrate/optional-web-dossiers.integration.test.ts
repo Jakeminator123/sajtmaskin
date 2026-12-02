@@ -228,10 +228,15 @@ describe("valbara funktioner för webbscaffolds", () => {
   it.each([
     "Bygg en svensk webbplats där besökaren kan spela på piano.",
     "Build a website with a playable piano.",
+    "Build a playable grand piano with keys that visitors can press.",
+    "Give visitors a playable upright piano.",
+    "Bygg ett spelbart elektriskt piano.",
+    "Låt besökaren spela på en flygel.",
   ])("omits game guidance and 3D from a piano-only order (%s)", async (prompt) => {
     const base = await resolveOrder("landing-page", prompt);
     expect(base.capabilities.needsGame).toBe(false);
     expect(base.dossierSelection?.byCapability["interactive-game"]).toBeUndefined();
+    expect(base.dossierSelection?.byCapability["playable-piano"]).toEqual(["playable-piano"]);
     expect(buildCapabilityHints(base.capabilities) ?? "").not.toContain("Game / playable mechanic requested");
     const result = finalize(base, piano);
     expect(result.exported.some(({ path }) => path === "components/playable-piano.tsx")).toBe(true);
@@ -239,10 +244,16 @@ describe("valbara funktioner för webbscaffolds", () => {
   });
 
   it("keeps a playable piano and a separately requested game", async () => {
-    const base = await resolveOrder("landing-page", "Build a website with a playable piano and a separate arcade game.");
+    const base = await resolveOrder("landing-page", "Build a playable grand piano and a separate arcade game.");
     expect(base.capabilities.needsGame).toBe(true);
     expect(base.dossierSelection?.byCapability["playable-piano"]).toEqual(["playable-piano"]);
     expect(base.dossierSelection?.byCapability["interactive-game"]).toEqual(["interactive-game-loop"]);
+  });
+
+  it("keeps a game about pianos without adding an instrument the visitor can play", async () => {
+    const base = await resolveOrder("landing-page", "Build a playable arcade game about grand pianos.");
+    expect(base.dossierSelection?.byCapability["interactive-game"]).toEqual(["interactive-game-loop"]);
+    expect(base.dossierSelection?.byCapability["playable-piano"]).toBeUndefined();
   });
 
   it("does not inject an inherited suggestion or its packages into a plain order", async () => {

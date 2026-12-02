@@ -48,6 +48,9 @@
  * "follow-up signal regression matrix") before merging.
  */
 
+import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
+import { EXCLUDE_PIANO_AFTER_PLAYABILITY, PLAYABLE_PIANO_PATTERN } from "./playable-piano-intent";
+
 export interface CapabilityVocabularyEntry {
   /** Require the original customer order, a catalog choice, or saved project files. */
   requiresOrderEvidence?: true;
@@ -181,7 +184,7 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
       /(?<![\p{L}\p{N}_])(?:platformer|shoot-?em-?up|shmup|bullet-?hell|roguelike|rogue-?like|idle-?clicker|idle-?game)(?![\p{L}\p{N}_])/iu,
       /(?<![\p{L}\p{N}_])(?:mini-?game|mini-?spel|quiz-?game|quiz-?spel|reaction-?game|reaktionsspel|memory-?game|minnesspel|puzzle-?game|pusselspel|typing-?game|skrivspel)(?![\p{L}\p{N}_])/iu,
       // A playable instrument is its own capability. Keep explicit game signals even when both are requested.
-      /(?<![\p{L}\p{N}_])(?:(?:playable|spelbar(?:t)?)(?![-\s]+piano(?:t)?(?![\p{L}\p{N}_]))|interactive\s+game|interaktivt\s+spel|playable\s+canvas|game\s+loop|spelloop|game-?mekanik|game-?mechanic|arcade(?:-?game)?|spelhall)(?![\p{L}\p{N}_])/iu,
+      uWordRegex(String.raw`(?:playable|spelbar(?:t)?)${EXCLUDE_PIANO_AFTER_PLAYABILITY}|interactive\s+game|interaktivt\s+spel|playable\s+canvas|game\s+loop|spelloop|game-?mekanik|game-?mechanic|arcade(?:-?game)?|spelhall`),
       // Bare "spel" / "game" — widest trigger, so vetoes below must catch
       // the common non-game uses ("tv-spel"-butik sales pitch, gaming news,
       // "spelade upp musiken"). Veto-driven prompt domain disambiguation.
@@ -462,9 +465,7 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
   {
     capability: "playable-piano",
     requiresOrderEvidence: true,
-    patterns: [
-      /(?<![\p{L}\p{N}_])(?:(?:spelbart|interaktivt|digitalt|playable|interactive|virtual)[-\s]+piano(?:t)?|(?:spela|play)\s+(?:på\s+|the\s+)?piano(?:t)?)(?![\p{L}\p{N}_])/iu,
-    ],
+    patterns: [PLAYABLE_PIANO_PATTERN],
   },
   {
     capability: "video-embed",
