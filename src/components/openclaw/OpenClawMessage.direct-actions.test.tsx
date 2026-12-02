@@ -153,6 +153,11 @@ describe("request_repair under ett uppdrag", () => {
       manual: true,
       reasons: ["openclaw_requested_repair"],
       meta: { agentActionId: "a-repair", agentCustomerTurnId: "u-repair" },
+      buildOrder: {
+        agentActionId: "a-repair",
+        agentCustomerTurnId: "u-repair",
+        originalCustomerPrompt: "Fixa felen i bygget",
+      },
     });
     expect(hasMissionAwaitingResult("/builder::builder::chat-1")).toBe(true);
   });
