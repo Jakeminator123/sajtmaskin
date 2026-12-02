@@ -5,6 +5,7 @@ import {
   readCustomerContactOrder,
 } from "@/lib/builder/customer-contact-order";
 import type { CustomerStructuralEdit } from "@/lib/builder/customer-intent";
+import { isIntegrationManifestPath } from "@/lib/integrations/integration-manifest";
 import { isEnvArtifactPath } from "@/lib/integrations/stub-env-filter";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import { createTsxSourceFile } from "../autofix/rules/import-binding-ast";
@@ -58,7 +59,25 @@ export function isExclusiveHomepageContactFormOrder(prompt: string): boolean {
   return readFormOrder(prompt) !== null;
 }
 
-function contactFormStart(source: ts.SourceFile, start: number, end: number): number | undefined {
+function isDirectExportReturn(node: ts.JsxElement, exportName: string): boolean {
+  let value: ts.Node = node;
+  while (ts.isJsxElement(value.parent) || ts.isJsxFragment(value.parent) || ts.isParenthesizedExpression(value.parent)) {
+    value = value.parent;
+  }
+  const returned = value.parent;
+  const owner = ts.isReturnStatement(returned) && ts.isBlock(returned.parent)
+    ? returned.parent.parent
+    : returned;
+  if (ts.isArrowFunction(owner) || ts.isFunctionExpression(owner)) {
+    return exportName === "default" && ts.isExportAssignment(owner.parent) && !owner.parent.isExportEquals;
+  }
+  if (!ts.isFunctionDeclaration(owner) || !ts.isSourceFile(owner.parent)) return false;
+  const flags = ts.getCombinedModifierFlags(owner);
+  return Boolean(flags & ts.ModifierFlags.Export) &&
+    (exportName === "default" ? Boolean(flags & ts.ModifierFlags.Default) : owner.name?.text === exportName);
+}
+
+function contactFormStart(source: ts.SourceFile, start: number, end: number, exportName: string): number | undefined {
   let position: number | undefined;
   const literal = (opening: ts.JsxOpeningLikeElement, name: string) => {
     const attribute = opening.attributes.properties.find((item) =>
@@ -71,7 +90,8 @@ function contactFormStart(source: ts.SourceFile, start: number, end: number): nu
   function visit(node: ts.Node) {
     if (node.pos === start && node.end === end && ts.isJsxElement(node) &&
         node.openingElement.tagName.getText(source) === "form") {
-      if (literal(node.openingElement, "role")?.toLowerCase().split(/\s+/).includes("search")) return;
+      if (!isDirectExportReturn(node, exportName) ||
+          literal(node.openingElement, "role")?.toLowerCase().split(/\s+/).includes("search")) return;
       let contactField = false;
       let searchField = false;
       let customerEmail = false;
@@ -140,7 +160,7 @@ export function prepareCustomerFormReplacement(
     const file = previousFiles.find(({ path }) => path === context.path);
     if (!file) return [];
     const source = createTsxSourceFile(/\.js$/i.test(file.path) ? file.path + "x" : file.path, file.content);
-    const tagStart = contactFormStart(source, markup.start, markup.end);
+    const tagStart = contactFormStart(source, markup.start, markup.end, context.exportName);
     return tagStart === undefined ? [] : [{ context, markup, tagStart, file }];
   });
   const [form, ...otherForms] = forms;
@@ -194,10 +214,16 @@ export function customerFormReplacementDrift(
   replacement: CustomerFormReplacement,
   previousFiles: readonly ProjectFile[],
   files: readonly ProjectFile[],
+  repairManifestBase?: readonly ProjectFile[],
 ): string[] {
-  const expected = new Map(previousFiles.filter(({ path }) => !isEnvArtifactPath(path)).map(({ path, content }) =>
-    [path, content]));
-  const actual = new Map(files.filter(({ path }) => !isEnvArtifactPath(path)).map(({ path, content }) => [path, content]));
+  // Finalize rebuilds the internal manifest from the prepared source. Server
+  // repair has no such injection and receives its existing bytes separately.
+  const isProjectSource = ({ path }: ProjectFile) => !isEnvArtifactPath(path) && !isIntegrationManifestPath(path);
+  const expectedFiles = previousFiles.filter(isProjectSource);
+  if (repairManifestBase) expectedFiles.push(...repairManifestBase.filter(({ path }) => isIntegrationManifestPath(path)));
+  const expected = new Map(expectedFiles.map(({ path, content }) => [path, content]));
+  const actual = new Map(files.filter((file) => isProjectSource(file) ||
+    (repairManifestBase && isIntegrationManifestPath(file.path))).map(({ path, content }) => [path, content]));
   const path = replacement.source.path;
   const content = actual.get(path);
   const drift = [...new Set([...expected.keys(), ...actual.keys()])].filter((file) => file !== path && expected.get(file) !== actual.get(file));

@@ -158,12 +158,13 @@ beforeEach(() => {
 });
 
 describe("repair of an explicit homepage contact replacement", () => {
-  it.each(["returns the form", "adds the contacts on the sibling", "keeps the approved scope"])("%s", async (attempt) => {
+  it.each(["returns the form", "adds the contacts on the sibling", "rewrites the integration manifest", "keeps the approved scope"])("%s", async (attempt) => {
     const order = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org.";
     const home = { ...pageFile, content: 'export default function Page(){return <section id="kontakt"><h2>Kontakt</h2><form><input type="email" name="customerEmail" /><button>Skicka</button></form></section>}' };
     const sibling = { ...pageFile, path: "app/kontakt/page.tsx", content: "export default function Page(){return <main>Övrig kontakt</main>}" };
     const baseline = [home, sibling];
-    const approved = [prepareCustomerFormReplacement(order, baseline)!.canonicalFile!, sibling];
+    const manifest = { path: "sajtmaskin.integration-manifest.json", language: "json", content: '{"integrations":[]}' };
+    const approved = [prepareCustomerFormReplacement(order, baseline)!.canonicalFile!, sibling, manifest];
     const reference = { versionId: "source", filesRevision: "adde08888aaaaabbbcccddeeff00440b" };
     getChat.mockResolvedValue({ messages: [
       { id: "request", role: "user", chat_id: "chat-sm034", content: order },
@@ -174,10 +175,12 @@ describe("repair of an explicit homepage contact replacement", () => {
       ? { chat_id: "chat-sm034", version_number: 1, files_revision: reference.filesRevision, files_json: JSON.stringify(baseline) }
       : { chat_id: "chat-sm034", message_id: "receipt", version_number: 2 });
     const trial = attempt === "returns the form"
-      ? [{ ...approved[0], content: approved[0].content.replace("</section>", '<form><button>Skicka</button></form></section>') }, sibling]
+      ? [{ ...approved[0], content: approved[0].content.replace("</section>", '<form><button>Skicka</button></form></section>') }, sibling, manifest]
       : attempt === "adds the contacts on the sibling"
-        ? [approved[0], { ...sibling, content: sibling.content.replace("</main>", '<a href="mailto:atelje@example.org">atelje@example.org</a></main>') }]
-        : approved;
+        ? [approved[0], { ...sibling, content: sibling.content.replace("</main>", '<a href="mailto:atelje@example.org">atelje@example.org</a></main>') }, manifest]
+        : attempt === "rewrites the integration manifest"
+          ? [approved[0], sibling, { ...manifest, content: "{}" }]
+          : approved;
     await driveOnePromotion(serializeCodeProject(trial));
     chatUsesVerbatimRepo.mockResolvedValue(true);
     await tryServerRepairLoop({

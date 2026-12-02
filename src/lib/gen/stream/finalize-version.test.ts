@@ -687,7 +687,7 @@ export default function Page() {
   });
 
   describe("turn summary", () => {
-    it("saves only the ordered homepage contact replacement despite a proposal altering the protected sibling", async () => {
+    it.each(["fidelity2", "fidelity3"] as const)("saves only the ordered homepage contact replacement with %s preflight", async (previewPolicy) => {
       const originalPrompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll rubriken Kontakt. Behåll arkivfilmen, 3D-scenen, huvudrubriken ”Sommarkväll vid kajen” och hela sidan /kontakt precis som de är. Ändra inget annat.";
       const form = '<form><input name="customerEmail" /><button type="button">Skicka</button></form>';
       const home = {
@@ -713,7 +713,7 @@ export default function Page() {
         accumulatedContent: "Jag har ändrat startsidan och sidan /kontakt enligt önskemål.\n\n" + serializeCodeProject(proposed),
         chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null, urlMap: {},
         previousFiles: [home, sibling], originalPrompt, startedAt: Date.now() - 500,
-        buildSpec: baseBuildSpec({ generationMode: "followUp" }),
+        buildSpec: baseBuildSpec({ generationMode: "followUp", previewPolicy }),
       });
 
       const [, persisted, saved] = addAssistantMessageAndCreateDraftVersion.mock.calls[0];
@@ -722,8 +722,24 @@ export default function Page() {
       const updatedHome = files.find(({ path }: { path: string }) => path === home.path).content;
       expect(updatedHome).toBe(home.content.replace(form,
         '<p><a href="tel:+12025550147">+1 202 555 0147</a> · ' + href + '</p>'));
+      expect(files.some(({ path }: CodeFile) => path === "sajtmaskin.integration-manifest.json"))
+        .toBe(previewPolicy === "fidelity3");
       expect(persisted).not.toContain("och sidan /kontakt enligt önskemål");
       expect(result.turnSummary).toContain("Jag ersatte kontaktformuläret på startsidan");
+    });
+
+    it("does not turn a single contact-form source mounted twice into two replacements", async () => {
+      const originalPrompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org.";
+      const form = '<form aria-label="Kontaktformulär"><input type="email" /><button>Skicka meddelande</button></form>';
+      const home = { path: "app/page.jsx", language: "jsx",
+        content: 'function ContactForm(){return ' + form + ';} export default function Page(){return <section id="kontakt"><ContactForm/><aside><ContactForm/></aside></section>}' };
+      const faulty = { ...home, content: home.content.replace(form, '<p><a href="tel:+12025550147">+1 202 555 0147</a> <a href="mailto:atelje@example.org">atelje@example.org</a></p>') };
+      await expect(finalizeAndSaveVersion({
+        accumulatedContent: serializeCodeProject([faulty]), chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null,
+        urlMap: {}, previousFiles: [home], originalPrompt, startedAt: Date.now() - 500,
+        buildSpec: baseBuildSpec({ generationMode: "followUp" }),
+      })).rejects.toThrow("Ingen ny version sparades");
+      expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
     });
 
     it.each(["shared homepage", "search only", "newsletter only"])("does not save or report a completed exclusive replacement for %s", async (kind) => {
