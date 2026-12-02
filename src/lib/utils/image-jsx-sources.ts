@@ -6,6 +6,9 @@ export type ImageLiteralSpan = {
   end: number;
   attributeQuote?: string;
 };
+export type ImageResolvedAttribute = ImageLiteralSpan & {
+  value: string | number | boolean | Record<string, string | number>;
+};
 
 export type ImageSlotContainer = { key: string; end: number; hasUnresolvedImage?: boolean };
 export type StockPhotoCreditSpan = ImageLiteralSpan & {
@@ -27,10 +30,10 @@ export type ImageSourceSpan = ImageLiteralSpan & {
     priority: boolean;
     altSpan?: ImageLiteralSpan;
     fallbackFrame?: ImageLiteralSpan & { captions: ImageLiteralSpan[] };
-    frameCrop?: { props: ImageLiteralSpan[]; propsEnd: number; key: string };
+    frameCrop?: { props: ImageLiteralSpan[]; staticAttrs: ImageResolvedAttribute[]; propsEnd: number; key: string };
     image: ImageLiteralSpan;
     media: ImageLiteralSpan;
-    staticMediaAttrs: Array<ImageLiteralSpan & { value: string }>;
+    staticMediaAttrs: ImageResolvedAttribute[];
     photo: ImageLiteralSpan;
     containerKey?: string;
     tag: string;
@@ -138,13 +141,15 @@ export function collectJsxImageSources(
 
   // A const object can still be reassigned through an alias, or have mutable
   // fields. Only follow plain records used as property reads in JSX.
-  function readonlyObject(binding: NonNullable<ReturnType<typeof constant>>): boolean {
+  function readonlyObject(binding: NonNullable<ReturnType<typeof constant>>, jsxAttributeName?: string): boolean {
     const statement = binding.declaration.parent.parent;
     if (ts.isVariableStatement(statement) && statement.modifiers?.some((mod) => mod.kind === ts.SyntaxKind.ExportKeyword)) {
       return false;
     }
     return referencesFor(binding.symbol).every((id) => {
       if (id === binding.declaration.name) return true;
+      if (jsxAttributeName && ts.isJsxExpression(id.parent) && ts.isJsxAttribute(id.parent.parent) &&
+          id.parent.parent.name.getText(source) === jsxAttributeName) return true;
       let access: ts.Node = id.parent;
       if ((!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) || access.expression !== id) return false;
       while ((ts.isParenthesizedExpression(access.parent) || ts.isAsExpression(access.parent) ||
@@ -183,6 +188,41 @@ export function collectJsxImageSources(
     return fieldValue ? staticString(fieldValue, depth + 1) : undefined;
   }
 
+  function staticScalar(input: ts.Expression, depth = 0): string | number | boolean | undefined {
+    if (depth > 4) return undefined;
+    const string = staticString(input, depth);
+    if (string !== undefined) return string;
+    const expression = unwrap(input);
+    if (ts.isNumericLiteral(expression)) return Number(expression.text);
+    if (expression.kind === ts.SyntaxKind.TrueKeyword || expression.kind === ts.SyntaxKind.FalseKeyword) {
+      return expression.kind === ts.SyntaxKind.TrueKeyword;
+    }
+    if (ts.isIdentifier(expression)) {
+      const binding = constant(expression);
+      if (binding) return staticScalar(binding.value, depth + 1);
+    }
+    return undefined;
+  }
+
+  function staticStyle(input: ts.Expression): Record<string, string | number> | undefined {
+    let expression = unwrap(input);
+    if (ts.isIdentifier(expression)) {
+      const binding = constant(expression);
+      if (!binding || !readonlyObject(binding, "style")) return undefined;
+      expression = binding.value;
+    }
+    if (!ts.isObjectLiteralExpression(expression)) return undefined;
+    const entries: Array<[string, string | number]> = [];
+    for (const property of expression.properties) {
+      if (!ts.isPropertyAssignment(property) ||
+          (!ts.isIdentifier(property.name) && !ts.isStringLiteral(property.name))) return undefined;
+      const value = staticScalar(property.initializer);
+      if (typeof value !== "string" && typeof value !== "number") return undefined;
+      entries.push([property.name.text, value]);
+    }
+    return Object.fromEntries(entries);
+  }
+
   function expressionFor(attribute: ts.JsxAttribute | undefined) {
     const node = attribute?.initializer;
     return node && ts.isJsxExpression(node) ? node.expression : node;
@@ -196,6 +236,14 @@ export function collectJsxImageSources(
         ? file.content[expression.getStart(source)]
         : undefined,
     };
+  }
+
+  function staticAttributes(opening: ts.JsxOpeningLikeElement, names: readonly string[]): ImageResolvedAttribute[] {
+    return names.flatMap((name) => {
+      const expression = expressionFor(jsxAttribute(opening, name));
+      const resolved = expression && (name === "style" ? staticStyle(expression) : staticScalar(expression));
+      return expression && resolved !== undefined ? [{ ...spanFor(expression), value: resolved }] : [];
+    });
   }
 
   function containerKey(element: ts.JsxElement): string {
@@ -321,7 +369,7 @@ export function collectJsxImageSources(
     };
     const dimension = (name: string) => {
       const expression = expressionFor(jsxAttribute(element, name));
-      const value = expression && (ts.isNumericLiteral(expression) ? expression.text : staticString(expression));
+      const value = expression && staticScalar(expression);
       return value ? Number(value) : undefined;
     };
     const image = ts.isJsxSelfClosingElement(element) ? element : element.parent;
@@ -338,18 +386,16 @@ export function collectJsxImageSources(
     const credits = containingImageCredits(image);
     const mediaSources = [element];
     if (media !== image && ts.isJsxElement(media)) {
+      mediaSources.push(media.openingElement);
       for (const child of media.children) {
         const opening = ts.isJsxElement(child) ? child.openingElement : child;
         if ((ts.isJsxOpeningElement(opening) || ts.isJsxSelfClosingElement(opening)) &&
             opening.tagName.getText(source) === "source") mediaSources.push(opening);
       }
     }
-    const staticMediaAttrs = mediaSources.flatMap((opening) =>
-      ["srcSet", "srcset", "sizes", "media", "type"].flatMap((name) => {
-        const expression = expressionFor(jsxAttribute(opening, name));
-        const resolved = expression && staticString(expression);
-        return expression && resolved !== undefined ? [{ ...spanFor(expression), value: resolved }] : [];
-      }));
+    const staticMediaAttrs = mediaSources.flatMap((opening) => staticAttributes(opening, [
+      "srcSet", "srcset", "sizes", "media", "type", "className", "style", "width", "height", "fill",
+    ]));
     return {
       role: value("data-stock-photo-role"),
       subject: value("data-stock-photo-subject"),
@@ -364,6 +410,7 @@ export function collectJsxImageSources(
         props: frame.openingElement.attributes.properties.flatMap((prop) =>
           ts.isJsxAttribute(prop) && ["className", "style"].includes(prop.name.getText(source))
             ? [{ start: prop.getStart(source), end: prop.end }] : []),
+        staticAttrs: staticAttributes(frame.openingElement, ["className", "style"]),
         propsEnd: frame.openingElement.attributes.end,
       },
       image: { start: image.getStart(source), end: image.end },

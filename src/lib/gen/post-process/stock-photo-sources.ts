@@ -3,6 +3,7 @@ import { fixNextImageImport } from "@/lib/gen/autofix/common-import-fixer";
 import {
   collectJsxImageSources,
   type ImageLiteralSpan,
+  type ImageResolvedAttribute,
   type ImageSlotContainer,
   type ImageSourceSpan,
   type StockPhotoCreditSpan,
@@ -14,7 +15,7 @@ import {
 import { readExplicitUnsplashPhotoIds, trustedUnsplashUrl } from "./unsplash-stock-photos";
 import type { StockPhotoCredit } from "./verified-stock-photos";
 
-type LiteralEdit = { span: ImageLiteralSpan; value?: string; raw?: string };
+type LiteralEdit = { span: ImageLiteralSpan; value?: ImageResolvedAttribute["value"]; raw?: string };
 type StockSlot = NonNullable<ImageSourceSpan["stockSlot"]>;
 const JSX_FILE = /\.[jt]sx?$/i;
 
@@ -208,20 +209,21 @@ function photoRole(ref: PhotoRef) {
       : ref.stockSlot.priority ? "hero" : undefined);
 }
 
-function savedPicture(file: string, ref: PhotoRef, photo = ref.stockSlot.photo) {
-  const { altSpan, staticMediaAttrs } = ref.stockSlot;
-  const relativeEdit = (span: ImageLiteralSpan, value: string) => ({
-    span: { ...span, start: span.start - photo.start, end: span.end - photo.start },
-    value,
-  });
+function pinStaticMarkup(file: string, markup: ImageLiteralSpan, attributes: ImageResolvedAttribute[]) {
   // Keep the author's literal JSX attributes. In a JS expression, JSX entity
   // references cease to decode when React renders the attribute.
-  const edits = ref.attributeQuote ? [] : [relativeEdit(ref, ref.url)];
-  if (altSpan && !altSpan.attributeQuote) edits.push(relativeEdit(altSpan, ref.alt));
-  for (const attr of staticMediaAttrs) {
-    if (!attr.attributeQuote) edits.push(relativeEdit(attr, attr.value));
-  }
-  return rewrite(file.slice(photo.start, photo.end), edits);
+  const edits = attributes.filter(({ start, end, attributeQuote }) => !attributeQuote &&
+    start >= markup.start && end <= markup.end).map(({ start, end, value }) => ({
+    span: { start: start - markup.start, end: end - markup.start }, value,
+  }));
+  return rewrite(file.slice(markup.start, markup.end), edits);
+}
+
+function savedPicture(file: string, ref: PhotoRef, photo = ref.stockSlot.photo) {
+  const { altSpan, staticMediaAttrs } = ref.stockSlot;
+  const attributes = [{ ...ref, value: ref.url }, ...staticMediaAttrs];
+  if (altSpan && ref.alt) attributes.push({ ...altSpan, value: ref.alt });
+  return pinStaticMarkup(file, photo, attributes);
 }
 
 // A singular search applies to one proposed stock slot across the emitted
@@ -333,8 +335,10 @@ export function preserveCopyEditPhotos(
         });
       }
       if (currentPhoto.frameCrop && savedPhoto.frameCrop) {
-        const old = savedPhoto.frameCrop.props.map(({ start, end }) => base.slice(start, end)).join(" ");
-        const current = currentPhoto.frameCrop.props.map(({ start, end }) => candidate.slice(start, end)).join(" ");
+        const oldFrame = savedPhoto.frameCrop;
+        const currentFrame = currentPhoto.frameCrop;
+        const old = oldFrame.props.map((span) => pinStaticMarkup(base, span, oldFrame.staticAttrs)).join(" ");
+        const current = currentFrame.props.map((span) => pinStaticMarkup(candidate, span, currentFrame.staticAttrs)).join(" ");
         if (current !== old) {
           for (const span of currentPhoto.frameCrop.props) edits.push({ span });
           const end = currentPhoto.frameCrop.propsEnd;

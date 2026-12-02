@@ -930,6 +930,28 @@ describe("complete candidate before semantic verification", () => {
     }
   });
 
+  it.each(["image class", "image style", "picture class", "figure crop"])(
+    "restores a statically bound crop without changing visible facts: %s", async (location) => {
+      const frame = location === "figure crop";
+      const picture = location === "picture class";
+      const imageAttr = frame || picture ? "" : location === "image class" ? " className={crop}" : " style={position}";
+      const media = `<img src="https://example.com/hero.jpg" alt="Godkänd bild" data-stock-photo-role="hero"${imageAttr} />`;
+      const children = picture ? `<picture className={crop}>${media}</picture>` : media;
+      const body = `<figure id="hero-stock"${frame ? " className={crop} style={position}" : ""}>${children}<figcaption>Aktuellt erbjudande</figcaption></figure>`;
+      const existing = renderFixture(body, "690 kr");
+      existing.content = 'const crop = "object-left h-80"; const position = {objectPosition: "left", height: 320};\n' + existing.content;
+      const changed = renderFixture(body);
+      changed.content = 'const crop = "object-right h-40"; const position = {objectPosition: "right", height: 160};\n' + changed.content;
+      const request = photoFollowUp("Ändra priset till 790 kr.", changed);
+      const { content } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [existing] }));
+      if (location !== "image style") expect(content).toContain('className={"object-left h-80"}');
+      if (location === "image style" || frame) expect(content).toContain('style={{"objectPosition":"left","height":320}}');
+      expect(content).toContain("Aktuellt erbjudande");
+      expect(content).toContain("790 kr");
+      expect(content).not.toContain("690 kr");
+    },
+  );
+
   it("preserves an attached standalone credit through copy edits and clears it after a replacement or removal", async () => {
     const orderId = "Dwu85P9SOIk";
     const fetchMock = vi.fn(async (input: string | URL) => {
