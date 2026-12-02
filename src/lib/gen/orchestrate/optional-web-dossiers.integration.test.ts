@@ -186,6 +186,8 @@ describe("valbara funktioner för webbscaffolds", () => {
     "Behåll den rörliga 3D-scenen och lägg till telefonnumret.",
     "Fix the opening hours next to the 3D scene, and keep the existing scene.",
     "Ersätt 3D-scenen med en statisk bild på startsidan.",
+    "Lägg till en knapp för att pausa den befintliga 3D-scenen.",
+    "Add a heading and a button to switch between the existing canvas and a 3D model.",
   ])("does not add 3D tooling to a local imported follow-up (%s)", async (order) => {
     const base = await resolveOrder("landing-page", order, {
       generationMode: "followUp", importedRepoMode: true,
@@ -243,6 +245,9 @@ describe("valbara funktioner för webbscaffolds", () => {
     "Byt ut arkivbilden mot en roterbar 3D-modell.",
     "Implement an interactive WebGL scene alongside the existing photo.",
     "En 3D-scen",
+    "Lägg till en rubrik och en roterbar 3D-modell på startsidan.",
+    "Lägg till en rubrik ovanför menyn och en roterbar 3D-modell på startsidan.",
+    "Add a label, a rotatable 3D model and a button to pause its motion.",
     buildAddDossierMessage({ id: "three-fiber-canvas", label: "3D-scen (Three.js)" }),
   ])("stages a genuinely ordered new 3D implementation during follow-up (%s)", async (order) => {
     const base = await resolveOrder("landing-page", order, {

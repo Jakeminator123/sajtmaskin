@@ -28,6 +28,9 @@ const EXISTING_SCENE = /^(?:(?:den|det|the)\s+)?(?:(?:befintlig[at]?|nuvarande|e
 const THREE_D_SHORTHAND = /^(?:(?:en|ett|a|an)\s+)?(?:3d(?:[-\s]?(?:scen|scene|objekt|object|modell|model|visualisering|animation))?|webgl(?:[-\s](?:scen|scene))?)$/iu;
 const TEXT_TARGET = /^(?:(?:en|ett|den|det|a|an|the|new|ny|nytt)\s+)*(?:pris(?:et|uppgift)?|price|rubrik(?:en)?|heading|title|text(?:en)?|copy|etikett(?:en)?|label|kontaktuppgift(?:er|erna)?|contact details)(?![\p{L}\p{N}])/iu;
 const REFERENCE_POSITION = /\s+(?:bredvid|ovanför|under|bakom|före|efter|intill|vid|next\s+to|above|below|under|behind|before|after|utan\s+att|without\s+changing)\s+/iu;
+const COORDINATED_TARGET = /(?:,\s*(?:(?:och|and)\s+)?|\s+(?:och|and)\s+)(?=(?:en|ett|a|an)\s+)/iu;
+const CONTROL_TARGET = /^(?:(?:en|ett|den|det|a|an|the|new|ny|nytt|separat|extra)\s+)*(?:knapp(?:en)?|reglage(?:t)?|länk(?:en)?|kontroll(?:en)?|button|control|toggle|link)(?![\p{L}\p{N}])/iu;
+const CONTROL_PURPOSE = /\s+(?:för(?:\s+att)?|till|som|så\s+att|in\s+order\s+to|for|to|that|which|so\s+that)\s+/iu;
 const GLOBAL_REMOVAL = uWordRegex(String.raw`ta\s+bort\s+(?:all|allt|alla)|remove\s+all|delete\s+all`);
 const GLOBAL_3D_TARGET = /^(?:3d(?:[-\s]?(?:scen(?:er|erna)?|scenes?|objekt(?:en)?|objects?|modell(?:er|erna)?|models?|animation(?:er|erna|s)?|innehåll|content|effekt(?:er|erna)?|effects?))?|webgl)(?:\s+(?:från|på|i|from|on|in)\s+(?:(?:hela|the\s+whole|the\s+entire|the)\s+)?(?:webbplatsen|sajten|projektet|website|site|project))?$/iu;
 
@@ -36,19 +39,29 @@ function isNegatedAction(clause: string, action: RegExpExecArray): boolean {
     start < action.index + action[0].length && end > action.index);
 }
 
-function requestedTarget(clause: string): string {
+function requestedTargets(clause: string): string[] {
   const action = ACTION.exec(clause);
-  if (!action) return THREE_D_SHORTHAND.test(clause) ? clause : "";
-  if (KEEP.test(clause.slice(0, action.index)) || isNegatedAction(clause, action)) return "";
-  const target = clause.slice(action.index + action[0].length).trim();
-  if (TEXT_TARGET.test(target)) return "";
+  if (!action) return THREE_D_SHORTHAND.test(clause) ? [clause] : [];
+  if (KEEP.test(clause.slice(0, action.index)) || isNegatedAction(clause, action)) return [];
+  let target = clause.slice(action.index + action[0].length).trim();
   if (REPLACE.test(action[0]) || EXISTING_SCENE.test(target)) {
     // A replacement may name the old scene while asking for a non-3D result.
     // Ordinary edits to an existing scene can use its current implementation.
+    if (TEXT_TARGET.test(target)) return [];
     const destination = REPLACEMENT_DESTINATION.exec(target);
-    return destination ? target.slice(destination.index + destination[0].length).split(REFERENCE_POSITION)[0] : "";
+    if (!destination) return [];
+    target = target.slice(destination.index + destination[0].length);
   }
-  return target.split(REFERENCE_POSITION)[0];
+  const targets: string[] = [];
+  for (const object of target.split(COORDINATED_TARGET)) {
+    // A control's purpose can name the scene it operates. Later nouns in
+    // that dependent phrase are still part of the control's purpose.
+    const purpose = CONTROL_TARGET.test(object) ? CONTROL_PURPOSE.exec(object) : null;
+    const direct = (purpose ? object.slice(0, purpose.index) : object).split(REFERENCE_POSITION)[0];
+    if (direct && !TEXT_TARGET.test(direct)) targets.push(direct);
+    if (purpose) break;
+  }
+  return targets;
 }
 
 export function resolveFollowUp3DRequest(
@@ -62,25 +75,30 @@ export function resolveFollowUp3DRequest(
   let removesAll3D = false;
   for (const sentence of prompt.normalize("NFC").split(CLAUSE_SEPARATOR)) {
     const clause = sentence.trim();
-    const target = requestedTarget(clause);
-    const inferred = inferCapabilities(target);
-    const source = target ? clause.slice(0, clause.indexOf(target)) : "";
-    const existing3D = explicitlyRequests3D(source);
-    const claims = target ? grounded.filter(({ evidence }) =>
-      target.includes(evidence) || (clause.includes(evidence) && evidence.includes(target) &&
-        !existing3D),
-    ) : [];
-    for (const { evidence } of claims) groundedEvidence.add(evidence);
-    const has3DTarget = inferred.needs3D && (explicitlyRequests3D(target) ||
-      (inferred.needsPhysics && (existing3D || detectFollowUpCapabilities(target, { mode: "init" }).capabilityIds.includes("visual-3d"))));
-    if (has3DTarget || claims.length) requested.add("visual-3d");
-    if ((has3DTarget && inferred.needsPhysics) || claims.some(({ capability }) => capability === "physics-3d")) {
-      requested.add("physics-3d");
+    const targets = requestedTargets(clause);
+    for (const target of targets) {
+      const inferred = inferCapabilities(target);
+      const source = clause.slice(0, clause.indexOf(target));
+      const existing3D = explicitlyRequests3D(source);
+      const claims = grounded.filter(({ evidence }) => target.includes(evidence) || (
+        clause.includes(evidence) && evidence.includes(target) && !existing3D &&
+        (!CONTROL_TARGET.test(target) || !CONTROL_PURPOSE.test(evidence))
+      ));
+      for (const { evidence } of claims) groundedEvidence.add(evidence);
+      const has3DTarget = inferred.needs3D && (explicitlyRequests3D(target) ||
+        (inferred.needsPhysics && (existing3D || detectFollowUpCapabilities(target, { mode: "init" }).capabilityIds.includes("visual-3d"))));
+      if (has3DTarget || claims.length) requested.add("visual-3d");
+      if ((has3DTarget && inferred.needsPhysics) || claims.some(({ capability }) => capability === "physics-3d")) {
+        requested.add("physics-3d");
+      }
+      independentMotion ||= inferred.needsMotion && !inferred.needs3D;
     }
     // Keep independently requested motion without turning a scene reference
     // into an animation-library requirement.
-    const motion = target ? inferred : inferCapabilities(KEEP.test(clause) ? "" : clause.split(REFERENCE_POSITION)[0]);
-    independentMotion ||= motion.needsMotion && !motion.needs3D;
+    if (targets.length === 0 && !KEEP.test(clause)) {
+      const motion = inferCapabilities(clause.split(REFERENCE_POSITION)[0]);
+      independentMotion ||= motion.needsMotion && !motion.needs3D;
+    }
     const localAction = SCENE_EDIT.exec(clause);
     if (localAction && !KEEP.test(localAction[0]) && !isNegatedAction(clause, localAction)) {
       const localTarget = clause.slice(localAction.index + localAction[0].length).trim().split(REFERENCE_POSITION)[0];
