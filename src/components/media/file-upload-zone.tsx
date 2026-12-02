@@ -27,6 +27,7 @@ import { useState, useRef, useCallback, useId } from "react";
 import { MAX_MEDIA_FILE_BYTES } from "@/lib/media/upload-limits";
 import { appendProjectMediaLibraryScope } from "@/lib/media/project-media-library";
 import {
+  Paperclip,
   Upload,
   X,
   Image as ImageIcon,
@@ -90,6 +91,11 @@ interface FileUploadZoneProps {
   files: UploadedFile[];
   disabled?: boolean;
   compact?: boolean; // Smaller version for inline use
+  /**
+   * Compact only: the add button is a round icon button, and the file chips
+   * take a full row above it in the parent's flex row (builder composer).
+   */
+  iconOnly?: boolean;
 }
 
 export function FileUploadZone({
@@ -99,6 +105,7 @@ export function FileUploadZone({
   files,
   disabled = false,
   compact = false,
+  iconOnly = false,
 }: FileUploadZoneProps) {
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -303,10 +310,10 @@ export function FileUploadZone({
   if (compact) {
     // Compact inline version
     return (
-      <div className="space-y-2">
+      <div className={iconOnly ? "contents" : "space-y-2"}>
         {/* Uploaded files list */}
         {hasFiles && (
-          <div className="flex flex-wrap gap-2">
+          <div className={cn("flex flex-wrap gap-2", iconOnly && "order-first basis-full")}>
             {files.map((file) => (
               <div
                 key={file.id}
@@ -344,10 +351,23 @@ export function FileUploadZone({
             type="button"
             onClick={handleClick}
             disabled={disabled}
-            className="border-border/70 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
+            aria-label={iconOnly ? "Lägg till media" : undefined}
+            title={iconOnly ? "Lägg till bild, video, PDF eller text" : undefined}
+            className={cn(
+              "border-border/70 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex items-center border transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50",
+              iconOnly
+                ? "bg-background/70 size-8 shrink-0 justify-center rounded-full"
+                : "bg-background/80 h-8 gap-1.5 rounded-lg px-2.5 text-[11px] font-medium",
+            )}
           >
-            <Upload className="h-3 w-3" aria-hidden="true" />
-            Lägg till media
+            {iconOnly ? (
+              <Paperclip className="size-4" aria-hidden="true" />
+            ) : (
+              <>
+                <Upload className="h-3 w-3" aria-hidden="true" />
+                Lägg till media
+              </>
+            )}
           </button>
         )}
 

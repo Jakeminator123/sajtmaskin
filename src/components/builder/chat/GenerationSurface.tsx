@@ -140,10 +140,18 @@ export const GenerationSurface = memo(function GenerationSurface({
       data-repair-queued={queuedAutoFix}
     >
       <div className={styles.track} aria-hidden />
-      <div className="flex min-h-24 items-start gap-3 px-4 py-4">
-        <div className={styles.signal} aria-hidden>
+      {/* Medan bygget pågår håller rubriken en fast höjd så kortet inte hoppar
+          när statusraden byts. Ett färdigt kort krymper till en rad: då är
+          svaret nedanför huvudsaken, inte rubriken. */}
+      <div
+        className={cn(
+          "flex gap-3 px-4",
+          working ? "min-h-24 items-start py-4" : subtitle ? "items-start py-3" : "items-center py-3",
+        )}
+      >
+        <div className={styles.signal} data-compact={!working} aria-hidden>
           {awaitingReply ? (
-            <MessageCircle className="size-5" />
+            <MessageCircle className="size-4" />
           ) : working && !currentFailure ? (
             <>
               <span />
@@ -152,19 +160,26 @@ export const GenerationSurface = memo(function GenerationSurface({
               <span />
             </>
           ) : attention ? (
-            <AlertTriangle className="size-5 text-amber-500" />
+            <AlertTriangle className={cn(working ? "size-5" : "size-4", "text-amber-500")} />
           ) : queuedAutoFix ? (
-            <Wrench className="size-5" />
+            <Wrench className="size-4" />
           ) : verifying ? (
-            <Loader2 className="size-5 animate-spin text-cyan-400 motion-reduce:animate-none" />
+            <Loader2 className="size-4 animate-spin text-cyan-400 motion-reduce:animate-none" />
           ) : (
-            <Layers className="size-5" />
+            // Neutralt märke med flit: en bock vore ett godkännande som kortets
+            // egna delar inte alltid kan styrka (inläst historik utan kontroller).
+            <Layers className="size-4" />
           )}
         </div>
         <div className="min-w-0 flex-1" role="status" aria-live="polite" aria-atomic="true">
           <p className="text-foreground text-sm leading-5 font-semibold">{title}</p>
           {subtitle && (
-            <p className="text-muted-foreground mt-1 min-h-10 text-sm leading-5 wrap-break-word">
+            <p
+              className={cn(
+                "text-muted-foreground text-sm leading-5 wrap-break-word",
+                working ? "mt-1 min-h-10" : "mt-0.5",
+              )}
+            >
               {subtitle}
             </p>
           )}
@@ -174,7 +189,7 @@ export const GenerationSurface = memo(function GenerationSurface({
       {/* Streaming prose and code live in details. The answer appears once,
           without replacing the component when the first file marker arrives. */}
       {!isStreaming && answerProse && (
-        <div className="text-foreground px-4 pb-4 text-sm leading-relaxed wrap-break-word">
+        <div className="text-foreground px-4 pb-3.5 text-sm leading-relaxed wrap-break-word">
           <Streamdown components={STREAMDOWN_PLAIN_COMPONENTS} isAnimating={false}>
             {answerProse}
           </Streamdown>
@@ -199,7 +214,7 @@ export const GenerationSurface = memo(function GenerationSurface({
         </div>
       )}
 
-      <div className="border-border/60 flex min-h-12 flex-wrap items-center justify-between gap-2 border-t px-4 py-2">
+      <div className="border-border/60 flex min-h-10 flex-wrap items-center justify-between gap-2 border-t px-4 py-1">
         <span className="text-muted-foreground inline-flex items-center gap-2 text-xs tabular-nums">
           {files.length > 0 ? (
             <>
@@ -216,7 +231,7 @@ export const GenerationSurface = memo(function GenerationSurface({
         </span>
         <CollapsibleTrigger
           disabled={!hasDetails}
-          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex min-h-8 items-center gap-2 rounded-md px-2 text-sm transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-40"
+          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring -mr-2 inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-40"
         >
           {attention && <AlertTriangle className="size-3.5 text-amber-500" aria-hidden />}
           {detailsOpen ? "Dölj detaljer" : "Visa detaljer"}
@@ -388,11 +403,14 @@ function resolveHeadline({
 }): { title: string; subtitle: string | null } {
   const isRepair = turnKind === "repair";
   const namedTurn = isRepair || Boolean(fileSummary) || hasCode;
+  // Foten visar redan «N filer i svaret». Rubrikraden upprepar bara filerna
+  // när den säger mer än antalet: en reparation namnger filen den lagade.
+  const headlineFiles = isRepair ? fileSummary : null;
   const doneTitle =
     turnKind === "repair"
       ? "Automatisk reparation"
       : turnKind === "initial"
-        ? "Ursprunglig generering"
+        ? "Första versionen"
         : "Uppdatering av sajten";
   const reviewHint = "Se kontrollresultatet i detaljerna";
   const queuedHint = "En automatisk reparation startade";
@@ -423,7 +441,7 @@ function resolveHeadline({
       return {
         title: doneTitle,
         subtitle: joinSentences(
-          fileSummary,
+          headlineFiles,
           queuedAutoFix ? queuedHint : null,
           isRepair ? repairCause : null,
           verifying ? "Verifieringen är inte klar än. Se kontrollresultatet i detaljerna" : reviewHint,
@@ -441,7 +459,7 @@ function resolveHeadline({
     return {
       title: namedTurn ? doneTitle : "Automatisk reparation startade",
       subtitle: joinSentences(
-        fileSummary,
+        headlineFiles,
         queuedHint,
         verifying ? "Verifieringen är inte klar än" : null,
       ),
@@ -457,8 +475,10 @@ function resolveHeadline({
     return {
       title: doneTitle,
       subtitle:
-        joinSentences(fileSummary, isRepair ? repairCause : null) ??
-        (hasCode ? "Genereringen har avslutats." : null),
+        joinSentences(headlineFiles, isRepair ? repairCause : null) ??
+        // Med filer i foten behövs ingen statusrad; utan dem säger raden att
+        // turen faktiskt är klar.
+        (hasCode && !fileSummary ? "Genereringen har avslutats." : null),
     };
   }
   return {

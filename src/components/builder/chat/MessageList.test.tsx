@@ -1063,9 +1063,9 @@ describe("MessageList", () => {
     expect(surfaces[0].getAttribute("data-turn-kind")).toBe("initial");
     expect(surfaces[0].getAttribute("data-attention")).toBe("false");
     expect(surfaces[0].getAttribute("data-repair-queued")).toBe("true");
-    expect(within(surfaces[0]).getByText("Ursprunglig generering")).toBeTruthy();
+    expect(within(surfaces[0]).getByText("Första versionen")).toBeTruthy();
     expect(
-      within(surfaces[0]).getByText("5 filer i svaret. En automatisk reparation startade."),
+      within(surfaces[0]).getByText("En automatisk reparation startade."),
     ).toBeTruthy();
     expect(within(surfaces[0]).getByText("5 filer i svaret")).toBeTruthy();
 
@@ -1129,7 +1129,7 @@ describe("MessageList", () => {
     );
     const surface = screen.getByTestId("generation-surface");
     expect(surface.getAttribute("data-turn-kind")).toBe("initial");
-    expect(within(surface).getByText("Ursprunglig generering")).toBeTruthy();
+    expect(within(surface).getByText("Första versionen")).toBeTruthy();
   });
 
   it("does not call a later user-led code turn the original generation", () => {
@@ -1156,10 +1156,10 @@ describe("MessageList", () => {
     );
     const surfaces = screen.getAllByTestId("generation-surface");
     expect(surfaces[0].getAttribute("data-turn-kind")).toBe("initial");
-    expect(within(surfaces[0]).getByText("Ursprunglig generering")).toBeTruthy();
+    expect(within(surfaces[0]).getByText("Första versionen")).toBeTruthy();
     expect(surfaces[1].getAttribute("data-turn-kind")).toBe("followup");
     expect(within(surfaces[1]).getByText("Uppdatering av sajten")).toBeTruthy();
-    expect(within(surfaces[1]).queryByText("Ursprunglig generering")).toBeNull();
+    expect(within(surfaces[1]).queryByText("Första versionen")).toBeNull();
   });
 
   it("still labels a repair after a follow-up as automatic repair", () => {
@@ -1227,9 +1227,9 @@ describe("MessageList", () => {
     const surfaces = screen.getAllByTestId("generation-surface");
     expect(surfaces).toHaveLength(2);
     expect(surfaces[0].getAttribute("data-turn-kind")).toBe("followup");
-    expect(within(surfaces[0]).queryByText("Ursprunglig generering")).toBeNull();
+    expect(within(surfaces[0]).queryByText("Första versionen")).toBeNull();
     expect(surfaces[1].getAttribute("data-turn-kind")).toBe("initial");
-    expect(within(surfaces[1]).getByText("Ursprunglig generering")).toBeTruthy();
+    expect(within(surfaces[1]).getByText("Första versionen")).toBeTruthy();
   });
 
   it("renders a marked F3-kick prompt as a collapsed system row, never as a user bubble (M1)", async () => {

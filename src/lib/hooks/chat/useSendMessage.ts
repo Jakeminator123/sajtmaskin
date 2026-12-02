@@ -37,6 +37,7 @@ import {
 } from "@/lib/builder/init-build-choices";
 
 import { dispatchBuilderVersionSaved } from "@/lib/builder/builder-version-saved-event";
+import { agentBuildOrderPart } from "@/lib/openclaw/agent-build-order";
 
 let nextOptimisticSendId = 0;
 
@@ -222,6 +223,13 @@ export function useSendMessage(
         promptSourceKind === "autofix" || promptSourceKind === "f3-kick"
           ? { type: PROMPT_SOURCE_UI_PART_TYPE, sourceKind: promptSourceKind }
           : undefined;
+      // Sajtagentens byggorder: prompten är agentens, inte kundens. Servern
+      // sparar samma del på raden (`agentBuildOrderPart`), så den renderas som
+      // en systemrad både nu och efter en omladdning.
+      const buildOrderUiPart = options.buildOrder ? agentBuildOrderPart(options.buildOrder) : undefined;
+      const optimisticUserParts = [promptSourceUiPart, buildOrderUiPart].filter(
+        (part): part is NonNullable<typeof part> => Boolean(part),
+      );
       setPreviewBuildError?.(null);
       setPreviewProdBuild?.(null);
       setMessages((prev) => [
@@ -231,7 +239,7 @@ export function useSendMessage(
           createdAt,
           role: "user",
           content: messageText,
-          uiParts: promptSourceUiPart ? [promptSourceUiPart] : undefined,
+          uiParts: optimisticUserParts.length > 0 ? optimisticUserParts : undefined,
         },
         {
           id: assistantMessageId,
@@ -685,6 +693,9 @@ export function useSendMessage(
           );
         }
 
+        // Servern har tagit emot turen: prompten bor i tråden från och med nu.
+        // Bygget tar minuter, så den som håller ett utkast får veta det direkt.
+        options.onTurnAccepted?.();
         const streamResult = await handleSseStream(
           response,
           {

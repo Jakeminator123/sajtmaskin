@@ -68,6 +68,14 @@ export type MessageOptions = {
    * as `meta.parentVersionId` and persisted on the new engine version.
    */
   parentVersionIdOverride?: string | null;
+  /**
+   * Called once when the server has accepted this turn and the build stream is
+   * about to be read: from here the prompt lives in the thread. The send's
+   * promise resolves only when the whole build has finished, so a caller that
+   * holds a draft (the composer) uses this to release it right away. Never
+   * called for a refusal the server did not write down (`turnRecorded: false`).
+   */
+  onTurnAccepted?: () => void;
 };
 
 export type CreateChatLock = {

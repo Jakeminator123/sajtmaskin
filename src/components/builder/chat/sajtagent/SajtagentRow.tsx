@@ -20,6 +20,7 @@ import {
   describeInternalAgentTurn,
 } from "@/lib/openclaw/agent-message-kind";
 import type { OpenClawMessage as AgentMessage } from "@/lib/openclaw/openclaw-store";
+import { customerFacingBuildOutcome } from "@/lib/openclaw/post-build-digest";
 import { STREAMDOWN_PLAIN_COMPONENTS } from "../message-markdown";
 
 /** Agentens avatar: panelens Bot-ikon i builderns diskreta agentton. */
@@ -44,18 +45,34 @@ export function SajtagentRow({
 }) {
   if (classifyAgentMessage(msg) === "internal") {
     return (
+      // En tyst bildtext, inte ett kort: raden förklarar varför agenten tar
+      // ordet härnäst och ska inte tävla med svaret om uppmärksamheten.
       <div
-        className="text-muted-foreground bg-muted/40 inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-xs"
+        className="text-muted-foreground/80 flex items-center gap-1.5 px-1 text-[11px] leading-4"
         aria-live="polite"
         data-testid="sajtagent-status-row"
       >
-        <Bot className="text-brand-teal h-3.5 w-3.5" aria-hidden="true" />
+        <Bot className="text-brand-teal/80 size-3 shrink-0" aria-hidden="true" />
         <span>{describeInternalAgentTurn(msg.content)}</span>
       </div>
     );
   }
 
   const isUser = msg.role === "user";
+  // Byggresultatet bär versions-id:n för modellens skull. Kunden får beskedet
+  // utan dem, som en tyst rad under bygget det gäller.
+  const buildOutcome = isUser ? null : customerFacingBuildOutcome(msg.content);
+  if (buildOutcome) {
+    return (
+      <div
+        className="text-muted-foreground flex items-center gap-1.5 px-1 text-[11px] leading-4"
+        data-testid="sajtagent-build-outcome"
+      >
+        <Bot className="text-brand-teal/80 size-3 shrink-0" aria-hidden="true" />
+        <span>{buildOutcome}</span>
+      </div>
+    );
+  }
   return (
     <Message from={isUser ? "user" : "assistant"} data-testid="sajtagent-row" data-agent-role={msg.role}>
       <MessageContent className={isUser ? undefined : "w-full max-w-full"}>

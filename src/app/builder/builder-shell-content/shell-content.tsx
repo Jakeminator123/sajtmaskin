@@ -327,7 +327,6 @@ export function BuilderShellContent(vm: BuilderViewModel) {
         digestEnabled={vm.tipsEnabled}
       >
       <BuilderHeader
-        composerSettings={{ mode: composerMode, onModeChange: handleComposerModeChange, buildLocked: isInteractionLocked }}
         scaffoldMode={vm.scaffoldMode}
         scaffoldId={vm.scaffoldId}
         onScaffoldModeChange={vm.setScaffoldMode}
@@ -568,6 +567,7 @@ export function BuilderShellContent(vm: BuilderViewModel) {
             <ChatInterface
               chatId={vm.chatId}
               composerMode={composerMode}
+              onComposerModeChange={handleComposerModeChange}
               projectId={vm.mediaProjectId}
               initialPrompt={vm.initialPrompt}
               auditHandoff={vm.auditHandoff}

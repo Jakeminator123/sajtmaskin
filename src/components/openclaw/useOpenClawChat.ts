@@ -493,12 +493,14 @@ export function useOpenClawChat() {
           }
           const friendly =
             res.status === 404
-              ? "Sajtagent-tjansten svarar inte just nu (404). Kontrollera att dev-servern och OpenClaw-gatewayen ar igang."
+              ? process.env.NODE_ENV === "development"
+                ? "Sajtagenten svarar inte just nu (404). Kontrollera att dev-servern och OpenClaw-gatewayen är igång."
+                : "Sajtagenten svarar inte just nu (404). Försök igen om en stund."
               : res.status === 503
-                ? "Sajtagenten ar tillfalligt avstangd (503)."
+                ? "Sajtagenten är tillfälligt avstängd (503)."
                 : res.status >= 500
-                  ? `Sajtagenten kunde inte svara (${res.status}). Forsok igen om en stund.`
-                  : `Hm, jag fick ett fel (${res.status}). Forsok igen om en stund.`;
+                  ? `Sajtagenten kunde inte svara (${res.status}). Försök igen om en stund.`
+                  : `Hm, jag fick ett fel (${res.status}). Försök igen om en stund.`;
           updateAssistantMessage(
             placeholderId,
             detail ? `${friendly}\n\n${detail}` : friendly,
@@ -612,7 +614,7 @@ export function useOpenClawChat() {
         } else if (ownsTurn()) {
           updateAssistantMessage(
             placeholderId,
-            "Nagot gick fel. Kontrollera att Sajtagenten ar igaang.",
+            "Något gick fel och svaret kom inte fram. Försök igen om en stund.",
           );
         }
         const parsedEnd = parseOpenClawMessage(accumulated);

@@ -68,6 +68,17 @@ export interface SajtagentContextValue {
   /** Configured but temporarily unavailable is different from a disabled surface. */
   configured?: boolean;
   healthStatus?: "disabled" | "checking" | "ready" | "unavailable";
+  /**
+   * Fråga health en gång till när agenten räknats som otillgänglig. De
+   * automatiska försöken är få med flit (ingen bakgrundspollning); det här är
+   * användarens «försök igen» och gör ingenting medan en koll redan pågår.
+   */
+  recheckHealth?: () => void;
+  /**
+   * Den öppna chattens sparade agenthistorik har lästs in (eller kunde inte
+   * läsas). Innan dess vet tidslinjen inte om agenten redan har pratat här.
+   */
+  historyReady?: boolean;
   fastMode?: { enabled: boolean; setEnabled: (enabled: boolean) => void };
   messages: OpenClawMessage[];
   isStreaming: boolean;
@@ -87,6 +98,11 @@ type RepairWait = "pending" | "retryable-error";
 
 type QueuedBuildDigest = {
   receipt: BuilderVersionSavedDetail;
+  /**
+   * Builderns sista rad när versionen sparades: byggets eget kort. Resultatet
+   * hör hemma efter det, inte vid agentens åtgärd som startade bygget.
+   */
+  anchor: { messageId: string | null | undefined; index: number | undefined };
   scopeKey: string | null;
   customerTurnId: string | null;
   builderStreamNumber: number;
@@ -188,6 +204,30 @@ export function SajtagentProvider({
     if (chatId && fastModeReady) updateFastChat(chatId, enabled);
   }, [chatId, fastModeReady, updateFastChat]);
   const [healthStatus, setHealthStatus] = useState<NonNullable<SajtagentContextValue["healthStatus"]>>("disabled");
+  // De tre automatiska försöken tar slut inom några sekunder (kallstart,
+  // gateway som startar om). Utan en väg tillbaka förblev agenten «svarar inte
+  // just nu» tills sidan laddades om, trots att komposern säger «försök igen».
+  // Skrivs där statusen sätts, inte i en effekt: «kollar» och nästa
+  // «otillgänglig» kan hamna i samma rendering, och då skulle en effekt aldrig
+  // se mellanläget och knappen sluta fungera.
+  const healthStatusRef = useRef(healthStatus);
+  const applyHealthStatus = useCallback((status: NonNullable<SajtagentContextValue["healthStatus"]>) => {
+    healthStatusRef.current = status;
+    setHealthStatus(status);
+  }, []);
+  const recheckHealth = useCallback(() => {
+    if (healthStatusRef.current !== "unavailable") return;
+    healthStatusRef.current = "checking";
+    refreshHealth((previous) => previous + 1);
+  }, []);
+  useEffect(() => {
+    // Tillbaka i fliken: en ny omgång om agenten föll bort medan man var borta.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") recheckHealth();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [recheckHealth]);
 
   // Health: ytans aktivering + läs-/agera-grindarna. Samma best-effort som
   // panelen hade: ett misslyckat anrop lämnar agenten passiv. Anropet görs
@@ -206,7 +246,7 @@ export function SajtagentProvider({
       await Promise.resolve();
       if (cancelled) return;
       setConfigured(true);
-      if (attempts === 0) setHealthStatus("checking");
+      if (attempts === 0) applyHealthStatus("checking");
       attempts += 1;
       controller = new AbortController();
       timeoutTimer = setTimeout(() => controller?.abort(), 12_000);
@@ -218,14 +258,14 @@ export function SajtagentProvider({
           data.status === "ok" && data.readiness === "ready";
         setAvailable(ready);
         setFastModeSupported(ready && data?.fastModeSupported === true);
-        setHealthStatus(ready ? "ready" : "unavailable");
+        applyHealthStatus(ready ? "ready" : "unavailable");
         setDebugEnabled(ready && data?.debugEnabled === true);
         setEditEnabled(ready && data?.editEnabled === true);
         if (!ready && attempts < 3) retryTimer = setTimeout(() => void checkHealth(), attempts * 1_000);
       } catch {
         if (cancelled) return;
         setAvailable(false);
-        setHealthStatus("unavailable");
+        applyHealthStatus("unavailable");
         setDebugEnabled(false);
         setEditEnabled(false);
         if (attempts < 3) retryTimer = setTimeout(() => void checkHealth(), attempts * 1_000);
@@ -240,7 +280,7 @@ export function SajtagentProvider({
       clearTimeout(timeoutTimer);
       controller?.abort();
     };
-  }, [setDebugEnabled, setEditEnabled, healthRevision]);
+  }, [setDebugEnabled, setEditEnabled, healthRevision, applyHealthStatus]);
 
   // Beständig historik: fyll på storen när en chatt öppnas — först när ytan
   // bekräftats, så builderns egen laddning (projekt, versioner, filer) inte
@@ -257,15 +297,24 @@ export function SajtagentProvider({
   }, [chatId]);
   const scopeKey = useOpenClawStore((s) => s.scopeKey);
   const scopeMatchesChat = Boolean(chatId && scopeKey.endsWith(`::${chatId}`));
+  const [historyReadyFor, setHistoryReadyFor] = useState<string | null>(null);
   useEffect(() => {
     if (!chatId || !available || !scopeMatchesChat) return;
+    let cancelled = false;
     void hydrateAgentHistory(
       chatId,
       () =>
         chatIdRef.current === chatId &&
         useOpenClawStore.getState().scopeKey.endsWith(`::${chatId}`),
-    );
+    ).finally(() => {
+      // Klart även när läsningen misslyckades: då finns ingen historik att vänta på.
+      if (!cancelled) setHistoryReadyFor(chatId);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [chatId, available, scopeMatchesChat]);
+  const historyReady = Boolean(chatId && historyReadyFor === chatId);
 
   // Befogenheter per chatt (default-på för en ny builderchatt, se
   // `persist-openclaw-powers.ts`). Samma ordningsvakt som historiken: scope-
@@ -328,6 +377,7 @@ export function SajtagentProvider({
   // hämtningar för samma svar medan den första pågår.
   const handledReadIdsRef = useRef<Set<string>>(new Set());
   const inFlightReadIdRef = useRef<string | null>(null);
+  const [readSettled, bumpReadSettled] = useState(0);
   const readRoundsRef = useRef<{ userMessageId: string | null; rounds: number; limitSent: boolean }>({
     userMessageId: null,
     rounds: 0,
@@ -419,7 +469,12 @@ export function SajtagentProvider({
       } catch {
         // tomt → turen säger att inget kunde läsas
       } finally {
-        if (inFlightReadIdRef.current === last.id) inFlightReadIdRef.current = null;
+        if (inFlightReadIdRef.current === last.id) {
+          inFlightReadIdRef.current = null;
+          // Byggkommentaren väntade på den här hämtningen. Avbryts den utan
+          // att en tur skickas ändras inget annat som väcker kommentaren.
+          bumpReadSettled((count) => count + 1);
+        }
       }
       if (cancelled || chatIdRef.current !== chatId || !useOpenClawStore.getState().scopeKey.endsWith(`::${chatId}`)) return;
       const turn = buildReadFilesTurn(selectRequestedFiles(files, action.paths));
@@ -456,12 +511,22 @@ export function SajtagentProvider({
     stream.activeVersionIsLatest = activeVersionIsLatest;
     stream.activeVersionStatus = activeVersionStatus;
   }, [chatId, isAnyStreaming, activeVersionId, activeVersionIsLatest, activeVersionStatus]);
+  // Senaste värden för lyssnaren nedan, som registreras en gång.
+  const savedBuildContext = useRef({ lastBuilderMessageId, builderMessageCount, digestEnabled });
+  useEffect(() => {
+    savedBuildContext.current = { lastBuilderMessageId, builderMessageCount, digestEnabled };
+  }, [lastBuilderMessageId, builderMessageCount, digestEnabled]);
   useEffect(() => {
     const onSaved = (event: Event) => {
       const receipt = (event as CustomEvent<BuilderVersionSavedDetail>).detail;
       if (!receipt?.versionId || !receipt.chatId) return;
       const key = digestKey(receipt);
       if (completedDigests.current.has(key)) return;
+      const context = savedBuildContext.current;
+      // Ett eget bygge med kommentaren avstängd ska aldrig rapporteras. Förut
+      // köades det ändå, och när inställningen slogs på kom ett resultat för
+      // varje tidigare bygge i sessionen på en gång.
+      if (!receipt.actionId && !context.digestEnabled) return;
       const live = useOpenClawStore.getState();
       const scopeKey = live.scopeKey.endsWith(`::${receipt.chatId}`) ? live.scopeKey : null;
       if (scopeKey && receipt.actionId && receipt.turnId) {
@@ -469,6 +534,7 @@ export function SajtagentProvider({
       }
       const entry: QueuedBuildDigest = {
         receipt, scopeKey,
+        anchor: { messageId: context.lastBuilderMessageId, index: context.builderMessageCount },
         customerTurnId: receipt.turnId ?? (scopeKey ? latestCustomerTurnId(live.messages) : null),
         builderStreamNumber: builderStream.current.number,
         status: null, attempts: 0, repairChecks: 0, retryAt: 0,
@@ -491,6 +557,10 @@ export function SajtagentProvider({
 
   useEffect(() => {
     if (isAnyStreaming || agentStreaming || digestInFlight.current) return;
+    // Agenten hämtar filer för att svara på en fråga (effekten ovan körs
+    // först). En byggkommentar här lade en ny rad sist, vilket avbröt
+    // hämtningen: frågan blev aldrig besvarad. Kommentaren väntar på svaret.
+    if (inFlightReadIdRef.current) return;
     const live = useOpenClawStore.getState();
     if (live.isStreaming || !chatId || !live.scopeKey.endsWith(`::${chatId}`)) return;
     const currentCustomer = latestCustomerTurnId(live.messages);
@@ -529,7 +599,6 @@ export function SajtagentProvider({
         savedVersionId: receipt.versionId,
       }).kind === "digest";
       const reportOutcome = () => {
-        const owner = live.messages.find((message) => message.id === receipt.actionId);
         const row: OpenClawMessage = {
           id: `build-outcome:${receipt.versionId}`,
           role: "assistant", kind: "chat", timestamp: Date.now(),
@@ -537,8 +606,10 @@ export function SajtagentProvider({
           builderTarget: { chatId, versionId: receipt.versionId },
           turnId: receipt.turnId,
           originatingTurnId: receipt.turnId,
-          anchorBuilderMessageId: owner?.anchorBuilderMessageId ?? lastBuilderMessageId,
-          anchorBuilderMessageIndex: owner?.anchorBuilderMessageIndex ?? builderMessageCount,
+          // Efter byggets egna rader. Förut ärvde raden ankaret från agentens
+          // åtgärd och hamnade ovanför prompten och byggkortet den beskriver.
+          anchorBuilderMessageId: entry.anchor.messageId ?? lastBuilderMessageId,
+          anchorBuilderMessageIndex: entry.anchor.index ?? builderMessageCount,
         };
         useOpenClawStore.getState().addMessage(row);
         void persistAgentMessages(chatId, [row]);
@@ -633,6 +704,7 @@ export function SajtagentProvider({
   }, [
     chatId, activeVersionId, activeVersionStatus, activeVersionRepairObservation, activeVersionIsLatest, isAnyStreaming,
     digestEnabled, agentStreaming, visibleDigests, latestCustomer, lastBuilderMessageId, builderMessageCount,
+    readSettled,
   ]);
 
   const value = useMemo<SajtagentContextValue>(
@@ -640,6 +712,8 @@ export function SajtagentProvider({
       available,
       configured,
       healthStatus,
+      recheckHealth,
+      historyReady,
       fastMode: fastModeReady && chatId
         ? { enabled: fastChats.has(chatId), setEnabled: setFastMode }
         : undefined,
@@ -651,7 +725,7 @@ export function SajtagentProvider({
       armedMandate,
       campaignScript,
     }),
-    [available, configured, healthStatus, chatId, fastModeReady, fastChats, setFastMode, chat.messages, chat.isStreaming, chat.stop, chat.clearConversation, send, armedMandate, campaignScript],
+    [available, configured, healthStatus, recheckHealth, historyReady, chatId, fastModeReady, fastChats, setFastMode, chat.messages, chat.isStreaming, chat.stop, chat.clearConversation, send, armedMandate, campaignScript],
   );
 
   return (

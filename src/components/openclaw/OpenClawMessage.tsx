@@ -129,6 +129,29 @@ const armedSendAttempts = new Map<string, ArmedSendAttempt>();
 
 /** Same idempotency for direct builds (`start_build`). */
 const consumedStartBuilds = new Set<string>();
+/**
+ * Senaste körningen per byggkort, automatisk eller manuell. Ett bygge tar
+ * minuter och kortet kan monteras om under tiden; det omonterade kortet läser
+ * sitt läge här och får veta hur körningen slutade. Uppdragets budget ägs
+ * fortsatt av `missionAutoRuns`.
+ */
+type StartBuildRun = { state: "running" | "done" | "failed"; error: string | null; finished: Promise<void> };
+const startBuildRuns = new Map<string, StartBuildRun>();
+
+function trackStartBuildRun(messageId: string, result: Promise<AgentActionResult>): void {
+  const run: StartBuildRun = { state: "running", error: null, finished: Promise.resolve() };
+  run.finished = result.then(
+    (outcome) => {
+      run.state = outcome.ok ? "done" : "failed";
+      run.error = outcome.ok ? null : outcome.error;
+    },
+    () => {
+      run.state = "failed";
+      run.error = "Åtgärden kunde inte köras.";
+    },
+  );
+  startBuildRuns.set(messageId, run);
+}
 const registryChoiceInFlight = new Set<string>();
 const resolvedRegistryChoices = new Map<string, "sent" | "declined">();
 
@@ -223,6 +246,7 @@ export function resetOpenClawActionLedgersForTests(): void {
   consumedArmedSends.clear();
   armedSendAttempts.clear();
   consumedStartBuilds.clear();
+  startBuildRuns.clear();
   registryChoiceInFlight.clear();
   resolvedRegistryChoices.clear();
   missionAutoRuns.clear();
@@ -253,8 +277,12 @@ function armedReplyAllowsBuild(messages: readonly Msg[], messageId: string): boo
   return true;
 }
 
-/** Swedish status for a builder send that did not run (`SendMessageOutcome`). */
-function describeRejectedOutcome(outcome: SendMessageOutcome): string | null {
+/**
+ * Swedish status for a builder send that did not run (`SendMessageOutcome`).
+ * `accepted` = the builder had already taken the turn (`onTurnAccepted`), so an
+ * abort or failure happened DURING the build, not before it.
+ */
+function describeRejectedOutcome(outcome: SendMessageOutcome, accepted = false): string | null {
   switch (outcome.status) {
     case "started":
     case "settled":
@@ -262,9 +290,11 @@ function describeRejectedOutcome(outcome: SendMessageOutcome): string | null {
     case "rejected":
       return `Buildern tog inte emot bygget (${outcome.reason}).`;
     case "aborted":
-      return "Bygget avbröts innan det startade.";
+      return accepted ? "Bygget avbröts." : "Bygget avbröts innan det startade.";
     case "failed":
-      return `Bygget kunde inte startas: ${outcome.message}`;
+      return accepted
+        ? `Bygget misslyckades: ${outcome.message}`
+        : `Bygget kunde inte startas: ${outcome.message}`;
   }
 }
 
@@ -998,6 +1028,12 @@ async function sendViaBuilderBridge(
     buildOrder?: AgentBuildOrder | null;
     expectedTarget?: OpenClawBuilderTarget | null;
     onDispatch?: () => void;
+    /**
+     * The builder has accepted the turn and started building. The promise
+     * below resolves only when the whole build is over, so a card that says
+     * «startat» must not wait for it.
+     */
+    onAccepted?: () => void;
   } = {},
 ): Promise<{ ok: true; outcome: SendMessageOutcome } | { ok: false; error: string }> {
   const wait = await waitForBuilderSend({
@@ -1052,9 +1088,10 @@ async function sendViaBuilderBridge(
     // Låt den vanliga sendMessage-vägen sätta bas + latest-known så dess
     // befintliga stale-base-grind fortsätter gälla.
     options.onDispatch?.();
-    const outcome = await liveBridge.sendMessage(text, promptSource || options.buildOrder ? {
+    const outcome = await liveBridge.sendMessage(text, promptSource || options.buildOrder || options.onAccepted ? {
       ...(promptSource && { promptSource }),
       ...(options.buildOrder && { buildOrder: options.buildOrder }),
+      ...(options.onAccepted && { onTurnAccepted: options.onAccepted }),
     } : undefined);
     return { ok: true, outcome };
   } catch {
@@ -1116,11 +1153,17 @@ function OpenClawFillTextFieldCard({
     try {
       const buildOrder = resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId);
       recordOpenClawPreparedFill(action, buildOrder);
+      let accepted = false;
       const result = await sendViaBuilderBridge(action.value, {
         buildOrder,
         expectedTarget: targetRef.current,
         isCancelled: () =>
           !mountedRef.current || useOpenClawStore.getState().scopeKey !== scopeKeyRef.current,
+        // Kvittot visas när buildern tagit emot turen, inte när bygget är klart.
+        onAccepted: () => {
+          accepted = true;
+          if (mountedRef.current) setActionState("sent");
+        },
       });
       if (!mountedRef.current) return;
       if (!result.ok) {
@@ -1128,7 +1171,7 @@ function OpenClawFillTextFieldCard({
         setActionError(result.error);
         return;
       }
-      const rejection = describeRejectedOutcome(result.outcome);
+      const rejection = describeRejectedOutcome(result.outcome, accepted);
       if (rejection) {
         setActionState("failed");
         setActionError(rejection);
@@ -1734,16 +1777,22 @@ function OpenClawStartBuildCard({
   const autoRunKey = `start_build:${messageId}`;
   const autoRun = useLatchedAutoRun(autoRunKey, autoRunNow);
   const [state, setState] = useState<"pending" | "sending" | "sent" | "failed">(() => {
-    if (consumedStartBuilds.has(messageId)) return "sent";
+    // Senaste körningen vinner: ett lyckat nytt försök efter ett misslyckat
+    // automatiskt bygge ska inte visa det gamla felet efter en ommontering.
+    const run = startBuildRuns.get(messageId);
+    if (run?.state === "failed") return "failed";
+    if (run?.state === "done" || consumedStartBuilds.has(messageId)) return "sent";
+    if (run) return "sending";
     const attempt = missionAutoRuns.get(autoRunKey);
     if (attempt) {
       return attempt.state === "done" ? "sent" : attempt.state === "failed" ? "failed" : "sending";
     }
     return autoRun ? "sending" : "pending";
   });
-  const [error, setError] = useState<string | null>(
-    () => missionAutoRuns.get(autoRunKey)?.error ?? null,
-  );
+  const [error, setError] = useState<string | null>(() => {
+    const run = startBuildRuns.get(messageId);
+    return run ? run.error : missionAutoRuns.get(autoRunKey)?.error ?? null;
+  });
   const approveInFlightRef = useRef(false);
   const mountedRef = useRef(true);
   const scopeKeyRef = useRef(useOpenClawStore.getState().scopeKey);
@@ -1759,7 +1808,7 @@ function OpenClawStartBuildCard({
     };
   }, []);
 
-  const startBuild = async (automatic: boolean): Promise<AgentActionResult> => {
+  const runStartBuild = async (automatic: boolean): Promise<AgentActionResult> => {
     const prompt = actionRef.current.prompt;
     const scopeKey = scopeKeyRef.current;
     // An automatic build belongs to the message and survives a remount; what
@@ -1782,6 +1831,7 @@ function OpenClawStartBuildCard({
     const trackedMissionTurnId = automatic ? (mission?.turnId ?? null) : null;
     const buildOrder = resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId, actionRef.current.references);
     if (getBuilderBridge()) {
+      let accepted = false;
       const result = await sendViaBuilderBridge(prompt, {
         buildOrder,
         expectedTarget: targetRef.current,
@@ -1791,11 +1841,21 @@ function OpenClawStartBuildCard({
         onDispatch: () => {
           if (trackedMissionTurnId) markMissionAwaitingResult(trackedMissionTurnId, scopeKey, undefined, messageId);
         },
+        // Bryggans löfte löser först när hela bygget är klart. Kortet stod
+        // därför på «Skickar till buildern…» under bygget och sa «startat»
+        // först när det var över. Builderns mottagande är startkvittot.
+        onAccepted: () => {
+          accepted = true;
+          consumedStartBuilds.add(messageId);
+          if (mountedRef.current) setState("sent");
+        },
       });
       // The bridge resolves with the builder's own verdict (`SendMessageOutcome`):
       // a refusal (credits, stale base, F3 gate) must not read as «started».
-      const rejection = result.ok ? describeRejectedOutcome(result.outcome) : result.error;
+      const rejection = result.ok ? describeRejectedOutcome(result.outcome, accepted) : result.error;
       if (rejection) {
+        // Avbrutet eller misslyckat efter start: kortet går att försöka om.
+        if (accepted) consumedStartBuilds.delete(messageId);
         if (trackedMissionTurnId) clearMissionAwaitingResult(trackedMissionTurnId);
         return { ok: false, error: rejection };
       }
@@ -1834,10 +1894,34 @@ function OpenClawStartBuildCard({
     }
     return { ok: false, error: "Send-knappen blev aldrig klar (composern kan vara upptagen)." };
   };
+  // Varje körning, automatisk eller manuell, bokförs så att ett omonterat
+  // kort kan läsa läget och få veta hur den slutade.
+  const startBuild = (automatic: boolean): Promise<AgentActionResult> => {
+    const result = runStartBuild(automatic);
+    trackStartBuildRun(messageId, result);
+    return result;
+  };
 
   // The run is keyed on the message (`beginMissionAutoRun`): a remount finds
   // the same attempt instead of starting a second build or drawing twice from
   // the mission's budget.
+  // Monterat om under ett pågående bygge (automatiskt eller manuellt): lyssna
+  // på just den körningen, så ett avbrott eller fel efter starten når kortet
+  // i stället för att det står kvar på «startat» utan «Försök igen».
+  useEffect(() => {
+    const run = startBuildRuns.get(messageId);
+    if (!run || run.state !== "running") return;
+    let mounted = true;
+    void run.finished.then(() => {
+      if (!mounted || startBuildRuns.get(messageId) !== run) return;
+      setState(run.state === "done" ? "sent" : "failed");
+      setError(run.error);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [messageId]);
+
   useEffect(() => {
     if (!autoRun) return;
     if (consumedStartBuilds.has(messageId)) return;

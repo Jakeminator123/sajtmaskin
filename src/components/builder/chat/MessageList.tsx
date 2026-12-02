@@ -56,6 +56,7 @@ import {
 } from "@/lib/builder/types";
 import type { EngineVersionLifecycleStage } from "@/lib/db/engine-version-lifecycle";
 import { buildUnifiedTimeline } from "@/lib/builder/unified-timeline";
+import { hasAgentBuildOrderPart } from "@/lib/openclaw/agent-build-order";
 import { usePreviewVisibleVersion } from "@/lib/builder/preview-visible-version";
 
 /**
@@ -218,7 +219,11 @@ const MessageListComponent = ({
   const feedbackReady = previewShowsVersion || !previewForThisChat || feedbackLatched;
   const agentMessages = agentMessagesProp ?? sajtagent?.messages ?? NO_AGENT_MESSAGES;
   const agentStreaming = agentStreamingProp ?? sajtagent?.isStreaming ?? false;
-  const showAgentIntro = Boolean(chatId && sajtagent?.available && agentMessages.length === 0);
+  // Hälsningen väntar på att sparad historik lästs in: annars blinkar den till
+  // i en chatt där agenten redan har pratat, och byts sedan mot samtalet.
+  const showAgentIntro = Boolean(
+    chatId && sajtagent?.available && sajtagent.historyReady !== false && agentMessages.length === 0,
+  );
   const isIntegrations = lifecycleStage === "integrations";
   const messages = useMemo(() => externalMessages.map(toAIElementsFormat), [externalMessages]);
   const timeline = useMemo(
@@ -634,8 +639,13 @@ const MessageListComponent = ({
           const isF3KickPrompt = Boolean(rawMessage && isF3KickPromptMessage(rawMessage));
           const isAuditPrompt = Boolean(rawMessage && isAuditPromptMessage(rawMessage));
           const isKostnadsfriPrompt = Boolean(rawMessage && isKostnadsfriPromptMessage(rawMessage));
+          // Prompten Sajtagenten skrev till byggmotorn: kunden skrev frågan
+          // ovanför, inte den här texten, så den får ingen användarbubbla.
+          const isAgentBuildOrder = Boolean(
+            rawMessage && rawMessage.role === "user" && hasAgentBuildOrderPart(rawMessage.uiParts),
+          );
           const isSyntheticSystemPrompt =
-            isAutoRepairPrompt || isF3KickPrompt || isAuditPrompt || isKostnadsfriPrompt;
+            isAutoRepairPrompt || isF3KickPrompt || isAuditPrompt || isKostnadsfriPrompt || isAgentBuildOrder;
           const isRepairInProgress = Boolean(messages[messageIndex + 1]?.isStreaming);
 
           return (
@@ -803,6 +813,12 @@ const MessageListComponent = ({
                     content={textContent}
                     label="Byggunderlag från era svar"
                     icon={ClipboardList}
+                  />
+                ) : isAgentBuildOrder ? (
+                  <HandoffPromptMessageRow
+                    content={textContent}
+                    label="Sajtagentens byggorder"
+                    icon={Bot}
                   />
                 ) : (
                   <CollapsibleUserMessage content={textContent} />

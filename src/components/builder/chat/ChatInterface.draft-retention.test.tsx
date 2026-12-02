@@ -10,7 +10,7 @@
  * Mounting ChatInterface pulls in heavy builder dependencies, so the ones that
  * need a browser runtime are mocked (same pattern as the base-badge test).
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 import { savePendingBuilderDraft } from "@/lib/builder/pending-builder-draft";
@@ -73,6 +73,37 @@ describe("ChatInterface draft retention", () => {
   it("clears the draft once a generation actually started", async () => {
     const textarea = await typeAndSend({ status: "started", via: "stream" });
     await waitFor(() => expect(textarea.value).toBe(""));
+  });
+
+  // Ett bygge tar minuter och `onSendMessage` löser först när det är klart.
+  // Förut låg den skickade texten kvar i en låst ruta hela den tiden, så det
+  // gick varken att se att den gått iväg eller att fråga Sajtagenten under bygget.
+  it("releases the draft and unlocks the input as soon as the server accepts the turn", async () => {
+    let finishBuild: (outcome: SendMessageOutcome) => void = () => {};
+    let accept: (() => void) | undefined;
+    const onSendMessage = vi.fn((_message: string, options?: { onTurnAccepted?: () => void }) => {
+      accept = options?.onTurnAccepted;
+      return new Promise<SendMessageOutcome>((resolve) => { finishBuild = resolve; });
+    });
+    render(<ChatInterface chatId="chat_1" onSendMessage={onSendMessage} />);
+    const textarea = screen.getByLabelText("Skriv en uppdatering") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: DRAFT } });
+    fireEvent.click(screen.getByRole("button", { name: "Skicka" }));
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledTimes(1));
+
+    // Innan servern svarat: utkastet ligger kvar och rutan är låst.
+    expect(textarea.value).toBe(DRAFT);
+    expect(textarea.disabled).toBe(true);
+
+    act(() => accept?.());
+    expect(textarea.value).toBe("");
+    expect(textarea.disabled).toBe(false);
+
+    // Det användaren skriver under bygget är nästa meddelande och rörs inte
+    // när bygget till slut blir klart.
+    fireEvent.change(textarea, { target: { value: "Hur går det?" } });
+    await act(async () => { finishBuild({ status: "started", via: "stream" }); });
+    expect(textarea.value).toBe("Hur går det?");
   });
 
   // Bugbot on #610: a rejection the server DID write down leaves the prompt in

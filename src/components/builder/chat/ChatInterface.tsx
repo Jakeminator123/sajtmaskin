@@ -24,16 +24,16 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   AlertCircle,
+  ArrowUp,
   Bot,
-  ChevronDown,
   FileText,
   Globe,
   Hammer,
   ImageIcon,
   Layers,
   Loader2,
+  MousePointerClick,
   Plus,
-  Search,
   SearchX,
   SlidersHorizontal,
   Sparkles,
@@ -70,6 +70,7 @@ import { studioFirstBuildBrief } from "@/lib/openclaw/agent-history";
 import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
 import { appendAttachmentPrompt } from "@/lib/hooks/chat/helpers-attachments";
 import { SajtagentAvatar } from "./sajtagent/SajtagentAvatar";
+import { ComposerModeSwitch } from "./sajtagent/ComposerModeSwitch";
 import type { AuditComposerToken } from "@/lib/builder/audit-handoff";
 import { builderModeToggleClassName } from "@/lib/builder/icon-language";
 import { VoiceRecorder } from "@/components/forms/voice-recorder";
@@ -115,6 +116,8 @@ type MessageOptions = {
   promptSourceMeta?: PromptSourceMeta;
   /** OpenClaw prepared-prompt fast lane — see `prepared-prompt.ts`. */
   promptSource?: OpenClawPreparedPromptSource;
+  /** Servern har tagit emot turen (`MessageOptions` i `hooks/chat/types.ts`). */
+  onTurnAccepted?: () => void;
 };
 
 type InspectPointToken = {
@@ -177,6 +180,11 @@ function getExtensionFromDataUrl(dataUrl?: string): string {
 
 interface ChatInterfaceProps {
   composerMode?: ComposerMode;
+  /**
+   * Byter läge (Auto · Fråga · Bygg) från lägesväljaren intill Skicka. Utan
+   * den visas ingen väljare: läget ägs då av den som renderar komposern.
+   */
+  onComposerModeChange?: (mode: ComposerMode) => void;
   welcomeConversation?: boolean;
   queueUserBuild?: (chatId: string, text: string, options: MessageOptions) => boolean;
   onStopQueuedBuilds?: () => void;
@@ -288,6 +296,13 @@ function isFigmaUrl(url: string): boolean {
   }
 }
 
+/** Sekundära verktyg i raden som «Verktyg» fäller ut. */
+const COMPOSER_TOOL_BUTTON =
+  "border-border/70 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40";
+/** Runda ikonknappar i komposerns huvudrad. */
+const COMPOSER_ICON_BUTTON =
+  "border-border/70 bg-background/70 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex size-8 shrink-0 items-center justify-center rounded-full border transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40";
+
 const ROUTE_TONE_STYLE: Record<ComposerRouteTone, { icon: LucideIcon; text: string; iconClass: string }> = {
   neutral: { icon: Sparkles, text: "text-muted-foreground", iconClass: "text-muted-foreground" },
   agent: { icon: Bot, text: "text-foreground", iconClass: "text-brand-teal" },
@@ -298,6 +313,7 @@ const ROUTE_TONE_STYLE: Record<ComposerRouteTone, { icon: LucideIcon; text: stri
 export function ChatInterface({
   chatId,
   composerMode = "auto",
+  onComposerModeChange,
   welcomeConversation = false,
   queueUserBuild,
   onStopQueuedBuilds,
@@ -333,6 +349,11 @@ export function ChatInterface({
   const composerScope = useMemo(() => ({ key: videoScope }), [videoScope]);
   const [sendingScope, setSendingScope] = useState<typeof composerScope | null>(null);
   const isSending = sendingScope === composerScope;
+  // Frågan till Sajtagenten syns i tidslinjen direkt, men utkastet ligger kvar
+  // tills agenten tagit emot den (annars går en fråga som aldrig kom fram
+  // förlorad). Under den väntan ska texten inte se oskickad ut.
+  const [agentDispatchScope, setAgentDispatchScope] = useState<typeof composerScope | null>(null);
+  const agentDispatchPending = agentDispatchScope === composerScope;
   const activeComposerScopeRef = useRef(composerScope);
   activeComposerScopeRef.current = composerScope;
   const [preparedVideoScope, setPreparedVideoScope] = useState<string>();
@@ -524,6 +545,15 @@ export function ChatInterface({
       setFigmaUrl("");
       setFigmaInputOpen(false);
       setInspectPoints([]);
+    } else if (prevChatId !== chatId) {
+      // Markerade punkter pekar på element i den chattens förhandsvisning.
+      // I en annan chatt (eller en ny) skulle de följa med nästa byggprompt
+      // och peka på en sajt de inte hör till.
+      setInspectPoints((points) => {
+        const attached = new Set(points.map((point) => point.fileId).filter(Boolean));
+        if (attached.size > 0) setFiles((files) => files.filter((file) => !attached.has(file.id)));
+        return [];
+      });
     }
     lastChatIdRef.current = chatId;
   }, [chatId, setFigmaInputOpen]);
@@ -899,6 +929,36 @@ export function ChatInterface({
         return;
       }
       if (options.userBuild && !queued) clearMissionAwaitingResult();
+      // Utkastet släpps en gång: antingen när servern tagit emot turen, eller
+      // (för vägar utan det beskedet) när utskicket är klart.
+      let draftReleased = false;
+      const releaseDraft = () => {
+        if (draftReleased) return;
+        draftReleased = true;
+        // The fill was consumed by THIS send (tagged or not) — drop the marker
+        // unconditionally so a later send can't inherit it. Deliberately outside
+        // the clearDraft-branch (Bugbot): plan-läge skickar med clearDraft:false,
+        // och markören fick inte överleva dit — ett senare codegen-utskick med
+        // samma text ska ta normalvägen, inte ärva taggen.
+        if (openClawState.preparedFill) {
+          useOpenClawStore.getState().setPreparedFill(null);
+        }
+        if (activeComposerScopeRef.current !== composerScope) return;
+        if (options.clearDraft !== false) {
+          setPreparedVideoScope(undefined);
+          // Rutan är låst från utskicket till hit, så det som står i den är
+          // det som skickades.
+          setInput("");
+          setFiles([]);
+          setSelectedSource(undefined);
+          setFigmaUrl("");
+          setFigmaInputOpen(false);
+          setInspectPoints([]);
+        }
+        // Bygget tar minuter. Rutan ska vara fri under tiden, så att en fråga
+        // till Sajtagenten går att ställa medan byggmotorn arbetar.
+        setSendingScope((current) => current === composerScope ? null : current);
+      };
       if (queued) {
         onTurnSent?.();
       } else if (!chatId) {
@@ -911,9 +971,9 @@ export function ChatInterface({
         onTurnSent?.();
         let outcome: Awaited<ReturnType<typeof onSendMessage>>;
         try {
-          outcome = await onSendMessage(payload.finalMessage, msgOpts);
+          outcome = await onSendMessage(payload.finalMessage, { ...msgOpts, onTurnAccepted: releaseDraft });
         } catch (error) {
-          if (activeComposerScopeRef.current === composerScope) onTurnKept?.();
+          if (activeComposerScopeRef.current === composerScope && !draftReleased) onTurnKept?.();
           throw error;
         }
         // Utfallskontraktet (BB#shadcn-lane1): en avvisad tur som servern INTE
@@ -929,23 +989,7 @@ export function ChatInterface({
           return;
         }
       }
-      // The fill was consumed by THIS send (tagged or not) — drop the marker
-      // unconditionally so a later send can't inherit it. Deliberately outside
-      // the clearDraft-branch (Bugbot): plan-läge skickar med clearDraft:false,
-      // och markören fick inte överleva dit — ett senare codegen-utskick med
-      // samma text ska ta normalvägen, inte ärva taggen.
-      if (openClawState.preparedFill) {
-        useOpenClawStore.getState().setPreparedFill(null);
-      }
-      if (options.clearDraft !== false) {
-        setPreparedVideoScope(undefined);
-        setInput("");
-        setFiles([]);
-        setSelectedSource(undefined);
-        setFigmaUrl("");
-        setFigmaInputOpen(false);
-        setInspectPoints([]);
-      }
+      releaseDraft();
     } finally {
       setSendingScope((current) => current === composerScope ? null : current);
     }
@@ -1019,7 +1063,9 @@ export function ChatInterface({
       attachmentKinds: composerAttachmentKinds,
       // Samma regel som utskicket sätter `allowBuild` med: etiketten lovar
       // «ändrar inget» bara när agenten faktiskt inte får agera på texten.
-      agentCanAct: Boolean(chatId) && !sourceSelection && agentPowers.any && composerAllowsAgentBuild({ mode: composerMode, text }),
+      // En tur med läsbar bilaga går ut som läsuppdrag utan byggmedgivande.
+      agentCanAct: Boolean(chatId) && !sourceSelection && !hasAgentReadableAttachments &&
+        agentPowers.any && composerAllowsAgentBuild({ mode: composerMode, text }),
     });
   };
 
@@ -1041,6 +1087,8 @@ export function ChatInterface({
     const directSource = unselectedSourcePageUrl(trimmed, sourceSelection?.source);
     if (directSource) {
       revokeOpenClawBuildConsent();
+      // Läsaren bor i verktygsraden: fäll ut den så valet av text/bild syns.
+      setToolsOpen(true);
       sourcePagePanel.current?.read(directSource);
       return;
     }
@@ -1065,6 +1113,9 @@ export function ChatInterface({
     if (route === "blocked") {
       // Samma text som etiketten vid Skicka: vad som hände och vad man kan göra.
       toast(`${describeDecision(decision).hint} Utkastet finns kvar.`);
+      // «Försök igen om en stund» ska gå att göra: fråga health på nytt, så
+      // nästa klick på Skicka når agenten om den har kommit tillbaka.
+      if (decision.blockReason === "agent-unavailable") agent?.recheckHealth?.();
       return;
     }
     if (trimmed && agent && route === "agent") {
@@ -1092,6 +1143,9 @@ export function ChatInterface({
           return;
         }
       }
+      setAgentDispatchScope(composerScope);
+      const settleAgentDispatch = () =>
+        setAgentDispatchScope((current) => current === composerScope ? null : current);
       void agent.send(trimmed, {
         allowBuild: !restrictBuild && composerAllowsAgentBuild({ mode: composerMode, text: trimmed }),
         ...(!chatId ? { allowArming: false } : {}),
@@ -1102,6 +1156,7 @@ export function ChatInterface({
         } : undefined,
         proposalReference,
         onDispatchAccepted: () => {
+          settleAgentDispatch();
           if (activeComposerScopeRef.current === composerScope) {
             setInput((current) => current.trim() === trimmed ? "" : current);
             if (hasAgentReadableAttachments) setFiles([]);
@@ -1109,7 +1164,9 @@ export function ChatInterface({
             onTurnSent?.();
           }
         },
-      }).catch(() => toast("Sajtagenten kunde inte ta emot frågan. Ditt utkast finns kvar."));
+      }).catch(() => toast("Sajtagenten kunde inte ta emot frågan. Ditt utkast finns kvar."))
+        // Aldrig mottagen (eller klar): utkastet är ett vanligt utkast igen.
+        .finally(settleAgentDispatch);
       return;
     }
     if (builderLocked && !canQueueUserBuild) {
@@ -1137,6 +1194,12 @@ export function ChatInterface({
   const handleTextContentReady = async (content: string, filename: string) => {
     const trimmedContent = content.trim();
     if (!trimmedContent) return;
+    // Textuppladdningen skickar alltid till byggmotorn. I Fråga-läget lovar
+    // etiketten «ändrar inget», så där startar den inget bygge.
+    if (composerMode === "agent") {
+      toast("Läget Fråga ändrar inte sajten. Välj Auto eller Bygg för att använda texten i ett bygge.");
+      return;
+    }
     const baseMessage = `Use the following content from "${filename}" as source text:\n\n${trimmedContent}`;
     await sendMessagePayload(baseMessage);
   };
@@ -1166,11 +1229,17 @@ export function ChatInterface({
     });
   };
 
+  const currentDecision = resolveDecisionFor(input.trim());
   const routeDescription = resolveVideoGenerationIntent(input, files)
     ? { tone: "agent" as const, label: "Skapa video", hint: "Välj startbild och godkänn priset för videon." }
     : unselectedSourcePageUrl(input, sourceSelection?.source)
     ? { tone: "agent" as const, label: "Läser en webbsida", hint: "Välj det textstycke eller den bild du vill använda." }
-    : describeDecision(resolveDecisionFor(input.trim()), !input.trim() && !hasComposerAttachments, input.trim());
+    : describeDecision(currentDecision, !input.trim() && !hasComposerAttachments, input.trim());
+  // Agenten föll bort (kallstart, omstart): ge en synlig väg att försöka igen
+  // i stället för ett besked som bara går att följa genom att ladda om sidan.
+  const canRetryAgent = routeDescription.tone === "blocked" &&
+    currentDecision.blockReason === "agent-unavailable" && Boolean(agent?.recheckHealth);
+  const agentRechecking = agent?.healthStatus === "checking";
   const routeStyle = ROUTE_TONE_STYLE[routeDescription.tone];
   const RouteIcon = routeStyle.icon;
 
@@ -1192,7 +1261,7 @@ export function ChatInterface({
   useEffect(() => () => publishWelcomeComposer(null), []);
 
   return (
-    <div className="border-border bg-background border-t p-4">
+    <div className="border-border bg-background border-t px-3 pt-3 pb-2.5">
       {agentAvailable && !avatarElsewhere ? <SajtagentAvatar key={chatId} /> : null}
       {clarification && clarification.chatId === chatId && clarification.text === input.trim() && (
         <p role="status" className="px-4 py-2 text-sm">{clarification.question}</p>
@@ -1235,7 +1304,7 @@ export function ChatInterface({
         onSubmit={handleSubmit}
         disabled={inputDisabled}
         allowEmptySubmit={Boolean(auditHandoff && !chatId)}
-        className="border-border/80 bg-background focus-within:border-brand-blue/50 focus-within:ring-brand-blue/10 overflow-hidden rounded-2xl border shadow-[0_8px_30px_-18px_rgba(0,0,0,0.35)] transition-[border-color,box-shadow] focus-within:ring-2"
+        className="border-border/80 bg-card/60 focus-within:border-brand-blue/50 focus-within:ring-brand-blue/10 rounded-[1.25rem] border shadow-[0_8px_30px_-18px_rgba(0,0,0,0.35)] transition-[border-color,box-shadow] focus-within:ring-2"
       >
         {(isFigmaInputOpen || figmaUrl.trim()) && (
           <div className="space-y-2 px-3 pb-2">
@@ -1382,11 +1451,14 @@ export function ChatInterface({
             </div>
           </div>
         )}
-        <PromptInputBody className="px-3 pt-3 pb-2">
+        <PromptInputBody className="flex-col items-stretch gap-2 px-3.5 pt-3 pb-1">
           {sourceSelection && (
-            <div className="mb-2 flex items-start gap-2 text-xs">
-              <span className="min-w-0 flex-1 break-all">Vald källa {sourceSelection.source.url}</span>
-              <button type="button" className="underline" onClick={() => {
+            <div className="border-border/70 bg-muted/40 flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs">
+              <Globe className="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate" title={sourceSelection.source.url}>
+                Vald källa {sourceSelection.source.url}
+              </span>
+              <button type="button" className="text-muted-foreground hover:text-foreground shrink-0 underline underline-offset-2" onClick={() => {
                 if (sourceSelection.imageId) setFiles((current) => current.filter((file) => file.id !== sourceSelection.imageId));
                 setSelectedSource(undefined);
               }}>Ta bort källan</button>
@@ -1398,50 +1470,38 @@ export function ChatInterface({
             placeholder={
               chatId
                 ? agentAvailable
-                  ? "Fråga Sajtagenten eller beskriv en ändring... (Enter för att skicka)"
-                  : "Skriv en uppdatering... (Enter för att skicka)"
-                : "Beskriv vad du vill bygga... (Enter för att skicka)"
+                  ? "Fråga eller beskriv en ändring…"
+                  : "Beskriv en ändring…"
+                : "Beskriv vad du vill bygga…"
             }
             aria-label={chatId ? "Skriv en uppdatering" : "Beskriv vad du vill bygga"}
             autoComplete="off"
             disabled={inputDisabled}
-            className="text-foreground placeholder:text-muted-foreground/70 min-h-20 border-0 px-1 py-1 text-[15px] leading-6 shadow-none focus-visible:ring-0 sm:min-h-24"
+            minRows={2}
+            maxRows={8}
+            aria-busy={agentDispatchPending || undefined}
+            className={cn(
+              "text-foreground placeholder:text-muted-foreground/70 border-0 px-0.5 py-0.5 text-[15px] leading-6 shadow-none transition-opacity focus-visible:ring-0",
+              agentDispatchPending && "opacity-50",
+            )}
           />
         </PromptInputBody>
-        <PromptInputFooter className="border-border/60 bg-muted/20 flex-col items-stretch gap-2 px-3 py-2.5">
+        <PromptInputFooter className="flex-col items-stretch gap-2 border-t-0 px-2.5 pt-1 pb-2.5">
           {showPreparingPrompt && (
-            <div className="text-muted-foreground flex items-center gap-2 text-xs">
+            <div className="text-muted-foreground flex items-center gap-2 px-1 text-xs">
               <Loader2 className="size-3.5 animate-spin" />
               {initBriefStatus ?? "Förbereder prompt..."}
             </div>
           )}
-          {agentStreaming && agent ? (
-            <div
-              className="text-muted-foreground flex items-center justify-between gap-2 text-xs"
-              data-testid="composer-agent-streaming"
-              aria-live="polite"
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                Sajtagenten svarar…
-              </span>
-              <button
-                type="button"
-                onClick={agent.stop}
-                className="border-border/70 hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none"
-                aria-label="Stoppa Sajtagenten"
-              >
-                <Square className="size-3" aria-hidden="true" />
-                Stoppa
-              </button>
-            </div>
-          ) : null}
           <div
             id={toolsRowId}
             role="group"
             aria-label="Fler verktyg"
             hidden={!toolsOpen}
-            className={cn("flex-wrap items-center gap-1.5", toolsOpen ? "flex" : "hidden")}
+            className={cn(
+              "border-border/60 bg-muted/30 flex-wrap items-center gap-1.5 rounded-xl border p-1.5",
+              toolsOpen ? "flex" : "hidden",
+            )}
             data-testid="composer-tools"
           >
             {/* "Avancerat"-popovern togs bort 2026-07-31; sedan 2026-11-11
@@ -1451,7 +1511,7 @@ export function ChatInterface({
               type="button"
               onClick={() => void handlePlanRequest()}
               disabled={inputDisabled || builderLocked || !input.trim()}
-              className="border-border/70 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
+              className={COMPOSER_TOOL_BUTTON}
               title="Gör en plan eller PRD innan kod"
             >
               <FileText className="size-3" />
@@ -1461,7 +1521,7 @@ export function ChatInterface({
               type="button"
               onClick={() => void handlePromptAssist()}
               disabled={inputDisabled || promptAssistBusy || !input.trim()}
-              className="border-border/70 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
+              className={COMPOSER_TOOL_BUTTON}
               title="Rätta och strukturera utkastet utan att skicka"
             >
               {promptAssistBusy ? (
@@ -1499,7 +1559,7 @@ export function ChatInterface({
                   type="button"
                   onClick={() => setIsMediaDrawerOpen(true)}
                   disabled={inputDisabled}
-                  className="border-border/70 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50"
+                  className={COMPOSER_TOOL_BUTTON}
                   title="Öppna mediabibliotek"
                 >
                   <ImageIcon className="size-3" />
@@ -1509,7 +1569,7 @@ export function ChatInterface({
                   type="button"
                   onClick={() => setIsTextUploaderOpen(true)}
                   disabled={inputDisabled}
-                  className="border-border/70 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-lg border px-2 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50"
+                  className={COMPOSER_TOOL_BUTTON}
                   title="Lägg till text eller PDF"
                 >
                   <FileText className="size-3" />
@@ -1531,22 +1591,26 @@ export function ChatInterface({
                 disabled={inputDisabled}
               />
             ) : null}
+            <SourcePagePanel
+              ref={sourcePagePanel}
+              // Egen nyckel: röstinspelaren intill byter också nyckel per chatt.
+              key={`source:${chatId ?? "new-chat"}`}
+              variant="composer"
+              chatId={chatId}
+              projectId={projectId}
+              disabled={inputDisabled || hasUploading}
+              importImage={mediaEnabled}
+              onUse={(source, image) => {
+                if (sourceSelection?.imageId) setFiles((current) => current.filter((file) => file.id !== sourceSelection.imageId));
+                setSelectedSource({ chatId, source, imageId: image?.id });
+                if (image) handleMediaSelect(image);
+              }}
+            />
           </div>
-          <div className="flex flex-wrap items-end gap-2">
-            <PromptInputTools className="flex-wrap items-end gap-1.5">
-              <SourcePagePanel
-                ref={sourcePagePanel}
-                key={chatId ?? "new-chat"}
-                chatId={chatId}
-                projectId={projectId}
-                disabled={inputDisabled || hasUploading}
-                importImage={mediaEnabled}
-                onUse={(source, image) => {
-                  if (sourceSelection?.imageId) setFiles((current) => current.filter((file) => file.id !== sourceSelection.imageId));
-                  setSelectedSource({ chatId, source, imageId: image?.id });
-                  if (image) handleMediaSelect(image);
-                }}
-              />
+          {/* En rad: bilaga, markera, verktyg, läge och Skicka. Allt sekundärt
+              ligger bakom «Verktyg», så raden håller på 390 px. */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <PromptInputTools className="flex-wrap items-center gap-1.5">
               {mediaEnabled && (
                 <FileUploadZone
                   projectId={projectId ?? null}
@@ -1556,6 +1620,7 @@ export function ChatInterface({
                   }}
                   disabled={inputDisabled}
                   compact
+                  iconOnly
                 />
               )}
               {previewModes?.inspectAvailable ? (
@@ -1569,18 +1634,16 @@ export function ChatInterface({
                   }
                   title="Klicka på något i previewen för att ändra text, byta bild, ta bort det eller skicka det till chatten"
                   className={cn(
-                    "focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-40",
-                    previewModes.inspectOpen
-                      ? "border-emerald-600/70 bg-emerald-500/15 text-emerald-950 dark:border-emerald-400/60 dark:bg-emerald-900/60 dark:text-emerald-100"
-                      : "border-border bg-background text-foreground hover:border-emerald-500/60 hover:bg-emerald-500/10",
+                    COMPOSER_ICON_BUTTON,
+                    previewModes.inspectOpen &&
+                      "border-emerald-600/70 bg-emerald-500/15 text-emerald-950 hover:bg-emerald-500/20 dark:border-emerald-400/60 dark:bg-emerald-900/60 dark:text-emerald-100",
                   )}
                 >
                   {previewModes.inspectOpen ? (
-                    <SearchX className="size-3" />
+                    <SearchX className="size-4" aria-hidden="true" />
                   ) : (
-                    <Search className="size-3" />
+                    <MousePointerClick className="size-4" aria-hidden="true" />
                   )}
-                  <span>{previewModes.inspectOpen ? "Markerar element" : "Markera element"}</span>
                 </button>
               ) : null}
               <button
@@ -1593,24 +1656,19 @@ export function ChatInterface({
                     ? "Röstinspelning pågår"
                     : previewModeActive && !toolsOpen
                       ? "Ett verktyg är på i förhandsvisningen"
-                      : "Plan, Förbättra texten, block, media, röst och modell"
+                      : "Verktyg: plan, förbättra texten, block, media, röst, modell och läs en webbsida"
                 }
                 className={cn(
-                  "border-border/70 bg-background/80 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring relative inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none",
+                  COMPOSER_ICON_BUTTON,
+                  "relative",
                   // Öppet läge i builderns tonade aktiva stil (samma som
                   // lägesväljaren), inte temats gröna accent.
                   toolsOpen && "border-primary/50 bg-primary/10 text-foreground hover:bg-primary/15",
                 )}
               >
-                <SlidersHorizontal className="size-3" aria-hidden="true" />
-                Verktyg
-                <ChevronDown
-                  className={cn(
-                    "size-3 transition-transform motion-reduce:transition-none",
-                    toolsOpen && "rotate-180",
-                  )}
-                  aria-hidden="true"
-                />
+                <SlidersHorizontal className="size-4" aria-hidden="true" />
+                {/* Namnet bärs av text, så «Röstinspelning pågår» nedan läses med. */}
+                <span className="sr-only">Verktyg</span>
                 {hiddenToolActive ? (
                   <span
                     className={cn(
@@ -1625,45 +1683,94 @@ export function ChatInterface({
                   <span className="sr-only">Röstinspelning pågår</span>
                 ) : null}
               </button>
+              {onComposerModeChange && (chatId || agentConfigured) ? (
+                <ComposerModeSwitch
+                  value={composerMode}
+                  onChange={onComposerModeChange}
+                  agentConfigured={agentConfigured}
+                  buildLocked={builderLocked}
+                />
+              ) : null}
             </PromptInputTools>
-            {/* Etiketten och Skicka hör ihop och bryts aldrig isär (UX-07).
-                Etiketten läser samma beslut som utskicket i handleSubmit. */}
-            <div className="flex min-w-44 flex-1 items-center justify-end gap-2">
-              <div
-                id={routeLabelId}
-                className={cn("flex min-w-0 flex-col items-end gap-0.5 text-right text-xs", routeStyle.text)}
-                data-testid="composer-route-hint"
-                data-route-tone={routeDescription.tone}
-                aria-live="polite"
-                aria-atomic="true"
-                title={routeDescription.hint}
-              >
-                <span className="inline-flex items-center gap-1.5 font-medium">
-                  <RouteIcon className={cn("size-3.5 shrink-0", routeStyle.iconClass)} aria-hidden="true" />
-                  {routeDescription.label}
-                </span>
-                {routeDescription.tone === "blocked" ? (
-                  <span className="text-muted-foreground font-normal">{routeDescription.hint}</span>
-                ) : (
-                  <span className="sr-only">{routeDescription.hint}</span>
-                )}
-              </div>
-              {/* Ett blockerat utskick ska se avstängt ut. Enter i textrutan
-                  ger fortfarande beskedet om vad man kan göra. */}
-              <PromptInputSubmit
-                className="focus-visible:ring-brand-blue/50 focus-visible:ring-offset-background size-10 shrink-0 rounded-xl shadow-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
-                data-openclaw-send-target="builder.chat.primary"
-                aria-label="Skicka"
-                aria-describedby={routeLabelId}
-                disabled={submitDisabled || routeDescription.tone === "blocked" ||
-                  Boolean(failedUpload && routeDescription.tone === "agent")}
-              >
-                {isSending ? <Loader2 className="size-4 animate-spin" /> : undefined}
-              </PromptInputSubmit>
-            </div>
+            {/* Ett blockerat utskick ska se avstängt ut. Enter i textrutan
+                ger fortfarande beskedet om vad man kan göra. */}
+            <PromptInputSubmit
+              className="focus-visible:ring-brand-blue/50 focus-visible:ring-offset-background ml-auto inline-flex size-9 shrink-0 items-center justify-center rounded-full p-0 shadow-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
+              data-openclaw-send-target="builder.chat.primary"
+              aria-label="Skicka"
+              aria-describedby={routeLabelId}
+              disabled={submitDisabled || routeDescription.tone === "blocked" ||
+                Boolean(failedUpload && routeDescription.tone === "agent")}
+            >
+              {isSending || agentDispatchPending
+                ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                : <ArrowUp className="size-4" aria-hidden="true" />}
+            </PromptInputSubmit>
           </div>
         </PromptInputFooter>
       </PromptInput>
+
+      {/* Under rutan: vad Skicka gör just nu. Etiketten läser samma beslut som
+          utskicket i handleSubmit (UX-07), och lägesväljaren ovanför ändrar det. */}
+      <div className="mt-1.5 flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-1.5">
+        <div
+          id={routeLabelId}
+          className={cn("flex min-w-0 flex-col gap-0.5 text-[11.5px] leading-4", routeStyle.text)}
+          data-testid="composer-route-hint"
+          data-route-tone={routeDescription.tone}
+          aria-live="polite"
+          aria-atomic="true"
+          title={routeDescription.hint}
+        >
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <RouteIcon className={cn("size-3.5 shrink-0", routeStyle.iconClass)} aria-hidden="true" />
+            {routeDescription.label}
+          </span>
+          {routeDescription.tone === "blocked" ? (
+            <span className="text-muted-foreground font-normal">{routeDescription.hint}</span>
+          ) : (
+            <span className="sr-only">{routeDescription.hint}</span>
+          )}
+          {canRetryAgent ? (
+            <button
+              type="button"
+              onClick={() => agent?.recheckHealth?.()}
+              disabled={agentRechecking}
+              className="border-border/70 text-foreground hover:bg-muted focus-visible:ring-ring mt-0.5 inline-flex h-6 w-fit items-center gap-1.5 rounded-full border px-2 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-60"
+            >
+              {agentRechecking ? (
+                <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              ) : null}
+              {agentRechecking ? "Kontrollerar…" : "Försök igen"}
+            </button>
+          ) : null}
+        </div>
+        {agentStreaming && agent ? (
+          <div
+            className="text-muted-foreground ml-auto inline-flex shrink-0 items-center gap-2 text-[11.5px] leading-4"
+            data-testid="composer-agent-streaming"
+            aria-live="polite"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              Sajtagenten svarar…
+            </span>
+            <button
+              type="button"
+              onClick={agent.stop}
+              className="border-border/70 text-foreground hover:bg-muted focus-visible:ring-ring inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none"
+              aria-label="Stoppa Sajtagenten"
+            >
+              <Square className="size-2.5" aria-hidden="true" />
+              Stoppa
+            </button>
+          </div>
+        ) : routeDescription.tone !== "blocked" ? (
+          <span className="text-muted-foreground/70 ml-auto hidden shrink-0 text-[11px] leading-4 sm:inline" aria-hidden="true">
+            Enter skickar
+          </span>
+        ) : null}
+      </div>
 
       {activeVideoDraft && (
         <VideoGenerationPanel key={activeVideoDraft.id} projectId={projectId ?? undefined} chatId={chatId}
