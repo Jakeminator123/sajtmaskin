@@ -6,6 +6,7 @@ import type {
 } from "@/lib/openclaw/debug/armed-continuation";
 import type { OpenClawPreparedFill } from "@/lib/openclaw/prepared-prompt";
 import type { AgentMessageKind } from "@/lib/openclaw/agent-message-kind";
+import type { VerifiedRegistryChoices } from "@/lib/openclaw/registry-advice-receipt";
 import { clearMissionAwaitingResult } from "@/lib/openclaw/agent-action-consent";
 import {
   beginCampaignFollowupSession,
@@ -52,6 +53,7 @@ export interface OpenClawMessage {
   /** Original customer turn even when the response follows an internal turn. */
   originatingTurnId?: string;
   quickEditReceipt?: import("./quick-edit-receipt").QuickEditReceipt;
+  verifiedRegistryChoices?: VerifiedRegistryChoices;
   /**
    * `internal` = maskinskapad tur (continuation, väckning, byggresultat) som
    * modellen ska se men som chatten visar som statusrad. Saknas → `chat`,

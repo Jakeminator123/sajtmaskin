@@ -4,6 +4,7 @@ import { renderHook, act } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OPENCLAW_EMPTY_REPLY_COPY } from "@/lib/openclaw/gateway-response";
+import { REGISTRY_ADVICE_HEADER } from "@/lib/openclaw/registry-advice-receipt";
 import { resetArmedHandshakeWakesForTests } from "@/lib/openclaw/debug/armed-continuation";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import { emptyCampaignScript } from "@/lib/kostnadsfri/agent-campaign-script";
@@ -89,6 +90,24 @@ afterEach(() => {
 });
 
 describe("useOpenClawChat — terminal empty stream", () => {
+  it.each([true, false])("carries verified registry choices only from a completed server response (%s)", async (terminal) => {
+    const itemIds = ["@sajtmaskin/restaurant-menu-list", "@sajtmaskin/restaurant-menu-tabs"];
+    const content = `1. ${itemIds[0]}\n2. ${itemIds[1]}`;
+    const receipt = { itemIds, versionId: "v1", filesRevision: null, bodyDigest: "a".repeat(64), signature: "b".repeat(64) };
+    const delta = JSON.stringify({ choices: [{ delta: { content } }] });
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(
+      sseBody(delta, ...(terminal ? ["[DONE]"] : [])),
+      { headers: { [REGISTRY_ADVICE_HEADER]: JSON.stringify(receipt) } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useOpenClawChat());
+    await act(async () => { await result.current.send("Visa två sätt att presentera menyn."); });
+    const reply = useOpenClawStore.getState().messages.findLast((message) => message.role === "assistant");
+    expect(reply?.content).toBe(content);
+    expect(reply?.verifiedRegistryChoices).toEqual(terminal ? receipt : undefined);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1].body)).assistantMessageId).toBe(reply?.id);
+  });
+
   it("separates a completed one-shot source answer without assigning it a gateway lane", async () => {
     const full = "Sidan öppnar tio.\n\nKällor:\nhttps://example.org/";
     const content = full + "\n\n[ALINA-TAL]\nÖppning klockan tio.";

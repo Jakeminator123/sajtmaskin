@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { quickEditReceiptSchema } from "@/lib/openclaw/quick-edit-receipt";
+import { OPENCLAW } from "@/lib/config";
+import { verifiedRegistryChoicesSchema } from "@/lib/openclaw/registry-advice-receipt";
+import { verifyRegistryAdviceReceipt } from "@/lib/openclaw/registry-advice-receipt.server";
 import { withRateLimit } from "@/lib/rate-limit";
 import { getEngineChatByIdForRequest } from "@/lib/tenant";
 import {
@@ -39,6 +42,7 @@ const messageSchema = z.object({
       turnId: z.string().min(1).max(120).optional(),
       originatingTurnId: z.string().min(1).max(120).optional(),
       quickEditReceipt: quickEditReceiptSchema.optional(),
+      verifiedRegistryChoices: verifiedRegistryChoicesSchema.optional(),
     })
     .nullable()
     .optional(),
@@ -49,6 +53,17 @@ const bodySchema = z.object({
 });
 
 type RouteContext = { params: Promise<{ chatId: string }> };
+
+function historyMeta(chatId: string, row: AgentMessageInsert) {
+  const { meta } = row;
+  if (!meta || !Object.hasOwn(meta, "verifiedRegistryChoices")) return meta;
+  const { verifiedRegistryChoices, ...rest } = meta;
+  return row.role === "assistant" && row.kind === "chat" && verifyRegistryAdviceReceipt(
+    verifiedRegistryChoices,
+    { chatId, assistantMessageId: row.id, content: row.content },
+    OPENCLAW.gatewayToken,
+  ) ? meta : rest;
+}
 
 async function resolveChatId(req: Request, context: RouteContext): Promise<string | null> {
   const { chatId } = await context.params;
@@ -71,7 +86,7 @@ export async function GET(req: Request, context: RouteContext) {
         role: row.role,
         kind: row.kind,
         content: row.content,
-        meta: row.meta,
+        meta: historyMeta(chatId, row),
         createdAt: row.createdAt.toISOString(),
       })),
     });
@@ -107,6 +122,7 @@ export async function POST(req: Request, context: RouteContext) {
       if (target && target.chatId !== chatId) {
         row.meta = { ...row.meta, builderTarget: null };
       }
+      row.meta = historyMeta(chatId, row);
     }
     const persisted = await appendAgentMessages(chatId, rows);
     return NextResponse.json({ persisted, count: rows.length });
