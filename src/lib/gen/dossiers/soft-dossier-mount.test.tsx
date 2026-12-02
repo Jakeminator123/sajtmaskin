@@ -554,7 +554,7 @@ describe("PlayablePiano — pianots tangenttryck", () => {
 describe("RecordCsvExport", () => {
   it("laddar ned de valda raderna med CSV-formatering och formelskydd", async () => {
     const objectUrl = "blob:customer-records";
-    const createObjectURL = vi.fn<(blob: NodeBlob) => string>().mockReturnValue(objectUrl);
+    const createObjectURL = vi.fn<typeof URL.createObjectURL>().mockReturnValue(objectUrl);
     const revokeObjectURL = vi.fn();
     const downloads: Array<{ name: string; href: string }> = [];
     vi.stubGlobal("Blob", NodeBlob);
@@ -577,6 +577,7 @@ describe("RecordCsvExport", () => {
 
       expect(downloads).toEqual([{ name: "markerade-rader.csv", href: objectUrl }]);
       const blob = createObjectURL.mock.calls[0][0];
+      if (!(blob instanceof NodeBlob)) throw new TypeError("CSV-exporten skapade ingen blob");
       expect(blob.type).toBe("text/csv;charset=utf-8");
       expect(Buffer.from(await blob.arrayBuffer()).toString("utf8"))
         .toBe("\uFEFFKund,Värde\r\n\"Äng, AB\",'=1+1\r\n");
