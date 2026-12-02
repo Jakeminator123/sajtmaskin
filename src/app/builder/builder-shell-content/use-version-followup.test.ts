@@ -14,7 +14,7 @@ describe("build interaction lock", () => {
     vi.useFakeTimers();
     const verifying: VersionStatus = {
       runId: "postcheck", phase: "verifying", previewBlocked: false, verificationBlocked: false,
-      repairPassIndex: 0, lastBuildError: null, eventCount: 2, done: false, degradations: [],
+      repairPassIndex: 0, lastBuildError: null, verifierOutcome: null, eventCount: 2, done: false, degradations: [],
     };
     let serverStatus = verifying;
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
@@ -53,7 +53,7 @@ describe("build interaction lock", () => {
     vi.useFakeTimers();
     const status: VersionStatus = {
       runId: "stalled", phase: "repairing", previewBlocked: false, verificationBlocked: false,
-      repairPassIndex: 1, lastBuildError: null, eventCount: 2, done: false, degradations: [],
+      repairPassIndex: 1, lastBuildError: null, verifierOutcome: null, eventCount: 2, done: false, degradations: [],
     };
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       const versionId = new URL(url, "http://localhost").searchParams.get("versionId");

@@ -488,19 +488,21 @@ describe("materializeImages", () => {
     expect(final).not.toContain("Konsert");
   });
 
-  it.each(["copy edit", "fresh build", "current photo order", "photo order with a mounted hero"] as const)(
+  it.each(["copy edit", "fresh build", "current photo order", "photo order with a mounted hero",
+    "photo order with an unused hero import", "photo order with an unused hero export"] as const)(
     "materializes only a new opening requested by the %s",
     async (scenario) => {
       const file = (path: string, content: string): CodeFile => ({ path, content, language: "tsx" });
       const page = file("app/page.tsx", `export default () => <section><h1>Ny rubrik</h1></section>`);
       const mounted = { ...page, content: 'import { HeroPhoto } from "@/components/hero-photo"; export default () => <section><h1>Ny rubrik</h1><HeroPhoto /></section>' };
-      const savedHero = file("components/hero-photo.tsx", 'export const HeroPhoto = () => <img data-sajtmaskin-hero-media src="https://example.com/approved.jpg" alt="Godkänt foto" />');
+      const savedHero = file("components/hero-photo.tsx", 'export const HeroPhoto = () => <img data-sajtmaskin-hero-media src="https://example.com/approved.jpg" alt="Godkänt foto" />; export const StoryLead = () => <p>Redaktionens innehåll</p>;');
+      const shell = file("app/layout.tsx", 'export default function Layout({ children }: { children: React.ReactNode }) { return <html><body><header><img src="https://example.com/workshop-brand.jpg" alt="Verkstaden" fetchPriority="high" /></header>{children}</body></html>; }');
       const imageOrder = "Använd en ny herobild med en träverkstad.";
       const base = { brief: { imagery: { needsImages: true, suggestedSubjects: ["wood workshop"] } },
         decisions: [], excludedCapabilities: [], routes: ["/"], considerCompositions: true };
       const priorPlan = resolveBuildDesignPlan({ ...base, mode: "init" })!;
       expect(priorPlan.composition?.direction).toBe("image-led");
-      const explicit = scenario === "current photo order" || scenario === "photo order with a mounted hero";
+      const explicit = scenario.includes("photo order");
       const generationMode = scenario === "fresh build" ? "init" : "followUp";
       const originalPrompt = explicit ? imageOrder : scenario === "copy edit" ? "Ändra rubriken till Ny rubrik." : "Bygg en webbplats med ett foto av en träverkstad.";
       const designPlan = generationMode === "init" ? priorPlan : resolveBuildDesignPlan({
@@ -527,10 +529,14 @@ describe("materializeImages", () => {
           : new Response(Uint8Array.of(0xff, 0xd8, 0xff, ...Array(9).fill(0)), { headers: { "content-type": "image/jpeg" } }));
       vi.stubGlobal("fetch", fetchMock);
       const keepMounted = scenario === "copy edit" || scenario === "photo order with a mounted hero";
-      const content = serializeCodeProject([keepMounted ? mounted : page]);
+      const generated = keepMounted ? mounted
+        : scenario === "photo order with an unused hero import" ? { ...mounted, content: mounted.content.replace("<HeroPhoto />", "") }
+        : scenario === "photo order with an unused hero export" ? { ...mounted, content: mounted.content.replaceAll("HeroPhoto", "StoryLead") }
+        : page;
+      const content = serializeCodeProject([generated]);
       const result = await runDeepImageMaterialization({
         content, buildSpec, originalPrompt, maxReplacements: 3,
-        previousFiles: generationMode === "followUp" ? [mounted, savedHero] : undefined,
+        previousFiles: generationMode === "followUp" ? [shell, mounted, savedHero] : undefined,
       });
       if (keepMounted) {
         expect(result.content).toBe(content);

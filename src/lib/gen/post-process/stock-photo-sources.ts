@@ -1,4 +1,5 @@
 import { parseCodeProject, replaceCodeProjectFileContent, type CodeFile } from "@/lib/gen/parser";
+import { buildStructuralSnapshot, isConfirmedMarkup } from "@/lib/gen/context/structural-markup";
 import ts from "typescript";
 import { createTsxSourceFile } from "@/lib/gen/autofix/rules/import-binding-ast";
 import type { OpeningImagePlan } from "@/lib/builder/design-plan";
@@ -157,27 +158,47 @@ export function ensureRequestedOpeningPhoto(
   if (!openingImage?.requestedSubject || !homepageFiles?.size) return content;
   const isHomeComponent = ({ path }: CodeFile) =>
     homepageFiles.has(path.replace(/\\/g, "/")) && /\.[jt]sx?$/.test(path);
-  const emitted = parseCodeProject(content).files.filter(isHomeComponent);
+  const projectFiles = parseCodeProject(content).files;
+  const emitted = projectFiles.filter(isHomeComponent);
   if (!emitted.length) return content;
-  const homeComponents = new Map(
-    [...previousFiles.filter(isHomeComponent), ...emitted].map((file) => [file.path.replace(/\\/g, "/"), file]),
+  const merged = new Map(
+    [...previousFiles, ...projectFiles].map((file) => {
+      const path = file.path.replace(/\\/g, "/");
+      return [path, { ...file, path }];
+    }),
   );
-  // Follow-ups often emit the page alone. Its mounted image can still live
-  // in an unchanged component that the candidate will inherit.
-  for (const file of homeComponents.values()) {
+  // Resolve the JSX actually mounted on the homepage. Imports and other
+  // exports in the same file cannot by themselves supply an opening image.
+  const home = buildStructuralSnapshot([...merged.values()]).contextsByRoute.get("/") ?? [];
+  const mountedByPath = new Map<string, Map<number, number>>();
+  for (const context of home) {
+    if (!homepageFiles.has(context.chain[0])) continue;
+    const mounted = mountedByPath.get(context.path) ?? new Map<number, number>();
+    for (const markup of context.markup) {
+      if (isConfirmedMarkup(context, markup)) mounted.set(markup.end, (mounted.get(markup.end) ?? 0) + 1);
+    }
+    mountedByPath.set(context.path, mounted);
+  }
+  for (const [path, mounted] of mountedByPath) {
+    const file = merged.get(path);
+    if (!file || !mounted.size) continue;
     const refs = collectJsxImageSources({ name: file.path, content: file.content }, { includeStockSlots: true });
     if (refs.some(({ url, alt, stockSlot }) => {
-      const priority = stockSlot?.role === "hero" || stockSlot?.heroMedia || stockSlot?.priority ||
-        stockSlot?.crop?.startsWith("hero:") ||
+      if (!stockSlot || !mounted.has(stockSlot.image.end)) return false;
+      const priority = stockSlot.role === "hero" || stockSlot.heroMedia || stockSlot.priority ||
+        stockSlot.crop?.startsWith("hero:") ||
         url.startsWith("/placeholder.svg?") && new URLSearchParams(url.slice("/placeholder.svg?".length)).get("role") === "hero";
       return priority && !/(?:\blogo\b|\blogotyp\b|\bemblem\b)/i.test(alt);
     })) return content;
   }
   const headings: Array<{ file: CodeFile; end: number }> = [];
   for (const file of emitted) {
+    const mounted = mountedByPath.get(file.path.replace(/\\/g, "/"));
+    if (!mounted?.size) continue;
     const source = createTsxSourceFile(file.path, file.content);
     function visit(node: ts.Node) {
       if (ts.isJsxElement(node) && node.openingElement.tagName.getText(source) === "h1" &&
+          mounted?.get(node.end) === 1 &&
           (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))) {
         headings.push({ file, end: node.end });
       }
