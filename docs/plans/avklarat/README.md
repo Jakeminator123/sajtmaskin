@@ -28,9 +28,9 @@ och bevarade den skyddade undersidan. Från ordern tog det 27,2 s till sparad
 version och 53,4 s till godkännande. Pilotens redovisade delsumma var cirka
 8,99 USD av budgeterade 60 USD. Vissa anrop saknar prisuppgift.
 Bredare mandat för Sajtagenten bör avvakta. Produktionssättning kräver
-ett separat beslut. [Fortsatta spår](../active/2026-12-01-byggkvalitet-och-kundorder/00-master-plan.md#fortsättning-när-grunderna-håller).
+ett separat beslut. [Återstående prov och beslut](../active/2026-12-02-sajtagent-och-byggmotor/00-master-plan.md#återstående-prov-från-de-senaste-planerna).
 
-**Testgranskning av 228 filer (2026-11-30).** [Rapporter och beslut per fil](2026-11-30-testgranskning-228-filer/README.md) från städningen i #1859 och #1860.
+**Testgranskning av 228 filer (2026-11-30).** Städningen i #1859 och #1860 är levererad. De fem ersättningsvillkoren för PostgreSQL och webbläsarnavigering följs i [körplanens återstående prov](../active/2026-12-02-sajtagent-och-byggmotor/00-master-plan.md#återstående-prov-från-de-senaste-planerna). Originalets HTML, CSV och läsanvisning finns på [rapporternas införanderevision](https://github.com/Jakeminator123/sajtmaskin/tree/1d5c4137e7b2c6b94369557356832623c8dbba7f/docs/plans/avklarat/2026-11-30-testgranskning-228-filer).
 
 **LLM-kedja och legacy (2026-10-18):** grundimplementation mergad i #1593,
 `e756410522a186d4656ee6a379a62cfd0ffb70d5`: typat byggunderlag, gemensam
