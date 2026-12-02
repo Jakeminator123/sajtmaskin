@@ -1,8 +1,8 @@
 # Genomförande i elva PR:er
 
-**Starta med A, en liten baslinje, och gör B till första beteendeändring.** B stoppar Sajtagenten när kundens beställning är klar. C rättar beställda borttagningar och D förbättrar bildvalet. De tre ändringarna kan utvecklas samtidigt eftersom de har olika kodägare. Bokstäverna nedan är planbeteckningar. [Mål och fullständiga acceptansprov](00-master-plan.md)
+**Genomförandeplan från 1 december 2026.** A frös baslinjen och B blev första beteendeändringen. Tabellerna nedan bevarar de avgränsningar och acceptanskrav som användes för A–K. [Mål och fullständiga acceptansprov](00-master-plan.md)
 
-**Övertagande 1 december 2026.** A–K återstår att genomföra. Vid överlämningen var #1867 och #1874 mergade i Preview på `3a45b4a38`. Agenten för #1873 arbetade i en separat klon med hur den gamla e-postadressen tolkas när kunden beställer ett byte. Kontrollera aktuell PR-status före A och låt den agenten slutföra sin rättning. Föreprovet för Tenn ska redovisa både v3 och v4. På samma dator finns bildparen och körloggarna via projektets överlämning med ämnet ”Kontobyte: genomförande av byggkvalitet och kundorder, PR A–K”. [Pågående PR vid överlämningen](https://github.com/Jakeminator123/sajtmaskin/pull/1873)
+**Status 2 december 2026.** A–K är mergade till Preview och pilotmätningarna är genomförda. [Leveransnotis](../../avklarat/README.md#levererade-initiativ) · [Fortsatta spår](00-master-plan.md#fortsättning-när-grunderna-håller).
 
 ## Första omgången
 

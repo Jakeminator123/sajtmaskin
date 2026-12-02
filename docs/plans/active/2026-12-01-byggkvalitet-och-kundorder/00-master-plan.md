@@ -1,8 +1,8 @@
 # Bättre kundsajter från första idé till nästa ändring
 
-**Beslutsunderlag, 1 december 2026.** Börja med att skydda en bra version. Prova sedan om Sajtagenten kan hjälpa kunden att välja en bättre komposition, bättre bilder och rätt funktioner före bygget. Jakobs beslut om agentens långsiktiga mandat och beställningen av genomförandet återstår.
+**Status 2 december 2026.** A–K är mergade till Preview. Restaurang- och Gnaltenproven är genomförda på den frysta G-revisionen. Kajateljéns omprov efter C/I-uppföljningen är verifierat på Preview `0e4ea40df`. [Resultat och nästa beslut](../../avklarat/README.md#levererade-initiativ) · [Fortsatta spår](#fortsättning-när-grunderna-håller).
 
-**Börja här för genomförandet.** [PR-indelning, första leverans och parallella spår](01-genomforande.md).
+Arbetsordningen och utgångsläget nedan beskriver planeringen den 1 december. [PR-indelning och leveransgränser](01-genomforande.md).
 
 ## Föreslagen arbetsordning
 
