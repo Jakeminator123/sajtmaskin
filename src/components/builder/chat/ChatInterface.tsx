@@ -43,8 +43,9 @@ import {
 import type { LucideIcon } from "lucide-react";
 import {
   classifyComposerIntent,
-  isPoliteSiteChange,
   isActionableSiteProposal,
+  isBareProposalConfirmation,
+  isImplicitProposalAcceptance,
   composerAllowsAgentBuild,
   describeComposerDecision,
   hasScopedComposerChangeRestriction,
@@ -57,7 +58,7 @@ import {
   type ComposerRouteTone,
 } from "@/lib/builder/composer-route";
 import { cn } from "@/lib/utils";
-import { resolveAgentProposalReference, type AgentProposalReference } from "@/lib/builder/composer-route-reference";
+import { resolveAgentProposalReference } from "@/lib/builder/composer-route-reference";
 import { readActiveBuilderTarget } from "@/lib/openclaw/builder-target";
 import { SourcePagePanel, type SourcePagePanelHandle } from "@/components/openclaw/SourcePagePanel";
 import { formatSelectedSourcePage, unselectedSourcePageUrl, type SelectedSourcePage } from "@/lib/openclaw/source-page";
@@ -1003,6 +1004,18 @@ export function ChatInterface({
   const hasAgentReadableAttachments = agentAttachmentIds.length > 0 && agentAttachmentIds.length <= 3 &&
     agentAttachmentIds.length === files.filter((file) => file.status === "success").length &&
     !normalizedFigmaUrl && inspectPoints.length === 0;
+  const pendingBuilderQuestion = builderAwaitingReply || continuePlanMode;
+  const canAnswerBuilderExplicitly = (text: string) => Boolean(
+    chatId && composerMode === "auto" && pendingBuilderQuestion && text.trim() &&
+    !sourceSelection && !isReadOnlyComposerRequest(text)
+  );
+  const resolveRelevantProposal = (text: string) => {
+    if (!isAgentProposalReference(text) && !isBareProposalConfirmation(text)) return null;
+    const proposal = proposalFor(text);
+    // A yes can simply be part of the chat. Escalate only if there is actual advice.
+    return proposal.kind === "resolved" || proposal.hasActionableAlternatives || isAgentProposalReference(text)
+      ? proposal : null;
+  };
 
   const resolveDecisionFor = (text: string): ComposerDecision => {
     // Prepared build instructions keep their route; a field marker cannot
@@ -1019,6 +1032,8 @@ export function ChatInterface({
     ) {
       return { route: "build" };
     }
+    const implicit = isImplicitProposalAcceptance(text) || isBareProposalConfirmation(text);
+    const proposal = composerMode === "auto" && pendingBuilderQuestion && implicit ? resolveRelevantProposal(text) : null;
     const decision = resolveComposerDecision({
       mode: composerMode,
       text,
@@ -1030,10 +1045,11 @@ export function ChatInterface({
       agentAvailable,
       agentConfigured,
       agentCanBuild,
-      builderAwaitingReply: builderAwaitingReply || continuePlanMode,
+      builderAwaitingReply: pendingBuilderQuestion,
+      hasCompetingProposal: proposal?.kind === "resolved" || proposal?.hasActionableAlternatives,
     });
     if (builderLocked && canQueueUserBuild && decision.route === "agent" &&
-      (classifyComposerIntent(text) === "build" || isPoliteSiteChange(text))) {
+      !sourceSelection && composerAllowsAgentBuild({ mode: composerMode, text })) {
       return { route: "build" };
     }
     return decision;
@@ -1052,8 +1068,9 @@ export function ChatInterface({
   const acceptsProposalDirectly = Boolean(welcomeConversation && composerMode === "auto" && !agentCanBuild &&
     onSendMessage && !hasComposerAttachments && !sourceSelection);
   const describeDecision = (decision: ComposerDecision, emptyDraft = false, text = "") => {
-    const proposal = decision.route === "agent" && acceptsProposalDirectly && isAgentProposalReference(text) ? proposalFor(text) : null;
-    const buildsProposal = proposal?.kind === "resolved" && isActionableSiteProposal(proposal.reference.instruction);
+    const proposal = decision.route === "agent" && !decision.clarifyBuilderOrProposal ? resolveRelevantProposal(text) : null;
+    const proposalInstruction = proposal?.kind === "resolved" ? proposal.reference.instruction : undefined;
+    const buildsProposal = acceptsProposalDirectly && Boolean(proposalInstruction && isActionableSiteProposal(proposalInstruction));
     return describeComposerDecision(buildsProposal ? { route: "build" } : decision, {
       mode: composerMode,
       hasChat: Boolean(chatId),
@@ -1065,16 +1082,17 @@ export function ChatInterface({
       // «ändrar inget» bara när agenten faktiskt inte får agera på texten.
       // En tur med läsbar bilaga går ut som läsuppdrag utan byggmedgivande.
       agentCanAct: Boolean(chatId) && !sourceSelection && !hasAgentReadableAttachments &&
-        agentPowers.any && composerAllowsAgentBuild({ mode: composerMode, text }),
+        agentPowers.any && composerAllowsAgentBuild({ mode: composerMode, text, proposalInstruction }),
     });
   };
 
-  const handleSubmit = async ({ text }: { text: string }) => {
+  const handleSubmit = async ({ text, replyToBuilder = false }: { text: string; replyToBuilder?: boolean }) => {
     if (submitDisabled || activeComposerScopeRef.current !== composerScope) return;
-    const trimmed = text.trim() || (composerMode === "agent"
+    if (replyToBuilder && (text !== input || !canAnswerBuilderExplicitly(text))) return;
+    const trimmed = text.trim() || (composerMode === "agent" || (composerMode === "auto" && chatId)
       ? sourceSelection ? "Vad visar den valda källan?" : hasAgentReadableAttachments ? "Vad visar mina bilagor?" : ""
       : "");
-    const video = resolveVideoGenerationIntent(trimmed, files);
+    const video = !replyToBuilder && resolveVideoGenerationIntent(trimmed, files);
     if (video) {
       if (activeVideoDraft) {
         toast("Stäng den öppna videobeställningen innan du påbörjar en ny.");
@@ -1095,21 +1113,34 @@ export function ChatInterface({
     const hasAuditToken = Boolean(auditHandoff && !chatId);
     if (!trimmed && !hasSuccessFiles && !hasAuditToken) return;
 
-    const restrictBuild = !chatId || composerMode === "agent" || Boolean(sourceSelection) || isReadOnlyComposerRequest(trimmed);
+    const restrictBuild = !chatId || composerMode === "agent" || Boolean(sourceSelection) ||
+      hasAgentReadableAttachments || isReadOnlyComposerRequest(trimmed);
+    const decision: ComposerDecision = replyToBuilder
+      ? { route: "build", answersBuilder: true } : resolveDecisionFor(trimmed);
+    const route = decision.route;
+    const proposal = route === "agent" && !decision.clarifyBuilderOrProposal ? resolveRelevantProposal(trimmed) : null;
+    const proposalReference = proposal?.kind === "resolved" ? proposal.reference : undefined;
+    const allowBuild = !restrictBuild && composerAllowsAgentBuild({
+      mode: composerMode, text: trimmed, proposalInstruction: proposalReference?.instruction,
+    });
     if (parseStopDirective(trimmed)) onStopQueuedBuilds?.();
     // Ett skrivet stopp återkallar oavsett läge och mottagare: i Bygg-läget når
     // texten aldrig agenten, och under ett pågående bygge skickas den inte alls.
     // Varje mening räknas («Det blev fel. Sluta!»): en falsk träff avslutar bara
     // autonomin, vilket är den säkra riktningen. Routningen läser snävare.
     if (
-      restrictBuild ||
+      (route !== "build" && !allowBuild) ||
       hasScopedComposerChangeRestriction(trimmed) ||
       parseStopDirective(trimmed)
     ) {
       revokeOpenClawBuildConsent();
     }
-    const decision = resolveDecisionFor(trimmed);
-    const route = decision.route;
+    if (decision.clarifyBuilderOrProposal) {
+      setClarification({ chatId, text: trimmed,
+        question: "Menar du frågan från byggmotorn eller Sajtagentens förslag? Välj Svara på byggfrågan eller skriv vilken punkt du vill genomföra.",
+      });
+      return;
+    }
     if (route === "blocked") {
       // Samma text som etiketten vid Skicka: vad som hände och vad man kan göra.
       toast(`${describeDecision(decision).hint} Utkastet finns kvar.`);
@@ -1128,26 +1159,21 @@ export function ChatInterface({
         toast("Sajtagenten svarar fortfarande — vänta en stund.");
         return;
       }
-      let proposalReference: AgentProposalReference | undefined;
-      if (isAgentProposalReference(trimmed)) {
-        const resolution = proposalFor(trimmed);
-        if (resolution.kind === "clarify") {
-          setClarification({ chatId, text: trimmed, question: resolution.message });
-          return;
-        }
-        proposalReference = resolution.reference;
-        if (acceptsProposalDirectly && !restrictBuild && isActionableSiteProposal(proposalReference.instruction)) {
-          await sendMessagePayload(proposalReference.instruction, {
-            userBuild: true, versionId: proposalReference.builderTarget.versionId,
-          });
-          return;
-        }
+      if (proposal?.kind === "clarify") {
+        setClarification({ chatId, text: trimmed, question: proposal.message });
+        return;
+      }
+      if (proposalReference && acceptsProposalDirectly && allowBuild) {
+        await sendMessagePayload(proposalReference.instruction, {
+          userBuild: true, versionId: proposalReference.builderTarget.versionId,
+        });
+        return;
       }
       setAgentDispatchScope(composerScope);
       const settleAgentDispatch = () =>
         setAgentDispatchScope((current) => current === composerScope ? null : current);
       void agent.send(trimmed, {
-        allowBuild: !restrictBuild && composerAllowsAgentBuild({ mode: composerMode, text: trimmed }),
+        allowBuild,
         ...(!chatId ? { allowArming: false } : {}),
         restrictBuild,
         readTask: sourceSelection || hasAgentReadableAttachments ? {
@@ -1169,6 +1195,7 @@ export function ChatInterface({
         .finally(settleAgentDispatch);
       return;
     }
+    if (route !== "build") return;
     if (builderLocked && !canQueueUserBuild) {
       toast("Ett bygge pågår. Vänta tills det är klart, eller ställ en fråga till Sajtagenten.");
       return;
@@ -1194,14 +1221,9 @@ export function ChatInterface({
   const handleTextContentReady = async (content: string, filename: string) => {
     const trimmedContent = content.trim();
     if (!trimmedContent) return;
-    // Textuppladdningen skickar alltid till byggmotorn. I Fråga-läget lovar
-    // etiketten «ändrar inget», så där startar den inget bygge.
-    if (composerMode === "agent") {
-      toast("Läget Fråga ändrar inte sajten. Välj Auto eller Bygg för att använda texten i ett bygge.");
-      return;
-    }
+    if (composerMode === "agent" || inputDisabled || builderLocked || activeComposerScopeRef.current !== composerScope) return;
     const baseMessage = `Use the following content from "${filename}" as source text:\n\n${trimmedContent}`;
-    await sendMessagePayload(baseMessage);
+    await sendMessagePayload(baseMessage, { userBuild: true });
   };
 
   const handleMediaSelect = (item: {
@@ -1237,7 +1259,7 @@ export function ChatInterface({
     : describeDecision(currentDecision, !input.trim() && !hasComposerAttachments, input.trim());
   // Agenten föll bort (kallstart, omstart): ge en synlig väg att försöka igen
   // i stället för ett besked som bara går att följa genom att ladda om sidan.
-  const canRetryAgent = routeDescription.tone === "blocked" &&
+  const canRetryAgent = Boolean(input.trim()) && routeDescription.tone === "blocked" &&
     currentDecision.blockReason === "agent-unavailable" && Boolean(agent?.recheckHealth);
   const agentRechecking = agent?.healthStatus === "checking";
   const routeStyle = ROUTE_TONE_STYLE[routeDescription.tone];
@@ -1265,6 +1287,13 @@ export function ChatInterface({
       {agentAvailable && !avatarElsewhere ? <SajtagentAvatar key={chatId} /> : null}
       {clarification && clarification.chatId === chatId && clarification.text === input.trim() && (
         <p role="status" className="px-4 py-2 text-sm">{clarification.question}</p>
+      )}
+      {canAnswerBuilderExplicitly(input) && currentDecision.route !== "build" && (
+        <Button type="button" variant="outline" size="sm" className="mb-2"
+          disabled={submitDisabled || builderLocked}
+          onClick={() => void handleSubmit({ text: input, replyToBuilder: true })}>
+          Svara på byggfrågan
+        </Button>
       )}
       {followUpBaseInfo && (
         // P19 Steg 3 — basversions-indikator. The composer sends the next
@@ -1568,9 +1597,9 @@ export function ChatInterface({
                 <button
                   type="button"
                   onClick={() => setIsTextUploaderOpen(true)}
-                  disabled={inputDisabled}
+                  disabled={inputDisabled || builderLocked || composerMode === "agent"}
                   className={COMPOSER_TOOL_BUTTON}
-                  title="Lägg till text eller PDF"
+                  title="Använd text eller PDF i ett bygge"
                 >
                   <FileText className="size-3" />
                   Text/PDF
@@ -1792,7 +1821,7 @@ export function ChatInterface({
           projectId={projectId}
           onClose={() => setIsTextUploaderOpen(false)}
           onContentReady={handleTextContentReady}
-          disabled={inputDisabled}
+          disabled={inputDisabled || builderLocked || composerMode === "agent"}
         />
       )}
     </div>

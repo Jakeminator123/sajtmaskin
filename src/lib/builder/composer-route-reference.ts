@@ -5,7 +5,12 @@ import {
   classifyAgentMessage,
 } from "@/lib/openclaw/agent-message-kind";
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
-import { isActionableSiteProposal, isImplicitProposalAcceptance, isSingleAgentProposalReference } from "./composer-route";
+import {
+  isActionableSiteProposal,
+  isBareProposalConfirmation,
+  isImplicitProposalAcceptance,
+  isSingleAgentProposalReference,
+} from "./composer-route";
 
 export type AgentProposalReference = {
   agentMessageId: string;
@@ -15,7 +20,8 @@ export type AgentProposalReference = {
 };
 
 type ProposalResolution =
-  { kind: "resolved"; reference: AgentProposalReference } | { kind: "clarify"; message: string };
+  { kind: "resolved"; reference: AgentProposalReference } |
+  { kind: "clarify"; message: string; hasActionableAlternatives?: boolean };
 
 const NUMBER_WORDS: Readonly<Record<string, string>> = {
   ett: "1",
@@ -107,7 +113,7 @@ export function resolveAgentProposalReference(input: {
     return clarify("Öppna den chatt och version som förslaget gäller först.");
   }
   const selections = [...input.text.replace(/\s+/gu, " ").matchAll(SELECTED_POINT)];
-  const implicit = isImplicitProposalAcceptance(input.text);
+  const implicit = isImplicitProposalAcceptance(input.text) || isBareProposalConfirmation(input.text);
   if (!implicit && (!isSingleAgentProposalReference(input.text) || selections.length !== 1)) {
     return clarify("Ange exakt en numrerad punkt från Sajtagentens senaste förslag.");
   }
@@ -139,7 +145,11 @@ export function resolveAgentProposalReference(input: {
         "Det senaste förslaget gäller en annan chatt eller version. Be om ett nytt förslag.",
       );
     if (implicit && points.length !== 1) {
-      return clarify("Vilken ändring menar du? Skriv till exempel ”gör punkt 2”.");
+      return {
+        kind: "clarify",
+        message: "Vilken ändring menar du? Skriv till exempel ”gör punkt 2”.",
+        hasActionableAlternatives: points.some((point) => isActionableSiteProposal(point.text)),
+      };
     }
     const selectedPart = requestedNumber ?? points[0].number;
     if (!selectedPart) return clarify("Vilken ändring vill du göra?");

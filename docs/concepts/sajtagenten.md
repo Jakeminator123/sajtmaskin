@@ -1,24 +1,19 @@
 # Sajtagenten i buildern
 
-Sajtagenten är samtalspartnern och orkestratorn i builderchatten. Byggmotorn
-(own-engine) bygger, verifierar och skapar versioner; Sajtagenten förklarar,
-granskar, navigerar i koden och får jobbet gjort genom byggmotorn: den startar
-byggen, reparationer och småändringar direkt när användaren ber om dem
-(ägarbeslut 2026-11-20). De delar en input och en tidslinje, men är två skilda
-LLM-flöden. Koden äger kontrakten — den här
-sidan är den mentala modellen. Plan och status:
-[`docs/plans/avklarat/2026-10-22-en-chatt-sajtagenten/`](../plans/avklarat/2026-10-22-en-chatt-sajtagenten/00-master-plan.md).
+Du beskriver, frågar och beställer i samma chatt. Sajtagenten kan diskutera en
+idé, läsa den aktuella sajten och formulera vad som ska ändras. Byggsystemet
+utför snabbändringar, genererar kod och sparar versioner. Resultatet kommer
+tillbaka i samma tidslinje. [Körplan för Sajtagenten och byggmotorn](../plans/active/2026-12-02-sajtagent-och-byggmotor/00-master-plan.md)
 
-## En chatt, två mottagare
+## Vad händer när du skickar?
 
 | Du skriver | Vem svarar | Varför |
 |---|---|---|
-| En fråga eller en granskning («Vad tycker du om startsidan?», «Granska före publicering») | Sajtagenten | Kostar inget bygge; agenten läser koden och svarar. |
-| En artig eller kort ändringsbegäran («Kan du lägga till en karta?», «Blåare knappar») | Sajtagenten | Agenten avgör att det är en ändring och startar bygget själv, utan kort att godkänna (se Handlingsmedgivande nedan). |
-| En uttrycklig ändring («Byt rubriken till Välkommen», «Lägg till en kontaktsida») | Byggmotorn | Skapar en ny version direkt, som i dag. |
-| Första bygget, eller en ändring med bilaga, Figma-länk eller inspect-punkter | Byggmotorn | Där finns ingen agentväg. |
-| En artig begäran med bilaga («Kan du lägga in den här loggan i sidhuvudet?») | Byggmotorn | Bilagan följer bara byggmotorn, och ett ändringsverb direkt efter «kan du» gör texten till en beställning. |
-| En fråga när Sajtagenten inte nås (okonfigurerad, otillgänglig eller med bilaga, t.ex. «Vad tycker du om bilden?») | Ingen: utskicket blockeras och utkastet ligger kvar | En fråga får aldrig tyst kosta ett bygge. Välj Bygg om texten är en ändring. |
+| En idé, fråga eller granskning i Auto på en befintlig sajt («Jag funderar på en mörkare startsida», «Läs koden») | Sajtagenten | Ni kan diskutera förslag medan sajten ligger kvar på samma version. |
+| En beställning i Auto («Kan du byta rubriken till Välkommen?») | Sajtagenten kan välja snabbändring eller ett bygge när den har rätt att agera. | En snabbändring använder byggarens gemensamma filtjänst och skapar en version. Ett större arbete går till kodgeneratorn. |
+| Ett uttryckligt första bygge, eller en ändring som behöver Figma eller markerade delar i förhandsvisningen | Byggmotorn | Ordern går med det underlag du valde. |
+| En fråga med en läsbar bild eller ett dokument | Sajtagenten | Den kan granska den valda bilagan. Om frågan saknar en tillgänglig läsväg ligger utkastet kvar. |
+| Dialog i ett befintligt projekt när agenten är frånkopplad | Utkastet ligger kvar | Du kan fortsätta när anslutningen är tillbaka. |
 
 Lägesväljaren Auto · Fråga · Bygg sitter intill Skicka i komposern och tvingar
 mottagaren. Läget gäller per chatt; en ny chatt börjar i Auto. Regeln bor i
@@ -31,9 +26,9 @@ Svarar agenten inte (kallstart eller omstart av gatewayn) görs tre snabba
 försök. Därefter visar etiketten «Försök igen», som frågar agenten på nytt
 utan omladdning; samma koll görs när fliken blir synlig igen.
 
-När byggmotorn väntar på svar på en motfråga eller plan hör svaret fortsatt
-till byggmotorn i Auto-läget. Välj Fråga uttryckligen för att diskutera med
-Sajtagenten utan att besvara den väntande frågan.
+När byggmotorn väntar på ett val kan du besvara det i samma chatt. Du kan också
+ställa en ny fråga till Sajtagenten medan byggfrågan väntar. Om du till exempel
+skriver ett företagsnamn som svar finns **Svara på byggfrågan** i Auto.
 
 ## Avatar i samma samtal
 
@@ -141,8 +136,8 @@ ett kort ([`agent-action-consent.ts`](../../src/lib/openclaw/agent-action-consen
 
 | Fråga | Svar |
 |---|---|
-| Vilka turer bär medgivande? | Det du skriver i läget Auto eller Bygg. Agenten avgör själv om texten är en ändring — «Kan du lägga till en karta?» räcker. |
-| Vilka gör det aldrig? | Läget Fråga, «ändra inget», ett stopp och text som öppnar med ett frågeord («Vad tycker du om startsidan?»): en fråga blir aldrig tyst ett bygge ([`composerAllowsAgentBuild`](../../src/lib/builder/composer-route.ts)). |
+| Vilka turer bär medgivande? | En uttrycklig ändringsorder kan ge Sajtagenten rätt att agera. Ett svar på ett agentförslag behöver kunna knytas till en konkret åtgärd på den valda versionen. Befogenheterna för chatten gäller fortfarande. |
+| När kan jag prata fritt? | Läget Fråga ger en lästur. I Auto behandlas också frågor, läsning och oklara idéer i ett befintligt projekt som samtal. [Komposerns medgivanderegel](../../src/lib/builder/composer-route.ts) |
 | Hur långt får agenten gå? | Ett **uppdrag** = ditt meddelande. Högst tre automatiska åtgärder per uppdrag, och högst en per besvarad tur. Nästa åtgärd blir ett kort som säger varför. |
 | Får den fortsätta efter ett bygge? | Bara efter ett bygge den själv startade inom uppdraget: då säger `[Byggresultat]` att den får laga eller ta nästa uttalade steg. Efter ett bygge du själv beställde ger den bara ett besked. |
 | Hur stoppar jag? | Skriv «stopp», tryck Stoppa eller headerns Avbryt, eller välj Fråga. Alla återkallar medgivandet: inget mer körs förrän du ber om något nytt. |

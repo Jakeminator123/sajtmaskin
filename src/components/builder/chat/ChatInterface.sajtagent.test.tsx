@@ -505,17 +505,74 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(build).not.toHaveBeenCalled();
   });
 
-  it("behåller en väntande byggfråga på byggvägen i Auto", async () => {
+  it.each([
+    SCREENSHOT_QUESTION,
+    "Läs koden",
+    "Kan du granska projektet",
+    "Jag funderar på en mörkare startsida",
+    "Byt rubriken till Ny – vänta tills jag godkänner.",
+    "Byt rubriken till Ny. Stopp!",
+  ])("tar emot en ny lästur i Auto medan en byggfråga väntar: %s", async (text) => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    useOpenClawStore.setState({ messages: [
+      { id: "prior", role: "user", content: "Byt rubriken till Sommaröppet", timestamp: 1, allowBuild: true },
+    ] });
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} builderAwaitingReply />);
 
-    await typeAndSend(SCREENSHOT_QUESTION);
+    await typeAndSend(text);
 
-    expect(build).toHaveBeenCalledExactlyOnceWith(SCREENSHOT_QUESTION, expect.anything());
-    expect(agent.send).not.toHaveBeenCalled();
+    expect(build).not.toHaveBeenCalled();
+    expect(agent.send).toHaveBeenCalledExactlyOnceWith(text, expect.objectContaining({ allowBuild: false }));
+    expect(useOpenClawStore.getState().messages.find((message) => message.id === "prior")?.allowBuild).toBe(false);
   });
+
+  it.each(["Läs koden", "Ja", "Jag funderar på en mörkare startsida"])(
+    "behåller samtalsutkastet utan att bygga när agenten är nere: %s",
+    async (text) => {
+      sajtagent.value = makeAgent({ available: false, configured: true });
+      const build = vi.fn();
+      const queue = vi.fn();
+      render(<ComposerUnderTest chatId="chat_1" isBusy onSendMessage={build} queueUserBuild={queue} />);
+      await typeAndSend(text);
+      expect(build).not.toHaveBeenCalled();
+      expect(queue).not.toHaveBeenCalled();
+      expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Skriv en uppdatering" }).value).toBe(text);
+    },
+  );
+
+  it.each(["Jag funderar på en mörkare startsida", "Jag vill diskutera min portfolio"])(
+    "diskuterar en första Studio-idé utan att skapa ett projekt: %s", async (text) => {
+      useOpenClawStore.setState({ scopeKey: "/builder::builder" });
+      const agent = makeAgent();
+      sajtagent.value = agent;
+      const create = vi.fn();
+      render(<ComposerUnderTest chatId={null} welcomeConversation onCreateChat={create} />);
+      fireEvent.change(screen.getByRole("textbox", { name: "Beskriv vad du vill bygga" }), { target: { value: text } });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Skicka" })); });
+      expect(agent.send).toHaveBeenCalledExactlyOnceWith(text, expect.objectContaining({ allowBuild: false }));
+      expect(create).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["Gör en sammanfattning av dokumentet", "Gör en bedömning av bilden"])(
+    "behandlar bilagan som läsunderlag när kunden ber om %s",
+    async (text) => {
+      const agent = makeAgent();
+      sajtagent.value = agent;
+      const build = vi.fn();
+      render(<ComposerUnderTest chatId="chat_1" projectId="p1" mediaEnabled onSendMessage={build} builderAwaitingReply />);
+      act(() => uploadZone.snapshot?.onFilesChange([{
+        id: "12", url: "https://cdn.example/logga.png", filename: "logga.png", mimeType: "image/png", size: 10, status: "success",
+      }]));
+      await typeAndSend(text);
+      expect(agent.send).toHaveBeenCalledExactlyOnceWith(text, expect.objectContaining({
+        allowBuild: false, readTask: { attachmentIds: [12] },
+      }));
+      expect(build).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     ["Gör punkt två och tre", "auto"], ["Gör punkt 2 och punkt 3", "auto"],
@@ -653,7 +710,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
 
   // Textuppladdningen skickar alltid till byggmotorn. I Fråga-läget, där
   // etiketten lovar «ändrar inget», startade den ändå ett bygge.
-  it("startar inget bygge från textuppladdningen i läget Fråga", async () => {
+  it("kräver ett uttryckligt val av filbygget och stoppar det i Fråga", async () => {
     sajtagent.value = makeAgent({ configured: true });
     const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
     render(<ComposerUnderTest chatId="chat_1" projectId="p1" mediaEnabled onSendMessage={build} />);
@@ -664,8 +721,8 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(build).not.toHaveBeenCalled();
     expect(input.value).toBe("Vad tycker du om tonen i texten?");
 
-    // I Bygg-läget fungerar uppladdningen som förut.
-    fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+    // TextUploader skickar innehållet först efter ”Bygg med filtexten”.
+    fireEvent.click(screen.getByRole("radio", { name: "Auto" }));
     await act(async () => { await textUploader.ready?.("Vi öppnar kl 9.", "oppettider.txt"); });
     await waitFor(() => expect(build).toHaveBeenCalledTimes(1));
   });
@@ -845,7 +902,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
 
     // Utan befogenhet: agenten kan bara svara.
     fireEvent.change(textarea, { target: { value: polite } });
-    expect(hint().textContent).toContain("Fråga – ändrar inget");
+    expect(hint().textContent).toContain("Ändring – skapar en ny version");
 
     act(() => {
       useOpenClawStore.setState({ editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"] });
@@ -1183,17 +1240,41 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(onCreateChat).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["plan", "question"])("behåller ett svar på en väntande %s hos byggmotorn", async (kind) => {
+  it.each(["plan", "question"])("låter kunden besvara en väntande %s med valfri text i Auto", async (kind) => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const onSendMessage = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage}
       continuePlanMode={kind === "plan"} builderAwaitingReply={kind === "question"} />);
-    await typeAndSend("Blått, fungerar det?");
+    const text = kind === "plan" ? "Mörkblå" : "Solrosen AB";
+    fireEvent.change(screen.getByRole("textbox", { name: "Skriv en uppdatering" }), { target: { value: text } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Svara på byggfrågan" })); });
     expect(agent.send).not.toHaveBeenCalled();
-    expect(onSendMessage).toHaveBeenCalledWith("Blått, fungerar det?", expect.objectContaining({
+    expect(onSendMessage).toHaveBeenCalledWith(text, expect.objectContaining({
       planMode: kind === "plan" ? true : undefined,
     }));
+  });
+
+  it.each([
+    ["Ja", "1. Byt CTA till Boka tid"],
+    ["Ja", "1. Byt CTA till Boka tid\n2. Ta bort sidfoten"],
+    ["Ja, gör det", "1. Byt CTA till Boka tid\n2. Ta bort sidfoten"],
+  ])("ber om mottagare för %s när både byggfråga och försvarbart förslag väntar", async (text, content) => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    window.__SITEMASKIN_CONTEXT = { page: "builder", chatId: "chat_1", activeVersionId: "v1" } as typeof window.__SITEMASKIN_CONTEXT;
+    useOpenClawStore.setState({ messages: [
+      { id: "advice", role: "assistant", content, timestamp: 1, builderTarget: { chatId: "chat_1", versionId: "v1" } },
+    ] });
+    const onSendMessage = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={onSendMessage} builderAwaitingReply />);
+
+    await typeAndSend(text);
+    expect(screen.getByText(/Menar du frågan från byggmotorn/)).toBeTruthy();
+    expect(onSendMessage).not.toHaveBeenCalled();
+    expect(agent.send).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Svara på byggfrågan" })); });
+    expect(onSendMessage).toHaveBeenCalledTimes(1);
   });
 });
 

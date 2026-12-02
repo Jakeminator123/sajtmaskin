@@ -45,6 +45,25 @@ const DECLINE = new RegExp(
   "iu",
 );
 
+function usesRegistryChoiceOnSite(clauses: string[]): boolean {
+  return clauses.some((clause, index) =>
+    index > 0 && SITE_USE_OPENER.test(clause.trim()) && SITE_USE_TARGET.test(clause) &&
+      !NON_ORDERING_USE.test(clause) && !CONDITION_OPENER.test(clauses[index - 1]?.trim() ?? ""),
+  );
+}
+
+/** Separate requests to render or install registry material from exploration. */
+export function hasRegistrySiteOrder(text: string): boolean {
+  const prompt = text.trim();
+  const show = SHOW_OPENER.test(prompt);
+  if ((!show && !DISCOVERY_OPENER.test(prompt)) || EXPLANATION_OPENER.test(prompt)) return false;
+  const clauses = prompt.split(USE_CLAUSE_SEPARATOR);
+  const opening = clauses[0] ?? "";
+  return usesRegistryChoiceOnSite(clauses) || (show && SITE_PLACEMENT.test(prompt) &&
+    (REGISTRY_SUBJECT.test(opening) || COMPARISON_SUBJECT.test(opening)) &&
+    !OPTIONS.test(opening) && !NON_ORDERING_USE.test(prompt));
+}
+
 export function registryAdviceKind(text: string): "compare" | "decline" | null {
   const prompt = text.trim();
   if (DECLINE.test(prompt)) return "decline";
@@ -55,11 +74,7 @@ export function registryAdviceKind(text: string): "compare" | "decline" | null {
   // A separate instruction to use an option on the site is a build order.
   // Response formatting and examples still belong to registry advice.
   const clauses = prompt.split(USE_CLAUSE_SEPARATOR);
-  const usesOptionOnSite = clauses.some((clause, index) =>
-    index > 0 && SITE_USE_OPENER.test(clause.trim()) && SITE_USE_TARGET.test(clause) &&
-      !NON_ORDERING_USE.test(clause) && !CONDITION_OPENER.test(clauses[index - 1]?.trim() ?? ""),
-  );
-  if (usesOptionOnSite) return null;
+  if (usesRegistryChoiceOnSite(clauses)) return null;
 
   const alternatives = OPTIONS.test(prompt);
   const countedChoices = COUNTED_BLOCKS.test(prompt) && (

@@ -145,7 +145,7 @@ describe("agentens längdgräns i kompositören", () => {
     ["agent", longOrder],
     ["auto", longOrder + " Ändra ingenting."],
     ["auto", longOrder + " Stopp!"],
-    ["auto", "Vad tycker du om sajten? " + longOrder],
+    ["auto", "Vad tycker du om sajten? " + "a".repeat(8_000)],
     ["build", longOrder + " Ändra ingenting."],
   ] as const)("blockerar lång lästext i %s utan att göra den till bygge", (mode, text) => {
     const decision = resolveComposerDecision({ ...availability, mode, text });
@@ -275,9 +275,9 @@ describe("arming directives inside build orders", () => {
   it.each([
     "Lägg till en sekundär knapp i modalen, t.ex. Avbryt.",
     "Byt texten på knappen till något kortare, t.ex. Stopp.",
-    "Lägg till knappar. Avbryt, Spara och Skicka.",
-    "Skapa ett formulär med knapparna:\nSkicka.\nAvbryt.",
-    "Skapa en hemsida för vår rökavvänjning. Sluta nu! Vi hjälper dig.",
+    "Lägg till knapparna ”Avbryt”, ”Spara” och ”Skicka”.",
+    "Skapa ett formulär med knapparna:\n”Skicka”.\n”Avbryt”.",
+    "Skapa en hemsida för vår rökavvänjning. ”Sluta nu!” Vi hjälper dig.",
   ])("a build order that names a stop word later stays a build, also as a first prompt: %s", text => {
     expect(classifyComposerIntent(text)).toBe("build");
     expect(resolveComposerRoute({ mode: "auto", text, hasChat: true, hasAttachments: false, agentAvailable: true })).toBe("build");
@@ -308,7 +308,7 @@ describe("isAgentProposalReference", () => {
     for (const object of ["det", "den", "detta"]) {
       const text = `Gör punkt 2: ${opener} ${object}`;
       expect(isAgentProposalReference(text)).toBe(true);
-      expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(true);
+      expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(false);
       expect(composerAllowsAgentBuild({ mode: "agent", text })).toBe(false);
       expect(classifyComposerIntent(text)).toBe("agent");
       expect(resolveComposerRoute({ mode: "build", text, hasChat: true, hasAttachments: false, agentAvailable: true })).toBe("agent");
@@ -333,7 +333,7 @@ describe("isAgentProposalReference", () => {
     "Gör punkt 2: byt rubriken enligt ditt förslag",
   ])("keeps an anaphoric colon suffix dependent on the actual advice: %s", text => {
     expect(isAgentProposalReference(text)).toBe(true);
-    expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(true);
+    expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(false);
     expect(resolveComposerRoute({ mode: "auto", text, hasChat: true, hasAttachments: false, agentAvailable: true })).toBe("agent");
   });
 
@@ -343,7 +343,7 @@ describe("isAgentProposalReference", () => {
     "Gör punkt två men behåll något annat", "Gör enligt ditt förslag och något mer",
   ])("recognizes unresolved reference intent before build routing: %s", text => {
     expect(isAgentProposalReference(text)).toBe(true);
-    expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(true);
+    expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(false);
     for (const mode of ["auto", "build", "agent"] as const) {
       expect(resolveComposerRoute({ mode, text, hasChat: true, hasAttachments: false, agentAvailable: true })).toBe("agent");
       expect(resolveComposerRoute({ mode, text, hasChat: true, hasAttachments: false, agentAvailable: false, agentConfigured: true })).toBe("blocked");
@@ -474,8 +474,6 @@ describe("composerAllowsAgentBuild", () => {
     ).toBe(true);
   });
 
-  // Ägarbeslut 2026-11-20: agenten är orkestrator och avgör själv om en text är
-  // en ändring. Medgivandet nekas bara där ett bygge säkert vore fel.
   it.each(["auto", "build", "agent"] as const)(
     "nekar frågeord, negation, stopp och tom text i %s",
     (mode) => {
@@ -497,31 +495,40 @@ describe("composerAllowsAgentBuild", () => {
     },
   );
 
-  // En artig begäran utan ett uttryckligt ändringsverb i början är oklar för
-  // de deterministiska reglerna och går därför till agenten. Två försök att
-  // låta regler avgöra om den är en beställning släppte igenom granskningar,
-  // offerter och tvekan (oberoende review av PR 1711). Sedan 2026-11-20 avgör
-  // agenten det själv: turen bär medgivande, och agenten lägger bara ett
-  // action-block när texten faktiskt ber om en ändring.
   it.each([
     "kan du lägga till en karta på kontaktsidan",
     "Kan du lägga till en karta på kontaktsidan?",
     "Kan du göra hero-sektionen mörkare",
     "jag vill ha en rosa knapp i headern",
-    "Jag vill att rubriken blir större",
     "Kan vi få en mörkare header",
     "I'd like a bigger logo",
+  ])("en artig beställning går till agenten med medgivande: %s", (text) => {
+    expect(classifyComposerIntent(text)).not.toBe("build");
+    expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(true);
+    expect(composerAllowsAgentBuild({ mode: "agent", text })).toBe(false);
+    expect(resolveComposerRoute({ mode: "auto", text, hasChat: true, hasAttachments: false, agentAvailable: true })).toBe("agent");
+  });
+
+  it.each([
+    "Jag vill att rubriken blir större",
     "Blåare knappar",
     "Kan du göra punkt 2",
     "Kan du göra enligt ditt förslag",
     "Jag vill att du gör punkt 2",
     "Gör punkt två",
     "Apply suggestion 2",
-  ])("en artig eller oklar ändringsbegäran går till agenten med medgivande: %s", (text) => {
+  ])("en oklar ändring eller olöst referens går till agenten utan medgivande: %s", (text) => {
     expect(classifyComposerIntent(text)).not.toBe("build");
-    expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(true);
+    expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(false);
     expect(composerAllowsAgentBuild({ mode: "agent", text })).toBe(false);
     expect(resolveComposerRoute({ mode: "auto", text, hasChat: true, hasAttachments: false, agentAvailable: true })).toBe("agent");
+  });
+
+  it("kräver att den valda punkten är löst och beställer en sajtändring", () => {
+    const text = "Gör punkt två";
+    expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(false);
+    expect(composerAllowsAgentBuild({ mode: "auto", text, proposalInstruction: "Byt CTA till Boka rum" })).toBe(true);
+    expect(composerAllowsAgentBuild({ mode: "auto", text, proposalInstruction: "Gör en analys av designen" })).toBe(false);
   });
 
   // Dessa är inga beställningar, men det avgör inte längre en regel: de når
@@ -630,13 +637,13 @@ describe("resolveComposerRoute", () => {
     expect(resolveComposerRoute({ ...base, text: "Byt rubriken till Välkommen" })).toBe("build");
   });
 
-  it("skickar oklar text till agenten i auto-läge — men till byggmotorn när agenten inte kan bygga", () => {
+  it("skickar oklar text till agenten även utan byggbefogenhet", () => {
     expect(resolveComposerRoute({ ...base, text: "Blåare knappar" })).toBe("agent");
     expect(resolveComposerRoute({ ...base, text: "Blåare knappar", agentCanBuild: true })).toBe(
       "agent",
     );
     expect(resolveComposerRoute({ ...base, text: "Blåare knappar", agentCanBuild: false })).toBe(
-      "build",
+      "agent",
     );
     // Frågor går fortfarande till agenten även utan byggbefogenhet.
     expect(resolveComposerRoute({ ...base, agentCanBuild: false })).toBe("agent");
@@ -678,7 +685,8 @@ describe("resolveComposerRoute", () => {
 
   it("håller svar på byggmotorns motfråga/plan i samma flöde, med Fråga som uttryckligt undantag", () => {
     expect(resolveComposerRoute({ ...base, text: "Ja gärna", builderAwaitingReply: true })).toBe("build");
-    expect(resolveComposerRoute({ ...base, builderAwaitingReply: true })).toBe("build");
+    expect(resolveComposerRoute({ ...base, text: "Alternativ B", builderAwaitingReply: true })).toBe("build");
+    expect(resolveComposerRoute({ ...base, text: "Solrosen AB", builderAwaitingReply: true })).toBe("agent");
     expect(resolveComposerRoute({ ...base, mode: "agent", builderAwaitingReply: true })).toBe("agent");
   });
 
@@ -755,10 +763,10 @@ describe("resolveComposerRoute", () => {
     });
   });
 
-  it("bygger fortfarande uttryckligt Bygg-läge och oklar text när agenten saknas", () => {
+  it("behåller Bygg och blockerar oklar Auto-text när agentvägen saknas", () => {
     for (const unavailable of [{ hasAttachments: true }, { agentAvailable: false }]) {
       expect(resolveComposerRoute({ ...base, ...unavailable, mode: "build" })).toBe("build");
-      expect(resolveComposerRoute({ ...base, ...unavailable, text: "Blåare knappar" })).toBe("build");
+      expect(resolveComposerRoute({ ...base, ...unavailable, text: "Blåare knappar" })).toBe("blocked");
     }
   });
 
@@ -803,11 +811,46 @@ describe("resolveComposerRoute", () => {
   });
 
   it("bevarar byggmotorns väntande svar även när agenten inte är redo", () => {
-    expect(resolveComposerRoute({ ...base, agentConfigured: true, agentAvailable: false, builderAwaitingReply: true })).toBe("build");
-    expect(resolveComposerDecision({ ...base, builderAwaitingReply: true })).toEqual({
+    const pending = { ...base, text: "Ja gärna", builderAwaitingReply: true };
+    expect(resolveComposerRoute({ ...pending, agentConfigured: true, agentAvailable: false })).toBe("build");
+    expect(resolveComposerDecision(pending)).toEqual({
       route: "build",
       answersBuilder: true,
     });
+  });
+
+  it.each([
+    "Läs koden",
+    "Kan du granska projektet",
+    "Jag funderar på en mörkare startsida",
+    "Vi kanske ska granska koden och byta rubrik",
+    "Gör en kort plan för den nya designen",
+    "Gör en sammanfattning av dokumentet",
+    "Gör en bedömning av bilden",
+    "Ja",
+    "Byt rubriken till Sommaröppet, men vänta tills jag godkänt",
+    "Byt rubriken till Ny – vänta tills jag godkänner.",
+    "Byt rubriken till Ny, men vänta med det.",
+    "Byt rubriken till Ny. Vänta med att bygga tills jag godkänt.",
+    "Byt rubriken till Ny. Stopp!",
+  ])("behåller %s som samtal i Auto även vid en väntande plan", (text) => {
+    const candidate = { ...base, text };
+    expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(false);
+    expect(resolveComposerDecision({ ...candidate, builderAwaitingReply: text !== "Ja" })).toEqual({ route: "agent" });
+    expect(resolveComposerDecision({ ...candidate, hasAttachments: true, hasAgentReadableAttachments: true })).toEqual({ route: "agent" });
+    expect(resolveComposerRoute({ ...candidate, agentAvailable: false })).toBe("blocked");
+  });
+
+  it("tolkar ett citerat godkännandevillkor som ny rubriktext", () => {
+    const text = "Byt rubriken till ”Vänta tills jag godkänt”";
+    expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(true);
+    expect(resolveComposerRoute({ ...base, text, agentAvailable: false })).toBe("build");
+  });
+
+  it("behåller en fristående positiv order efter en fråga", () => {
+    const text = "Vad tycker du om bildvalet? Byt rubriken till Kontakt.";
+    expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(true);
+    expect(resolveComposerRoute({ ...base, text, agentAvailable: false })).toBe("build");
   });
 });
 
