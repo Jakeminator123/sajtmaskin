@@ -23,6 +23,8 @@ export type ImageSourceSpan = ImageLiteralSpan & {
     priority: boolean;
     altSpan?: ImageLiteralSpan;
     fallbackFrame?: ImageLiteralSpan;
+    frameCrop?: { props: ImageLiteralSpan[]; propsEnd: number; key: string };
+    image: ImageLiteralSpan;
     photo: ImageLiteralSpan;
     containerKey?: string;
     tag: string;
@@ -283,6 +285,14 @@ export function collectJsxImageSources(
       priority: enabled("priority") || enabled("preload") || value("fetchPriority") === "high",
       altSpan: altExpression && spanFor(altExpression),
       fallbackFrame: frame && { start: frame.getStart(source), end: frame.end },
+      frameCrop: frame && {
+        key: containerKey(frame),
+        props: frame.openingElement.attributes.properties.flatMap((prop) =>
+          ts.isJsxAttribute(prop) && ["className", "style"].includes(prop.name.getText(source))
+            ? [{ start: prop.getStart(source), end: prop.end }] : []),
+        propsEnd: frame.openingElement.attributes.end,
+      },
+      image: { start: image.getStart(source), end: image.end },
       photo: { start: photo.getStart(source), end: photo.end },
       containerKey: ts.isJsxElement(parent) ? containerKey(parent) : undefined,
       tag: element.tagName.getText(source),

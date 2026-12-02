@@ -167,8 +167,10 @@ export function addStockPhotoCredits(content: string, credits?: ReadonlyMap<stri
 }
 
 const IMAGE_ACTION = uWordRegex("byt(?:a)?|ersätt(?:a)?|ändra|uppdatera|ta bort|lägg till|välj|använd|återställ|replace|swap|change|update|remove|add|choose|use");
+const IMAGE_SEARCH = uWordRegex("sök|leta|hitta|search|find|look for");
+const MULTIPLE_PHOTOS = uWordRegex("bilder|foton|photos|pictures|images");
 const IMAGE_TARGET = uWordRegex("bild(?:en|er|erna)?|foto(?:t|n|na)?|hero(?:n|bild(?:en)?)?|images?|pictures?|photos?|gallery|galleri|logo|logga(?:n)?|unsplash");
-const NEGATED_IMAGE_CHANGE = uWordRegex("ändra inte|byt inte|ersätt inte|uppdatera inte|rör inte|do not|don't|without changing");
+const NEGATED_IMAGE_CHANGE = uWordRegex("ändra inte|byt inte|ersätt inte|uppdatera inte|rör inte|sök inte|leta inte|hitta inte|do not|don't|without changing");
 
 type PhotoRef = ImageSourceSpan & { stockSlot: StockSlot };
 
@@ -176,15 +178,50 @@ function isPhotoRef(ref: ImageSourceSpan): ref is PhotoRef {
   return Boolean(ref.stockSlot);
 }
 
-function savedPicture(file: string, ref: PhotoRef) {
-  const { photo, altSpan } = ref.stockSlot;
-  const useSite = (span: ImageLiteralSpan, value: string) => ({
+function photoRole(ref: PhotoRef) {
+  const prefix = "/placeholder.svg?";
+  const declaredRole = ref.url.startsWith(prefix)
+    ? new URLSearchParams(ref.url.slice(prefix.length)).get("role") : undefined;
+  return ref.stockSlot.role ?? declaredRole ?? (ref.stockSlot.priority ? "hero" : undefined);
+}
+
+function savedPicture(file: string, ref: PhotoRef, photo = ref.stockSlot.photo) {
+  const { altSpan } = ref.stockSlot;
+  const relativeEdit = (span: ImageLiteralSpan, value: string) => ({
     span: { ...span, start: span.start - photo.start, end: span.end - photo.start },
     value,
   });
-  const edits = [useSite(ref, ref.url)];
-  if (altSpan && ref.alt) edits.push(useSite(altSpan, ref.alt));
+  const edits = [relativeEdit(ref, ref.url)];
+  if (altSpan && ref.alt) edits.push(relativeEdit(altSpan, ref.alt));
   return rewrite(file.slice(photo.start, photo.end), edits);
+}
+
+// A singular search applies to one proposed stock slot across the emitted
+// project. A named gallery/hero wins; a generic search uses the unique
+// candidate, or the main photo if several suggestions were generated.
+function searchTargets(content: string, previous: Map<string, string>, orders: string[]) {
+  const candidates: Array<{ key: string; role?: string }> = [];
+  editJsx(content, ({ name }, refs) => {
+    for (const ref of refs.filter(isPhotoRef)) {
+      if (previous.get(name)?.includes(ref.url)) continue;
+      const placeholder = ref.url.startsWith("/placeholder.svg?");
+      if (!placeholder && !trustedUnsplashUrl(ref.url, "images.unsplash.com")) continue;
+      candidates.push({ key: JSON.stringify([name, ref.start]), role: photoRole(ref) });
+    }
+    return [];
+  });
+  const targets = new Set<string>();
+  for (const clause of orders) {
+    const role = requestedStockPhotoRole(clause);
+    let matches = role ? candidates.filter((slot) => slot.role === role) : candidates;
+    if (MULTIPLE_PHOTOS.test(clause)) {
+      for (const slot of matches) targets.add(slot.key);
+    } else {
+      if (!role && matches.length > 1) matches = matches.filter((slot) => slot.role === "hero");
+      if (matches.length === 1) targets.add(matches[0].key);
+    }
+  }
+  return targets;
 }
 
 /** Reuse the saved image, semantics and crop while keeping the surrounding copy edit. */
@@ -193,10 +230,13 @@ export function preserveCopyEditPhotos(
   previousFiles: readonly CodeFile[],
   originalPrompt = "",
 ) {
-  const imageOrder = originalPrompt.split(/[.!?;\n]|\b(?:och|samt|and)\b/iu)
-    .some((clause) => IMAGE_ACTION.test(clause) && IMAGE_TARGET.test(clause) && !NEGATED_IMAGE_CHANGE.test(clause));
-  if (imageOrder || !previousFiles.length) return content;
+  if (!previousFiles.length) return content;
+  const imageClauses = originalPrompt.split(/[.!?;\n]|\b(?:och|samt|and)\b/iu)
+    .filter((clause) => IMAGE_TARGET.test(clause) && !NEGATED_IMAGE_CHANGE.test(clause));
+  const searches = imageClauses.filter((clause) => IMAGE_SEARCH.test(clause));
+  if (!searches.length && imageClauses.some((clause) => IMAGE_ACTION.test(clause))) return content;
   const previous = new Map(previousFiles.map((file) => [file.path, file.content]));
+  const targets = searches.length ? searchTargets(content, previous, searches) : undefined;
   return editJsx(content, ({ name, content: candidate }, next, containers) => {
     const base = previous.get(name);
     if (!base || !/<(?:img|Image)\b/.test(base)) return [];
@@ -208,12 +248,10 @@ export function preserveCopyEditPhotos(
     let restoredNextImage = false;
     for (const ref of nextSlots) {
       const available = before.filter((item) => !used.has(item));
-      const sameRole = (item: PhotoRef) => ref.stockSlot.role
-        ? ref.stockSlot.role === item.stockSlot.role
-        : ref.stockSlot.priority && item.stockSlot.priority;
+      const role = photoRole(ref);
       const bySource = available.filter(({ url }) => url === ref.url);
       const byAlt = ref.alt ? available.filter(({ alt }) => alt === ref.alt) : [];
-      const byRole = available.filter(sameRole);
+      const byRole = role ? available.filter((item) => photoRole(item) === role) : [];
       const byContainer = ref.stockSlot.containerKey
         ? available.filter((item) => item.stockSlot.containerKey === ref.stockSlot.containerKey)
         : [];
@@ -222,23 +260,34 @@ export function preserveCopyEditPhotos(
         .find((candidates) => candidates.length === 1)?.[0];
       if (!saved) continue;
       used.add(saved);
+      if (targets?.has(JSON.stringify([name, ref.start]))) continue;
       const currentPhoto = ref.stockSlot;
       const savedPhoto = saved.stockSlot;
       if (currentPhoto.tag === savedPhoto.tag) {
-        const old = base.slice(savedPhoto.photo.start, savedPhoto.photo.end);
-        if (candidate.slice(currentPhoto.photo.start, currentPhoto.photo.end) !== old) {
-          edits.push({ span: currentPhoto.photo, raw: savedPicture(base, saved) });
+        const old = base.slice(savedPhoto.image.start, savedPhoto.image.end);
+        if (ref.url !== saved.url || ref.alt !== saved.alt ||
+            candidate.slice(currentPhoto.image.start, currentPhoto.image.end) !== old) {
+          edits.push({ span: currentPhoto.image, raw: savedPicture(base, saved, savedPhoto.image) });
         }
-        continue;
+      } else {
+        for (const span of currentPhoto.props) edits.push({ span });
+        const props = savedPhoto.props.map(({ start, end }) => base.slice(start, end))
+          .filter((prop) => !/^(?:src|alt)\s*=/.test(prop));
+        props.push(`src={${JSON.stringify(saved.url)}}`, `alt={${JSON.stringify(saved.alt)}}`);
+        edits.push({
+          span: { start: currentPhoto.propsEnd, end: currentPhoto.propsEnd },
+          raw: ` ${props.join(" ")}`,
+        });
       }
-      for (const span of currentPhoto.props) edits.push({ span });
-      const props = savedPhoto.props.map(({ start, end }) => base.slice(start, end))
-        .filter((prop) => !/^(?:src|alt)\s*=/.test(prop));
-      props.push(`src={${JSON.stringify(saved.url)}}`, `alt={${JSON.stringify(saved.alt)}}`);
-      edits.push({
-        span: { start: currentPhoto.propsEnd, end: currentPhoto.propsEnd },
-        raw: ` ${props.join(" ")}`,
-      });
+      if (currentPhoto.frameCrop && savedPhoto.frameCrop) {
+        const old = savedPhoto.frameCrop.props.map(({ start, end }) => base.slice(start, end)).join(" ");
+        const current = currentPhoto.frameCrop.props.map(({ start, end }) => candidate.slice(start, end)).join(" ");
+        if (current !== old) {
+          for (const span of currentPhoto.frameCrop.props) edits.push({ span });
+          const end = currentPhoto.frameCrop.propsEnd;
+          edits.push({ span: { start: end, end }, raw: old ? ` ${old}` : "" });
+        }
+      }
       if (savedPhoto.credit) {
         const credit = base.slice(savedPhoto.credit.start, savedPhoto.credit.end);
         edits.push(...placeCredit(currentPhoto, (tag) =>
@@ -248,14 +297,20 @@ export function preserveCopyEditPhotos(
     for (const ref of before) {
       const slot = ref.stockSlot;
       if (used.has(ref) || (!slot.priority && slot.role !== "hero") || !slot.containerKey) continue;
-      const matching = containers.filter(({ key }) => key === slot.containerKey);
+      // The author may have kept the figure and changed the caption while
+      // omitting its image. Put only the image and its credit back in that frame.
+      const frames = containers.filter(({ key }) => key === slot.frameCrop?.key);
+      const matching = frames.length === 1 ? frames : containers.filter(({ key }) => key === slot.containerKey);
       if (matching.length !== 1) continue;
       if (slot.tag === "Image") {
         if (!/\bimport\s+Image\s+from\s+["']next\/image["']/.test(base)) continue;
         restoredNextImage = true;
       }
       const { end } = matching[0];
-      edits.push({ span: { start: end, end }, raw: savedPicture(base, ref) });
+      const raw = frames.length === 1
+        ? savedPicture(base, ref, slot.image) + (slot.credit ? base.slice(slot.credit.start, slot.credit.end) : "")
+        : savedPicture(base, ref);
+      edits.push({ span: { start: end, end }, raw });
     }
     return restoredNextImage ? fixNextImageImport(rewrite(candidate, edits)).code : edits;
   }, { includeContainers: true });

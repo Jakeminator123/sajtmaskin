@@ -384,6 +384,64 @@ describe("complete candidate before semantic verification", () => {
     }
   });
 
+  it.each(["changed", "omitted"])("keeps the edited price in the figure when its saved photo is %s", async (change) => {
+    const url = "https://example.com/linje-approved.jpg";
+    const credit = `<span data-stock-photo-credit="${url}">Foto: Linje</span>`;
+    const saved = renderFixture(linjePhoto.replace("</figure>", `<figcaption>Pris: 690 kr</figcaption>${credit}</figure>`), "Villkor");
+    const newCaption = saved.content.replace("690 kr", "790 kr").replace(credit, "");
+    const emitted = change === "omitted" ? newCaption.replace(/<img\b[^>]*\/>/, "") :
+      newCaption.replace("object-left h-80", "object-right h-40").replace("aspect-video", "aspect-square");
+    const outcome = await runFinalizeFastPath({
+      ...params("followup"),
+      ...photoFollowUp("Ändra priset i figurens text till 790 kr.", file(page.path, emitted)),
+      previousFiles: [saved],
+    });
+    const { content, path } = resultPage(outcome);
+    expect(content).toContain("<figcaption>Pris: 790 kr</figcaption>");
+    expect(content).not.toContain("690 kr");
+    expect(content).toContain('className="aspect-video"');
+    expect(content).toContain('className="object-left h-80"');
+    expect(content).toContain("Foto: Linje");
+    expect(content.match(/data-stock-photo-credit=/g)).toHaveLength(1);
+    expect(collectJsxImageSources({ name: path, content })[0].url).toBe(url);
+  });
+
+  it.each([
+    ["Ändra priset till 790 kr och sök en ny bild från Unsplash.", "hero"],
+    ["Ändra priset till 790 kr och sök en ny bild till galleriet från Unsplash.", "gallery-lead"],
+  ])("searches only the requested photo when saving %s", async (order, target) => {
+    const roles = ["hero", "gallery-lead"];
+    const picture = (role: string, url: string, crop: string) =>
+      `<figure><img data-stock-photo-role="${role}" src="${url}" alt="${role}" className="${crop}" /></figure>`;
+    const savedPhoto = (role: string) => `https://example.com/${role}.jpg`;
+    const previous = renderFixture(roles.map(role => picture(role, savedPhoto(role), "object-left")
+      .replace("</figure>", `<figcaption data-stock-photo-credit="${savedPhoto(role)}">Fotograf ${role}</figcaption></figure>`)).join(""), "690 kr");
+    const emitted = renderFixture(roles.map(role =>
+      `<figure><img src="/placeholder.svg?role=${role}&text=wood+workshop" alt="Nytt verkstadsfoto" className="object-right" /></figure>`).join(""));
+    const request = photoFollowUp(order, emitted);
+    expect(request.buildSpec.changeScope).toBe("copy");
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      if (new URL(input).pathname === "/search/photos") return Response.json({ results: [providerPhoto("fresh", "wood workshop")] });
+      return new Response(jpegHeader, { headers: { "content-type": "image/jpeg" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { content, path } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [previous] }));
+      const refs = collectJsxImageSources({ name: path, content });
+      for (const [index, role] of roles.entries()) {
+        expect(refs[index].url).toContain(role === target ? "/photo-fresh" : savedPhoto(role));
+        expect(content.includes(`Fotograf ${role}`)).toBe(role !== target);
+      }
+      expect(content).toContain("790 kr");
+      expect(content).toContain('className="object-left"');
+      expect(content).toContain("Anna Olsson");
+      expect(content.match(/data-stock-photo-credit=/g)).toHaveLength(2);
+      expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(["/search/photos", "/photo-fresh"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     ["Använd Unsplash-ID Dwu85P9SOIk.", "/placeholder.svg?role=hero&preferred=Dwu85P9SOIk&text=choir+rehearsal"],
     ["Använd https://unsplash.com/photos/example-Dwu85P9SOIk.", "https://unsplash.com/photos/example-Dwu85P9SOIk"],
