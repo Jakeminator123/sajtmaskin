@@ -101,6 +101,23 @@ describe("studions första konversation", () => {
 });
 
 describe("persistAgentMessages", () => {
+  it("round-trips the verified registry choice separately from visible advice", async () => {
+    const id = "advice-reply";
+    const itemIds = ["@sajtmaskin/restaurant-menu-list", "@sajtmaskin/restaurant-menu-tabs"];
+    const content = `1. ${itemIds[0]}\n2. ${itemIds[1]}`;
+    const receipt = { itemIds, versionId: "v1", filesRevision: null, bodyDigest: "a".repeat(64), signature: "b".repeat(64) };
+    fetchMock.mockResolvedValueOnce(Response.json({ persisted: true }));
+    expect(await persistAgentMessages("chat_1", [{ ...message(id, content), delivery: "complete", verifiedRegistryChoices: receipt }])).toBe(true);
+    const [row] = JSON.parse(fetchMock.mock.calls[0][1].body).messages;
+    expect(row.meta.verifiedRegistryChoices).toEqual(receipt);
+
+    fetchMock.mockResolvedValueOnce(Response.json({ messages: [{ ...row, createdAt: new Date(1).toISOString() }] }));
+    await hydrateAgentHistory("chat_1", () => true);
+    expect(useOpenClawStore.getState().messages).toEqual([
+      expect.objectContaining({ id, content, hydrated: true, verifiedRegistryChoices: receipt }),
+    ]);
+  });
+
   it("räknar bara ett uttryckligt persisted:true som kvitto och släpper raderna annars", async () => {
     // Fail-soft-routen svarar 200 även när DB-skrivningen inte gick igenom.
     fetchMock.mockResolvedValueOnce(

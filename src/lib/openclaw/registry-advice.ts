@@ -10,6 +10,7 @@ const DISCOVERY_OPENER = new RegExp(
 const REGISTRY_SUBJECT = uWordRegex("shadcn|register(?:post(?:er)?)?|registry|menyblock|menu blocks?|blockförslag|blockforslag|blockalternativ");
 const COMPARISON_SUBJECT = uWordRegex("meny(?:n|er|erna)?|menus?|komponent(?:er|alternativ)?|components?");
 const OPTIONS = uWordRegex("alternativ|förslag|forslag|sätt|satt|options?|alternatives?|suggestions?|ways");
+const TYPOGRAPHY = uWordRegex("typsnitt|typografi|fonts?|typefaces?|typography");
 const COUNTED_BLOCKS = uWordRegex(
   "(?:två|tva|tre|flera|two|three|several|[2-9])\\s+(?:(?:olika|different)\\s+)?(?:menyblock|menu blocks?|registerposter|registry items?)",
 );
@@ -73,7 +74,11 @@ export function registryAdviceKind(text: string): "compare" | "decline" | null {
   return null;
 }
 
-export function registryAdvicePrompt(kind: "compare" | "decline"): string {
+export function requestsRegistryTypography(question: string): boolean {
+  return TYPOGRAPHY.test(question);
+}
+
+export function registryAdvicePrompt(kind: "compare" | "decline", includeTypography = false): string {
   if (kind === "decline") {
     return "Kunden avstår från förslagen. Bekräfta kort och lämna sajten orörd. Svara endast med text, utan åtgärdsblock.";
   }
@@ -82,9 +87,12 @@ export function registryAdvicePrompt(kind: "compare" | "decline"): string {
     "Anropa shadcn__search_registry direkt om verktyget visas. Om det är uppskjutet, anropa tool_search med query exakt \"shadcn__search_registry\". Vid behov, använd \"shadcn\" som query. Använd tool_describe vid behov och anropa det returnerade verktygs-ID:t med dispatch_action.",
     "Skicka kundens ämne som query till shadcn__search_registry. Ange kundens valda registry, exempelvis @shadcn för det officiella registret.",
     "För matmeny, sök 'restaurant food menu' i @sajtmaskin. Jämför hur rätter och priser visas på mobil och dator.",
-    "Läs varje rekommenderad posts exakta ID med shadcn__read_registry_item. Hitta det bokstavliga verktygsnamnet via tool_search om läsverktyget är uppskjutet.",
-    "Numrera alternativen. Återge posternas exakta ID och visa eventuell previewImageUrl som en Markdown-bild.",
+    "Läs varje föreslagen post med shadcn__read_registry_item innan du jämför den. Om läsverktyget är uppskjutet, anropa tool_search med query exakt \"shadcn__read_registry_item\" och anropa dess returnerade verktygs-ID med dispatch_action och { id } för varje post.",
+    "Skriv varje registeralternativ på en egen numrerad rad med exakt ett ID från läsningen. Sajtagenten visar titel, beskrivning och förhandsbild utifrån den lästa posten.",
     "En tom träff från tool_search gäller verktygskatalogen. Säg att en passande post saknas först efter ett riktigt svar från shadcn__search_registry med tom items-lista för ett tillgängligt register.",
-    "Om det efterfrågade registret finns i unavailableRegistries eller verktyget är otillgängligt efter uppslag på namn eller namespace, ange avbrottet och föreslå en egen meny eller komponent. Använd endast register-ID:n och bilder som verktygen faktiskt har gett.",
+    "Om verktyget anger det efterfrågade registret i unavailableRegistries, börja med 'Registret gick inte att nå'. Om registret faktiskt saknar träffar, börja med 'Registret gav inga träffar'. Följ med ett konkret eget råd i vanlig text utan register-ID eller bilder.",
+    ...(includeTypography ? [
+      "Kunden frågar även om typsnitt. Lägg sist en egen rad på formen 'TYPSNITT: <familjenamn>' med bara ett konkret typsnitt som passar uppdraget. Valet hålls skilt från registret och sajtens sparade typsnitt prioriteras.",
+    ] : []),
   ].join("\n");
 }
