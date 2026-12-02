@@ -10,6 +10,10 @@ const OpenClawChat = dynamic(
 
 export function OpenClawChatLazy() {
   const pathname = usePathname();
-  if (pathname === "/demo" || pathname?.startsWith("/demo/") || pathname === "/builder-lab" || pathname === "/alina" || pathname === "/alina/chatt") return null;
+  if (
+    pathname === "/demo" || pathname?.startsWith("/demo/") ||
+    pathname === "/atlas/chatt" || pathname === "/builder-lab" ||
+    pathname === "/alina" || pathname === "/alina/chatt"
+  ) return null;
   return <OpenClawChat />;
 }
