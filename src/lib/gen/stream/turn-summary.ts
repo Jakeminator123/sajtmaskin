@@ -1,4 +1,6 @@
 import { appendStreamWarning, splitTrailingStreamWarning } from "@/lib/builder/stream-warning";
+import { extractAppRoutePathsFromFilePaths, normalizeRoutePath } from "../route-plan/path-utils";
+import type { PlannedRoute } from "../route-plan/route-plan-types";
 
 /**
  * Deterministic end-of-turn summary for the builder chat.
@@ -64,8 +66,8 @@ export type TurnSummaryInput = {
   files: ReadonlyArray<TurnSummaryFile>;
   /** Full project before this turn (follow-up only). */
   previousFiles?: ReadonlyArray<TurnSummaryFile> | null;
-  /** Route plan names for the site (init). */
-  routeNames?: ReadonlyArray<string> | null;
+  /** Optional display names for saved page paths (init). */
+  plannedRoutes?: ReadonlyArray<Pick<PlannedRoute, "path" | "name">> | null;
   /** Human labels of building blocks (dossiers) selected for this turn. */
   dossierLabels?: ReadonlyArray<string> | null;
   /** Deterministic autofix count (mechanical repairs such as missing imports). */
@@ -382,7 +384,7 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     repairPassIndex = 0,
     files,
     previousFiles,
-    routeNames,
+    plannedRoutes,
     dossierLabels,
     autofixFixCount = 0,
     rejectedShrinks,
@@ -415,7 +417,12 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     const touched = listFiles([...changes.created, ...changes.modified]);
     if (touched) technical.push(`Rättade filer: ${touched}.`);
   } else if (isInit) {
-    const routes = uniqueLabels((routeNames ?? []).map((name) => swedishRouteName(String(name ?? ""))));
+    const plannedNames = new Map((plannedRoutes ?? []).map(({ path, name }) =>
+      [normalizeRoutePath(path), swedishRouteName(name.trim())]));
+    const pageFiles = files.map(({ path }) => normalizePath(path))
+      .filter((path) => PAGE_FILE_RE.test(path.replace(/^src\//, "")));
+    const routes = extractAppRoutePathsFromFilePaths(pageFiles)
+      .map((path) => plannedNames.get(path) || (path === "/" ? "Startsida" : path));
     const authored = files.filter((file) => !HOUSEKEEPING_FILE_RE.test(normalizePath(file.path)));
     sentences.push("Klart — jag har byggt en första version av sajten och sparat den.");
     if (routes.length > 0) {

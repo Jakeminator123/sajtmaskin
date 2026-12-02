@@ -602,7 +602,7 @@ export async function finalizeAndSaveVersion(
       userPrompt: originalPrompt ?? null,
       files: turnSummaryFiles,
       previousFiles: previousFiles ?? null,
-      routeNames: routePlan?.routes?.map((route) => route.name) ?? null,
+      plannedRoutes: routePlan?.routes ?? null,
       dossierLabels: resolveTurnSummaryDossierLabels({
         isFollowUp: buildSpec?.generationMode === "followUp",
         selectedDossiers,

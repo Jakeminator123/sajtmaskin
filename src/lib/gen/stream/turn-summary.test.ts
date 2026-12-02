@@ -73,12 +73,19 @@ describe("buildTurnSummary", () => {
       userPrompt: "Bygg en modern kundplattform för Content Online.",
       files: [
         file("app/page.tsx", "x"),
+        file("app/subscriptions/page.tsx", "x"),
         file("app/usage/page.tsx", "x"),
+        file("app/requests/page.tsx", "x"),
         file("components/stats-card.tsx", "x"),
         file("package.json", "{}"),
         file("tsconfig.json", "{}"),
       ],
-      routeNames: ["Overview", "Subscriptions", "Usage", "Requests"],
+      plannedRoutes: [
+        { path: "/", name: "Overview" },
+        { path: "/subscriptions", name: "Subscriptions" },
+        { path: "/usage", name: "Usage" },
+        { path: "/requests", name: "Requests" },
+      ],
       dossierLabels: ["Dashboard-diagram"],
       autofixFixCount: 20,
     });
@@ -98,19 +105,38 @@ describe("buildTurnSummary", () => {
     expect(main).not.toMatch(/autofix|preflight|scaffold|dossier|tsx|småfel|filer/i);
     // Housekeeping files (package.json, tsconfig.json) are not "files I made".
     expect(technical).toBe(
-      "Projektet har nu 3 filer totalt. Jag rättade 20 småfel i koden automatiskt (sådant som saknade importer).",
+      "Projektet har nu 5 filer totalt. Jag rättade 20 småfel i koden automatiskt (sådant som saknade importer).",
     );
   });
 
-  it("names common English routes in Swedish and counts the whole project, not the answer (V-12)", () => {
+  it("uses names only for saved pages and still counts an unplanned page", () => {
     const summary = buildTurnSummary({
       generationMode: "init",
-      files: [file("app/page.tsx", "x"), file("app/pricing/page.tsx", "x")],
-      routeNames: ["Startsida", "About us", "Pricing", "Contact", "Våra bullar"],
+      files: [
+        file("src/app/page.tsx", "x"),
+        file("src/app/(marketing)/pricing/page.tsx", "x"),
+        file("src/app/(marketing)/varsam-service/page.jsx", "x"),
+        file("src/app/(marketing)/homepage.tsx", "x"),
+      ],
+      plannedRoutes: [
+        { path: "/", name: "Startsida" },
+        { path: "pricing/", name: "Pricing" },
+        { path: "/kontakt", name: "Contact" },
+      ],
     });
-    expect(summary).toContain("5 sidor: Startsida, Om oss, Priser, Kontakt och Våra bullar.");
-    expect(summary).toContain("Projektet har nu 2 filer totalt.");
+    expect(summary).toContain("3 sidor: Startsida, Priser och /varsam-service.");
+    expect(summary).toContain("Projektet har nu 4 filer totalt.");
     expect(summary).not.toContain("skapades");
+  });
+
+  it("counts the Tenn draft as one page when contact was only planned and a placeholder API exists", () => {
+    const summary = buildTurnSummary({
+      generationMode: "init",
+      files: [file("app/api/placeholder/route.ts", "x"), file("app/page.tsx", "x")],
+      plannedRoutes: [{ path: "/", name: "Startsida" }, { path: "/kontakt", name: "Kontakt" }],
+    });
+    expect(summary).toContain("Sajten har 1 sida: Startsida.");
+    expect(summary).not.toContain("Kontakt.");
   });
 
   it("describes a follow-up by the parts of the site that changed, without quoting the request", () => {
