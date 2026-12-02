@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import ts from "typescript";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import { getDossierById, getDossierFileContent } from "@/lib/gen/dossiers/registry";
@@ -797,6 +798,66 @@ describe("complete candidate before semantic verification", () => {
     expect(content).toContain("790 kr");
     expect(content).toMatch(/id="slot-hero"[^>]*><img[^>]*object-left/);
     expect(content).toMatch(/id="slot-gallery-lead"[^>]*><img[^>]*object-right/);
+  });
+
+  it.each(["kept picture", "lost picture", "added picture"])("preserves the full approved responsive media unit when the candidate %s", async (scenario) => {
+    const savedImage = '<img src="https://example.com/hero-mobile.jpg" srcSet="https://example.com/hero-375.jpg 375w, https://example.com/hero-750.jpg 750w" sizes="100vw" alt="Godkänd verkstad" data-stock-photo-role="hero" />';
+    const nextImage = '<img src="https://example.com/candidate-mobile.jpg" srcSet="https://example.com/candidate-375.jpg 375w" alt="Fel verkstad" data-stock-photo-role="hero" />';
+    const savedPicture = `<picture><source media="(min-width: 768px)" srcSet="https://example.com/hero-desktop.jpg" />${savedImage}</picture>`;
+    const nextPicture = `<picture><source media="(min-width: 768px)" srcSet="https://example.com/candidate-desktop.jpg" />${nextImage}</picture>`;
+    const prior = renderFixture(scenario === "added picture" ? savedImage : savedPicture, "690 kr");
+    const next = renderFixture(scenario === "lost picture" ? nextImage : nextPicture);
+    const request = photoFollowUp("Ändra priset till 790 kr.", next);
+    const { content, path } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [prior] }));
+    const [image] = collectJsxImageSources({ name: path, content });
+    expect(image.url).toBe("https://example.com/hero-mobile.jpg");
+    expect(content).toContain("hero-375.jpg 375w, https://example.com/hero-750.jpg 750w");
+    expect(content.includes("hero-desktop.jpg")).toBe(scenario !== "added picture");
+    expect(content.includes("<picture>")).toBe(scenario !== "added picture");
+    expect(content).not.toContain("candidate-");
+    expect(content).toContain("790 kr");
+  });
+
+  it("pins the approved picture source when only its local string binding changes", async () => {
+    const markup = '<picture><source media="(min-width: 768px)" srcSet={desktop} /><img src="https://example.com/hero-mobile.jpg" alt="Godkänd bild" data-stock-photo-role="hero" /></picture>';
+    const saved = renderFixture(markup, "690 kr");
+    saved.content = 'const desktop = "https://example.com/approved-1280.jpg 1280w, https://example.com/approved-2560.jpg 2560w";\n' + saved.content;
+    const next = renderFixture(markup);
+    next.content = 'const desktop = "https://example.com/candidate-1280.jpg 1280w";\n' + next.content;
+    const request = photoFollowUp("Ändra priset till 790 kr.", next);
+    const { content } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [saved] }));
+    expect(content).toContain('srcSet={"https://example.com/approved-1280.jpg 1280w, https://example.com/approved-2560.jpg 2560w"}');
+    expect(content).toContain("790 kr");
+  });
+
+  it.each(['"https://example.com/hero.jpg?token=valid&amp;expires=123"', '{"https://example.com/hero.jpg?token=valid&expires=123"}'])(
+    "restores a signed photo URL with the same JSX runtime value: %s", async (src) => {
+      const prior = renderFixture(`<img src=${src} alt="Verkstad &amp; ateljé" className="object-left" data-stock-photo-role="hero" />`, "690 kr");
+      const candidate = renderFixture('<img src="https://example.com/candidate.jpg" alt="Fel bild" className="object-right" data-stock-photo-role="hero" />');
+      const request = photoFollowUp("Ändra priset till 790 kr.", candidate);
+      const { content } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [prior] }));
+      const emitted = ts.transpileModule(content, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX } }).outputText;
+      expect(emitted).toContain("https://example.com/hero.jpg?token=valid&expires=123");
+      expect(emitted).toContain("Verkstad & atelj");
+      expect(emitted).not.toContain("&amp;expires");
+      expect(content).toContain("790 kr");
+    },
+  );
+
+  it.each([["byt loggan", "wrong-hero.jpg"], ["byt loggan", "new-logo.svg"], ["byt inte loggan", "wrong-hero.jpg"]])(
+    "scopes a logo update separately from the approved hero: %s (%s)", async (action, wrongHero) => {
+    const previousLogo = "https://example.com/old-logo.svg";
+    const nextLogo = "https://example.com/new-logo.svg";
+    const logo = (url: string) => `<header><img src="${url}" alt="Linjes logotyp" /></header>`;
+    const saved = renderFixture(logo(previousLogo) + linjePhoto, "690 kr");
+    const changed = renderFixture(logo(nextLogo) + linjePhoto.replace("linje-approved.jpg", wrongHero));
+    const request = photoFollowUp(`Ändra priset till 790 kr och ${action} till ${nextLogo}.`, changed);
+    expect(request.buildSpec.changeScope).toBe("copy");
+    const { content, path } = resultPage(await runFinalizeFastPath({ ...params("followup"), ...request, previousFiles: [saved] }));
+    expect(collectJsxImageSources({ name: path, content }).map(({ url }) => url)).toEqual([
+      action === "byt loggan" ? nextLogo : previousLogo, "https://example.com/linje-approved.jpg",
+    ]);
+    expect(content).toContain("790 kr");
   });
 
   it("preserves an attached standalone credit through copy edits and clears it after a replacement or removal", async () => {

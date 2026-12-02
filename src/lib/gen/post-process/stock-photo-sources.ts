@@ -179,13 +179,14 @@ export function addStockPhotoCredits(content: string, credits?: ReadonlyMap<stri
 const IMAGE_ACTION = uWordRegex(
   "(?:byt(?:a)?(?: ut)?|ersätt(?:a)?|ändra|uppdatera|ta bort|lägg till|välj|använd|återställ|replace|swap|change|update|remove|add|choose|use)\\s+" +
   "(?:(?:den|de|en|ett|nya?|befintliga|godkända|the|a|an|new|existing|approved)\\s+){0,3}" +
-  "(?:bilder?|bild(?:en|erna)|foto(?:t|n|na)?|(?:hero|huvud)[ -]?bild(?:en)?|hero[ -](?:image|photo)|images?|pictures?|photos?|gallery|galleri(?:et)?|logo|logga(?:n)?|unsplash|https(?=://))",
+  "(?:bilder?|bild(?:en|erna)|foto(?:t|n|na)?|(?:hero|huvud)[ -]?bild(?:en)?|hero[ -](?:image|photo)|images?|pictures?|photos?|gallery|galleri(?:et)?|logo|logga(?:n)?|logotyp(?:en)?|unsplash|https(?=://))",
 );
 const IMAGE_SLOT_SWAP = uWordRegex("(?:byt(?:a)?(?: ut)?|ersätt(?:a)?|replace|swap)\\s+(?:(?:the|den)\\s+)?(?:hero(?:n)?|galleri(?:et)?|gallery)\\s+(?:till|med|with|to)");
 const IMAGE_SLOT_SOURCE_EDIT = uWordRegex("(?:ändra|uppdatera|change|update)\\s+(?:(?:the|den)\\s+)?(?:hero(?:n)?|galleri(?:et)?|gallery)\\s+(?:till|med|with|to)\\s+(?:https(?=://)|unsplash)");
 const IMAGE_SEARCH = uWordRegex("sök|leta|hitta|search|find|look for");
 const MULTIPLE_PHOTOS = uWordRegex("bilder|foton|photos|pictures|images");
-const IMAGE_TARGET = uWordRegex("bild(?:en|er|erna)?|foto(?:t|n|na)?|hero(?:n|bild(?:en)?)?|images?|pictures?|photos?|gallery|galleri(?:et)?|logo|logga(?:n)?|unsplash");
+const IMAGE_TARGET = uWordRegex("bild(?:en|er|erna)?|foto(?:t|n|na)?|hero(?:n|bild(?:en)?)?|images?|pictures?|photos?|gallery|galleri(?:et)?|logo|logga(?:n)?|logotyp(?:en)?|unsplash");
+const LOGO_TARGET = uWordRegex("logos?|logga(?:n)?|logotyp(?:en)?|wordmark|ordmärke(?:t)?|brandmark");
 
 type PhotoRef = ImageSourceSpan & { stockSlot: StockSlot };
 
@@ -197,17 +198,24 @@ function photoRole(ref: PhotoRef) {
   const prefix = "/placeholder.svg?";
   const declaredRole = ref.url.startsWith(prefix)
     ? new URLSearchParams(ref.url.slice(prefix.length)).get("role") : undefined;
-  return ref.stockSlot.role ?? declaredRole ?? (ref.stockSlot.priority ? "hero" : undefined);
+  return ref.stockSlot.role ?? declaredRole ??
+    (LOGO_TARGET.test(ref.alt + " " + ref.url.split(/[?#]/, 1)[0]) ? "logo"
+      : ref.stockSlot.priority ? "hero" : undefined);
 }
 
 function savedPicture(file: string, ref: PhotoRef, photo = ref.stockSlot.photo) {
-  const { altSpan } = ref.stockSlot;
+  const { altSpan, staticMediaAttrs } = ref.stockSlot;
   const relativeEdit = (span: ImageLiteralSpan, value: string) => ({
     span: { ...span, start: span.start - photo.start, end: span.end - photo.start },
     value,
   });
-  const edits = [relativeEdit(ref, ref.url)];
-  if (altSpan && ref.alt) edits.push(relativeEdit(altSpan, ref.alt));
+  // Keep the author's literal JSX attributes. In a JS expression, JSX entity
+  // references cease to decode when React renders the attribute.
+  const edits = ref.attributeQuote ? [] : [relativeEdit(ref, ref.url)];
+  if (altSpan && !altSpan.attributeQuote) edits.push(relativeEdit(altSpan, ref.alt));
+  for (const attr of staticMediaAttrs) {
+    if (!attr.attributeQuote) edits.push(relativeEdit(attr, attr.value));
+  }
   return rewrite(file.slice(photo.start, photo.end), edits);
 }
 
@@ -254,12 +262,15 @@ export function preserveCopyEditPhotos(
     !IMAGE_SEARCH.test(clause) &&
     (IMAGE_ACTION.test(clause) || IMAGE_SLOT_SWAP.test(clause) || IMAGE_SLOT_SOURCE_EDIT.test(clause)));
   const changeRoles = changes.map(requestedStockPhotoRoles);
-  if (!searches.length && changeRoles.some((roles) => roles.length === 0)) return content;
-  const targetedChanges = new Set(changeRoles.flat());
+  if (!searches.length && changes.some((clause, index) =>
+    changeRoles[index].length === 0 && !LOGO_TARGET.test(clause))) return content;
+  const targetedChanges = new Set<string>(changeRoles.flat());
+  if (changes.some((clause) => LOGO_TARGET.test(clause))) targetedChanges.add("logo");
   const changesPhoto = (slot: PhotoRef) => {
-    const role = readStockPhotoRole(photoRole(slot));
+    const role = photoRole(slot);
     return (role && targetedChanges.has(role)) ||
-      (slot.url.startsWith("https://") && changes.some((clause) => clause.includes(slot.url)));
+      (slot.url.startsWith("https://") && changes.some((clause, index) =>
+        changeRoles[index].length === 0 && !LOGO_TARGET.test(clause) && clause.includes(slot.url)));
   };
   const previous = new Map(previousFiles.map((file) => [file.path, file.content]));
   const targets = searches.length ? searchTargets(content, previous, searches) : undefined;
@@ -292,17 +303,24 @@ export function preserveCopyEditPhotos(
       const savedPhoto = saved.stockSlot;
       // The customer's native img can rely on CSS sizing; Next Image requires a
       // width/height pair or fill. Restore the original native element with its crop.
-      if (currentPhoto.tag === savedPhoto.tag || savedPhoto.tag === "img") {
-        const old = base.slice(savedPhoto.image.start, savedPhoto.image.end);
-        if (ref.url !== saved.url || ref.alt !== saved.alt ||
-            candidate.slice(currentPhoto.image.start, currentPhoto.image.end) !== old) {
-          edits.push({ span: currentPhoto.image, raw: savedPicture(base, saved, savedPhoto.image) });
+      if (currentPhoto.tag === savedPhoto.tag || savedPhoto.tag === "img" ||
+          currentPhoto.media.start !== currentPhoto.image.start || savedPhoto.media.start !== savedPhoto.image.start ||
+          savedPhoto.staticMediaAttrs.length > 0) {
+        const approved = savedPicture(base, saved, savedPhoto.media);
+        const proposed = savedPicture(candidate, ref, currentPhoto.media);
+        if (approved !== proposed) {
+          edits.push({ span: currentPhoto.media, raw: approved });
+          if (currentPhoto.tag !== savedPhoto.tag && savedPhoto.tag === "Image" &&
+              /\bimport\s+Image\s+from\s+["']next\/image["']/.test(base)) restoredNextImage = true;
         }
       } else {
         for (const span of currentPhoto.props) edits.push({ span });
         const props = savedPhoto.props.map(({ start, end }) => base.slice(start, end))
           .filter((prop) => !/^(?:src|alt)\s*=/.test(prop));
-        props.push(`src={${JSON.stringify(saved.url)}}`, `alt={${JSON.stringify(saved.alt)}}`);
+        const literal = (span: ImageLiteralSpan | undefined, value: string) => span?.attributeQuote
+          ? base.slice(span.start, span.end)
+          : `{${JSON.stringify(value)}}`;
+        props.push(`src=${literal(saved, saved.url)}`, `alt=${literal(savedPhoto.altSpan, saved.alt)}`);
         edits.push({
           span: { start: currentPhoto.propsEnd, end: currentPhoto.propsEnd },
           raw: ` ${props.join(" ")}`,
@@ -337,7 +355,7 @@ export function preserveCopyEditPhotos(
       }
       const { end } = matching[0];
       const raw = frames.length === 1
-        ? savedPicture(base, ref, slot.image) + (slot.credit ? base.slice(slot.credit.start, slot.credit.end) : "")
+        ? savedPicture(base, ref, slot.media) + (slot.credit ? base.slice(slot.credit.start, slot.credit.end) : "")
         : savedPicture(base, ref);
       edits.push({ span: { start: end, end }, raw });
     }

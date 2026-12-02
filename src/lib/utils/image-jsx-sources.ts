@@ -29,6 +29,8 @@ export type ImageSourceSpan = ImageLiteralSpan & {
     fallbackFrame?: ImageLiteralSpan & { captions: ImageLiteralSpan[] };
     frameCrop?: { props: ImageLiteralSpan[]; propsEnd: number; key: string };
     image: ImageLiteralSpan;
+    media: ImageLiteralSpan;
+    staticMediaAttrs: Array<ImageLiteralSpan & { value: string }>;
     photo: ImageLiteralSpan;
     containerKey?: string;
     tag: string;
@@ -42,7 +44,7 @@ export type ImageSourceSpan = ImageLiteralSpan & {
 };
 
 const SAVED_PHOTO_PROPS = new Set([
-  "alt", "src", "className", "style", "width", "height", "fill", "sizes",
+  "alt", "src", "srcSet", "srcset", "className", "style", "width", "height", "fill", "sizes",
   "data-stock-photo-role", "data-stock-photo-subject", "data-stock-photo-avoid",
 ]);
 
@@ -231,6 +233,12 @@ export function collectJsxImageSources(
     return opening.tagName.getText(source) === "figure" || jsxAttribute(opening, "data-stock-photo-frame");
   }
 
+  function imageMedia(image: ts.JsxSelfClosingElement | ts.JsxElement) {
+    const parent = image.parent;
+    return ts.isJsxElement(parent) && parent.openingElement.tagName.getText(source) === "picture"
+      ? parent : image;
+  }
+
   function containingImageCredits(image: ts.JsxSelfClosingElement | ts.JsxElement): StockPhotoCreditSpan[] {
     for (let node = image.parent; node && node !== source; node = node.parent) {
       if (!ts.isJsxFragment(node) && !(ts.isJsxElement(node) && isStockFrame(node))) continue;
@@ -248,15 +256,16 @@ export function collectJsxImageSources(
 
   function fallbackFrame(element: ts.JsxOpeningLikeElement) {
     const image = ts.isJsxSelfClosingElement(element) ? element : element.parent;
+    const media = imageMedia(image);
     function presentational(node: ts.JsxChild): boolean {
-      if (node === image) return true;
+      if (node === media) return true;
       if (ts.isJsxText(node)) return !node.text.trim();
       if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) return false;
       const opening = ts.isJsxElement(node) ? node.openingElement : node;
       const name = opening.tagName.getText(source);
       if (readStockCredit(node)) return true;
       if (name === "figcaption") {
-        return ts.isJsxElement(node) && !(node.pos <= image.pos && image.end <= node.end);
+        return ts.isJsxElement(node) && !(node.pos <= media.pos && media.end <= node.end);
       }
       if (["a", "button", "input", "select", "textarea", "summary", "iframe", "video", "audio"].includes(name) ||
           ["href", "onClick", "tabIndex", "role"].some((attr) => jsxAttribute(opening, attr))) return false;
@@ -268,7 +277,7 @@ export function collectJsxImageSources(
 
     // A standalone image or a dynamic render expression has no removable JSX
     // child frame. Keep that author's markup intact and clear the fallback alt.
-    let node = image.parent;
+    let node = media.parent;
     while (ts.isJsxElement(node)) {
       if (node.parent && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent)) &&
           isStockFrame(node) &&
@@ -308,9 +317,10 @@ export function collectJsxImageSources(
       return value ? Number(value) : undefined;
     };
     const image = ts.isJsxSelfClosingElement(element) ? element : element.parent;
+    const media = imageMedia(image);
     const frame = fallbackFrame(element);
-    const credited = creditedFragment(image);
-    const photo = frame ?? credited ?? image;
+    const credited = creditedFragment(media);
+    const photo = frame ?? credited ?? media;
     const parent = photo.parent;
     const props = element.attributes.properties.flatMap((prop) =>
       ts.isJsxAttribute(prop) && SAVED_PHOTO_PROPS.has(prop.name.getText(source))
@@ -318,6 +328,20 @@ export function collectJsxImageSources(
         : []);
     const unoptimized = jsxAttribute(element, "unoptimized");
     const credits = containingImageCredits(image);
+    const mediaSources = [element];
+    if (media !== image && ts.isJsxElement(media)) {
+      for (const child of media.children) {
+        const opening = ts.isJsxElement(child) ? child.openingElement : child;
+        if ((ts.isJsxOpeningElement(opening) || ts.isJsxSelfClosingElement(opening)) &&
+            opening.tagName.getText(source) === "source") mediaSources.push(opening);
+      }
+    }
+    const staticMediaAttrs = mediaSources.flatMap((opening) =>
+      ["srcSet", "srcset", "sizes", "media", "type"].flatMap((name) => {
+        const expression = expressionFor(jsxAttribute(opening, name));
+        const resolved = expression && staticString(expression);
+        return expression && resolved !== undefined ? [{ ...spanFor(expression), value: resolved }] : [];
+      }));
     return {
       role: value("data-stock-photo-role"),
       subject: value("data-stock-photo-subject"),
@@ -335,6 +359,8 @@ export function collectJsxImageSources(
         propsEnd: frame.openingElement.attributes.end,
       },
       image: { start: image.getStart(source), end: image.end },
+      media: { start: media.getStart(source), end: media.end },
+      staticMediaAttrs,
       photo: { start: photo.getStart(source), end: photo.end },
       containerKey: ts.isJsxElement(parent) ? containerKey(parent) : undefined,
       tag: element.tagName.getText(source),
