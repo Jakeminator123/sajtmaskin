@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
+  "id": "content-comparison",
+  "label": "Jämförelse mellan två alternativ",
+  "capability": "content-comparison",
+  "codeFidelity": "rewritable",
+  "complexity": "simple",
+  "defaultForCapability": true,
+  "summary": "Accessible comparison between two supplied options, highlighting a complete column while keeping both options readable.",
+  "summarySv": "Jämför två erbjudanden, versioner, arbetsprover eller konfigureringar utan att dölja information på mobil.",
+  "envVars": [],
+  "dependencies": [],
+  "files": [
+    {
+      "path": "components/content-comparison.tsx",
+      "role": "client",
+      "injectionMode": "verbatim"
+    }
+  ],
+  "exposes": [
+    {
+      "name": "ContentComparison",
+      "type": "component",
+      "import": "@/components/content-comparison"
+    }
+  ],
+  "lastVerified": "2026-12-02"
+}
