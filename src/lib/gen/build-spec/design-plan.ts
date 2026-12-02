@@ -140,6 +140,18 @@ function requestedPrimaryAction(decisions: readonly CustomerDesignDecision[], ca
   return null;
 }
 
+export function reviseSavedPrimaryAction(plan: DesignPlan, label: string | null): DesignPlan {
+  const { revision: _revision, ...contents } = plan;
+  return sealDesignPlan({
+    ...contents,
+    origin: "customer",
+    primaryAction: label,
+    composition: plan.composition && { ...plan.composition, primaryAction: label ?? "Keep the action in the saved page, if any." },
+    sectionDecisions: plan.sectionDecisions.filter(decision =>
+      requestedPrimaryAction([decision], plan.primaryAction, null) !== plan.primaryAction),
+  });
+}
+
 function mergeDecisions(
   prior: readonly CustomerDesignDecision[],
   current: readonly CustomerDesignDecision[],

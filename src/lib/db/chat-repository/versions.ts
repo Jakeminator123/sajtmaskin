@@ -213,6 +213,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
     finalizeBootstrap?: ServerFinalizeBootstrap;
     confirmedHeroOrder?: import("@/lib/builder/init-build-choices").ConfirmedHeroOrder;
     designPlan?: DesignPlan;
+    projectQuickEditDesignPlan?: (source: DesignPlan) => DesignPlan;
   } = {},
   database: Pick<typeof db, "transaction"> = db,
 ): Promise<{ message: Message; version: Version }> {
@@ -318,10 +319,11 @@ export async function addAssistantMessageAndCreateDraftVersion(
       );
       if (activeIds.length > 0) serverParts.push(buildInstructionDossierPart(version.id, activeIds));
     }
+    const inheritedDesign = sourceId && source && (!sourceRevision || source.filesRevision === sourceRevision)
+      ? designPlanFromExactVersion(sourceId, source, forkSource) : null;
     const designPlan = options.designPlan ??
-      (sourceId && source && (!sourceRevision || source.filesRevision === sourceRevision)
-        ? designPlanFromExactVersion(sourceId, source, forkSource)
-        : null);
+      (editKind === "quick_edit" && inheritedDesign && options.projectQuickEditDesignPlan
+        ? options.projectQuickEditDesignPlan(inheritedDesign) : inheritedDesign);
     if (designPlan) serverParts.push(buildVersionDesignPlanPart(version.id, designPlan));
     if (serverParts.length > 0) {
       await tx.update(engineMessages).set({
