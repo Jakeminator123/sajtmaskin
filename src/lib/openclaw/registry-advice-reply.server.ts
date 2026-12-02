@@ -1,5 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { z } from "zod";
 import { createCustomerRegistryMcp } from "@/lib/shadcn/customer-registry-mcp";
 import { consumeGatewayStream, type GatewayErrorKind } from "./gateway-response";
 import { REGISTRY_ADVICE_MAX_ITEMS, registryItemIdSchema } from "./registry-advice-receipt";
@@ -13,6 +14,13 @@ const IMAGE_MARKUP = /!\[|<\s*img\b/iu;
 const LOCAL_ADVICE = /^(?:\*\*)?(?:(?:egen lösning|eget förslag)\b|(?:(?:det (?:officiella|efterfrågade) )?registret|@(?:shadcn|sajtmaskin)(?:-registret)?)\s+(?:gick inte att nå|gav inga träffar|(?:är|verkar) (?:tillfälligt )?otillgängligt)|(?:the (?:requested )?registry|@(?:shadcn|sajtmaskin)) (?:is unavailable|returned no matches))/iu;
 const TYPOGRAPHY_LINE = /^[ \t]*(?:\*\*)?TYPSNITT:(?:\*\*)?[ \t]*(.*)$/iu;
 const FONT_NAME = /^[\p{L}\p{N}][\p{L}\p{N} _-]{0,59}$/u;
+const availableRegistryItem = z.object({
+  id: registryItemIdSchema,
+  available: z.literal(true),
+  title: z.string().optional(),
+  description: z.string().optional(),
+  previewImageUrl: z.string().optional(),
+});
 
 export type RegistryAdviceTypography = { headings?: string; body?: string };
 
@@ -60,13 +68,14 @@ async function readProposedItems(itemIds: string[], signal: AbortSignal) {
     return await Promise.all(itemIds.map(async (id) => {
       try {
         const reply = await client.callTool({ name: "read_registry_item", arguments: { id } }, undefined, { signal });
-        const item = reply.structuredContent;
-        if (reply.isError || item?.id !== id || item.available !== true) return null;
+        const parsed = availableRegistryItem.safeParse(reply.structuredContent);
+        if (reply.isError || !parsed.success || parsed.data.id !== id) return null;
+        const { title, description, previewImageUrl } = parsed.data;
         return {
           id,
-          title: typeof item.title === "string" ? markdownText(item.title) : null,
-          description: typeof item.description === "string" ? markdownText(item.description) : null,
-          preview: typeof item.previewImageUrl === "string" ? item.previewImageUrl : null,
+          title: title ? markdownText(title) : null,
+          description: description ? markdownText(description) : null,
+          preview: previewImageUrl ?? null,
         };
       } catch {
         return null;
