@@ -81,6 +81,9 @@ const CAPABILITY_TO_GROUP_ID: Record<string, DossierGroupId> = {
   "ai-chat": "ai",
   // Search & maps: local site search + map display are key-free demo-first
   // capabilities; command-palette (f.d. command-search) is the cmd+k surface.
+  "reading-progress": "data-content",
+  "content-comparison": "data-content",
+  "playable-piano": "interactive",
   "site-search": "search-maps",
   "map-display": "search-maps",
   "command-palette": "search-maps",

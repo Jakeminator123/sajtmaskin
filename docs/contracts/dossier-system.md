@@ -64,14 +64,14 @@ Aktuell capability→grupp-vy:
 
 | #   | Grupp-id       | Svensk label        | Capabilities                                                                 |
 | --- | -------------- | ------------------- | ---------------------------------------------------------------------------- |
-| 1   | `data-content` | Data & innehåll     | `database`, `record-csv-export`, `local-text-draft` |
-| 2   | `auth`         | Inloggning & konton | `auth` (clerk-auth default, supabase-auth som alternativ), `password-requirements` |
+| 1   | `data-content` | Data & innehåll     | `database`, `reading-progress`, `content-comparison`, `record-csv-export`, `local-text-draft` |
+| 2   | `auth`         | Inloggning & konton | `auth` (clerk-auth default, supabase-auth leverantörssyskon), `password-requirements` |
 | 3   | `commerce`     | Betalning & handel  | `payments`, `product-comparison` |
 | 4   | `contact`      | Kontakt & utskick   | `contact-form`, `newsletter-subscribe`, `booking`                            |
 | 5   | `ai`           | AI                  | `ai-chat`                                                                    |
 | 6   | `search-maps`  | Sök & karta         | `site-search`, `map-display`, `command-palette`                              |
 | 7   | `media`        | Media & galleri     | `gallery-lightbox`, `carousel`, `media-storage`, `video-embed`                              |
-| 8   | `interactive`  | Interaktivt & 3D    | `visual-3d`, `physics-3d`, `physics-2d`, `scroll-story`, `spatial-canvas`, `interactive-game`, `dashboard-charts` |
+| 8   | `interactive`  | Interaktivt & 3D    | `visual-3d`, `physics-3d`, `physics-2d`, `scroll-story`, `spatial-canvas`, `interactive-game`, `dashboard-charts`, `playable-piano` |
 | 9   | `ops`          | Drift & mätning     | `analytics`                                                                  |
 | 10  | `other`        | Övrigt              | (fångstnät för omappade capabilities)                                        |
 

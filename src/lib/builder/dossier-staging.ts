@@ -115,6 +115,10 @@ const STAGING_BY_ID: Record<string, DossierStagingSpec> = {
   "product-comparison": GENERIC_PLACEMENT,
   "embla-carousel": GENERIC_PLACEMENT,
   "gallery-lightbox": GENERIC_PLACEMENT,
+  "content-comparison": GENERIC_PLACEMENT,
+  "playable-piano": GENERIC_PLACEMENT,
+  // Progress is tied to its article, so a separate page is not a suitable choice.
+  "reading-progress": NONE,
   "native-video-embed": GENERIC_PLACEMENT,
   "interactive-game-loop": GENERIC_PLACEMENT,
   "local-site-search": GENERIC_PLACEMENT,

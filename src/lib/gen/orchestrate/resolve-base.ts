@@ -241,7 +241,6 @@ export async function resolveOrchestrationBase(
     .flatMap((id) => getDossierById(id)?.capability ?? []);
   const supportedCustomerCapabilities = new Set([
     ...rawCustomerDetection.capabilityIds,
-    // These claims were validated against the original customer order above.
     ...(semantic?.requestedIds ?? []),
     ...catalogChoices,
     ...(resolvedMode === "followUp" ? fileEvidenceCapabilities : []),

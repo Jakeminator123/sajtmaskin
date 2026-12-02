@@ -1,0 +1,28 @@
+{
+  "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
+  "id": "reading-progress",
+  "label": "Läsförlopp i artikeln",
+  "capability": "reading-progress",
+  "codeFidelity": "rewritable",
+  "complexity": "simple",
+  "defaultForCapability": true,
+  "summary": "Tracks how far a visitor has scrolled through an article, with a native progress meter and responsive layout.",
+  "summarySv": "Visar hur stor del av en längre artikel läsaren har passerat. Mätaren slutar när artikeltexten tar slut.",
+  "envVars": [],
+  "dependencies": [],
+  "files": [
+    {
+      "path": "components/reading-progress.tsx",
+      "role": "client",
+      "injectionMode": "verbatim"
+    }
+  ],
+  "exposes": [
+    {
+      "name": "ReadingProgress",
+      "type": "component",
+      "import": "@/components/reading-progress"
+    }
+  ],
+  "lastVerified": "2026-12-02"
+}

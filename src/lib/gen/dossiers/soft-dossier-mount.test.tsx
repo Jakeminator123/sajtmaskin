@@ -29,6 +29,9 @@ import useEmblaCarousel from "embla-carousel-react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CommandPalette } from "../../../../data/dossiers/soft/cmdk-command-palette/components/command-palette";
+import { ContentComparison } from "../../../../data/dossiers/soft/content-comparison/components/content-comparison";
+import { PlayablePiano } from "../../../../data/dossiers/soft/playable-piano/components/playable-piano";
+import { ReadingProgress } from "../../../../data/dossiers/soft/reading-progress/components/reading-progress";
 import { ChartCard } from "../../../../data/dossiers/soft/dashboard-charts/components/chart-card";
 import { Carousel } from "../../../../data/dossiers/soft/embla-carousel/components/carousel";
 import { GalleryLightbox } from "../../../../data/dossiers/soft/gallery-lightbox/components/gallery-lightbox";
@@ -51,6 +54,9 @@ const MOUNTED: Record<string, string> = {
   "gallery-lightbox/components/gallery-lightbox.tsx": "denna fil",
   "embla-carousel/components/carousel.tsx": "denna fil",
   "dashboard-charts/components/chart-card.tsx": "denna fil",
+  "content-comparison/components/content-comparison.tsx": "denna fil",
+  "playable-piano/components/playable-piano.tsx": "denna fil",
+  "reading-progress/components/reading-progress.tsx": "denna fil",
   "local-text-draft/components/local-text-draft.tsx": "denna fil",
   "password-requirements/components/password-requirements.tsx": "denna fil",
   "product-comparison/components/product-comparison.tsx": "denna fil",
@@ -423,6 +429,128 @@ describe("ChartCard — diagramkort (dashboard-charts)", () => {
   });
 });
 
+describe("ContentComparison — jämförelse mellan två alternativ", () => {
+  it("markerar valt alternativ och avmarkerar det vid nästa klick", () => {
+    render(
+      <ContentComparison
+        label="Jämför abonnemang"
+        options={["Start", "Team"]}
+        rows={[{ label: "Arbetsytor", values: ["En", "Tre"] }]}
+      />,
+    );
+
+    const start = screen.getByRole("button", { name: "Start" });
+    const team = screen.getByRole("button", { name: "Team" });
+    const table = screen.getByRole("table", { name: "Jämför abonnemang" });
+    const first = within(table).getByRole("cell", { name: "En" });
+    const second = within(table).getByRole("cell", { name: "Tre" });
+
+    fireEvent.click(start);
+    expect(start.getAttribute("aria-pressed")).toBe("true");
+    expect(first.getAttribute("data-highlighted")).toBe("true");
+
+    fireEvent.click(team);
+    expect(start.getAttribute("aria-pressed")).toBe("false");
+    expect(team.getAttribute("aria-pressed")).toBe("true");
+    expect(first.getAttribute("data-highlighted")).toBe("false");
+    expect(second.getAttribute("data-highlighted")).toBe("true");
+
+    fireEvent.click(team);
+    expect(team.getAttribute("aria-pressed")).toBe("false");
+    expect(second.getAttribute("data-highlighted")).toBe("false");
+  });
+});
+
+describe("ReadingProgress — artikelns läsförlopp", () => {
+  it("uppdaterar den märkta progressindikatorn när besökaren rullar förbi artikeln", () => {
+    let top = 40;
+    let frame: FrameRequestCallback | undefined;
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      frame = callback;
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+
+    render(
+      <>
+        <ReadingProgress articleId="guide" />
+        <article id="guide" ref={(article) => {
+          if (article) {
+            article.getBoundingClientRect = () =>
+              new DOMRect(0, top, 300, window.innerHeight + 400);
+          }
+        }}>En guide</article>
+      </>,
+    );
+
+    act(() => frame?.(0));
+    const progress = screen.getByRole<HTMLProgressElement>("progressbar", { name: "Läsförlopp" });
+    expect(progress.value).toBe(0);
+
+    top = -200;
+    fireEvent.scroll(window);
+    act(() => frame?.(1));
+    expect(progress.value).toBe(50);
+
+    top = -480;
+    fireEvent.scroll(window);
+    act(() => frame?.(2));
+    expect(progress.value).toBe(100);
+  });
+});
+
+describe("PlayablePiano — pianots tangenttryck", () => {
+  it("spelar olika toner via tangentbord och knapp och stänger ljudkontexten", () => {
+    const gain = {
+      gain: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    };
+    const close = vi.fn(async () => {});
+    const frequencies: number[] = [];
+    vi.stubGlobal("AudioContext", class {
+      state = "running";
+      currentTime = 0;
+      destination = {};
+      close = close;
+      createGain = () => gain;
+      createOscillator() {
+        const frequency = { value: 0 };
+        return {
+          frequency,
+          connect: () => gain,
+          disconnect: vi.fn(),
+          start: () => frequencies.push(frequency.value),
+          stop: vi.fn(),
+        };
+      }
+    });
+
+    const { unmount } = render(<PlayablePiano />);
+    const piano = screen.getByRole("region", { name: "Spelbart piano" });
+    const secondKey = within(piano).getByRole("button", { name: "Spela D4" });
+
+    fireEvent.keyDown(piano, { key: "a" });
+    expect(screen.getByRole("status").textContent).toBe("Senast spelad ton: C4");
+
+    fireEvent.click(secondKey);
+    expect(screen.getByRole("status").textContent).toBe("Senast spelad ton: D4");
+    expect(secondKey.getAttribute("data-last-played")).toBe("true");
+    expect(frequencies).toEqual([261.63, 293.66]);
+
+    unmount();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("visar att ljud saknas om webbläsaren saknar Web Audio", () => {
+    vi.stubGlobal("AudioContext", undefined);
+    render(<PlayablePiano />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Spela C4" }));
+    expect(screen.getByRole("status").textContent).toBe("Ljudet är inte tillgängligt i den här webbläsaren.");
+  });
+});
+
 describe("RecordCsvExport", () => {
   it("laddar ned de valda raderna med CSV-formatering och formelskydd", async () => {
     const objectUrl = "blob:customer-records";
@@ -469,7 +597,8 @@ describe("PasswordRequirements", () => {
     expect(list.id).toBe(props.id);
     expect(within(list).getAllByText(/Återstår/)).toHaveLength(3);
 
-    rerender(<PasswordRequirements {...props} password="Godis2026!" />);
+    const exampleWithAllRequirements = "x".repeat(props.minimumLength) + "0!";
+    rerender(<PasswordRequirements {...props} password={exampleWithAllRequirements} />);
     expect(within(list).getAllByText(/Uppfyllt/)).toHaveLength(3);
     expect(within(list).queryByText(/Återstår/)).toBeNull();
   });
