@@ -3,6 +3,7 @@ import { loadScaffoldFiles } from "../load-scaffold-files";
 
 export const appShellManifest: ScaffoldManifest = {
   id: "app-shell",
+  optionalDossierIds: ["record-csv-export"],
   label: "App Shell",
   description:
     "Demo operational app shell with sidebar, sample workspace summaries, queues, and tasks. Authentication, live data, notifications, and settings persistence require integration.",
