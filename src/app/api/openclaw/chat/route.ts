@@ -78,6 +78,7 @@ interface ChatRequestBody {
    * (`resolveAgentActionConsent` on the client). Prompt honesty only: the card
    * re-checks before running, so a forged `true` cannot start anything. */
   buildConsent?: unknown;
+  repairOnly?: unknown;
 }
 
 const OPENCLAW_CURRENT_CODE_MAX_CHARS = 16_000;
@@ -321,7 +322,7 @@ export async function POST(req: NextRequest) {
       // the per-turn truth about what its action block will do.
       messages.push({
         role: "system",
-        content: buildAgentActionConsentPrompt(body.buildConsent === true, powers),
+        content: buildAgentActionConsentPrompt(body.buildConsent === true, powers, body.repairOnly === true),
       });
     }
 

@@ -771,6 +771,7 @@ export async function finalizeAndSaveVersion(
   } = await buildAndPersistPreflightLogs({
     chatId,
     versionId: version.id,
+    filesRevision: version.files_revision,
     preflightIssues,
     preflightFileCount,
     previewBlockingReason,
