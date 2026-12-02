@@ -93,6 +93,7 @@ import {
   resolveBuildIntentPromotion,
 } from "./policy-helpers";
 import { filterDossierCapabilitiesForPromptWithMutes } from "./capability-prompt-filter";
+import { isThreeDCapability, resolveFollowUp3DRequest, THREE_D_CAPABILITIES } from "./follow-up-3d";
 import {
   detectFollowUpRouteDrift,
   emitFollowUpFreezeDrift,
@@ -175,12 +176,7 @@ export async function resolveOrchestrationBase(
   // prompt carries previous file content on follow-ups and would otherwise
   // pin needsAuth/needsEcommerce to whatever the previous version imported.
   const intentSourcePrompt = input.originalCustomerPrompt ?? input.capabilitiesPrompt ?? input.rawPrompt ?? prompt;
-  const customerIntent = readCustomerIntentForPrompt(input.customerIntent, intentSourcePrompt);
-  const semantic = customerIntent ? resolveCustomerIntentSignals(customerIntent) : null;
-  const featurePrompt = semantic?.searchPrompt ?? intentSourcePrompt;
-  const inferredCapabilities =
-    semantic?.capabilities ??
-    ((!input.originalCustomerPrompt && providedCapabilities) || inferCapabilities(intentSourcePrompt));
+  const parsedIntent = readCustomerIntentForPrompt(input.customerIntent, intentSourcePrompt);
   // OMTAG Fas 2·A / E2: a single predicate decides follow-up semantics.
   // When the caller passes an explicit `generationMode` (stream-post does),
   // respect it. Otherwise, fall back to the unified predicate using
@@ -196,13 +192,48 @@ export async function resolveOrchestrationBase(
   const resolvedMode: "init" | "followUp" =
     generationMode ?? (isOrchestrationFollowUp ? "followUp" : "init");
   const initBuildChoices = resolvedMode === "init" && !input.importedRepoMode ? input.initBuildChoices : undefined;
+  const explicitDossierIds = detectRequestedDossierIds(intentSourcePrompt);
+  const catalogChoices = [...explicitDossierIds, ...(initBuildChoices?.dossierIds ?? [])]
+    .flatMap((id) => getDossierById(id)?.capability ?? []);
+  const explicit3DChoice = catalogChoices.some(isThreeDCapability);
+  const followUp3D = resolvedMode === "followUp" ? resolveFollowUp3DRequest(
+    intentSourcePrompt,
+    (parsedIntent?.requested ?? []).flatMap(({ capability, evidence }) => {
+      const id = resolveCustomerCapabilityId(capability);
+      return id && isThreeDCapability(id) ? [{ capability: id, evidence: evidence.normalize("NFC") }] : [];
+    }),
+  ) : null;
+  const requestedFollowUp3D = new Set(followUp3D?.requested);
+  for (const capability of followUp3D ? catalogChoices : []) {
+    if (isThreeDCapability(capability)) requestedFollowUp3D.add(capability);
+  }
+  if (requestedFollowUp3D.has("physics-3d")) requestedFollowUp3D.add("visual-3d");
+  // The model's positive claims and references can quote the name of a scene
+  // the user asked to keep. Preserve those existing elements in the prompt,
+  // but do not relay the claim as an instruction to install a new stack.
+  const customerIntent = parsedIntent && followUp3D ? {
+    ...parsedIntent,
+    requested: parsedIntent.requested.filter(({ capability, evidence }) => {
+      const id = resolveCustomerCapabilityId(capability);
+      return !id || !isThreeDCapability(id) || followUp3D.groundedEvidence.has(evidence.normalize("NFC"));
+    }),
+    references: parsedIntent.references.filter(({ name }) =>
+      requestedFollowUp3D.size > 0 || !explicitlyRequests3D(name)),
+  } : parsedIntent;
+  const semantic = customerIntent ? resolveCustomerIntentSignals(customerIntent) : null;
+  const featurePrompt = semantic?.searchPrompt ?? intentSourcePrompt;
+  const inferredCapabilities = semantic?.capabilities ??
+    ((!input.originalCustomerPrompt && providedCapabilities) || inferCapabilities(intentSourcePrompt));
   const excluded = resolveInitDossierExclusions(input.lifecycleStage === "integrations" ? undefined : initBuildChoices);
   const capabilityRemovalPrompt = input.originalCustomerPrompt ?? input.rawPrompt ?? intentSourcePrompt;
   const capabilityRemoval =
     resolvedMode === "followUp" && !semantic
       ? detectCapabilityRemoval(capabilityRemovalPrompt)
       : { removedCapabilities: [], readdedCapabilities: [], matchedKeywords: [] };
-  const literalExclusions = detectLiteralCustomerExclusions(intentSourcePrompt);
+  const literalExclusions = [
+    ...detectLiteralCustomerExclusions(intentSourcePrompt),
+    ...(followUp3D?.removesAll3D && requestedFollowUp3D.size === 0 ? THREE_D_CAPABILITIES : []),
+  ];
   const readdedCapabilities = (semantic ? [...semantic.requestedIds] : capabilityRemoval.readdedCapabilities)
     .filter((id) => !literalExclusions.includes(id));
   const instructionOnlyCapabilities = getInstructionOnlyCapabilities();
@@ -231,7 +262,6 @@ export async function resolveOrchestrationBase(
   const activeRemovals = [...new Set([...removedCapabilities, ...inheritedRemovals])];
   // An address section may be titled “Hitta hit”. Only the original order, a
   // deliberate choice, or files from the prior version can authorize a map.
-  const explicitDossierIds = detectRequestedDossierIds(intentSourcePrompt);
   const fileEvidenceCapabilities = resolveCapabilitiesPresentInVersion(input.previousFilePaths ?? []);
   const rawCustomerDetection = detectFollowUpCapabilities(intentSourcePrompt, { mode: resolvedMode });
   const mapRequested = initBuildChoices?.dossierIds?.includes("maplibre-map") ||
@@ -239,8 +269,6 @@ export async function resolveOrchestrationBase(
     semantic?.requestedIds.has("map-display") ||
     rawCustomerDetection.capabilityIds.includes("map-display");
   const hasSavedMap = resolvedMode === "followUp" && fileEvidenceCapabilities.includes("map-display");
-  const catalogChoices = [...explicitDossierIds, ...(initBuildChoices?.dossierIds ?? [])]
-    .flatMap((id) => getDossierById(id)?.capability ?? []);
   const supportedCustomerCapabilities = new Set([
     ...rawCustomerDetection.capabilityIds,
     ...(semantic?.requestedIds ?? []),
@@ -253,10 +281,11 @@ export async function resolveOrchestrationBase(
     )
     .map(({ capability }) => capability);
   if (!mapRequested && !hasSavedMap) speculativeDossiers.push("map-display");
-  const explicit3DChoice = [...(initBuildChoices?.dossierIds ?? []), ...explicitDossierIds].some((id) => {
-    const capability = getDossierById(id)?.capability;
-    return capability === "visual-3d" || capability === "physics-3d";
-  });
+  // The previous files already carry any delivered scene and its dependencies.
+  // A floor or a model suggestion can describe it, but cannot select a new shell.
+  if (followUp3D) {
+    speculativeDossiers.push(...THREE_D_CAPABILITIES.filter((id) => !requestedFollowUp3D.has(id)));
+  }
   const speculativeInit3D = resolvedMode === "init" && !explicit3DChoice &&
     !semantic?.requestedIds.has("visual-3d") && !explicitlyRequests3D(intentSourcePrompt)
     ? ["visual-3d", "physics-3d"]
@@ -266,8 +295,17 @@ export async function resolveOrchestrationBase(
   const providerPrompt = providerSwitchRemovedCapabilities.length > 0
     ? capabilityRemovalPrompt
     : semantic ? featurePrompt : input.originalCustomerPrompt ?? input.contractsPrompt ?? prompt;
+  const followUpFlags = followUp3D ? {
+    ...inferredCapabilities,
+    needs3D: requestedFollowUp3D.has("visual-3d"),
+    needsPhysics: requestedFollowUp3D.has("physics-3d"),
+    needsMotion: requestedFollowUp3D.has("visual-3d") || (inferredCapabilities.needs3D || inferredCapabilities.needsPhysics
+      ? followUp3D.independentMotion || semantic?.requestedIds.has("motion") === true || inferredCapabilities.needsParallax ||
+        inferredCapabilities.needsPhysics2D || inferredCapabilities.needsGame || inferredCapabilities.needsPremiumVisuals
+      : inferredCapabilities.needsMotion),
+  } : inferredCapabilities;
   const capabilities = suppressRemovedInferredCapabilities(
-    suppressCustomerCapabilityFlags(inferredCapabilities, activeRemovals),
+    suppressCustomerCapabilityFlags(followUpFlags, activeRemovals),
     [...activeRemovals, ...excluded.capabilities],
   );
   // A speculative init brief can contradict the original request. Apply the
@@ -909,6 +947,7 @@ export async function resolveOrchestrationBase(
           ...(!semantic || isF3ApprovalRound ? callerProvidedCapabilityIds : []),
           ...attachmentCapabilityIds,
           ...pickedCapabilities,
+          ...requestedFollowUp3D,
           ...(mapRequested ? ["map-display"] : []),
           ...(initBuildChoices?.heroChoice?.kind === "video" ? ["video-embed"] : []),
           ...explicitInstructionCapabilities,
@@ -923,7 +962,7 @@ export async function resolveOrchestrationBase(
             (resolvedMode === "init" || !instructionOnlyCapabilities.has(capability) ||
               explicitInstructionCapabilities.has(capability));
         }),
-        explicitCapabilities: [...pickedCapabilities, ...(semantic?.requestedIds ?? [])],
+        explicitCapabilities: [...pickedCapabilities, ...(semantic?.requestedIds ?? []), ...requestedFollowUp3D],
         prompt: rawDossierPrompt,
         previewPolicy: buildSpec.previewPolicy,
       });
@@ -998,6 +1037,7 @@ export async function resolveOrchestrationBase(
           ...inferredCapabilityIds,
           ...(!semantic || isF3ApprovalRound ? callerProvidedCapabilityIds : []),
           ...(semantic?.requestedIds ?? []),
+          ...requestedFollowUp3D,
           ...attachmentCapabilityIds,
           ...explicitInstructionCapabilities,
           // Durable approvals (review round 2, fix 5): capabilities the user
@@ -1171,7 +1211,8 @@ export async function resolveOrchestrationBase(
       ? {
           ...input.capabilityModifyHint,
           capabilityIds: input.capabilityModifyHint.capabilityIds.filter((id) =>
-            !activeRemovals.includes(normalizeCapabilityId(id))),
+            !activeRemovals.includes(normalizeCapabilityId(id)) &&
+            (!isThreeDCapability(normalizeCapabilityId(id)) || !followUp3D || followUp3D.editsExistingScene)),
         }
       : null,
   };

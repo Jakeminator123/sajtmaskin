@@ -165,6 +165,130 @@ describe("valbara funktioner för webbscaffolds", () => {
     });
   });
 
+  const savedScene = "components/scen.jsx";
+  const importedFiles: CodeFile[] = [
+    { path: "app/page.jsx", content: plainPage, language: "jsx" },
+    { path: savedScene, content: 'export const draw = (canvas) => canvas.getContext("2d");', language: "jsx" },
+    { path: "package.json", content: '{"dependencies":{"next":"16.4.6","react":"19.2.4","react-dom":"19.2.4"}}', language: "json" },
+  ];
+  const inheritedVisualChoices = ["visual-3d", "physics-3d"];
+  const inheritedVisualContract = {
+    baseVersionId: "imported", snapshotBrief: null, scaffoldId: null, variantId: null,
+    routePlan: { existingRoutePaths: ["/"], existingShellRoutePaths: [] },
+    capabilities: inheritedVisualChoices, qualityTarget: null, previewSessionId: null,
+  };
+
+  it.each([
+    "Ersätt bara kontaktformuläret med två klickbara kontaktuppgifter. Behåll arkivfilmen, 3D-scenen och huvudrubriken precis som de är.",
+    "Lägg till en prisrad under 3D-scenen och behåll hela scenen.",
+    "Byt rubriken till 3D för nybörjare och visa nya kontaktuppgifter.",
+    "Ändra priset men lägg inte till en ny 3D-scen.",
+    "Behåll den rörliga 3D-scenen och lägg till telefonnumret.",
+    "Fix the opening hours next to the 3D scene, and keep the existing scene.",
+    "Ersätt 3D-scenen med en statisk bild på startsidan.",
+  ])("does not add 3D tooling to a local imported follow-up (%s)", async (order) => {
+    const base = await resolveOrder("landing-page", order, {
+      generationMode: "followUp", importedRepoMode: true,
+      previousFiles: importedFiles, previousFilesCount: importedFiles.length,
+      previousFilePaths: importedFiles.map(({ path }) => path),
+      brief: { requestedCapabilities: inheritedVisualChoices }, followUpContract: inheritedVisualContract,
+    });
+    expect(base.resolvedScaffold).toBeNull();
+    expect(base.dossierRequestedCapabilities).not.toContain("visual-3d");
+    expect(base.dossierRequestedCapabilities).not.toContain("physics-3d");
+    expect(base.removedCapabilities).not.toContain("visual-3d");
+    expect(base.capabilities).toMatchObject({ needs3D: false, needsPhysics: false, needsMotion: false });
+    expect(base.capabilityHints ?? "").not.toContain("3D/WebGL detected");
+    expect(base.capabilityHints ?? "").not.toContain("framer-motion");
+    const result = finalize(base, plainPage, importedFiles);
+    expect(result.exported.find(({ path }) => path === savedScene)).toEqual(importedFiles[1]);
+    expect(result.exported.map(({ path }) => path)).not.toContain("components/three-canvas-shell.tsx");
+    for (const name of threePackages) expect(result.dependencies[name]).toBeUndefined();
+  });
+
+  it("keeps preservation evidence and drops a semantic 3D request quoting the same unchanged scene", async () => {
+    const preserve = "Behåll 3D-scenen.";
+    const order = "Lägg till nya kontaktuppgifter. " + preserve;
+    const base = await resolveOrder("landing-page", order, {
+      generationMode: "followUp", importedRepoMode: true, previousFiles: importedFiles,
+      customerIntent: {
+        subject: null, requested: [{ capability: "visual-3d", description: "Add a 3D scene", evidence: "3D-scenen" }],
+        excluded: [], preserve: [{ description: "Keep the existing scene", evidence: preserve }], references: [],
+      },
+      capabilityModifyHint: { capabilityIds: ["visual-3d"], references: ["3D-scenen"] },
+    });
+    expect(base.customerIntent?.requested).toEqual([]);
+    expect(base.customerIntent?.preserve).toHaveLength(1);
+    expect(base.capabilityModifyHint?.capabilityIds).toEqual([]);
+    expect(base.dossierRequestedCapabilities).not.toContain("visual-3d");
+  });
+
+  it("grounds an independently ordered new 3D object without changing the existing scene", async () => {
+    const newRequest = "Lägg till en vridbar modell av instrumentet";
+    const order = "Behåll den gamla 3D-scenen och " + newRequest.toLowerCase() + ".";
+    const base = await resolveOrder("landing-page", order, {
+      generationMode: "followUp", importedRepoMode: true, previousFiles: importedFiles,
+      customerIntent: { subject: null, excluded: [], preserve: [], references: [], requested: [
+        { capability: "visual-3d", description: "Replace the old scene", evidence: "den gamla 3D-scenen" },
+        { capability: "visual-3d", description: "Add a rotatable instrument model", evidence: newRequest.toLowerCase() },
+      ] },
+    });
+    expect(base.customerIntent?.requested.map(({ description }) => description)).toEqual(["Add a rotatable instrument model"]);
+    expect(base.dossierSelection?.byCapability["visual-3d"]).toEqual(["three-fiber-canvas"]);
+  });
+
+  it.each([
+    "Lägg till en ny 3D-scen bredvid formuläret.",
+    "Behåll bilden och lägg till ett tredimensionellt objekt.",
+    "Byt ut arkivbilden mot en roterbar 3D-modell.",
+    "Implement an interactive WebGL scene alongside the existing photo.",
+    "En 3D-scen",
+    buildAddDossierMessage({ id: "three-fiber-canvas", label: "3D-scen (Three.js)" }),
+  ])("stages a genuinely ordered new 3D implementation during follow-up (%s)", async (order) => {
+    const base = await resolveOrder("landing-page", order, {
+      generationMode: "followUp", importedRepoMode: true, previousFiles: importedFiles,
+      followUpContract: inheritedVisualContract,
+    });
+    expect(base.dossierSelection?.byCapability["visual-3d"]).toEqual(["three-fiber-canvas"]);
+    expect(base.dossierSelection?.byCapability["physics-3d"]).toBeUndefined();
+    expect(base.capabilities.needs3D).toBe(true);
+  });
+
+  it("supports an explicit physics extension of an existing 3D scene", async () => {
+    const base = await resolveOrder("landing-page", "Bygg ut 3D-scenen med verkliga kollisioner och gravitation.", {
+      generationMode: "followUp", previousFiles: importedFiles,
+    });
+    expect(base.dossierSelection?.byCapability["visual-3d"]).toEqual(["three-fiber-canvas"]);
+    expect(base.dossierSelection?.byCapability["physics-3d"]).toEqual(["three-fiber-physics"]);
+  });
+
+  it("keeps an ordinary canvas game out of the 3D stack", async () => {
+    const base = await resolveOrder("landing-page", "Lägg till ett spel i en canvas.", {
+      generationMode: "followUp", previousFiles: importedFiles,
+    });
+    expect(base.dossierSelection?.byCapability["interactive-game"]).toEqual(["interactive-game-loop"]);
+    expect(base.dossierSelection?.byCapability["visual-3d"]).toBeUndefined();
+  });
+
+  it("retains the saved shell for a local edit and removes only a globally rejected capability", async () => {
+    const files = finalize(await resolveOrder("landing-page", "Skapa en riktig 3D-scen."), flyingObject).exported;
+    const existing = { generationMode: "followUp" as const, previousFiles: files,
+      previousFilePaths: files.map(({ path }) => path), followUpContract: inheritedVisualContract };
+    const shell = files.find(({ path }) => path === "components/three-canvas-shell.tsx");
+    expect(shell).toBeDefined();
+    const local = await resolveOrder("landing-page", "Justera avståndet runt 3D-scenen. Behåll den i övrigt.", existing);
+    expect(local.dossierSelection?.byCapability["visual-3d"]).toBeUndefined();
+    expect(local.removedDossierIds).toEqual([]);
+    expect(finalize(local, flyingObject, files).exported.find(({ path }) => path === shell?.path)).toEqual(shell);
+    const scopedRemoval = await resolveOrder("landing-page", "Ta bort all 3D från startsidan.", existing);
+    expect(scopedRemoval.removedDossierIds).toEqual([]);
+    expect(scopedRemoval.dossierSelection?.byCapability["visual-3d"]).toBeUndefined();
+    const removal = await resolveOrder("landing-page", "Ta bort allt 3D från webbplatsen.", existing);
+    expect(removal.removedCapabilities).toEqual(expect.arrayContaining(inheritedVisualChoices));
+    expect(removal.removedDossierIds).toContain("three-fiber-canvas");
+    expect(removal.dossierSelection?.byCapability["visual-3d"]).toBeUndefined();
+  });
+
   it.each(["init", "followUp"] as const)("uses grounded customer intent during %s without a keyword", async (generationMode) => {
     const evidence = "Visa Standard och Plus sida vid sida";
     const prompt = evidence + " så kunden kan granska vad som ingår.";
