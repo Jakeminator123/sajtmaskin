@@ -41,6 +41,7 @@ import type { OpenAIReasoningEffort } from "@/lib/models/openai-capabilities";
 import { generateObject } from "ai";
 import {
   CUSTOMER_INTENT_GUIDANCE,
+  customerIntentOutputSchema,
   customerIntentSchema,
   readCustomerIntentForPrompt,
   type CustomerIntent,
@@ -241,7 +242,7 @@ export const siteBriefSchema = z.object({
 
 // Only the provider output schema requires the new field. Stored and
 // OpenClaw-prepared briefs can predate the contract.
-export const siteBriefOutputSchema = siteBriefSchema.extend({ customerIntent: customerIntentSchema });
+export const siteBriefOutputSchema = siteBriefSchema.extend({ customerIntent: customerIntentOutputSchema });
 
 /**
  * Fallback-schemat är medvetet tolerant — varje fält har ett `.default()` så en
@@ -883,7 +884,7 @@ export async function tryGenerateCustomerIntent(params: {
   try {
     const result = await generateObject({
       model: createDirectModel(modelId),
-      schema: customerIntentSchema,
+      schema: customerIntentOutputSchema,
       system: CUSTOMER_INTENT_GUIDANCE,
       prompt: `ORIGINAL CUSTOMER ORDER:\n${JSON.stringify(prompt)}`,
       maxOutputTokens: 2_500,

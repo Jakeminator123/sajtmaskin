@@ -9,6 +9,7 @@ import {
   filterRecipesForCustomerExclusions,
   resolveCustomerCapabilityId,
   resolveCustomerIntentSignals,
+  resolveScopedStructuralCapabilities,
   suppressCustomerCapabilityFlags,
 } from "./customer-intent";
 import { detectRequestedDossierIds } from "@/lib/builder/dossier-id-request";
@@ -206,12 +207,15 @@ export async function resolveOrchestrationBase(
     resolvedMode === "followUp"
       ? resolveProviderSwitchRemovedCapabilities(capabilityRemovalPrompt)
       : [];
+  const scopedStructuralCapabilities = resolveScopedStructuralCapabilities(
+    resolvedMode === "followUp" ? customerIntent : null,
+  );
   const customerRemovedCapabilities = [
     ...capabilityRemoval.removedCapabilities,
     ...literalExclusions,
     ...(literalExclusions.includes("ecommerce") && !readdedCapabilities.includes("payments") && !inferredCapabilities.needsPayments ? ["payments"] : []),
     ...(semantic?.excludedIds ?? []),
-  ].filter((capability) => !readdedCapabilities.includes(capability));
+  ].filter((capability) => !readdedCapabilities.includes(capability) && !scopedStructuralCapabilities.has(capability));
   const removedCapabilities = [...new Set([
     ...customerRemovedCapabilities,
     ...providerSwitchRemovedCapabilities,
