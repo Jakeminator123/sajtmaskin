@@ -1,0 +1,37 @@
+name: F pilot Windows gateway
+on:
+  push:
+    branches: [codex/f-pilot-gateway-windows]
+permissions:
+  contents: read
+concurrency:
+  group: f-pilot-gateway-windows
+  cancel-in-progress: false
+jobs:
+  smoke:
+    runs-on: windows-2025
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            infra/openclaw
+            scripts/f-pilot
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - name: Install isolated npm prefix
+        run: ./scripts/f-pilot/windows-prefix.ps1 -Stage Install
+      - name: Prove native CLI, MCP and gateway text
+        run: node scripts/f-pilot/windows-smoke.mjs
+      - name: Pack measured prefix
+        run: ./scripts/f-pilot/windows-prefix.ps1 -Stage Pack
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: openclaw-2026.10.34-win-x64
+          path: ${{ runner.temp }}/f-pilot-artifact/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
