@@ -151,8 +151,8 @@ describe("wrapper and held core", () => {
     const versionNumber = restored ? 2 : 1;
     mocks.version.mockResolvedValue({ ...version, edit_kind: editKind, version_number: versionNumber, message_id: "result" });
     mocks.chat.mockResolvedValue({ id: "c1", orchestration_snapshot: { customerIntentVersionId: "future" }, messages: [
-      { id: "result", role: "assistant", ui_parts: [buildVersionDesignPlanPart("v1", plan)] },
-      { id: "future", role: "assistant", ui_parts: [buildVersionDesignPlanPart("v2", { ...plan, revision: "b".repeat(64) })] },
+      { id: "result", chat_id: "c1", role: "assistant", ui_parts: [buildVersionDesignPlanPart("v1", plan)] },
+      { id: "future", chat_id: "c1", role: "assistant", ui_parts: [buildVersionDesignPlanPart("v2", { ...plan, revision: "b".repeat(64) })] },
     ] });
     mocks.crawl.mockResolvedValue({ ...clean, pilotFunctionStatus: "passed" });
 
