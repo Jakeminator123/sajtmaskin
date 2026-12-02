@@ -762,14 +762,32 @@ export default function Page() {
       expect(addAssistantMessageAndCreateDraftVersion).not.toHaveBeenCalled();
     });
 
-    it.each(["exact links", "inert phone", "form still wraps links", "unexpected sibling"])(
-      "validates the ordinary candidate for a contact component used only on the homepage (%s)", async (kind) => {
+    it.each([
+      ["exact links", "default function"],
+      ["exact links", "named function"],
+      ["exact links", "named arrow"],
+      ["exact links", "default arrow alias"],
+      ["two mounts", "named function"],
+      ["two mounts", "named arrow"],
+      ["inert phone", "default function"],
+      ["form still wraps links", "default function"],
+      ["unexpected sibling", "default function"],
+    ] as const)(
+      "validates the ordinary contact component candidate (%s, %s)", async (kind, exportStyle) => {
         const order = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll hela sidan /kontakt precis som den är.";
         const form = '<form aria-label="Kontaktformulär"><input type="email" /><textarea name="message" /><button>Skicka meddelande</button></form>';
+        const exportSource = {
+          "default function": "export default function ContactForm(){return " + form + "}",
+          "named function": "export function ContactForm(){return " + form + "}",
+          "named arrow": "export const ContactForm = () => (" + form + ");",
+          "default arrow alias": "const ContactForm = () => (" + form + "); export default ContactForm;",
+        };
         const component = { path: "components/contact-form.jsx", language: "jsx",
-          content: 'export default function ContactForm(){return ' + form + '}' };
+          content: exportSource[exportStyle] };
+        const binding = exportStyle.startsWith("named") ? "{ContactForm}" : "ContactForm";
+        const secondMount = kind === "two mounts" ? "<aside><ContactForm /></aside>" : "";
         const home = { path: "app/page.jsx", language: "jsx",
-          content: 'import ContactForm from "../components/contact-form";export default function Page(){return <section id="kontakt"><h2>Kontakt</h2><ContactForm /></section>}' };
+          content: 'import ' + binding + ' from "../components/contact-form";export default function Page(){return <section id="kontakt"><h2>Kontakt</h2><ContactForm />' + secondMount + '</section>}' };
         const sibling = { path: "app/kontakt/page.jsx", language: "jsx",
           content: 'export default function Contact(){return <main>Öppettider</main>}' };
         const links = '<p><a href="tel:+12025550147">+1 202 555 0147</a> · <a href="mailto:atelje@example.org">atelje@example.org</a></p>';

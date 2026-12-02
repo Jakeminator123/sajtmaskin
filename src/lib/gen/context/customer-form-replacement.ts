@@ -68,13 +68,33 @@ function isDirectExportReturn(node: ts.JsxElement, exportName: string): boolean 
   const owner = ts.isReturnStatement(returned) && ts.isBlock(returned.parent)
     ? returned.parent.parent
     : returned;
+  const isExportedBinding = (name: string, statement: ts.FunctionDeclaration | ts.VariableStatement): boolean => {
+    if (!ts.isSourceFile(statement.parent)) return false;
+    if (name === exportName && ts.getModifiers(statement)?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) {
+      return true;
+    }
+    return statement.parent.statements.some((candidate) => {
+      if (ts.isExportAssignment(candidate) && !candidate.isExportEquals && ts.isIdentifier(candidate.expression)) {
+        return exportName === "default" && candidate.expression.text === name;
+      }
+      return ts.isExportDeclaration(candidate) && !candidate.moduleSpecifier && candidate.exportClause &&
+        ts.isNamedExports(candidate.exportClause) && candidate.exportClause.elements.some((item) =>
+          !candidate.isTypeOnly && !item.isTypeOnly && item.name.text === exportName &&
+          (item.propertyName ?? item.name).text === name);
+    });
+  };
   if (ts.isArrowFunction(owner) || ts.isFunctionExpression(owner)) {
-    return exportName === "default" && ts.isExportAssignment(owner.parent) && !owner.parent.isExportEquals;
+    if (ts.isExportAssignment(owner.parent)) return exportName === "default" && !owner.parent.isExportEquals;
+    const binding = owner.parent;
+    if (!ts.isVariableDeclaration(binding) || !ts.isIdentifier(binding.name) ||
+        !ts.isVariableDeclarationList(binding.parent) || !(binding.parent.flags & ts.NodeFlags.Const) ||
+        !ts.isVariableStatement(binding.parent.parent)) return false;
+    return isExportedBinding(binding.name.text, binding.parent.parent);
   }
   if (!ts.isFunctionDeclaration(owner) || !ts.isSourceFile(owner.parent)) return false;
   const flags = ts.getCombinedModifierFlags(owner);
-  return Boolean(flags & ts.ModifierFlags.Export) &&
-    (exportName === "default" ? Boolean(flags & ts.ModifierFlags.Default) : owner.name?.text === exportName);
+  if (exportName === "default" && (flags & ts.ModifierFlags.Default)) return true;
+  return Boolean(owner.name && isExportedBinding(owner.name.text, owner));
 }
 
 function contactFormStart(source: ts.SourceFile, start: number, end: number, exportName: string): number | undefined {
