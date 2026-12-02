@@ -118,6 +118,7 @@ const output = execFileSync(
     const intent = { subject: null, requested: [], excluded: [], preserve: [], references: [], designDecisions: [typography, bodyFont] };
     const initial = { buildIntent: "website", generationMode: "init", scaffoldMode: "manual", scaffoldId: "landing-page",
       buildMethod: "freeform", embeddingScaffoldMatch: false, prompt: request, rawPrompt: request, brief: badBrief, customerIntent: intent };
+    const sharedFont = "Använd Garamond för både rubriker och brödtext.";
     async function run(input) {
       const base = await resolveOrchestrationBase(input, { includeRemoteUiRecipes: false });
       const final = await finalizeOrchestrationPrompts(base, input);
@@ -135,6 +136,7 @@ const output = execFileSync(
         keptInteraction: base.effectiveBrief.uiNotes.interactions,
         keptVeto: base.effectiveBrief.avoid,
         contacts: ["bokning@kajkrogen.se", "booking@example.com"].filter(email => final.engineSystemPrompt.includes(email)),
+        includesJointFontOrder: final.engineSystemPrompt.includes(sharedFont),
         includesBookingForm: final.engineSystemPrompt.includes("Lägg till ett bokningsformulär"),
         storedDecisionsInPrompt: plan.sectionDecisions.filter(d => final.engineSystemPrompt.includes(d.description)).map(d => d.description),
         sseBlueprint: meta.deepBriefBlueprint,
@@ -168,7 +170,16 @@ const output = execFileSync(
     const afterFont = await run({ ...follow, priorDesignPlan: footer.plan, rawPrompt: newFont, prompt: newFont,
       customerIntent: { ...intent, designDecisions: [replacement] } });
     const later = await run({ ...follow, priorDesignPlan: afterFont.plan });
-    console.log(JSON.stringify({ result, designChecks: { ordered, upgraded, older, redesigned, allowed, footer, afterFont, later } }));
+    const quote = "Bygg bara om sidfoten till en innehållsdriven komposition.";
+    const unscopedFooter = await run({ ...follow, priorDesignPlan: ordered.plan, prompt: quote, rawPrompt: quote,
+      customerIntent: { ...intent, designDecisions: [{ ...footerDecision, description: quote, evidence: quote, section: null }] } });
+    const jointRequest = "Bygg en kvällskrog. Ingen bokning. " + sharedFont;
+    const joint = await run({ ...initial, prompt: jointRequest, rawPrompt: jointRequest,
+      customerIntent: { ...intent, designDecisions: [{ ...typography, description: sharedFont, evidence: sharedFont }] } });
+    const partial = await run({ ...follow, priorDesignPlan: joint.plan, rawPrompt: newFont, prompt: newFont,
+      customerIntent: { ...intent, designDecisions: [replacement] } });
+    const neutral = await run({ ...follow, priorDesignPlan: partial.plan });
+    console.log(JSON.stringify({ result, designChecks: { ordered, upgraded, older, redesigned, allowed, footer, afterFont, later, unscopedFooter, partial, neutral } }));
   })().catch(error => { console.error(error); process.exitCode = 1; });
 `,
     JSON.stringify(inputs),
@@ -235,6 +246,20 @@ describe("design and content precedence in the final init system prompt", () => 
       expect(turn.storedDecisionsInPrompt).toEqual(["Använd Garamond för rubriker", "Gör bara sidfoten innehållsdriven.", "Byt brödtextens typsnitt till Lora."]);
     }
     expect(later.plan.revision).toBe(afterFont.plan.revision);
+  });
+
+  it("uses the quoted footer scope and retires only the replaced half of a joint font order", () => {
+    const { ordered, unscopedFooter, partial, neutral } = designChecks;
+    expect(unscopedFooter.plan.composition).toEqual(ordered.plan.composition);
+    expect(unscopedFooter.plan.sectionDecisions.at(-1).section).toBe("sidfoten");
+    expect(unscopedFooter.storedDecisionsInPrompt).toContain("Bygg bara om sidfoten till en innehållsdriven komposition.");
+    for (const turn of [partial, neutral]) {
+      expect(turn.matchesSse).toBe(true);
+      expect(turn.includesJointFontOrder).toBe(false);
+      expect(turn.storedDecisionsInPrompt).toEqual(["Använd Garamond för rubriker.", "Byt brödtextens typsnitt till Lora."]);
+      expect(turn.plan.sectionDecisions[0].evidence).toBe("Använd Garamond för både rubriker och brödtext.");
+    }
+    expect(neutral.plan.revision).toBe(partial.plan.revision);
   });
   it("uses the chosen design revision and distinguishes freely suggested styling from a customer lock", () => {
     expect(creative.designPlan).toMatchObject({

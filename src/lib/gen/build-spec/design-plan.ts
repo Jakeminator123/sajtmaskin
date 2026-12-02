@@ -69,16 +69,48 @@ function fallbackCompositions(primaryAction: string, sections: string[], hasImag
   return options;
 }
 
+const HEADING = /(?<!\p{L})(?:rubrik\p{L}*|headings?|headlines?|h[1-6])(?!\p{L})/iu;
+const BODY = /(?<!\p{L})(?:brödtext\p{L}*|löptext\p{L}*|body(?:\s+(?:copy|text))?)(?!\p{L})/iu;
+const SHELL_SECTION = /(?<!\p{L})(?:sidfot\p{L}*|sidhuvud\p{L}*|footer|header|navbar)(?!\p{L})/iu;
+const PAIRED_ROLES = new RegExp(
+  `(?:(?:både|both)\\s+)?(?:${HEADING.source}\\s*(?:och|and|&)\\s*${BODY.source}|${BODY.source}\\s*(?:och|and|&)\\s*${HEADING.source})`, "iu",
+);
+
 function typographyRole(wording: string) {
-  const heading = /(?<!\p{L})(?:rubrik\p{L}*|headings?|headlines?|h[1-6])(?!\p{L})/iu.test(wording);
-  const body = /(?<!\p{L})(?:brödtext\p{L}*|löptext\p{L}*|body(?:\s+(?:copy|text))?)(?!\p{L})/iu.test(wording);
+  const heading = HEADING.test(wording);
+  const body = BODY.test(wording);
   return heading && body ? "both" : heading ? "heading" : body ? "body" : null;
+}
+
+function retainFontRole(combined: CustomerDesignDecision, role: "heading" | "body"): CustomerDesignDecision {
+  const target = role === "heading" ? HEADING : BODY;
+  for (const wording of [combined.description, combined.evidence]) {
+    // Shared value ("Garamond för både rubriker och brödtext"), or two
+    // independent clauses ("Garamond for headings and Lora for body text").
+    const shared = wording.replace(PAIRED_ROLES, pair => pair.match(target)![0]);
+    if (shared.length <= 240 && typographyRole(shared) === role) return { ...combined, description: shared };
+    const clause = wording.split(/[,;]|\s+(?:och|and)\s+/iu).find(part => typographyRole(part) === role);
+    if (clause && clause.trim().length <= 240) return { ...combined, description: clause.trim() };
+  }
+  return { ...combined, description: `Keep the base version's ${role} font.` };
+}
+
+function compositionRequest(evidence: string) {
+  const clauses = evidence.split(/[,;.!?]|\s+(?:men|but|och|and)\s+(?=(?:behåll|keep|preserve|ändra|byt|change|gör|make)\s)/iu);
+  return clauses.map(clause => clause.trim()).find(clause => clause && !/^(?:behåll|keep|preserve|rör inte)\s/iu.test(clause)) ?? evidence;
 }
 
 function changesHomeComposition(decision: CustomerDesignDecision) {
   if (decision.aspect !== "composition" || decision.action !== "change" || !decision.direction ||
       (decision.route && decision.route !== "/")) return false;
-  return !decision.section || /^(?:(?:startsidans|sidans|the|homepage)\s+)?(?:öppning(?:en)?|opening|hero(?:[- ]?(?:section|sektion(?:en)?))?)$/iu.test(decision.section);
+  if (decision.section) return /^(?:(?:startsidans|sidans|the|homepage)\s+)?(?:öppning(?:en)?|opening|hero(?:[- ]?(?:section|sektion(?:en)?))?)$/iu.test(decision.section);
+  // An absent provider field alone does not grant a page-wide redesign.
+  // The actual quote must support changing the whole page or its opening
+  // when the customer has explicitly restricted the order.
+  const quote = compositionRequest(decision.evidence);
+  if (SHELL_SECTION.test(quote)) return false;
+  return !/(?<!\p{L})(?:bara|endast|enbart|only|just)(?!\p{L})/iu.test(quote) ||
+    /(?:öppning\p{L}*|\b(?:opening|hero)\b|hela (?:startsidan|sidan|sajten)|(?:whole|entire) (?:home\s?page|page|site))/iu.test(quote);
 }
 
 function mergeDecisions(
@@ -86,9 +118,20 @@ function mergeDecisions(
   current: readonly CustomerDesignDecision[],
 ): CustomerDesignDecision[] {
   const decisions = new Map<string, CustomerDesignDecision>();
-  for (const decision of [...prior, ...current]) {
+  for (const supplied of [...prior, ...current]) {
+    const quotedSection = supplied.aspect === "composition" && !supplied.section && compositionRequest(supplied.evidence).match(SHELL_SECTION)?.[0];
+    const decision = quotedSection ? { ...supplied, section: quotedSection } : supplied;
     const scope = [decision.aspect, decision.route, decision.section?.toLowerCase()];
     const role = decision.aspect === "typography" ? typographyRole(decision.description) ?? typographyRole(decision.evidence) : null;
+    if (role === "heading" || role === "body") {
+      const jointKey = JSON.stringify([...scope, "both"]);
+      const joint = decisions.get(jointKey);
+      if (joint) {
+        decisions.delete(jointKey);
+        const remaining = role === "heading" ? "body" : "heading";
+        decisions.set(JSON.stringify([...scope, remaining]), retainFontRole(joint, remaining));
+      }
+    }
     if (decision.aspect === "typography" && decision.action === "change" &&
         (role === "both" || (!role && /(?:hela (?:sajten|webbplatsen|sidan)|all (?:text|type)|site[- ]wide)/iu.test(decision.evidence)))) {
       for (const previousRole of ["heading", "body", "both"]) decisions.delete(JSON.stringify([...scope, previousRole]));
@@ -221,13 +264,17 @@ export function formatVersionDesignPlan(
 ): string | undefined {
   if (!plan) return undefined;
   const { sectionDecisions, ...design } = plan;
+  // The saved evidence is the original quote. It can cover two roles even
+  // after one was superseded. Only active instructions belong in codegen.
+  const instruction = ({ evidence: _evidence, ...active }: CustomerDesignDecision) => active;
   return [
     "## Version-bound design plan",
     input.inherit
       ? "The base version's rendered design and files govern every area outside this customer's order. Keep their typography, palette, media, composition and section order. Use the existing page and stylesheet as the source, including for versions without a recorded composition."
       : "Build the selected composition for this revision. Explicit current choices outrank design suggestions. Keep supplied facts and adapt the composition to the same customer action on both screen sizes.",
     "Keep every exclusion in this plan out of the site unless the customer explicitly asks to restore it.",
-    JSON.stringify({ ...design, sectionDecisions, currentDecisions: input.currentDecisions.filter((decision) =>
-      sectionDecisions.some((stored) => stored.evidence === decision.evidence && stored.description === decision.description)) }, null, 2),
+    JSON.stringify({ ...design, sectionDecisions: sectionDecisions.map(instruction), currentDecisions: sectionDecisions.filter((stored) =>
+      input.currentDecisions.some((decision) => stored.evidence === decision.evidence && stored.description === decision.description &&
+        stored.aspect === decision.aspect && stored.route === decision.route)).map(instruction) }, null, 2),
   ].join("\n");
 }
