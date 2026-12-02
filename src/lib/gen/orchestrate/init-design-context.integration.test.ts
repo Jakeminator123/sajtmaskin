@@ -104,6 +104,7 @@ const output = execFileSync(
     const business = "Vi utvecklar bokningssystem åt restauranger.";
     const customerFact = "Vår kund Kajkrogen berättar att gäster kan boka bord på deras egen webbplats.";
     const phone = "Boka bord via telefon 08-123 45 67.";
+    const sharedChannels = ["Boka bord via telefon 08-123 45 67 eller på webben.", "Boka bord på webben eller via telefon 08-123 45 67."];
     const productSection = { type: "features", heading: "Våra bokningssystem",
       bullets: ["Integration med kassasystem", "Support dygnet runt", business] };
     const bookingCta = { type: "cta", heading: "Boka bord i kväll", bullets: ["Välj ditt bord"] };
@@ -113,7 +114,7 @@ const output = execFileSync(
     const badBrief = { brandName: "Kajkrogen", domainProfile: "restaurant", primaryCallToAction: "Boka bord",
       oneSentencePitch: [business, ...pitchActions, customerFact].join(" "),
       mustHave: ["E-post: bokning@kajkrogen.se", "Lägg till ett bokningsformulär"],
-      pages: [{ path: "/", sections: [{ type: "kontakt", heading: "Kontakt", bullets: ["Email: booking@example.com", phone + " Boka bord på webben."] },
+      pages: [{ path: "/", sections: [{ type: "kontakt", heading: "Kontakt", bullets: ["Email: booking@example.com", phone + " Boka bord på webben.", ...sharedChannels] },
         { ...productSection, bullets: [...productSection.bullets, "Bokningsknapp", "Cal.com", "Lägg till ett bokningsformulär"] },
         bookingCta, shortCta, hostedScheduler] }],
       uiNotes: { interactions: ["Knapp i menyn: Boka bord.", "Öppna veckans meny."], components: ["Bokningsknapp"] },
@@ -145,7 +146,9 @@ const output = execFileSync(
         keptVeto: base.effectiveBrief.avoid,
         contacts: ["bokning@kajkrogen.se", "booking@example.com"].filter(email => final.engineSystemPrompt.includes(email)),
         phoneInPrompt: final.engineSystemPrompt.includes(phone),
-        phoneBullet: base.effectiveBrief.pages[0].sections.find(s => s.heading === "Kontakt")?.bullets.at(-1),
+        primaryCtaLine: final.engineSystemPrompt.split("\\n").find(line => line.includes("**Primary CTA:**")),
+        phoneBullets: base.effectiveBrief.pages[0].sections.find(s => s.heading === "Kontakt")?.bullets.slice(1),
+        sharedWebInPrompt: sharedChannels.filter(line => final.engineSystemPrompt.includes(line)),
         inheritedCrop: final.engineSystemPrompt.includes("subject-aware image crop"),
         inheritedOpening: final.engineSystemPrompt.includes("Lead with the relevant customer or brief image"),
         suggestsDiningPhoto: final.engineSystemPrompt.includes("Matsalen i kvällsljus"),
@@ -212,7 +215,19 @@ const output = execFileSync(
     const afterRemoval = await run({ ...follow, priorDesignPlan: removed.plan });
     const otherRoute = await removeImages("/besok", null, "Ta bort alla bilder på /besok.");
     const footerImages = await removeImages("/", "sidfoten", "Ta bara bort bilderna i sidfoten.");
-    console.log(JSON.stringify({ result, designChecks: { ordered, withoutIntent, upgraded, older, redesigned, allowed, footer, afterFont, later, unscopedFooter, partial, neutral, imageBase, removed, afterRemoval, otherRoute, footerImages } }));
+    const menuBrief = { ...badBrief, primaryCallToAction: "Se menyn" };
+    const menuBase = await run({ ...initial, brief: menuBrief });
+    const ctaOrder = "Byt huvudknappen från ”Se menyn” till ”Ring oss”.";
+    const replaceCta = { action: "change", aspect: "section", route: "/", section: "Huvudknappen", direction: null,
+      evidence: ctaOrder, description: "Huvudknappen ska heta Ring oss." };
+    const ctaFollow = { ...follow, priorDesignPlan: menuBase.plan, brief: { ...menuBrief, primaryCallToAction: "Ring oss" },
+      prompt: ctaOrder, rawPrompt: ctaOrder, customerIntent: { ...intent, designDecisions: [replaceCta] } };
+    const newCta = await run(ctaFollow);
+    const nextCta = await run({ ...follow, priorDesignPlan: newCta.plan, brief: menuBrief });
+    const localOrder = "Byt huvudknappen på /besok till Ring oss.";
+    const localCta = await run({ ...ctaFollow, prompt: localOrder, rawPrompt: localOrder,
+      customerIntent: { ...intent, designDecisions: [{ ...replaceCta, route: "/besok", evidence: localOrder }] } });
+    console.log(JSON.stringify({ result, designChecks: { ordered, withoutIntent, upgraded, older, redesigned, allowed, footer, afterFont, later, unscopedFooter, partial, neutral, imageBase, removed, afterRemoval, otherRoute, footerImages, menuBase, newCta, nextCta, localCta } }));
   })().catch(error => { console.error(error); process.exitCode = 1; });
 `,
     JSON.stringify(inputs),
@@ -245,7 +260,8 @@ describe("design and content precedence in the final init system prompt", () => 
       expect(turn.keptVeto).toContain("Boka bord-knappar");
       expect(turn.contacts).toEqual(["bokning@kajkrogen.se", "booking@example.com"]);
       expect(turn.phoneInPrompt).toBe(true);
-      expect(turn.phoneBullet).toBe("Boka bord via telefon 08-123 45 67.");
+      expect(turn.phoneBullets).toEqual(Array(3).fill("Boka bord via telefon 08-123 45 67."));
+      expect(turn.sharedWebInPrompt).toEqual([]);
       expect(turn.includesBookingForm).toBe(false);
       expect(turn.productSectionInPrompt).toBe(true);
       expect(turn.productBullets).toEqual(["Integration med kassasystem", "Support dygnet runt", facts[0]]);
@@ -266,7 +282,8 @@ describe("design and content precedence in the final init system prompt", () => 
     expect(allowed.briefCTA).toBe("Boka bord");
     expect(allowed.pitchActionsInPrompt).toHaveLength(3);
     expect(allowed.pitchActionsInMetadata).toEqual(allowed.pitchActionsInPrompt);
-    expect(allowed.phoneBullet).toBe("Boka bord via telefon 08-123 45 67. Boka bord på webben.");
+    expect(allowed.phoneBullets[0]).toBe("Boka bord via telefon 08-123 45 67. Boka bord på webben.");
+    expect(allowed.sharedWebInPrompt).toEqual(allowed.phoneBullets.slice(1));
     expect(allowed.productSectionInPrompt).toBe(true);
     expect(allowed.productBullets).toContain("Bokningsknapp");
     expect(allowed.productBullets).toContain("Cal.com");
@@ -292,6 +309,21 @@ describe("design and content precedence in the final init system prompt", () => 
       expect(turn.suggestsDiningPhoto).toBe(true);
       expect(turn.inheritedCrop).toBe(true);
     }
+  });
+
+  it("updates the ordered main CTA in the saved design, stream and next factual prompt while keeping its composition", () => {
+    const { menuBase, newCta, nextCta, localCta } = designChecks;
+    expect(menuBase.plan.primaryAction).toBe("Se menyn");
+    for (const turn of [newCta, nextCta]) {
+      expect(turn.matchesSse).toBe(true);
+      expect(turn.plan.primaryAction).toBe("Ring oss");
+      expect(turn.plan.composition).toEqual({ ...menuBase.plan.composition, primaryAction: "Ring oss" });
+      expect(turn.primaryCtaLine).toContain("Ring oss");
+      expect(turn.briefCTA).toBe("Ring oss");
+    }
+    expect(nextCta.plan.revision).toBe(newCta.plan.revision);
+    expect(localCta.plan.primaryAction).toBe("Se menyn");
+    expect(localCta.plan.composition).toEqual(menuBase.plan.composition);
   });
 
   it("revises the mobile and visual direction together after a scoped composition change", () => {

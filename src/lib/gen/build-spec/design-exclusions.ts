@@ -8,10 +8,13 @@ import { isHostedBookingSection } from "../route-plan/planning-helpers";
 const BOOKING_DIRECTION = /(?<![\p{L}\p{N}])(?:boka|(?:online|tids|bords)?bokning(?:ar(?:na)?|en|s(?:formulär(?:et)?|knapp(?:en)?|kalender(?:n)?|sida(?:n)?|system(?:et)?|flöde(?:t)?|funktion(?:en)?))?|reservera|reservations?|reservations?form|reserve|bookings?|appointments?|book\s+(?:now|online|a(?:n)?\s+(?:table|room|appointment)|your\s+\w+)|cal\.com)(?![\p{L}\p{N}])/iu;
 // Mask only the phone action. A separate web booking instruction in the
 // same field must still reach the exclusion filter.
-const BOOK_BY_PHONE = /(?<!\p{L})(?:(?:boka|reservera)(?:\s+(?:bord|tid|rum))?\s+(?:via|per|på)\s+telefon(?:en)?|(?:book|reserve)(?:\s+(?:an?\s+)?(?:table|room|appointment))?\s+(?:by|via|over the)\s+phone)(?!\p{L})(?!\s+(?:eller|or)\s+(?:online|på webben|on (?:our|the) (?:website|site)))/giu;
+const BOOK_ACTION = /(?<!\p{L})(?:(?:boka|reservera)(?:\s+(?:bord|tid|rum))?|(?:book|reserve)(?:\s+(?:an?\s+)?(?:table|room|appointment))?)(?!\p{L})/iu;
+const PHONE_CHANNEL = /(?:(?:via|per|på)\s+telefon(?:en)?|(?:by|via|over the)\s+phone)(?!\p{L})(?:\s*:?\s*\+?\d[\d ()–-]*\d)?/iu;
+const BOOK_BY_PHONE = new RegExp(`${BOOK_ACTION.source}\\s+${PHONE_CHANNEL.source}`, "giu");
 
 export function proposesBooking(value: unknown): boolean {
   if (typeof value !== "string") return false;
+  if (projectBookingChannels(value) !== value) return true;
   const wording = withoutEmailLiterals(value).replace(BOOK_BY_PHONE, "");
   return BOOKING_DIRECTION.test(wording) && !isTermFullyNegated(wording, BOOKING_DIRECTION);
 }
@@ -27,6 +30,14 @@ const BOOKING_CTA = /(?:^|:\s*)[“”"«»']?(?:boka|reservera|book|reserve)(?:
 const VISITOR_BOOKING = /(?<!\p{L})(?:besökare|gäster|kunder|du|visitors|guests|customers|you)\s+(?:kan|ska|can|should)\s+(?:[\p{L}-]+\s+){0,4}(?:boka|reservera|book|reserve)(?!\p{L})/iu;
 const BOOKING_VERB = /(?<!\p{L})(?:boka|reservera|book|reserve)(?!\p{L})/iu;
 const WEB_DESTINATION = /(?<!\p{L})(?:på (?:webben|(?:vår |den här )?(?:webbplats(?:en)?|hemsida(?:n)?|sajt(?:en)?))|här på sidan|online|on (?:this|our|the) (?:website|site))(?!\p{L})/iu;
+const JOIN_CHANNELS = /\s+(?:eller|or|och|and)\s+/iu;
+const PHONE_THEN_WEB = new RegExp(`(${BOOK_BY_PHONE.source})${JOIN_CHANNELS.source}${WEB_DESTINATION.source}`, "giu");
+const WEB_THEN_PHONE = new RegExp(`(${BOOK_ACTION.source})\\s+${WEB_DESTINATION.source}${JOIN_CHANNELS.source}(${PHONE_CHANNEL.source})`, "giu");
+
+/** When the two channels share a booking verb, keep its telephone destination and number. */
+export function projectBookingChannels(value: string) {
+  return value.replace(PHONE_THEN_WEB, "$1").replace(WEB_THEN_PHONE, "$1 $2");
+}
 const EXTERNAL_CUSTOMER = /^(?:vår kund|våra kunder|our (?:clients?|customers?))(?!\p{L})|(?<!\p{L})(?:på|on) (?:kundens|kundernas|deras|their) (?:egen |egna |own )?(?:webbplats|hemsida|sajt|website|site)(?!\p{L})/iu;
 const COPY_CLAUSES = /(?<=[.!?;])\s+|\n+|(?:\s+[–—-]\s+|,\s*|\s+(?:och|and|eller|or)\s+)(?=(?:boka|reservera|book|reserve|lägg till|skapa|placera|add|create|show)\s)/iu;
 const OWNED_FIELDS = new Set(["brandName", "path", "avoid", "customerIntent", "requestedCapabilities", "designCompositions"]);
@@ -45,21 +56,22 @@ function projectBookingFreeBrief(brief: Record<string, unknown> | null, excluded
     // their own structured fields; "avoid" already negates its contents.
     if (OWNED_FIELDS.has(key)) return value;
     if (typeof value === "string") {
-      if (!proposesBooking(value)) return value;
+      const copy = projectBookingChannels(value);
+      if (!proposesBooking(copy)) return copy;
       const keep = (sentence: string) => !proposesBooking(sentence) ||
         (DESCRIPTIVE_FIELDS.has(key) && !isBookingInterfaceCopy(sentence.trim()));
-      const clauses = value.split(COPY_CLAUSES);
+      const clauses = copy.split(COPY_CLAUSES);
       const kept = clauses.filter(keep);
-      return kept.length === clauses.length ? value : kept.join(" ") || undefined;
+      return kept.length === clauses.length ? copy : kept.join(" ") || undefined;
     }
     if (Array.isArray(value)) {
       return value.map((entry) => project(entry, key)).filter((entry) => entry !== undefined);
     }
     if (value && typeof value === "object") {
       const record = value as Record<string, unknown>;
+      const heading = typeof record.heading === "string" ? projectBookingChannels(record.heading) : "";
       if (key === "sections" && (proposesBooking(record.type) || isHostedBookingSection(record) ||
-        (record.type === "cta" && proposesBooking(record.heading) &&
-          typeof record.heading === "string" && isBookingInterfaceCopy(record.heading.trim())))) return undefined;
+        (record.type === "cta" && proposesBooking(heading) && isBookingInterfaceCopy(heading.trim())))) return undefined;
       const projected = Object.fromEntries(Object.entries(record).flatMap(([field, entry]) => {
         const kept = project(entry, field);
         return kept === undefined ? [] : [[field, kept]];

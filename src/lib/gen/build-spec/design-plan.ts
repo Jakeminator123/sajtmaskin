@@ -8,7 +8,7 @@ import {
 } from "@/lib/builder/design-plan";
 import type { InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
 import type { DesignReferenceAsset } from "../system-prompt";
-import { imagesRemovedFrom, proposesBooking } from "./design-exclusions";
+import { imagesRemovedFrom, projectBookingChannels, proposesBooking } from "./design-exclusions";
 
 type PlanContents = Omit<DesignPlan, "revision">;
 
@@ -115,6 +115,25 @@ function changesHomeComposition(decision: CustomerDesignDecision) {
     /(?:öppning\p{L}*|\b(?:opening|hero)\b|hela (?:startsidan|sidan|sajten)|(?:whole|entire) (?:home\s?page|page|site))/iu.test(quote);
 }
 
+const PRIMARY_ACTION = /(?:huvud(?:knapp|handling)\p{L}*|(?:primär\p{L}*|primary|main)[\s-]+(?:knapp\p{L}*|cta|button|action))/iu;
+const ACTION_LABEL_CHANGE = /^\s*(?:(?:text|etikett|label|copy)\s+)?(?:(?:från|from)\s+[^.!?;]{1,160}?\s+)?(?:till\s+|to\s+|(?:ska|skall|should)\s+(?:heta|lyda|say|read)\s+|:\s*)(.+)/iu;
+
+function requestedPrimaryAction(decisions: readonly CustomerDesignDecision[], candidate: string | null) {
+  for (const decision of [...decisions].reverse()) {
+    if (decision.action !== "change" || decision.aspect !== "section" || (decision.route && decision.route !== "/") ||
+      SHELL_SECTION.test(decision.section ?? "")) continue;
+    const main = PRIMARY_ACTION.exec(decision.evidence);
+    if (!main) continue;
+    const target = decision.evidence.slice(main.index + main[0].length).match(ACTION_LABEL_CHANGE)?.[1].trim();
+    if (!target) continue;
+    const quoted = target.match(/^[“”"«']([^“”"»']+)[“”"»']/u)?.[1];
+    if (quoted) return text(quoted);
+    if (candidate && target.toLowerCase().startsWith(candidate.toLowerCase()) &&
+      /^(?:[.!?,;]|$)/u.test(target.slice(candidate.length).trimStart())) return candidate;
+  }
+  return null;
+}
+
 function mergeDecisions(
   prior: readonly CustomerDesignDecision[],
   current: readonly CustomerDesignDecision[],
@@ -151,7 +170,8 @@ function projectComposition(option: DesignComposition, fallback: DesignCompositi
   if (!excludeBooking) return option;
   const result = { ...option };
   for (const field of ["opening", "primaryAction", "visualRole", "mobile", "rhythm", "signature"] as const) {
-    if (proposesBooking(option[field])) result[field] = fallback[field];
+    const copy = projectBookingChannels(option[field]);
+    result[field] = proposesBooking(copy) ? fallback[field] : copy;
   }
   const sections = option.sectionOrder.filter((section) => !proposesBooking(section));
   result.sectionOrder = sections.length ? sections : fallback.sectionOrder;
@@ -189,13 +209,19 @@ export function resolveBuildDesignPlan(input: {
   const compositionChange = decisions.findLast((decision) => changesHomeComposition(decision) && input.decisions.includes(decision));
   const direction = compositionChange?.direction ?? decisions.findLast(changesHomeComposition)?.direction;
 
-  const usable = (value: string | null) => excludeBooking && proposesBooking(value) ? null : value;
+  const usable = (value: string | null) => {
+    if (!value || !excludeBooking) return value;
+    const copy = projectBookingChannels(value);
+    return proposesBooking(copy) ? null : copy;
+  };
   const inherit = input.mode === "followUp" && !input.considerCompositions;
   const alternatives = compositionOptionsSchema.safeParse(input.brief?.designCompositions);
   const provided = alternatives.success ? alternatives.data : [];
   const optionAction = provided.map((option) => usable(option.primaryAction)).find((candidate) => candidate !== null);
-  const primaryAction = inherit && prior ? usable(prior.primaryAction) :
-    usable(text(input.brief?.primaryCallToAction)) ?? usable(prior?.primaryAction ?? null) ?? optionAction ?? null;
+  const briefAction = usable(text(input.brief?.primaryCallToAction));
+  const orderedAction = usable(requestedPrimaryAction(input.decisions, briefAction));
+  const primaryAction = orderedAction ?? (inherit && prior ? usable(prior.primaryAction) :
+    briefAction ?? usable(prior?.primaryAction ?? null) ?? optionAction ?? null);
   const action = primaryAction ?? "Guide visitors to the main requested content or action";
   if (inherit) {
     const saved = prior?.composition;
@@ -207,7 +233,7 @@ export function resolveBuildDesignPlan(input: {
     const inherited = replaceImageOpening ? fallback : saved;
     const composition = fallback && compositionChange
       ? { ...fallback, opening: compositionChange.description, sectionOrder: sections.length ? sections : fallback.sectionOrder }
-      : inherited && fallback ? projectComposition(inherited, fallback, excludeBooking) : null;
+      : inherited && fallback ? projectComposition({ ...inherited, primaryAction: primaryAction ?? inherited.primaryAction }, fallback, excludeBooking) : null;
     const savedAssets = prior?.assets ?? [];
     const assets = siteImagesRemoved ? savedAssets.filter(asset => asset.kind === "figma") : savedAssets;
     if (prior && !input.decisions.length && primaryAction === prior.primaryAction && assets.length === savedAssets.length &&

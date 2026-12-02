@@ -44,6 +44,16 @@ const basic = {
 const initial = { ...basic, assets: [...basic.assets], routes: ["/"], excludedCapabilities: ["booking"] };
 
 describe("version design plans", () => {
+  it("keeps the existing action when only the main button color changes", () => {
+    const priorPlan = resolveBuildDesignPlan(initial);
+    const evidence = "Byt huvudknappens färg till ”koboltblå”.";
+    const decision: CustomerDesignDecision = { action: "change", aspect: "section", route: "/", section: "Huvudknappen",
+      description: evidence, evidence, direction: null };
+    const updated = resolveBuildDesignPlan({ ...initial, priorPlan, mode: "followUp", considerCompositions: false,
+      decisions: [decision], brief: { ...initial.brief, primaryCallToAction: "Ring oss" } });
+    expect(updated?.primaryAction).toBe(priorPlan?.primaryAction);
+    expect(updated?.composition).toEqual(priorPlan?.composition);
+  });
   it("keeps facts, independent instructions and negative copy across nested brief fields", () => {
     const brief = {
       brandName: "Boka Bord AB", oneSentencePitch: "Vi utvecklar bokningssystem. Boka bord på sajten.",

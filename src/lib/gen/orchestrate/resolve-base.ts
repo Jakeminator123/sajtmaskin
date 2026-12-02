@@ -1147,7 +1147,8 @@ export async function resolveOrchestrationBase(
     routePlan,
     preGenerationContracts,
     capabilities,
-    effectiveBrief: brief as Record<string, unknown> | null,
+    effectiveBrief: brief && resolvedMode === "followUp" && designPlan?.primaryAction
+      ? { ...brief, primaryCallToAction: designPlan.primaryAction } : brief,
     customerIntent,
     buildSpec,
     serializeMode: resolvedSerializeMode,
