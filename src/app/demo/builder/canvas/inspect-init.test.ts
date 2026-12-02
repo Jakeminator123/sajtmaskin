@@ -107,9 +107,15 @@ describe("init-canvasens lokala provplan", () => {
     expect(plan.dossiers.selected.map((d) => d.id)).toContain("gallery-lightbox");
     expect(plan.dossiers.selected.map((d) => d.id)).not.toContain("resend-contact-form");
     expect(plan.dossiers.deferred).toContain("contact-form");
-    // A single capability default is deferred without pinning a provider id.
-    expect(plan.dossiers.deferredIds).not.toContain("resend-contact-form");
+    // An explicitly requested provider stays pinned while the capability is deferred.
+    expect(plan.dossiers.deferredIds).toContain("resend-contact-form");
     expect(plan.dossiers.pendingForEmptyVersion?.map((d) => d.id)).toContain("resend-contact-form");
+    const genericPlan = await inspectInit({
+      prompt: "Bygg en kontaktsida för ateljén med ett kontaktformulär.",
+      scaffoldId: "portfolio",
+    });
+    expect(genericPlan.dossiers.deferred).toContain("contact-form");
+    expect(genericPlan.dossiers.deferredIds).not.toContain("resend-contact-form");
     const providerChoice = await inspectInit({ prompt, dossierIds: ["supabase-auth"] });
     expect(providerChoice.dossiers.requestedIds).toEqual(["supabase-auth"]);
     expect(providerChoice.dossiers.deferred).toContain("database");
