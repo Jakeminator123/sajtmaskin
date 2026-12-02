@@ -48,6 +48,7 @@ import {
 } from "@/lib/openclaw/builder-target";
 import { normalizeOpenClawClientMessages } from "@/lib/openclaw/message-validation";
 import { composerAllowsAgentBuild, hasScopedComposerChangeRestriction, isReadOnlyComposerRequest } from "@/lib/builder/composer-route";
+import { registryAdviceKind } from "@/lib/openclaw/registry-advice";
 import { resolveAgentActionConsent } from "@/lib/openclaw/agent-action-consent";
 import { isPostBuildDigestTurn } from "@/lib/openclaw/agent-message-kind";
 import { describeRejectedPostBuildAction, rejectPostBuildAction } from "@/lib/openclaw/post-build-digest";
@@ -216,6 +217,7 @@ export function useOpenClawChat() {
         return;
       }
       const readTask = options?.internal ? options.readTask : resolveOpenClawReadTask(trimmed, options?.readTask);
+      const readOnlyRegistryAdvice = !options?.internal && Boolean(registryAdviceKind(trimmed));
       const buildRestricted = !options?.internal &&
         (Boolean(readTask) || options?.restrictBuild === true || isReadOnlyComposerRequest(trimmed));
       // Ett stopp gäller oavsett befogenhet: det återkallar också ett pågående
@@ -402,6 +404,7 @@ export function useOpenClawChat() {
       );
 
       let accumulated = "";
+      let registryStream = "";
       let streamSucceeded = false;
       let dispatchAccepted = false;
       try {
@@ -519,6 +522,10 @@ export function useOpenClawChat() {
           if (voice) {
             voiceResponse += event.text;
             accumulated = splitAlinaSpeech(voiceResponse).full;
+            if (readOnlyRegistryAdvice) accumulated = parseOpenClawMessage(accumulated).visibleContent;
+          } else if (readOnlyRegistryAdvice) {
+            registryStream += event.text;
+            accumulated = parseOpenClawMessage(registryStream).visibleContent;
           } else accumulated += event.text;
           updateAssistantMessage(placeholderId, accumulated);
         });

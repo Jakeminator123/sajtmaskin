@@ -8,7 +8,7 @@ import {
 } from "@/lib/builder/design-plan";
 import type { InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
 import type { DesignReferenceAsset } from "../system-prompt";
-import { proposesBooking } from "./design-exclusions";
+import { imagesRemovedFrom, projectBookingChannels, proposesBooking } from "./design-exclusions";
 
 type PlanContents = Omit<DesignPlan, "revision">;
 
@@ -39,7 +39,9 @@ function fallbackCompositions(primaryAction: string, sections: string[], hasImag
       direction: "type-led",
       opening: "Lead with the strongest customer headline, arranged across an editorial grid.",
       primaryAction,
-      visualRole: "Use type scale and spacing to carry the opening. Use imagery below as supporting material when available.",
+      visualRole: hasImage
+        ? "Use type scale and spacing to carry the opening. Use imagery below as supporting material when available."
+        : "Use type scale and spacing to carry the opening.",
       mobile: "Read in a single column beginning with headline, supporting sentence and primary action.",
       sectionOrder,
       rhythm: "A spacious opening followed by tighter, quieter reading sections.",
@@ -69,13 +71,111 @@ function fallbackCompositions(primaryAction: string, sections: string[], hasImag
   return options;
 }
 
+const HEADING = /(?<!\p{L})(?:rubrik\p{L}*|headings?|headlines?|h[1-6])(?!\p{L})/iu;
+const BODY = /(?<!\p{L})(?:brödtext\p{L}*|löptext\p{L}*|body(?:\s+(?:copy|text))?)(?!\p{L})/iu;
+const SHELL_SECTION = /(?<!\p{L})(?:sidfot\p{L}*|sidhuvud\p{L}*|footer|header|navbar)(?!\p{L})/iu;
+const PAIRED_ROLES = new RegExp(
+  `(?:(?:både|both)\\s+)?(?:${HEADING.source}\\s*(?:och|and|&)\\s*${BODY.source}|${BODY.source}\\s*(?:och|and|&)\\s*${HEADING.source})`, "iu",
+);
+
+function typographyRole(wording: string) {
+  const heading = HEADING.test(wording);
+  const body = BODY.test(wording);
+  return heading && body ? "both" : heading ? "heading" : body ? "body" : null;
+}
+
+function retainFontRole(combined: CustomerDesignDecision, role: "heading" | "body"): CustomerDesignDecision {
+  const target = role === "heading" ? HEADING : BODY;
+  for (const wording of [combined.description, combined.evidence]) {
+    // Shared value ("Garamond för både rubriker och brödtext"), or two
+    // independent clauses ("Garamond for headings and Lora for body text").
+    const shared = wording.replace(PAIRED_ROLES, pair => pair.match(target)![0]);
+    if (shared.length <= 240 && typographyRole(shared) === role) return { ...combined, description: shared };
+    const clause = wording.split(/[,;]|\s+(?:och|and)\s+/iu).find(part => typographyRole(part) === role);
+    if (clause && clause.trim().length <= 240) return { ...combined, description: clause.trim() };
+  }
+  return { ...combined, description: `Keep the base version's ${role} font.` };
+}
+
+function compositionRequest(evidence: string) {
+  const clauses = evidence.split(/[,;.!?]|\s+(?:men|but|och|and)\s+(?=(?:behåll|keep|preserve|ändra|byt|change|gör|make)\s)/iu);
+  return clauses.map(clause => clause.trim()).find(clause => clause && !/^(?:behåll|keep|preserve|rör inte)\s/iu.test(clause)) ?? evidence;
+}
+
+function changesHomeComposition(decision: CustomerDesignDecision) {
+  if (decision.aspect !== "composition" || decision.action !== "change" || !decision.direction ||
+      (decision.route && decision.route !== "/")) return false;
+  if (decision.section) return /^(?:(?:startsidans|sidans|the|homepage)\s+)?(?:öppning(?:en)?|opening|hero(?:[- ]?(?:section|sektion(?:en)?))?)$/iu.test(decision.section);
+  // An absent provider field alone does not grant a page-wide redesign.
+  // The actual quote must support changing the whole page or its opening
+  // when the customer has explicitly restricted the order.
+  const quote = compositionRequest(decision.evidence);
+  if (SHELL_SECTION.test(quote)) return false;
+  return !/(?<!\p{L})(?:bara|endast|enbart|only|just)(?!\p{L})/iu.test(quote) ||
+    /(?:öppning\p{L}*|\b(?:opening|hero)\b|hela (?:startsidan|sidan|sajten)|(?:whole|entire) (?:home\s?page|page|site))/iu.test(quote);
+}
+
+const PRIMARY_ACTION = /(?:huvud(?:knapp|handling)\p{L}*|(?:primär\p{L}*|primary|main)[\s-]+(?:knapp\p{L}*|cta|button|action))/iu;
+const ACTION_LABEL_CHANGE = /^\s*(?:(?:text|etikett|label|copy)\s+)?(?:(?:från|from)\s+([^.!?;]{1,160}?)\s+)?(?:till\s+|to\s+|(?:ska|skall|should)\s+(?:heta|lyda|say|read)\s+|:\s*)(.+)/iu;
+
+function requestedPrimaryAction(decisions: readonly CustomerDesignDecision[], candidate: string | null, previous: string | null) {
+  for (const decision of [...decisions].reverse()) {
+    if (decision.action !== "change" || decision.aspect !== "section" || (decision.route && decision.route !== "/") ||
+      SHELL_SECTION.test(decision.section ?? "")) continue;
+    const main = PRIMARY_ACTION.exec(decision.evidence);
+    if (!main) continue;
+    const change = decision.evidence.slice(main.index + main[0].length).match(ACTION_LABEL_CHANGE);
+    const target = change?.[2].trim();
+    if (!target) continue;
+    const quoted = target.match(/^[“”"«']([^“”"»']+)[“”"»']/u)?.[1];
+    if (quoted) return text(quoted);
+    if (candidate && target.toLowerCase().startsWith(candidate.toLowerCase()) &&
+      /^(?:[.!?,;]|$)/u.test(target.slice(candidate.length).trimStart())) return candidate;
+    const from = change?.[1]?.replace(/^[“”"«']|[“”"»']$/gu, "").trim();
+    if (previous && from?.toLowerCase() === previous.toLowerCase()) {
+      const label = target.split(/[.!?,;](?=\s|$)|\s+(?:och|and)\s+(?=(?:behåll|keep|ändra|change)\s)/iu)[0].trim();
+      if (label && label.length <= 80) return label;
+    }
+  }
+  return null;
+}
+
+export function reviseSavedPrimaryAction(plan: DesignPlan, label: string | null): DesignPlan {
+  const { revision: _revision, ...contents } = plan;
+  return sealDesignPlan({
+    ...contents,
+    origin: "customer",
+    primaryAction: label,
+    composition: plan.composition && { ...plan.composition, primaryAction: label ?? "Keep the action in the saved page, if any." },
+    sectionDecisions: plan.sectionDecisions.filter(decision =>
+      requestedPrimaryAction([decision], plan.primaryAction, null) !== plan.primaryAction),
+  });
+}
+
 function mergeDecisions(
   prior: readonly CustomerDesignDecision[],
   current: readonly CustomerDesignDecision[],
 ): CustomerDesignDecision[] {
   const decisions = new Map<string, CustomerDesignDecision>();
-  for (const decision of [...prior, ...current]) {
-    const key = JSON.stringify([decision.aspect, decision.route, decision.section?.toLowerCase()]);
+  for (const supplied of [...prior, ...current]) {
+    const quotedSection = supplied.aspect === "composition" && !supplied.section && compositionRequest(supplied.evidence).match(SHELL_SECTION)?.[0];
+    const decision = quotedSection ? { ...supplied, section: quotedSection } : supplied;
+    const scope = [decision.aspect, decision.route, decision.section?.toLowerCase()];
+    const role = decision.aspect === "typography" ? typographyRole(decision.description) ?? typographyRole(decision.evidence) : null;
+    if (role === "heading" || role === "body") {
+      const jointKey = JSON.stringify([...scope, "both"]);
+      const joint = decisions.get(jointKey);
+      if (joint) {
+        decisions.delete(jointKey);
+        const remaining = role === "heading" ? "body" : "heading";
+        decisions.set(JSON.stringify([...scope, remaining]), retainFontRole(joint, remaining));
+      }
+    }
+    if (decision.aspect === "typography" && decision.action === "change" &&
+        (role === "both" || (!role && /(?:hela (?:sajten|webbplatsen|sidan)|all (?:text|type)|site[- ]wide)/iu.test(decision.evidence)))) {
+      for (const previousRole of ["heading", "body", "both"]) decisions.delete(JSON.stringify([...scope, previousRole]));
+    }
+    const key = JSON.stringify([...scope, role]);
     const previous = decisions.get(key);
     if (previous?.action === "remove" && decision.action === "preserve") continue;
     decisions.delete(key);
@@ -88,7 +188,8 @@ function projectComposition(option: DesignComposition, fallback: DesignCompositi
   if (!excludeBooking) return option;
   const result = { ...option };
   for (const field of ["opening", "primaryAction", "visualRole", "mobile", "rhythm", "signature"] as const) {
-    if (proposesBooking(option[field])) result[field] = fallback[field];
+    const copy = projectBookingChannels(option[field]);
+    result[field] = proposesBooking(copy) ? fallback[field] : copy;
   }
   const sections = option.sectionOrder.filter((section) => !proposesBooking(section));
   result.sectionOrder = sections.length ? sections : fallback.sectionOrder;
@@ -112,38 +213,48 @@ export function resolveBuildDesignPlan(input: {
     .sort()
     .slice(0, 64);
   const excludeBooking = exclusions.includes("booking");
-  const decisions = mergeDecisions(prior?.sectionDecisions ?? [], input.decisions)
+  const merged = mergeDecisions(prior?.sectionDecisions ?? [], input.decisions)
     .filter((decision) => !excludeBooking || decision.action === "remove" || !proposesBooking(decision.description));
+  const imageExcluded = input.initChoices?.heroChoice?.kind === "none" || imagesRemovedFrom(merged, "/");
+  const siteImagesRemoved = imagesRemovedFrom(merged, null);
+  const decisions = imageExcluded
+    ? merged.filter(decision => !(decision.direction === "image-led" && changesHomeComposition(decision)))
+    : merged;
   const routes = input.routes.flatMap((route) => {
     const parsed = designRouteSchema.safeParse(route);
     return parsed.success ? [parsed.data] : [];
   }).slice(0, 10);
-  const compositionChange = decisions.findLast(
-    (decision) => decision.aspect === "composition" && decision.action === "change" && decision.direction &&
-      (!decision.route || decision.route === "/") && input.decisions.includes(decision),
-  );
-  const direction = compositionChange?.direction ?? decisions.findLast((decision) =>
-    decision.aspect === "composition" && decision.action === "change" && (!decision.route || decision.route === "/")
-  )?.direction;
+  const compositionChange = decisions.findLast((decision) => changesHomeComposition(decision) && input.decisions.includes(decision));
+  const direction = compositionChange?.direction ?? decisions.findLast(changesHomeComposition)?.direction;
 
-  const usable = (value: string | null) => excludeBooking && proposesBooking(value) ? null : value;
+  const usable = (value: string | null) => {
+    if (!value || !excludeBooking) return value;
+    const copy = projectBookingChannels(value);
+    return proposesBooking(copy) ? null : copy;
+  };
   const inherit = input.mode === "followUp" && !input.considerCompositions;
   const alternatives = compositionOptionsSchema.safeParse(input.brief?.designCompositions);
   const provided = alternatives.success ? alternatives.data : [];
   const optionAction = provided.map((option) => usable(option.primaryAction)).find((candidate) => candidate !== null);
-  const primaryAction = inherit && prior ? usable(prior.primaryAction) :
-    usable(text(input.brief?.primaryCallToAction)) ?? usable(prior?.primaryAction ?? null) ?? optionAction ?? null;
+  const briefAction = usable(text(input.brief?.primaryCallToAction));
+  const orderedAction = usable(requestedPrimaryAction(input.decisions, briefAction, prior?.primaryAction ?? null));
+  const primaryAction = orderedAction ?? (inherit && prior ? usable(prior.primaryAction) :
+    briefAction ?? usable(prior?.primaryAction ?? null) ?? optionAction ?? null);
   const action = primaryAction ?? "Guide visitors to the main requested content or action";
   if (inherit) {
     const saved = prior?.composition;
     const sections = (saved?.sectionOrder ?? []).filter((section) => !excludeBooking || !proposesBooking(section));
-    const alternatives = fallbackCompositions(action, sections, true);
-    const targetDirection = direction ?? saved?.direction;
+    const alternatives = fallbackCompositions(action, sections, !imageExcluded);
+    const replaceImageOpening = imageExcluded && saved?.direction === "image-led";
+    const targetDirection = direction ?? (replaceImageOpening ? "type-led" : saved?.direction);
     const fallback = alternatives.find((option) => option.direction === targetDirection);
+    const inherited = replaceImageOpening ? fallback : saved;
     const composition = fallback && compositionChange
       ? { ...fallback, opening: compositionChange.description, sectionOrder: sections.length ? sections : fallback.sectionOrder }
-      : saved && fallback ? projectComposition(saved, fallback, excludeBooking) : null;
-    if (prior && !input.decisions.length && primaryAction === prior.primaryAction &&
+      : inherited && fallback ? projectComposition({ ...inherited, primaryAction: primaryAction ?? inherited.primaryAction }, fallback, excludeBooking) : null;
+    const savedAssets = prior?.assets ?? [];
+    const assets = siteImagesRemoved ? savedAssets.filter(asset => asset.kind === "figma") : savedAssets;
+    if (prior && !input.decisions.length && primaryAction === prior.primaryAction && assets.length === savedAssets.length &&
         JSON.stringify(composition) === JSON.stringify(prior.composition) &&
         JSON.stringify(decisions) === JSON.stringify(prior.sectionDecisions) &&
         JSON.stringify(exclusions) === JSON.stringify(prior.excludedCapabilities)) return prior;
@@ -155,7 +266,7 @@ export function resolveBuildDesignPlan(input: {
       site: prior?.site ?? null,
       primaryAction,
       routes,
-      assets: prior?.assets ?? [],
+      assets,
     });
   }
   if (!input.considerCompositions && !input.brief && !decisions.length && !exclusions.length) return undefined;
@@ -172,10 +283,8 @@ export function resolveBuildDesignPlan(input: {
     }),
     ...subjects.map((label) => ({ kind: "brief" as const, label })),
   ];
-  const effectiveAssets = assets.length ? assets : prior?.assets ?? [];
-  const imageExcluded = input.initChoices?.heroChoice?.kind === "none" ||
-    decisions.some((decision) => decision.aspect === "imagery" && decision.action === "remove" &&
-      (!decision.route || decision.route === "/") && !decision.section);
+  const availableAssets = assets.length ? assets : prior?.assets ?? [];
+  const effectiveAssets = siteImagesRemoved ? availableAssets.filter(asset => asset.kind === "figma") : availableAssets;
   const hasImage = effectiveAssets.some(({ kind }) => kind === "image" || kind === "brief") ||
     direction === "image-led" || input.initChoices?.heroChoice?.kind === "image";
   const sections = briefSections(input.brief).filter((section) => !excludeBooking || !proposesBooking(section));
@@ -208,13 +317,17 @@ export function formatVersionDesignPlan(
 ): string | undefined {
   if (!plan) return undefined;
   const { sectionDecisions, ...design } = plan;
+  // The saved evidence is the original quote. It can cover two roles even
+  // after one was superseded. Only active instructions belong in codegen.
+  const instruction = ({ evidence: _evidence, ...active }: CustomerDesignDecision) => active;
   return [
     "## Version-bound design plan",
     input.inherit
       ? "The base version's rendered design and files govern every area outside this customer's order. Keep their typography, palette, media, composition and section order. Use the existing page and stylesheet as the source, including for versions without a recorded composition."
       : "Build the selected composition for this revision. Explicit current choices outrank design suggestions. Keep supplied facts and adapt the composition to the same customer action on both screen sizes.",
     "Keep every exclusion in this plan out of the site unless the customer explicitly asks to restore it.",
-    JSON.stringify({ ...design, sectionDecisions, currentDecisions: input.currentDecisions.filter((decision) =>
-      sectionDecisions.some((stored) => stored.evidence === decision.evidence && stored.description === decision.description)) }, null, 2),
+    JSON.stringify({ ...design, sectionDecisions: sectionDecisions.map(instruction), currentDecisions: sectionDecisions.filter((stored) =>
+      input.currentDecisions.some((decision) => stored.evidence === decision.evidence && stored.description === decision.description &&
+        stored.aspect === decision.aspect && stored.route === decision.route)).map(instruction) }, null, 2),
   ].join("\n");
 }

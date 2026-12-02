@@ -33,7 +33,6 @@ vi.mock("@/lib/gen/preview/preview-host-client", () => ({
 }));
 
 vi.mock("../export/project-scaffold", () => ({
-  PLACEHOLDER_API_ROUTE: "export async function GET(){ return new Response('ok'); }",
   buildCompleteProject,
 }));
 
@@ -239,10 +238,11 @@ describe("startPreviewSession update path", () => {
 
     const result = await startPreviewSession(
       [
+        { path: "package.json", content: '{"dependencies":{"next":"16.4.6"}}', language: "json" },
         {
-          path: "app/page.tsx",
+          path: "app/page.jsx",
           content: "export default function Page(){return <main/>;}",
-          language: "typescript",
+          language: "jsx",
         },
       ],
       {
@@ -259,6 +259,12 @@ describe("startPreviewSession update path", () => {
     expect(startPreviewHostSession.mock.calls[0]?.[0]?.filesJson?.[".env.local"]).toBe(
       preparedEnv,
     );
+    expect(startPreviewHostSession.mock.calls[0]?.[0]?.filesJson).toHaveProperty(
+      ["app/api/placeholder/route.js"],
+      expect.stringContaining("function GET(request)"),
+    );
+    expect(startPreviewHostSession.mock.calls[0]?.[0]?.filesJson).not.toHaveProperty(["app/api/placeholder/route.ts"]);
+    expect(startPreviewHostSession.mock.calls[0]?.[0]?.filesJson?.["next.config.mjs"]).toBe("export default {};\n");
     expect(getStoredProjectEnvVarMap).not.toHaveBeenCalled();
   });
 
@@ -281,10 +287,11 @@ describe("startPreviewSession update path", () => {
 
     const result = await startPreviewSession(
       [
+        { path: "package.json", content: '{"dependencies":{"next":"16.4.6"}}', language: "json" },
         {
-          path: "app/page.tsx",
+          path: "src/app/page.js",
           content: "export default function Page(){return <main/>;}",
-          language: "typescript",
+          language: "js",
         },
       ],
       {
@@ -301,6 +308,12 @@ describe("startPreviewSession update path", () => {
     expect(updatePreviewHostSession.mock.calls[0]?.[0]?.filesJson?.[".env.local"]).toBe(
       preparedEnv,
     );
+    expect(updatePreviewHostSession.mock.calls[0]?.[0]?.filesJson).toHaveProperty(
+      ["src/app/api/placeholder/route.js"],
+      expect.stringContaining("function GET(request)"),
+    );
+    expect(Object.keys(updatePreviewHostSession.mock.calls[0]?.[0]?.filesJson)).not.toContain("app/api/placeholder/route.ts");
+    expect(updatePreviewHostSession.mock.calls[0]?.[0]?.filesJson?.["next.config.mjs"]).toBe("export default {};\n");
     expect(getStoredProjectEnvVarMap).not.toHaveBeenCalled();
   });
 
@@ -1105,6 +1118,45 @@ describe("tryPatchPreviewSession — strikt bas-versionsbindning", () => {
     process.env.SAJTMASKIN_PREVIEW_PATCH_LANE = "true";
   });
 
+  it.each([false, true])("pushes a quick edit only when the runtime config is already pinned (%s)", async (projected) => {
+    await touchPreviewSessionAsync({
+      chatId: "chat-verbatim",
+      previewSessionId: "ps-verbatim",
+      previewUrl: "https://preview-host.example.com/chat-verbatim",
+      versionId: "version-base",
+      tier2Provider: "preview_host",
+    });
+    fetchPreviewHostFilesManifest.mockResolvedValueOnce({
+      versionId: "version-base",
+      running: false,
+      files: projected ? { "next.config.mjs": hashPreviewFileContent("export default {};\n") } : {},
+    });
+    patchPreviewHostSession.mockResolvedValueOnce({
+      ok: true,
+      previewSessionId: "ps-verbatim",
+      previewUrl: "https://preview-host.example.com/chat-verbatim",
+      hostVersionId: "version-next",
+      patchMode: "booted",
+    });
+    const result = await tryPatchPreviewSession({
+      chatId: "chat-verbatim",
+      versionId: "version-next",
+      expectedBaseVersionId: "version-base",
+      targetFiles: [{ path: "package.json", content: '{"dependencies":{"next":"16.4.6"}}', language: "json" }],
+      changedFiles: { "app/page.jsx": "updated" },
+    });
+    expect(result.ok).toBe(projected);
+    if (projected) {
+      expect(patchPreviewHostSession).toHaveBeenCalledWith(expect.objectContaining({
+        expectedBaseVersionId: "version-base",
+        files: { "app/page.jsx": "updated" },
+      }));
+    } else {
+      expect(result).toEqual({ ok: false, reason: "runtime_config_changed" });
+      expect(patchPreviewHostSession).not.toHaveBeenCalled();
+    }
+  });
+
   it("patchar när den lagrade pekaren är exakt den förväntade basen", async () => {
     await touchPreviewSessionAsync({
       chatId: "chat-strict",
@@ -1125,6 +1177,7 @@ describe("tryPatchPreviewSession — strikt bas-versionsbindning", () => {
       chatId: "chat-strict",
       versionId: "version-next",
       filesRevision: "revision-next",
+      targetFiles: [],
       changedFiles: { "app/page.tsx": "x" },
       expectedBaseVersionId: "version-base",
     });
@@ -1149,6 +1202,7 @@ describe("tryPatchPreviewSession — strikt bas-versionsbindning", () => {
     const result = await tryPatchPreviewSession({
       chatId: "chat-strict",
       versionId: "version-next",
+      targetFiles: [],
       changedFiles: { "app/page.tsx": "x" },
       expectedBaseVersionId: "version-base",
     });
@@ -1169,6 +1223,7 @@ describe("tryPatchPreviewSession — strikt bas-versionsbindning", () => {
     const result = await tryPatchPreviewSession({
       chatId: "chat-strict",
       versionId: "version-next",
+      targetFiles: [],
       changedFiles: { "app/page.tsx": "x" },
       expectedBaseVersionId: "version-base",
     });

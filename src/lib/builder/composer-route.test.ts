@@ -13,6 +13,57 @@ import {
 import { createArmedMandate, parseArmingDirective } from "@/lib/openclaw/debug/armed-mandate";
 import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "@/lib/openclaw/message-validation";
 
+describe("registerråd i den ordinarie komposern", () => {
+  const builder = {
+    hasChat: true,
+    hasAttachments: false,
+    agentAvailable: true,
+    agentCanBuild: true,
+  } as const;
+
+  it.each([
+    "Visa öppettiderna i en ny komponent på startsidan och spara ändringen.",
+    "Visa två rätter i menyn på startsidan.",
+    "Visa 2 komponenter i verktygsfältet på startsidan.",
+    "Visa två menyblock på startsidan.",
+    "Visa två menyblock, på startsidan.",
+    "Föreslå en komponent och bygg den direkt på min startsida.",
+    "Visa två menyblock och bygg det första på startsidan.",
+    "Visa två menyblock från registret. Bygg det första på startsidan.",
+    "Visa två menyblock från registret och använd det första på startsidan.",
+    "Hitta två menyblock och använd det första på startsidan.",
+    "Hitta två menyblock och använd det första i menysektionen.",
+    "Hitta två menyblock och använd det första på /meny.",
+  ])("behåller byggmedgivande och den valda byggvägen för %s", (text) => {
+    expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(true);
+    expect(isReadOnlyComposerRequest(text)).toBe(false);
+    expect(resolveComposerDecision({ ...builder, mode: "build", text })).toEqual({ route: "build" });
+  });
+
+  it.each([
+    "Visa två sätt att presentera menyn.",
+    "Visa två menyblock för en kvällskrog.",
+    "Visa två menyblock, ändra inget på sajten.",
+    "Visa två menyblock och använd tydlig svenska i ditt svar.",
+    "Visa två menyblock och använd tydlig svenska i ditt svar och jämför hur de ser ut på startsidan.",
+    "Visa hur man kan använda det första av två menyblock på startsidan.",
+    "Visa två menyblock och använd det första på startsidan, om vi väljer det.",
+    "Visa två menyblock. Om vi väljer det första, använd det på startsidan.",
+    "Visa två menyblock från registret och använd inte det första på startsidan.",
+    "Nej tack, jag vill inte ha något av förslagen.",
+  ])("skickar rena råd och uttryckliga avslag utan byggmedgivande för %s", (text) => {
+    expect(resolveComposerDecision({ ...builder, mode: "auto", text })).toEqual({ route: "agent" });
+    expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(false);
+  });
+
+  it("låter ett kort nej besvara byggarens väntande fråga", () => {
+    const decision = resolveComposerDecision({
+      ...builder, mode: "auto", text: "Nej tack.", builderAwaitingReply: true,
+    });
+    expect(decision).toEqual({ route: "build", answersBuilder: true });
+  });
+});
+
 describe("automatisk Studio-konversation", () => {
   const studio = { mode: "auto", hasChat: false, welcomeConversation: true, hasAttachments: false,
     agentAvailable: true, agentCanBuild: false } as const;

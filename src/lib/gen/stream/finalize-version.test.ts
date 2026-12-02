@@ -2372,7 +2372,7 @@ export default function Page() {
           language: "json",
         },
         {
-          path: "src/app/page.tsx",
+          path: "app/page.tsx",
           content:
             "export default function Page() { return (<main><h1>Hello from Acme</h1><p>Welcome to Acme — modern infrastructure, careful onboarding, friendly support every day, and a dedicated success manager who actually picks up the phone within seconds of dialing</p></main>); }",
           language: "tsx",
@@ -2387,7 +2387,7 @@ export default function Page() {
 
     const result = await finalizeAndSaveVersion({
       accumulatedContent:
-        '```tsx file="src/app/page.tsx"\nexport default function Page() { return (<main><h1>Hello from Acme</h1><p>Welcome to Acme — modern infrastructure, careful onboarding, friendly support every day, and a dedicated success manager who actually picks up the phone within seconds of dialing</p></main>); }\n```',
+        '```tsx file="app/page.tsx"\nexport default function Page() { return (<main><h1>Hello from Acme</h1><p>Welcome to Acme — modern infrastructure, careful onboarding, friendly support every day, and a dedicated success manager who actually picks up the phone within seconds of dialing</p></main>); }\n```',
       chatId: "chat_1",
       model: "gpt-5.4",
       buildIntent: "website",
@@ -2455,7 +2455,7 @@ export default function Page() {
           language: "json",
         },
         {
-          path: "src/app/page.tsx",
+          path: "app/page.tsx",
           content:
             "export default function Page() { return (<main><h1>Hello from Acme</h1><p>Welcome to Acme — modern infrastructure, careful onboarding, friendly support every day, and a dedicated success manager who actually picks up the phone within seconds of dialing</p></main>); }",
           language: "tsx",
@@ -2470,7 +2470,7 @@ export default function Page() {
 
     const result = await finalizeAndSaveVersion({
       accumulatedContent:
-        '```tsx file="src/app/page.tsx"\nexport default function Page() { return (<main><h1>Hello from Acme</h1><p>Welcome to Acme — modern infrastructure, careful onboarding, friendly support every day, and a dedicated success manager who actually picks up the phone within seconds of dialing</p></main>); }\n```',
+        '```tsx file="app/page.tsx"\nexport default function Page() { return (<main><h1>Hello from Acme</h1><p>Welcome to Acme — modern infrastructure, careful onboarding, friendly support every day, and a dedicated success manager who actually picks up the phone within seconds of dialing</p></main>); }\n```',
       chatId: "chat_1",
       model: "gpt-5.4",
       buildIntent: "website",

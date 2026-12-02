@@ -11,6 +11,7 @@ export const blogManifest: ScaffoldManifest = {
   structureProfile: "editorial-hub",
   contentProfile: "long-form-content",
   features: ["article-list", "taxonomy", "author-bio"],
+  optionalDossierIds: ["reading-progress"],
   allowedBuildIntents: ["website", "template"],
   tags: ["blog", "article", "post", "content", "writer", "newsletter", "magazine", "editorial"],
   promptHints: [

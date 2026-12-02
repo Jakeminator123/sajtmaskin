@@ -77,9 +77,13 @@ describe("guided init dossier exclusions", () => {
     expect(scoped.effectiveBrief?.pages).toEqual([pages[0], { ...pages[3], sections: [story] }, { ...pages[4], sections: [contact] }]);
     const legacy = await run();
     expect(legacy.effectiveBrief?.pages).toEqual(pages);
-    const mixed = await run([booking], [pages[0], { ...pages[1], purpose: "Bokning och kontakt", sections: [contact, embed] }]);
-    expect(mixed.effectiveBrief?.pages).toEqual([pages[0], { ...pages[1], purpose: "Bokning och kontakt", sections: [contact] }]);
-    expect(mixed.routePlan.routes.map(({ path }) => path)).toContain("/boka-tid");
+    const mixedPage = { ...pages[1], purpose: "Bokning och kontakt", sections: [contact, embed] };
+    const bookingOnly = { ...pages[1], path: "/kundtider", sections: [embed, { type: "footer", heading: "Sidfot" }] };
+    const mixed = await run([booking], [pages[0], mixedPage, bookingOnly]);
+    expect(mixed.effectiveBrief?.pages).toEqual([pages[0], { ...mixedPage, name: "Ring oss", sections: [contact] }]);
+    expect(mixed.routePlan.routes.map(({ path, name }) => [path, name])).toEqual([["/", "Hem"], ["/boka-tid", "Ring oss"]]);
+    const allowed = await run(undefined, [pages[0], mixedPage, bookingOnly]);
+    expect(allowed.effectiveBrief?.pages).toEqual([pages[0], mixedPage, bookingOnly]);
   });
 
   it("keeps a removed feature-only custom route out of the plan even when the original prompt names it", async () => {

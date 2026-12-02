@@ -5,6 +5,7 @@
   "label": "Futuristisk Investering Landningssida",
   "signatureMotif": "Asymmetrisk hero med flytande 3D-partiklar",
   "colorMode": "dark",
+  "optionalDossierIds": ["three-fiber-canvas", "playable-piano"],
   "keywords": [
     "futuristic",
     "investment",

@@ -25,6 +25,7 @@ import { uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import { isExplicitOpenClawWebSearch, requestedSourcePageUrl } from "@/lib/openclaw/source-page";
 import { parseArmingDirective, parseStopDirective } from "@/lib/openclaw/debug/armed-mandate";
 import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "@/lib/openclaw/message-validation";
+import { registryAdviceKind } from "@/lib/openclaw/registry-advice";
 
 export type ComposerMode = "auto" | "agent" | "build";
 export type ComposerRoute = "agent" | "build" | "blocked";
@@ -363,6 +364,7 @@ export function hasScopedComposerChangeRestriction(rawText: string): boolean {
 
 /** Explicit no-change requests must be recognized before their build verbs. */
 export function isReadOnlyComposerRequest(rawText: string): boolean {
+  if (registryAdviceKind(rawText)) return true;
   if (isExplicitOpenClawWebSearch(rawText) || requestedSourcePageUrl(rawText)) return true;
   const normalized = normalize(rawText);
   const text = hasScopedComposerChangeRestriction(normalized)

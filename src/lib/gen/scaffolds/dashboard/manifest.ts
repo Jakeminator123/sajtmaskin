@@ -3,6 +3,7 @@ import { loadScaffoldFiles } from "../load-scaffold-files";
 
 export const dashboardManifest: ScaffoldManifest = {
   id: "dashboard",
+  optionalDossierIds: ["record-csv-export"],
   label: "Dashboard",
   description:
     "Demo analytics dashboard with sidebar, sample KPI cards, tables, and chart placeholders. Authentication, live data, and settings persistence require integration.",

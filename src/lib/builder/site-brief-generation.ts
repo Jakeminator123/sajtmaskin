@@ -242,8 +242,7 @@ export const siteBriefSchema = z.object({
   }),
 });
 
-// Only the provider output schema requires the new field. Stored and
-// OpenClaw-prepared briefs can predate the contract.
+// Stored and OpenClaw-prepared briefs can predate the provider contract.
 export const siteBriefOutputSchema = siteBriefSchema.extend({
   customerIntent: customerIntentOutputSchema,
   designCompositions: compositionOptionsSchema,

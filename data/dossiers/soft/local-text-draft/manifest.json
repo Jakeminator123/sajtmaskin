@@ -1,0 +1,29 @@
+{
+  "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
+  "id": "local-text-draft",
+  "label": "Spara textutkast lokalt",
+  "capability": "local-text-draft",
+  "codeFidelity": "rewritable",
+  "complexity": "simple",
+  "defaultForCapability": true,
+  "summary": "Give a small app an editable plain-text draft that can be saved and reopened in the same browser without a backend. The host supplies a stable key unique to the workspace and form. The feature exposes local storage failures and offers an explicit removal action.",
+  "summarySv": "Spara ett textutkast i samma webbläsare och öppna det igen efter omladdning. Passar anteckningar och utkast utan konto eller server.",
+  "envVars": [],
+  "dependencies": [],
+  "files": [
+    {
+      "path": "components/local-text-draft.tsx",
+      "role": "client",
+      "injectionMode": "verbatim"
+    }
+  ],
+  "exposes": [
+    {
+      "name": "LocalTextDraft",
+      "type": "component",
+      "import": "@/components/local-text-draft"
+    }
+  ],
+  "lastVerified": "2026-12-01",
+  "verificationStatus": "accepted"
+}
