@@ -26,9 +26,14 @@ describe("registerråd i den ordinarie komposern", () => {
     "Visa två rätter i menyn på startsidan.",
     "Visa 2 komponenter i verktygsfältet på startsidan.",
     "Visa två menyblock på startsidan.",
+    "Visa två menyblock, på startsidan.",
     "Föreslå en komponent och bygg den direkt på min startsida.",
     "Visa två menyblock och bygg det första på startsidan.",
     "Visa två menyblock från registret. Bygg det första på startsidan.",
+    "Visa två menyblock från registret och använd det första på startsidan.",
+    "Hitta två menyblock och använd det första på startsidan.",
+    "Hitta två menyblock och använd det första i menysektionen.",
+    "Hitta två menyblock och använd det första på /meny.",
   ])("behåller byggmedgivande och den valda byggvägen för %s", (text) => {
     expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(true);
     expect(isReadOnlyComposerRequest(text)).toBe(false);
@@ -39,6 +44,12 @@ describe("registerråd i den ordinarie komposern", () => {
     "Visa två sätt att presentera menyn.",
     "Visa två menyblock för en kvällskrog.",
     "Visa två menyblock, ändra inget på sajten.",
+    "Visa två menyblock och använd tydlig svenska i ditt svar.",
+    "Visa två menyblock och använd tydlig svenska i ditt svar och jämför hur de ser ut på startsidan.",
+    "Visa hur man kan använda det första av två menyblock på startsidan.",
+    "Visa två menyblock och använd det första på startsidan, om vi väljer det.",
+    "Visa två menyblock. Om vi väljer det första, använd det på startsidan.",
+    "Visa två menyblock från registret och använd inte det första på startsidan.",
     "Nej tack, jag vill inte ha något av förslagen.",
   ])("skickar rena råd och uttryckliga avslag utan byggmedgivande för %s", (text) => {
     expect(resolveComposerDecision({ ...builder, mode: "auto", text })).toEqual({ route: "agent" });

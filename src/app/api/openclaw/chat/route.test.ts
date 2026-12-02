@@ -161,6 +161,10 @@ it("sends the gateway an accurate Auto role and movable builder views", async ()
 
 it.each([
   ["Visa två menyblock för en kvällskrog", "shadcn__read_registry_item"],
+  ["Visa två menyblock och använd tydlig svenska i ditt svar.", "shadcn__read_registry_item"],
+  ["Visa hur man kan använda det första av två menyblock på startsidan.", "shadcn__read_registry_item"],
+  ["Visa två menyblock och använd det första på startsidan, om vi väljer det.", "shadcn__read_registry_item"],
+  ["Visa två menyblock. Om vi väljer det första, använd det på startsidan.", "shadcn__read_registry_item"],
   ["Nej tack, jag avstår båda", "Kunden avstår från förslagen"],
   ["Nej tack, jag vill inte ha något av förslagen.", "Kunden avstår från förslagen"],
 ])("dispatches registry advice or refusal to the real agent route as read-only (%s)", async (content, marker) => {
@@ -181,6 +185,33 @@ it.each([
   };
   const advice = call.body.messages.find((message) => message.role === "system" && message.content.includes(marker));
   expect(advice?.content).toContain("åtgärdsblock");
+  expect(call.body.messages.at(-1)).toEqual({ role: "user", content });
+});
+
+it.each([
+  "Visa två menyblock från registret och använd det första på startsidan.",
+  "Hitta två menyblock och använd det första på startsidan.",
+  "Hitta två menyblock och använd det första i menysektionen.",
+  "Hitta två menyblock och använd det första på /meny.",
+])("dispatches an explicit registry order to the gateway with build consent (%s)", async (content) => {
+  const messages = [{ role: "user", content }];
+  mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+  mocks.powers = { any: true, armedAutonomy: true };
+  const response = await POST(request(JSON.stringify({
+    messages,
+    context: { chatId: "my-chat", page: "builder" },
+    powers: ["armed_autonomy"],
+    buildConsent: true,
+  })));
+  expect(response.status).toBe(200);
+  expect(mocks.gateway).toHaveBeenCalledOnce();
+  const call = mocks.gateway.mock.calls[0]?.[0] as {
+    body: { messages: { role: string; content: string }[] };
+  };
+  const system = call.body.messages.filter((message) => message.role === "system")
+    .map(({ content }) => content).join("\n");
+  expect(system).toContain("CONSENT-YES");
+  expect(system).not.toContain("Det här är en rådgivningstur");
   expect(call.body.messages.at(-1)).toEqual({ role: "user", content });
 });
 

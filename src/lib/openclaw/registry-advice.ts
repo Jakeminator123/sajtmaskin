@@ -2,6 +2,7 @@ import { uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
 
 const ASK_POLITELY = String.raw`^(?:(?:kan|skulle|vill) du\s+|(?:could|can|would) you\s+)?`;
 const SHOW_OPENER = new RegExp(ASK_POLITELY + uWord("visa|show"), "iu");
+const EXPLANATION_OPENER = new RegExp(SHOW_OPENER.source + "\\s+" + uWord("hur|how"), "iu");
 const DISCOVERY_OPENER = new RegExp(
   ASK_POLITELY + uWord("sök|sok|hitta|jämför|jamfor|föreslå|foresla|presentera|rekommendera|find|search|compare|suggest|recommend"),
   "iu",
@@ -23,6 +24,16 @@ const BUILD_CLAUSE = new RegExp(
   "iu",
 );
 
+const USE_CLAUSE_SEPARATOR = /[.!?;:\n]\s*|,(?!\s*(?:om|if)\b)\s*|\s+(?:och|and|sedan|därefter|then)\s+/iu;
+const SITE_USE_OPENER = new RegExp(ASK_POLITELY + uWord("använd|anvand|use"), "iu");
+const SITE_USE_TARGET = new RegExp([
+  SITE_PLACEMENT.source,
+  uWord("(?:i|under|in)\\s+(?:(?:den|the)\\s+)?(?:menysektionen|menyavsnittet|(?:menu|hero|services|contact) section)"),
+  /(?<![\p{L}\p{N}])(?:på|on)\s+\/[\p{L}\p{N}_-]+(?:\/[\p{L}\p{N}_-]+)*\/?(?=$|[\s.!?,;:#])/u.source,
+].join("|"), "iu");
+const CONDITION_OPENER = new RegExp("^(?:(?:men|but)\\s+)?" + uWord("om|if"), "iu");
+const NON_ORDERING_USE = uWordRegex("inte|inget|ingen|inga|not|none|om|if|exempelvis|till exempel|for example");
+
 const DECLINED_OPTIONS = "(?:dem|de två|de båda|förslagen|alternativen|blocken)";
 const DECLINE = new RegExp(
   String.raw`^(?:(?:nej(?:,? tack)?|no(?:,? thanks)?)[,.!]?\s*)?` +
@@ -39,10 +50,23 @@ export function registryAdviceKind(text: string): "compare" | "decline" | null {
   if (BUILD_CLAUSE.test(prompt)) return null;
 
   const discovery = DISCOVERY_OPENER.test(prompt);
-  const alternatives = OPTIONS.test(prompt);
   if (!discovery && !SHOW_OPENER.test(prompt)) return null;
-  const countedChoices = COUNTED_BLOCKS.test(prompt) && !SITE_PLACEMENT.test(prompt);
-  if (REGISTRY_SUBJECT.test(prompt) && (discovery || alternatives || countedChoices || REGISTRY_SOURCE.test(prompt))) {
+  // A separate instruction to use an option on the site is a build order.
+  // Response formatting and examples still belong to registry advice.
+  const clauses = prompt.split(USE_CLAUSE_SEPARATOR);
+  const usesOptionOnSite = clauses.some((clause, index) =>
+    index > 0 && SITE_USE_OPENER.test(clause.trim()) && SITE_USE_TARGET.test(clause) &&
+      !NON_ORDERING_USE.test(clause) && !CONDITION_OPENER.test(clauses[index - 1]?.trim() ?? ""),
+  );
+  if (usesOptionOnSite) return null;
+
+  const alternatives = OPTIONS.test(prompt);
+  const countedChoices = COUNTED_BLOCKS.test(prompt) && (
+    !SITE_PLACEMENT.test(prompt) ||
+    (!SITE_PLACEMENT.test(clauses[0] ?? "") && clauses.slice(1).some((clause) => SITE_USE_OPENER.test(clause.trim())))
+  );
+  if (REGISTRY_SUBJECT.test(prompt) &&
+      (discovery || alternatives || countedChoices || EXPLANATION_OPENER.test(prompt) || REGISTRY_SOURCE.test(prompt))) {
     return "compare";
   }
   if (COMPARISON_SUBJECT.test(prompt) && (discovery || alternatives)) return "compare";

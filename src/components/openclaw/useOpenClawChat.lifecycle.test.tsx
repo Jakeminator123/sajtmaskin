@@ -44,7 +44,14 @@ afterEach(() => {
 });
 
 describe("useOpenClawChat — turn ownership", () => {
-  it.each(["Visa två menyblock för en kvällskrog", "Nej tack, jag avstår båda"])(
+  it.each([
+    "Visa två menyblock för en kvällskrog",
+    "Nej tack, jag avstår båda",
+    "Visa två menyblock och använd tydlig svenska i ditt svar.",
+    "Visa hur man kan använda det första av två menyblock på startsidan.",
+    "Visa två menyblock och använd det första på startsidan, om vi väljer det.",
+    "Visa två menyblock. Om vi väljer det första, använd det på startsidan.",
+  ])(
     "keeps registry advice and rejection read-only even when the gateway emits a build action (%s)",
     async (prompt) => {
       const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
@@ -66,6 +73,32 @@ describe("useOpenClawChat — turn ownership", () => {
       ]);
     },
   );
+
+  it.each([
+    "Visa två menyblock från registret och använd det första på startsidan.",
+    "Hitta två menyblock och använd det första på startsidan.",
+    "Hitta två menyblock och använd det första i menysektionen.",
+    "Hitta två menyblock och använd det första på /meny.",
+  ])("keeps build consent and a build action for an explicit registry order (%s)", async (prompt) => {
+    const action = '<openclaw-action>{"type":"start_build","prompt":"Bygg menyn"}</openclaw-action>';
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      reply("Jag använder det första menyblocket. " + action),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    useOpenClawStore.setState({
+      editEnabled: true,
+      powersOn: true,
+      grantedPowers: ["armed_autonomy"],
+    });
+    const { result } = renderHook(() => useOpenClawChat());
+    await act(async () => { await result.current.send(prompt, { allowBuild: true }); });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).buildConsent).toBe(true);
+    expect(useOpenClawStore.getState().messages).toEqual([
+      expect.objectContaining({ role: "user", allowBuild: true }),
+      expect.objectContaining({ role: "assistant", content: expect.stringContaining(action), consentAtSend: true }),
+    ]);
+  });
 
   it("ends an older mission when the customer rejects both menu proposals", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
