@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
+import type { PostBuildRepairExecution } from "@/lib/openclaw/post-build-repair";
 
 const delegatedPost = vi.hoisted(() => vi.fn());
+
+const { readPostBuildRepairEvidence } = vi.hoisted(() => ({ readPostBuildRepairEvidence: vi.fn() }));
+vi.mock("@/lib/openclaw/post-build-repair.server", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/openclaw/post-build-repair.server")>(),
+  readPostBuildRepairEvidence,
+}));
 
 vi.mock("@/lib/api/engine/chats/chat-message-stream-post", () => ({
   POST: delegatedPost,
@@ -26,6 +34,7 @@ const consumeF3ContinuationMarker = vi.hoisted(() => vi.fn());
 const appendF3ApprovedToSnapshot = vi.hoisted(() => vi.fn(async () => true));
 const createGenerationPipeline = vi.hoisted(() => vi.fn());
 const addMessage = vi.hoisted(() => vi.fn());
+const getRepairChat = vi.hoisted(() => vi.fn());
 const prepareCredits = vi.hoisted(() => vi.fn());
 const commitCredits = vi.hoisted(() => vi.fn());
 const prepareGenerationContext = vi.hoisted(() => vi.fn());
@@ -311,6 +320,7 @@ vi.mock("@/lib/gen/stream/sse-parser", () => {
 vi.mock("@/lib/db/chat-repository-pg", () => ({
   updateChatProjectId,
   addMessage,
+  getChat: getRepairChat,
   createChat: vi.fn(),
   updateChatScaffoldId,
   failVersionVerification,
@@ -1139,6 +1149,189 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
     expect(response.status).toBe(200);
     expect(createGenerationPipeline).toHaveBeenCalled();
+  });
+
+  describe("agent repair of a failed build", () => {
+    const revision = "12".repeat(16);
+    const files = [{ path: "src/app/page.tsx", content: "export default function Page() {return <main/>}" }];
+    const automatic = {
+      agentCustomerTurnId: "turn-tenn", agentActionId: "repair-tenn", baseActionId: "build-tenn",
+      attemptId: "repair-tenn", trigger: "automatic",
+    } satisfies PostBuildRepairExecution;
+    let messages: Array<{ id: string; role: string; ui_parts: Record<string, unknown>[] }>;
+
+    beforeEach(() => {
+      messages = [
+        {
+          id: "original-order", role: "user", ui_parts: [{
+            type: "sajtagent-build-order", originalCustomerPrompt: "Visa en signalpanel.",
+            agentCustomerTurnId: "turn-tenn", agentActionId: "build-tenn",
+          }] as Record<string, unknown>[],
+        },
+        { id: "build-result", role: "assistant", ui_parts: [] },
+      ];
+      getRepairChat.mockImplementation(async () => ({ messages: [...messages] }));
+      addMessage.mockImplementation(async (_chatId, role, _message, _tokens, parts) => {
+        messages.push({ id: `msg-${messages.length}`, role, ui_parts: parts ?? [] });
+        return null;
+      });
+      createGenerationPipeline.mockImplementation(() => buildPipelineStream([{ event: "done", data: {} }]));
+    });
+
+    afterEach(() => {
+      getVersionsByChat.mockResolvedValue([]);
+      getRepairChat.mockReset();
+    });
+
+    async function post({
+      latestId = "v3", currentRevision = revision, baseRevision = revision,
+      proof = revision, execution = automatic, firstOrder,
+    }: {
+      latestId?: string; currentRevision?: string; baseRevision?: string;
+      proof?: string; execution?: PostBuildRepairExecution | null; firstOrder?: AgentBuildOrder;
+    } = {}) {
+      readPostBuildRepairEvidence.mockResolvedValue(proof
+        ? { filesRevision: proof, diagnosis: "CURRENT_B: app/page.tsx saknar SignalPanel." }
+        : null);
+      const baseVersionId = firstOrder ? "v2" : "v3";
+      const latest = { id: latestId, files_revision: currentRevision, message_id: "build-result" };
+      getVersionsByChat.mockResolvedValue([latest]);
+      resolveFollowUpPreviousBase.mockResolvedValue({
+        versionId: baseVersionId, filesRevision: baseRevision, selectedDossierEnvKeys: [], files,
+      });
+      const { sendMessageSchema } = await vi.importActual<typeof import("@/lib/validations/chat-schemas")>("@/lib/validations/chat-schemas");
+      sendMessageSchemaSafeParse.mockImplementationOnce((body) => sendMessageSchema.safeParse(body));
+      return POST(new Request("https://example.test/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        body: JSON.stringify({
+          message: "AUTO-FIX REQUEST — TARGETED REPAIR\nOLDER_A: ändra rubrikens typsnitt.",
+          meta: {
+            engineBaseVersionId: baseVersionId, promptSourceKind: "autofix",
+            ...(firstOrder ? { buildOrder: firstOrder } : {
+              postBuildRepairFilesRevision: revision,
+              ...(execution && { postBuildRepairExecution: execution }),
+            }),
+          },
+        }),
+      }), { params: Promise.resolve({ chatId: "chat_1" }) });
+    }
+
+    it.each([
+      { latestId: "v4" },
+      { currentRevision: "34".repeat(16) },
+      { baseRevision: "34".repeat(16) },
+      { proof: "" },
+    ])("rejects a stale or unverified repair without charging or generating (%j)", async (changes) => {
+      const response = await post(changes);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: "stale_post_build_repair" });
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(addMessage).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("rejects an autonomous repair without persisted customer and action identity", async () => {
+      const missing = await post({ execution: null });
+      expect(missing.status).toBe(400);
+      expect(await missing.json()).toMatchObject({ error: "post_build_repair_identity_required" });
+
+      const wrong = await post({ execution: { ...automatic, agentCustomerTurnId: "different-customer-turn" } });
+      expect(wrong.status).toBe(409);
+      expect(await wrong.json()).toMatchObject({ error: "post_build_repair_origin_mismatch" });
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(addMessage).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("runs verified repair after an initial request_repair with the saved customer origin", async () => {
+      messages.length = 0;
+      const order = {
+        originalCustomerPrompt: "Visa en signalpanel.",
+        agentCustomerTurnId: automatic.agentCustomerTurnId,
+        agentActionId: automatic.baseActionId,
+      };
+      const first = await post({ latestId: "v2", firstOrder: order });
+      expect(first.status).toBe(200);
+      await readSseEvents(first);
+      expect(messages).toContainEqual(expect.objectContaining({
+        role: "user",
+        ui_parts: expect.arrayContaining([
+          expect.objectContaining({ type: "prompt-source" }),
+          { type: "sajtagent-build-order", ...order },
+        ]),
+      }));
+      const firstPrompt = createGenerationPipeline.mock.calls[0][0].prompt;
+      expect(firstPrompt).toContain("OLDER_A");
+      expect(firstPrompt).not.toContain(order.originalCustomerPrompt);
+
+      // Complete the engine's first result and read the authored version as its new head.
+      messages.push({ id: "build-result", role: "assistant", ui_parts: [] });
+      resetChatGenerationLocksForTests();
+      const verified = await post();
+      expect(verified.status).toBe(200);
+      await readSseEvents(verified);
+      const verifiedPrompt = createGenerationPipeline.mock.calls[1][0].prompt;
+      expect(verifiedPrompt).toContain("CURRENT_B");
+      expect(verifiedPrompt).not.toContain("OLDER_A");
+    });
+
+    it("runs the verified failed file revision with only its server diagnosis and stores the original identity", async () => {
+      const response = await post();
+      expect(response.status).toBe(200);
+      await readSseEvents(response);
+      expect(createGenerationPipeline).toHaveBeenCalledTimes(1);
+      const prompt = createGenerationPipeline.mock.calls[0][0].prompt;
+      expect(prompt).toContain("CURRENT_B");
+      expect(prompt).not.toContain("OLDER_A");
+      expect(addMessage).toHaveBeenCalledWith(
+        "chat_1", "user", expect.any(String), undefined, expect.arrayContaining([
+          { type: "sajtagent-post-build-repair", versionId: "v3", filesRevision: revision, ...automatic },
+        ]),
+      );
+    });
+
+    it("deduplicates concurrent and reloaded automatic attempts and permits one new explicit attempt ID", async () => {
+      let finish!: () => void;
+      const activePipeline = new ReadableStream<Uint8Array>({
+        start(controller) {
+          finish = () => controller.close();
+        },
+      });
+      createGenerationPipeline.mockReturnValueOnce(activePipeline);
+      const first = await post();
+      try {
+        expect(first.status).toBe(200);
+        const concurrent = await post();
+        expect(concurrent.status).toBe(409);
+        expect(await concurrent.json()).toMatchObject({ error: "generation_in_progress" });
+      } finally {
+        finish();
+        await readSseEvents(first);
+      }
+
+      // Reload or another process has no local receipt but reads the same DB history.
+      resetChatGenerationLocksForTests();
+      const replay = await post();
+      expect(replay.status).toBe(409);
+      expect(await replay.json()).toMatchObject({ error: "duplicate_post_build_repair" });
+
+      const renewedAutomatic = await post({
+        execution: { ...automatic, agentActionId: "another-auto", attemptId: "another-auto" },
+      });
+      expect(renewedAutomatic.status).toBe(409);
+      expect(await renewedAutomatic.json()).toMatchObject({ error: "duplicate_post_build_repair" });
+
+      const execution = { ...automatic, trigger: "explicit", attemptId: "customer-click" } as const;
+      const approved = await post({ execution });
+      expect(approved.status).toBe(200);
+      await readSseEvents(approved);
+
+      resetChatGenerationLocksForTests();
+      const duplicateClick = await post({ execution });
+      expect(duplicateClick.status).toBe(409);
+      expect(await duplicateClick.json()).toMatchObject({ error: "duplicate_post_build_repair" });
+      expect(createGenerationPipeline).toHaveBeenCalledTimes(2);
+    });
   });
 
   describe("explicit hero correction", () => {

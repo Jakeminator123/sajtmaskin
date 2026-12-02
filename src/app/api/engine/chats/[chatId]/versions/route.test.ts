@@ -11,6 +11,8 @@ const maybeAutoAcceptTimedOutRepair = vi.hoisted(() =>
 );
 const addAssistantMessageAndCreateDraftVersion = vi.hoisted(() => vi.fn());
 const createEngineVersionErrorLogs = vi.hoisted(() => vi.fn());
+const getLatestEngineVersionErrorLogs = vi.hoisted(() => vi.fn());
+const getTelemetryForVersion = vi.hoisted(() => vi.fn());
 const productPostcheckLogMatchesCurrentFilesRevision = vi.hoisted(() =>
   vi.fn((meta: unknown, currentRevision: string | null | undefined) => {
     if (!meta || typeof meta !== "object" || Array.isArray(meta)) return true;
@@ -47,6 +49,7 @@ vi.mock("@/lib/db/chat-repository-pg", () => ({
 
 vi.mock("@/lib/db/services/version-errors", () => ({
   createEngineVersionErrorLogs,
+  getLatestEngineVersionErrorLogs,
   productPostcheckLogMatchesCurrentFilesRevision,
 }));
 
@@ -55,6 +58,7 @@ vi.mock("@/lib/db/services/version-errors", () => ({
 // version-status's getLatestQualityGateSignalForVersion mock).
 vi.mock("@/lib/db/services/generation-telemetry", () => ({
   getLatestQualityGateSignalsForChat,
+  getTelemetryForVersion,
 }));
 
 vi.mock("@/lib/observability/metrics", () => ({
@@ -132,6 +136,8 @@ describe("GET /api/engine/chats/[chatId]/versions", () => {
     }));
     createEngineVersionErrorLogs.mockReset();
     createEngineVersionErrorLogs.mockResolvedValue(null);
+    getLatestEngineVersionErrorLogs.mockReset().mockResolvedValue([]);
+    getTelemetryForVersion.mockReset().mockResolvedValue([]);
     readAll.mockReset();
     readAll.mockReturnValue([]);
     getLatestQualityGateSignalsForChat.mockReset();
@@ -188,6 +194,42 @@ describe("GET /api/engine/chats/[chatId]/versions", () => {
       "[]",
       { editKind: "restore", sourceVersionId: "source", sourceFilesRevision: REVISION_N, selectedDossierEnvKeys: ["PUBLIC_SETTING"] },
     );
+  });
+
+  it("waits for the durable diagnosis after the verifier has emitted a failed result", async () => {
+    getEngineChatByIdForRequest.mockResolvedValue({ id: "chat_1" });
+    const version = {
+      id: "ver_failed", version_number: 3, message_id: "msg_1", files_revision: REVISION_N,
+      created_at: "2026-03-13T10:01:00.000Z", release_state: "draft", verification_state: "verifying",
+    };
+    readAll.mockReturnValue([{
+      t: "version.verifier.done", id: "e1", ts: version.created_at, runId: "root",
+      versionId: version.id, chatId: "chat_1", outcome: "failed", blocked: true, findings: [],
+    }]);
+    async function readRepair(versionId = version.id) {
+      const response = await GET(
+        new Request("https://example.com/api/engine/chats/chat_1/versions?agentRepairVersionId=" + versionId),
+        { params: Promise.resolve({ chatId: "chat_1" }) },
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()).agentRepair;
+    }
+
+    getVersionsByChat.mockResolvedValue([version]);
+    expect(await readRepair()).toEqual({ status: "pending", versionId: version.id });
+
+    getLatestEngineVersionErrorLogs.mockResolvedValue([{
+      category: "preflight:quality-gate", level: "error",
+      meta: { filesRevision: REVISION_N, repairDiagnostics: ["typecheck: Missing SignalPanel."] },
+    }]);
+    getVersionsByChat.mockResolvedValue([{ ...version, verification_state: "failed" }]);
+    expect(await readRepair()).toEqual({
+      status: "verified", versionId: version.id, filesRevision: REVISION_N, diagnosis: "typecheck: Missing SignalPanel.",
+    });
+    expect(await readRepair("older")).toEqual({ status: "unavailable", versionId: "older" });
+
+    getLatestEngineVersionErrorLogs.mockResolvedValue([]);
+    expect(await readRepair()).toEqual({ status: "unavailable", versionId: version.id });
   });
 
   it("returns failed own-engine versions without a preview URL", async () => {
