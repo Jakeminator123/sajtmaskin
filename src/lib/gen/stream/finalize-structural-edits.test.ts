@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { readCustomerIntentForPrompt, type CustomerStructuralEdit } from "@/lib/builder/customer-intent";
 import { countUnfulfilledStructuralEdits } from "@/lib/gen/context/structural-edits";
+import { prepareCustomerFormReplacement } from "@/lib/gen/context/customer-form-replacement";
 import type { DossierEntry } from "@/lib/gen/dossiers";
 import { serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { resolveLocalImportPath } from "@/lib/gen/preview/utils";
@@ -68,6 +69,35 @@ const removeVideo: CustomerStructuralEdit = {
   action: "remove", kind: "video", route: "startsidan", instance: "videon",
   evidence: "Ta bort videon på startsidan", destination: null,
 };
+
+describe("exclusive homepage form replacement", () => {
+  const prompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll hela sidan /kontakt precis som den är.";
+  const contact = '<section id="kontakt"><h2>Kontakt</h2><form><input name="email" /><button>Skicka</button></form></section>';
+  const newsletter = '<section id="nyheter"><form><input name="newsletter" /></form></section>';
+
+  it("replaces a confirmed source range and preserves a second form on the same page", () => {
+    const home = page("<main>" + contact + newsletter + "</main>", "src/app/(public)/page.js");
+    const replacement = prepareCustomerFormReplacement(prompt, [home]);
+    expect(replacement?.file.content).toContain(newsletter);
+    expect(replacement?.file.content).not.toContain("Skicka");
+    expect(replacement?.file.content).toContain('href="tel:+12025550147"');
+    expect(replacement?.file.content).toContain('href="mailto:atelje@example.org"');
+  });
+
+  it.each([
+    ["a second order", prompt + " Lägg till ett bildgalleri.", [page(contact)]],
+    ["a contrast in a keep clause", prompt + " Behåll layouten men ändra introtexten.", [page(contact)]],
+    ["an instruction about the button only", prompt.replace("kontaktformuläret", "knappen i kontaktformuläret"), [page(contact)]],
+    ["ambiguous forms", prompt, [page("<main>" + contact + contact + "</main>")]],
+    ["a form containing the heading", prompt, [page('<section id="kontakt"><form><h2>Kontakt</h2><input /></form></section>')]],
+    ["a component usable by other routes", prompt, [
+      page("<Contact />", undefined, 'import Contact from "../components/contact";'),
+      page(contact, "components/contact.tsx"),
+    ]],
+  ])("leaves %s to the normal structural edit path", (_label, order, files) => {
+    expect(prepareCustomerFormReplacement(order, files)).toBeNull();
+  });
+});
 
 describe("structural changes through normal project preparation and rendering", () => {
   it("saves the requested new H1 together with the requested video removal", () => {

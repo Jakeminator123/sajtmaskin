@@ -687,6 +687,45 @@ export default function Page() {
   });
 
   describe("turn summary", () => {
+    it("saves only the ordered homepage contact replacement despite a proposal altering the protected sibling", async () => {
+      const originalPrompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll rubriken Kontakt. Behåll arkivfilmen, 3D-scenen, huvudrubriken ”Sommarkväll vid kajen” och hela sidan /kontakt precis som de är. Ändra inget annat.";
+      const form = '<form><input name="email" /><button type="button">Skicka</button></form>';
+      const home = {
+        path: "app/page.jsx", language: "jsx",
+        content: 'export default function Page() { return <main><h1>Sommarkväll vid kajen</h1><video src="/arkiv.mp4" /><section id="kontakt"><h2>Kontakt</h2>' + form + '</section></main>; }',
+      };
+      const sibling = {
+        path: "app/kontakt/page.jsx", language: "jsx",
+        content: 'export default function Page() { return <main><h1>Kontakt</h1>Kontakta oss på plats.</main>; }',
+      };
+      const href = '<a href="mailto:atelje@example.org">atelje@example.org</a>';
+      const proposed = [
+        { ...home, content: home.content.replace(form, href + form.replace("<form>", '<form action="mailto:atelje@example.org">')) },
+        { ...sibling, content: sibling.content.replace("</main>", href + "</main>") },
+      ];
+      chatHasImportedRepoVersion.mockResolvedValueOnce(true);
+      mergeVersionFilesWithWarnings.mockImplementation((base: CodeFile[], files: CodeFile[]) => ({
+        files: [...new Map([...base, ...files].map((file) => [file.path, file])).values()],
+        warnings: [],
+      }));
+
+      const result = await finalizeAndSaveVersion({
+        accumulatedContent: "Jag har ändrat startsidan och sidan /kontakt enligt önskemål.\n\n" + serializeCodeProject(proposed),
+        chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null, urlMap: {},
+        previousFiles: [home, sibling], originalPrompt, startedAt: Date.now() - 500,
+        buildSpec: baseBuildSpec({ generationMode: "followUp" }),
+      });
+
+      const [, persisted, saved] = addAssistantMessageAndCreateDraftVersion.mock.calls[0];
+      const files = JSON.parse(saved);
+      expect(files.find(({ path }: { path: string }) => path === sibling.path)).toEqual(sibling);
+      const updatedHome = files.find(({ path }: { path: string }) => path === home.path).content;
+      expect(updatedHome).toBe(home.content.replace(form,
+        '<p><a href="tel:+12025550147">+1 202 555 0147</a> · ' + href + '</p>'));
+      expect(persisted).not.toContain("och sidan /kontakt enligt önskemål");
+      expect(result.turnSummary).toContain("Jag ersatte kontaktformuläret på startsidan");
+    });
+
     const codeOnly =
       '```tsx file="src/app/page.tsx"\nexport default function Page() { return (<main><h1>Hello from Acme</h1><p>Welcome to Acme — modern infrastructure, careful onboarding, friendly support every day, and a dedicated success manager who actually picks up the phone within seconds of dialing</p></main>); }\n```';
 

@@ -40,7 +40,8 @@ import {
 } from "../finalize-pipeline-contract";
 import { postFinalizeQualityGateIncludesTypecheck } from "../post-finalize-policies";
 import { hasBuildBreakingVerifierFindings } from "@/lib/gen/preview/should-start-preview";
-import { findUnclosedCodeProjectFile } from "@/lib/gen/parser";
+import { findUnclosedCodeProjectFile, serializeCodeProject } from "@/lib/gen/parser";
+import { customerFormReplacementDrift, prepareCustomerFormReplacement } from "@/lib/gen/context/customer-form-replacement";
 import { PartialFileOutputError } from "./errors";
 import { runFinalizeFastPath } from "./fast-path";
 import { getDossierById } from "@/lib/gen/dossiers/registry";
@@ -357,7 +358,10 @@ export async function finalizeAndSaveVersion(
   } = params;
   const { buildSpec, routePlan, orchestrationContract, resolvedScaffold, lineageHash } =
     generationInput ?? params;
-  if (previousFiles?.length) {
+  const formReplacement = previousFiles && originalPrompt && !targetVersionId
+    ? prepareCustomerFormReplacement(originalPrompt, previousFiles)
+    : null;
+  if (previousFiles?.length && !formReplacement) {
     // Autofix can reserialize only closed fences and lose a truncated new file.
     const unclosedFile = findUnclosedCodeProjectFile(accumulatedContent);
     if (unclosedFile) {
@@ -425,7 +429,7 @@ export async function finalizeAndSaveVersion(
   // import paths are rewritten to real URLs before any deterministic
   // import rewriting (F2 SDK guard, bare-import resolver) inspects them.
   let contentForVersion = runUrlExpandPhase({
-    accumulatedContent,
+    accumulatedContent: formReplacement ? serializeCodeProject([formReplacement.file]) : accumulatedContent,
     urlMap,
     onProgress,
     stepTelemetry: finalizeStepTelemetry,
@@ -475,7 +479,8 @@ export async function finalizeAndSaveVersion(
     generationInput,
   );
   const { removedDossiers } = existingCorePlan;
-  const structuralEdits = previousFiles?.length ? generationInput?.customerIntent?.structuralEdits ?? [] : [];
+  const structuralEdits = formReplacement ? [formReplacement.edit]
+    : previousFiles?.length ? generationInput?.customerIntent?.structuralEdits ?? [] : [];
 
   // 3–4. Fast path: validate syntax → materialize images → verifier →
   // parse/merge/preflight (with scaffold-retry + partial-file repair).
@@ -507,6 +512,7 @@ export async function finalizeAndSaveVersion(
     routePlan,
     orchestrationContract,
     previousFiles,
+    ...(formReplacement ? { formReplacement } : {}),
     ...(structuralEdits.length ? { structuralEdits } : {}),
     previousVersionId,
     previousSelectedDossierEnvKeys,
@@ -593,13 +599,21 @@ export async function finalizeAndSaveVersion(
   // stream. Keep merge and verifier outcomes alongside any explanation, and
   // keep a trailing stream warning once (Bugbot on #1292).
   const turnSummaryFiles = parseTurnSummaryFiles(filesJson);
+  if (formReplacement && previousFiles) {
+    const drift = customerFormReplacementDrift(formReplacement, previousFiles, turnSummaryFiles);
+    if (drift.length) {
+      throw new Error(`Finalization could not preserve the ordered homepage contact replacement: ${drift.join(", ")}`);
+    }
+  }
   const { content: contentForMessage, turnSummary } = composePersistedAssistantContent({
     rawContent: accumulatedContent,
     rebuiltContent: contentForVersion,
+    useModelProse: !formReplacement,
     ...buildTurnSummaryReceipt({
       generationMode: buildSpec?.generationMode === "followUp" ? "followUp" : "init",
       repairPassIndex,
       userPrompt: originalPrompt ?? null,
+      replacedHomepageContactForm: Boolean(formReplacement),
       files: turnSummaryFiles,
       previousFiles: previousFiles ?? null,
       plannedRoutes: routePlan?.routes ?? null,

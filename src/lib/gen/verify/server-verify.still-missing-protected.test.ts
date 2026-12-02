@@ -12,6 +12,7 @@ const markVersionRepairing = vi.hoisted(() => vi.fn());
 const markVersionSupersededByRepair = vi.hoisted(() => vi.fn());
 const renewVersionLease = vi.hoisted(() => vi.fn());
 const getChat = vi.hoisted(() => vi.fn());
+const getVersionById = vi.hoisted(() => vi.fn());
 const getVersionFilesSnapshot = vi.hoisted(() => vi.fn());
 const shouldPromoteAfterRepair = vi.hoisted(() => vi.fn());
 const createEngineVersionErrorLogs = vi.hoisted(() => vi.fn());
@@ -28,6 +29,7 @@ vi.mock("@/lib/db/chat-repository-pg", () => ({
   failVersionVerification,
   saveRepairedFiles,
   getChat,
+  getVersionById,
   markVersionSupersededByRepair,
   renewVersionLease,
 }));
@@ -73,6 +75,8 @@ vi.mock("@/lib/models/phase-routing", () => ({
 }));
 
 import { serializeCodeProject } from "@/lib/gen/parser";
+import { buildVersionSnapshotSourcePart } from "@/lib/gen/context/version-snapshot-source";
+import { prepareCustomerFormReplacement } from "@/lib/gen/context/customer-form-replacement";
 import { tryServerRepairLoop } from "./server-verify/repair-execution";
 
 const PROTECTED_PATH = "app/api/placeholder/route.ts";
@@ -132,6 +136,7 @@ beforeEach(() => {
   markVersionSupersededByRepair.mockReset().mockResolvedValue(null);
     renewVersionLease.mockReset().mockResolvedValue(true);
   getChat.mockReset().mockResolvedValue(null);
+  getVersionById.mockReset().mockResolvedValue(null);
   getVersionFilesSnapshot.mockReset().mockResolvedValue({
     files: fallbackWithoutProtected,
     filesJson: baseFilesJson,
@@ -150,6 +155,40 @@ beforeEach(() => {
   isRepairTargetHead.mockReset().mockResolvedValue(true);
   buildExportableProject.mockReset().mockImplementation(async (files: typeof pageFile[]) => files);
   chatUsesVerbatimRepo.mockReset().mockResolvedValue(false);
+});
+
+describe("repair of an explicit homepage contact replacement", () => {
+  it.each(["returns the form", "adds the contacts on the sibling", "keeps the approved scope"])("%s", async (attempt) => {
+    const order = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org.";
+    const home = { ...pageFile, content: 'export default function Page(){return <section id="kontakt"><h2>Kontakt</h2><form><input /><button>Skicka</button></form></section>}' };
+    const sibling = { ...pageFile, path: "app/kontakt/page.tsx", content: "export default function Page(){return <main>Övrig kontakt</main>}" };
+    const baseline = [home, sibling];
+    const approved = [prepareCustomerFormReplacement(order, baseline)!.file, sibling];
+    const reference = { versionId: "source", filesRevision: "adde08888aaaaabbbcccddeeff00440b" };
+    getChat.mockResolvedValue({ messages: [
+      { id: "request", role: "user", chat_id: "chat-sm034", content: order },
+      { id: "receipt", role: "assistant", chat_id: "chat-sm034",
+        ui_parts: [buildVersionSnapshotSourcePart("ver-sm034", reference)] },
+    ] });
+    getVersionById.mockImplementation(async (id: string) => id === "source"
+      ? { chat_id: "chat-sm034", version_number: 1, files_revision: reference.filesRevision, files_json: JSON.stringify(baseline) }
+      : { chat_id: "chat-sm034", message_id: "receipt", version_number: 2 });
+    const trial = attempt === "returns the form"
+      ? [{ ...approved[0], content: approved[0].content.replace("</section>", '<form><button>Skicka</button></form></section>') }, sibling]
+      : attempt === "adds the contacts on the sibling"
+        ? [approved[0], { ...sibling, content: sibling.content.replace("</main>", '<a href="mailto:atelje@example.org">atelje@example.org</a></main>') }]
+        : approved;
+    await driveOnePromotion(serializeCodeProject(trial));
+    chatUsesVerbatimRepo.mockResolvedValue(true);
+    await tryServerRepairLoop({
+      chatId: "chat-sm034", versionId: "ver-sm034", runId: "run-protected", baseFilesRevision: "rev-protected",
+      codeFiles: approved, baseFilesJson: JSON.stringify(approved),
+      failedOutputs: [{ check: "typecheck", exitCode: 1, output: "boom", durationMs: 10 }],
+      verifyLaneDurationMs: 10, firstFailureCheck: "typecheck", jobStartedAt: null, jobFinishedAt: null,
+    });
+    expect(getVersionById).toHaveBeenCalledWith("source");
+    expect(saveRepairedFiles).toHaveBeenCalledTimes(attempt === "keeps the approved scope" ? 1 : 0);
+  });
 });
 
 describe("tryServerRepairLoop — stillMissing protected path must not persist (SM-034)", () => {

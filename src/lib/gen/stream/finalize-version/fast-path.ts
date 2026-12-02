@@ -111,6 +111,7 @@ export async function runFinalizeFastPath(params: {
   routePlan?: RoutePlan | null;
   orchestrationContract?: OrchestrationContract | null;
   previousFiles?: CodeFile[];
+  formReplacement?: import("@/lib/gen/context/customer-form-replacement").CustomerFormReplacement;
   structuralEdits?: readonly import("@/lib/builder/customer-intent").CustomerStructuralEdit[];
   previousVersionId?: string | null;
   previousSelectedDossierEnvKeys?: string[];
@@ -184,6 +185,7 @@ export async function runFinalizeFastPath(params: {
     routePlan,
     orchestrationContract,
     previousFiles,
+    formReplacement,
     structuralEdits,
     previousVersionId,
     previousSelectedDossierEnvKeys,
@@ -407,6 +409,7 @@ export async function runFinalizeFastPath(params: {
   const preflightParams = {
     chatId, model, resolvedTier, originalPrompt, buildIntent, buildSpec,
     resolvedScaffold, routePlan, orchestrationContract, previousFiles,
+    ...(formReplacement ? { formReplacement } : {}),
     ...(structuralEdits?.length ? { structuralEdits } : {}),
     previousVersionId, previousSelectedDossierEnvKeys, onProgress,
     selectedDossiers, preservedDossiers, removedDossiers, repairLedger, repairScopeId,

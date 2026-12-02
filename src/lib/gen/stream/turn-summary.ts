@@ -77,6 +77,7 @@ export type TurnSummaryInput = {
   /** Files reverted by the element-preservation guard. */
   rejectedStructural?: ReadonlyArray<{ file: string }> | null;
   unfulfilledStructuralEdits?: number;
+  replacedHomepageContactForm?: boolean;
   /** Preview was blocked before boot (preflight). */
   previewBlocked?: boolean;
   /**
@@ -390,6 +391,7 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
     rejectedShrinks,
     rejectedStructural,
     unfulfilledStructuralEdits = 0,
+    replacedHomepageContactForm = false,
     previewBlocked = false,
     unresolvedFindings,
   } = input;
@@ -448,7 +450,9 @@ export function buildTurnSummaryReceipt(input: TurnSummaryInput): {
       if (modifiedAreas.length > 0) parts.push(`ändrade ${joinSwedish(modifiedAreas)}`);
       if (createdAreas.length > 0) parts.push(`lade till ${joinSwedish(createdAreas)}`);
       sentences.push(
-        parts.length > 0
+        replacedHomepageContactForm
+          ? "Jag ersatte kontaktformuläret på startsidan med klickbara länkar för telefon och mejl."
+          : parts.length > 0
           ? `Jag ${parts.join(", och ")}.`
           : "Ändringarna rörde bara tekniska inställningar.",
       );
@@ -555,11 +559,12 @@ export function composePersistedAssistantContent(input: {
   rebuiltContent: string;
   fallbackSummary: string | null;
   outcomeSummary?: string | null;
+  useModelProse?: boolean;
 }): { content: string; turnSummary: string | null } {
   const raw = splitTrailingStreamWarning(String(input.rawContent ?? ""));
   const rebuilt = splitTrailingStreamWarning(String(input.rebuiltContent ?? ""));
-  const finalProse = extractUsefulModelProse(rebuilt.body);
-  const recoveredProse = finalProse ? null : extractUsefulModelProse(raw.body);
+  const finalProse = input.useModelProse === false ? null : extractUsefulModelProse(rebuilt.body);
+  const recoveredProse = finalProse || input.useModelProse === false ? null : extractUsefulModelProse(raw.body);
   const turnSummary = finalProse || recoveredProse ? input.outcomeSummary ?? null : input.fallbackSummary;
 
   let body = rebuilt.body;
