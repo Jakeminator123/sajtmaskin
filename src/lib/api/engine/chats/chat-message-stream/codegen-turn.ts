@@ -521,7 +521,7 @@ export async function runCodegenTurn(params: {
 
   const marketOrder = parsedMeta.lifecycleStage === "integrations" && designSource &&
     designSource.id === f3ResolvedBaseVersionId
-    ? pendingMarketDataOrder(engineChat.messages, designSource, previousFiles)
+    ? pendingMarketDataOrder(engineChat.messages, designSource, previousFiles, engineChat.quick_edit_version_ids)
     : undefined;
   const marketTask = marketOrder && [
     "Build the live market-data integration in the selected design's customer order:",

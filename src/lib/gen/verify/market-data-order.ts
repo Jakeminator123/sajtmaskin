@@ -34,7 +34,7 @@ type OrderMessage = Pick<Message, "id" | "role" | "content" | "ui_parts"> & Part
 type OrderVersion = Pick<Version, "id" | "message_id" | "edit_kind" | "parent_version_id"> & Partial<Pick<Version, "created_at">>;
 
 /** Follow the selected version's saved source links. A newer sibling's order never applies. */
-export function marketDataOrderForVersion(messages: readonly OrderMessage[], version: OrderVersion): string | undefined {
+export function marketDataOrderForVersion(messages: readonly OrderMessage[], version: OrderVersion, quickEditVersionIds: readonly string[] = []): string | undefined {
   if (version.edit_kind === "imported_repo") return;
   const findAssistant = (id: string, before: number) => {
     for (let i = before - 1; i >= 0; i--) {
@@ -58,7 +58,8 @@ export function marketDataOrderForVersion(messages: readonly OrderMessage[], ver
       index = stored;
       continue;
     }
-    const hasCustomerTurn = pinned.role === "assistant" && !(id === version.id && version.edit_kind === "quick_edit");
+    const isQuickEdit = (id === version.id && version.edit_kind === "quick_edit") || quickEditVersionIds.includes(id);
+    const hasCustomerTurn = pinned.role === "assistant" && !isQuickEdit;
     if (hasCustomerTurn) {
       // Older repairs lack an origin part. The original receipt takes precedence
       // over an intervening user turn, which may belong to a sibling version.
@@ -97,21 +98,24 @@ const indirectRead = /\b(?:await|return)\s+[\w$]+(?:\.[\w$]+)*\.(?:[\w$]*(?:quot
 const externalRewrite = /["']?destination["']?\s*:\s*(?:["'\x60](?:https?:)?\/\/|process\.env\b|\x60\$\{)/i;
 const marketArtifact = /stock|ticker|quote|market.?data|exchange.?rate|prices?|aktie|börs|marknadsdata|valutakurs/i;
 const marketProvider = /tradingview|finance\.yahoo|finnhub|alphavantage|twelvedata/i;
-const quoteTarget = /quotes?|prices?|tickers?|candles?|ohlc|market.?data|exchange.?rates?|aktiekurs|börskurs|marknadsdata|valutakurs/i;
+const financialTarget = /stock[-_ ]?(?:prices?|quotes?|charts?)|tickers?|ohlc|market[-_ ]?data|exchange[-_ ]?rates?|aktiekurs|börskurs|marknadsdata|valutakurs|[?&]symbol=/i;
+const marketModule = /(?:^|\/)(?:stocks?|equities|quotes?|prices?|börs|aktier)(?:[/.]|$)/i;
+const feedPath = /\/(?:quotes?|prices?|candles?|charts?)(?:[./?#]|$)/i;
+const feedParameter = /(?:quote|price|candle|feed|symbol)/i;
 const readsPriceField = /\b(?:return|yield)\s+[\w$]+(?:\??\.[\w$]+)*\??\.(?:price|lastPrice|close|bid|ask)\b/i;
 const demoArtifact = /demo(?:data|kurser)?|mock(?:ed|data)?|simulat(?:ed|ion)|serverflödet är inte anslutet|not connected/i;
 
 function hasMarketRead(file: CodeFile): boolean {
-  const scoped = marketArtifact.test(file.path) || providerImport.test(file.content);
+  const scoped = financialTarget.test(file.path) || marketModule.test(file.path) || providerImport.test(file.content);
   for (const [call, argument] of file.content.matchAll(transportRead)) {
     const literal = /^["'\x60]([^"'\x60]*)/.exec(argument)?.[1];
     if (literal?.startsWith("/") && !literal.startsWith("//")) continue;
-    if (quoteTarget.test(call) || marketProvider.test(argument)) return true;
-    if (scoped && (literal === undefined || readsPriceField.test(file.content))) return true;
+    if (financialTarget.test(call) || marketProvider.test(argument)) return true;
+    if (scoped && (readsPriceField.test(file.content) || (literal === undefined ? feedParameter.test(call) : feedPath.test(literal)))) return true;
   }
   if (/\bnew\s+TradingView\.widget\s*\(/i.test(file.content)) return true;
   for (const [, url] of file.content.matchAll(embeddedSource)) {
-    if (marketProvider.test(url) || quoteTarget.test(url) || /\/charts?(?:[/?#.]|$)/i.test(url)) return true;
+    if (marketProvider.test(url) || financialTarget.test(url) || (scoped && feedPath.test(url))) return true;
   }
   return scoped && externalModule.test(file.content) && indirectRead.test(file.content);
 }
@@ -122,7 +126,13 @@ export function inspectMarketDataSource(files: readonly CodeFile[]): MarketDataS
     if (/(?:^|\/)(?:next\.config\.[cm]?[jt]s|vercel\.json)$/i.test(file.path)) {
       // Relate the external destination to its own rewrite, not another route.
       const entries = file.content.match(/\{(?:[^{}]|\$\{[^{}]*\})*\}/g) ?? [];
-      if (entries.some(entry => externalRewrite.test(entry) && (quoteTarget.test(entry) || marketProvider.test(entry)))) {
+      if (entries.some(entry => {
+        if (!externalRewrite.test(entry)) return false;
+        const source = /["']?source["']?\s*:\s*["'\x60]([^"'\x60]+)/i.exec(entry)?.[1] ?? "";
+        const destination = /["']?destination["']?\s*:\s*["'\x60]?([^,"'\x60}]+)/i.exec(entry)?.[1] ?? "";
+        return marketProvider.test(destination) || financialTarget.test(destination) ||
+          ((financialTarget.test(source) || marketModule.test(source)) && (feedPath.test(destination) || /process\.env\b|\$\{/.test(destination)));
+      })) {
         return "possible_source";
       }
       continue;
@@ -135,7 +145,7 @@ export function inspectMarketDataSource(files: readonly CodeFile[]): MarketDataS
   return explicitDemo ? "demo_only" : "no_source_found";
 }
 
-export function pendingMarketDataOrder(messages: readonly OrderMessage[], version: OrderVersion, files: readonly CodeFile[]) {
-  const order = marketDataOrderForVersion(messages, version);
+export function pendingMarketDataOrder(messages: readonly OrderMessage[], version: OrderVersion, files: readonly CodeFile[], quickEditVersionIds?: readonly string[]) {
+  const order = marketDataOrderForVersion(messages, version, quickEditVersionIds);
   return order && inspectMarketDataSource(files) !== "possible_source" ? order : undefined;
 }

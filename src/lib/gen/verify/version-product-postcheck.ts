@@ -406,7 +406,7 @@ export async function runHeldVersionProductPostcheck(input: VersionProductPostch
       : undefined;
     const customerRenderPlan = checkCustomerOrder ? createCustomerRenderPlan({
       prompt: userRequest.text,
-      marketData: marketDataOrderForVersion(chat?.messages ?? [], version)
+      marketData: marketDataOrderForVersion(chat?.messages ?? [], version, chat?.quick_edit_version_ids)
         ? inspectMarketDataSource(parseStoredCodeFilesJson(version.files_json) ?? []) : undefined,
       preserveEvidence: snapshotIntentEvidence(chat?.orchestration_snapshot, version.id, "preserve"),
       requestedEvidence: snapshotIntentEvidence(chat?.orchestration_snapshot, version.id, "requested"),

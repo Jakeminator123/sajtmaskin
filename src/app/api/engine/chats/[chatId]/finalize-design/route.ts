@@ -391,7 +391,7 @@ export async function POST(
 
     }
 
-    if (hasPlannedProviders || pendingMarketDataOrder(chat.messages ?? [], baseVersion, versionFiles)) {
+    if (hasPlannedProviders || pendingMarketDataOrder(chat.messages ?? [], baseVersion, versionFiles, chat.quick_edit_version_ids)) {
       return NextResponse.json({
         ready: true,
         parentVersionId: baseVersion.id,

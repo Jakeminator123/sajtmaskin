@@ -1,6 +1,6 @@
 import { db } from "../client";
-import { engineChats, engineMessages } from "../schema";
-import { eq, desc } from "drizzle-orm";
+import { engineChats, engineMessages, engineVersions } from "../schema";
+import { eq, desc, getTableColumns, sql } from "drizzle-orm";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import type { Chat, ChatWithMessages, Message } from "./types";
 import { uuid, toRow } from "./internal";
@@ -43,16 +43,23 @@ export async function getChatProjectId(id: string): Promise<string | null> {
 }
 
 export async function getChat(id: string): Promise<ChatWithMessages | null> {
-  const chatRows = await db.select().from(engineChats).where(eq(engineChats.id, id)).limit(1);
+  // An assistant-only quick edit has no adjacent customer order. Its version kind
+  // remains authoritative even if a repair later replaces its assistant message.
+  const chatRows = await db.select({
+    ...getTableColumns(engineChats),
+    quickEditVersionIds: sql<string[]>`array(select ${engineVersions.id} from ${engineVersions}
+      where ${engineVersions.chatId} = ${id} and ${engineVersions.editKind} = 'quick_edit')`,
+  }).from(engineChats).where(eq(engineChats.id, id)).limit(1);
   if (chatRows.length === 0) return null;
-  const chat = toRow(chatRows[0]) as unknown as Chat;
+  const { quickEditVersionIds, ...columns } = chatRows[0];
+  const chat = toRow(columns) as unknown as Chat;
   const msgRows = await db
     .select()
     .from(engineMessages)
     .where(eq(engineMessages.chatId, id))
     .orderBy(engineMessages.createdAt);
   const messages = msgRows.map((r) => toRow(r) as unknown as Message);
-  return { ...chat, messages };
+  return { ...chat, messages, quick_edit_version_ids: quickEditVersionIds };
 }
 
 export async function listChatsByProject(projectId: string): Promise<Chat[]> {

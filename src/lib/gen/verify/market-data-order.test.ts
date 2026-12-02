@@ -29,6 +29,14 @@ describe("customer market-data order", () => {
     expect(marketDataOrderForVersion(messages, version("missing"))).toBeUndefined();
   });
 
+  it("follows a quick-edit ancestor across an unanswered sibling turn", () => {
+    const messages = [user("1", "Show live stock quotes"), assistant("1"),
+      user("sibling", "Show only demo stock prices"), assistant("quick", "1"),
+      user("3", "Byt rubrik"), assistant("3", "quick")];
+    expect(marketDataOrderForVersion(messages, version("3"), ["quick"])).toBe("Show live stock quotes");
+    expect(pendingMarketDataOrder(messages, version("3"), offline, ["quick"])).toBeTruthy();
+  });
+
   it.each([
     "Bygg en aktiesajt med snygga grafer och exempelkurser.",
     "Visa en liveklocka. Lägg till en tabell med historiska börskurser.",
@@ -56,6 +64,10 @@ describe("customer market-data order", () => {
       file("components/headlines.tsx", 'export const news = () => fetch("https://news.example/stock-news");'),
       file("lib/stock-news.ts", 'import axios from "axios"; export async function headlines() { return axios.get("https://news.example/articles"); }'),
       file("lib/articles.ts", 'export const entries = () => db.query("articles");'),
+      file("lib/catalog.ts", 'export const products = () => fetch("https://store.example/api/product-prices");'),
+      file("lib/contact.ts", 'export const ask = () => fetch("https://service.example/request-a-quote");'),
+      file("components/weather.tsx", 'export default () => <iframe src="https://weather.example/charts" />;'),
+      file("next.config.ts", 'export default { async rewrites() { return [{source:"/api/quotes", destination:"https://news.example/articles"}]; } };'),
       file("vercel.json", '{"rewrites":[{"source":"/api/quotes","destination":"/demo"},{"source":"/news","destination":"https://news.example/feed"}]}'),
     ];
     expect(inspectMarketDataSource(files)).toBe("demo_only");
@@ -76,7 +88,8 @@ describe("customer market-data order", () => {
   it.each([
     ["app/api/prices/route.ts", "export async function GET() { return fetch(process.env.QUOTES_URL!); }"],
     ["lib/prices.ts", 'import yahooFinance from "yahoo-finance2"; export const lookup = (s: string) => yahooFinance.quote(s);'],
-    ["components/widget.tsx", 'export default () => <iframe src="https://feed.example/chart" />;'],
+    ["components/widget.tsx", 'export default () => <iframe src="https://feed.example/chart?symbol=OMX" />;'],
+    ["components/stock-chart.tsx", 'export default () => <iframe src="https://feed.example/chart" />;'],
     ["vercel.json", '{"rewrites":[{"source":"/api/quotes","destination":"https://upstream.example/quotes"}]}'],
     ["lib/stocks.ts", 'import { adapter } from "@vendor/cloud"; export async function quotes() { return adapter.latestPrices(); }'],
     ["lib/prices.ts", 'export async function latest() { const result = await fetch("https://api.example/data"); const row = await result.json(); return row.price; }'],

@@ -536,7 +536,7 @@ export async function checkTier3ReadinessForVersion(
     try {
       const chat = await getChat(parent.chat_id);
       if (!chat) return { ready: false, ok: false, reason: "readiness_unavailable", retryable: true };
-      if (marketDataOrderForVersion(chat.messages, parent)) {
+      if (marketDataOrderForVersion(chat.messages, parent, chat.quick_edit_version_ids)) {
         return { ready: false, ok: false, reason: "market_data_demo_only", retryable: false };
       }
     } catch {

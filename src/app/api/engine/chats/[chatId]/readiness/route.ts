@@ -665,7 +665,7 @@ async function buildEngineReadiness(
   const productPostcheck = projectProductPostcheckReadiness(errorLogs);
   blockers.push(...productPostcheck.blockers);
   warnings.push(...productPostcheck.warnings);
-  const marketSource = versionFiles && marketDataOrderForVersion(chat.messages ?? [], version)
+  const marketSource = versionFiles && marketDataOrderForVersion(chat.messages ?? [], version, chat.quick_edit_version_ids)
     ? inspectMarketDataSource(versionFiles) : undefined;
   const needsMarketFeed = Boolean(marketSource && marketSource !== "possible_source");
   if (marketSource && !productPostcheck.warnings.some(item => item.id === "product-postcheck-market_data_unverified")) {
