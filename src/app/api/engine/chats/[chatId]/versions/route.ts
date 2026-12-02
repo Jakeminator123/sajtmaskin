@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isPostBuildRepairPending, readPostBuildRepairEvidence } from "@/lib/openclaw/post-build-repair.server";
+import { readRegistryChoiceBase } from "@/lib/openclaw/registry-choice.server";
 import { db } from "@/lib/db/client";
 import { engineVersionErrorLogs, versions } from "@/lib/db/schema";
 import { and, eq, desc, inArray } from "drizzle-orm";
@@ -122,6 +123,15 @@ export async function GET(req: Request, ctx: { params: Promise<{ chatId: string 
 
     const engineChat = await getEngineChatByIdForRequest(req, chatId);
     let engineVersions = engineChat ? await getVersionsByChat(engineChat.id) : [];
+    const requestedRegistryVersionId = new URL(req.url).searchParams.get("agentRegistryVersionId");
+    if (requestedRegistryVersionId) {
+      const latestVersion = engineVersions[0];
+      return NextResponse.json({
+        agentRegistryBase: engineChat && latestVersion?.id === requestedRegistryVersionId
+          ? readRegistryChoiceBase(latestVersion, engineChat.messages)
+          : null,
+      });
+    }
     if (engineChat && engineVersions.length > 0) {
       const latestVersion = engineVersions[0] ?? null;
       if (latestVersion) {

@@ -1,5 +1,6 @@
 import { db } from "../client";
 import { buildVersionDesignPlanPart, readVersionDesignPlan, type DesignPlan } from "@/lib/builder/design-plan";
+import type { AcceptedRegistrySourceReceipt } from "@/lib/gen/orchestrate/source-receipt";
 import {
   type EngineVersionReleaseState,
   type EngineVersionVerificationState,
@@ -214,6 +215,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
     confirmedHeroOrder?: import("@/lib/builder/init-build-choices").ConfirmedHeroOrder;
     designPlan?: DesignPlan;
     projectQuickEditDesignPlan?: (source: DesignPlan) => DesignPlan;
+    acceptedRegistrySource?: AcceptedRegistrySourceReceipt;
   } = {},
   database: Pick<typeof db, "transaction"> = db,
 ): Promise<{ message: Message; version: Version }> {
@@ -231,7 +233,11 @@ export async function addAssistantMessageAndCreateDraftVersion(
     const executor = tx as unknown as typeof db;
     const sourceId = options.sourceVersionId;
     const sourceRevision = options.sourceFilesRevision;
-    if (editKind === "quick_edit" && sourceId) {
+    if (options.acceptedRegistrySource && (
+      !sourceId || sourceId !== options.acceptedRegistrySource.baseVersionId ||
+      sourceRevision !== options.acceptedRegistrySource.baseFilesRevision
+    )) throw new QuickEditBaseChangedError("stale_base_revision");
+    if ((editKind === "quick_edit" || options.acceptedRegistrySource) && sourceId) {
       // Match the chat -> version lock order used when allocating a version.
       // Keeping both through the insert prevents a queued edit from forking
       // a preferred head or persisting a snapshot read before verification.
@@ -241,6 +247,15 @@ export async function addAssistantMessageAndCreateDraftVersion(
         .for("share", { of: engineVersions });
       if (!source || (source.filesRevision ?? null) !== (sourceRevision ?? null)) {
         throw new QuickEditBaseChangedError("stale_base_revision");
+      }
+      if (options.acceptedRegistrySource) {
+        const [latest] = await tx.select({ id: engineVersions.id }).from(engineVersions)
+          .where(eq(engineVersions.chatId, chatId))
+          .orderBy(desc(engineVersions.versionNumber), desc(engineVersions.createdAt)).limit(1);
+        if (latest?.id !== sourceId) throw new QuickEditBaseChangedError("stale_base_version");
+        if (readVersionDesignPlan(source.uiParts, sourceId)?.revision !== options.acceptedRegistrySource.planRevision) {
+          throw new QuickEditBaseChangedError("stale_base_revision");
+        }
       }
       if (options.requirePreferredQuickEditBase) {
         const versions = await tx.select({
@@ -325,6 +340,10 @@ export async function addAssistantMessageAndCreateDraftVersion(
       (editKind === "quick_edit" && inheritedDesign && options.projectQuickEditDesignPlan
         ? options.projectQuickEditDesignPlan(inheritedDesign) : inheritedDesign);
     if (designPlan) serverParts.push(buildVersionDesignPlanPart(version.id, designPlan));
+    if (options.acceptedRegistrySource) serverParts.push({
+      type: "version-accepted-registry-source", versionId: version.id, filesRevision: version.files_revision,
+      ...options.acceptedRegistrySource,
+    });
     if (serverParts.length > 0) {
       await tx.update(engineMessages).set({
         uiParts: [...(Array.isArray(uiParts) ? uiParts : []), ...serverParts],

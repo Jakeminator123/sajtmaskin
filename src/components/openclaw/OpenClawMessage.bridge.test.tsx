@@ -1141,3 +1141,55 @@ describe("OpenClawMessage — armerad auto-send via bryggan", () => {
     expect(domFillMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("menyval från Sajtagentens rådgivning", () => {
+  const filesRevision = "a".repeat(32);
+  const planRevision = "b".repeat(64);
+
+  function renderComparison() {
+    const bridge = makeBridge();
+    registerBuilderBridge(bridge);
+    const turn = userTurn("u-menu", "Visa två sätt att presentera menyn.", "chat", { allowBuild: false });
+    const advice: Msg = {
+      id: "a-menu", role: "assistant", delivery: "complete", timestamp: Date.now(),
+      turnId: turn.id, builderTarget: { chatId: "chat_1", versionId: "version_1" },
+      content: "1. @sajtmaskin/restaurant-menu-list\n2. @sajtmaskin/restaurant-menu-tabs",
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      agentRegistryBase: { versionId: "version_1", filesRevision, planRevision, routes: ["/", "/meny"] },
+    })));
+    act(() => useOpenClawStore.setState({ scopeKey: "/builder::builder::chat_1", messages: [turn, advice] }));
+    render(<OpenClawMessage msg={advice} appearance="builder" />);
+    return bridge;
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("skickar inget bygge när alternativen avböjs", async () => {
+    const bridge = renderComparison();
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Avstå från förslagen" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Menyförslagen avböjdes.");
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("skickar exakt ett versionsbundet bygge vid dubbelklick", async () => {
+    const bridge = renderComparison();
+    const choose = await screen.findByRole("button", { name: "Meny med flikar" });
+    act(() => {
+      fireEvent.click(choose);
+      fireEvent.click(choose);
+    });
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    expect(bridge.sendMessage).toHaveBeenCalledWith(
+      expect.stringContaining("Ändra bara menysektionen"),
+      expect.objectContaining({ buildOrder: expect.objectContaining({
+        agentCustomerTurnId: "u-menu", agentActionId: "a-menu",
+        registryChoice: {
+          itemId: "@sajtmaskin/restaurant-menu-tabs", route: "/meny", section: "Meny",
+          versionId: "version_1", filesRevision, planRevision,
+        },
+      }) }),
+    );
+  });
+});

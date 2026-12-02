@@ -1151,6 +1151,78 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     expect(createGenerationPipeline).toHaveBeenCalled();
   });
 
+
+  describe("accepterat menyförslag i ordinarie byggstream", () => {
+    const choice = {
+      itemId: "@sajtmaskin/restaurant-menu-tabs",
+      versionId: "menu-base",
+      filesRevision: "a".repeat(32),
+      planRevision: "b".repeat(64),
+      route: "/meny",
+      section: "Meny",
+    } as const;
+
+    async function post({ latestId = choice.versionId, savedPlan = choice.planRevision, duplicate = false }:
+      { latestId?: string; savedPlan?: string; duplicate?: boolean } = {}) {
+      const { registryChoiceCustomerOrder } = await import("@/lib/openclaw/registry-choice");
+      const message = registryChoiceCustomerOrder(choice);
+      const order = { originalCustomerPrompt: message, agentCustomerTurnId: "u", agentActionId: "a", registryChoice: choice };
+      const chat = {
+        id: "chat_1", project_id: "app_proj_1", scaffold_id: "landing-page",
+        messages: [{ id: "saved-plan", role: "assistant", chat_id: "chat_1", ui_parts: [{
+          type: "version-design-plan", versionId: choice.versionId,
+          plan: { revision: savedPlan, origin: "customer", composition: null, sectionDecisions: [],
+            excludedCapabilities: [], site: "Kvällskrogen", primaryAction: null, routes: ["/meny"], assets: [] },
+        }] }],
+      };
+      getEngineChatByIdForRequest.mockResolvedValueOnce(chat).mockResolvedValueOnce({
+        ...chat, messages: duplicate ? [...chat.messages, { role: "user", ui_parts: [
+          { type: "sajtagent-build-order", ...order },
+        ] }] : chat.messages,
+      });
+      getVersionsByChat.mockResolvedValueOnce([{
+        id: latestId, chat_id: "chat_1", message_id: "saved-plan", files_revision: choice.filesRevision,
+      }]);
+      resolveFollowUpPreviousBase.mockResolvedValueOnce({
+        versionId: choice.versionId, filesRevision: choice.filesRevision, selectedDossierEnvKeys: [], files: [{
+          path: "app/meny/page.tsx", content: "export default function Page(){return <main/>}", language: "tsx",
+        }],
+      });
+      const { sendMessageSchema } = await vi.importActual<typeof import("@/lib/validations/chat-schemas")>("@/lib/validations/chat-schemas");
+      sendMessageSchemaSafeParse.mockImplementationOnce((body) => sendMessageSchema.safeParse(body));
+      createGenerationPipeline.mockReturnValue(buildPipelineStream([{ event: "done", data: {} }]));
+      return POST(new Request("https://example.test/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        body: JSON.stringify({ message, meta: { buildIntent: "website", engineBaseVersionId: choice.versionId, buildOrder: order } }),
+      }), { params: Promise.resolve({ chatId: "chat_1" }) });
+    }
+
+    it.each([
+      { latestId: "newer" }, { savedPlan: "c".repeat(64) }, { duplicate: true },
+    ])("avvisar ett inaktuellt eller redan skickat menyval före krediter (%j)", async (changes) => {
+      const response = await post(changes);
+      expect(response.status).toBe(409);
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(addMessage).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("skickar rätt paket och sidfil till ordinarie generation", async () => {
+      const response = await post();
+      expect(response.status).toBe(200);
+      await readSseEvents(response);
+      expect(createGenerationPipeline).toHaveBeenCalledTimes(1);
+      expect(createGenerationPipeline).toHaveBeenCalledWith(expect.objectContaining({
+        prompt: expect.stringContaining("In app/meny/page.tsx, import { RestaurantMenuTabs }"),
+      }));
+      expect(writeOrchestrationDynamicDump).toHaveBeenCalledWith(expect.objectContaining({
+        acceptedRegistryBlock: expect.objectContaining({
+          choice, pagePath: "app/meny/page.tsx", packages: ["radix-ui"],
+        }),
+      }));
+    });
+  });
+
   describe("agent repair of a failed build", () => {
     const revision = "12".repeat(16);
     const files = [{ path: "src/app/page.tsx", content: "export default function Page() {return <main/>}" }];

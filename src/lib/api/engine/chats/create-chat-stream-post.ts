@@ -240,6 +240,12 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
 
         const { message: submittedMessage, ...submittedOptions } = validationResult.data;
         const submittedMeta = parseChatRequestMeta(submittedOptions.meta);
+        if (submittedOptions.meta?.buildOrder?.registryChoice) {
+          return attachSessionCookie(NextResponse.json({
+            error: "registry_choice_requires_version",
+            message: "Välj menyförslaget från en sparad sajtversion.",
+          }, { status: 409 }));
+        }
         // Resolve ownership before rehosting audit media, paid enrichment or
         // scaffold work. Reuse this exact project throughout both paths.
         const projectIdForChat = await resolveAppProjectIdForRequest(

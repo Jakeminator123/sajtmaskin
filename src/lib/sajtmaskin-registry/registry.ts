@@ -37,7 +37,7 @@ interface RegistryItemDefinition {
   dependencies?: string[];
   registryDependencies: string[];
   /** `path` is registry-root-relative and doubles as the repo path under REGISTRY_ROOT. */
-  files: Array<{ path: string; type: "registry:component"; target: string }>;
+  files: Array<{ path: string; type: "registry:component" | "registry:file"; target: string }>;
 }
 
 /**
@@ -111,12 +111,25 @@ const ITEM_DEFINITIONS: RegistryItemDefinition[] = [
     type: "registry:block",
     title: "Restaurangmeny med flikar",
     description: "Restaurangmeny med tangentbordsstyrda flikar och kort för rätter. Flikarna radbryts på mobil. Restaurant food menu with category tabs for a longer menu.",
-    registryDependencies: ["tabs"],
-    files: [{
-      path: "blocks/restaurant-menu-tabs.tsx",
-      type: "registry:component",
-      target: "components/blocks/restaurant-menu-tabs.tsx",
-    }],
+    dependencies: ["radix-ui"],
+    registryDependencies: [],
+    files: [
+      {
+        path: "blocks/restaurant-menu-tabs.tsx",
+        type: "registry:component",
+        target: "components/blocks/restaurant-menu-tabs.tsx",
+      },
+      {
+        path: "blocks/restaurant-menu-dish.tsx",
+        type: "registry:component",
+        target: "components/blocks/restaurant-menu-dish.tsx",
+      },
+      {
+        path: "blocks/restaurant-menu-tabs.module.css",
+        type: "registry:file",
+        target: "components/blocks/restaurant-menu-tabs.module.css",
+      },
+    ],
   },
 ];
 

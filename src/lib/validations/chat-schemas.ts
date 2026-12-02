@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { acceptedRegistryChoiceSchema } from "@/lib/openclaw/registry-choice";
 import { MAX_CHAT_MESSAGE_CHARS, MAX_CHAT_SYSTEM_CHARS } from "@/lib/builder/prompt-limits";
 import {
   ACCEPTED_MODEL_IDS,
@@ -45,6 +46,7 @@ const promptMetaSchema = z
       attemptId: z.string().trim().min(1).max(200),
       trigger: z.enum(["automatic", "explicit"]),
     }).optional(),
+    buildOrder: z.object({ registryChoice: acceptedRegistryChoiceSchema.optional() }).passthrough().optional(),
     promptOriginal: z.string().max(MAX_PROMPT_META_TEXT_CHARS).optional(),
     promptFormatted: z.string().max(MAX_PROMPT_META_TEXT_CHARS).optional(),
     promptAssistModel: z.string().max(MAX_PROMPT_META_LABEL_CHARS).optional(),

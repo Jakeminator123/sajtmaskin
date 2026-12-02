@@ -1,11 +1,13 @@
 "use client";
 
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs } from "radix-ui";
+import { RestaurantMenuDish, type MenuDish } from "./restaurant-menu-dish";
+import styles from "./restaurant-menu-tabs.module.css";
 
 interface MenuCategory {
   id: string;
   title: string;
-  dishes: ReadonlyArray<{ id: string; name: string; description?: string; price: string }>;
+  dishes: readonly MenuDish[];
 }
 
 export function RestaurantMenuTabs({
@@ -20,30 +22,22 @@ export function RestaurantMenuTabs({
   return (
     <section aria-label={title} className="mx-auto max-w-5xl px-5 py-12 sm:px-8 sm:py-16">
       <h2 className="text-3xl font-semibold sm:text-4xl">{title}</h2>
-      <Tabs defaultValue={categories[0].id} className="mt-6">
-        <TabsList aria-label={title} className="h-auto max-w-full flex-wrap justify-start gap-1">
+      <Tabs.Root defaultValue={categories[0].id} className="mt-6">
+        <Tabs.List aria-label={title} className={styles.categories}>
           {categories.map((category) => (
-            <TabsTrigger key={category.id} value={category.id} className="max-w-full break-words whitespace-normal">
+            <Tabs.Trigger key={category.id} value={category.id} className={styles.trigger}>
               {category.title}
-            </TabsTrigger>
+            </Tabs.Trigger>
           ))}
-        </TabsList>
+        </Tabs.List>
         {categories.map((category) => (
-          <TabsContent key={category.id} value={category.id}>
-            <ul className="mt-4 grid gap-3 sm:grid-cols-2">
-              {category.dishes.map((dish) => (
-                <li key={dish.id} className="min-w-0 rounded-lg border border-border p-4">
-                  <p className="break-words text-lg font-medium">{dish.name}</p>
-                  {dish.description && (
-                    <p className="mt-1 break-words text-sm text-muted-foreground">{dish.description}</p>
-                  )}
-                  <p className="mt-3 text-sm font-medium tabular-nums">{dish.price}</p>
-                </li>
-              ))}
+          <Tabs.Content key={category.id} value={category.id} className={styles.panel}>
+            <ul className={styles.dishes}>
+              {category.dishes.map((dish) => <RestaurantMenuDish key={dish.id} dish={dish} />)}
             </ul>
-          </TabsContent>
+          </Tabs.Content>
         ))}
-      </Tabs>
+      </Tabs.Root>
     </section>
   );
 }
