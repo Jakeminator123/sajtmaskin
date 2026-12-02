@@ -97,7 +97,7 @@ const output = execFileSync(
       const final = await finalizeOrchestrationPrompts(base, input);
       result.push({ variant: final.variantId, prompt: final.engineSystemPrompt, designPlan: base.buildSpec.designPlan });
     }
-    const request = "Bygg en kvällskrog. Visa menyn och öppettiderna. Ingen bokning. Använd typsnittet Garamond.";
+    const request = "Bygg en kvällskrog. Visa menyn och öppettiderna. Ingen bokning. Använd Garamond för rubriker. Använd Inter för brödtext.";
     const option = { direction: "image-led", opening: "Placera bokningsformuläret överst i restaurangbilden",
       primaryAction: "Boka bord", visualRole: "Bokningsknappen dominerar fotot", mobile: "Helskärmsbild före rubriken i mobilen",
       sectionOrder: ["Meny", "Boka bord"], rhythm: "Leda ögat mot bokningsformuläret", signature: "En Boka bord-knapp" };
@@ -106,13 +106,16 @@ const output = execFileSync(
     const pitchActions = ["Boka bord till kvällens meny.", "För kvällens meny: Boka bord på webben.", "Gäster kan enkelt boka bord på webben."];
     const badBrief = { brandName: "Kajkrogen", domainProfile: "restaurant", primaryCallToAction: "Boka bord",
       oneSentencePitch: [business, ...pitchActions, customerFact].join(" "),
+      mustHave: ["E-post: bokning@kajkrogen.se", "Lägg till ett bokningsformulär"],
+      pages: [{ path: "/", sections: [{ type: "kontakt", heading: "Kontakt", bullets: ["Email: booking@example.com"] }] }],
       uiNotes: { interactions: ["Knapp i menyn: Boka bord.", "Öppna veckans meny."], components: ["Bokningsknapp"] },
       avoid: ["Boka bord-knappar"],
       imagery: { needsImages: true, suggestedSubjects: ["Matsalen i kvällsljus"] },
       designCompositions: [option], visualDirection: { typography: { headings: "Inter", body: "Inter" } } };
     const typography = { action: "change", aspect: "typography", route: null, section: null, direction: null,
-      evidence: "Använd typsnittet Garamond", description: "Använd Garamond" };
-    const intent = { subject: null, requested: [], excluded: [], preserve: [], references: [], designDecisions: [typography] };
+      evidence: "Använd Garamond för rubriker", description: "Använd Garamond för rubriker" };
+    const bodyFont = { ...typography, evidence: "Använd Inter för brödtext", description: "Använd Inter för brödtext" };
+    const intent = { subject: null, requested: [], excluded: [], preserve: [], references: [], designDecisions: [typography, bodyFont] };
     const initial = { buildIntent: "website", generationMode: "init", scaffoldMode: "manual", scaffoldId: "landing-page",
       buildMethod: "freeform", embeddingScaffoldMatch: false, prompt: request, rawPrompt: request, brief: badBrief, customerIntent: intent };
     async function run(input) {
@@ -131,6 +134,9 @@ const output = execFileSync(
         keptBusiness: base.effectiveBrief.oneSentencePitch,
         keptInteraction: base.effectiveBrief.uiNotes.interactions,
         keptVeto: base.effectiveBrief.avoid,
+        contacts: ["bokning@kajkrogen.se", "booking@example.com"].filter(email => final.engineSystemPrompt.includes(email)),
+        includesBookingForm: final.engineSystemPrompt.includes("Lägg till ett bokningsformulär"),
+        storedDecisionsInPrompt: plan.sectionDecisions.filter(d => final.engineSystemPrompt.includes(d.description)).map(d => d.description),
         sseBlueprint: meta.deepBriefBlueprint,
         locksWrongFont: final.engineSystemPrompt.includes("headings Inter, body Inter"),
         keepsFont: final.engineSystemPrompt.includes("Garamond"),
@@ -153,7 +159,16 @@ const output = execFileSync(
     const older = await run({ ...follow, priorDesignPlan: null });
     const redesigned = await run({ ...follow, rawPrompt: change, prompt: change, followUpIntent: "clear-refine",
       customerIntent: { ...intent, designDecisions: [refine] } });
-    console.log(JSON.stringify({ result, designChecks: { ordered, upgraded, older, redesigned, allowed } }));
+    const footerOrder = "Gör bara sidfoten innehållsdriven.";
+    const footerDecision = { ...refine, section: "sidfoten", direction: "content-led", evidence: footerOrder, description: footerOrder };
+    const footer = await run({ ...follow, priorDesignPlan: ordered.plan, rawPrompt: footerOrder, prompt: footerOrder,
+      customerIntent: { ...intent, designDecisions: [footerDecision] } });
+    const newFont = "Byt brödtextens typsnitt till Lora.";
+    const replacement = { ...bodyFont, evidence: newFont, description: newFont };
+    const afterFont = await run({ ...follow, priorDesignPlan: footer.plan, rawPrompt: newFont, prompt: newFont,
+      customerIntent: { ...intent, designDecisions: [replacement] } });
+    const later = await run({ ...follow, priorDesignPlan: afterFont.plan });
+    console.log(JSON.stringify({ result, designChecks: { ordered, upgraded, older, redesigned, allowed, footer, afterFont, later } }));
   })().catch(error => { console.error(error); process.exitCode = 1; });
 `,
     JSON.stringify(inputs),
@@ -184,6 +199,8 @@ describe("design and content precedence in the final init system prompt", () => 
       expect(turn.pitchActionsInMetadata).toEqual([]);
       expect(turn.keptInteraction).toEqual(["Öppna veckans meny."]);
       expect(turn.keptVeto).toContain("Boka bord-knappar");
+      expect(turn.contacts).toEqual(["bokning@kajkrogen.se", "booking@example.com"]);
+      expect(turn.includesBookingForm).toBe(false);
     }
     expect(designChecks.ordered.keepsFont).toBe(true);
     expect(designChecks.ordered.sseBlueprint).toContain("Vi utvecklar bokningssystem åt restauranger.");
@@ -206,6 +223,18 @@ describe("design and content precedence in the final init system prompt", () => 
     expect(designChecks.redesigned.plan.composition).toMatchObject({ direction: "type-led", sectionOrder: ["Meny"] });
     expect(designChecks.redesigned.oldMobile).toBe(false);
     expect(designChecks.redesigned.matchesSse).toBe(true);
+  });
+
+  it("carries a footer-only composition and independent heading/body font choices through a later fact edit", () => {
+    const { ordered, footer, afterFont, later } = designChecks;
+    expect(footer.plan.composition).toEqual(ordered.plan.composition);
+    expect(footer.storedDecisionsInPrompt).toEqual(["Använd Garamond för rubriker", "Använd Inter för brödtext", "Gör bara sidfoten innehållsdriven."]);
+    for (const turn of [afterFont, later]) {
+      expect(turn.plan.composition).toEqual(ordered.plan.composition);
+      expect(turn.matchesSse).toBe(true);
+      expect(turn.storedDecisionsInPrompt).toEqual(["Använd Garamond för rubriker", "Gör bara sidfoten innehållsdriven.", "Byt brödtextens typsnitt till Lora."]);
+    }
+    expect(later.plan.revision).toBe(afterFont.plan.revision);
   });
   it("uses the chosen design revision and distinguishes freely suggested styling from a customer lock", () => {
     expect(creative.designPlan).toMatchObject({

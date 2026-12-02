@@ -1,4 +1,5 @@
 import { isTermFullyNegated } from "@/lib/builder/prompt-negation";
+import { withoutEmailLiterals } from "@/lib/builder/customer-contact-order";
 import type { CustomerDesignDecision } from "@/lib/builder/design-plan";
 
 // Presentation vocabulary includes a restaurant's "Boka bord" CTA, even
@@ -6,7 +7,9 @@ import type { CustomerDesignDecision } from "@/lib/builder/design-plan";
 const BOOKING_DIRECTION = /(?<![\p{L}\p{N}])(?:boka|(?:online|tids|bords)?bokning(?:ar(?:na)?|en|s(?:formulär(?:et)?|knapp(?:en)?|kalender(?:n)?|sida(?:n)?|system(?:et)?|flöde(?:t)?|funktion(?:en)?))?|reservera|reservations?|reservations?form|reserve|bookings?|appointments?|book\s+(?:now|online|a(?:n)?\s+(?:table|room|appointment)|your\s+\w+)|cal\.com)(?![\p{L}\p{N}])/iu;
 
 export function proposesBooking(value: unknown): boolean {
-  return typeof value === "string" && BOOKING_DIRECTION.test(value) && !isTermFullyNegated(value, BOOKING_DIRECTION);
+  if (typeof value !== "string") return false;
+  const wording = withoutEmailLiterals(value);
+  return BOOKING_DIRECTION.test(wording) && !isTermFullyNegated(wording, BOOKING_DIRECTION);
 }
 
 // In descriptions, booking may be the customer's business rather than a

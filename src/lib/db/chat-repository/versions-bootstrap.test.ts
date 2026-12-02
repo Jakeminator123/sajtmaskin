@@ -105,7 +105,7 @@ vi.mock("../client", () => ({
   } },
 }));
 
-import { addAssistantMessageAndCreateDraftVersion, addAssistantMessageAndUpdateExistingVersion } from "./versions";
+import { addAssistantMessageAndCreateDraftVersion, addAssistantMessageAndUpdateExistingVersion, readStoredVersionDesignPlan } from "./versions";
 
 function bootstrap(): ServerFinalizeBootstrap {
   return {
@@ -161,6 +161,39 @@ describe("atomic trusted new finalize bootstrap", () => {
     expect(readVersionDesignPlan(child.message.ui_parts, child.version.id)).toEqual(designPlan);
     expect(readVersionDesignPlan(repaired.message.ui_parts, child.version.id)).toEqual(designPlan);
   });
+
+  it.each(["exact", "foreign parent", "changed parent files", "wrong requested revision", "unknown parent", "later parent", "non-design parent"])(
+    "resolves only the exact deterministic F3 design plan (%s)",
+    async (scenario) => {
+      state.revision = "a".repeat(32);
+      const designPlan = {
+        revision: "b".repeat(64), origin: "customer" as const, composition: null,
+        sectionDecisions: [], excludedCapabilities: ["booking"], site: "Kajkrogen",
+        primaryAction: null, routes: ["/"], assets: [],
+      };
+      const base = await addAssistantMessageAndCreateDraftVersion("chat", "design", "[]", { designPlan });
+      const parent = state.versions.find((record) => record.id === base.version.id)!;
+      parent.lifecycleStage = scenario === "non-design parent" ? "integrations" : "design";
+      if (scenario === "foreign parent") parent.chatId = "other-chat";
+      if (scenario === "changed parent files") parent.filesRevision = "c".repeat(32);
+      if (scenario === "later parent") parent.versionNumber = 3;
+      const fork = { id: "deterministic-f3", chatId: "chat", messageId: null, lifecycleStage: "integrations",
+        parentVersionId: scenario === "unknown parent" ? "unknown" : base.version.id, versionNumber: 2,
+        filesRevision: state.revision };
+      state.versions.push(fork);
+      const requestedRevision = scenario === "wrong requested revision" ? "d".repeat(32) : state.revision;
+      const expected = scenario === "exact" ? designPlan : null;
+      expect(await readStoredVersionDesignPlan("chat", fork.id, requestedRevision)).toEqual(expected);
+      const child = await addAssistantMessageAndCreateDraftVersion("chat", "follow-up", "[]", {
+        sourceVersionId: fork.id, sourceFilesRevision: requestedRevision,
+      });
+      expect(readVersionDesignPlan(child.message.ui_parts, child.version.id)).toEqual(expected);
+      if (scenario !== "wrong requested revision") {
+        const repaired = await addAssistantMessageAndUpdateExistingVersion("chat", fork.id, "repair", "[]");
+        expect(readVersionDesignPlan(repaired.message.ui_parts, fork.id)).toEqual(expected);
+      }
+    },
+  );
   it("binds exact snapshot source and preserves tracked instructions through neutral edits and repairs", async () => {
     const sourceFilesRevision = "a".repeat(32);
     state.revision = sourceFilesRevision;

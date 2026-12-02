@@ -69,13 +69,31 @@ function fallbackCompositions(primaryAction: string, sections: string[], hasImag
   return options;
 }
 
+function typographyRole(wording: string) {
+  const heading = /(?<!\p{L})(?:rubrik\p{L}*|headings?|headlines?|h[1-6])(?!\p{L})/iu.test(wording);
+  const body = /(?<!\p{L})(?:brödtext\p{L}*|löptext\p{L}*|body(?:\s+(?:copy|text))?)(?!\p{L})/iu.test(wording);
+  return heading && body ? "both" : heading ? "heading" : body ? "body" : null;
+}
+
+function changesHomeComposition(decision: CustomerDesignDecision) {
+  if (decision.aspect !== "composition" || decision.action !== "change" || !decision.direction ||
+      (decision.route && decision.route !== "/")) return false;
+  return !decision.section || /^(?:(?:startsidans|sidans|the|homepage)\s+)?(?:öppning(?:en)?|opening|hero(?:[- ]?(?:section|sektion(?:en)?))?)$/iu.test(decision.section);
+}
+
 function mergeDecisions(
   prior: readonly CustomerDesignDecision[],
   current: readonly CustomerDesignDecision[],
 ): CustomerDesignDecision[] {
   const decisions = new Map<string, CustomerDesignDecision>();
   for (const decision of [...prior, ...current]) {
-    const key = JSON.stringify([decision.aspect, decision.route, decision.section?.toLowerCase()]);
+    const scope = [decision.aspect, decision.route, decision.section?.toLowerCase()];
+    const role = decision.aspect === "typography" ? typographyRole(decision.description) ?? typographyRole(decision.evidence) : null;
+    if (decision.aspect === "typography" && decision.action === "change" &&
+        (role === "both" || (!role && /(?:hela (?:sajten|webbplatsen|sidan)|all (?:text|type)|site[- ]wide)/iu.test(decision.evidence)))) {
+      for (const previousRole of ["heading", "body", "both"]) decisions.delete(JSON.stringify([...scope, previousRole]));
+    }
+    const key = JSON.stringify([...scope, role]);
     const previous = decisions.get(key);
     if (previous?.action === "remove" && decision.action === "preserve") continue;
     decisions.delete(key);
@@ -118,13 +136,8 @@ export function resolveBuildDesignPlan(input: {
     const parsed = designRouteSchema.safeParse(route);
     return parsed.success ? [parsed.data] : [];
   }).slice(0, 10);
-  const compositionChange = decisions.findLast(
-    (decision) => decision.aspect === "composition" && decision.action === "change" && decision.direction &&
-      (!decision.route || decision.route === "/") && input.decisions.includes(decision),
-  );
-  const direction = compositionChange?.direction ?? decisions.findLast((decision) =>
-    decision.aspect === "composition" && decision.action === "change" && (!decision.route || decision.route === "/")
-  )?.direction;
+  const compositionChange = decisions.findLast((decision) => changesHomeComposition(decision) && input.decisions.includes(decision));
+  const direction = compositionChange?.direction ?? decisions.findLast(changesHomeComposition)?.direction;
 
   const usable = (value: string | null) => excludeBooking && proposesBooking(value) ? null : value;
   const inherit = input.mode === "followUp" && !input.considerCompositions;

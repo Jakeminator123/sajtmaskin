@@ -62,6 +62,41 @@ function exactIntegrationForkSource(version: {
     : null;
 }
 
+type VersionAssistantParts = Awaited<ReturnType<typeof readVersionAssistantParts>>[number];
+
+function designPlanFromExactVersion(
+  versionId: string,
+  source: VersionAssistantParts | undefined,
+  forkSource: VersionAssistantParts | undefined,
+): DesignPlan | null {
+  const own = readVersionDesignPlan(source?.uiParts, versionId);
+  if (own) return own;
+  const parentId = exactIntegrationForkSource(source);
+  if (!parentId || !source || !forkSource || !isVersionSnapshotRevision(source.filesRevision) ||
+      forkSource.lifecycleStage !== "design" || forkSource.filesRevision !== source.filesRevision ||
+      forkSource.versionNumber >= source.versionNumber) return null;
+  return readVersionDesignPlan(forkSource.uiParts, parentId);
+}
+
+/** Read the plan at the caller's exact saved revision, including message-less F3 copies. */
+export async function readStoredVersionDesignPlan(
+  chatId: string,
+  versionId: string,
+  filesRevision: string,
+): Promise<DesignPlan | null> {
+  return db.transaction(async (tx) => {
+    const executor = tx as unknown as typeof db;
+    const [source] = await readVersionAssistantParts(executor, chatId, versionId)
+      .for("share", { of: engineVersions });
+    if (!source || source.filesRevision !== filesRevision) return null;
+    const parentId = exactIntegrationForkSource(source);
+    const [forkSource] = parentId
+      ? await readVersionAssistantParts(executor, chatId, parentId).for("share", { of: engineVersions })
+      : [];
+    return designPlanFromExactVersion(versionId, source, forkSource);
+  });
+}
+
 async function insertDraftVersionRow(
   executor: typeof db,
   params: {
@@ -267,11 +302,11 @@ export async function addAssistantMessageAndCreateDraftVersion(
       serverParts.push(buildVersionSnapshotSourcePart(version.id, { versionId: sourceId, filesRevision: sourceRevision }));
     }
     const selected = options.instructionDossierSelection;
+    const forkSourceId = exactIntegrationForkSource(source);
+    const [forkSource] = forkSourceId
+      ? await readVersionAssistantParts(executor, chatId, forkSourceId).for("share", { of: engineVersions })
+      : [];
     if (sourceId || selected) {
-      const forkSourceId = exactIntegrationForkSource(source);
-      const [forkSource] = forkSourceId
-        ? await readVersionAssistantParts(executor, chatId, forkSourceId)
-        : [];
       const inheritedFrom = forkSourceId || sourceId;
       const inheritedIds = inheritedFrom
         ? readInstructionDossierIds((forkSource ?? source)?.uiParts, inheritedFrom)
@@ -285,7 +320,7 @@ export async function addAssistantMessageAndCreateDraftVersion(
     }
     const designPlan = options.designPlan ??
       (sourceId && source && (!sourceRevision || source.filesRevision === sourceRevision)
-        ? readVersionDesignPlan(source.uiParts, sourceId)
+        ? designPlanFromExactVersion(sourceId, source, forkSource)
         : null);
     if (designPlan) serverParts.push(buildVersionDesignPlanPart(version.id, designPlan));
     if (serverParts.length > 0) {
@@ -347,7 +382,7 @@ export async function addAssistantMessageAndUpdateExistingVersion(
     const serverParts: Record<string, unknown>[] = [];
     const forkSourceId = exactIntegrationForkSource(target);
     const [forkSource] = forkSourceId
-      ? await readVersionAssistantParts(executor, chatId, forkSourceId)
+      ? await readVersionAssistantParts(executor, chatId, forkSourceId).for("share", { of: engineVersions })
       : [];
     const sourceRef = readVersionSnapshotSource(target?.uiParts, versionId);
     if (target && sourceRef && sourceRef.versionId !== versionId) {
@@ -361,8 +396,7 @@ export async function addAssistantMessageAndUpdateExistingVersion(
       ? readInstructionDossierIds(forkSource.uiParts, forkSourceId)
       : readInstructionDossierIds(target?.uiParts, versionId);
     if (inheritedIds.length > 0) serverParts.push(buildInstructionDossierPart(versionId, inheritedIds));
-    const designPlan = readVersionDesignPlan(target?.uiParts, versionId) ??
-      (forkSource && forkSourceId ? readVersionDesignPlan(forkSource.uiParts, forkSourceId) : null);
+    const designPlan = designPlanFromExactVersion(versionId, target, forkSource);
     if (designPlan) serverParts.push(buildVersionDesignPlanPart(versionId, designPlan));
     const messageId = uuid();
     await tx.insert(engineMessages).values({

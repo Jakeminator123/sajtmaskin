@@ -288,13 +288,18 @@ export async function runCodegenTurn(params: {
         entry.id === designSource.message_id && entry.chat_id === chatId && entry.role === "assistant",
       )
     : undefined;
+  const priorDesignPlan = designSource?.message_id === null && designSource.lifecycle_stage === "integrations" &&
+      previousFilesRevision
+    ? await import("@/lib/db/chat-repository/versions")
+      .then(({ readStoredVersionDesignPlan }) => readStoredVersionDesignPlan(chatId, designSource.id, previousFilesRevision))
+    : designMessage && designSource ? readVersionDesignPlan(designMessage.ui_parts, designSource.id) : null;
   const orchestrationInput = buildFollowUpOrchestrationInput({
     mode: "codegen",
     optimizedMessage,
     message: followUpIntentMessage,
     originalCustomerPrompt: params.originalCustomerPrompt,
     customerIntent: params.customerIntent,
-    priorDesignPlan: designSource ? readVersionDesignPlan(designMessage?.ui_parts, designSource.id) : null,
+    priorDesignPlan,
     buildIntent: engineIntent,
     parsedMeta,
     resolvedImageGenerations,
