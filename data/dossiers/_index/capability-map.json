@@ -1,6 +1,6 @@
 {
   "$comment": "Generated tooling projection from the validated runtime registry: dossier facts, capability → dossier ids, presentation groups from src/lib/builder/dossier-groups.ts, Swedish labels from src/lib/builder/dossier-axes.ts, mockless policy from validate-manifest.ts, and the F2 integration-mute from src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities. Regenerated automatically by backoffice/pages/dossiers.py on source drift, explicitly with `npm run dossiers:capability-map:write`, and CI-gated by `npm run dossiers:capability-map:check`. Runtime walks data/dossiers/{hard,soft}/ directly; this file is not a runtime owner. Do not hand-edit.",
-  "generatedAt": "2026-12-01T23:06:36.767Z",
+  "generatedAt": "2026-12-02T01:33:12.083Z",
   "capabilities": {
     "ai-chat": [
       "openai-chat"
@@ -40,6 +40,9 @@
     "interactive-game": [
       "interactive-game-loop"
     ],
+    "local-text-draft": [
+      "local-text-draft"
+    ],
     "map-display": [
       "maplibre-map"
     ],
@@ -48,6 +51,9 @@
     ],
     "newsletter-subscribe": [
       "mailchimp-newsletter"
+    ],
+    "password-requirements": [
+      "password-requirements"
     ],
     "payments": [
       "stripe-checkout"
@@ -61,8 +67,14 @@
     "playable-piano": [
       "playable-piano"
     ],
+    "product-comparison": [
+      "product-comparison"
+    ],
     "reading-progress": [
       "reading-progress"
+    ],
+    "record-csv-export": [
+      "record-csv-export"
     ],
     "scroll-story": [
       "scroll-story-orchestrator"
@@ -86,19 +98,23 @@
       "capabilities": [
         "content-comparison",
         "database",
-        "reading-progress"
+        "local-text-draft",
+        "reading-progress",
+        "record-csv-export"
       ]
     },
     "auth": {
       "label": "Inloggning & konton",
       "capabilities": [
-        "auth"
+        "auth",
+        "password-requirements"
       ]
     },
     "commerce": {
       "label": "Betalning & handel",
       "capabilities": [
-        "payments"
+        "payments",
+        "product-comparison"
       ]
     },
     "contact": {
@@ -1068,6 +1084,43 @@
       }
     },
     {
+      "id": "local-text-draft",
+      "label": "Spara textutkast lokalt",
+      "class": "soft",
+      "capability": "local-text-draft",
+      "providers": [],
+      "defaultForCapability": true,
+      "mock": "none",
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [],
+      "summarySv": "Spara ett textutkast i samma webbläsare och öppna det igen efter omladdning. Passar anteckningar och utkast utan konto eller server.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-01",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "mock": {
+          "label": "Ingen demo-yta",
+          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
       "id": "maplibre-map",
       "label": "Karta (MapLibre)",
       "class": "soft",
@@ -1183,6 +1236,43 @@
       }
     },
     {
+      "id": "password-requirements",
+      "label": "Lösenordskrav vid registrering",
+      "class": "soft",
+      "capability": "password-requirements",
+      "providers": [],
+      "defaultForCapability": true,
+      "mock": "none",
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [],
+      "summarySv": "Visa lösenordskraven bredvid registreringsfältet. Besökaren ser vilka krav som uppfylls medan lösenordet skrivs.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-01",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "mock": {
+          "label": "Ingen demo-yta",
+          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
       "id": "playable-piano",
       "label": "Spelbart piano",
       "class": "soft",
@@ -1220,6 +1310,43 @@
       }
     },
     {
+      "id": "product-comparison",
+      "label": "Jämför produkter",
+      "class": "soft",
+      "capability": "product-comparison",
+      "providers": [],
+      "defaultForCapability": true,
+      "mock": "none",
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [],
+      "summarySv": "Låt kunden välja två varor ur katalogen och jämföra till exempel pris, mått och material sida vid sida. Produkterna länkar till sina egna sidor.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-01",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "mock": {
+          "label": "Ingen demo-yta",
+          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
       "id": "reading-progress",
       "label": "Läsförlopp i artikeln",
       "class": "soft",
@@ -1237,6 +1364,45 @@
       "summarySv": "Visar hur stor del av en längre artikel läsaren har passerat. Mätaren slutar när artikeltexten tar slut.",
       "verificationStatus": "accepted",
       "lastVerified": "2026-12-02",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "mock": {
+          "label": "Ingen demo-yta",
+          "hint": "Ingen användarsynlig demo-yta — komponenten stänger av sig själv eller visar en konfigurationsnotis."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "record-csv-export",
+      "label": "Exportera tabell till CSV",
+      "class": "soft",
+      "capability": "record-csv-export",
+      "providers": [],
+      "defaultForCapability": true,
+      "mock": "none",
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [
+        "csv-stringify"
+      ],
+      "summarySv": "Låt användaren ladda ned den visade tabellen eller valda rader som en CSV-fil. Exporten använder uppgifterna användaren redan har tillgång till.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-01",
       "f2Disposition": "available",
       "f2Reason": "available",
       "buildServerRequirement": false,
@@ -1494,11 +1660,15 @@
     "data/dossiers/soft/gallery-lightbox/manifest.json": "d5c0160e7299eea08b59a04c3142252b23bc1b145a8b7ebc3372cd2823e2ec9b",
     "data/dossiers/soft/interactive-game-loop/manifest.json": "09c61bd792680e8d846a776dd459937d56f4b7f80b1cf85a07546343e5a98e69",
     "data/dossiers/soft/local-site-search/manifest.json": "a71d090610f5e8784bcc1b8773ee6678fc7f8748ba0aa2d3843c3a22727600c2",
+    "data/dossiers/soft/local-text-draft/manifest.json": "f3dc5876be108a85176a695fa399f2a60270eb1b01fc42643ee40dddbc9ff44e",
     "data/dossiers/soft/maplibre-map/manifest.json": "45ecfd3588c401895e9850b0d18f4e98a67029aa207fc164551974902006ac02",
     "data/dossiers/soft/matter-physics-2d/manifest.json": "beece2350465b4628fe804f577df737213f25e0770469612c25ed607f308111d",
     "data/dossiers/soft/native-video-embed/manifest.json": "9d03d7dd5c90724cdc684cda900e2b231a855470f058610bf6860e4c20d2a243",
+    "data/dossiers/soft/password-requirements/manifest.json": "4796c3f258956644f7b9a134e57ad0f145b2b11882594cbf3afce69fc141b848",
     "data/dossiers/soft/playable-piano/manifest.json": "589453a668c511c925a0ee8b469091b36c361c65b8acb44000c28786d2113261",
+    "data/dossiers/soft/product-comparison/manifest.json": "8ae7116b0d0efe2f83219456ba0008eeff3e62b835b6a721854abf338b9fa313",
     "data/dossiers/soft/reading-progress/manifest.json": "41a65ca983d49df5cafebcc2001f1a6069945a947f239b2a5d2ea2b2d1f59b6a",
+    "data/dossiers/soft/record-csv-export/manifest.json": "4154e86cf2e38b653c3f5bc5bbfeaa482420ac4b493d91c18c5f7e7dcb3ee879",
     "data/dossiers/soft/scroll-story-orchestrator/manifest.json": "2b4673ffe542674392184c1f7c3929bb1fd129788d653ccf95962a7ca2dc033a",
     "data/dossiers/soft/three-fiber-canvas/manifest.json": "a465b0c30f26663c8b0067f16f4e99ec2bfae59d3463d170a38c04d3f6bffad2",
     "data/dossiers/soft/three-fiber-physics/manifest.json": "2a5e800eec37b151ba4f63b449a9e9a9c038984f872cb9c962f0f098e10eff72",
@@ -1506,7 +1676,7 @@
     "docs/schemas/strict/dossier.schema.json": "e3f45b08ee6039304a9151ec0bacc1f0ee9f576a1ecacc8869fae6473ce505bd",
     "scripts/dossiers/regenerate-capability-map.ts": "a4662607c00dd187deb3dc40caa79ae3af60d8e67f93d4b72c6c96c0c5374602",
     "src/lib/builder/dossier-axes.ts": "e216ee94304cf5f02a308c7be4c653d1d3d1d6fb128597bf555bf6938ffa825a",
-    "src/lib/builder/dossier-groups.ts": "e7a2486edc1265bf5a897fa4dd58976830ff6c950be33995d34c51836d4f6730",
+    "src/lib/builder/dossier-groups.ts": "1697d4635ebbf17d90379e9e0fc706adc2700c526b6e12287b0cdb82459e6259",
     "src/lib/gen/dossiers/f2-mute.ts": "709ac6df9c5eec5d03f7249c732023614865577e61e8a1bc86a5f2d3d5b902b7",
     "src/lib/gen/dossiers/output-path.ts": "b0f9a7107577b3fa083cda16e8f9d0d85277f38c6d95e4ba333dedbb90e62f9f",
     "src/lib/gen/dossiers/registry.ts": "6d2c47ba1826c3f4d74ac423fad72625e5ce22fee5aef5a57c0189e03f252e6a",
