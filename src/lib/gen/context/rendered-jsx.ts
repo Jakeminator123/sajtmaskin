@@ -250,7 +250,7 @@ export function renderedJsxExports(
       function fragment(node: ts.Node) {
         if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
           const confirmed = readPresentation(node, (value) => literalValue(value, declarations)) === "visible";
-          result.set(node, new Map([["default", { confirmed, text: "" }]]));
+          result.set(node, new Map([["default", { confirmed, text: "", imageSource: "" }]]));
         }
         ts.forEachChild(node, fragment);
       }
