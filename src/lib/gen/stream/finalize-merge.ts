@@ -1,10 +1,12 @@
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
+import type { CustomerStructuralEdit } from "@/lib/builder/customer-intent";
 import { isUnderRoutePath, resolveScaffoldRouteDelivery } from "@/lib/gen/scaffolds/route-delivery";
 import { checkCrossFileImports } from "@/lib/gen/autofix/rules/cross-file-import-checker";
 import { fixTypeOnlyModuleDefaultImports } from "@/lib/gen/autofix/rules/type-only-module-default-import-fixer";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { isEnvArtifactPath } from "@/lib/integrations/stub-env-filter";
 import { mergeVersionFilesWithWarnings, type MergeResult } from "@/lib/gen/version-file-merge";
+import { buildStructuralSnapshot } from "@/lib/gen/context/structural-markup";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { warnLog } from "@/lib/utils/debug";
 import { deriveFollowUpStateFromInputs } from "@/lib/gen/follow-up-predicate";
@@ -98,6 +100,8 @@ export interface MergeGeneratedProjectFilesParams {
   emittedFiles?: CodeFile[];
   resolvedScaffold: ScaffoldManifest | null;
   previousFiles?: CodeFile[];
+  /** Explicit edits grounded in this customer turn. */
+  structuralEdits?: readonly CustomerStructuralEdit[];
   /**
    * Dossiers active for this generation. When provided, verbatim-mode files
    * are restored to their canonical on-disk content after merge if the LLM
@@ -332,6 +336,7 @@ export function mergeGeneratedProjectFiles({
   emittedFiles,
   resolvedScaffold,
   previousFiles,
+  structuralEdits,
   selectedDossiers,
   preservedDossiers,
   removedDossiers,
@@ -399,6 +404,7 @@ export function mergeGeneratedProjectFiles({
     const mergeResult = mergeVersionFilesWithWarnings(previousFiles!, followUpFiles, {
       checkCompleteness: true,
       rejectDroppedStructuralElements: true,
+      ...(structuralEdits?.length ? { structuralEdits } : {}),
     });
     if (mergeResult.warnings.length > 0) {
       devLogAppend("in-progress", {
@@ -500,9 +506,20 @@ export function mergeGeneratedProjectFiles({
       preservedVerbatim,
       chatId,
     });
+    // Merge metadata can still carry a whole-dossier removal for a scoped
+    // edit. Keep the entire dossier if a rendered route still uses its files.
+    const removableDossiers = removedDossiers ?? [];
+    const pathsStillRendered = structuralEdits?.length && removableDossiers.length
+      ? new Set(Array.from(buildStructuralSnapshot(verbatimResult1.files).contextsByRoute.values())
+        .flatMap((contexts) => contexts.map(({ path }) => dossierPathOwnershipIdentity(path))))
+      : null;
+    const unmountedDossiers = pathsStillRendered
+      ? removableDossiers.filter((dossier) => !(dossier.files ?? []).some((file) =>
+        pathsStillRendered.has(dossierPathOwnershipIdentity(mapDossierPathToOutput(file.path)))))
+      : removableDossiers;
     const removalResult = removeExplicitlyRemovedDossierFiles({
       files: verbatimResult1.files,
-      removedDossiers: removedDossiers ?? [],
+      removedDossiers: unmountedDossiers,
       selectedDossiers: selectedDossiers ?? [],
       preservedDossiers: effectivePreservedDossiers,
     });
@@ -510,7 +527,7 @@ export function mergeGeneratedProjectFiles({
       devLogAppend("in-progress", {
         type: "dossier-files-removed",
         chatId,
-        removedDossierIds: (removedDossiers ?? []).map((dossier) => dossier.id),
+        removedDossierIds: unmountedDossiers.map((dossier) => dossier.id),
         removedPaths: removalResult.removedPaths,
       });
     }
