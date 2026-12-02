@@ -209,7 +209,7 @@ export async function runQualityGateChecks(params: {
 
   const filesJson = Object.fromEntries(
     params.files
-      .filter((file) => isSafeRelativePath(file.name))
+      .filter((file) => file.content != null && isSafeRelativePath(file.name))
       .map((file) => [file.name, file.content]),
   );
   // An omitted or duplicate file can change how a project should be checked.
