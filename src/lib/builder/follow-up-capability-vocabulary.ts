@@ -400,6 +400,34 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
     ],
   },
   {
+    capability: "record-csv-export",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:csv[-\s]?export(?:en)?|(?:exportera|ladda\s+ned)\s+[^.!?]{1,60}\s+(?:som|till)\s+(?:en\s+)?csv|export\s+[^.!?]{1,60}\s+(?:as|to)\s+csv)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "password-requirements",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:(?:visa|förklara)\s+[^.!?]{0,40}lösenordskrav(?:en)?|(?:show|display)\s+[^.!?]{0,40}password\s+requirements)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "product-comparison",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:produktjämförelse(?:n)?|jämför(?:a)?\s+(?:(?:två|valda)\s+)?(?:produkter(?:na)?|varor(?:na)?)|product[-\s]?compar(?:e|ison)|compare\s+(?:two\s+)?products)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "local-text-draft",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:lokal(?:t|a)?\s+(?:text)?utkast(?:et)?|spara\s+[^.!?]{0,35}utkast\s+(?:lokalt|i\s+webbläsaren)|local(?:ly)?\s+text\s+draft|save\s+[^.!?]{0,35}draft\s+(?:locally|in\s+the\s+browser))(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
     capability: "command-palette",
     patterns: [
       // `[-\s+]?` so the literal "cmd+k" / "ctrl+k" spellings match too
