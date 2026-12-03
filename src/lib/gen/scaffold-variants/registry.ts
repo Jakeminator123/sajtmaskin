@@ -3,7 +3,9 @@ import path from "node:path";
 
 import { getScaffoldIds } from "../scaffolds/registry";
 import type { ScaffoldId } from "../scaffolds/types";
+import { getDesignLook } from "@/lib/builder/design-looks";
 import { deepFreeze } from "@/lib/utils/deep-freeze";
+import { inheritLookThemeTokens } from "./variant-look";
 import type {
   FontPairing,
   ScaffoldVariant,
@@ -121,6 +123,13 @@ function parseVariant(filePath: string, expectedScaffoldId: ScaffoldId): Scaffol
     );
   }
 
+  const lookId = readString(raw.lookId);
+  const look = lookId ? getDesignLook(lookId) : null;
+  if (lookId && !look) {
+    throw new Error(`[scaffold-variants] ${filePath} lookId=${lookId} is not a known look.`);
+  }
+  const ownThemeTokens = readThemeTokens(raw.themeTokens);
+
   return {
     id,
     scaffoldId,
@@ -132,7 +141,10 @@ function parseVariant(filePath: string, expectedScaffoldId: ScaffoldId): Scaffol
     colorMode: colorMode as ScaffoldVariant["colorMode"],
     promptHints: readStringArray(raw.promptHints),
     signaturePatterns: readSignaturePatterns(raw.signaturePatterns),
-    themeTokens: readThemeTokens(raw.themeTokens),
+    themeTokens: look
+      ? inheritLookThemeTokens(ownThemeTokens, look, colorMode as ScaffoldVariant["colorMode"])
+      : ownThemeTokens,
+    ...(look && { lookId: look.id }),
     sourceTemplateIds: readStringArray(raw.sourceTemplateIds),
     ...(Array.isArray(raw.optionalDossierIds) && { optionalDossierIds: readStringArray(raw.optionalDossierIds) }),
     default: Boolean(raw.default),

@@ -57,6 +57,7 @@
   },
   "default": false,
   "description": "Passar AI-plattformar, säkerhetsprodukter och deeptech-verktyg med modulär appkänsla. Visuellt särskiljs den av svart rymdbakgrund, cyan–violett–magenta neural glow, cirkulära sigillmotiv och kontrollrums-kort med teknisk precision.",
+  "lookId": "look-nova-neon",
   "themeTokens": {
     "background": "oklch(0.12 0.035 265)",
     "foreground": "oklch(0.96 0.018 250)",

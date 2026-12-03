@@ -137,6 +137,12 @@ Kodfält och paletter ägs av `src/lib/builder/theme-presets.ts` och
 variantens `themeTokens`. Använd UI-etiketterna i buildern; döp inte om
 persisterade token- eller kluster-id:n utifrån ordlistan.
 
+**Look** (`look-*`) är ett färdigt utseende i "Sidans utseende": en shadcn-stil
+(Vega, Nova, Maia, Lyra, Mira, Luma, Sera eller Rhea) + basfärg + typsnittspar
++ färger. Ägs av `src/lib/builder/design-looks.ts` och färdas i samma fält som
+färgvalet (`designTheme`). Ett färgkluster äger bara färg; ett look äger även
+radie, typsnitt och stilens täthet. Look-id:n är persisterade — döp inte om dem.
+
 ## Aktuella runtime-kataloger — läs genererat
 
 | Fråga | Läs här |

@@ -658,3 +658,72 @@ describe("finalizeOrchestrationPrompts variant inspiration", () => {
     expect(merged.variantTemplateId).not.toBe("stale-init-template");
   });
 });
+
+describe("Byggval look (look-* in designThemePreset)", () => {
+  const init = {
+    prompt: "En hemsida för en liten vinbar i Malmö",
+    buildIntent: "website" as const,
+    generationMode: "init" as const,
+    scaffoldMode: "manual" as const,
+    scaffoldId: "landing-page",
+    variantHintId: "warm-local",
+    embeddingScaffoldMatch: false,
+    capabilities: noCapabilities,
+  };
+
+  async function finalizeInit(overrides: Record<string, unknown> = {}) {
+    const input = { ...init, ...overrides };
+    return finalizeOrchestrationPrompts(await resolveOrchestrationBase(input), input);
+  }
+
+  it("locks the look's palette, radius and font pair on init", async () => {
+    const { DESIGN_LOOKS } = await import("@/lib/builder/design-looks");
+    const sera = DESIGN_LOOKS["look-sera"];
+    const { engineSystemPrompt } = await finalizeInit({
+      designThemePreset: "look-sera",
+      colorModeHint: "dark",
+      brief: { visualDirection: { typography: { headings: "Lora", body: "Karla" } } },
+    });
+    expect(engineSystemPrompt).toContain("## Locked Color Palette");
+    expect(engineSystemPrompt).toContain("(Redaktionell & elegant)");
+    expect(engineSystemPrompt).toContain(`--color-background: ${sera.dark.background}`);
+    expect(engineSystemPrompt).toContain("## Locked Look");
+    expect(engineSystemPrompt).toContain("`--radius: 0.25rem`");
+    expect(engineSystemPrompt).toContain('import { Playfair_Display, Inter } from "next/font/google"');
+    // One font pair in the whole prompt: the brief's own pair is replaced, not left to compete.
+    expect(engineSystemPrompt).toContain("headings Playfair Display, body Inter");
+    expect(engineSystemPrompt).not.toContain("Lora");
+    expect(engineSystemPrompt).not.toContain("Karla");
+    expect(engineSystemPrompt).toContain("Radius, typography and spacing come from the Locked Look block below");
+  });
+
+  it("keeps the customer's own typeface over the look's pair", async () => {
+    const { engineSystemPrompt } = await finalizeInit({
+      prompt: "En hemsida för en liten vinbar i Malmö. Använd typsnittet Lato i rubrikerna.",
+      designThemePreset: "look-sera",
+      colorModeHint: "light",
+    });
+    expect(engineSystemPrompt).toContain("## Locked Look");
+    expect(engineSystemPrompt).toContain("`--radius: 0.25rem`");
+    expect(engineSystemPrompt).not.toContain("Playfair_Display");
+  });
+
+  /** Same rule as the palette: the look is baked into the project after init. */
+  it("does not re-assert the look on a follow-up", async () => {
+    const { engineSystemPrompt } = await finalizeFollowUp({ designThemePreset: "look-sera" });
+    expect(engineSystemPrompt).not.toContain("## Locked Look");
+    expect(engineSystemPrompt).not.toContain("## Locked Color Palette");
+    expect(engineSystemPrompt).toContain("- **Internal theme preset:** look-sera");
+  });
+
+  it("renders the same init prompt for Auto, `off` and an unknown look id", async () => {
+    const auto = (await finalizeInit()).engineSystemPrompt;
+    expect(auto).not.toContain("## Locked Look");
+    const unknown = (await finalizeInit({ designThemePreset: "look-finns-inte" })).engineSystemPrompt;
+    expect(unknown).not.toContain("## Locked Look");
+    expect(unknown).not.toContain("## Locked Color Palette");
+    expect(unknown.replace("- **Internal theme preset:** look-finns-inte\n", "")).toContain(
+      auto.slice(auto.indexOf("## Scaffold Variant"), auto.indexOf("## Scaffold Variant") + 400),
+    );
+  });
+});

@@ -7,14 +7,14 @@ import { formatCustomerContactOrderForPrompt } from "@/lib/builder/customer-cont
 import { formatCustomerIntentForPrompt } from "@/lib/builder/customer-intent";
 import { formatVersionDesignPlan } from "../build-spec/design-plan";
 import type { BuildIntent } from "@/lib/builder/build-intent";
-import { applyBriefColorPalette } from "@/lib/builder/brief-build-choices";
+import { applyBriefColorPalette, applyBriefTypography } from "@/lib/builder/brief-build-choices";
 import {
   normalizeDesignTheme,
   getThemeColors,
+  getDesignThemeLabel,
   resolveThemePalette,
-  THEME_CLUSTERS,
-  type ThemeClusterId,
 } from "@/lib/builder/theme-presets";
+import { getDesignLook } from "@/lib/builder/design-looks";
 import {
   buildVariantTemplateReferenceAttachments,
   getVariantById,
@@ -46,6 +46,7 @@ import {
   composeEngineSystemPrompt,
   type DynamicContextOptions,
 } from "../system-prompt";
+import { customerDirectedTypography } from "../system-prompt/init-variant";
 import { filterRemovedCapabilitiesFromBriefSummary } from "../capability-removal";
 import { variantTemplateImageInSentPayload } from "../request-metadata";
 import { resolveVariantTemplateAddendum } from "../scaffold-variants/variant-template-addendum";
@@ -349,13 +350,27 @@ export async function finalizeOrchestrationPrompts(
         })
       : null;
   const lockedColorPaletteLabel = lockedColorPalette
-    ? (THEME_CLUSTERS[normalizedDesignTheme as ThemeClusterId]?.label ?? null)
+    ? getDesignThemeLabel(normalizedDesignTheme)
     : null;
+  // A look (`look-*` in the same field) also owns radius, typography and the
+  // shadcn style's density. INIT ONLY for the same reason as the palette: the
+  // look is baked into `app/globals.css` and `app/layout.tsx` after the first
+  // build, and re-asserting it on a follow-up would undo the user's own edits.
+  // Unlike the palette it does not depend on Färgläge, so it also renders when
+  // the brief's surfaces carry the light/dark decision.
+  const designLook = resolvedMode === "init" ? getDesignLook(normalizedDesignTheme) : null;
 
   const colorThemeOverride = resolvedMode === "init"
     ? lockedColorPalette ?? getThemeColors(normalizedDesignTheme) ?? themeColors
     : themeColors;
-  const effectiveBrief = applyBriefColorPalette(brief, resolvedMode === "init" ? colorThemeOverride : null);
+  const lookFonts = designLook && !customerDirectedTypography({
+    userPrompt: designRequest || input.prompt,
+    buildSpec: base.buildSpec,
+  }) ? designLook.fonts : null;
+  const effectiveBrief = applyBriefTypography(
+    applyBriefColorPalette(brief, resolvedMode === "init" ? colorThemeOverride : null),
+    lookFonts,
+  );
   const variantChangedAfterBrief = Boolean(
     brief && (!followingUp || variantLockReleased) && input.variantBriefCandidateIds?.length &&
     (briefVariantId ? briefVariantId !== resolvedVariant?.id :
@@ -377,6 +392,7 @@ export async function finalizeOrchestrationPrompts(
     designThemePreset,
     lockedColorPalette,
     lockedColorPaletteLabel,
+    designLook,
     designReferences,
     mediaCatalog,
     buildSpec: base.buildSpec,

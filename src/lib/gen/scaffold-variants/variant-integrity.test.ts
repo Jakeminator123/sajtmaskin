@@ -15,7 +15,14 @@ import { describe, expect, it } from "vitest";
 
 import { getScaffoldIds } from "@/lib/gen/scaffolds/registry";
 import { SCAFFOLD_OFF_BASELINE_ID } from "@/lib/gen/scaffolds/types";
+import { getDesignLook } from "@/lib/builder/design-looks";
+import {
+  WCAG_AA_NORMAL_TEXT,
+  contrastRatio,
+  parseCssColor,
+} from "@/lib/gen/autofix/rules/color-contrast";
 import { computeExtractorSha256 } from "./extractor-fingerprint";
+import { getVariantById } from "./registry";
 import { parseVariantTemplateAddendaRegistry } from "./variant-template-addendum";
 import { validateVariantTemplateReferences } from "./variant-template-reference-integrity";
 
@@ -34,6 +41,9 @@ const TEMPLATE_ADDENDA_PATH = path.join(ROOT, "config", "variant-template-addend
 type RawVariant = {
   id?: string;
   scaffoldId?: string;
+  lookId?: string;
+  colorMode?: string;
+  themeTokens?: Record<string, string>;
   default?: boolean;
   sourceTemplateIds?: string[];
   signaturePatterns?: {
@@ -90,6 +100,72 @@ function collectDefaultVariantIds(
 describe("scaffold-variant integrity", () => {
   it("finds at least one variant (sanity)", () => {
     expect(variantFiles.length).toBeGreaterThan(0);
+  });
+
+  /**
+   * `lookId` (2026-12-03): en variant får ärva tokens från ett look. Grinden
+   * kräver att looket finns, att variantens egna tokens överlever ordagrant,
+   * att resultatet är en komplett palett, och att varje textpar klarar WCAG AA
+   * — annars kan ett ärvt `primaryForeground` hamna på variantens egen
+   * `primary` och ge oläsliga knappar.
+   */
+  it("every lookId resolves to a look and yields a complete, readable palette", () => {
+    const withLook = variantFiles.filter(({ variant }) => variant.lookId !== undefined);
+    expect(withLook.length, "minst en variant ska använda lookId, annars är grinden tom").toBeGreaterThan(0);
+    const problems: string[] = [];
+    for (const { relPath, variant } of withLook) {
+      const look = getDesignLook(variant.lookId);
+      if (!look) {
+        problems.push(`${relPath}: okänt lookId ${variant.lookId}`);
+        continue;
+      }
+      const loaded = getVariantById(variant.scaffoldId as never, String(variant.id));
+      const tokens = loaded?.themeTokens;
+      if (!loaded || !tokens) {
+        problems.push(`${relPath}: laddades inte ur registret`);
+        continue;
+      }
+      expect(loaded.lookId).toBe(look.id);
+      for (const [key, value] of Object.entries(variant.themeTokens ?? {})) {
+        if (tokens[key as keyof typeof tokens] !== value) problems.push(`${relPath}: egen token ${key} skrevs över`);
+      }
+      const required = [
+        "background", "foreground", "card", "cardForeground", "primary", "primaryForeground",
+        "secondary", "secondaryForeground", "muted", "mutedForeground", "accent",
+        "accentForeground", "border", "ring", "radius",
+      ] as const;
+      for (const key of required) {
+        if (!tokens[key]) problems.push(`${relPath}: saknar ${key} efter arv`);
+      }
+      for (const [text, surface] of [
+        ["foreground", "background"], ["cardForeground", "card"],
+        ["primaryForeground", "primary"], ["secondaryForeground", "secondary"],
+        ["accentForeground", "accent"], ["mutedForeground", "background"],
+        ["mutedForeground", "card"], ["mutedForeground", "muted"],
+      ] as const) {
+        const a = parseCssColor(tokens[text] ?? "");
+        const b = parseCssColor(tokens[surface] ?? "");
+        if (!a || !b) {
+          problems.push(`${relPath}: ${text}/${surface} går inte att tolka`);
+          continue;
+        }
+        const ratio = contrastRatio(a, b);
+        if (ratio < WCAG_AA_NORMAL_TEXT) {
+          problems.push(`${relPath}: ${text} på ${surface} = ${ratio.toFixed(2)}`);
+        }
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it("a variant without lookId keeps exactly its own theme tokens", () => {
+    const plain = variantFiles.filter(({ variant }) => variant.lookId === undefined);
+    expect(plain.length).toBeGreaterThan(30);
+    for (const { relPath, variant } of plain) {
+      const loaded = getVariantById(variant.scaffoldId as never, String(variant.id));
+      expect(loaded?.lookId, relPath).toBeUndefined();
+      expect(loaded?.themeTokens ?? {}, relPath).toEqual(variant.themeTokens ?? {});
+    }
   });
 
   it("every sourceTemplateIds entry resolves to a real v0-mall in the Blob manifest", () => {
