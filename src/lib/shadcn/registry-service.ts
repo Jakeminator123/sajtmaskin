@@ -60,7 +60,6 @@ export interface ComponentItem {
   category: string;
   type: "block" | "component";
   lightImageUrl?: string;
-  darkImageUrl?: string;
   previewKind?: ComponentPreviewKind;
   iconKey?: ComponentPreviewKind;
   usageHint?: string;
@@ -456,8 +455,6 @@ export async function getRegistryItemsByCategory(
       type: kind,
       lightImageUrl:
         kind === "block" ? buildAvailablePreviewImageUrl(item.name, "light", style) : undefined,
-      darkImageUrl:
-        kind === "block" ? buildAvailablePreviewImageUrl(item.name, "dark", style) : undefined,
       previewKind: componentMetadata?.previewKind,
       iconKey: componentMetadata?.iconKey,
       usageHint: componentMetadata?.usageHint,

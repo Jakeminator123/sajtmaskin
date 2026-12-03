@@ -11,6 +11,8 @@ import {
 import { isUsableRegistryItem } from "@/lib/shadcn/registry-service";
 
 export type CommunityIndexClientQuery = {
+  /** Bläddringsbart register (standard `@shadcnblocks`). */
+  namespace?: string;
   q?: string;
   category?: string;
   limit?: number;
@@ -21,7 +23,7 @@ export async function fetchCommunityIndexPage(
   query: CommunityIndexClientQuery = {},
 ): Promise<CommunityIndexPage> {
   const params = new URLSearchParams();
-  params.set("namespace", SHADCNBLOCKS_NAMESPACE);
+  params.set("namespace", query.namespace ?? SHADCNBLOCKS_NAMESPACE);
   if (query.q?.trim()) params.set("q", query.q.trim());
   if (query.category?.trim()) params.set("category", query.category.trim());
   if (query.cursor?.trim()) params.set("cursor", query.cursor.trim());

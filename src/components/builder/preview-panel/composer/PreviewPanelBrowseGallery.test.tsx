@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PreviewPanelBrowseGallery } from "./PreviewPanelBrowseGallery";
 import type { ComponentCategory } from "@/lib/shadcn/registry-service";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
+import { buildShadcnAddCommand } from "@/lib/shadcn/registry-descriptors";
 
 /** Insättning där sändvägen faktiskt startade en generation. */
 const STARTED_OUTCOME: SendMessageOutcome = { status: "started", via: "stream" };
@@ -42,7 +43,6 @@ const BLOCK_CATEGORIES: ComponentCategory[] = [
         category: "authentication",
         type: "block",
         lightImageUrl: "https://ui.example/login-01-light.png",
-        darkImageUrl: "https://ui.example/login-01-dark.png",
       },
       {
         name: "signup-01",
@@ -428,7 +428,7 @@ describe("PreviewPanelBrowseGallery", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Marknadsblock$/ }));
     await waitFor(() => screen.getByText("Hero 1 - Split hero"));
-    expect(fetchCommunityIndexPage).toHaveBeenCalled();
+    expect(fetchCommunityIndexPage).toHaveBeenCalledWith(expect.objectContaining({ namespace: "@shadcnblocks" }));
     const marketCard = screen.getByText("Hero 1 - Split hero").closest("button")!;
     expect(within(marketCard).queryByRole("img")).toBeNull();
     expect(within(marketCard).getByTestId("registry-thumbnail-kind-layout")).toBeTruthy();
@@ -443,10 +443,28 @@ describe("PreviewPanelBrowseGallery", () => {
           registry: "@shadcnblocks",
           title: "Hero 1 - Split hero",
           origin: "browse",
-          addCommand: "npx shadcn@latest add @shadcnblocks/hero1",
+          addCommand: buildShadcnAddCommand("@shadcnblocks", "hero1"),
         }),
       ),
     );
+  });
+
+  it("marknadsblock utan bild får kategorins wireframe", async () => {
+    fetchCommunityIndexPage.mockResolvedValue({
+      namespace: "@shadcnblocks",
+      total: 1,
+      categories: [{ id: "pricing", label: "Pricing", count: 1 }],
+      items: [{ name: "split7", type: "registry:block", title: "Split 7", description: "", category: "pricing" }],
+      nextCursor: null,
+    });
+    render(<PreviewPanelBrowseGallery />);
+    await waitFor(() => screen.getByText("Login 01"));
+
+    fireEvent.click(screen.getByRole("button", { name: /^Marknadsblock$/ }));
+    await waitFor(() => screen.getByText("Split 7"));
+
+    const card = screen.getByText("Split 7").closest("button")!;
+    expect(card.querySelector('[data-wireframe-kind="pricing"]')).not.toBeNull();
   });
 
   it("en föråldrad Visa fler nollar inte spinnern för en nyare hämtning", async () => {
