@@ -1401,9 +1401,10 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       getEngineChatByIdForRequest.mockResolvedValue({
         id: "chat_1", project_id: "app_proj_1", scaffold_id: "landing-page", messages: [],
       });
-      getVersionsByChat.mockResolvedValueOnce([{
+      const baseVersion = {
         id: "ref-base", chat_id: "chat_1", message_id: null, files_revision: "a".repeat(32), lifecycle_stage: "design",
-      }]);
+      };
+      getVersionsByChat.mockResolvedValueOnce([baseVersion]);
       resolveFollowUpPreviousBase.mockResolvedValue({
         versionId: "ref-base", filesRevision: "a".repeat(32), selectedDossierEnvKeys: [], files: [{
           path: "app/priser/page.tsx", content: "export default function Page(){return <main/>}", language: "tsx",
