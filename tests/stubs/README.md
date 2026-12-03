@@ -2,7 +2,7 @@
 
 Handskrivna providerfalsker för **det här repots** dossier-tester och typecheck. Inte en lokal körningsdump, och inte Sajtmaskins produktion.
 
-`@clerk/nextjs`, `@calcom/embed-react`, `matter-js`, `@xyflow/react`, `maplibre-gl`, `react-compare-slider`, `react-markdown` och `qrcode.react` tillhör _genererade_ användarsajter (Byggblocken `clerk-auth`, `calcom-booking`, `matter-physics-2d`, `xyflow-spatial-canvas` respektive `maplibre-map`). Sajtmaskin själv har inte paketen installerade. Därför aliasar `tsconfig.json` och `vitest.config.ts` importerna hit, så dossier-komponenttester kan resolva utan riktiga SDK:er.
+`@clerk/nextjs`, `@calcom/embed-react`, `matter-js`, `@xyflow/react`, `maplibre-gl`, `react-compare-slider` och `qrcode.react` tillhör _genererade_ användarsajter (Byggblocken `clerk-auth`, `calcom-booking`, `matter-physics-2d`, `xyflow-spatial-canvas`, `maplibre-map`, `before-after-slider` respektive `qr-code`). Sajtmaskin själv har inte paketen installerade. Därför aliasar `tsconfig.json` och `vitest.config.ts` importerna hit, så dossier-komponenttester kan resolva utan riktiga SDK:er.
 
 | Yta                                       | Vad som körs                                                            |
 | ----------------------------------------- | ----------------------------------------------------------------------- |

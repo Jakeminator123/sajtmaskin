@@ -80,6 +80,38 @@ Preview, guest-imagens warm-lager och deploy använder samma träd:
 - En import av ett baspaket ändrar inte basens exakta pin, så ett projekt utan
   extra paket får samma bytes och samma fingeravtryck som warm-lagret.
 
+## Baslinje och funktionsbundna paket
+
+Regeln för genererade sajter:
+
+- **Baslinjen** (`PACKAGE_JSON`) innehåller det varje sajt behöver. Varje nytt
+  baspaket gör alla installationer tyngre och kräver ny guest-image, så
+  baslinjen växer bara när i stort sett alla sajter använder paketet.
+- **Allt annat är bundet till en funktion.** Paketet följer med en dossier och
+  installeras först när kunden har beställt funktionen. Versionen kommer ur
+  `KNOWN_PACKAGES` i `src/lib/gen/autofix/dep-completer.ts`, och
+  `npm run dossiers:validate-all` kräver ett deterministiskt intervall för
+  varje dossierberoende.
+- Ett paket som bara en funktion använder flyttas inte in i baslinjen för att
+  spara en installation; förvärmningen (`preview-prewarm`) tar i stället med de
+  valda dossierernas paket.
+
+Fristående dossierer som tillkom den 3 december 2026:
+
+| Dossier | Funktion | Paket | Källa för versionen |
+|---|---|---|---|
+| `theme-toggle` | `theme-toggle` | `next-themes` | baslinjens pin |
+| `motion-reveal` | `motion` | `framer-motion` | baslinjens pin |
+| `data-table` | `data-table` | `@tanstack/react-table` | baslinjens pin |
+| `markdown-content` | `markdown-content` | `react-markdown`, `remark-gfm` | `KNOWN_PACKAGES` sedan tidigare |
+| `before-after-slider` | `before-after-slider` | `react-compare-slider` `^3.1.0` | ny, inte kontrollerad mot npm |
+| `qr-code` | `qr-code` | `qrcode.react` `^4.2.0` | ny, inte kontrollerad mot npm |
+
+De två nya intervallen skrevs i en miljö utan nät. Kör
+`npm run dossiers:check-dependencies:registry` och `npm run baseline-deps:verify`
+(gäller även baslinjens nya `tw-animate-css` 1.4.0) innan ändringen når
+produktion.
+
 ## Playwright — två spår
 
 `playwright` och `@playwright/test` måste ha exakt samma version; annars laddar

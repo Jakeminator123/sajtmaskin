@@ -579,6 +579,13 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
       /(?<![\p{L}\p{N}_])(?:markdown(?:[-\s]?(?:innehåll(?:et)?|text(?:er|erna)?|filer(?:na)?|content|files?|artiklar(?:na)?|articles?))?|md[-\s]?filer(?:na)?)(?![\p{L}\p{N}_])/iu,
     ],
   },
+  {
+    capability: "qr-code",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:qr[-\s]?kod(?:en|er|erna)?|qr[-\s]?codes?)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
   // `cms` left the vocabulary 2026-09-02 with the parked sanity-cms dossier
   // (sole provider). A capability without a backing dossier selects nothing,
   // so detecting it would only mute a freehand-able content surface.

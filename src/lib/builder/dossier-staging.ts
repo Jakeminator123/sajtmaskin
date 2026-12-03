@@ -122,6 +122,7 @@ const STAGING_BY_ID: Record<string, DossierStagingSpec> = {
   "data-table": GENERIC_PLACEMENT,
   "markdown-content": GENERIC_PLACEMENT,
   "before-after-slider": GENERIC_PLACEMENT,
+  "qr-code": GENERIC_PLACEMENT,
   "content-comparison": GENERIC_PLACEMENT,
   "playable-piano": GENERIC_PLACEMENT,
   // Progress is tied to its article, so a separate page is not a suitable choice.

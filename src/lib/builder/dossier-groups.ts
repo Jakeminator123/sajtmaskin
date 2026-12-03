@@ -119,6 +119,7 @@ const CAPABILITY_TO_GROUP_ID: Record<string, DossierGroupId> = {
   "data-table": "data-content",
   "markdown-content": "data-content",
   "before-after-slider": "media",
+  "qr-code": "contact",
   analytics: "ops",
 };
 

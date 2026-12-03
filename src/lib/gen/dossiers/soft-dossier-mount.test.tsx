@@ -66,6 +66,7 @@ const MOUNTED: Record<string, string> = {
   "product-comparison/components/product-comparison.tsx": "denna fil",
   "record-csv-export/components/record-csv-export.tsx": "denna fil",
   "before-after-slider/components/before-after-slider.tsx": "before-after-slider-dossier.test.tsx",
+  "qr-code/components/qr-code.tsx": "qr-code-dossier.test.tsx",
   "data-table/components/data-table.tsx": "data-table-dossier.test.tsx",
   "motion-reveal/components/motion-primitives.tsx":
     "motion-reveal-dossier.test.tsx + motion-reveal-reduced-motion.test.tsx",

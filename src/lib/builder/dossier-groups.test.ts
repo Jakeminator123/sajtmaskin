@@ -102,6 +102,7 @@ describe("resolveDossierGroup", () => {
       "data-table": "data-content",
       "markdown-content": "data-content",
       "before-after-slider": "media",
+      "qr-code": "contact",
       analytics: "ops",
     };
 
