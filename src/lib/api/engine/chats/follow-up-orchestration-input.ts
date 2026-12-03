@@ -28,7 +28,6 @@ export interface BuildFollowUpOrchestrationInputParams {
     ParsedChatRequestMeta,
     | "brief"
     | "themeColors"
-    | "palette"
     | "designThemePreset"
     | "scaffoldMode"
     | "scaffoldId"
@@ -243,7 +242,6 @@ export function buildFollowUpOrchestrationInput(
     variantBriefCandidateIds: params.parsedMeta.variantBriefCandidateIds,
     themeColors: params.parsedMeta.themeColors,
     imageGenerations: params.resolvedImageGenerations,
-    componentPalette: params.parsedMeta.palette,
     designThemePreset: params.parsedMeta.designThemePreset,
     designReferences: params.designReferences,
     requestAttachments: params.requestAttachments,

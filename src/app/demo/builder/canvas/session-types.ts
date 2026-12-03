@@ -8,7 +8,6 @@ export type CanvasRequest = {
   scaffoldId?: string;
   variantId?: string;
   dossierIds?: string[];
-  paletteModules?: string[];
 };
 
 export type CanvasResult = {

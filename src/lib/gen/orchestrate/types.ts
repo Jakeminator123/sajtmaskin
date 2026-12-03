@@ -5,7 +5,6 @@
 import type { CustomerIntent } from "@/lib/builder/customer-intent";
 import type { BuildIntent, BuildMethod } from "@/lib/builder/build-intent";
 import type { PromptStrategyMeta } from "@/lib/builder/prompt-orchestration";
-import type { PaletteState } from "@/lib/builder/palette";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
 import type { CapabilitySpecificityTier } from "@/lib/builder/follow-up-capability-detection";
 import type { Tier3BuildSpec } from "@/lib/integrations/tier3-build-spec";
@@ -142,7 +141,6 @@ export interface OrchestrationInput {
   brief?: Record<string, unknown> | null;
   themeColors?: ThemeColors | null;
   imageGenerations?: boolean;
-  componentPalette?: PaletteState | null;
   designThemePreset?: string | null;
   designReferences?: DesignReferenceAsset[];
   /**

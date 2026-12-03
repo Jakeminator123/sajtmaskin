@@ -6,7 +6,6 @@ import { getF2MutedIntegrationCapabilities } from "../gen/dossiers/f2-mute";
 import { getAllDossiers } from "../gen/dossiers/registry";
 import { dossierRequiresF3 } from "../gen/dossiers/types";
 import { resolveScaffoldSerializeMode } from "../gen/scaffolds/serialize";
-import { buildComponentPaletteProbe } from "./component-palette";
 import { buildPackageInventory } from "./package-inventory";
 import { buildInitCatalog } from "./init-catalog";
 import {
@@ -34,7 +33,6 @@ export function buildInitSheet() {
     templateExamples: getTemplateDecisionExamples(),
     budgetExample: getBudgetExample(),
     portfolioPromptExample: getPortfolioPromptExample(),
-    defaultComponentPalette: buildComponentPaletteProbe(),
     componentModules: Array.from(modules, ([path, names]) => ({ path, names })).sort((a, b) =>
       a.path.localeCompare(b.path, "en"),
     ),

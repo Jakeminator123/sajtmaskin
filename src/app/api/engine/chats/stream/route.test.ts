@@ -293,7 +293,6 @@ vi.mock("@/lib/gen/request-metadata", async (importOriginal) => ({
   extractComplexityHintFromMeta: () => null,
   extractDesignThemePresetFromMeta: () => null,
   extractPageCountHintFromMeta: () => null,
-  extractPaletteStateFromMeta: () => null,
   extractScaffoldSettingsFromMeta: () => ({
     scaffoldMode: "auto",
     scaffoldId: null,

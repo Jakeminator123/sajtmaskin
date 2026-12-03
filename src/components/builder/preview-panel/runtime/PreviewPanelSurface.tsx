@@ -7,10 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { FileNode, ElementMapItem } from "@/lib/builder/types";
 import { buildJsxElementRegistry, type RegistryMatch } from "@/lib/builder/jsx-element-registry";
 import type { InsertionPoint } from "@/lib/builder/section-analyzer";
-import {
-  PreviewPanelComposerOverlay,
-  PreviewPanelComposerPalette,
-} from "../composer/PreviewPanelComposer";
+import { PreviewPanelComposerOverlay } from "../composer/PreviewPanelComposer";
 import { PreviewPanelAddPanel } from "../composer/PreviewPanelAddPanel";
 import type { ShadcnPlacementPicker } from "@/lib/builder/shadcn-insert";
 import { PreviewPanelChrome } from "./PreviewPanelChrome";
@@ -93,9 +90,7 @@ type PreviewPanelSurfaceProps = {
   codeDrafts: CodeDrafts;
   selectedRegistryLine: number | null;
   composerMode: boolean;
-  addPanelEnabled: boolean;
   placementMode: boolean;
-  composerHistoryBusy: boolean;
   setIsComposerDragging: Dispatch<SetStateAction<boolean>>;
   onShadcnItemInsert?: PreviewPanelProps["onShadcnItemInsert"];
   onPickPlacement?: ShadcnPlacementPicker;
@@ -121,10 +116,6 @@ type PreviewPanelSurfaceProps = {
   handleComposerDrop: (e: DragEvent<HTMLDivElement>) => void | Promise<void>;
   handlePlacementMouseMove: MouseEventHandler<HTMLDivElement>;
   lastComposerActionLabel: string | null;
-  composerUndoStackLength: number;
-  composerRedoStackLength: number;
-  handleComposerUndo: () => void | Promise<void>;
-  handleComposerRedo: () => void | Promise<void>;
   shouldRenderInspectorDev: boolean;
   showPlacementOverlay: boolean;
   showInspectOverlay: boolean;
@@ -212,10 +203,8 @@ export function PreviewPanelSurface(props: PreviewPanelSurfaceProps) {
     codeDrafts,
     selectedRegistryLine,
     composerMode,
-    addPanelEnabled,
     placementMode,
     onPickPlacement,
-    composerHistoryBusy,
     setIsComposerDragging,
     onShadcnItemInsert,
     isLoading,
@@ -240,10 +229,6 @@ export function PreviewPanelSurface(props: PreviewPanelSurfaceProps) {
     handleComposerDrop,
     handlePlacementMouseMove,
     lastComposerActionLabel,
-    composerUndoStackLength,
-    composerRedoStackLength,
-    handleComposerUndo,
-    handleComposerRedo,
     shouldRenderInspectorDev,
     showPlacementOverlay,
     showInspectOverlay,
@@ -396,21 +381,13 @@ export function PreviewPanelSurface(props: PreviewPanelSurfaceProps) {
       ) : (
         <div className="flex min-h-0 flex-1 flex-row overflow-hidden">
           {composerMode ? (
-            addPanelEnabled ? (
-              <PreviewPanelAddPanel
-                disabled={!previewUrl || Boolean(placementMode) || composerHistoryBusy}
-                onDragStart={() => setIsComposerDragging(true)}
-                onDragEnd={() => setIsComposerDragging(false)}
-                onInsertShadcnItem={onShadcnItemInsert}
-                onPickPlacement={onPickPlacement}
-              />
-            ) : (
-              <PreviewPanelComposerPalette
-                disabled={!previewUrl || Boolean(placementMode) || composerHistoryBusy}
-                onDragStart={() => setIsComposerDragging(true)}
-                onDragEnd={() => setIsComposerDragging(false)}
-              />
-            )
+            <PreviewPanelAddPanel
+              disabled={!previewUrl || Boolean(placementMode)}
+              onDragStart={() => setIsComposerDragging(true)}
+              onDragEnd={() => setIsComposerDragging(false)}
+              onInsertShadcnItem={onShadcnItemInsert}
+              onPickPlacement={onPickPlacement}
+            />
           ) : null}
           <div className="relative min-h-0 min-w-0 flex-1">
             <PreviewSurface
@@ -442,11 +419,6 @@ export function PreviewPanelSurface(props: PreviewPanelSurfaceProps) {
                   onDrop={(ev) => void handleComposerDrop(ev)}
                   onMouseMove={handlePlacementMouseMove}
                   lastActionLabel={lastComposerActionLabel}
-                  canUndo={composerUndoStackLength > 0}
-                  canRedo={composerRedoStackLength > 0}
-                  historyBusy={composerHistoryBusy}
-                  onUndo={() => void handleComposerUndo()}
-                  onRedo={() => void handleComposerRedo()}
                 />
               ) : null}
               {shouldRenderInspectorDev ? (

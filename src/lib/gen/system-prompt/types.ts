@@ -7,7 +7,6 @@
  */
 
 import type { BuildIntent } from "@/lib/builder/build-intent";
-import type { PaletteState } from "@/lib/builder/palette";
 import type { ThemeColors, ThemePalette } from "@/lib/builder/theme-presets";
 import type { BuildSpec } from "../build-spec";
 import type { PreGenerationContractContext } from "../contract/pre-generation-contracts";
@@ -124,7 +123,6 @@ export interface DynamicContextOptions {
   tier3BuildSpec?: Tier3BuildSpec | null;
   /** Explicit providers approved for addition in the current F3 round. */
   tier3ApprovedProviders?: readonly string[] | null;
-  componentPalette?: PaletteState | null;
   designThemePreset?: string | null;
   /**
    * Byggval "Färg": full surface palette for the chosen cluster, already resolved

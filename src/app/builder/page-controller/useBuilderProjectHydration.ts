@@ -4,14 +4,9 @@ import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { useEffect, useRef } from "react";
 import type { ReadonlyURLSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import {
-  getDefaultPaletteState,
-  normalizePaletteState,
-  type PaletteState,
-} from "@/lib/builder/palette";
 import type { ChatMessage } from "@/lib/builder/types";
 import { DEFAULT_PROJECT_NAME } from "@/lib/builder/project-name-suggestion";
-import { getProject, saveProjectData } from "@/lib/projects/project-client";
+import { getProject } from "@/lib/projects/project-client";
 import { debugLog } from "@/lib/utils/debug";
 import type { BuilderEntryKind } from "../builder-entry";
 import { asRecord, parsePreviewOverride } from "../builder-page-preview-helpers";
@@ -24,12 +19,9 @@ type Params = {
   forceNew: boolean;
   hasEntryParams: boolean;
   isAuthLoading: boolean;
-  paletteState: PaletteState;
   projectParam: string | null;
   autoProjectInitRef: MutableRefObject<boolean>;
-  lastPaletteSavedRef: MutableRefObject<string | null>;
   lastProjectIdRef: MutableRefObject<string | null>;
-  paletteLoadedRef: MutableRefObject<boolean>;
   router: { replace: (url: string) => void };
   searchParams: ReadonlyURLSearchParams;
   setAppProjectId: Dispatch<SetStateAction<string | null>>;
@@ -37,7 +29,6 @@ type Params = {
   setAuthModalReason: Dispatch<SetStateAction<"builder" | "save" | "generation" | "refine" | null>>;
   setClearedPreviewVersionId: Dispatch<SetStateAction<string | null>>;
   setEntryIntentActive: Dispatch<SetStateAction<boolean>>;
-  setPaletteState: Dispatch<SetStateAction<PaletteState>>;
   setServerProjectChatId: Dispatch<SetStateAction<string | null>>;
   setServerProjectDemoUrl: Dispatch<SetStateAction<string | null>>;
   setServerProjectMessages: Dispatch<SetStateAction<ChatMessage[]>>;
@@ -58,12 +49,9 @@ export function useBuilderProjectHydration({
   forceNew,
   hasEntryParams,
   isAuthLoading,
-  paletteState,
   projectParam,
   autoProjectInitRef,
-  lastPaletteSavedRef,
   lastProjectIdRef,
-  paletteLoadedRef,
   router,
   searchParams,
   setAppProjectId,
@@ -71,7 +59,6 @@ export function useBuilderProjectHydration({
   setAuthModalReason,
   setClearedPreviewVersionId,
   setEntryIntentActive,
-  setPaletteState,
   setServerProjectChatId,
   setServerProjectDemoUrl,
   setServerProjectMessages,
@@ -195,9 +182,6 @@ export function useBuilderProjectHydration({
   useEffect(() => {
     if (!appProjectId) {
       setAppProjectName(null);
-      setPaletteState(getDefaultPaletteState());
-      paletteLoadedRef.current = false;
-      lastPaletteSavedRef.current = null;
       lastProjectIdRef.current = null;
       setServerProjectChatId(null);
       setServerProjectMessages([]);
@@ -222,18 +206,6 @@ export function useBuilderProjectHydration({
       .then((result) => {
         if (!isActive) return;
         setAppProjectName(result.project?.name ?? null);
-        const nextPalette = normalizePaletteState(result.data?.meta?.palette);
-        const defaultPalette = getDefaultPaletteState();
-        setPaletteState((prev) => {
-          const isNewProject = previousProjectId !== null && previousProjectId !== appProjectId;
-          if (nextPalette.selections.length === 0) {
-            if (!isNewProject && prev.selections.length > 0) return prev;
-            return defaultPalette;
-          }
-          return nextPalette;
-        });
-        paletteLoadedRef.current = true;
-
         const serverChatId =
           typeof result.data?.chat_id === "string" && result.data.chat_id.trim().length > 0
             ? result.data.chat_id.trim()
@@ -270,9 +242,6 @@ export function useBuilderProjectHydration({
   }, [
     appProjectId,
     setAppProjectName,
-    setPaletteState,
-    paletteLoadedRef,
-    lastPaletteSavedRef,
     lastProjectIdRef,
     setServerProjectChatId,
     setServerProjectMessages,
@@ -282,18 +251,4 @@ export function useBuilderProjectHydration({
     setClearedPreviewVersionId,
     setAppProjectId,
   ]);
-
-  // Palette persist
-  useEffect(() => {
-    if (!appProjectId) return;
-    if (!paletteLoadedRef.current) return;
-    const serialized = JSON.stringify(paletteState);
-    if (serialized === lastPaletteSavedRef.current) return;
-    lastPaletteSavedRef.current = serialized;
-    saveProjectData(appProjectId, {
-      meta: { palette: paletteState },
-    }).catch((error) => {
-      debugLog("builder", "Failed to persist palette state", error);
-    });
-  }, [appProjectId, paletteState, paletteLoadedRef, lastPaletteSavedRef]);
 }

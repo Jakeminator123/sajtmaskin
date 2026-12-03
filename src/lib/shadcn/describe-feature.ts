@@ -14,7 +14,7 @@ import { isAffirmativeEnvValue, sanitizeEnvString } from "@/lib/env-affirmative"
  *
  * OBS för konsumenter i klientkomponenter: läs flaggan EFTER mount
  * (useEffect → state, initialt `false`) för att undvika SSR/CSR-
- * hydratmismatch — samma mönster som `add-panel-feature.ts`.
+ * hydratmismatch.
  */
 export function isShadcnDescribeEnabled(): boolean {
   const raw = sanitizeEnvString(

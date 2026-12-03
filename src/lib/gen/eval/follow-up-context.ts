@@ -213,7 +213,6 @@ async function runCase(testCase: FollowUpEvalCase): Promise<FollowUpEvalResult> 
     parsedMeta: {
       brief: null,
       themeColors: null,
-      palette: null,
       designThemePreset: null,
       scaffoldMode: "auto",
       scaffoldId: null,

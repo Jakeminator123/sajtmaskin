@@ -79,7 +79,6 @@ export function useCreateChat(
     scaffoldMode,
     scaffoldId,
     themeColors,
-    paletteState,
     pendingBriefRef,
     promptHandoffId,
     isAuditHandoff = false,
@@ -195,7 +194,6 @@ export function useCreateChat(
           planMode: options.planMode,
           promptAssistModel,
           promptAssistDeep,
-          paletteState,
           ...readInitCompositionChoices(initChoicesMeta),
           // Byggval-hints skiljer jobb åt även när text/system är identiska.
           pageCountHint: initChoicesMeta.pageCountHint ?? null,
@@ -541,7 +539,6 @@ export function useCreateChat(
         if (appProjectId) promptMeta.appProjectId = appProjectId;
         if (designThemePreset && designThemePreset !== "off") promptMeta.designTheme = designThemePreset;
         if (themeColors) promptMeta.themeColors = themeColors;
-        if (paletteState?.selections?.length) promptMeta.palette = paletteState;
         if (initChoicesMeta.pageCountHint) {
           promptMeta.pageCountHint = initChoicesMeta.pageCountHint;
         }
@@ -828,7 +825,6 @@ export function useCreateChat(
       scaffoldMode,
       scaffoldId,
       themeColors,
-      paletteState,
       pendingBriefRef,
       promptHandoffId,
       isAuditHandoff,

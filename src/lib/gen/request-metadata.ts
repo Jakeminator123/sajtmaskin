@@ -1,4 +1,3 @@
-import { normalizePaletteState, type PaletteState } from "@/lib/builder/palette";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
 
 import type { DesignReferenceAsset } from "./system-prompt";
@@ -361,12 +360,6 @@ export function extractDesignThemePresetFromMeta(meta: unknown): string | null {
   const value = asTrimmedString(meta.designTheme) || asTrimmedString(meta.designThemePreset);
   if (!value || value.toLowerCase() === "off") return null;
   return value;
-}
-
-export function extractPaletteStateFromMeta(meta: unknown): PaletteState | null {
-  if (!isRecord(meta)) return null;
-  const normalized = normalizePaletteState(meta.palette);
-  return normalized.selections.length > 0 ? normalized : null;
 }
 
 export function extractAppProjectIdFromMeta(meta: unknown): string {

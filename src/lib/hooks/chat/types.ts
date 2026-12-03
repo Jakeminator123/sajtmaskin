@@ -3,7 +3,6 @@
  */
 import type { ChatMessage } from "@/lib/builder/types";
 import type { BuildIntent, BuildMethod } from "@/lib/builder/build-intent";
-import type { PaletteState } from "@/lib/builder/palette";
 import type { PromptSourceMeta } from "@/lib/builder/prompt-builder";
 import type { ScaffoldMode } from "@/lib/gen/scaffolds";
 import type { OpenClawPreparedPromptSource } from "@/lib/openclaw/prepared-prompt";
@@ -336,7 +335,6 @@ export type ChatMessagingParams = {
   scaffoldMode?: ScaffoldMode;
   scaffoldId?: string | null;
   themeColors?: ThemeColors | null;
-  paletteState?: PaletteState | null;
   pendingBriefRef?: MutableRefObject<Record<string, unknown> | null>;
   /** Server-owned handoff; forwarded as `meta.promptHandoffId` for audit, kostnadsfri and guided orders. */
   promptHandoffId?: string | null;

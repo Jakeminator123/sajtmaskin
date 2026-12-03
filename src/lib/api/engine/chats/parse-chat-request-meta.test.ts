@@ -88,3 +88,14 @@ describe("effective request build intent before briefing and generation", () => 
     expect(parsed.promptSourcePreservePayload).toBe(true);
   });
 });
+
+describe("legacy palette payload in request meta", () => {
+  it("ignores meta.palette from older clients instead of failing or exposing it", () => {
+    const parsed = parseChatRequestMeta({
+      buildIntent: "website",
+      palette: { selections: [{ id: "dialog", label: "Dialog", source: "shadcn-component" }] },
+    });
+    expect(parsed.buildIntent).toBe("website");
+    expect("palette" in parsed).toBe(false);
+  });
+});

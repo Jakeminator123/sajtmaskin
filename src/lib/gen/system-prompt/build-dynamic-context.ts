@@ -131,7 +131,6 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
     preGenerationContracts,
     tier3BuildSpec,
     tier3ApprovedProviders,
-    componentPalette,
     designThemePreset,
     designReferences,
     customInstructions,
@@ -283,7 +282,6 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
     ...renderToolkitBlock({
       resolvedScaffold,
       capabilityHints,
-      componentPalette,
       compact: compactFollowUpContext,
     }),
   );

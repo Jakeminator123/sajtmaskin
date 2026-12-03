@@ -453,14 +453,12 @@ describe("PreviewPanel", () => {
     onShadcnItemInsert: (selection: ShadcnInsertSelection) => Promise<SendMessageOutcome>,
     overrides?: Partial<React.ComponentProps<typeof PreviewPanel>>,
   ) {
-    vi.stubEnv("NEXT_PUBLIC_SAJTMASKIN_ADD_PANEL", "true");
     stubDropTestFetch();
     const view = renderPreviewPanelWithTools({ onShadcnItemInsert, ...overrides });
 
     fireEvent.load(screen.getByTitle("Preview"));
     fireEvent.click(screen.getByRole("button", { name: /Lägg till block/i }));
 
-    // Add-panelen läser flaggan efter mount.
     await waitFor(() => screen.getByRole("tab", { name: /Bläddra/i }));
     fireEvent.click(screen.getByRole("tab", { name: /Bläddra/i }));
     fireEvent.click(screen.getByRole("button", { name: /Öppna galleri/i }));

@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { buildInitBuildChoicesMeta, DEFAULT_INIT_BUILD_CHOICES } from "@/lib/builder/init-build-choices";
 import { resolveThemePalette } from "@/lib/builder/theme-presets";
-import { getDefaultPaletteState } from "@/lib/builder/palette";
 import { detectFollowUpCapabilities } from "@/lib/builder/follow-up-capability-detection";
 import { formatBriefBuildChoicesForPrompt } from "@/lib/builder/brief-build-choices-format";
 import { inferCapabilities } from "./capability-inference";
@@ -34,7 +33,7 @@ function generationInput(prompt: string, overrides: Partial<OrchestrationInput> 
     prompt, rawPrompt: prompt, scaffoldMatchPrompt: prompt, routePlanPrompt: prompt,
     generationMode: "init", lifecycleStage: "design", scaffoldMode: "auto",
     embeddingScaffoldMatch: false, buildIntent: "app", ...warmApp,
-    designThemePreset: "orange", componentPalette: getDefaultPaletteState(),
+    designThemePreset: "orange",
     brief: {
       pages: [{ name: "Upptäck", path: "/", purpose: "Läs om björnungar, deras föda och livsmiljö." }],
       visualDirection: { styleKeywords: ["personal", "creative"], colorPalette: { primary: "#abcdef" } },
@@ -80,9 +79,6 @@ describe("content subjects from Byggval through brief and generation", () => {
       colorPalette: { primary: palette.primary, background: palette.background, text: palette.foreground },
     } });
     expect(input.brief).toMatchObject({ visualDirection: { colorPalette: { primary: "#abcdef" } } });
-    expect(input.componentPalette?.selections.map(({ id }) => id)).toEqual([
-      "dialog", "sheet", "badge", "accordion", "carousel", "tooltip",
-    ]);
   });
 
   const noGallery = "En textsida utan bilder eller galleri. Besökaren ska boka en tid.";

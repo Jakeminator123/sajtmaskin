@@ -108,8 +108,7 @@ export type ShadcnInsertHandler = (
 
 /**
  * DataTransfer-MIME för registry-kort som dras till Composer-overlayn.
- * Skiljer sig från `PAGE_BLOCK_DND_TYPE` (Composer-blockens id-payload) —
- * payloaden här är en JSON-serialiserad {@link ShadcnInsertSelection} utan
+ * Payloaden är en JSON-serialiserad {@link ShadcnInsertSelection} utan
  * placeringsfält (placering räknas ut vid drop).
  */
 export const SHADCN_ITEM_DND_TYPE = "application/x-sajtmaskin-shadcn-item";

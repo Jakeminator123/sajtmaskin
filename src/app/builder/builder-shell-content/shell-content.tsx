@@ -97,7 +97,6 @@ export function BuilderShellContent(vm: BuilderViewModel) {
     preferredVersionStatus,
     followUpBaseInfo,
     sendMessage,
-    handleComposerAiFallback,
   } = useShellVersionFollowup(vm);
 
   const {
@@ -672,7 +671,6 @@ export function BuilderShellContent(vm: BuilderViewModel) {
               hasPrefilledPrompt={Boolean(vm.initialPrompt)}
               onFilesSaved={vm.handleFilesSaved}
               refreshToken={vm.previewRefreshToken}
-              onComposerAiFallback={handleComposerAiFallback}
               onShadcnItemInsert={handleShadcnItemInsert}
               lifecycleStage={vm.deployReadiness?.info?.lifecycleStage ?? null}
               surface={previewSurface}

@@ -211,7 +211,6 @@ function followUpMeta(
   return {
     brief,
     themeColors: null,
-    palette: null,
     designThemePreset: null,
     scaffoldMode: "auto",
     scaffoldId: null,

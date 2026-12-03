@@ -1,12 +1,10 @@
 "use client";
 
 import type { ChatMessage } from "@/lib/builder/types";
-import type { PaletteSelection, PaletteState } from "@/lib/builder/palette";
 import type { BuildMethod } from "@/lib/builder/build-intent";
 import type { ScaffoldMode } from "@/lib/gen/scaffolds/types";
 import type { DesignTheme, ThemeColors } from "@/lib/builder/theme-presets";
 import type { InitBriefOptions } from "@/lib/hooks/prompt-assist-types";
-import { buildPaletteInstruction, mergePaletteSelection } from "@/lib/builder/palette";
 import {
   useCallback,
   useRef,
@@ -38,7 +36,6 @@ type Args = {
   applyInstructionsOnce: boolean;
   promptAssistModel: string;
   themeColors: ThemeColors | null;
-  paletteState: PaletteState;
   selectedModelTier: ModelTier;
   isCreatingChat: boolean;
   isAnyStreaming: boolean;
@@ -63,7 +60,6 @@ type Args = {
   setIsPreparingPrompt: Dispatch<SetStateAction<boolean>>;
   setCustomInstructions: Dispatch<SetStateAction<string>>;
   setDesignTheme: Dispatch<SetStateAction<DesignTheme>>;
-  setPaletteState: Dispatch<SetStateAction<PaletteState>>;
   generateDynamicInstructions: (
     message: string,
     options?: InitBriefOptions,
@@ -85,7 +81,6 @@ export function useBuilderPromptActions({
   applyInstructionsOnce,
   promptAssistModel: _promptAssistModel,
   themeColors: _themeColors,
-  paletteState,
   selectedModelTier: _selectedModelTier,
   isCreatingChat,
   isAnyStreaming,
@@ -110,7 +105,6 @@ export function useBuilderPromptActions({
   setIsPreparingPrompt,
   setCustomInstructions,
   setDesignTheme: _setDesignTheme,
-  setPaletteState,
   generateDynamicInstructions,
   createNewChat,
   cancelActiveGeneration,
@@ -186,8 +180,7 @@ export function useBuilderPromptActions({
       if (auditHandoff?.payloadKind === "audit") {
         pendingBriefRef.current = null;
         const baseInstructions = customInstructions.trim();
-        const paletteHint = buildPaletteInstruction(paletteState);
-        const combined = [baseInstructions, paletteHint].filter(Boolean).join("\n\n");
+        const combined = baseInstructions;
         if (combined) {
           setCustomInstructions(combined);
         }
@@ -202,10 +195,7 @@ export function useBuilderPromptActions({
         });
 
         const baseInstructions = customInstructions.trim();
-        const paletteHint = buildPaletteInstruction(paletteState);
-        const combined = [baseInstructions, paletteHint]
-          .filter(Boolean)
-          .join("\n\n");
+        const combined = baseInstructions;
         if (combined) {
           setCustomInstructions(combined);
         }
@@ -228,8 +218,7 @@ export function useBuilderPromptActions({
       chatId,
       customInstructions,
       generateDynamicInstructions,
-      paletteState,
-      pendingBriefRef,
+          pendingBriefRef,
       auditHandoff,
       pendingInstructionsRef,
       pendingInstructionsOnceRef,
@@ -407,10 +396,6 @@ export function useBuilderPromptActions({
     router,
   ]);
 
-  const handlePaletteSelection = useCallback((selection: PaletteSelection) => {
-    setPaletteState((prev) => mergePaletteSelection(prev, selection));
-  }, [setPaletteState]);
-
   return {
     templateSwitchDialog,
     confirmTemplateSwitchDialog,
@@ -419,6 +404,5 @@ export function useBuilderPromptActions({
     requestCreateChat,
     handleStartFromTemplate,
     handleGoHome,
-    handlePaletteSelection,
   };
 }

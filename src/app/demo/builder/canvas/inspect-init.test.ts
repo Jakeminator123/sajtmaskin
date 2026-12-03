@@ -147,22 +147,6 @@ describe("init-canvasens lokala provplan", () => {
     expect(network).not.toHaveBeenCalled();
   });
 
-  it("visar vilka prompttexter ett lokalt palettval ändrar", async () => {
-    const prompt = "Visa ateljéns verk";
-    const normal = await inspectInit({ prompt });
-    expect(normal.componentPalette.selected.map((item) => item.id)).toContain("dialog");
-    const plan = await inspectInit({ prompt, paletteModules: ["calendar", "calendar"] });
-    expect(plan.prompt).toBe(prompt);
-    expect(plan.componentPalette.selected.map((item) => item.id)).toEqual(["calendar"]);
-    expect(plan.componentPalette.instruction).toContain("calendar");
-    expect(plan.componentPalette.toolkit).toContain("calendar");
-    const empty = await inspectInit({ prompt, paletteModules: [] });
-    expect(empty.componentPalette).toEqual({ selected: [], instruction: "", toolkit: "" });
-    await expect(inspectInit({ prompt, paletteModules: ["egen-modul"] })).rejects.toThrow(
-      "Okänd UI-modul",
-    );
-  });
-
   it("kan visa en förenklad Network-brief med tomma sektioner och färre stilord", async () => {
     const plan = await inspectInit({
       prompt: "Skapa en ateljésajt",

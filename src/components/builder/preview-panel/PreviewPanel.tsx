@@ -7,7 +7,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import { buildFileTree } from "@/lib/builder/file-tree";
 import { isBuilderInspectorEnabled } from "@/lib/builder/inspector-feature";
@@ -17,14 +16,13 @@ import {
 } from "@/lib/builder/inspect-bridge-feature";
 import { reportPreviewClientError } from "@/lib/builder/preview-client-error-report";
 import type { PlacementSelectEventDetail } from "@/lib/builder/inspect-events";
-import { resolveHomePageFilePath } from "@/lib/builder/page-block-patch";
+import { resolveHomePageFilePath } from "@/lib/builder/home-page-path";
 import type {
   ShadcnInsertSelection,
   ShadcnPlacementPickResult,
 } from "@/lib/builder/shadcn-insert";
 import type { FileNode } from "@/lib/builder/types";
 import { buildJsxElementRegistry, type RegistryMatch } from "@/lib/builder/jsx-element-registry";
-import { isAddPanelEnabled } from "@/lib/builder/add-panel-feature";
 import { PreviewPanelEmptyState } from "./PreviewPanelEmptyState";
 import { PreviewPanelSurface } from "./runtime/PreviewPanelSurface";
 import { describePreviewVersionIndicator } from "./runtime/preview-version-indicator";
@@ -137,7 +135,6 @@ export function PreviewPanel({
   placementMode = false,
   pendingPlacementItem = null,
   onPlacementComplete,
-  onComposerAiFallback,
   onShadcnItemInsert,
   lifecycleStage = null,
   surface: surfaceProp,
@@ -158,14 +155,6 @@ export function PreviewPanel({
     runViewSwitch,
   } = surface;
   const isCodeView = viewMode !== "preview";
-  // "Lägg till"-ytan (tabbad panel) — flag-gated via NEXT_PUBLIC_SAJTMASKIN_ADD_PANEL.
-  // Server-snapshot false + klient-läsning undviker SSR/CSR-hydratmismatch (samma
-  // intent som inspect-bridge-flaggan). Flagga av = dagens fristående Composer-palette.
-  const addPanelEnabled = useSyncExternalStore(
-    () => () => {},
-    () => isAddPanelEnabled(),
-    () => false,
-  );
   const {
     files,
     setFiles,
@@ -499,7 +488,6 @@ export function PreviewPanel({
     setHoveredPlacement,
     handleToggleInspect,
     sectionZones,
-    sectionZonesApproximate,
     applyBridgeSectionCandidates,
     handlePlacementMouseMove,
     handlePlacementClick,
@@ -729,28 +717,20 @@ export function PreviewPanel({
   const {
     isComposerDragging,
     setIsComposerDragging,
-    composerUndoStack,
-    composerRedoStack,
-    composerHistoryBusy,
     lastComposerActionLabel,
     composerBaseVersionRef,
     handleComposerDragOver,
-    handleComposerUndo,
-    handleComposerRedo,
     handleComposerDrop,
   } = usePreviewPanelComposerActions({
     chatId,
     versionId,
     composerMode,
     sectionZones,
-    sectionZonesApproximate,
     iframeLoading,
     externalLoading,
     handlePlacementMouseMove,
     setHoveredPlacement,
-    onComposerAiFallback,
     onShadcnItemInsert,
-    onFilesSaved,
   });
 
   const elementRegistry = useMemo(() => buildJsxElementRegistry(files), [files]);
@@ -1150,9 +1130,7 @@ export function PreviewPanel({
       codeDrafts={codeDrafts}
       selectedRegistryLine={selectedRegistryLine}
       composerMode={composerMode}
-      addPanelEnabled={addPanelEnabled}
       placementMode={effectivePlacementMode}
-      composerHistoryBusy={composerHistoryBusy}
       setIsComposerDragging={setIsComposerDragging}
       onShadcnItemInsert={onShadcnItemInsert}
       onPickPlacement={onShadcnItemInsert ? handlePickShadcnPlacement : undefined}
@@ -1178,10 +1156,6 @@ export function PreviewPanel({
       handleComposerDrop={handleComposerDrop}
       handlePlacementMouseMove={handlePlacementMouseMove}
       lastComposerActionLabel={lastComposerActionLabel}
-      composerUndoStackLength={composerUndoStack.length}
-      composerRedoStackLength={composerRedoStack.length}
-      handleComposerUndo={handleComposerUndo}
-      handleComposerRedo={handleComposerRedo}
       shouldRenderInspectorDev={shouldRenderInspectorDev}
       showPlacementOverlay={showPlacementOverlay}
       showInspectOverlay={showInspectOverlay}

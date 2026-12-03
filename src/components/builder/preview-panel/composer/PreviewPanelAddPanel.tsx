@@ -19,8 +19,7 @@ import { PreviewPanelBrowseGallery } from "./PreviewPanelBrowseGallery";
 import { PreviewPanelDescribeTab } from "./PreviewPanelDescribeTab";
 
 /**
- * "Lägg till"-ytan — tabbad vänsterkolumn som ersätter den fristående
- * Composer-paletten NÄR flaggan `NEXT_PUBLIC_SAJTMASKIN_ADD_PANEL` är på.
+ * "Lägg till"-ytan — tabbad vänsterkolumn i buildern (alltid på).
  *
  * Flikar:
  * - **Block**   — kuraterade @shadcnblocks-snabbval (own-engine-insättning).
@@ -31,11 +30,6 @@ import { PreviewPanelDescribeTab } from "./PreviewPanelDescribeTab";
  * - **Beskriv** — fritext → `/api/shadcn/describe` → rankade kandidatkort →
  *   välj → samma insättnings-lane. Kräver även
  *   `NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE` (annars "kommer snart"-platshållare).
- *
- * Flagga av (default) renderar aldrig denna komponent → dagens beteende är
- * byte-för-byte oförändrat (se `PreviewPanel.tsx`-wiringen). De 8 lokala
- * JSX-snippetsen i `page-blocks-catalog.ts` lever kvar för den fristående
- * paletten när flaggan är av.
  *
  * Del av plan: `docs/plans/avklarat/2026-07-22-shadcn-registry-beskriv-komposition.md`
  * (Fas 2 v1 + Fas 3). Block/Marknadsblock levererat i #994 (`72abd4b53`).

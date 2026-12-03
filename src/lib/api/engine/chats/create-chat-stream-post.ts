@@ -924,7 +924,6 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           const metaThemeColors = parsedMeta.themeColors;
           const metaBrief = effectiveBrief;
           const metaDesignThemePreset = parsedMeta.designThemePreset;
-          const metaPalette = parsedMeta.palette;
           const designReferences = summarizeDesignReferences(requestAttachments);
 
           const engineModel = resolveEngineModelId(resolvedModelTier);
@@ -989,7 +988,6 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             brief: metaBrief,
             themeColors: metaThemeColors,
             imageGenerations: resolvedImageGenerations,
-            componentPalette: metaPalette,
             designThemePreset: metaDesignThemePreset,
             designReferences,
             requestAttachments,

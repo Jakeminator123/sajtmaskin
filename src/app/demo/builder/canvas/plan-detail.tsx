@@ -1,5 +1,4 @@
 import { CustomerGuideEvidence } from "@/components/atlas/customer-guide-evidence";
-import { ComponentPalettePanel } from "@/components/atlas/component-palette-panel";
 import { DossierDecision } from "@/components/atlas/dossier-decision";
 import { PackageInventoryPanel } from "@/components/atlas/package-inventory-panel";
 import { ScaffoldModeComparison } from "@/components/atlas/scaffold-mode-comparison";
@@ -70,7 +69,6 @@ export function PlanDetail({
   busy,
   onChoice,
   onDossiers,
-  onPalette,
   onNavigate,
   sketch,
   onSketch,
@@ -82,7 +80,6 @@ export function PlanDetail({
   busy: boolean;
   onChoice: (scaffold: string, variant: string) => void;
   onDossiers: (ids: string[]) => void;
-  onPalette: (modules: string[]) => void;
   onNavigate: (stage: StageId) => void;
   sketch: PageSketch;
   onSketch: (key: string, change: PageSketch[string]) => void;
@@ -130,14 +127,6 @@ export function PlanDetail({
       dossiers={catalog.dossiers}
       requested={plan?.dossiers.requestedIds}
       onRequest={onDossiers}
-      busy={busy}
-    />
-  );
-  const componentPalette = catalog && (
-    <ComponentPalettePanel
-      probe={plan?.componentPalette ?? catalog.defaultComponentPalette}
-      modules={catalog.componentModules}
-      onChange={onPalette}
       busy={busy}
     />
   );
@@ -203,7 +192,6 @@ export function PlanDetail({
       <>
         <BudgetEvidence example={catalog.budgetExample} />
         {packageInventory}
-        {componentPalette}
         <ComponentLibrary sheet={catalog} />
         <PolicyGuide sheet={catalog} />
       </>
@@ -467,8 +455,7 @@ export function PlanDetail({
         <>
           {catalog && <BudgetEvidence example={catalog.budgetExample} />}
           {packageInventory}
-          {componentPalette}
-          {catalog && (
+            {catalog && (
             <>
               <PolicyGuide sheet={catalog} />
               <ComponentLibrary sheet={catalog} intents={plan.uiRecipeIntents} />

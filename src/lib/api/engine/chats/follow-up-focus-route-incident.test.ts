@@ -172,7 +172,6 @@ describe("follow-up focus + named page incident (PORTFOLIO → Bilder)", () => {
       parsedMeta: {
         brief: null,
         themeColors: null,
-        palette: null,
         designThemePreset: null,
         scaffoldMode: "auto",
         scaffoldId: null,
