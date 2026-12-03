@@ -43,8 +43,6 @@ export type RepairEarlyStopReason =
   | "blocker_regression"
   | "blocker_unresolved"
   | null;
-
-export type { RepairFailedOutput } from "./repair-loop/diagnostics-parser";
 import type { RepairFailedOutput } from "./repair-loop/diagnostics-parser";
 import {
   buildStructuredOriginDiagnostics,

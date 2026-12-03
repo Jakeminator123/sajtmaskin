@@ -151,8 +151,6 @@ export const SEO_COMPARISON_SLUGS = [
   "one-com-alternativ",
 ] as const satisfies readonly SeoLandingSlug[];
 
-export type SeoComparisonSlug = (typeof SEO_COMPARISON_SLUGS)[number];
-
 export const SEO_LANDING_FOOTER_INDUSTRY_LINKS = [
   { slug: "hemsida-frisor", label: "Frisör" },
   { slug: "hemsida-hantverkare", label: "Hantverkare" },
@@ -559,10 +557,6 @@ export function getSeoLandingIndustryLinks(): ReadonlyArray<{
     href: `/${link.slug}` as const,
     label: link.label,
   }));
-}
-
-export function isSeoIndustrySlug(value: string): value is SeoIndustrySlug {
-  return (SEO_INDUSTRY_SLUGS as readonly string[]).includes(value);
 }
 
 /**

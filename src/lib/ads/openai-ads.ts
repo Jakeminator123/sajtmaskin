@@ -7,7 +7,6 @@ export const OPENAI_ADS_SDK_URL = "https://bzrcdn.openai.com/sdk/oaiq.min.js";
 export const OPENAI_ADS_SCRIPT_ID = "sajtmaskin-openai-ads";
 
 export const OPENAI_ADS_EVENTS = ["registration_completed", "order_created"] as const;
-export type OpenAiAdsEvent = (typeof OPENAI_ADS_EVENTS)[number];
 export type OpenAiAdsFn = ((...args: unknown[]) => void) & { q?: IArguments[] };
 
 declare global {

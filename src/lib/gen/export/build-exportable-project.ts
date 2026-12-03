@@ -7,8 +7,6 @@ import { resolveRuntimePlaceholderRoute } from "./placeholder-route";
 import { repairGeneratedFiles } from "../autofix/repair-generated-files";
 import { isPipelineAuthoredEnvLocal } from "../preview/env-local";
 
-export type { UiComponent } from "./project-scaffold-ui-reader";
-
 /**
  * Resolve whether `chatId` should be treated as a verbatim imported repo
  * (v0-template / ZIP import — `edit_kind="imported_repo"` in its version

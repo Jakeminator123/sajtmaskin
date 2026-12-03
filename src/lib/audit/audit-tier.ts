@@ -19,13 +19,12 @@ import {
 } from "@/lib/gen/defaults";
 import {
   AUDIT_ADVANCED_ONLY_FIELDS,
-  type AuditAdvancedOnlyField,
 } from "@/lib/audit/audit-advanced-fields";
 import type { AuditMode } from "@/types/audit";
 
 export type AuditPromptKind = "product" | "public";
 
-export { AUDIT_ADVANCED_ONLY_FIELDS, type AuditAdvancedOnlyField };
+export { AUDIT_ADVANCED_ONLY_FIELDS };
 
 export type AuditSchemaKind = "core" | "full";
 
