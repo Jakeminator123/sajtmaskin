@@ -39,7 +39,6 @@ from . import (
     scaffold_wizard,
     scaffolds,
     selection_rationale,
-    shadcn_audit,
     template_curator,
     templates_blob,
 )
@@ -210,13 +209,6 @@ PAGE_SPECS: tuple[PageSpec, ...] = (
         env_readiness.render,
         mode="read",
         blurb="Läsvy: env-lager, klassificering och readiness per nyckel (maskerade värden).",
-    ),
-    PageSpec(
-        "shadcn-audit",
-        "Miljö & policy",
-        shadcn_audit.render,
-        mode="edit",
-        blurb="Sync-status för shadcn-komponenter + audit-policy.",
     ),
     PageSpec(
         "Cursor-agenter",

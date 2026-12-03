@@ -8,17 +8,11 @@ export const revalidate = 300;
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const style = searchParams.get("style")?.trim() || undefined;
-  const source = (searchParams.get("source")?.trim() || "official") as
-    | "official"
-    | "legacy";
-  const force = searchParams.get("force") === "1";
 
+  // No `force` bypass: only the cron refresh (CRON_SECRET) rewrites the cache.
   try {
     const baseUrl = getRegistryBaseUrl();
-    const cache = await getRegistryIndexWithCache(
-      { baseUrl, style, source },
-      { force },
-    );
+    const cache = await getRegistryIndexWithCache({ baseUrl, style });
     return NextResponse.json(cache.index);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Registry request failed";

@@ -172,23 +172,6 @@
       "notes": "CI/tooling-only: check:terms:contract blocks glossary ownership and active-doc alias drift; the broader check:terms scan remains advisory. Not app runtime."
     },
     {
-      "id": "shadcn-mirror-audit-policy",
-      "sourceOfTruth": "config/shadcn-mirror-audit-policy.json",
-      "type": "policy",
-      "validator": "mirror:audit",
-      "ciStatus": "manual",
-      "runtimeEnforced": false,
-      "runtimeStatus": "declared-only",
-      "backoffice": {
-        "surface": "shadcn-audit",
-        "editable": true,
-        "writePath": "config/shadcn-mirror-audit-policy.json",
-        "danger": "low"
-      },
-      "mobility": "safe",
-      "notes": "research audit only."
-    },
-    {
       "id": "placeholder-harmless",
       "sourceOfTruth": "src/lib/integrations/placeholder-harmless.ts",
       "type": "policy",
@@ -441,13 +424,13 @@
       "runtimeEnforced": true,
       "runtimeStatus": "wired",
       "backoffice": {
-        "surface": "shadcn-audit",
+        "surface": null,
         "editable": false,
         "writePath": null,
         "danger": "medium"
       },
       "mobility": "risky",
-      "notes": "src/lib/shadcn/registry-search.ts reads the community seed for builder search/describe and generation recipe availability. The shadcn-audit Backoffice page shows a read-only summary. The component registry tests check the committed seed offline; shadcn:health checks live upstream availability."
+      "notes": "Registry descriptors (src/lib/shadcn/registry-descriptors.ts): URL, index, key, surfaces, install mode, caps, seed and overrides per registry, read by the resolver, search, item/index routes and builder catalog. registry-descriptors.test.ts locks components.json to it; shadcn:health checks live upstream availability."
     },
     {
       "id": "db-targets",

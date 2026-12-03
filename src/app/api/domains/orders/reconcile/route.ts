@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isCronRefreshAuthorized } from "@/app/api/shadcn/registry/refresh/cron-auth";
+import { isCronRefreshAuthorized } from "@/lib/cron-auth";
 import { domainOrderWorkerEnabled } from "@/lib/domains/order-worker-config";
 import { claimDueDomainOrders, releaseExpiredPendingOrders } from "@/lib/db/services/domain-orders";
 import { advanceDomainOrder } from "@/lib/domains/reconcile-order";

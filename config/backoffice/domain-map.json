@@ -23,8 +23,7 @@
         "config/prompt-core/",
         "config/integrations/tier3-sdk-deny.json",
         "config/ai_models/",
-        "config/env-policy.json",
-        "config/shadcn-mirror-audit-policy.json"
+        "config/env-policy.json"
       ],
       "docsPaths": [
         "docs/architecture/code-map.md",
@@ -301,16 +300,6 @@
         "backoffice/pages/llm_flode_telemetry.py",
         "backoffice/observability_io.py",
         "backoffice/shared.py"
-      ]
-    },
-    "shadcn-audit": {
-      "summary": "Redigera audit-policyn för shadcn-mirror-repon och läs en sammanfattning av communityregistret som byggaren använder.",
-      "canonicalPaths": ["config/shadcn-mirror-audit-policy.json", "config/community-registries.json"],
-      "docsPaths": ["docs/ENV.md", "config/prompt-core/00-core-contract.md"],
-      "codeReaders": [
-        "backoffice/pages/shadcn_audit.py",
-        "scripts/audit/audit-shadcn-mirror-repos.mjs",
-        "src/lib/shadcn/registry-search.ts"
       ]
     },
     "Databashälsa": {

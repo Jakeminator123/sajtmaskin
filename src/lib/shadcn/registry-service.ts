@@ -45,12 +45,6 @@ export interface RegistryIndex {
   items: RegistryIndexItem[];
 }
 
-export interface RegistrySummary {
-  total: number;
-  blocks: number;
-  components: number;
-}
-
 export interface ComponentCategory {
   id: string;
   label: string;
@@ -73,31 +67,6 @@ export interface ComponentItem {
 }
 
 export type RegistryItemKind = "block" | "component";
-
-export interface CuratedUiCollectionDefinition {
-  id: string;
-  titleSv: string;
-  descriptionSv: string;
-  icon: string;
-  itemType: RegistryItemKind;
-  family:
-    | "headers"
-    | "footers"
-    | "modals"
-    | "badges"
-    | "animation"
-    | "forms"
-    | "data"
-    | "auth"
-    | "dashboard";
-  itemNames: string[];
-  dependencyHints?: string[];
-}
-
-export interface CuratedUiCollection extends Omit<CuratedUiCollectionDefinition, "itemNames"> {
-  items: ComponentItem[];
-  missingItemNames: string[];
-}
 
 // ============================================
 // CATEGORY CONFIGURATION
@@ -262,7 +231,6 @@ export function buildAvailablePreviewImageUrl(
  * Fetch the registry index containing all available items
  */
 export async function fetchRegistryIndex(style?: string): Promise<RegistryIndex> {
-  const force = false;
   const cacheKey = buildRegistryCacheKey("index", { style, source: "official" });
   const cached = getCached<RegistryIndex>(cacheKey);
   if (cached) return cached;
@@ -270,7 +238,7 @@ export async function fetchRegistryIndex(style?: string): Promise<RegistryIndex>
   const url =
     typeof window === "undefined"
       ? buildRegistryIndexUrl(style)
-      : buildRegistryProxyIndexUrl(style, { force });
+      : buildRegistryProxyIndexUrl(style);
   const response = await fetch(url);
 
   if (!response.ok) {
@@ -318,17 +286,6 @@ export async function fetchRegistryIndexWithOptions(
   }
   setCache(cacheKey, data);
   return data;
-}
-
-/**
- * Fetch a summary of registry contents (counts)
- */
-export async function fetchRegistrySummary(style?: string): Promise<RegistrySummary> {
-  const index = await fetchRegistryIndex(style);
-  const items = index.items || [];
-  const blocks = items.filter((item) => isRegistryItemKind(item, "block")).length;
-  const components = items.filter((item) => isRegistryItemKind(item, "component")).length;
-  return { total: items.length, blocks, components };
 }
 
 /**
@@ -729,240 +686,3 @@ export const FEATURED_BLOCKS = [
     ],
   },
 ];
-
-export const CURATED_UI_COLLECTIONS: CuratedUiCollectionDefinition[] = [
-  {
-    id: "headers-navigation-components",
-    titleSv: "Headers & Navigation",
-    descriptionSv: "Navigation, app-shell och toppsektioner som bygger starka headers och menyfloden.",
-    icon: "🧭",
-    itemType: "component",
-    family: "headers",
-    itemNames: [
-      "navigation-menu",
-      "menubar",
-      "breadcrumb",
-      "dropdown-menu",
-      "context-menu",
-      "sheet",
-      "command",
-      "button",
-      "avatar",
-      "separator",
-      "sidebar",
-    ],
-  },
-  {
-    id: "footers-metadata-components",
-    titleSv: "Footers & Metadata",
-    descriptionSv: "Byggstenar för footers, avslutande CTA-band, trust badges och metadata-rader.",
-    icon: "🦶",
-    itemType: "component",
-    family: "footers",
-    itemNames: [
-      "separator",
-      "badge",
-      "button-group",
-      "card",
-      "accordion",
-      "hover-card",
-      "tooltip",
-      "breadcrumb",
-    ],
-  },
-  {
-    id: "modals-overlays-components",
-    titleSv: "Modaler & Overlays",
-    descriptionSv: "Dialoger, sheets och flytande paneler för fokuserade arbetsfloden.",
-    icon: "🪟",
-    itemType: "component",
-    family: "modals",
-    itemNames: [
-      "dialog",
-      "alert-dialog",
-      "drawer",
-      "sheet",
-      "popover",
-      "hover-card",
-      "tooltip",
-      "dropdown-menu",
-      "context-menu",
-    ],
-  },
-  {
-    id: "badges-status-components",
-    titleSv: "Badges & Status",
-    descriptionSv: "Små men viktiga element för status, feedback, etiketter och loading states.",
-    icon: "🏷️",
-    itemType: "component",
-    family: "badges",
-    itemNames: [
-      "badge",
-      "alert",
-      "progress",
-      "skeleton",
-      "sonner",
-      "spinner",
-      "tooltip",
-      "kbd",
-    ],
-  },
-  {
-    id: "motion-interaction-components",
-    titleSv: "Animation & Motion",
-    descriptionSv: "Interaktiva komponenter som lämpar sig för microinteractions, carousels och motion-heavy UI.",
-    icon: "✨",
-    itemType: "component",
-    family: "animation",
-    itemNames: [
-      "carousel",
-      "accordion",
-      "collapsible",
-      "drawer",
-      "sheet",
-      "hover-card",
-      "progress",
-      "tabs",
-      "tooltip",
-    ],
-    dependencyHints: ["framer-motion", "lottie-react"],
-  },
-  {
-    id: "forms-conversion-components",
-    titleSv: "Forms & Conversion",
-    descriptionSv: "Formulär, validering och inputs för onboarding, auth och conversion flows.",
-    icon: "📝",
-    itemType: "component",
-    family: "forms",
-    itemNames: [
-      "form",
-      "field",
-      "input",
-      "input-group",
-      "textarea",
-      "select",
-      "native-select",
-      "checkbox",
-      "radio-group",
-      "switch",
-      "calendar",
-      "input-otp",
-      "label",
-    ],
-  },
-  {
-    id: "dashboards-data-components",
-    titleSv: "Dashboards & Data",
-    descriptionSv: "Kort, tabeller, diagram och paneler för tyngre admin- och analytics-vyer.",
-    icon: "📈",
-    itemType: "component",
-    family: "data",
-    itemNames: [
-      "card",
-      "chart",
-      "table",
-      "tabs",
-      "pagination",
-      "scroll-area",
-      "resizable",
-      "accordion",
-      "sidebar",
-      "empty",
-    ],
-  },
-  {
-    id: "auth-form-blocks",
-    titleSv: "Auth-Blocks",
-    descriptionSv: "Startklara login- och signup-block.",
-    icon: "🔐",
-    itemType: "block",
-    family: "auth",
-    itemNames: [
-      "login-01",
-      "login-02",
-      "login-03",
-      "login-04",
-      "login-05",
-      "signup-01",
-      "signup-02",
-      "signup-03",
-      "signup-04",
-      "signup-05",
-    ],
-  },
-  {
-    id: "dashboard-shell-blocks",
-    titleSv: "Dashboards & Shells",
-    descriptionSv: "Sidofalt, dashboard-skal och datatunga block som ger app-kansla direkt.",
-    icon: "🗂️",
-    itemType: "block",
-    family: "dashboard",
-    itemNames: [
-      "dashboard-01",
-      "sidebar-01",
-      "sidebar-02",
-      "sidebar-03",
-      "sidebar-04",
-      "sidebar-05",
-      "sidebar-06",
-      "sidebar-07",
-      "sidebar-08",
-      "sidebar-09",
-      "sidebar-10",
-      "sidebar-11",
-      "sidebar-12",
-      "sidebar-13",
-      "sidebar-14",
-      "sidebar-15",
-      "sidebar-16",
-    ],
-  },
-  {
-    id: "chart-visualization-blocks",
-    titleSv: "Charts & Visualisering",
-    descriptionSv: "Stort urval av chart-blocks för KPI:er, trendlinjer, fördelningar och dashboards.",
-    icon: "📊",
-    itemType: "block",
-    family: "data",
-    itemNames: [
-      "chart-area-default",
-      "chart-area-interactive",
-      "chart-area-stacked",
-      "chart-bar-default",
-      "chart-bar-horizontal",
-      "chart-bar-interactive",
-      "chart-line-default",
-      "chart-line-interactive",
-      "chart-line-multiple",
-      "chart-pie-donut",
-      "chart-pie-interactive",
-      "chart-pie-simple",
-      "chart-radar-default",
-      "chart-radial-simple",
-    ],
-  },
-];
-
-export function getCuratedUiCollections(
-  categories: ComponentCategory[],
-  itemType: RegistryItemKind,
-): CuratedUiCollection[] {
-  const itemMap = new Map<string, ComponentItem>();
-  categories.flatMap((category) => category.items).forEach((item) => {
-    itemMap.set(item.name, item);
-  });
-
-  return CURATED_UI_COLLECTIONS.filter((collection) => collection.itemType === itemType)
-    .map((collection) => {
-      const items = collection.itemNames
-        .map((name) => itemMap.get(name))
-        .filter(Boolean) as ComponentItem[];
-      const missingItemNames = collection.itemNames.filter((name) => !itemMap.has(name));
-      return {
-        ...collection,
-        items,
-        missingItemNames,
-      };
-    })
-    .filter((collection) => collection.items.length > 0);
-}
