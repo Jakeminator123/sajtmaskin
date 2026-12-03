@@ -1,7 +1,35 @@
+import { parseWebsiteInputUrl } from "@/lib/website-input-url";
+
 const WEB_ADDRESS_SPAN = /\b(?:https?:\/\/|www\.)[^\s<>"']+/giu;
 
+/**
+ * Top-level domains a bare address (`aftonbladet.se`, no scheme, no `www.`)
+ * may end in. A closed list on purpose: the chat is full of dotted words that
+ * are not addresses — abbreviations (`t.ex.`, `m.fl.`, `s.k.`) and file names
+ * (`page.tsx`, `README.md`, `globals.css`). Any other domain still works with
+ * `https://` or `www.` in front, and the panel takes every address.
+ */
+const BARE_DOMAIN_TLDS = [
+  "se", "nu", "com", "net", "org", "io", "dev", "app", "co", "eu", "info", "biz",
+  "no", "dk", "fi", "is", "ax", "de", "nl", "be", "fr", "es", "it", "pl", "ch", "at",
+  "uk", "ie", "us", "ca", "au", "shop", "store", "online", "site", "tech", "blog",
+  "news", "design", "studio", "agency", "cloud", "xyz", "me", "tv",
+].join("|");
+
+// Not glued to an e-mail address, a path or a longer dotted name on either side.
+const BARE_DOMAIN_SPAN = new RegExp(
+  String.raw`(?<![\p{L}\p{N}@/._-])(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+(?:${BARE_DOMAIN_TLDS})` +
+    String.raw`(?![\p{L}\p{N}_@-]|\.[\p{L}\p{N}])(?:[/?#][^\s<>"']*)?`,
+  "giu",
+);
+
+/** Explicit addresses plus, for a read request, bare domains with a known TLD. */
 function requestedWebAddresses(text: string): string[] {
-  return [...text.matchAll(WEB_ADDRESS_SPAN)].map(([address]) => address);
+  const explicit = [...text.matchAll(WEB_ADDRESS_SPAN)].map(([address]) => address);
+  const bare = [...text.replace(WEB_ADDRESS_SPAN, " ").matchAll(BARE_DOMAIN_SPAN)].map(
+    ([address]) => address,
+  );
+  return [...explicit, ...bare];
 }
 
 export function isExplicitOpenClawWebSearch(text: string): boolean {
@@ -32,14 +60,8 @@ export function requestedSourcePageUrl(text: string): string | undefined {
   }
   const addresses = requestedWebAddresses(question);
   if (addresses.length !== 1) return undefined;
-  const address = addresses[0].replace(/[),.!?;]+$/u, "");
-  try {
-    const url = new URL(/^www\./i.test(address) ? `https://${address}` : address);
-    if (!url.hostname.includes(".") || url.username || url.password) return undefined;
-    return url.href;
-  } catch {
-    return undefined;
-  }
+  const url = parseWebsiteInputUrl(addresses[0].replace(/[),.!?;:]+$/u, ""));
+  return url?.hostname.includes(".") ? url.href : undefined;
 }
 
 export function unselectedSourcePageUrl(text: string, selected?: SelectedSourcePage): string | undefined {
