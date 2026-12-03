@@ -356,10 +356,12 @@ const DEFERRED_APPROVAL = uWordRegex(
   "iu",
 );
 const FUTURE_APPROVAL = uWordRegex(
-  "(?:när|efter(?: att)?|om|(?:inte|aldrig) (?:innan|förrän)) (?:jag|vi) (?:väl )?(?:har |hunnit |fått )?godkän(?:ner|t|na)|" +
+  "(?:när|efter(?: att)?|om|(?:inte|aldrig) (?:innan|förrän)) (?:jag|vi) (?:väl )?" +
+    "(?:(?:har |hunnit |fått )?godkän(?:ner|t|na)|säger till|ger klartecken)|" +
   "efter (?:mitt|vårt) godkännande|" +
   "(?:(?:jag|vi) (?:vill|behöver|måste)(?: få)?|låt (?:mig|oss)) godkänna(?: (?:det|den|ändringen|förslaget))? (?:först|innan)|" +
-  "(?:after|once|when|not (?:before|until)) (?:i|we) (?:have )?approv(?:e|ed)|after (?:my|our) approval|" +
+  "(?:after|once|when|if|not (?:before|until)) (?:i|we) " +
+    "(?:(?:have )?approv(?:e|ed)|say so|tell you to|give (?:you )?the go[- ]ahead)|after (?:my|our) approval|" +
   "(?:i|we) (?:want|need) to approve(?: (?:it|the change))? (?:first|before)",
   "iu",
 );

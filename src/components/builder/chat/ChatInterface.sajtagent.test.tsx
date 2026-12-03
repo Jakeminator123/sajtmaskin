@@ -529,6 +529,19 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(useOpenClawStore.getState().messages.find((message) => message.id === "prior")?.allowBuild).toBe(false);
   });
 
+  it.each(["Auto", "Bygg"])("skickar en ändring som ska vänta på kundens besked utan byggmedgivande i %s", async (mode) => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} builderAwaitingReply />);
+    fireEvent.click(screen.getByRole("radio", { name: mode }));
+
+    const text = "Byt rubriken till Sommar först när jag säger till.";
+    await typeAndSend(text);
+    expect(build).not.toHaveBeenCalled();
+    expect(agent.send).toHaveBeenCalledExactlyOnceWith(text, expect.objectContaining({ allowBuild: false, restrictBuild: true }));
+  });
+
   it.each(["Läs koden", "Ja", "Jag funderar på en mörkare startsida"])(
     "behåller samtalsutkastet utan att bygga när agenten är nere: %s",
     async (text) => {

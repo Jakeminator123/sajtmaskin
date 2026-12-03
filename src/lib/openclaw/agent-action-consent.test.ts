@@ -58,7 +58,10 @@ describe("resolveAgentActionConsent", () => {
   });
 
   // Försvar på djupet: flaggan räcker inte när textens egen spärr säger nej.
-  it.each(["Vad tycker du om startsidan?", "Läs koden", "Ja", "Jag funderar på en mörkare startsida", "Ändra inget", "Stopp!"])(
+  it.each([
+    "Vad tycker du om startsidan?", "Läs koden", "Ja", "Jag funderar på en mörkare startsida", "Ändra inget", "Stopp!",
+    "Byt rubriken till Sommar först när jag säger till.",
+  ])(
     "does not trust a consent flag on «%s»",
     (text) => {
       const messages = [msg("u1", "user", text, { allowBuild: true }), msg("a1", "assistant", "")];

@@ -848,8 +848,22 @@ describe("resolveComposerRoute", () => {
   });
 
   it.each([
+    "Byt rubriken till Sommar först när jag säger till.",
+    "Lägg till bokning, men inte förrän vi ger klartecken.",
+    "Change the headline to Summer only when I say so.",
+    "Add booking once we give you the go-ahead.",
+  ])("väntar på kundens besked också i direkt Bygg: %s", (text) => {
+    for (const mode of ["auto", "build"] as const) {
+      expect(composerAllowsAgentBuild({ mode, text })).toBe(false);
+      expect(resolveComposerDecision({ ...base, mode, text, builderAwaitingReply: true })).toEqual({ route: "agent" });
+    }
+  });
+
+  it.each([
     "Byt rubriken till ”Vänta tills jag godkänt”",
     "Byt rubriken till ”Först efter mitt godkännande.”",
+    "Byt rubriken till ”Först när jag säger till”",
+    'Change the headline to "Only when I say so".',
     "Byt rubriken nu, jag har godkänt den",
   ])("bevarar redan godkänd order och citerad rubriktext: %s", (text) => {
     expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(true);
