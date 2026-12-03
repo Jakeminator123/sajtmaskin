@@ -10,9 +10,13 @@ type Props = {
   expression?: AlinaExpression;
   interrupted?: boolean;
   waitingForModel?: boolean;
+  /** Tallest the scene may be (CSS length); the width follows its format. */
+  maxHeight?: string;
 };
 
-export function AlinaStage({ reply, draft, userTurn, expression, interrupted, waitingForModel }: Props) {
+export function AlinaStage({
+  reply, draft, userTurn, expression, interrupted, waitingForModel, maxHeight = "40dvh",
+}: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
   const [ratio, setRatio] = useState(16 / 9);
@@ -73,7 +77,7 @@ export function AlinaStage({ reply, draft, userTurn, expression, interrupted, wa
         style={{
           colorScheme: "dark",
           aspectRatio: ratio,
-          width: `min(100%, ${40 * ratio}dvh)`,
+          width: `min(100%, calc(${maxHeight} * ${ratio}))`,
         }}
         className="mx-auto block border-0"
       />

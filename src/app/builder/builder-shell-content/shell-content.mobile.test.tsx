@@ -161,7 +161,7 @@ describe("BuilderShellContent mobile cube entry", () => {
     render(<BuilderShellContent {...viewModel()} />);
     const views = () => within(screen.getByRole("tablist", { name: "Sidor" }));
     expect(views().getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
-      "Chatt", "Svar", "Bygglogg", "Verktyg", "Avatar", "Sajtkarta",
+      "Chatt", "Svar", "Bygglogg", "Verktyg", "Alina", "Sajtkarta",
     ]);
     expect(document.querySelector('[data-cube-mode="tabs"]')).toBeTruthy();
     const composer = screen.getByLabelText("Skriv till Sajtagenten") as HTMLTextAreaElement;

@@ -494,9 +494,9 @@ function extraTasks(root: string, workloads: Workload[]): Task[] {
     [
       "avatar",
       "chat",
-      "Framföra svaret med D-ID",
-      "Avatarens röst och ansikte framför Sajtagentens befintliga svar.",
-      "src/components/avatar/did-openclaw-bridge.tsx",
+      "Framföra svaret med Alina",
+      "Alinas röst och ansikte framför hennes befintliga svar i buildern, på byggkubens Alina-sida eller ovanför inmatningen. Kräver Alinas talserver.",
+      "src/components/builder/chat/sajtagent/SajtagentAvatar.tsx",
     ],
     [
       "alina-call",

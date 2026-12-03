@@ -186,7 +186,7 @@ describe("BuilderCubeSurface", () => {
       "Svar",
       "Bygglogg",
       "Verktyg",
-      "Avatar",
+      "Alina",
       "Sajtkarta",
     ]);
     // A build is running, so the cube opens where it shows.

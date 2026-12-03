@@ -115,7 +115,7 @@ describe("proxy auth gate — customer portal routes", () => {
     expect(location.searchParams.get("returnTo")).toBe("/buy-credits?package=starter");
   });
 
-  it.each(["/admin", "/avatar"])(
+  it.each(["/admin", "/admin/alina"])(
     "still sends anonymous visitors of admin-only %s to the plain home page",
     async (path) => {
       const res = await proxy(new NextRequest(new URL(`https://sajtmaskin.example${path}`)));
@@ -522,9 +522,10 @@ describe("proxy Permissions-Policy", () => {
     const response = await proxy(new NextRequest("https://sajtmaskin.se/"));
     const policy = response.headers.get("Permissions-Policy") ?? "";
 
-    expect(policy).toContain('camera=(self "https://studio.d-id.com" "https://agent.d-id.com")');
-    expect(policy).toContain('microphone=(self "https://studio.d-id.com" "https://agent.d-id.com")');
-    expect(policy).toContain('autoplay=(self "https://studio.d-id.com" "https://agent.d-id.com")');
+    expect(policy).toContain("camera=(self)");
+    expect(policy).toContain("microphone=(self)");
+    expect(policy).toContain("autoplay=(self)");
+    expect(policy).not.toContain("d-id.com");
     expect(policy).toContain("fullscreen=(self)");
     expect(policy).not.toContain("camera=*");
     expect(policy).not.toContain("microphone=*");

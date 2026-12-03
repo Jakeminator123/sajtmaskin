@@ -42,6 +42,9 @@ vi.mock("@/components/openclaw/OpenClawPowersControl", () => ({
 }));
 
 const sajtagent = vi.hoisted(() => ({ value: null as SajtagentContextValue | null }));
+// Alinas scen frågar `/api/alina/config` vid montering; testerna här räknar
+// sina egna fetch-anrop och gäller inte scenen (`SajtagentAvatar.test.tsx`).
+vi.mock("@/lib/avatar/use-alina-config", () => ({ useAlinaAvatarEnabled: () => false }));
 vi.mock("./sajtagent/SajtagentProvider", () => ({
   useSajtagent: () => sajtagent.value,
 }));

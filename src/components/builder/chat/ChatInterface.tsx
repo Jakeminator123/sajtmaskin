@@ -236,9 +236,9 @@ interface ChatInterfaceProps {
   selectedModelTier?: ModelTier;
   onSelectedModelTierChange?: (tier: ModelTier) => void;
   /**
-   * Avataren har en egen yta (byggkubens Avatar-sida). Komposern visar då
-   * ingen egen avatarknapp: två ytor som var för sig kan starta en ström vore
-   * två betalda D-ID-anslutningar för samma samtal.
+   * Alina har en egen yta (byggkubens Alina-sida). Komposern visar då ingen
+   * egen Alina-knapp: två scener som var för sig läser upp samma svar vore två
+   * betalda tal-jobb och två röster för samma samtal.
    */
   avatarElsewhere?: boolean;
   /**

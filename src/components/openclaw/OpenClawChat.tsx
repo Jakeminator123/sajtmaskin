@@ -24,6 +24,7 @@ import {
 } from "@/lib/kostnadsfri/openclaw-config";
 import { cn } from "@/lib/utils";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
+import { useAlinaAvatarEnabled } from "@/lib/avatar/use-alina-config";
 import {
   DEFAULT_OPENCLAW_CHAT_PANEL_CONTENT,
   OpenClawChatPanel,
@@ -222,15 +223,19 @@ export function OpenClawChat() {
   const { isOpen, open, close, setScope, setAvatarMode, panelPresentation } = useOpenClawStore();
   const isTakeover = isOpen && panelPresentation === "takeover";
   const [showTeaser, setShowTeaser] = useState(true);
-  const [localAlina, setLocalAlina] = useState(false);
+  // `/api/alina/config` decides whether Alina's stage exists here; without a
+  // talserver the panel is plain text.
+  const localAlina = useAlinaAvatarEnabled();
   useEffect(() => {
-    if (process.env.NODE_ENV !== "development") return;
+    // The automatic welcome on the landing page opens the chat by itself. It
+    // stays a local-studio feature: in production Alina greets nobody
+    // unasked, she answers in the builder and in the chat when opened.
+    if (process.env.NODE_ENV !== "development" || !localAlina) return;
     const controller = new AbortController();
-    let enabled = false;
     let landingVisible = Boolean(readStoredCookieConsent());
     let greeted = false;
     function welcomeOnLanding() {
-      if (!enabled || !landingVisible || pathname !== "/" || greeted) return;
+      if (!landingVisible || pathname !== "/" || greeted) return;
       try {
         if (sessionStorage.getItem("alina.welcomed")) return;
         sessionStorage.setItem("alina.welcomed", "1");
@@ -246,18 +251,9 @@ export function OpenClawChat() {
       welcomeOnLanding();
     }
     window.addEventListener(COOKIE_CONSENT_CHANGE_EVENT, onBannerClosed, { signal: controller.signal });
-    void fetch("/api/alina/config", { signal: controller.signal, cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) return;
-        const data = await response.json();
-        if (controller.signal.aborted) return;
-        enabled = data.enabled === true;
-        setLocalAlina(enabled);
-        welcomeOnLanding();
-      })
-      .catch(() => {});
+    welcomeOnLanding();
     return () => controller.abort();
-  }, [pathname, open, setAvatarMode]);
+  }, [localAlina, pathname, open, setAvatarMode]);
   const [contextSurface, setContextSurface] = useState<KostnadsfriOpenClawSurfaceContext | null>(
     null,
   );

@@ -65,7 +65,7 @@ function makeId() {
 }
 
 export interface OpenClawSendOptions {
-  /** Explicitly opened Alina call. The server verifies access to hosted voice. */
+  /** Alina's stage is on in the chat panel. The server verifies access to hosted voice. */
   alinaVoice?: boolean;
   readTask?: OpenClawReadTask;
   /** Bind a builder send to the chat which owns its history and preferences. */
@@ -413,8 +413,10 @@ export function useOpenClawChat() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             messages: apiMessages,
-            ...(options?.alinaVoice || (live.avatarMode && (turn.scopeKey === "/alina/chatt" || process.env.NODE_ENV === "development"))
-              ? { alinaVoice: true } : {}),
+            // Only the chat panel asks for Alina's spoken summary, and only while
+            // her stage is on where `/api/alina/config` answered. The builder's
+            // avatar speaks from the full reply and keeps the ordinary routing.
+            ...(options?.alinaVoice ? { alinaVoice: true } : {}),
             context: clientContext,
             readTask,
             ...(options?.fastMode && builderChatId && !options.internal && !readTask ? { fastMode: true } : {}),

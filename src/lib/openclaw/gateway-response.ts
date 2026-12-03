@@ -1,7 +1,7 @@
 /**
  * Readers for the OpenAI-compatible responses that the OpenClaw gateway
  * returns — both the SSE stream behind `/api/openclaw/chat` and the single
- * JSON body behind `/api/did/chat`.
+ * JSON bodies behind `/api/demo/alina/*`.
  *
  * The gateway answers HTTP 200 with a well-formed stream even when every model
  * in the fallback chain failed; the only payload is then an `error` envelope
@@ -182,7 +182,7 @@ function hasReasoningField(choice: object): boolean {
 }
 
 /**
- * Same content shapes as `extractAssistantText` in `/api/did/chat`, plus the
+ * The single-body content shapes (`extractGatewayAssistantText`), plus the
  * streaming `delta.content` twin. Reasoning is recorded but never yielded —
  * it is not assistant-visible text.
  */
