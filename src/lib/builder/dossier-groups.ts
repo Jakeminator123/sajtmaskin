@@ -117,6 +117,7 @@ const CAPABILITY_TO_GROUP_ID: Record<string, DossierGroupId> = {
   "theme-toggle": "interactive",
   motion: "interactive",
   "data-table": "data-content",
+  "before-after-slider": "media",
   analytics: "ops",
 };
 

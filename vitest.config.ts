@@ -61,6 +61,7 @@ export default defineConfig({
       "@xyflow/react": path.resolve(__dirname, "tests/stubs/xyflow-react.tsx"),
       "maplibre-gl/dist/maplibre-gl.css": path.resolve(__dirname, "tests/stubs/maplibre-gl-style.css"),
       "maplibre-gl": path.resolve(__dirname, "tests/stubs/maplibre-gl.ts"),
+      "react-compare-slider": path.resolve(__dirname, "tests/stubs/react-compare-slider.tsx"),
     },
   },
   test: {

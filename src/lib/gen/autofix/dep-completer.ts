@@ -351,6 +351,11 @@ export const KNOWN_PACKAGES: Record<string, string> = {
   // deterministic version when it imports them.
   tokenlens: "^1",
   "@xyflow/react": "^12",
+  // Capability dossiers 2026-12-03 (before-after-slider, qr-code). Ranges come
+  // from memory: NOT verified against npm offline, check with
+  // `npm run dossiers:check-dependencies:registry` before release.
+  "react-compare-slider": "^3.1.0",
+  "qrcode.react": "^4.2.0",
 };
 
 /**
