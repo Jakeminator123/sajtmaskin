@@ -36,7 +36,6 @@
     "NEXT_PUBLIC_SAJTMASKIN_MESSAGE_SCROLLER",
     "NEXT_PUBLIC_SAJTMASKIN_PREVIEW_ORIGIN_DOMAIN",
     "NEXT_PUBLIC_SAJTMASKIN_QUICK_EDIT",
-    "NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE",
     "NEXT_PUBLIC_SAJTMASKIN_TIER2_PREVIEW_HOST_SUFFIXES",
     "OAUTH_ALLOWED_ORIGINS",
     "POSTGRES_URL_NON_POOLING",
@@ -184,7 +183,6 @@
     "NEXT_PUBLIC_SAJTMASKIN_MESSAGE_SCROLLER",
     "NEXT_PUBLIC_SAJTMASKIN_PREVIEW_ORIGIN_DOMAIN",
     "NEXT_PUBLIC_SAJTMASKIN_QUICK_EDIT",
-    "NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE",
     "NEXT_PUBLIC_SAJTMASKIN_TIER2_PREVIEW_HOST_SUFFIXES",
     "NEXT_PUBLIC_SANITY_DATASET",
     "NEXT_PUBLIC_SANITY_PROJECT_ID",
@@ -721,12 +719,6 @@
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "Optional. Domain of per-chat preview origins (p-<20 hex>.<domain>, SM-080/M03). Code default vm.sajtmaskin.com, so leave unset unless moving to another domain. Must equal the preview host's PREVIEW_HOST_PREVIEW_DOMAIN. Used for tier-2 URL classification (client, inlined at build), CSP frame-src/connect-src, capture allowlist and product postcheck. Read via getPreviewOriginDomain (src/lib/gen/preview/preview-origin.ts)."
-    },
-    {
-      "key": "NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Opt-in, code default OFF. Vercel is set to 1 in development, preview and production (CLI-verified 2026-08-18). Enables the Fas 1 \"Beskriv\" discovery route POST /api/shadcn/describe (plan 2026-07-22-shadcn-registry-beskriv-komposition.md). The route translates a free-text description into registry search queries, searches the official + community registries over HTTP and ranks real matches; it writes NOTHING to the user site. Flag off = the route returns 404 and no new code path runs (zero behavior change). Reuses existing OPENAI_API_KEY / ANTHROPIC_API_KEY via src/lib/models/*; no new secret. NEXT_PUBLIC_ prefix is required so the builder client can gate the UI, and it inlines at build so a new deploy is needed to flip it. Read via isShadcnDescribeEnabled (src/lib/shadcn/describe-feature.ts)."
     },
     {
       "key": "NEXT_PUBLIC_AVATAR_AGENT_ID",

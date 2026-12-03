@@ -355,8 +355,6 @@ describe("config/ai_models/manifest.json parity", () => {
       ["domain_suggestions", "openai/gpt-6.2-sol", "low"],
       ["match_classifier", "openai/gpt-6.2-sol", "medium"],
       ["qa_short_circuit", "gpt-6.2-sol", "medium"],
-      ["shadcn_describe_queries", "openai/gpt-6.2-sol", "low"],
-      ["shadcn_describe_ranking", "openai/gpt-6.2-sol", "medium"],
     ] as const;
     for (const [id, model, effort] of textWorkloads) {
       expect(byId.get(id)?.defaultModel, id).toBe(model);
@@ -367,13 +365,6 @@ describe("config/ai_models/manifest.json parity", () => {
     expect(byId.get("qa_short_circuit")?.codeEntry).toEqual([
       "src/lib/api/engine/chats/chat-message-stream/qa-short-circuit.ts",
     ]);
-    expect(byId.get("shadcn_describe_queries")?.invocation).toBe("ai_generateObject");
-    expect(byId.get("shadcn_describe_queries")?.authEnv).toEqual([
-      "OPENAI_API_KEY",
-      "ANTHROPIC_API_KEY",
-    ]);
-    expect(byId.get("shadcn_describe_queries")?.codeEntry).toEqual(["src/lib/shadcn/describe.ts"]);
-    expect(byId.get("shadcn_describe_ranking")?.codeEntry).toEqual(["src/lib/shadcn/describe.ts"]);
     expect(byId.get("runtime_embeddings_query")?.defaultModel).toBeUndefined();
     expect(byId.get("transcribe")?.defaultModel).toBeUndefined();
     for (const workload of m.workloads) {

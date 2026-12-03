@@ -24,7 +24,6 @@ vi.mock("@/lib/observability/llm-usage", async (importOriginal) => ({
 
 import { POST as inspectorPost } from "@/app/api/inspector-ai-match/route";
 import { llmClassifyFollowUpIntent } from "@/lib/providers/own-engine/follow-up-intent-llm-classifier";
-import { generateQueriesWithLlm, rankCandidatesWithLlm } from "@/lib/shadcn/describe";
 
 type CapturedRequest = { url: string; body: Record<string, unknown> };
 
@@ -265,37 +264,5 @@ describe("small-call payloads", () => {
     expect(captured.length).toBeGreaterThan(0);
     expect(captured.every((request) => request.body.model === "gpt-6.2-sol")).toBe(true);
     expect(captured.some((request) => String(request.body.model).includes("luna"))).toBe(false);
-  });
-
-  it.each(["", "gpt-4o-mini", "gpt-4.1"])("shadcn query/ranking resolve override '%s' to Sol with workload effort and 8192", async (override) => {
-    vi.stubEnv(getBriefingEnvKeysFromManifest().serverAutoOpenAI, override);
-    const queryCaptured = installFetch({ text: "{\"queries\":[\"pricing table\"]}" });
-    await expect(generateQueriesWithLlm("pricing table")).resolves.toEqual(["pricing table"]);
-    expect(queryCaptured[0]?.url).toMatch(/\/v1\/responses$/);
-    expect(queryCaptured[0]?.body.model).toBe("gpt-6.2-sol");
-    expect(queryCaptured[0]?.body.reasoning).toEqual({ effort: "low" });
-    expect(queryCaptured[0]?.body.max_output_tokens).toBe(8192);
-    expect(queryCaptured[0]?.body).not.toHaveProperty("temperature");
-
-    const rankCaptured = installFetch({
-      text: "{\"picks\":[{\"index\":0,\"reason\":\"matches pricing\"}]}",
-    });
-    const ranked = await rankCandidatesWithLlm(
-      "pricing table",
-      [
-        {
-          name: "pricing-table",
-          registry: "@shadcn",
-          description: "A pricing table",
-          addCommand: "npx shadcn@latest add pricing-table",
-        },
-      ],
-      1,
-    );
-    expect(ranked.ranking).toBe("llm");
-    expect(ranked.candidates[0]?.reason).toBe("matches pricing");
-    expect(rankCaptured[0]?.body.model).toBe("gpt-6.2-sol");
-    expect(rankCaptured[0]?.body.reasoning).toEqual({ effort: "medium" });
-    expect(rankCaptured[0]?.body.max_output_tokens).toBe(8192);
   });
 });

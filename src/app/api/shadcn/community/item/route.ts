@@ -26,7 +26,7 @@ export async function GET(req: Request) {
   const botError = requireNotBot(req);
   if (botError) return botError;
 
-  // Same posture as /api/shadcn/describe: spends the shared Pro key / may
+  // Spends the shared Pro key / may
   // return paid source, so anonymous/guest sessions must not scrape it.
   // Resolve identity first so withRateLimit can key verified users (thumbnail
   // pattern). Guests/anonymous still enter the IP bucket, then 401.
