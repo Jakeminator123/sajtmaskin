@@ -52,7 +52,7 @@ export type BuildSpecQualityTarget = "standard" | "premium" | "release-candidate
  * `medium` is a recorded no-op. Init-only.
  */
 export type BuildSpecComplexityHint = "simple" | "medium" | "complex";
-export type BuildSpecVerificationPolicy = "fast" | "standard" | "strict";
+export type BuildSpecVerificationPolicy = "fast" | "standard";
 export type BuildSpecContextPolicy = "light" | "normal" | "heavy";
 
 /**

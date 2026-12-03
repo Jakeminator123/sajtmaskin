@@ -123,7 +123,7 @@ function validHistory(value: unknown): value is ServerRepairBudgetHistory {
 }
 function validStartPolicy(value: unknown): value is StartPolicy {
   return object(value) && isPreviewLifecycleStage(value.stage) &&
-    ["fast", "standard", "strict"].includes(value.verificationPolicy as string) &&
+    ["fast", "standard"].includes(value.verificationPolicy as string) &&
     object(value.serverVerify) && typeof value.serverVerify.run === "boolean" && text(value.serverVerify.reason) &&
     (value.serverVerify.diagnosticOnly === undefined || typeof value.serverVerify.diagnosticOnly === "boolean") &&
     object(value.preview) && typeof value.preview.canStartPreview === "boolean" && typeof value.preview.hasBuildBreakingFindings === "boolean" &&

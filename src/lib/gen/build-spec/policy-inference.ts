@@ -317,7 +317,9 @@ export function inferVerificationPolicy(params: {
     capabilityHeavy,
     scaffoldUnlockedForMatch,
   } = params;
-  if (stage === "integrations") return "strict";
+  // The integrations stage never takes the fast path; its stricter checks
+  // are switched on by readers of `stage`, not by a third policy value.
+  if (stage === "integrations") return "standard";
   if (generationMode === "followUp" && scaffoldUnlockedForMatch) return "standard";
   if (generationMode === "followUp" && capabilityHeavy) return "standard";
   if (generationMode === "followUp" && changeScope === "copy") {

@@ -250,7 +250,7 @@ describe("deriveBuildSpec", () => {
     const f3 = deriveBuildSpec({ ...params, stageOverride: "integrations" });
     expect(f3.qualityTarget).toBe("release-candidate");
     expect(f3.stage).toBe("integrations");
-    expect(f3.verificationPolicy).toBe("strict");
+    expect(f3.verificationPolicy).toBe("standard");
     expect(f3.referenceCategories).toContain("backend");
   });
 

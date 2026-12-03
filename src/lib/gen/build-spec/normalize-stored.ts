@@ -13,6 +13,10 @@
  * - `previewPolicy: "fidelity3"` → `stage: "integrations"`;
  *   `previewPolicy: "fidelity2"` → `stage: "design"`. A valid `stage` wins
  *   over a legacy `previewPolicy`; `previewPolicy` is dropped either way.
+ * - `verificationPolicy: "strict"` → `"standard"`. `strict` was only ever
+ *   set at fidelity3, and everything it switched on is now keyed on
+ *   `stage === "integrations"`; `standard` is what inference returns for an
+ *   integrations build today (never `fast`).
  *
  * Unknown values are left untouched (and an invalid `stage` is dropped) so
  * the caller's own validation still decides what garbage means.
@@ -43,5 +47,6 @@ export function normalizeStoredBuildSpec(value: unknown): Record<string, unknown
       typeof previewPolicy === "string" ? LEGACY_PREVIEW_POLICY_TO_STAGE[previewPolicy] : undefined;
     if (legacyStage) out.stage = legacyStage;
   }
+  if (out.verificationPolicy === "strict") out.verificationPolicy = "standard";
   return out;
 }

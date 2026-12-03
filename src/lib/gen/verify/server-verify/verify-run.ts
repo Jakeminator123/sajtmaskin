@@ -290,7 +290,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
     // Import has a separate, non-paid, non-mutating F2 control contract.
     if (target.imported && snapshot.lifecycleStage !== "design") return stop("import_stage", false);
     const storedPolicy = target.imported ? {
-      stage: "design" as const, verificationPolicy: "strict" as const,
+      stage: "design" as const, verificationPolicy: "standard" as const,
       preview: { canStartPreview: true, hasBuildBreakingFindings: false },
       postChecks: { materializeImages: false, willRunQualityGate: true, qualityGatePlanned: true },
       serverVerify: { run: false, reason: "import_postchecks_resume", diagnosticOnly: false },

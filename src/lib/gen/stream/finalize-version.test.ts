@@ -971,7 +971,7 @@ export default function Page() {
         accumulatedContent: withProse ? `${explanation}\n\n${codeOnly}` : codeOnly,
         chatId: "chat_1",
         model: "gpt-5.4",
-        buildSpec: baseBuildSpec({ verificationPolicy: "strict" }),
+        buildSpec: baseBuildSpec({ verificationPolicy: "standard" }),
         resolvedScaffold: null,
         urlMap: {},
         startedAt: Date.now() - 500,
@@ -2308,7 +2308,7 @@ export default function Page() {
         stylePack: "brand-led",
         qualityTarget: "premium",
         stage: "design",
-        verificationPolicy: "strict",
+        verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
         forbiddenPatterns: ["leave_bracket_placeholders"],
@@ -2378,7 +2378,7 @@ export default function Page() {
         stylePack: "brand-led",
         qualityTarget: "premium",
         stage: "design",
-        verificationPolicy: "strict",
+        verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
         forbiddenPatterns: ["leave_bracket_placeholders"],
@@ -2437,7 +2437,7 @@ export default function Page() {
         stylePack: "brand-led",
         qualityTarget: "premium",
         stage: "design",
-        verificationPolicy: "strict",
+        verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
         forbiddenPatterns: ["leave_bracket_placeholders"],
@@ -2499,7 +2499,7 @@ export default function Page() {
         stylePack: "brand-led",
         qualityTarget: "premium",
         stage: "design",
-        verificationPolicy: "strict",
+        verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
         forbiddenPatterns: ["leave_bracket_placeholders"],
@@ -2554,7 +2554,7 @@ export default function Page() {
         stylePack: "brand-led",
         qualityTarget: "premium",
         stage: "integrations",
-        verificationPolicy: "strict",
+        verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
         forbiddenPatterns: ["leave_bracket_placeholders"],
@@ -2628,7 +2628,7 @@ export default function Page() {
         stylePack: "brand-led",
         qualityTarget: "premium",
         stage: "integrations",
-        verificationPolicy: "strict",
+        verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
         forbiddenPatterns: ["leave_bracket_placeholders"],
@@ -2711,7 +2711,7 @@ export default function Page() {
         stylePack: "brand-led",
         qualityTarget: "premium",
         stage: "integrations",
-        verificationPolicy: "strict",
+        verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
         forbiddenPatterns: ["leave_bracket_placeholders"],
@@ -2868,7 +2868,7 @@ export default function Page() {
         stylePack: "brand-led",
         qualityTarget: "premium",
         stage: "design",
-        verificationPolicy: "strict",
+        verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
         forbiddenPatterns: ["leave_bracket_placeholders"],
@@ -3190,6 +3190,18 @@ export default function Page() {
     const finalizePath = resolveFinalizePathPolicy({ buildSpec, repairPassIndex: 0 });
     expect(finalizePath.runDeepPath).toBe(true);
     expect(resolveVerifierPassPolicy({ buildSpec, finalizePath, repairPassIndex: 0 })).toEqual({ run: true, reason });
+  });
+
+  it("runs the verifier for every integrations-stage build, even a standard-quality one", () => {
+    const buildSpec = baseBuildSpec({
+      stage: "integrations", qualityTarget: "standard", buildIntent: "website", generationMode: "followUp",
+      changeScope: "local-layout", verificationPolicy: "standard", contextPolicy: "light",
+    });
+    const finalizePath = resolveFinalizePathPolicy({ buildSpec, repairPassIndex: 0 });
+    expect(finalizePath.runDeepPath).toBe(true);
+    expect(resolveVerifierPassPolicy({ buildSpec, finalizePath, repairPassIndex: 0 })).toEqual({ run: true, reason: "integrations_stage" });
+    expect(resolveVerifierPassPolicy({ buildSpec: { ...buildSpec, stage: "design" }, finalizePath, repairPassIndex: 0 }))
+      .toEqual({ run: false, reason: "no_verifier_signal" });
   });
 
   it.each(["premium", "ultra"] as const)("keeps a generated copy edit on the selected %s verification path", (resolvedTier) => {
@@ -3647,7 +3659,7 @@ export default function Page() {
       stylePack: "brand-led",
       qualityTarget: "premium" as const,
       stage: "design" as const,
-      verificationPolicy: "strict" as const,
+      verificationPolicy: "standard" as const,
       contextPolicy: "normal" as const,
       referenceCategories: [],
       forbiddenPatterns: [],

@@ -567,7 +567,7 @@ describe("complete candidate before semantic verification", () => {
     const old = renderFixture(linjePhoto, "690 kr");
     const placeholder = '<figure data-stock-photo-frame><img src="/placeholder.svg?role=hero&text=indoor+choir+rehearsal&avoid=concert+audience" fetchPriority="high" alt="Körrepetition i rummet" /></figure>';
     const request = photoFollowUp("Behåll layouten. Ändra priset till 790 kr och sök en ny bild till hero av en kör under repetition.", renderFixture(placeholder));
-    const buildSpec = { ...request.buildSpec, verificationPolicy: "strict" as const };
+    const buildSpec = { ...request.buildSpec, stage: "integrations" as const, verificationPolicy: "standard" as const };
     const fetchMock = vi.fn(async (input: string | URL) => {
       const { hostname } = new URL(input);
       if (hostname === "api.unsplash.com") return Response.json({ results: [] });
@@ -615,7 +615,7 @@ describe("complete candidate before semantic verification", () => {
       expect(content).toContain(liveUrl);
       return { result: { success: true, fixedContent: content.replace("Contact our team for a conversation", "Contact the workshop"), partial: false }, fixerModel: "offline" };
     });
-    const buildSpec = { ...request.buildSpec, verificationPolicy: "strict" as const };
+    const buildSpec = { ...request.buildSpec, stage: "integrations" as const, verificationPolicy: "standard" as const };
     const finalizePath = resolveFinalizePathPolicy({
       buildSpec, originalPrompt: request.originalPrompt, repairPassIndex: 0,
     });

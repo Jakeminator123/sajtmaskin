@@ -104,8 +104,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
       const stage = isPreviewLifecycleStage(storedStage) ? storedStage : null;
       const verificationPolicy =
         persistedBuildSpec?.verificationPolicy === "fast" ||
-        persistedBuildSpec?.verificationPolicy === "standard" ||
-        persistedBuildSpec?.verificationPolicy === "strict"
+        persistedBuildSpec?.verificationPolicy === "standard"
           ? persistedBuildSpec.verificationPolicy
           : null;
 

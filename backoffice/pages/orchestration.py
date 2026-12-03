@@ -70,7 +70,7 @@ ORCH_UNION_SPECS: tuple[tuple[str, str, str], ...] = (
         "PreviewLifecycleStage",
         "`BuildSpec.stage`. F2 = `design` (design-loopen, typecheck). F3 = `integrations` (bygg integrationer, typecheck + build). `finalize-design` startar LLM bara vid riktiga build-nycklar; annars skapas en exakt F3-fork och ReleaseGate körs deterministiskt.",
     ),
-    ("BuildSpec policies", "BuildSpecVerificationPolicy", "Verifieringsnivå: fast / standard / strict"),
+    ("BuildSpec policies", "BuildSpecVerificationPolicy", "Verifieringsnivå: fast / standard. F3:s skärpta kontroller styrs av `stage`."),
 )
 
 

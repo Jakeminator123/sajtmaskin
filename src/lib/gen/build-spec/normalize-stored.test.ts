@@ -10,6 +10,15 @@ describe("normalizeStoredBuildSpec", () => {
     expect(normalizeStoredBuildSpec({ previewPolicy: "fidelity2" })).toEqual({ stage: "design" });
   });
 
+  it("maps the removed strict verification policy to standard", () => {
+    expect(normalizeStoredBuildSpec({ previewPolicy: "fidelity3", verificationPolicy: "strict" })).toEqual({
+      stage: "integrations",
+      verificationPolicy: "standard",
+    });
+    expect(normalizeStoredBuildSpec({ verificationPolicy: "fast" })).toEqual({ verificationPolicy: "fast" });
+    expect(normalizeStoredBuildSpec({ verificationPolicy: "paranoid" })).toEqual({ verificationPolicy: "paranoid" });
+  });
+
   it("keeps a current-shape spec unchanged", () => {
     const current = { stage: "design", verificationPolicy: "fast", qualityTarget: "premium" };
     expect(normalizeStoredBuildSpec(current)).toEqual(current);

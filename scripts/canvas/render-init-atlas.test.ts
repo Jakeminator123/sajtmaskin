@@ -80,7 +80,7 @@ describe("init-bladets export", () => {
     });
     for (const entry of dossiers) expect(html).toContain('data-dossier="' + entry.id + '"');
     for (const { path } of componentModules) expect(html).toContain("<code>" + path + "</code>");
-    expect(policies.verification).toContainEqual({ stage: "integrations", policy: "strict" });
+    expect(policies.verification).toContainEqual({ stage: "integrations", policy: "standard" });
     expect(html.match(/data:image\/webp;base64,/g)).toHaveLength(scaffolds.length);
     for (const scaffold of scaffolds) {
       expect(html).toContain('data-scaffold="' + scaffold.id + '"');

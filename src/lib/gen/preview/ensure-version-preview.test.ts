@@ -30,7 +30,7 @@ const input: EnsureVersionPreviewInput = {
   chat: { id: "chat", project_id: "project" },
   version: { id: "version", files_json: JSON.stringify(files), files_revision: "rev",
     preview_url: "https://preview.example", lifecycle_stage: "integrations", selected_dossier_env_keys: ["STRIPE_SECRET_KEY"] },
-  policy: { stage: "integrations", verificationPolicy: "strict" },
+  policy: { stage: "integrations", verificationPolicy: "standard" },
   forceRestart: false, holderRunId: "holder", expectedFilesRevision: "rev",
 };
 const result = { previewUrl: "https://preview.example", previewSessionId: "session",
@@ -54,7 +54,7 @@ describe("ensureVersionPreview shared server orchestration", () => {
   it("uses explicit policy and preserves lifecycle, dossier-env and receipt identity", async () => {
     const outcome = await ensureVersionPreview(input);
     expect(start).toHaveBeenCalledWith(files, expect.objectContaining({
-      stage: "integrations", verificationPolicy: "strict", lifecycleStage: "integrations",
+      stage: "integrations", verificationPolicy: "standard", lifecycleStage: "integrations",
       selectedDossierEnvKeys: ["STRIPE_SECRET_KEY"], filesRevisionForSession: "rev",
       skipRepair: true, skipProjectScaffold: true,
     }));
