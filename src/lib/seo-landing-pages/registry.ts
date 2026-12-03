@@ -143,14 +143,6 @@ export const SEO_INDUSTRY_SLUGS = [
 
 export type SeoIndustrySlug = (typeof SEO_INDUSTRY_SLUGS)[number];
 
-export const SEO_COMPARISON_SLUGS = [
-  "wix-alternativ",
-  "wordpress-alternativ",
-  "lovable-alternativ",
-  "squarespace-alternativ",
-  "one-com-alternativ",
-] as const satisfies readonly SeoLandingSlug[];
-
 export const SEO_LANDING_FOOTER_INDUSTRY_LINKS = [
   { slug: "hemsida-frisor", label: "Frisör" },
   { slug: "hemsida-hantverkare", label: "Hantverkare" },

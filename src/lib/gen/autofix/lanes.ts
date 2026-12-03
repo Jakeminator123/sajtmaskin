@@ -14,13 +14,6 @@ export type FixLane =
   | "post_merge"
   | "server_repair";
 
-export interface FixLaneContract {
-  trigger: string;
-  input: string;
-  output: string;
-  mutates: string;
-}
-
 const FIXER_DEFAULT_LANE: Record<string, FixLane> = {
   "llm-syntax-fixer": "llm_repair",
   "llm-verifier-fixer": "llm_repair",
