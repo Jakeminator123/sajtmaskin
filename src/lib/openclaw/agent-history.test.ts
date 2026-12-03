@@ -101,21 +101,27 @@ describe("studions första konversation", () => {
 });
 
 describe("persistAgentMessages", () => {
-  it("round-trips the verified registry choice separately from visible advice", async () => {
-    const id = "advice-reply";
-    const itemIds = ["@sajtmaskin/restaurant-menu-list", "@sajtmaskin/restaurant-menu-tabs"];
-    const content = `1. ${itemIds[0]}\n2. ${itemIds[1]}`;
-    const receipt = { itemIds, versionId: "v1", filesRevision: null, bodyDigest: "a".repeat(64), signature: "b".repeat(64) };
+  it("round-trips a propose_components reply as text and drops a legacy registry receipt on hydrate", async () => {
+    const id = "proposal-reply";
+    const action = { type: "propose_components", need: "Två sätt att visa menyn", section: "Meny", route: "/" };
+    const content = `Jag tar fram två menyblock.\n<openclaw-action>\n${JSON.stringify(action)}\n</openclaw-action>`;
     fetchMock.mockResolvedValueOnce(Response.json({ persisted: true }));
-    expect(await persistAgentMessages("chat_1", [{ ...message(id, content), delivery: "complete", verifiedRegistryChoices: receipt }])).toBe(true);
+    expect(await persistAgentMessages("chat_1", [{ ...message(id, content), delivery: "complete" }])).toBe(true);
     const [row] = JSON.parse(fetchMock.mock.calls[0][1].body).messages;
-    expect(row.meta.verifiedRegistryChoices).toEqual(receipt);
+    expect(row.content).toBe(content);
+    expect(row.meta).not.toHaveProperty("verifiedRegistryChoices");
 
-    fetchMock.mockResolvedValueOnce(Response.json({ messages: [{ ...row, createdAt: new Date(1).toISOString() }] }));
+    const legacyReceipt = {
+      itemIds: ["@sajtmaskin/restaurant-menu-list"], versionId: "v1", filesRevision: null,
+      bodyDigest: "a".repeat(64), signature: "b".repeat(64),
+    };
+    fetchMock.mockResolvedValueOnce(Response.json({ messages: [{
+      ...row, meta: { ...row.meta, verifiedRegistryChoices: legacyReceipt }, createdAt: new Date(1).toISOString(),
+    }] }));
     await hydrateAgentHistory("chat_1", () => true);
-    expect(useOpenClawStore.getState().messages).toEqual([
-      expect.objectContaining({ id, content, hydrated: true, verifiedRegistryChoices: receipt }),
-    ]);
+    const [hydrated] = useOpenClawStore.getState().messages;
+    expect(hydrated).toEqual(expect.objectContaining({ id, content, hydrated: true }));
+    expect(Object.hasOwn(hydrated, "verifiedRegistryChoices")).toBe(false);
   });
 
   it("räknar bara ett uttryckligt persisted:true som kvitto och släpper raderna annars", async () => {

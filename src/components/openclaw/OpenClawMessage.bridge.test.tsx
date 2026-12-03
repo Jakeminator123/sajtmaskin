@@ -4,7 +4,7 @@
  * `registerBuilderBridge` i stället för DOM-ifyllning, och varken hydrerade
  * rader eller svar på interna turer får starta något.
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AUTO_FIX_EVENT_NAME } from "@/lib/hooks/chat/auto-fix-events";
@@ -30,6 +30,8 @@ import {
   hasMissionAwaitingResult,
   resolveAgentActionConsent,
 } from "@/lib/openclaw/agent-action-consent";
+import { registryReferenceCustomerOrder } from "@/lib/openclaw/component-proposal";
+import { registryChoiceCustomerOrder } from "@/lib/openclaw/registry-choice";
 import { OpenClawMessage, resetOpenClawActionLedgersForTests } from "./OpenClawMessage";
 
 vi.mock("@/lib/openclaw/text-field-actions", async (importOriginal) => {
@@ -1291,105 +1293,186 @@ describe("OpenClawMessage — armerad auto-send via bryggan", () => {
   });
 });
 
-describe("menyval från Sajtagentens rådgivning", () => {
+describe("komponentförslag från Sajtagenten (propose_components)", () => {
   const filesRevision = "a".repeat(32);
   const planRevision = "b".repeat(64);
+  const sourceRevision = "e".repeat(64);
+  const question = "Visa några sätt att presentera våra priser.";
+  const verifiedId = "@sajtmaskin/pricing-section";
+  const referenceId = "@shadcnblocks/pricing4";
+  const placement = { mode: "replace", anchor: "Priser" } as const;
+  const action = { type: "propose_components", need: "Tydligare prisdel", section: "Priser", route: "/", placement };
   const receipt = {
-    itemIds: ["@sajtmaskin/restaurant-menu-list", "@sajtmaskin/restaurant-menu-tabs"],
-    versionId: "version_1", filesRevision,
+    itemIds: [verifiedId, referenceId], versionId: "version_1", filesRevision,
     bodyDigest: "c".repeat(64), signature: "d".repeat(64),
   };
+  const verifiedItem = {
+    id: verifiedId, title: "Prisdel med jämförelsekort", installMode: "verified",
+    preview: { kind: "none" }, sourceRevision,
+  } as const;
+  const referenceItem = {
+    id: referenceId, title: "Tre priskort", installMode: "reference", preview: { kind: "none" },
+  } as const;
 
-  function renderComparison(
-    verifiedRegistryChoices: Msg["verifiedRegistryChoices"] | null = receipt,
-    question = "Visa två sätt att presentera menyn.",
-  ) {
-    const bridge = makeBridge();
-    registerBuilderBridge(bridge);
-    const turn = userTurn("u-menu", question, "chat", { allowBuild: false });
-    const advice: Msg = {
-      id: "a-menu", role: "assistant", delivery: "complete", timestamp: Date.now(),
-      turnId: turn.id, builderTarget: { chatId: "chat_1", versionId: "version_1" },
-      content: "1. @sajtmaskin/restaurant-menu-list\n2. @sajtmaskin/restaurant-menu-tabs",
-      verifiedRegistryChoices: verifiedRegistryChoices ?? undefined,
+  function proposal(items: readonly object[] = [verifiedItem, referenceItem]) {
+    return {
+      proposalId: "a-1", versionId: "version_1", filesRevision, need: action.need,
+      section: "Priser", route: "/", placement, items, receipt,
     };
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
-      agentRegistryBase: { versionId: "version_1", filesRevision, planRevision, routes: ["/", "/meny"] },
-    })));
-    act(() => useOpenClawStore.setState({ scopeKey: "/builder::builder::chat_1", messages: [turn, advice] }));
-    render(<OpenClawMessage msg={advice} appearance="builder" />);
-    return bridge;
+  }
+
+  function proposalReply(id: string, turnId: string, extra: Partial<Msg> = {}): Msg {
+    return {
+      id, role: "assistant", delivery: "complete", timestamp: Date.now(), turnId,
+      builderTarget: { chatId: "chat_1", versionId: "version_1" },
+      content: ["Jag tar fram några prisblock.", "<openclaw-action>", JSON.stringify(action), "</openclaw-action>"].join("\n"),
+      ...extra,
+    };
+  }
+
+  function stubProposalFetch(response: () => Response = () => Response.json({
+    ok: true, proposal: proposal(),
+    base: { versionId: "version_1", filesRevision, planRevision, routes: ["/", "/priser"] },
+  })) {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
+      String(url).endsWith("/component-proposals") ? response() : new Response(null, { status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  function renderProposal(options: { messages?: Msg[]; reply?: Msg; bridge?: BuilderBridge } = {}) {
+    const bridge = options.bridge ?? makeBridge();
+    registerBuilderBridge(bridge);
+    const turn = userTurn("u-1", question, "chat", { allowBuild: false });
+    const reply = options.reply ?? proposalReply("a-1", turn.id);
+    act(() => useOpenClawStore.setState({
+      scopeKey: "/builder::builder::chat_1",
+      messages: options.messages ?? [turn, reply],
+    }));
+    const view = render(<OpenClawMessage msg={reply} appearance="builder" />);
+    return { bridge, reply, view };
   }
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it("ger inget menyval när råtexten nämner alternativen utan läskvitto", () => {
-    const bridge = renderComparison(null);
-    expect(screen.queryByRole("button", { name: "Meny med flikar" })).toBeNull();
-    expect(fetch).not.toHaveBeenCalled();
-    expect(bridge.sendMessage).not.toHaveBeenCalled();
-  });
-
-  it("visar bara val från läskvittot även när rådtexten nämner fler", async () => {
-    renderComparison({ ...receipt, itemIds: ["@sajtmaskin/restaurant-menu-list"] });
-    await screen.findByRole("button", { name: "Meny som lista" });
-    expect(screen.queryByRole("button", { name: "Meny med flikar" })).toBeNull();
-  });
-
-  it("visar inget val från ett läskvitto på en annan version", () => {
-    renderComparison({ ...receipt, versionId: "annan-version" });
-    expect(screen.queryByRole("button", { name: "Meny med flikar" })).toBeNull();
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it("skickar inget bygge när alternativen avböjs", async () => {
-    const bridge = renderComparison();
-    expect(bridge.sendMessage).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole("button", { name: "Avstå från förslagen" }));
-    expect((await screen.findByRole("status")).textContent).toBe("Menyförslagen avböjdes.");
-    expect(bridge.sendMessage).not.toHaveBeenCalled();
-  });
-
-  it("skickar ett godkänt block med aktuell källa, sektion, vald sida och kundens text", async () => {
-    const itemId = "@sajtmaskin/faq-accordion";
-    const sourceRevision = "e".repeat(64);
-    const question = "Föreslå ett FAQ-block i registret. Leveransen tar två dagar.";
-    const sourceReceipt = {
-      ...receipt, itemIds: [itemId, "@shadcn/accordion"],
-      installation: { sourceRevisions: { [itemId]: sourceRevision }, customerRequestDigest: "f".repeat(64) },
-    };
-    const bridge = renderComparison(sourceReceipt, question);
-    const button = await screen.findByRole("button", { name: "Vanliga frågor med utfällbara svar" });
-    fireEvent.change(screen.getByRole("combobox", { name: "Sida" }), { target: { value: "/meny" } });
-    fireEvent.click(button);
-    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledWith(
-      expect.stringContaining("i sektionen FAQ på /meny"),
-      expect.objectContaining({ buildOrder: expect.objectContaining({
-        registryCustomerRequest: question,
-        registryAdviceReceipt: sourceReceipt,
-        registryChoice: { itemId, route: "/meny", section: "FAQ", versionId: "version_1", filesRevision, planRevision, sourceRevision },
-      }) }),
-    ));
-  });
-
-  it("skickar exakt ett versionsbundet bygge vid dubbelklick", async () => {
-    const bridge = renderComparison();
-    const choose = await screen.findByRole("button", { name: "Meny med flikar" });
-    act(() => {
-      fireEvent.click(choose);
-      fireEvent.click(choose);
+  it("hämtar förslaget en gång, öppnar ytan en gång och visar installationssätt", async () => {
+    const fetchMock = stubProposalFetch();
+    const { bridge, reply, view } = renderProposal();
+    const dialog = await screen.findByRole("dialog");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toMatch(/\/chat_1\/component-proposals$/);
+    expect(JSON.parse(String(init?.body))).toEqual({
+      proposalId: "a-1", versionId: "version_1", customerRequest: question, action,
     });
+    expect(within(dialog).getByText("Verifierad installation")).toBeTruthy();
+    expect(within(dialog).getByText("Förlaga som byggs om")).toBeTruthy();
+    expect(within(dialog).getByText("Tre priskort")).toBeTruthy();
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    view.unmount();
+    render(<OpenClawMessage msg={reply} appearance="builder" />);
+    await screen.findByRole("button", { name: "Visa förslagen" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [[verifiedItem, referenceItem], "Inget av dem"],
+    [[referenceItem], "Avstå"],
+  ])("skickar inget när kunden avstår (%#)", async (items, label) => {
+    const fetchMock = stubProposalFetch(() => Response.json({ ok: true, proposal: proposal(items), base: null }));
+    const { bridge } = renderProposal();
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: label }));
+    expect((await screen.findByRole("status")).textContent).toBe("Du avstod från förslagen. Inget ändrades.");
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("skickar ett verifierat block som registerval med kvitto och kundens ord", async () => {
+    stubProposalFetch();
+    const { bridge } = renderProposal();
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Sida" }), { target: { value: "/priser" } });
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Välj det här" })[0]);
+    const registryChoice = {
+      itemId: verifiedId, route: "/priser", section: "Priser",
+      versionId: "version_1", filesRevision, planRevision, sourceRevision,
+    } as const;
     await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
     expect(bridge.sendMessage).toHaveBeenCalledWith(
-      expect.stringContaining("Ändra bara menysektionen"),
-      expect.objectContaining({ buildOrder: expect.objectContaining({
-        agentCustomerTurnId: "u-menu", agentActionId: "a-menu",
-        registryAdviceReceipt: receipt,
-        registryChoice: {
-          itemId: "@sajtmaskin/restaurant-menu-tabs", route: "/meny", section: "Meny",
-          versionId: "version_1", filesRevision, planRevision,
-        },
-      }) }),
+      registryChoiceCustomerOrder(registryChoice),
+      expect.objectContaining({ buildOrder: {
+        originalCustomerPrompt: registryChoiceCustomerOrder(registryChoice),
+        agentCustomerTurnId: "u-1", agentActionId: "a-1",
+        registryChoice, registryAdviceReceipt: receipt, registryCustomerRequest: question,
+      } }),
     );
+    expect((await screen.findByRole("status")).textContent).toBe("Blockvalet skickades till byggmotorn.");
+  });
+
+  it("skickar ett referensblock med registryReference och serverns exakta ordertext", async () => {
+    stubProposalFetch();
+    const { bridge } = renderProposal();
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Välj det här" })[1]);
+    const registryReference = { itemId: referenceId, title: "Tre priskort", section: "Priser", route: "/", placement } as const;
+    const prompt = registryReferenceCustomerOrder(registryReference);
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    expect(bridge.sendMessage).toHaveBeenCalledWith(prompt, expect.objectContaining({ buildOrder: {
+      originalCustomerPrompt: prompt, agentCustomerTurnId: "u-1", agentActionId: "a-1", registryReference,
+    } }));
+  });
+
+  it("låter ett förslag för en tidigare kundfråga vara utan att hämta något", () => {
+    const fetchMock = stubProposalFetch();
+    const turn = userTurn("u-1", question, "chat", { allowBuild: false });
+    const reply = proposalReply("a-1", turn.id);
+    const { bridge } = renderProposal({ reply, messages: [turn, reply, userTurn("u-2", "Tack, något annat.")] });
+    expect(screen.getByRole("status").textContent).toContain("hör till en tidigare fråga");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("visar en hydrerad rad som skrivskyddad status utan hämtning", () => {
+    const fetchMock = stubProposalFetch();
+    renderProposal({ reply: proposalReply("a-1", "u-1", { hydrated: true }) });
+    expect(screen.getByRole("status").textContent).toContain("Blockförslag visades här");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [() => Response.json({ ok: false, error: "stale_version" }, { status: 409 }), "Sajten har en nyare version"],
+    [() => Response.json({ ok: false, error: "no_match" }), "Inget block i registren matchade"],
+    [() => Response.json({ ok: false, error: "proposal_failed" }, { status: 500 }), "Förslagen gick inte att hämta"],
+  ])("säger tydligt när förslaget inte går att visa (%#)", async (response, message) => {
+    stubProposalFetch(response);
+    const { bridge } = renderProposal();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain(message));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("ignorerar ett andra klick medan valet skickas", async () => {
+    stubProposalFetch();
+    let finish: (outcome: SendMessageOutcome) => void = () => undefined;
+    const bridge = makeBridge({
+      sendMessage: vi.fn(() => new Promise<SendMessageOutcome>((resolve) => { finish = resolve; })),
+    });
+    renderProposal({ bridge });
+    const dialog = await screen.findByRole("dialog");
+    const [first, second] = within(dialog).getAllByRole("button", { name: "Välj det här" });
+    act(() => {
+      fireEvent.click(first);
+      fireEvent.click(second);
+      fireEvent.click(first);
+    });
+    await waitFor(() => expect(bridge.sendMessage).toHaveBeenCalledTimes(1));
+    await act(async () => finish({ status: "started", via: "stream" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Blockvalet skickades till byggmotorn.");
+    expect(bridge.sendMessage).toHaveBeenCalledTimes(1);
   });
 });

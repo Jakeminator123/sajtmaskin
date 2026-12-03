@@ -14,10 +14,8 @@ vi.mock("@/lib/db/services/agent-messages", () => ({
   listAgentMessages: listMessages,
   appendAgentMessages: appendMessages,
 }));
-vi.mock("@/lib/config", () => ({ OPENCLAW: { gatewayToken: "receipt-test-secret" } }));
 
 import { GET, POST } from "./route";
-import { signRegistryAdviceReceipt } from "@/lib/openclaw/registry-advice-receipt.server";
 
 function context(chatId: string) {
   return { params: Promise.resolve({ chatId }) };
@@ -69,30 +67,6 @@ describe("GET /api/engine/chats/[chatId]/agent-messages", () => {
         createdAt: "2026-10-22T10:00:00.000Z",
       },
     ]);
-  });
-
-  it("only reloads a valid receipt on its original assistant reply and retains other history metadata", async () => {
-    getChat.mockResolvedValue({ id: "chat_1" });
-    const id = "advice-receipt";
-    const content = "1. @sajtmaskin/restaurant-menu-list";
-    const receipt = signRegistryAdviceReceipt({ chatId: "chat_1", assistantMessageId: id }, content, {
-      itemIds: ["@sajtmaskin/restaurant-menu-list"], versionId: "v1", filesRevision: null,
-    }, "receipt-test-secret");
-    const anchor = { anchorBuilderMessageId: "a1" };
-    const row = { id, role: "assistant", kind: "chat", content, createdAt: new Date(1),
-      meta: { ...anchor, verifiedRegistryChoices: receipt } };
-    listMessages.mockResolvedValue([
-      row,
-      { ...row, id: "replayed", content: "Ändrad text" },
-      { ...row, role: "user" },
-      { ...row, kind: "internal" },
-      { ...row, meta: { ...anchor, verifiedRegistryChoices: { ...receipt, signature: "1".repeat(64) } } },
-      { ...row, meta: { ...anchor, verifiedRegistryChoices: { itemIds: receipt.itemIds } } },
-      { ...row, meta: null },
-    ]);
-    const { messages } = await (await GET(req("GET"), context("chat_1"))).json();
-    expect(messages.map((message: { meta: unknown }) => message.meta))
-      .toEqual([row.meta, anchor, anchor, anchor, anchor, anchor, null]);
   });
 });
 
@@ -162,28 +136,18 @@ describe("POST /api/engine/chats/[chatId]/agent-messages", () => {
     expect(await res.json()).toEqual({ persisted: false, count: 1 });
   });
 
-  it("only persists a registry receipt for its bound assistant reply, chat and content", async () => {
+  it("drops a legacy registry receipt from posted meta and keeps the rest", async () => {
     getChat.mockResolvedValue({ id: "chat_1" });
-    const content = "1. @sajtmaskin/restaurant-menu-list";
-    const id = "receipt-1";
-    const receipt = signRegistryAdviceReceipt({ chatId: "chat_1", assistantMessageId: id }, content, {
+    appendMessages.mockResolvedValue(true);
+    const receipt = {
       itemIds: ["@sajtmaskin/restaurant-menu-list"], versionId: "v1", filesRevision: "a".repeat(32),
-    }, "receipt-test-secret");
-    const row = { id, role: "assistant", content, meta: { verifiedRegistryChoices: receipt } };
-    const res = await POST(req("POST", { messages: [
-      row,
-      { ...row, id: "replayed-1" },
-      { ...row, content: "Ändrat svar" },
-      { ...row, role: "user" },
-      { ...row, meta: { verifiedRegistryChoices: { ...receipt, signature: "1".repeat(64) } } },
-    ] }), context("chat_1"));
+      bodyDigest: "b".repeat(64), signature: "c".repeat(64),
+    };
+    const res = await POST(req("POST", { messages: [{
+      id: "receipt-1", role: "assistant", content: "Svar",
+      meta: { anchorBuilderMessageId: "a1", verifiedRegistryChoices: receipt },
+    }] }), context("chat_1"));
     expect(res.status).toBe(200);
-    const persisted = appendMessages.mock.calls[0][1] as typeof row[];
-    expect(persisted.map((entry) => entry.meta.verifiedRegistryChoices)).toEqual([
-      receipt, undefined, undefined, undefined, undefined,
-    ]);
-
-    await POST(req("POST", { messages: [row] }), context("chat_other"));
-    expect(appendMessages.mock.calls[1][1][0].meta.verifiedRegistryChoices).toBeUndefined();
+    expect(appendMessages.mock.calls[0][1][0].meta).toEqual({ anchorBuilderMessageId: "a1" });
   });
 });

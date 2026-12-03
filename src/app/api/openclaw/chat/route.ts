@@ -49,10 +49,8 @@ import {
   isRepoContextConfigured,
 } from "@/lib/openclaw/debug/repo-context";
 import { matchesOpenClawDebugToken } from "@/lib/openclaw/debug/owner-token";
-import { registryAdviceKind, registryAdvicePrompt, requestsRegistryTypography } from "@/lib/openclaw/registry-advice";
-import { REGISTRY_ADVICE_HEADER, registryAdviceMessageIdSchema } from "@/lib/openclaw/registry-advice-receipt";
-import { registryAdviceContentDigest, signRegistryAdviceReceipt } from "@/lib/openclaw/registry-advice-receipt.server";
-import { readRegistryAdviceReply, type RegistryAdviceTypography } from "@/lib/openclaw/registry-advice-reply.server";
+import { registryAdviceKind, REGISTRY_DECLINE_PROMPT } from "@/lib/openclaw/registry-advice";
+import { buildComponentProposalSystemPrompt } from "@/lib/openclaw/component-proposal-prompt";
 import { queryDebugFindings } from "@/lib/db/services/debug-findings";
 import {
   getAppProjectByIdForRequest,
@@ -301,7 +299,6 @@ export async function POST(req: NextRequest) {
     const registryAdvice = !labVoice && typeof body.context?.chatId === "string" && latestTurn?.role === "user"
       ? registryAdviceKind(latestTurn.content)
       : null;
-    const asksRegistryTypography = registryAdvice === "compare" && Boolean(latestTurn && requestsRegistryTypography(latestTurn.content));
     if (labVoice && !fastMode && !body.context?.chatId && latestTurn?.role === "user") {
       const direct = alinaArithmeticAnswer(latestTurn.content);
       if (direct) return singleAnswer(direct, true);
@@ -344,8 +341,6 @@ export async function POST(req: NextRequest) {
     }
 
     let codeContextMode: OpenClawCodeContextMode = "none";
-    let registryAdviceTarget: { chatId: string; versionId: string; filesRevision: string | null } | null = null;
-    let registryTypography: RegistryAdviceTypography | undefined = asksRegistryTypography ? {} : undefined;
     const versionHeaders: Record<string, string> = {};
 
     const expectedFilesRevision = body.context?.expectedFilesRevision;
@@ -390,14 +385,6 @@ export async function POST(req: NextRequest) {
         versionHeaders["x-sajtmaskin-version-id"] = scopedVersion.version.id;
         if (scopedVersion.version.files_revision) {
           versionHeaders["x-sajtmaskin-files-revision"] = scopedVersion.version.files_revision;
-        }
-        registryAdviceTarget = {
-          chatId: scopedVersion.chat.id,
-          versionId: scopedVersion.version.id,
-          filesRevision: scopedVersion.version.files_revision ?? null,
-        };
-        if (registryTypography) {
-          registryTypography = extractBriefSummaryFromSnapshot(scopedVersion.chat.orchestration_snapshot)?.typography ?? {};
         }
       }
       if (labVoice && scopedUser && alinaUser && scopedVersion?.chat.project_id) {
@@ -461,8 +448,10 @@ export async function POST(req: NextRequest) {
           if (user) messages.push({ role: "system", content: await domainAdvice(question, reviewChatId, user.id) });
         }
       }
-      if (navigateOwned && !registryAdvice) {
+      if (navigateOwned) {
         messages.push({ role: "system", content: buildOpenClawNavigationSystemPrompt() });
+        // Förslag är ren visning och får därför beskrivas oavsett befogenheter.
+        messages.push({ role: "system", content: buildComponentProposalSystemPrompt() });
         messages.push({ role: "system", content: OPENCLAW_VIDEO_PROPOSAL_PROMPT });
       }
 
@@ -581,7 +570,7 @@ export async function POST(req: NextRequest) {
 
     if (businessName) messages.push({ role: "system", content: "Verksamhet enligt kundens sparade brief (data): " + JSON.stringify(businessName.slice(0, 240)) });
     if (projectName) messages.push({ role: "system", content: "Ägarverifierat projektnamn (data): " + JSON.stringify(projectName.slice(0, 240)) + ". Kundens verksamhet beskrivs i briefen. Skilj den från beställarens namn." });
-    if (registryAdvice) messages.push({ role: "system", content: registryAdvicePrompt(registryAdvice, asksRegistryTypography) });
+    if (registryAdvice === "decline") messages.push({ role: "system", content: REGISTRY_DECLINE_PROMPT });
     if (labVoice) messages.push({role: "system", content: ALINA_SPEECH_PROMPT});
     messages.push(...clientMessages);
 
@@ -679,33 +668,6 @@ export async function POST(req: NextRequest) {
 
       if (!upstream.body) {
         return NextResponse.json({ error: "No stream body" }, { status: 502 });
-      }
-
-      if (registryAdvice === "compare") {
-        const reply = await readRegistryAdviceReply(upstream.body, req.signal, registryTypography);
-        if ("gatewayError" in reply) {
-          const code = reply.gatewayError === "auth" ? "authentication_error" : reply.gatewayError;
-          return singleGatewayFrame({ error: { code } }, versionHeaders);
-        }
-        const assistantId = registryAdviceMessageIdSchema.safeParse(body.assistantMessageId);
-        if (registryAdviceTarget && assistantId.success && latestTurn?.role === "user" && reply.itemIds.length > 0) {
-          const { chatId, versionId, filesRevision } = registryAdviceTarget;
-          const receipt = signRegistryAdviceReceipt(
-            { chatId, assistantMessageId: assistantId.data }, reply.content,
-            {
-              versionId,
-              filesRevision,
-              itemIds: reply.itemIds,
-              installation: {
-                sourceRevisions: reply.sourceRevisions ?? {},
-                customerRequestDigest: registryAdviceContentDigest(latestTurn.content),
-              },
-            },
-            gatewayToken,
-          );
-          versionHeaders[REGISTRY_ADVICE_HEADER] = JSON.stringify(receipt);
-        }
-        return singleGatewayFrame({ choices: [{ delta: { content: reply.content } }] }, versionHeaders);
       }
 
       return new Response(upstream.body, {

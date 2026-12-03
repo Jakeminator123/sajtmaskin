@@ -168,8 +168,10 @@ describe("resolveComponentProposal", () => {
     expect(hasVerifiedRegistryChoice("chat_1", order, KEY)).toBe(true);
     expect(hasVerifiedRegistryChoice("chat_2", order, KEY)).toBe(false);
     expect(hasVerifiedRegistryChoice("chat_1", { ...order, registryCustomerRequest: "Något annat" }, KEY)).toBe(false);
+    const { receipt } = proposal;
+    if (!receipt) throw new Error("Förslaget saknar kvitto.");
     expect(verifyRegistryAdviceReceipt(
-      { ...proposal.receipt, itemIds: [...proposal.receipt.itemIds, "@shadcn/login-01"] },
+      { ...receipt, itemIds: [...receipt.itemIds, "@shadcn/login-01"] },
       { chatId: "chat_1", assistantMessageId: proposal.proposalId }, KEY,
     )).toBe(false);
   });
