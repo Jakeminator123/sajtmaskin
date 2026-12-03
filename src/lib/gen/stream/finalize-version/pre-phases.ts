@@ -176,6 +176,8 @@ export async function runAutofixPrePhase(params: {
    * No-op when null/undefined.
    */
   variantId?: string | null;
+  /** Built SDK modules of the base version; the Design guard keeps them. */
+  builtSdkModules?: readonly string[];
   onProgress?: FinalizeProgressCallback;
   stepTelemetry: FinalizeStepTelemetryMap;
 }): Promise<AutofixPhaseResult> {
@@ -189,6 +191,7 @@ export async function runAutofixPrePhase(params: {
     resolvedScaffold,
     resolvedTier,
     variantId,
+    builtSdkModules,
     onProgress,
     stepTelemetry,
   } = params;
@@ -228,6 +231,7 @@ export async function runAutofixPrePhase(params: {
       requestedCapabilities,
       selectedDossierIds,
       previewPolicy: buildSpec?.previewPolicy,
+      builtSdkModules,
       scaffoldId: resolvedScaffold?.id ?? null,
       variantId: variantId ?? null,
     });

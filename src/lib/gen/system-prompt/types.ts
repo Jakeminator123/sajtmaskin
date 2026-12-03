@@ -195,6 +195,12 @@ export interface DynamicContextOptions {
    */
   mutedCapabilities?: string[] | null;
   /**
+   * Deny-listed SDKs the base version already imports
+   * (`collectBuiltTier3SdkModules(previousFiles)`). The Design contract keeps
+   * them instead of banning already-built integration code.
+   */
+  builtSdkModules?: readonly string[] | null;
+  /**
    * Prompt-shaping context for dossier blocks. Follow-ups can render selected
    * dossiers in a compact shape when the deterministic files/context already
    * carry the safety contract.

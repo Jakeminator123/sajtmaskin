@@ -191,6 +191,7 @@ export async function runAutoFixSinglePass(
   // `previewPolicy` defaults to "guard on" — legacy callers that genuinely
   // want F3 semantics must opt in explicitly.
   const tier3GuardActive = context?.previewPolicy !== "fidelity3";
+  const builtSdkModules = new Set(context?.builtSdkModules ?? []);
   // Verbatim repos manage scoped @radix-ui/* in their own manifest; rewriting
   // their imports to "radix-ui" targets a package the manifest never declared.
   // The explicit lane flag wins; without it, judge the manifest that travels
@@ -278,7 +279,7 @@ export async function runAutoFixSinglePass(
     // doesn't try to "fix" imports we're about to remove.
     if (tier3GuardActive && isTsxOrJsx) {
       try {
-        const guardResult = fixTier3SdkImports(currentCode);
+        const guardResult = fixTier3SdkImports(currentCode, builtSdkModules);
         if (guardResult.removedModules.length > 0) {
           currentCode = guardResult.code;
           allFixes.push({

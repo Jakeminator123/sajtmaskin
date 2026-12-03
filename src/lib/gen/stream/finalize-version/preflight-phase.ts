@@ -20,6 +20,7 @@ import type { OrchestrationContract } from "@/lib/gen/orchestration-contract";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { isEnvArtifactPath } from "@/lib/integrations/stub-env-filter";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { mergeVersionFilesWithWarnings } from "@/lib/gen/version-file-merge";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import type { RoutePlan } from "@/lib/gen/route-plan";
@@ -217,6 +218,7 @@ export async function runPreflightPhase(params: {
       resolvedTier,
       partialFileIssues: issues,
       previewPolicy: buildSpec?.previewPolicy,
+      builtSdkModules: collectBuiltTier3SdkModules(previousFiles ?? []),
       repairLedger,
       repairScopeId,
     });
@@ -447,6 +449,7 @@ export async function runPreflightPhase(params: {
       resolvedTier,
       partialFileIssues,
       previewPolicy: buildSpec?.previewPolicy,
+      builtSdkModules: collectBuiltTier3SdkModules(previousFiles ?? []),
       repairLedger,
       repairScopeId,
     });

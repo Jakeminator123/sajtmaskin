@@ -1,6 +1,7 @@
 import { describeRetainedOnePageRoute, findRetainedOnePageRoutes } from "@/lib/gen/route-plan/route-plan-verify";
 import { buildPreviewHtml } from "@/lib/gen/preview/build-preview-document";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { buildCompleteProject } from "@/lib/gen/export/project-scaffold";
 import { collectRequiredUiComponents } from "@/lib/gen/export/project-scaffold-ui-reader";
 import {
@@ -251,6 +252,9 @@ export async function runFinalizePreflight({
           // guard in the autofix pipeline treats the project as F2 and can
           // strip genuine integration imports from an F3 (fidelity3) build.
           previewPolicy: buildSpec?.previewPolicy,
+          // A Design follow-up on an integration version keeps the SDK
+          // imports the base version already built.
+          builtSdkModules: collectBuiltTier3SdkModules(previousFiles ?? []),
           // Imported repos own their scoped `@radix-ui/*` manifest; do not
           // rewrite those imports to `"radix-ui"` on the merged-syntax path.
           verbatimRepo: importedRepoMode,

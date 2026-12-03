@@ -198,8 +198,20 @@ function renderF2MutedCapabilitiesLines(
 export function renderF2ContractBlock(
   buildSpec: BuildSpec | null | undefined,
   mutedCapabilities?: readonly string[] | null,
+  /**
+   * Deny-listed SDKs the base version already imports
+   * (`collectBuiltTier3SdkModules`). A Design follow-up on an integration
+   * version keeps them; the ban below applies to every other package.
+   */
+  builtSdkModules?: readonly string[] | null,
 ): string[] {
   if (buildSpec?.previewPolicy === "fidelity3") return [];
+  const builtLines =
+    builtSdkModules && builtSdkModules.length > 0
+      ? [
+          `- EXCEPTION — already built integrations: this project already imports ${builtSdkModules.map((mod) => `\`${mod}\``).join(", ")} from an earlier Integrations build. Keep those imports, their server files, routes and dependencies exactly as they are when you edit a file that uses them. Do not replace them with demo code. The ban above applies to every other package.`,
+        ]
+      : [];
   return [
     "## Generation Stage: F2 / Design (HARD CONTRACT)",
     "",
@@ -212,6 +224,7 @@ export function renderF2ContractBlock(
     // this prompt block and the mechanical `tier3-sdk-guard-fixer` can
     // never drift apart. Add a module in the JSON; both update.
     ...renderTier3F2DenyBlockLines(),
+    ...builtLines,
     "- Do NOT use `process.env.STRIPE_*`, `process.env.SUPABASE_*`, `process.env.CLERK_*`, `process.env.RESEND_*`, `process.env.SANITY_*`, `process.env.GOOGLE_CLIENT_*`, `process.env.AUTH_SECRET`, or any other tier-3 secret. Public `NEXT_PUBLIC_GA_ID` etc. is fine if the user wanted analytics.",
     "- Do NOT emit a `.env.local` listing tier-3 keys.",
     "- Do NOT add Stripe API routes (`/api/stripe/*`, `/api/checkout/*`), webhooks (`/api/webhooks/*`), or auth callbacks unless explicitly requested.",

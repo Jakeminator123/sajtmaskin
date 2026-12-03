@@ -147,12 +147,48 @@ export function listTier3SdkModules(): readonly string[] {
  * unscoped packages match without treating similarly prefixed names as subpaths.
  */
 export function isTier3SdkModule(specifier: string): boolean {
+  return tier3SdkModuleFor(specifier) !== null;
+}
+
+/**
+ * The deny-list entry a specifier resolves to (`"@clerk/nextjs/server"` →
+ * `"@clerk/nextjs"`), or `null` when the specifier is not a tier-3 SDK.
+ */
+export function tier3SdkModuleFor(specifier: string): string | null {
   const { moduleSet } = loadTier3DenyList();
-  if (moduleSet.has(specifier)) return true;
+  if (moduleSet.has(specifier)) return specifier;
   for (let slash = specifier.lastIndexOf("/"); slash > 0; slash = specifier.lastIndexOf("/", slash - 1)) {
-    if (moduleSet.has(specifier.slice(0, slash))) return true;
+    const candidate = specifier.slice(0, slash);
+    if (moduleSet.has(candidate)) return candidate;
   }
-  return false;
+  return null;
+}
+
+// Code-token regex (module specifiers), not human text: ASCII is correct here.
+const MODULE_SPECIFIER_RE =
+  /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']([^"'\n]+)["']/g;
+const CODE_FILE_RE = /\.(?:[cm]?[jt]sx?)$/;
+
+/**
+ * Deny-listed SDK modules that a saved version already imports — the
+ * integrations a previous "Bygg integrationer" (or model-built integration
+ * code) wired into the project. A Design follow-up keeps these: the guard does
+ * not strip their imports and the Design prompt tells the model to preserve
+ * them, so a heading change never forces a new integration build. Sorted,
+ * deduplicated deny-list entries.
+ */
+export function collectBuiltTier3SdkModules(
+  files: ReadonlyArray<{ path: string; content: string }>,
+): string[] {
+  const built = new Set<string>();
+  for (const file of files) {
+    if (!CODE_FILE_RE.test(file.path) || typeof file.content !== "string") continue;
+    for (const match of file.content.matchAll(MODULE_SPECIFIER_RE)) {
+      const denied = tier3SdkModuleFor(match[1]!);
+      if (denied) built.add(denied);
+    }
+  }
+  return [...built].sort();
 }
 
 /**

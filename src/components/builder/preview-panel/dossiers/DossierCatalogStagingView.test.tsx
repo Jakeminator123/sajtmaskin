@@ -74,13 +74,10 @@ describe("DossierCatalogStagingView", () => {
   });
 
   describe("next step in Design reads the real requirement, not the provider class", () => {
-    const base = {
-      envVarCount: 0,
-      envVars: [],
-      groupId: "x",
-      groupLabel: "X",
-      summary: "x",
-    } as const;
+    const base: Pick<
+      DossierCatalogEntry,
+      "envVarCount" | "envVars" | "groupId" | "groupLabel" | "summary"
+    > = { envVarCount: 0, envVars: [], groupId: "x", groupLabel: "X", summary: "x" };
     const calcom: DossierCatalogEntry = {
       ...base,
       id: "calcom-booking",

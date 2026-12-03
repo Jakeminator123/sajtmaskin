@@ -222,7 +222,9 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
     ...renderImportedRepoBlock(options.importedRepoMode, options.importedRepoContractContext),
   );
   parts.push(...renderCustomInstructionsBlock(customInstructions));
-  parts.push(...renderF2ContractBlock(buildSpec, options.mutedCapabilities));
+  parts.push(
+    ...renderF2ContractBlock(buildSpec, options.mutedCapabilities, options.builtSdkModules),
+  );
   parts.push(...renderBuildIntentBlock(intent));
   parts.push(...renderGenerationProfileBlock(buildSpec));
   parts.push(

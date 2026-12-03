@@ -53,6 +53,7 @@ import type { FollowUpIntentMode } from "../follow-up-intent-types";
 import { emitFollowUpFreezeDrift, enforceFollowUpVariantFreeze } from "./follow-up-freeze";
 import { resolveGenerationMode } from "./generation-mode";
 import { buildSourceReceipt } from "./source-receipt";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import type { FinalizedOrchestrationContext, OrchestrationBase, OrchestrationInput } from "./types";
 
 /**
@@ -397,6 +398,7 @@ export async function finalizeOrchestrationPrompts(
     variantTemplateInspiration,
     dossierSelection: base.dossierSelection,
     mutedCapabilities: base.mutedCapabilities ?? null,
+    builtSdkModules: collectBuiltTier3SdkModules(input.previousFiles ?? []),
     previousFilePaths: input.previousFilePaths ?? null,
     dossierPromptContext: {
       generationMode: resolvedMode,

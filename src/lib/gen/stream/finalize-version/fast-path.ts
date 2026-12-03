@@ -23,6 +23,7 @@ import type { OrchestrationContract } from "@/lib/gen/orchestration-contract";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { isEnvArtifactPath } from "@/lib/integrations/stub-env-filter";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { mergeVersionFilesWithWarnings } from "@/lib/gen/version-file-merge";
 import { serializeProjectCandidateForVerifier, updateEmittedFilesAfterRepair } from "../finalize-merge";
 import type { CanonicalModelId } from "@/lib/models/catalog";
@@ -235,6 +236,9 @@ export async function runFinalizeFastPath(params: {
     previousFiles,
     stage: "before_validation",
   });
+  // A Design follow-up on an integration version keeps the SDK imports the
+  // base version already built (Design SDK guard exemption).
+  const builtSdkModules = collectBuiltTier3SdkModules(previousFiles ?? []);
 
   // ── Phase 1: validate syntax ────────────────────────────────────────────
   const validateStartedAt = Date.now();
@@ -244,6 +248,7 @@ export async function runFinalizeFastPath(params: {
     model,
     resolvedTier,
     previewPolicy: buildSpec?.previewPolicy,
+    builtSdkModules,
     alreadyMechanicallyFixed,
     // Wave 3 consolidation: the warm-tsc pass now lives inside
     // `validateAndFix` and runs after esbuild reaches `passed`. F3 keeps
@@ -443,7 +448,7 @@ export async function runFinalizeFastPath(params: {
     repairPassIndex, onProgress, repairLedger, repairScopeId,
     contentForVersion: serializeProjectCandidateForVerifier(JSON.parse(preflightOutcome.filesJson) as CodeFile[]),
     runAutoFix: (content) =>
-      runAutoFix(content, { chatId, model, previewPolicy: buildSpec?.previewPolicy }),
+      runAutoFix(content, { chatId, model, previewPolicy: buildSpec?.previewPolicy, builtSdkModules }),
     prepareCandidate: async (repairedContent, source) => {
       const currentFiles = JSON.parse(preflightOutcome.filesJson) as CodeFile[];
       // The model sees env keys only. Never replace persisted env bytes with

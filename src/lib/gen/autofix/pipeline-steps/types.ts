@@ -23,6 +23,13 @@ export interface AutoFixContext {
    */
   previewPolicy?: BuildSpecPreviewPolicy;
   /**
+   * Deny-listed SDK modules the base version already imports
+   * (`collectBuiltTier3SdkModules(previousFiles)`). The Design SDK guard keeps
+   * these imports so a Design follow-up on an integration version does not
+   * strip already-built integration wiring. Absent = nothing built.
+   */
+  builtSdkModules?: readonly string[];
+  /**
    * True when the fileset is a verbatim imported repo (v0 template / ZIP —
    * `edit_kind="imported_repo"`). Such a repo owns its `package.json`, so the
    * scoped-`@radix-ui/*` → unified-`"radix-ui"` rewrite must not run: the

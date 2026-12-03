@@ -73,6 +73,8 @@ export interface ValidateAndFixOptions {
   onProgress?: ValidateFixProgressCallback;
   fixBudgetMs?: number;
   previewPolicy?: BuildSpecPreviewPolicy;
+  /** Built SDK modules of the base version; the Design guard keeps them. */
+  builtSdkModules?: readonly string[];
   alreadyMechanicallyFixed?: boolean;
   resolvedScaffold?: ScaffoldManifest | null;
   forceTsc?: boolean;
@@ -120,6 +122,7 @@ async function runWarmTscPass(
     model: string;
     resolvedTier?: CanonicalModelId;
     previewPolicy?: BuildSpecPreviewPolicy;
+    builtSdkModules?: readonly string[];
     resolvedScaffold?: ScaffoldManifest | null;
     forceTsc?: boolean;
     onProgress?: ValidateFixProgressCallback;
@@ -335,6 +338,7 @@ async function runWarmTscPass(
           chatId: opts.chatId,
           model: opts.model,
           previewPolicy: opts.previewPolicy,
+          builtSdkModules: opts.builtSdkModules,
         });
         if (!isBudgetExceeded(opts.budgetDeadline)) {
           const recheck = await runPreVmTypecheck({
@@ -463,6 +467,7 @@ async function validateAndFixInner(
         chatId: opts.chatId,
         model: opts.model,
         previewPolicy: opts.previewPolicy,
+        builtSdkModules: opts.builtSdkModules,
       });
       currentContent = preFixResult.fixedContent;
       initialMechanicalFixes = preFixResult.fixes as FixEntry[];
@@ -556,6 +561,7 @@ async function validateAndFixInner(
               model: opts.model,
               resolvedTier: opts.resolvedTier,
               previewPolicy: opts.previewPolicy,
+              builtSdkModules: opts.builtSdkModules,
               resolvedScaffold: opts.resolvedScaffold,
               forceTsc: opts.forceTsc,
               onProgress,
@@ -716,6 +722,7 @@ async function validateAndFixInner(
           chatId: opts.chatId,
           model: opts.model,
           previewPolicy: opts.previewPolicy,
+          builtSdkModules: opts.builtSdkModules,
         });
         currentContent = reFixed.fixedContent;
         totalMechanicalFixes += reFixed.fixes.length;
@@ -768,6 +775,7 @@ async function validateAndFixInner(
                 model: opts.model,
                 resolvedTier: opts.resolvedTier,
                 previewPolicy: opts.previewPolicy,
+                builtSdkModules: opts.builtSdkModules,
                 resolvedScaffold: opts.resolvedScaffold,
                 forceTsc: opts.forceTsc,
                 onProgress,

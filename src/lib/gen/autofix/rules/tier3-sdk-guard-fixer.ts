@@ -21,8 +21,8 @@
  */
 
 import {
-  isTier3SdkModule,
   listTier3SdkModules as loaderListTier3SdkModules,
+  tier3SdkModuleFor,
 } from "@/lib/integrations/tier3-sdk-deny";
 import ts from "typescript";
 import { createTsxSourceFile } from "./import-binding-ast";
@@ -47,7 +47,15 @@ export interface Tier3SdkGuardResult {
  * emitted them in F2 in the first place, and the guard surfaces that
  * via the next pass (jsx-checker / tsc) rather than silently masking it.
  */
-export function fixTier3SdkImports(code: string): Tier3SdkGuardResult {
+export function fixTier3SdkImports(
+  code: string,
+  /**
+   * Deny-list entries the base version already imports (a built integration,
+   * `collectBuiltTier3SdkModules`). Their imports stay so a Design follow-up
+   * on an integration version keeps the wiring.
+   */
+  builtModules?: ReadonlySet<string>,
+): Tier3SdkGuardResult {
   const removed: string[] = [];
   const sourceFile = createTsxSourceFile("generated.tsx", code);
   const ranges: Array<{ start: number; end: number }> = [];
@@ -55,7 +63,8 @@ export function fixTier3SdkImports(code: string): Tier3SdkGuardResult {
   for (const statement of sourceFile.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
     const moduleSpecifier = statement.moduleSpecifier.text;
-    if (!isTier3SdkModule(moduleSpecifier)) continue;
+    const denied = tier3SdkModuleFor(moduleSpecifier);
+    if (!denied || builtModules?.has(denied)) continue;
     removed.push(moduleSpecifier);
     ranges.push({ start: statement.getStart(sourceFile), end: statement.end });
   }
