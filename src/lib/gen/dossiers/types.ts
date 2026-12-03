@@ -231,7 +231,7 @@ export function defaultInjectionMode(file: DossierFile, entry: DossierEntry): Co
  *    ships backend wiring (API route, middleware, server config) is real
  *    integration glue that F2 must not emit — F2 is the visual-mockup stage,
  *    and those server files typically import tier-3 SDKs that the F2 deny-list
- *    (`config/integrations/tier3-sdk-deny.json`) strips, which would break the
+ *    (`src/lib/integrations/tier3-sdk-deny.ts`) strips, which would break the
  *    verbatim route. Example: `resend-contact-form`'s `/api/contact` route —
  *    all its env keys are `feature-runtime` (rule 1 is false), yet the
  *    integration itself belongs in F3; F2 renders the form as a mockup.

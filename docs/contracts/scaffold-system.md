@@ -457,7 +457,7 @@ Vid scaffold-borttagning, sammanslagning eller variantfältsförändring:
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `config/codegen-core-manifest.json`                   | Fragment-lista för Core Rules                                                                                              |
 | `config/prompt-core/*.md`                             | Core Rules-fragment (manifestet styr exakt lista)                                                                          |
-| `config/integrations/tier3-sdk-deny.json`             | F2 SDK guard + F2 contract-block                                                                                           |
+| `config/integrations/tier3-sdk-deny.json`             | Restlista för Designs SDK-spärr (hårda dossierers paket härleds ur manifesten)                                             |
 | `config/ai_models/manifest.json`                      | Build profiles, token-budgetar, embedding-index, phase routing, `qualityGateTiers` (`designPreview` / `integrationsBuild`) |
 | `config/ai_models/40-harmless-placeholders.env.txt`   | Placeholder env vars OK i F3                                                                                               |
 | `config/ai_models/41-tier3-stub-placeholders.env.txt` | F2-stubbar — strippas i F3                                                                                                 |

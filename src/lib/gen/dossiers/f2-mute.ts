@@ -23,7 +23,7 @@ import { getF3RequiredCapabilities } from "./registry";
  * build-enforced env var OR a `files[].role === "server"` file). Keep this
  * residual minimal; prefer expressing "needs F3" through the dossier manifest.
  */
-const F2_MUTE_POLICY_ONLY_CAPABILITIES = new Set(["analytics"]);
+export const F2_MUTE_POLICY_ONLY_CAPABILITIES: ReadonlySet<string> = new Set(["analytics"]);
 
 /**
  * Integration capabilities muted from the F2 dossier prompt injection.

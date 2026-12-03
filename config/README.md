@@ -24,7 +24,7 @@ Varje rad anger vem som läser filen; ändra läsaren och filen i samma diff.
 | `community-registries.json` | `src/lib/shadcn/registry-descriptors.ts`, `npm run shadcn:health` | Registerdeskriptorer: URL, index, nyckel, ytor, installationsläge, tak, seed och överstyrningar per register. Läses av resolver, sökning, item-/indexrutter och byggarens katalog. |
 | `domain-pricing.json` | `src/lib/domains/pricing.ts` | Referenspriser per TLD samt standardvärden för `pricing_settings`. Databasen äger aktiva inställningar och registraren ger bindande offerter. |
 | `domain-connect/` | `src/lib/domains/domain-connect.ts` | Domain Connect-mallen `sajtmaskin.se.website.json`. Runtime. |
-| `integrations/` | `src/lib/integrations/tier3-sdk-deny.ts` | `tier3-sdk-deny.json`: nekade tier-3-SDK:er. Runtime. |
+| `integrations/` | `src/lib/integrations/tier3-sdk-deny.ts` | `tier3-sdk-deny.json`: restlistan av SDK:er som nekas i Design (leverantörer utan dossier); hårda dossierers paket härleds ur manifesten. Runtime. |
 | `embeddings-blob-manifest.json` | `src/lib/gen/embeddings/embeddings-storage.ts`, `npm run embeddings:ensure` / `embeddings:sync` | Publika blob-URL:er för embeddings-artefakterna. Inga hemligheter. Bygge och runtime. |
 | `db-targets.json` | `scripts/db/check-db-env-target.mjs`, `scripts/db/db-target-guard.mjs` | Postgresmål och mappning för Vercelmiljöer. Bygg-, CI- och driftverktyg använder målidentiteten för att stoppa felriktade operationer. |
 | `agent-workflow.json` | `scripts/workflow/*`, `scripts/dev/tidy.mjs`, `npm run workflow:contract` | Värden för agent→PR-flödet: grenar, skyddade mönster, required checks. |

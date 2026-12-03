@@ -13,8 +13,9 @@
  * Categorised as `mechanical` so it shows up in the deterministic-fix
  * telemetry alongside other autofix steps.
  *
- * The deny-list itself lives in `config/integrations/tier3-sdk-deny.json`
- * and is read via `src/lib/integrations/tier3-sdk-deny.ts`. The same loader
+ * The deny-list is merged by `src/lib/integrations/tier3-sdk-deny.ts`: the
+ * integration-step hard dossiers' `dependencies` plus the rest list in
+ * `config/integrations/tier3-sdk-deny.json`. The same loader
  * also feeds the `## Generation Stage: F2 / Design (HARD CONTRACT)` block in
  * `system-prompt.ts`, so the LLM instruction and this mechanical strip can
  * never drift apart.

@@ -1,25 +1,35 @@
 /**
- * Tier-3 SDK deny-list loader.
+ * Design-stage SDK deny-list.
  *
- * Reads `config/integrations/tier3-sdk-deny.json` (single source of truth) and
- * exposes:
+ * ONE boundary, two sources merged here:
  *
- *  - `loadTier3DenyList()`       → categorised structure (mtime-cached)
- *  - `listTier3SdkModules()`     → flat module specifier list
- *                                  (consumed by `tier3-sdk-guard-fixer`)
- *  - `renderTier3F2DenyBlockLines()` → markdown bullet lines, one per
- *                                  category, used inside the dynamic
- *                                  "F2 / Design Stage Contract (HARD)" block
- *                                  in `system-prompt.ts`.
+ *  - **Derived from the dossiers:** every runtime package a HARD dossier in an
+ *    integration-step capability declares in `dependencies` (the capability is
+ *    muted in Design: a dossier under it requires the integration build —
+ *    `dossierRequiresF3()` — or it is policy-muted, `F2_MUTE_POLICY_ONLY_CAPABILITIES`).
+ *    Type-only and tooling packages are not SDKs and stay allowed
+ *    (`DERIVED_NOT_DENIED`). A new hard dossier is denied in Design the moment
+ *    its manifest lands — no second list to update.
+ *  - **Rest list** `config/integrations/tier3-sdk-deny.json`: SDKs of providers
+ *    WITHOUT a dossier (Sentry, Sanity, Algolia, Auth0, …) plus client SDKs a
+ *    dossier does not declare (`@stripe/stripe-js`). Model-built integrations
+ *    for these providers stay supported; keep it to what no manifest owns.
  *
- * Adding a new tier-3 SDK happens in one place (the JSON). Both the
- * autofix matcher and the LLM-facing prompt block update automatically.
+ * Exposes:
+ *  - `loadTier3DenyList()`       → categorised structure (rest list + derived)
+ *  - `listTier3SdkModules()`     → flat module specifier list (autofix)
+ *  - `renderTier3F2DenyBlockLines()` → markdown bullet lines for the dynamic
+ *    "F2 / Design Stage Contract (HARD)" block in `system-prompt/`.
  *
- * The loader uses `require()` for `node:fs` to keep Turbopack's static
- * analyser out of the file-system path, mirroring `static-core-loader.ts`.
+ * The loader uses `require()`-free `node:fs` reads with `turbopackIgnore` to
+ * keep Turbopack's static analyser out of the file-system path, mirroring
+ * `static-core-loader.ts`.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { F2_MUTE_POLICY_ONLY_CAPABILITIES } from "@/lib/gen/dossiers/f2-mute";
+import { getAllDossiers } from "@/lib/gen/dossiers/registry";
+import { dossierRequiresF3, type DossierEntry } from "@/lib/gen/dossiers/types";
 
 const PROJECT_ROOT = join(/* turbopackIgnore: true */ process.cwd());
 
@@ -116,7 +126,8 @@ function parseDenyJson(raw: string, sourcePath: string): Tier3DenyList {
   return { categories, modules, moduleSet, scopedModules };
 }
 
-export function loadTier3DenyList(): Tier3DenyList {
+/** Rest list only (`tier3-sdk-deny.json`): SDKs no dossier manifest owns. */
+export function loadTier3RestDenyList(): Tier3DenyList {
   const path = getDenyListPath();
   if (!existsSync(/* turbopackIgnore: true */ path)) {
     throw new Error(
@@ -130,6 +141,69 @@ export function loadTier3DenyList(): Tier3DenyList {
   const raw = readFileSync(/* turbopackIgnore: true */ path, "utf8");
   const data = parseDenyJson(raw, path);
   _cache = { mtimeMs, data };
+  return data;
+}
+
+/**
+ * Dossier dependencies that are not SDK imports and therefore never denied:
+ * type packages (`@types/*`, by prefix), the `server-only` marker and
+ * build-time tooling. Each entry needs a reason; keep it short.
+ */
+export const DERIVED_NOT_DENIED: Readonly<Record<string, string>> = {
+  "server-only": "Import marker without provider access; harmless in Design.",
+  "drizzle-kit": "CLI/config tooling; never imported by site code at runtime.",
+};
+
+export const DERIVED_DENY_CATEGORY_LABEL = "Integration-step building blocks";
+
+function isDeniableDossierDependency(pkg: string): boolean {
+  return !pkg.startsWith("@types/") && !Object.prototype.hasOwnProperty.call(DERIVED_NOT_DENIED, pkg);
+}
+
+/**
+ * Runtime packages of the hard dossiers whose capability waits for the
+ * Integrations step in Design. Pure over the dossier list (exported for tests).
+ */
+export function deriveIntegrationStepSdkModules(dossiers: readonly DossierEntry[]): string[] {
+  const integrationStepCapabilities = new Set<string>(F2_MUTE_POLICY_ONLY_CAPABILITIES);
+  for (const dossier of dossiers) {
+    if (dossierRequiresF3(dossier)) integrationStepCapabilities.add(dossier.capability);
+  }
+  const modules = new Set<string>();
+  for (const dossier of dossiers) {
+    if (dossier.class !== "hard" || !integrationStepCapabilities.has(dossier.capability)) continue;
+    for (const pkg of dossier.dependencies ?? []) {
+      if (isDeniableDossierDependency(pkg)) modules.add(pkg);
+    }
+  }
+  return [...modules].sort();
+}
+
+let _mergedCache: { rest: Tier3DenyList; dossiers: readonly DossierEntry[]; data: Tier3DenyList } | null =
+  null;
+
+/** Rest list + the dossier-derived category (see module doc). */
+export function loadTier3DenyList(): Tier3DenyList {
+  const rest = loadTier3RestDenyList();
+  const dossiers = getAllDossiers();
+  if (_mergedCache && _mergedCache.rest === rest && _mergedCache.dossiers === dossiers) {
+    return _mergedCache.data;
+  }
+  const derived = deriveIntegrationStepSdkModules(dossiers).filter(
+    (mod) => !rest.moduleSet.has(mod),
+  );
+  const categories: Tier3DenyCategory[] =
+    derived.length > 0
+      ? [{ label: DERIVED_DENY_CATEGORY_LABEL, modules: derived }, ...rest.categories]
+      : [...rest.categories];
+  const modules = categories.flatMap((category) => category.modules);
+  const data: Tier3DenyList = {
+    categories,
+    modules,
+    moduleSet: new Set(modules),
+    scopedModules: modules.filter((mod) => mod.startsWith("@")),
+  };
+  _mergedCache = { rest, dossiers, data };
   return data;
 }
 

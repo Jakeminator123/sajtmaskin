@@ -93,3 +93,50 @@ describe("tier3-sdk-deny.schema.json", () => {
     ).toBe(false);
   });
 });
+
+describe("Design deny-list: one source for the design/integration boundary", () => {
+  it("denies every runtime package of an integration-step hard dossier in Design", async () => {
+    const { getAllDossiers } = await import("@/lib/gen/dossiers/registry");
+    const { getF2MutedIntegrationCapabilities } = await import("@/lib/gen/dossiers/f2-mute");
+    const { DERIVED_NOT_DENIED, isTier3SdkModule } = await import("./tier3-sdk-deny");
+    const { fixTier3SdkImports } = await import("@/lib/gen/autofix/rules/tier3-sdk-guard-fixer");
+    const muted = getF2MutedIntegrationCapabilities();
+    const integrationStep = getAllDossiers().filter(
+      (dossier) => dossier.class === "hard" && muted.has(dossier.capability),
+    );
+    expect(integrationStep.length).toBeGreaterThan(5);
+    const missing: string[] = [];
+    for (const dossier of integrationStep) {
+      for (const pkg of dossier.dependencies ?? []) {
+        if (pkg.startsWith("@types/") || pkg in DERIVED_NOT_DENIED) continue;
+        if (!isTier3SdkModule(pkg)) missing.push(`${dossier.id}: ${pkg}`);
+        const stripped = fixTier3SdkImports(`import x from "${pkg}";\nexport const y = x;\n`);
+        if (!stripped.removedModules.includes(pkg)) missing.push(`${dossier.id}: ${pkg} (guard)`);
+      }
+    }
+    expect(missing).toEqual([]);
+    // The report's three missing packages are now covered.
+    for (const pkg of ["@ai-sdk/openai", "drizzle-orm", "pg"]) expect(isTier3SdkModule(pkg)).toBe(true);
+  });
+
+  it("keeps directly available blocks usable in Design (calcom-booking is Kopplad but not denied)", async () => {
+    const { getDossierById } = await import("@/lib/gen/dossiers/registry");
+    const { isTier3SdkModule } = await import("./tier3-sdk-deny");
+    for (const pkg of getDossierById("calcom-booking")?.dependencies ?? []) {
+      expect({ pkg, denied: isTier3SdkModule(pkg) }).toEqual({ pkg, denied: false });
+    }
+  });
+
+  it("keeps dossier-less providers on the rest list and never repeats a derived package there", async () => {
+    const { getAllDossiers } = await import("@/lib/gen/dossiers/registry");
+    const { deriveIntegrationStepSdkModules, isTier3SdkModule } = await import("./tier3-sdk-deny");
+    const derived = new Set(deriveIntegrationStepSdkModules(getAllDossiers()));
+    const repeated = denyList.categories.flatMap((category) =>
+      category.modules.filter((mod) => derived.has(mod)),
+    );
+    expect(repeated).toEqual([]);
+    for (const pkg of ["@sentry/nextjs", "next-sanity", "algoliasearch", "@auth0/nextjs-auth0"]) {
+      expect(isTier3SdkModule(pkg)).toBe(true);
+    }
+  });
+});
