@@ -95,7 +95,36 @@ export function resolveCustomerCapabilityId(value: string | null): string | null
   return getDossierById(slug)?.capability ?? (isCustomerCapabilityId(slug) ? slug : null);
 }
 
-export function resolveCustomerIntentSignals(intent: CustomerIntent) {
+interface KeywordCapabilityDetection {
+  capabilities: readonly { capability: string; matchedKeywords: readonly string[] }[];
+  referencesExistingCapability: boolean;
+}
+
+/**
+ * Vocabulary hits in the customer's OWN text that may add a capability the
+ * grounded interpretation missed. The interpretation still owns exclusions
+ * (applied in {@link resolveCustomerIntentSignals}); here we drop hits the model
+ * grounded as the subject or as something to preserve, edits of an existing
+ * instance, and modifications of an existing capability.
+ */
+export function resolveKeywordCapabilityCandidates(
+  intent: CustomerIntent,
+  detection: KeywordCapabilityDetection,
+  prompt: string,
+): string[] {
+  if (detection.referencesExistingCapability) return [];
+  const structural = new Set((intent.structuralEdits ?? []).flatMap(({ kind }) => structuralCapabilities[kind] ?? []));
+  let outsideTopic = prompt.normalize("NFC").toLowerCase();
+  for (const { evidence } of [...(intent.subject ? [intent.subject] : []), ...intent.preserve]) {
+    outsideTopic = outsideTopic.split(evidence.normalize("NFC").toLowerCase()).join(" \n ");
+  }
+  return detection.capabilities
+    .filter(({ capability, matchedKeywords }) => !structural.has(capability) &&
+      matchedKeywords.some((keyword) => outsideTopic.includes(keyword.normalize("NFC").toLowerCase())))
+    .map(({ capability }) => capability);
+}
+
+export function resolveCustomerIntentSignals(intent: CustomerIntent, keywordCapabilityIds: readonly string[] = []) {
   const requested = intent.requested.flatMap(({ capability }) => resolveCustomerCapabilityId(capability) ?? []);
   const referencedDossiers = intent.references
     .filter(({ kind }) => kind === "dossier")
@@ -109,6 +138,12 @@ export function resolveCustomerIntentSignals(intent: CustomerIntent) {
   if (excludedIds.has("visual-3d")) excludedIds.add("physics-3d");
   if (requestedIds.has("physics-3d") && !excludedIds.has("visual-3d")) requestedIds.add("visual-3d");
   for (const id of excludedIds) requestedIds.delete(id);
+  // An explicit "no" from the interpretation always beats a keyword hit.
+  const keywordAddedIds = new Set(keywordCapabilityIds.flatMap((value) => {
+    const id = resolveCustomerCapabilityId(value);
+    return id && !requestedIds.has(id) && !excludedIds.has(id) ? [id] : [];
+  }));
+  const positiveIds = new Set([...requestedIds, ...keywordAddedIds]);
 
   const searchPrompt = [
     ...intent.requested
@@ -121,13 +156,13 @@ export function resolveCustomerIntentSignals(intent: CustomerIntent) {
   // Never run it on the topic, discarded requirements, or generated brief.
   const capabilities = inferCapabilities(searchPrompt);
   for (const { flag, dossierCapabilities } of INFERRED_CAPABILITY_DOSSIER_BRIDGE) {
-    capabilities[flag] = dossierCapabilities.some((id) => requestedIds.has(id));
+    capabilities[flag] = dossierCapabilities.some((id) => positiveIds.has(id));
   }
   for (const [id, flag] of Object.entries(inferredFlags)) {
-    if (requestedIds.has(id)) capabilities[flag] = true;
+    if (positiveIds.has(id)) capabilities[flag] = true;
     if (excludedIds.has(id)) capabilities[flag] = false;
   }
-  return { capabilities, requestedIds, excludedIds, referencedDossiers, searchPrompt };
+  return { capabilities, requestedIds, keywordAddedIds, excludedIds, referencedDossiers, searchPrompt };
 }
 
 export function filterRecipesForCustomerExclusions(
