@@ -2,6 +2,10 @@
 
 **Körplan den 2 december 2026.** Kunden ska kunna beskriva en idé, läsa, ställa följdfrågor och beställa ändringar i samma chatt. Sajtagenten äger samtalet. När kunden beställer något får byggsystemet en avgränsad order. Groks fynd längre ned bedömdes på [preview på cc7b65dee](https://github.com/Jakeminator123/sajtmaskin/commit/cc7b65dee189a6f420f7b143f93ca6f79283daf6).
 
+Den 3 december tillkom [Fables fyra granskningar med prioriterade åtgärder och acceptansprov](01-fable-register-paket-och-lagen.md). De kompletterar orderflödet, dossiervalet och provet av kundens sparade sida. Planstädningen kom in i [PR 1894](https://github.com/Jakeminator123/sajtmaskin/pull/1894), komposerns medgivandekontroller i [PR 1896](https://github.com/Jakeminator123/sajtmaskin/pull/1896) och den interaktiva kartan på `/rosa` i [PR 1898](https://github.com/Jakeminator123/sajtmaskin/pull/1898).
+
+På `/rosa` börjar den numrerade byggkartan i Beställning och slutar i Förhandsvisning. Samtalsbilden börjar i den gemensamma skrivrutan och leder kvittot tillbaka till kunden. Situationsväljaren byter illustration. Ett separat samprov den 3 december visade tre uppgifter för provchatten: bevara den tidigare kundidén vid ”bygg den”, skilj svar på en öppen byggfråga från en ny order och återge vad som händer med ett valt råd när agentens allmänna byggmandat är av. Provchatten behöver kunna visa dessa fall innan den används som belägg för den ordinarie buildern. [Provchattens arbetsyta](../../../../src/app/rosa/rosa-workspace.tsx)
+
 ## Vem gör vad?
 
 | Steg | Ansvar | Villkor för att lämna över |
