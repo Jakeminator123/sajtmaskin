@@ -356,7 +356,10 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
     // the F2/F3 gate that still requires one of these words before injection.
     capability: "carousel",
     patterns: [
-      /(?<![\p{L}\p{N}_])(?:carousel|karusell|bild[-\s]?karusell|produkt[-\s]?karusell|slider|swipe|swipa|slideshow|bildspel|hero[-\s]?slider|embla)(?![\p{L}\p{N}_])/iu,
+      /(?<![\p{L}\p{N}_])(?:carousel|karusell(?:en)?|bild[-\s]?karusell(?:en)?|produkt[-\s]?karusell(?:en)?|slider|swipe|swipa|slideshow|bildspel(?:et)?|bildslinga(?:n)?|hero[-\s]?slider|embla)(?![\p{L}\p{N}_])/iu,
+      // Customer phrasing without the component name ("bläddra mellan bilderna",
+      // "rullande bilder"). Kept to image/case objects so plain navigation stays out.
+      /(?<![\p{L}\p{N}_])(?:bläddra\s+(?:mellan|bland|igenom|i)\s+(?:[\p{L}-]+\s+){0,2}(?:bilder(?:na)?|foton(?:a)?|fotografier(?:na)?|kundcase(?:n)?|case|projekt(?:en)?|referenser(?:na)?)|rullande\s+(?:bilder|foton|bildspel|kundcase|logotyper)|(?:scroll|swipe|flip)\s+through\s+(?:the\s+)?(?:images|photos|pictures|slides))(?![\p{L}\p{N}_])/iu,
     ],
   },
   {

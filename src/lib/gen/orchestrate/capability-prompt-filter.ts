@@ -3,6 +3,7 @@
  * gates, dependency dedup) — moved verbatim from `src/lib/gen/orchestrate.ts`
  * (structural split, no behavior change).
  */
+import { CAPABILITY_VOCABULARY } from "@/lib/builder/follow-up-capability-vocabulary";
 import { explicitlyRequests3D } from "../capability-inference";
 import {
   normalizeDossierCapabilityIds,
@@ -11,8 +12,11 @@ import {
 } from "../dossiers";
 import type { BuildSpec } from "../build-spec";
 
+const CAROUSEL_PATTERNS = CAPABILITY_VOCABULARY.find(({ capability }) => capability === "carousel")?.patterns ?? [];
+
+/** Same Unicode-safe word source as the vocabulary, so the gate cannot drift. */
 function explicitlyRequestsCarousel(prompt: string): boolean {
-  return /\b(carousel|slider|slideshow|swipe|embla|karusell|bildkarusell|bildspel|hero[-\s]?slider|produktkarusell)\b/i.test(prompt);
+  return CAROUSEL_PATTERNS.some((pattern) => pattern.test(prompt));
 }
 
 export interface DossierCapabilityPromptFilterResult {

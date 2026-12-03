@@ -1608,3 +1608,25 @@ describe("detectFollowUpCapabilities — add-verb partikelvarianter", () => {
     expect(result.capabilityIds).toEqual([]);
   });
 });
+
+describe("detectFollowUpCapabilities — customer phrasing without the block name", () => {
+  it.each([
+    ["Kan vi få en karta över var vi finns längst ner på kontaktsidan?", "map-display"],
+    ["Besökarna borde kunna söka bland artiklarna på sajten", "site-search"],
+    ["Vi vill ha en karusell med kundcase och byt samtidigt färg på knappen", "carousel"],
+    ["Vi vill ha en sökfunktion och byt samtidigt färg på knappen", "site-search"],
+    ["Kan vi få en karta och byt samtidigt typsnitt i rubriken?", "map-display"],
+    ["Startsidan borde ha rullande bilder från våra projekt", "carousel"],
+    ["Det vore fint om man kunde bläddra mellan bilderna på referenssidan, lägg in det", "carousel"],
+  ])("detects %s", (message, id) => {
+    expect(detectFollowUpCapabilities(message, { mode: "followUp" }).capabilityIds).toContain(id);
+  });
+
+  it.each([
+    "Flytta kartan längre ner och byt färg på knappen",
+    "Byt färg på sökfältet och flytta det till höger",
+    "Kan vi få rubriken större och knapparna rundare?",
+  ])("keeps the design edit %s free of capabilities", (message) => {
+    expect(detectFollowUpCapabilities(message, { mode: "followUp" }).capabilityIds).toEqual([]);
+  });
+});

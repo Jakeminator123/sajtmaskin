@@ -99,3 +99,20 @@ describe("F2 prompt naming Mailchimp", () => {
     expect(block).not.toContain("Deferred integrations");
   });
 });
+
+describe("carousel word gate", () => {
+  it.each([
+    "Besökarna ska kunna bläddra mellan bilderna",
+    "Rullande bilder från våra projekt på startsidan",
+    "Ett bildspel med kundcase",
+    "Lägg karusellen överst",
+  ])("keeps carousel for %s", (prompt) => {
+    expect(filterDossierCapabilitiesForPrompt({ capabilities: ["carousel"], prompt, previewPolicy: f2.previewPolicy }))
+      .toContain("carousel");
+  });
+
+  it("drops a suggested carousel for a plain heading edit", () => {
+    expect(filterDossierCapabilitiesForPrompt({ capabilities: ["carousel"], prompt: "Bläddra inte i menyn, gör rubriken större", previewPolicy: f2.previewPolicy }))
+      .toEqual([]);
+  });
+});
