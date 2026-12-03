@@ -533,6 +533,8 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     ["Auto", "Byt rubriken till Sommar först när jag säger till."],
     ["Bygg", "Lägg till bokning när jag ger dig klartecken."],
     ["Auto", "Lägg till en ruta som visas när jag säger till kunden att ordern är klar, men bygg först när jag ger er klartecken."],
+    ["Bygg", "Lägg till en kolumn som visar priset (jag vill godkänna ändringen först)."],
+    ["Auto", "Add a column that shows the price (I need to approve the change first)."],
   ])("skickar ändringen utan byggmedgivande i %s: %s", async (mode, text) => {
     const agent = makeAgent();
     sajtagent.value = agent;

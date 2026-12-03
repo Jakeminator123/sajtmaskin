@@ -356,17 +356,19 @@ const DEFERRED_APPROVAL = uWordRegex(
   "iu",
 );
 const FUTURE_APPROVAL = uWordRegex(
-  "(?:när|efter(?: att)?|om|(?:inte|aldrig) (?:innan|förrän)) (?:jag|vi) (?:väl )?" +
-    "(?:(?:har |hunnit |fått )?godkän(?:ner|t|na)|säger till|ger (?:dig |er )?klartecken)|" +
+  "(?:när|efter(?: att)?|om|(?:inte|aldrig) (?:innan|förrän)) (?:jag|vi) (?:väl )?(?:har |hunnit |fått )?godkän(?:ner|t|na)|" +
   "efter (?:mitt|vårt) godkännande|" +
   "(?:(?:jag|vi) (?:vill|behöver|måste)(?: få)?|låt (?:mig|oss)) godkänna(?: (?:det|den|ändringen|förslaget))? (?:först|innan)|" +
-  "(?:(?:after|once|when|not (?:before|until)) (?:i|we) |if (?:i|we) (?!approved))" +
-    "(?:(?:have )?approv(?:e|ed)|say so|tell you to|give (?:you )?the go[- ]ahead)|after (?:my|our) approval|" +
+  "(?:after|once|when|not (?:before|until)) (?:i|we) (?:have )?approv(?:e|ed)|after (?:my|our) approval|" +
   "(?:i|we) (?:want|need) to approve(?: (?:it|the change))? (?:first|before)",
+  "iu",
+);
+const CONDITIONAL_START_SIGNAL = uWordRegex(
+  "(?:när|efter(?: att)?|om|(?:inte|aldrig) (?:innan|förrän)) (?:jag|vi) (?:väl )?(?:säger till|ger (?:dig |er )?klartecken)|" +
+  "(?:after|once|when|if|not (?:before|until)) (?:i|we) (?:say so|tell you to|give (?:you )?the go[- ]ahead)|" +
+  "if (?:i|we) (?:approve|have approved)",
   "giu",
 );
-// An attached display condition describes when the requested UI should appear.
-// Check each match so a later permission clause still applies to the actual build.
 const SITE_DISPLAY_CLAUSE = uWordRegex(
   "som (?:(?:ska|kan) )?(?:visas|visar)|(?:that|which) (?:(?:will|should|can) )?(?:shows?|displays?|appears?|is shown|is displayed)",
   "iu",
@@ -397,8 +399,11 @@ export function isReadOnlyComposerRequest(rawText: string): boolean {
     .replace(/\b(?:t\.ex|e\.g)\.\s*/giu, "exempelvis ");
   if (parseStopDirective(outsideQuotes)) return true;
   const approvalText = normalize(outsideQuotes);
-  for (const match of approvalText.matchAll(FUTURE_APPROVAL)) {
-    const precedingClause = approvalText.slice(0, match.index).split(/[,;:.!?–—]|\s+(?:men|och|but|and)\s+/iu).at(-1) ?? "";
+  if (FUTURE_APPROVAL.test(approvalText)) return true;
+  // An attached condition can describe the requested UI. An independent request
+  // to approve the change always takes precedence, including inside parentheses.
+  for (const match of approvalText.matchAll(CONDITIONAL_START_SIGNAL)) {
+    const precedingClause = approvalText.slice(0, match.index).split(/[(),;:.!?–—]|\s+(?:men|och|but|and)\s+/iu).at(-1) ?? "";
     if (!SITE_DISPLAY_CLAUSE.test(precedingClause)) return true;
   }
   if (DEFERRED_APPROVAL.test(outsideQuotes) &&

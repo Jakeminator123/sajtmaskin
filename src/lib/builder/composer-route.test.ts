@@ -854,6 +854,8 @@ describe("resolveComposerRoute", () => {
     "Lägg till bokning när vi ger er klartecken i morgon.",
     "Change the headline to Summer only when I say so.",
     "Add booking once we give you the go-ahead.",
+    "Lägg till en kolumn som visar priset (jag vill godkänna ändringen först).",
+    "Add a column that shows the price I need to approve the change first.",
   ])("väntar på kundens besked också i direkt Bygg: %s", (text) => {
     for (const mode of ["auto", "build"] as const) {
       expect(composerAllowsAgentBuild({ mode, text })).toBe(false);
