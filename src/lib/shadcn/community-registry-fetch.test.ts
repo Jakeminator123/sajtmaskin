@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildCommunityRegistryRequest,
   communityRegistryFetchHeaders,
-  isShadcnblocksRegistryUrl,
+  registryDescriptorForUrl,
   rewriteCommunityRegistryUrl,
 } from "./community-registry-fetch";
 
@@ -12,18 +12,17 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe("isShadcnblocksRegistryUrl", () => {
-  it("accepts apex and www hosts only", () => {
-    expect(isShadcnblocksRegistryUrl("https://shadcnblocks.com/r/hero1.json")).toBe(true);
-    expect(isShadcnblocksRegistryUrl("https://www.shadcnblocks.com/r/hero1.json")).toBe(true);
-    expect(isShadcnblocksRegistryUrl("https://oss.tailark.com/r/radix/mist-hero-section-1.json")).toBe(
-      false,
-    );
-    expect(isShadcnblocksRegistryUrl("https://magicui.design/r/marquee")).toBe(false);
-    expect(isShadcnblocksRegistryUrl("https://ui.shadcn.com/r/styles/new-york/button.json")).toBe(
-      false,
-    );
-    expect(isShadcnblocksRegistryUrl("not-a-url")).toBe(false);
+describe("registryDescriptorForUrl", () => {
+  it("maps a URL only to the descriptor that publishes on that host", () => {
+    const ns = (url: string) => registryDescriptorForUrl(url)?.namespace;
+    expect(ns("https://shadcnblocks.com/r/hero1.json")).toBe("@shadcnblocks");
+    expect(ns("https://www.shadcnblocks.com/r/hero1.json")).toBe("@shadcnblocks");
+    expect(ns("https://www.shadcnblocks.com/r/registry.json")).toBe("@shadcnblocks");
+    expect(ns("https://oss.tailark.com/r/radix/mist-hero-section-1.json")).toBe("@tailark-oss");
+    expect(ns("https://evil.shadcnblocks.com.example/r/hero1.json")).toBeUndefined();
+    expect(ns("https://magicui.design/r/marquee")).toBeUndefined();
+    expect(ns("https://ui.shadcn.com/r/styles/new-york/button.json")).toBeUndefined();
+    expect(ns("not-a-url")).toBeUndefined();
   });
 });
 
@@ -60,7 +59,9 @@ describe("communityRegistryFetchHeaders", () => {
     expect(
       communityRegistryFetchHeaders("https://oss.tailark.com/r/radix/mist-hero-section-1.json"),
     ).toEqual({});
+    expect(communityRegistryFetchHeaders("https://sajtmaskin.vercel.app/r/saas-hero.json")).toEqual({});
     expect(communityRegistryFetchHeaders("https://magicui.design/r/marquee")).toEqual({});
+    expect(communityRegistryFetchHeaders("https://shadcnblocks.com.evil.example/r/hero1.json")).toEqual({});
     expect(
       communityRegistryFetchHeaders("https://ui.shadcn.com/r/styles/new-york/button.json"),
     ).toEqual({});

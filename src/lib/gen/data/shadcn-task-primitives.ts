@@ -51,6 +51,13 @@ export const SHADCN_TASK_PRIMITIVES: Readonly<Record<string, ToolkitPrimitive>> 
     material: { media: "none", density: "compact" },
     dependencies: ["radix-ui"],
   },
+  dialog: {
+    title: "Dialog",
+    description: "Modal dialog with focus trap, labeled title, description and close control for a focused task such as a payment or confirmation. The caller supplies the trigger and content.",
+    groups: ["dialog"],
+    material: { kind: "type", media: "none", textSpace: "short", mobile: "single-column" },
+    dependencies: ["radix-ui", "lucide-react"],
+  },
   pagination: {
     title: "Pagination",
     description: "Navigation for discrete pages with previous, next and numbered links. State and routing are owned by the caller.",

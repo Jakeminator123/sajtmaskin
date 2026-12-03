@@ -6,6 +6,7 @@ import {
   queryCommunityRegistryIndex,
   SHADCNBLOCKS_NAMESPACE,
 } from "@/lib/shadcn/community-registry-index";
+import { isBrowsableRegistry } from "@/lib/shadcn/registry-descriptors";
 
 export const runtime = "nodejs";
 export const revalidate = 300;
@@ -15,8 +16,8 @@ const MAX_NAMES_VALUE_CHARS = 4_096;
 /**
  * GET /api/shadcn/community/index
  *
- * Publikt shadcnblocks-index (ingen nyckel; `files` strippas). Query:
- * - namespace (default @shadcnblocks; only that namespace is supported yet)
+ * Publicerat registerindex (ingen nyckel; `files` strippas). Query:
+ * - namespace (default @shadcnblocks; any descriptor with `browse` + `index`)
  * - q, category, limit, cursor
  * - names=hero1,feature1… (featured resolve; skips pagination; capped)
  *
@@ -43,7 +44,7 @@ export async function GET(req: Request) {
     ) {
       return NextResponse.json({ error: "Invalid community registry query" }, { status: 400 });
     }
-    if (namespace !== SHADCNBLOCKS_NAMESPACE) {
+    if (!isBrowsableRegistry(namespace)) {
       return NextResponse.json(
         { error: `Unsupported community namespace: ${namespace}` },
         { status: 400 },
@@ -58,6 +59,7 @@ export async function GET(req: Request) {
 
     try {
       const page = await queryCommunityRegistryIndex({
+        namespace,
         q,
         category,
         cursor,

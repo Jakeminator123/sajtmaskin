@@ -22,9 +22,7 @@ import {
   generateQueriesWithLlm,
   heuristicRankCandidates,
   makeDefaultFetchItem,
-  matchCommunityItems,
   matchOfficialIndex,
-  mergeCommunityRegistries,
   OFFICIAL_REGISTRY,
   QUERY_LLM_TIMEOUT_MS,
   RANK_LLM_TIMEOUT_MS,
@@ -413,23 +411,6 @@ describe("matchOfficialIndex", () => {
   });
 });
 
-describe("matchCommunityItems", () => {
-  const registries: CommunityRegistryDescriptor[] = [
-    {
-      namespace: "@tailark",
-      urlTemplate: "https://tailark.com/r/{name}.json",
-      description: "hero features pricing",
-      itemNames: ["hero-section-1", "pricing-1"],
-    },
-  ];
-
-  it("scores seeded item names + namespace description", () => {
-    const matches = matchCommunityItems(registries, ["pricing"], 5);
-    expect(matches.some((m) => m.name === "pricing-1")).toBe(true);
-    expect(matches.every((m) => m.registry === "@tailark")).toBe(true);
-  });
-});
-
 // ---------------------------------------------------------------------------
 // Outbound-call timeout bounding (official fetches degrade instead of hanging)
 // ---------------------------------------------------------------------------
@@ -461,8 +442,8 @@ describe("withTimeout", () => {
 describe("makeDefaultFetchItem community payload validation", () => {
   const registries: CommunityRegistryDescriptor[] = [
     {
-      namespace: "@tailark",
-      urlTemplate: "https://tailark.com/r/{name}.json",
+      namespace: "@tailark-oss",
+      urlTemplate: "https://oss.tailark.com/r/radix/{name}.json",
       description: "hero",
       itemNames: ["hero-1"],
     },
@@ -480,7 +461,7 @@ describe("makeDefaultFetchItem community payload validation", () => {
     );
     const fetchItem = makeDefaultFetchItem(registries);
     await expect(
-      fetchItem({ registry: "@tailark", name: "hero-1" }),
+      fetchItem({ registry: "@tailark-oss", name: "hero-1" }),
     ).resolves.toBeNull();
   });
 
@@ -495,7 +476,7 @@ describe("makeDefaultFetchItem community payload validation", () => {
     );
     const fetchItem = makeDefaultFetchItem(registries);
     await expect(
-      fetchItem({ registry: "@tailark", name: "hero-1" }),
+      fetchItem({ registry: "@tailark-oss", name: "hero-1" }),
     ).resolves.toMatchObject({ name: "hero-1" });
   });
 
@@ -506,7 +487,7 @@ describe("makeDefaultFetchItem community payload validation", () => {
     );
     const fetchItem = makeDefaultFetchItem(registries);
     await expect(
-      fetchItem({ registry: "@tailark", name: "hero-1" }),
+      fetchItem({ registry: "@tailark-oss", name: "hero-1" }),
     ).resolves.toBeNull();
   });
 
@@ -529,15 +510,15 @@ describe("makeDefaultFetchItem community payload validation", () => {
         itemNames: ["hero1"],
       },
       {
-        namespace: "@magicui",
-        urlTemplate: "https://magicui.design/r/{name}",
-        description: "animation",
-        itemNames: ["marquee"],
+        namespace: "@tailark-oss",
+        urlTemplate: "https://oss.tailark.com/r/radix/{name}.json",
+        description: "hero",
+        itemNames: ["mist-hero-section-1"],
       },
     ]);
 
     await fetchItem({ registry: "@shadcnblocks", name: "hero1" });
-    await fetchItem({ registry: "@magicui", name: "marquee" });
+    await fetchItem({ registry: "@tailark-oss", name: "mist-hero-section-1" });
 
     const blocksCall = fetchMock.mock.calls[0];
     expect(String(blocksCall?.[0])).toBe("https://www.shadcnblocks.com/r/hero1.json");
@@ -545,9 +526,9 @@ describe("makeDefaultFetchItem community payload validation", () => {
       Authorization: "Bearer sk_test_fake_shadcnblocks_token",
     });
 
-    const magicCall = fetchMock.mock.calls[1];
-    expect(String(magicCall?.[0])).toBe("https://magicui.design/r/marquee");
-    expect(magicCall?.[1]?.headers).toBeUndefined();
+    const tailarkCall = fetchMock.mock.calls[1];
+    expect(String(tailarkCall?.[0])).toBe("https://oss.tailark.com/r/radix/mist-hero-section-1.json");
+    expect(tailarkCall?.[1]?.headers).toBeUndefined();
   });
 });
 
@@ -558,46 +539,17 @@ describe("makeDefaultFetchItem community payload validation", () => {
 describe("buildAddCommand", () => {
   it("builds an unqualified command for the built-in official registry", () => {
     expect(buildAddCommand(OFFICIAL_REGISTRY, "login-03")).toBe(
-      "npx shadcn@latest add login-03",
+      "npx shadcn@4.13.1 add login-03",
     );
   });
 
   it("namespace-qualifies community registries", () => {
     expect(buildAddCommand("@tailark-oss", "mist-hero-section-1")).toBe(
-      "npx shadcn@latest add @tailark-oss/mist-hero-section-1",
+      "npx shadcn@4.13.1 add @tailark-oss/mist-hero-section-1",
     );
   });
 });
 
-describe("mergeCommunityRegistries", () => {
-  it("reads registry list from components.json and item names from the seed", () => {
-    const merged = mergeCommunityRegistries(
-      {
-        "@tailark-oss": "https://oss.tailark.com/r/radix/{name}.json",
-        "@magicui": "https://magicui.design/r/{name}",
-      },
-      [
-        {
-          namespace: "@tailark-oss",
-          url: "https://oss.tailark.com/r/radix/{name}.json",
-          sectionMappings: {
-            hero: ["mist-hero-section-1"],
-            pricing: ["mist-pricing-1"],
-          },
-        },
-      ],
-    );
-    const tailark = merged.find((r) => r.namespace === "@tailark-oss");
-    expect(tailark?.itemNames.sort()).toEqual(["mist-hero-section-1", "mist-pricing-1"]);
-    // A namespace without a seed still appears (from components.json) with no items.
-    expect(merged.find((r) => r.namespace === "@magicui")?.itemNames).toEqual([]);
-  });
-
-  it("drops registry URLs missing the mandatory {name} placeholder", () => {
-    const merged = mergeCommunityRegistries({ "@bad": "https://x.com/registry.json" }, []);
-    expect(merged).toEqual([]);
-  });
-});
 
 // ---------------------------------------------------------------------------
 // Ranking (heuristic fallback)
@@ -609,7 +561,7 @@ describe("heuristicRankCandidates", () => {
       name: "login-03",
       registry: OFFICIAL_REGISTRY,
       description: "A login form with image",
-      addCommand: "npx shadcn@latest add login-03",
+      addCommand: "npx shadcn@4.13.1 add login-03",
     },
     {
       name: "table",
@@ -664,7 +616,7 @@ describe("describeComponents (orchestrator)", () => {
     expect(result.candidates.length).toBeGreaterThan(0);
     const login = result.candidates.find((c) => c.name === "login-03");
     expect(login).toBeDefined();
-    expect(login?.addCommand).toBe("npx shadcn@latest add login-03");
+    expect(login?.addCommand).toBe("npx shadcn@4.13.1 add login-03");
     expect(login?.registryDependencies).toEqual(["button", "input"]);
     // official candidates get preview PNG URLs
     expect(login?.previewLight).toContain("login-03");

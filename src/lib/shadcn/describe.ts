@@ -37,10 +37,10 @@ import {
   buildPreviewImageUrl,
   fetchRegistryItem,
   fetchRegistryIndex,
-  isUsableRegistryItem,
   type RegistryIndexItem,
 } from "@/lib/shadcn/registry-service";
-import { buildCommunityRegistryRequest } from "@/lib/shadcn/community-registry-fetch";
+import { readRegistryItemSource } from "@/lib/shadcn/community-registry-fetch";
+import { buildShadcnAddCommand } from "@/lib/shadcn/registry-descriptors";
 import {
   contentTokens,
   loadDescribeCommunityRegistries,
@@ -71,7 +71,6 @@ export {
   loadDescribeCommunityRegistries,
   matchCommunityItems,
   matchOfficialIndex,
-  mergeCommunityRegistries,
   OFFICIAL_REGISTRY,
   tokenize,
   withTimeout,
@@ -243,11 +242,7 @@ export function simplifyQueries(queries: string[], description: string): string[
 
 /** Build a ready-to-run `shadcn add` command for a candidate. */
 export function buildAddCommand(registry: string, name: string): string {
-  if (registry && registry !== OFFICIAL_REGISTRY) {
-    // Community namespaces are added namespace-qualified.
-    return `npx shadcn@latest add ${registry}/${name}`;
-  }
-  return `npx shadcn@latest add ${name}`;
+  return buildShadcnAddCommand(registry || OFFICIAL_REGISTRY, name);
 }
 
 function toCandidate(
@@ -590,10 +585,6 @@ async function defaultFetchOfficialIndex(style?: string): Promise<RegistryIndexI
   }
 }
 
-function buildCommunityItemUrl(urlTemplate: string, name: string): string {
-  return urlTemplate.replace("{name}", encodeURIComponent(name));
-}
-
 export function makeDefaultFetchItem(
   communityRegistries: CommunityRegistryDescriptor[],
 ): DescribeDeps["fetchItem"] {
@@ -614,19 +605,13 @@ export function makeDefaultFetchItem(
         return null;
       }
     }
-    const descriptor = byNamespace.get(registry);
-    if (!descriptor) return null;
-    const url = buildCommunityItemUrl(descriptor.urlTemplate, name);
+    if (!byNamespace.has(registry)) return null;
     try {
-      const request = buildCommunityRegistryRequest(url, {
+      // One fetcher for every descriptor registry: `@sajtmaskin` in-process,
+      // HTTP registries with their own key only, unusable payloads dropped.
+      return await readRegistryItemSource(registry, name, {
         signal: AbortSignal.timeout(COMMUNITY_FETCH_TIMEOUT_MS),
       });
-      const response = await fetch(request.url, request.init);
-      if (!response.ok) return null;
-      const item = (await response.json()) as ShadcnRegistryItem;
-      // Parity with the official path: a 200 with an empty/garbage body (e.g.
-      // an error page serialized as JSON) must NOT surface as a real hit.
-      return isUsableRegistryItem(item) ? item : null;
     } catch {
       return null;
     }

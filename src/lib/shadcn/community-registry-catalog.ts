@@ -1,7 +1,8 @@
 /**
- * Client-safe shadcnblocks catalog: namespace, featured set, category labels.
- * No fetch, no cache, no API key. Browser modules must import from here —
- * not from `community-registry-index.ts` (server index + Bearer fetch).
+ * Client-safe browse catalog types, the featured shadcnblocks set and category
+ * labels. No fetch, no cache, no API key. Browser modules must import from
+ * here — not from `community-registry-index.ts` (server index + Bearer fetch).
+ * Which registries exist and what they allow: `registry-descriptors.ts`.
  */
 
 export const SHADCNBLOCKS_NAMESPACE = "@shadcnblocks";
@@ -21,6 +22,8 @@ export type CommunityIndexCategory = {
 };
 
 export type CommunityIndexQuery = {
+  /** Browsable descriptor namespace (default `@shadcnblocks`). */
+  namespace?: string;
   q?: string;
   category?: string;
   limit?: number;
@@ -30,7 +33,7 @@ export type CommunityIndexQuery = {
 };
 
 export type CommunityIndexPage = {
-  namespace: typeof SHADCNBLOCKS_NAMESPACE;
+  namespace: string;
   total: number;
   categories: CommunityIndexCategory[];
   items: CommunityIndexItem[];

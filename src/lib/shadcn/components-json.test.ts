@@ -68,8 +68,9 @@ describe("components.json shadcn config", () => {
  * Fas 0 of the shadcn-registry consolidation (plan
  * 2026-07-22-shadcn-registry-beskriv-komposition.md) makes `components.json`
  * the canonical registry config: a `registries` key mapping the community
- * namespaces (`@shadcnblocks`, `@tailark-oss`, `@magicui`) that
- * `config/community-registries.json` seeds today. Fas 6 adds the internal
+ * namespaces (`@shadcnblocks`, `@tailark-oss`) described by
+ * `config/community-registries.json` (the registry descriptors). Their URLs
+ * must match the descriptors exactly: `registry-descriptors.test.ts`. Fas 6 adds the internal
  * `@sajtmaskin` registry, served by the app itself from
  * `src/app/r/[name]/route.ts` (see `src/lib/sajtmaskin-registry/`).
  *
@@ -96,7 +97,6 @@ describe("components.json canonical registries", () => {
   const EXPECTED_REGISTRIES: Record<string, string> = {
     "@shadcnblocks": "https://www.shadcnblocks.com/r/{name}.json",
     "@tailark-oss": "https://oss.tailark.com/r/radix/{name}.json",
-    "@magicui": "https://magicui.design/r/{name}",
     // Fas 6: internal registry served by the app itself (src/app/r/[name]/route.ts).
     "@sajtmaskin": "https://sajtmaskin.vercel.app/r/{name}.json",
   };
@@ -140,8 +140,9 @@ describe("components.json canonical registries", () => {
     );
     expect(componentsRaw).not.toMatch(/Authorization/i);
     expect(componentsRaw).not.toMatch(/SHADCNBLOCKS_API_KEY/);
+    // The descriptor may NAME the env var it reads; it never carries a header or value.
     expect(seedRaw).not.toMatch(/Authorization/i);
-    expect(seedRaw).not.toMatch(/SHADCNBLOCKS_API_KEY/);
+    expect(seedRaw).not.toMatch(/Bearer\s/i);
   });
 
   it("keeps @shadcnblocks seed URL aligned with components.json (www host)", () => {

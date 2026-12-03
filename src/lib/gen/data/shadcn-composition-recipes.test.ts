@@ -7,7 +7,11 @@ import type { GenerationSource } from "../generation-input-package";
 import type { DesignComposition } from "@/lib/builder/design-plan";
 import { debugLog } from "@/lib/utils/debug";
 import { inferCapabilities } from "../capability-inference";
-import { readCompositionRecipeSource, resolveShadcnUiRecipes } from "./shadcn-ui-recipes";
+import {
+  _setRecipeCatalogSourcesForTests,
+  readCompositionRecipeSource,
+  resolveShadcnUiRecipes,
+} from "./shadcn-ui-recipes";
 
 vi.mock("@/lib/utils/debug", { spy: true });
 
@@ -73,7 +77,7 @@ function gallery(name: string, material: CompositionRecipeItem["material"]): Com
 describe("composition recipe shortlist", () => {
   it("shortlists relevant local tools for the saved guided section needs and reads actual code", async () => {
     // The local shadcn toolkit remains available when the registry index is offline.
-    vi.stubEnv("SAJTMASKIN_SHADCN_RESOLVER_SEARCH", "0");
+    _setRecipeCatalogSourcesForTests({ officialIndex: async () => null, registryIndex: async () => null });
     const mockFetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
     try {
       const recipes = await resolveShadcnUiRecipes({
@@ -115,13 +119,12 @@ describe("composition recipe shortlist", () => {
       });
       expect(mockFetch).not.toHaveBeenCalled();
     } finally {
+      _setRecipeCatalogSourcesForTests(null);
       mockFetch.mockRestore();
-      vi.unstubAllEnvs();
     }
   });
 
   it("finds range and disclosure tools for a different order and abstains on an unsupported need", async () => {
-    vi.stubEnv("SAJTMASKIN_SHADCN_RESOLVER_SEARCH", "0");
     try {
       const prompt = "Make a railway announcement listening guide.";
       const capabilities = inferCapabilities(prompt);
@@ -178,25 +181,18 @@ describe("composition recipe shortlist", () => {
     ]);
   });
 
-  it("keeps the existing modal recipe when an older composition has no concrete needs", async () => {
+  it("keeps a modal recipe when an older composition has no concrete needs", async () => {
     const prompt = "Add a modal";
     const capabilities = inferCapabilities("Static site");
     const sectionNeeds = deriveCompositionRecipeNeeds({
       composition: { ...legacyComposition, sectionOrder: ["Main content"] },
       routes: [], capabilities, prompt, hasImages: false,
     });
-    expect(sectionNeeds).toEqual([]);
-
-    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
-      Response.json({ name: "dialog", files: [{ path: "dialog.tsx", content: "export const Dialog = () => null;" }] }));
-    try {
-      expect(await resolveShadcnUiRecipes({
-        capabilities, prompt, composition: { sectionNeeds, hasImages: false, excluded: new Set() },
-      })).toEqual([expect.objectContaining({ name: "dialog", files: [expect.objectContaining({ path: "dialog.tsx" })] })]);
-      expect(mockFetch).toHaveBeenCalledTimes(1);
-    } finally {
-      mockFetch.mockRestore();
-    }
+    expect(sectionNeeds).toEqual([expect.objectContaining({ section: "dialog" })]);
+    const recipes = await resolveShadcnUiRecipes({
+      capabilities, prompt, composition: { sectionNeeds, hasImages: false, excluded: new Set() },
+    });
+    expect(recipes[0]).toMatchObject({ name: "dialog", selection: expect.objectContaining({ toolkit: true }) });
   });
 
   it("reads official source from the approved fallback after the primary style misses", async () => {

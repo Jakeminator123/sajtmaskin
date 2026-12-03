@@ -68,7 +68,6 @@
     "SAJTMASKIN_SANITY_ALLOW_UNRESOLVED_IMPORT_WARNINGS",
     "SAJTMASKIN_SCAFFOLD_EMBED_VS_KEYWORD_BIAS",
     "SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH",
-    "SAJTMASKIN_SHADCN_RESOLVER_SEARCH",
     "SAJTMASKIN_STRICT_GENERATED_ARTIFACTS",
     "SHADCNBLOCKS_API_KEY",
     "SUPERADMIN_EMAIL",
@@ -266,7 +265,6 @@
     "SAJTMASKIN_SANITY_ALLOW_UNRESOLVED_IMPORT_WARNINGS",
     "SAJTMASKIN_SCAFFOLD_EMBED_VS_KEYWORD_BIAS",
     "SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH",
-    "SAJTMASKIN_SHADCN_RESOLVER_SEARCH",
     "SAJTMASKIN_SHIM_PREVIEW_DISABLED",
     "SAJTMASKIN_SOFT_TARGET_APP_CHARS",
     "SAJTMASKIN_SOFT_TARGET_AUDIT_CHARS",
@@ -495,12 +493,6 @@
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "DEFAULT ON (kill switch: set to 'false'). Enables server-side F2 Product Postcheck via Playwright for trusted preview URLs only (localhost / configured preview-host / vm-fly-jakem.fly.dev), using the prod-capable Chromium launch path. Produces product_postcheck.* warnings in existing version diagnostics including advisory browser-runtime (console/hydration/network) and a bounded desktop crawl; does not block F2 rendering. Blocking product findings (mobile_menu_failed, >=2 broken_anchor, runtime_crash) can keep the F3 trigger disabled until the visible preview works. Source: src/lib/config.ts (FEATURES.f2ProductPostcheck), src/lib/gen/verify/product-postcheck.ts."
-    },
-    {
-      "key": "SAJTMASKIN_SHADCN_RESOLVER_SEARCH",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Opt-out, DEFAULT ON (OFF under NODE_ENV=test). Fas 4 of plan 2026-07-22-shadcn-registry-beskriv-komposition.md: resolveShadcnUiRecipes derives its official-registry UI Recipe candidates from a deterministic search over the registry INDEX (capability signals + prompt keywords -> fuzzy match over name/title/description/categories) plus components.json community registries, instead of the former hardcoded candidate lists. Set to '0'/'false' to restore the legacy hardcoded candidates exactly. Index fetch failure/timeout automatically degrades to the legacy candidates (network errors never empty the candidate set). No LLM calls in the resolver; no new secret. Read via isShadcnResolverSearchEnabled (src/lib/gen/data/shadcn-recipe-search.ts)."
     },
     {
       "key": "SAJTMASKIN_REFUSE_DOSSIER_STUBS",

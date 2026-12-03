@@ -1,41 +1,17 @@
 /**
- * Search-driven UI Recipe candidate generation (Fas 4)
- * ====================================================
+ * Recipe search vocabulary and the official index fetch for the resolver
+ * ======================================================================
  *
- * Replaces the resolver's former hardcoded candidate lists (`login-03`,
- * `dashboard-01`, …) with Registry Discovery: capability signals + prompt
- * keywords become search queries that are fuzzy-matched (deterministically,
- * NO LLM calls — this runs in the orchestration critical path) against the
- * official registry INDEX and the community registries from `components.json`
- * (item catalog seeded by `config/community-registries.json`).
- *
- * Plan: docs/plans/avklarat/2026-07-22-shadcn-registry-beskriv-komposition.md.
- *
- * Guarantees:
- * - Deterministic: same capabilities + prompt + index → same candidates
- *   (stable sorts; community variation via the same DJB-hash
- *   `pickDeterministic` the legacy path used).
- * - Reversible: `SAJTMASKIN_SHADCN_RESOLVER_SEARCH` default ON in runtime
- *   (OFF under NODE_ENV=test); explicit `0`/`false` restores the legacy
- *   hardcoded candidates exactly.
- * - Degrading: index fetch failure/timeout → the caller falls back to the
- *   legacy hardcoded candidates. Network errors never produce empty output
- *   that the legacy path would have filled.
+ * Capability signals + prompt keywords become search intents. The resolver
+ * (`shadcn-ui-recipes.ts`) turns those intents into section needs and ranks ONE
+ * catalog (local toolkit, official index, descriptor registries) with ONE
+ * ranker (`shortlistCompositionRecipes`). Deterministic; NO LLM calls — this
+ * runs in the orchestration critical path.
  */
 
 import { escapeRegexLiteral } from "@/lib/utils/unicode-word-boundary";
 import { isTermFullyNegated } from "@/lib/builder/prompt-negation";
-import { isAffirmativeEnvValue, sanitizeEnvString } from "@/lib/env-affirmative";
-import {
-  loadCommunitySeedEntries,
-  loadDescribeCommunityRegistries,
-  matchOfficialIndex,
-  scoreText,
-  tokenize,
-  withTimeout,
-  type CommunityRegistryDescriptor,
-  type CommunitySeedEntry,
-} from "@/lib/shadcn/registry-search";
+import { withTimeout } from "@/lib/shadcn/registry-search";
 import {
   fetchRegistryIndex,
   type RegistryIndex,
@@ -47,58 +23,6 @@ import {
 } from "@/lib/shadcn/registry-memory-cache";
 import { debugLog } from "@/lib/utils/debug";
 import type { InferredCapabilities } from "../capability-inference";
-
-// ============================================================================
-// FEATURE FLAG
-// ============================================================================
-
-const DISABLED_ENV_VALUES = new Set(["0", "false", "no", "n", "off"]);
-
-/**
- * Fas 4 flag: search-driven candidate generation in `resolveShadcnUiRecipes`.
- *
- * Default ON in runtime environments; explicit `0`/`false` (or any disabled
- * token) restores the legacy hardcoded candidate lists exactly. Tests default
- * OFF (mirrors `FEATURES.useDossierPipeline`) so existing fixtures keep their
- * deterministic legacy behavior; search-path tests opt in via
- * `vi.stubEnv("SAJTMASKIN_SHADCN_RESOLVER_SEARCH", "1")`.
- */
-export function isShadcnResolverSearchEnabled(): boolean {
-  const raw = sanitizeEnvString(
-    process.env.SAJTMASKIN_SHADCN_RESOLVER_SEARCH,
-  )?.toLowerCase();
-  if (raw) {
-    if (isAffirmativeEnvValue(raw)) return true;
-    if (DISABLED_ENV_VALUES.has(raw)) return false;
-  }
-  return process.env.NODE_ENV !== "test";
-}
-
-// ============================================================================
-// SHARED PRIMITIVES (used by both the search path and the legacy fallback)
-// ============================================================================
-
-export interface ShadcnUiRecipeCandidate {
-  name: string;
-  reason: string;
-  priority: number;
-}
-
-/** De-duped push; a re-push keeps the highest priority + its reason. */
-export function pushCandidate(
-  candidates: ShadcnUiRecipeCandidate[],
-  name: string,
-  reason: string,
-  priority: number,
-): void {
-  const existing = candidates.find((candidate) => candidate.name === name);
-  if (existing) {
-    existing.priority = Math.max(existing.priority, priority);
-    existing.reason = existing.priority === priority ? reason : existing.reason;
-    return;
-  }
-  candidates.push({ name, reason, priority });
-}
 
 export function promptIncludes(prompt: string, terms: readonly string[]): boolean {
   const lower = prompt.toLowerCase();
@@ -161,25 +85,15 @@ export function hashSeed(seed: string): number {
   return hash >>> 0;
 }
 
-/** DJB-hash pick: same seed → same item; different prompts vary the pick. */
-export function pickDeterministic<T>(items: readonly T[], seed: string): T {
-  return items[hashSeed(seed) % items.length];
-}
-
 // ============================================================================
 // SEARCH INTENTS (capabilities + prompt keywords → search queries)
 // ============================================================================
 
 /**
- * Intent classes:
- * - `capability`/`keyword` target the OFFICIAL registry index (shadcn
- *   component/block concepts like dialog/login/chart).
- * - `section`/`effect` are additionally community-eligible: they realize the
- *   legacy per-section/per-effect community picks (marketing sections + magicui
- *   effects). Official-concept intents never pull community items — a webshop's
- *   "card" query must not smuggle in a decorative magic-card effect.
+ * Intent classes: `capability` (inferred signal), `keyword` (explicit prompt
+ * word) and `section` (marketing section vocabulary such as hero/pricing/faq).
  */
-export type RecipeSearchIntentKind = "capability" | "keyword" | "section" | "effect";
+export type RecipeSearchIntentKind = "capability" | "keyword" | "section";
 
 /** One search query with the resolver-priority + reason it carries. */
 export interface RecipeSearchIntent {
@@ -190,10 +104,9 @@ export interface RecipeSearchIntent {
 }
 
 /**
- * Translate capability signals + prompt keywords into registry search
- * queries. This preserves the legacy candidate SEMANTICS (which concept
- * matters, and how strongly) while letting the live registry index decide
- * WHICH items realize each concept.
+ * Translate capability signals + prompt keywords into search intents (which
+ * concept matters, and how strongly). The catalog decides WHICH items
+ * realize each concept.
  */
 export function buildRecipeSearchIntents(
   capabilities: InferredCapabilities,
@@ -267,19 +180,7 @@ export function buildRecipeSearchIntents(
     add("tabs", "pricing often benefits from billing-cycle tabs", 65, "keyword");
   }
 
-  // Visual-effect vocabulary matches @magicui's seeded section keys
-  // (animation/premium) — the legacy `effectTypes` path, as search queries.
-  // Premium slightly above animation so a both-set prompt keeps the legacy
-  // premium-first pick order.
-  if (capabilities.needsPremiumVisuals) {
-    add("premium", "premium visual effects requested", 62, "effect");
-  }
-  if (capabilities.needsMotion) {
-    add("animation", "motion/animation requested", 60, "effect");
-  }
-
-  // Marketing section vocabulary (hero/pricing/faq/…) — primarily realized by
-  // the community registries whose seeded section keys carry these terms.
+  // Marketing section vocabulary (hero/pricing/faq/…).
   for (const sectionType of detectSectionTypes(prompt)) {
     add(sectionType, `${sectionType} section requested`, 55, "section");
   }
@@ -288,188 +189,12 @@ export function buildRecipeSearchIntents(
 }
 
 // ============================================================================
-// OFFICIAL CANDIDATES (search over the registry index)
-// ============================================================================
-
-/**
- * Index item types the resolver may surface as recipes. Excludes fonts,
- * themes, styles, hooks, lib and internal entries — a keyword query must not
- * pull a font family into the prompt context.
- */
-const SEARCHABLE_INDEX_TYPES = new Set([
-  "registry:ui",
-  "registry:block",
-  "registry:example",
-]);
-
-/** Top hits kept per search intent (legacy pushed ~2 names per signal). */
-const MAX_HITS_PER_INTENT = 2;
-/** Priority step between an intent's ranked hits (legacy used ~4-5). */
-const INTENT_RANK_PENALTY = 5;
-/**
- * Raw matches considered per intent before name-bonus re-ranking. Generous:
- * base scores tie a lot (many items only category/description-match), and the
- * decisive name/exact bonuses are applied AFTER this cut.
- */
-const MATCHES_PER_INTENT = 20;
-
-/** `"input group"` → `"input-group"` for exact-name comparison. */
-function queryAsItemName(query: string): string {
-  return tokenize(query).join("-");
-}
-
-/**
- * Search the official registry index for each intent and assemble the
- * resolver's ranked candidate list. A name-token bonus keeps items whose NAME
- * realizes the query (e.g. `data-table-demo` for "data table") ahead of items
- * that merely mention it in their description, and an exact-name bonus keeps
- * the canonical item (`dialog`, `form`, `input-group`) ahead of composed
- * variants (`alert-dialog`, `card-with-form`).
- */
-export function buildOfficialSearchCandidates(
-  indexItems: RegistryIndexItem[],
-  intents: RecipeSearchIntent[],
-): ShadcnUiRecipeCandidate[] {
-  const searchable = indexItems.filter(
-    (item) =>
-      typeof item?.name === "string" &&
-      item.name.length > 0 &&
-      SEARCHABLE_INDEX_TYPES.has((item.type ?? "").toLowerCase()),
-  );
-  if (searchable.length === 0) return [];
-
-  const candidates: ShadcnUiRecipeCandidate[] = [];
-  for (const intent of intents) {
-    const queryTokens = tokenize(intent.query);
-    const exactName = queryAsItemName(intent.query);
-    const hits = matchOfficialIndex(searchable, [intent.query], MATCHES_PER_INTENT)
-      .map((ref) => {
-        const nameTokens = new Set(tokenize(ref.name));
-        const nameBonus =
-          queryTokens.filter((token) => nameTokens.has(token)).length * 2;
-        const exactBonus = ref.name.toLowerCase() === exactName ? 3 : 0;
-        return { ref, score: ref.score + nameBonus + exactBonus };
-      })
-      .sort((a, b) => b.score - a.score || a.ref.name.localeCompare(b.ref.name))
-      .slice(0, MAX_HITS_PER_INTENT);
-
-    hits.forEach((hit, rank) => {
-      pushCandidate(
-        candidates,
-        hit.ref.name,
-        `registry search "${intent.query}" — ${intent.reason}`,
-        intent.priority - rank * INTENT_RANK_PENALTY,
-      );
-    });
-  }
-
-  return candidates.sort(
-    (a, b) => b.priority - a.priority || a.name.localeCompare(b.name),
-  );
-}
-
-// ============================================================================
-// COMMUNITY CANDIDATES (search over components.json registries + seed catalog)
-// ============================================================================
-
-/** A verified-later community fetch target chosen by the search. */
-export interface CommunitySearchPlan {
-  namespace: string;
-  /** URL template with `{name}` placeholder (from components.json). */
-  urlTemplate: string;
-  itemName: string;
-  reason: string;
-}
-
-/**
- * Match the community registries against the community-eligible intents
- * (`section`/`effect` — official-concept queries like "card" or "bar chart"
- * must never smuggle in a decorative community item) and plan which items to
- * hydrate. Per registry, intents are visited in priority order and each intent
- * picks ONE item deterministically (prompt-seeded DJB hash), capped by the
- * seed's `maxPerGeneration` (default 1):
- *
- * 1. If the intent query IS a seeded section key (`hero`, `pricing`,
- *    `animation`, …) the pick pool is that section's seeded items with the
- *    LEGACY seed string — byte-for-byte the legacy per-section pick.
- * 2. Otherwise items whose NAME matches the query form the pool (top score
- *    tier only) — a real keyword hit, e.g. query "pricing1" → `pricing1`.
- */
-export function buildCommunitySearchPlans(
-  registries: CommunityRegistryDescriptor[],
-  intents: RecipeSearchIntent[],
-  prompt: string,
-  seedEntries: CommunitySeedEntry[],
-): CommunitySearchPlan[] {
-  if (registries.length === 0 || intents.length === 0) return [];
-  const seedByNamespace = new Map(
-    seedEntries.filter((entry) => entry?.namespace).map((entry) => [entry.namespace, entry]),
-  );
-  const orderedIntents = intents
-    .filter((intent) => intent.kind === "section" || intent.kind === "effect")
-    .sort((a, b) => b.priority - a.priority);
-
-  const plans: CommunitySearchPlan[] = [];
-  for (const registry of registries) {
-    const seed = seedByNamespace.get(registry.namespace);
-    const cap = Math.max(1, seed?.maxPerGeneration ?? 1);
-    const chosen = new Set<string>();
-    let picked = 0;
-
-    for (const intent of orderedIntents) {
-      if (picked >= cap) break;
-      const queryTokens = tokenize(intent.query);
-
-      // Legacy seed string: `${prompt}::${sectionType}::${namespace}`.
-      let pool: string[] | null = null;
-      let seedKey = `${prompt}::${intent.query}::${registry.namespace}`;
-
-      const sectionPool = seed?.sectionMappings?.[intent.query];
-      if (sectionPool?.length) {
-        // Legacy-identical: section key → seeded items + legacy seed string.
-        pool = sectionPool;
-      } else {
-        const scored = registry.itemNames
-          .map((name) => ({ name, score: scoreText(name, queryTokens) }))
-          .filter((entry) => entry.score > 0);
-        if (scored.length > 0) {
-          const top = Math.max(...scored.map((entry) => entry.score));
-          pool = scored
-            .filter((entry) => entry.score === top)
-            .map((entry) => entry.name)
-            .sort();
-          seedKey = `${prompt}::${intent.query}::${registry.namespace}::name`;
-        }
-      }
-
-      if (!pool || pool.length === 0) continue;
-      const available = pool.filter((name) => !chosen.has(name));
-      if (available.length === 0) continue;
-      const itemName = pickDeterministic(available, seedKey);
-      chosen.add(itemName);
-      plans.push({
-        namespace: registry.namespace,
-        urlTemplate: registry.urlTemplate,
-        itemName,
-        reason: `community ${intent.query} match from ${registry.namespace}`,
-      });
-      picked++;
-    }
-  }
-  return plans;
-}
-
-export { loadCommunitySeedEntries, loadDescribeCommunityRegistries };
-export type { CommunityRegistryDescriptor, CommunitySeedEntry };
-
-// ============================================================================
 // OFFICIAL INDEX FETCH (bounded, negatively cached)
 // ============================================================================
 
 /**
  * Ceiling for the index fetch in the orchestration critical path. On timeout
- * the resolver degrades to the legacy hardcoded candidates instead of
- * blocking the generation.
+ * the resolver ranks its local catalog instead of blocking the generation.
  */
 const INDEX_FETCH_TIMEOUT_MS = 3_500;
 /** After a failed index fetch, skip re-trying for this long (per process). */
@@ -498,12 +223,12 @@ function probeSharedIndexCache(): RegistryIndexItem[] | null {
 /**
  * Fetch the official registry index for the resolver. Success is cached by
  * `registry-service`'s shared bounded memory cache (5 min TTL — same spirit
- * as the resolver's per-item CACHE_TTL_MS). Returns `null` on failure/timeout
- * so the caller can fall back to the legacy candidates; failures are
+ * as the resolver's index TTL). Returns `null` on failure/timeout so the
+ * caller ranks its local catalog; failures are
  * negatively cached briefly so offline environments don't pay the timeout on
  * every generation. While the failure TTL is active the shared cache is still
  * probed, so an index warmed meanwhile (e.g. by an abandoned-but-successful
- * fetch or another consumer) ends the legacy degradation immediately.
+ * fetch or another consumer) ends the local fallback immediately.
  */
 export async function fetchOfficialIndexForResolver(): Promise<
   RegistryIndexItem[] | null
@@ -531,7 +256,7 @@ export async function fetchOfficialIndexForResolver(): Promise<
     indexFailureAt = null;
     return items;
   } catch (err) {
-    debugLog("shadcn-recipes", "official index fetch failed — legacy fallback", {
+    debugLog("shadcn-recipes", "official index fetch failed — local catalog", {
       error: err instanceof Error ? err.message : String(err),
     });
     indexFailureAt = Date.now();
