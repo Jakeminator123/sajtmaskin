@@ -5,7 +5,6 @@ import { isAbsolute, resolve } from "node:path";
 import process from "node:process";
 import type { CodeFile } from "@/lib/gen/parser";
 import { inferFileLanguage } from "@/lib/utils/infer-file-language";
-import { declaredUncompressedSize, looksBinary, stripCommonArchiveRoot } from "@/lib/utils/zip-archive";
 import { isBlockedEnvImportFilename } from "@/lib/templates/env-import-guard";
 import { normalizeImportedRepoFiles } from "@/lib/templates/normalize-imported-package-json";
 import { safeFetch } from "@/lib/ssrf-guard";
@@ -301,6 +300,19 @@ function shouldTreatAsText(filePath: string): boolean {
   return false;
 }
 
+function looksBinary(buffer: Buffer): boolean {
+  if (buffer.length === 0) return false;
+  let suspicious = 0;
+  const sample = buffer.subarray(0, Math.min(buffer.length, 4096));
+  for (const byte of sample) {
+    if (byte === 0) return true;
+    if ((byte < 7 || (byte > 14 && byte < 32)) && byte !== 9 && byte !== 10 && byte !== 13) {
+      suspicious += 1;
+    }
+  }
+  return suspicious / sample.length > 0.1;
+}
+
 function startsWithBytes(buffer: Buffer, prefix: Buffer): boolean {
   return buffer.length >= prefix.length && buffer.subarray(0, prefix.length).equals(prefix);
 }
@@ -464,6 +476,14 @@ function normalizeArchiveBinaryBytes(buffer: Buffer): Buffer {
   return decoded && hasKnownTemplateAssetMagic(decoded) ? decoded : buffer;
 }
 
+function declaredUncompressedSize(entry: unknown): number | null {
+  if (!entry || typeof entry !== "object") return null;
+  const data = (entry as { _data?: unknown })._data;
+  if (!data || typeof data !== "object") return null;
+  const size = (data as { uncompressedSize?: unknown }).uncompressedSize;
+  return typeof size === "number" && Number.isFinite(size) && size >= 0 ? size : null;
+}
+
 function referencePathPriority(filePath: string): number {
   const path = filePath.toLowerCase();
   if (
@@ -485,6 +505,16 @@ function referencePathPriority(filePath: string): number {
   if (/(^|\/)app\/layout\.(?:tsx|jsx)$/.test(path)) return 3;
   if (/(^|\/)components?\//.test(path)) return 4;
   return path.endsWith(".css") ? 5 : 6;
+}
+
+function stripCommonArchiveRoot(paths: string[]): string[] {
+  if (paths.length === 0) return paths;
+  const segments = paths.map((filePath) => filePath.split("/").filter(Boolean));
+  const first = segments[0]?.[0];
+  if (!first) return paths;
+  const shouldStrip = segments.every((parts) => parts.length > 1 && parts[0] === first);
+  if (!shouldStrip) return paths;
+  return segments.map((parts) => parts.slice(1).join("/"));
 }
 
 async function readLocalArchiveBuffer(path: string): Promise<Buffer> {

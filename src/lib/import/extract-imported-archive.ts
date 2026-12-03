@@ -1,7 +1,6 @@
 import JSZip from "jszip";
 import type { CodeFile } from "@/lib/gen/parser";
 import { inferFileLanguage } from "@/lib/utils/infer-file-language";
-import { declaredUncompressedSize, looksBinary, stripCommonArchiveRoot } from "@/lib/utils/zip-archive";
 import { isBlockedEnvImportFilename } from "@/lib/templates/env-import-guard";
 import { ImportInitError } from "./github-import-errors";
 import { MAX_LOCAL_ZIP_BASE64_CHARS, MAX_LOCAL_ZIP_UPLOAD_BYTES } from "./import-init-contract";
@@ -223,9 +222,40 @@ export function importedFileContentForExport(
   return decodeImportedBinaryContent(content) ?? content;
 }
 
+function declaredUncompressedSize(entry: unknown): number | null {
+  if (!entry || typeof entry !== "object") return null;
+  const data = (entry as { _data?: unknown })._data;
+  if (!data || typeof data !== "object") return null;
+  const size = (data as { uncompressedSize?: unknown }).uncompressedSize;
+  return typeof size === "number" && Number.isFinite(size) && size >= 0 ? size : null;
+}
+
 /** Skip before decompress only when the ZIP entry cannot be a legal decoded file or one persisted envelope. */
 export function maxDeclaredImportBinaryBytes(maxDecodedBytes: number): number {
   return BINARY_BASE64_PREFIX.length + 4 * Math.ceil(maxDecodedBytes / 3);
+}
+
+function looksBinary(buffer: Buffer): boolean {
+  if (buffer.length === 0) return false;
+  let suspicious = 0;
+  const sample = buffer.subarray(0, Math.min(buffer.length, 4096));
+  for (const byte of sample) {
+    if (byte === 0) return true;
+    if ((byte < 7 || (byte > 14 && byte < 32)) && byte !== 9 && byte !== 10 && byte !== 13) {
+      suspicious += 1;
+    }
+  }
+  return suspicious / sample.length > 0.1;
+}
+
+function stripCommonArchiveRoot(paths: string[]): string[] {
+  if (paths.length === 0) return paths;
+  const segments = paths.map((filePath) => filePath.split("/").filter(Boolean));
+  const first = segments[0]?.[0];
+  if (!first) return paths;
+  const shouldStrip = segments.every((parts) => parts.length > 1 && parts[0] === first);
+  if (!shouldStrip) return paths;
+  return segments.map((parts) => parts.slice(1).join("/"));
 }
 
 export function decodeLocalZipContent(base64: string): Buffer {
