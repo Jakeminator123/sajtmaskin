@@ -29,7 +29,7 @@ effort ägs av
 
 ## Resultat
 
-Hela PR:en: 166 filer, +584 / −2 699 rader (`git diff --shortstat
+Hela PR:en: 164 filer, +589 / −2 641 rader (`git diff --shortstat
 preview...HEAD` från `170776c57`), varav −761 i `package-lock.json`.
 
 | Område | Ändring | Filer | +/− |
@@ -41,7 +41,7 @@ preview...HEAD` från `170776c57`), varav −761 i `package-lock.json`.
 | Döda exporter, omgång 1 | 64 deklarationer, 137 barrel-reexporter, 28 importbindningar | 82 | +13 / −562 |
 | Döda exporter, omgång 2 | 9 deklarationer som bara barrels höll vid liv | 9 | +2 / −91 |
 | Beroenden | `@modelcontextprotocol/sdk`, `@radix-ui/react-use-controllable-state` | 2 | +23 / −763 |
-| Dubbletter | ZIP-hjälpare, 15 editorers `isPageFile`/`replaceRanges`, mönsterläsare, låsfel, OAuth-headers, cachesegment, kommentar-/strängblankning, sökvägsnormalisering, SEO-sidornas `CtaButton`/`RelatedLink` | 49 | +184 / −949 |
+| Dubbletter | 15 editorers `isPageFile`/`replaceRanges`, mönsterläsare, låsfel, OAuth-headers, cachesegment, kommentar-/strängblankning, sökvägsnormalisering, `uniquePreservingOrder`, SEO-sidornas `CtaButton`/`RelatedLink` (inkl. källtexttestet) | 47 | +154 / −891 |
 | Builder | död `handleClearPreview` (`SM-161`) | 3 | +1 / −7 |
 | Docs och kontrakt | README, beslutsrad, `TEMP`-loggen borttagen, modelldocs, manifestets `codeEntry`, backoffice-test | 10 | +148 / −30 |
 
@@ -119,6 +119,13 @@ Modell- och effortupplösning var redan samlad i
   (2), `Section` i två sidor, `formatDate` i bloggsidorna,
   `getSpeechRecognitionCtor`/`sanitizePublicEnv`/`clip` (openclaw/avatar).
   Dit hör också `shouldTreatAsText`, där `TEXT_BASENAMES` skiljer sig.
+- **ZIP-hjälparna** (`looksBinary`, `declaredUncompressedSize`,
+  `stripCommonArchiveRoot`) i `extract-imported-archive.ts` och
+  `local-v0-template-source.ts` är identiska. En sammanslagning provades och
+  backades: `local-v0-template-source.ts` ingår i extraktorns fingeravtryck
+  (`EXTRACTOR_SOURCE_RELATIVE_PATHS`), och ändrad källtext gör 41 committade
+  addenda inaktuella (`variant-integrity.test.ts`). Gör sammanslagningen
+  tillsammans med `npm run templates:addenda -- --write`.
 - Legacy som planen
   [LLM-kedja och legacy](../2026-10-11-llm-kedja-och-legacy/00-master-plan.md)
   uttryckligen behåller: legacy-URL-shim, preview-hostfunktioner,
