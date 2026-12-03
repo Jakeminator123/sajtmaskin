@@ -92,6 +92,8 @@ const MOUNTED: Record<string, string> = {
 const UNMOUNTABLE: Record<string, string> = {
   "local-site-search/components/site-search.tsx":
     "`minisearch` är inte installerat i det här repot och saknar stub; comboboxen kan inte importeras utan paketet.",
+  "markdown-content/components/markdown-content.tsx":
+    "`react-markdown` är inte installerat i det här repot och saknar stub; en stub som tolkar Markdown skulle bara testa sig själv, så komponenten kan inte monteras ärligt.",
   "three-fiber-canvas/components/three-canvas-shell.tsx":
     "R3F `<Canvas>` kräver en WebGL-kontext som jsdom inte kan ge, även om `three` och `@react-three/fiber` finns i repot.",
 };

@@ -120,6 +120,7 @@ const STAGING_BY_ID: Record<string, DossierStagingSpec> = {
   // Primitiverna omsluter innehåll i befintliga sektioner; ingen egen sida.
   "motion-reveal": NONE,
   "data-table": GENERIC_PLACEMENT,
+  "markdown-content": GENERIC_PLACEMENT,
   "before-after-slider": GENERIC_PLACEMENT,
   "content-comparison": GENERIC_PLACEMENT,
   "playable-piano": GENERIC_PLACEMENT,

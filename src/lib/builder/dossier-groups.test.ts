@@ -100,6 +100,7 @@ describe("resolveDossierGroup", () => {
       "theme-toggle": "interactive",
       motion: "interactive",
       "data-table": "data-content",
+      "markdown-content": "data-content",
       "before-after-slider": "media",
       analytics: "ops",
     };

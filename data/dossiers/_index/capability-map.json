@@ -1,6 +1,6 @@
 {
   "$comment": "Generated tooling projection from the validated runtime registry: dossier facts, capability → dossier ids, presentation groups from src/lib/builder/dossier-groups.ts, Swedish labels from src/lib/builder/dossier-axes.ts, the key-less description policy from validate-manifest.ts, and the F2 integration-mute from src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities. Regenerated automatically by backoffice/pages/dossiers.py on source drift, explicitly with `npm run dossiers:capability-map:write`, and CI-gated by `npm run dossiers:capability-map:check`. Runtime walks data/dossiers/{hard,soft}/ directly; this file is not a runtime owner. Do not hand-edit.",
-  "generatedAt": "2026-12-03T02:55:57.656Z",
+  "generatedAt": "2026-12-03T02:58:13.836Z",
   "capabilities": {
     "ai-chat": [
       "openai-chat"
@@ -51,6 +51,9 @@
     ],
     "map-display": [
       "maplibre-map"
+    ],
+    "markdown-content": [
+      "markdown-content"
     ],
     "media-storage": [
       "vercel-blob-media"
@@ -112,6 +115,7 @@
         "data-table",
         "database",
         "local-text-draft",
+        "markdown-content",
         "reading-progress",
         "record-csv-export"
       ]
@@ -1166,6 +1170,42 @@
       }
     },
     {
+      "id": "markdown-content",
+      "label": "Långtext från Markdown",
+      "class": "soft",
+      "capability": "markdown-content",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [
+        "react-markdown",
+        "remark-gfm"
+      ],
+      "summarySv": "Visar längre texter som artiklar, villkor eller guider utifrån Markdown, med rubriker, listor, länkar och tabeller i sajtens utseende. Inbäddad HTML i texten visas aldrig, så innehållet förblir säkert.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-03",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
       "id": "matter-physics-2d",
       "label": "2D-fysik (Matter.js)",
       "class": "soft",
@@ -1673,6 +1713,7 @@
     "data/dossiers/soft/local-site-search/manifest.json": "a71d090610f5e8784bcc1b8773ee6678fc7f8748ba0aa2d3843c3a22727600c2",
     "data/dossiers/soft/local-text-draft/manifest.json": "f3dc5876be108a85176a695fa399f2a60270eb1b01fc42643ee40dddbc9ff44e",
     "data/dossiers/soft/maplibre-map/manifest.json": "45ecfd3588c401895e9850b0d18f4e98a67029aa207fc164551974902006ac02",
+    "data/dossiers/soft/markdown-content/manifest.json": "89179fcb7137c139749628c10ed1f6c2a51650e254cb7b0b187c22f3e9304ceb",
     "data/dossiers/soft/matter-physics-2d/manifest.json": "beece2350465b4628fe804f577df737213f25e0770469612c25ed607f308111d",
     "data/dossiers/soft/motion-reveal/manifest.json": "3252752cf87225387c1979fbe198460aba28a82a75a706b3456c29d3ef90238c",
     "data/dossiers/soft/native-video-embed/manifest.json": "9d03d7dd5c90724cdc684cda900e2b231a855470f058610bf6860e4c20d2a243",
@@ -1689,7 +1730,7 @@
     "docs/schemas/strict/dossier.schema.json": "2d6ed35d935abaf0f39a1655793498709826d1f11dc8ccb8a951d98adacbb1b2",
     "scripts/dossiers/regenerate-capability-map.ts": "1578bb4b1b44676695c5a7d6182eac63ec7fd304046597a6e8ebacb2f78dd6e0",
     "src/lib/builder/dossier-axes.ts": "ad0b8292be89484f57b04391789ce3216062f1db74c8492496776513547f3146",
-    "src/lib/builder/dossier-groups.ts": "ff2fe10219700c617737610da5f74b5f016be60818d5b6266d961554247bdd8d",
+    "src/lib/builder/dossier-groups.ts": "ba9926977ead3bf2863276c65dd9a3dc5132cff80bd54ddf5ce62fc73ccafbc9",
     "src/lib/gen/dossiers/f2-mute.ts": "24cd69cade2b3ef53c3c74abb55817e47adc8df06b59d99475b643645f00a903",
     "src/lib/gen/dossiers/output-path.ts": "b0f9a7107577b3fa083cda16e8f9d0d85277f38c6d95e4ba333dedbb90e62f9f",
     "src/lib/gen/dossiers/registry.ts": "135a894223aa5eadbf6f86cd9760e4038ff7c53395a92089e859d7d046ac24e4",
