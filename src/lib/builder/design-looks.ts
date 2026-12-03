@@ -14,10 +14,14 @@
  *   ge komponenter som saknas i gästimagen.
  * - Typsnitten måste finnas i `GOOGLE_FONT_REGISTRY` (next/font/google). Inga nya
  *   nätverksberoenden; `design-looks.test.ts` låser det.
- * - Värdena är Sajtmaskins tolkning av shadcns stil- och basfärgsbeskrivningar
- *   (underlag: `shadcn-gapanalys` 2026-12-03, § 1.4). De är INTE avkodade med
- *   `shadcn preset decode`, som kräver nät. Paletterna byggs med samma formel
- *   som färgklustren och kontrastlåses av testet.
+ * - Värdena är Sajtmaskins översättning av shadcns egna stilbeskrivningar till
+ *   tokens. Luma ("rounded geometry, soft elevation, breathable layouts"), Sera
+ *   ("square corners, uppercase tracking, underlined controls, serif headings")
+ *   och Rhea ("a more compact Luma") följer changeloggen 2026-03/04/05; Vega,
+ *   Nova, Maia, Lyra och Mira följer stilväljarens korta beskrivningar. Exakta
+ *   radie- och färgvärden är INTE avkodade med `shadcn preset decode`, som
+ *   kräver nät. Paletterna byggs med samma formel som färgklustren och
+ *   kontrastlåses av testet.
  *
  * Ett look-id färdas i samma fält som färgvalet (`designTheme` /
  * `designThemePreset`), så brief, chattmetadata och prompt redan bär det.
@@ -105,10 +109,10 @@ export const SHADCN_STYLES: Record<ShadcnStyleId, ShadcnStyle> = {
   sera: {
     label: "Sera",
     summary: "Redaktionell och typografisk",
-    radius: "0.25rem",
+    radius: "0rem",
     density: "Editorial whitespace: sections `py-20 md:py-28`, long-form measure `max-w-prose`, asymmetric columns rather than card grids.",
-    surfaces: "Typographic, not boxed: hairline rules (`border-t border-border`) between sections, flat cards, no shadows.",
-    typeScale: "Serif display headings at large sizes (`text-4xl md:text-6xl leading-[1.05]`), `uppercase tracking-widest text-xs` eyebrows, body `text-base md:text-lg leading-relaxed`.",
+    surfaces: "Print-like and square: `rounded-none` everywhere, hairline rules (`border-t border-border`) between sections, flat cards, no shadows. Inputs and text links are underlined (`border-b`) rather than boxed.",
+    typeScale: "Serif headings at large sizes (`text-4xl md:text-6xl leading-[1.05]`), small headings and eyebrows in `uppercase tracking-widest text-xs`, sans body `text-base md:text-lg leading-relaxed`.",
   },
   rhea: {
     label: "Rhea",

@@ -134,7 +134,7 @@ describe("DESIGN_LOOKS", () => {
       style: "sera",
       baseColor: "stone",
       fonts: { heading: "Playfair Display", body: "Inter" },
-      radius: "0.25rem",
+      radius: "0rem",
     });
     expect(describeDesignLook(sera)).toBe("Sera · stone · Playfair Display + Inter");
     expect(describeDesignLook(DESIGN_LOOKS["look-vega"])).toBe("Vega · slate · Inter");

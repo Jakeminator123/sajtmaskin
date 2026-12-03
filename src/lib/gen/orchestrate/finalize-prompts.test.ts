@@ -688,7 +688,7 @@ describe("Byggval look (look-* in designThemePreset)", () => {
     expect(engineSystemPrompt).toContain("(Redaktionell & elegant)");
     expect(engineSystemPrompt).toContain(`--color-background: ${sera.dark.background}`);
     expect(engineSystemPrompt).toContain("## Locked Look");
-    expect(engineSystemPrompt).toContain("`--radius: 0.25rem`");
+    expect(engineSystemPrompt).toContain("`--radius: 0rem`");
     expect(engineSystemPrompt).toContain('import { Playfair_Display, Inter } from "next/font/google"');
     // One font pair in the whole prompt: the brief's own pair is replaced, not left to compete.
     expect(engineSystemPrompt).toContain("headings Playfair Display, body Inter");
@@ -704,7 +704,7 @@ describe("Byggval look (look-* in designThemePreset)", () => {
       colorModeHint: "light",
     });
     expect(engineSystemPrompt).toContain("## Locked Look");
-    expect(engineSystemPrompt).toContain("`--radius: 0.25rem`");
+    expect(engineSystemPrompt).toContain("`--radius: 0rem`");
     expect(engineSystemPrompt).not.toContain("Playfair_Display");
   });
 

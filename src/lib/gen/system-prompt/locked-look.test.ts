@@ -26,21 +26,24 @@ describe("renderLockedLookBlock", () => {
 
   /** The plan's acceptance case: Sera + stone + Playfair/Inter → radius and font tokens. */
   it("emits radius, font imports and the style's directives for Sera", () => {
-    expect(renderLockedLookBlock(sera, sera.fonts)).toMatchInlineSnapshot(`
-      [
-        "## Locked Look",
-        "",
-        "The user picked the look "Redaktionell & elegant" explicitly: shadcn style **Sera** on the **stone** base color. It **supersedes the Scaffold Variant's radius and font pairings**. The variant still owns layout, section order and signature motifs; where a motif names a radius or typeface, this block wins.",
-        "",
-        "- **Radius:** emit \`--radius: 0.25rem\` in \`app/globals.css\` and derive every corner from it (\`rounded-lg\`, \`rounded-md\`, \`rounded-sm\`), not from hardcoded pixel radii.",
-        "- **Typography:** headings Playfair Display, body Inter — \`import { Playfair_Display, Inter } from "next/font/google"\` in \`app/layout.tsx\`, heading on \`--font-display\`, body on \`--font-sans\`. Use the heading face for h1–h3 only.",
-        "- **Density:** Editorial whitespace: sections \`py-20 md:py-28\`, long-form measure \`max-w-prose\`, asymmetric columns rather than card grids.",
-        "- **Surfaces:** Typographic, not boxed: hairline rules (\`border-t border-border\`) between sections, flat cards, no shadows.",
-        "- **Type scale:** Serif display headings at large sizes (\`text-4xl md:text-6xl leading-[1.05]\`), \`uppercase tracking-widest text-xs\` eyebrows, body \`text-base md:text-lg leading-relaxed\`.",
-        "- Express the style through these tokens and utility classes. Keep the installed \`components/ui/*\` primitives as they are — do not rewrite or re-install them to match the style name.",
-        "",
-      ]
-    `);
+    expect(renderLockedLookBlock(sera, sera.fonts)).toEqual([
+      "## Locked Look",
+      "",
+      'The user picked the look "Redaktionell & elegant" explicitly: shadcn style **Sera** on the **stone** base color. It **supersedes the Scaffold Variant\'s radius and font pairings**. The variant still owns layout, section order and signature motifs; where a motif names a radius or typeface, this block wins.',
+      "",
+      "- **Radius:** emit `--radius: 0rem` in `app/globals.css` and derive every corner from it (`rounded-lg`, `rounded-md`, `rounded-sm`), not from hardcoded pixel radii.",
+      '- **Typography:** headings Playfair Display, body Inter — `import { Playfair_Display, Inter } from "next/font/google"` in `app/layout.tsx`, heading on `--font-display`, body on `--font-sans`. Use the heading face for h1–h3 only.',
+      `- **Density:** ${SHADCN_STYLES.sera.density}`,
+      `- **Surfaces:** ${SHADCN_STYLES.sera.surfaces}`,
+      `- **Type scale:** ${SHADCN_STYLES.sera.typeScale}`,
+      "- Express the style through these tokens and utility classes. Keep the installed `components/ui/*` primitives as they are — do not rewrite or re-install them to match the style name.",
+      "",
+    ]);
+    // shadcn's own description of Sera (changelog 2026-04): square corners,
+    // underlined controls, uppercase tracking.
+    expect(SHADCN_STYLES.sera.surfaces).toMatch(/rounded-none/);
+    expect(SHADCN_STYLES.sera.surfaces).toMatch(/underlined/);
+    expect(SHADCN_STYLES.sera.typeScale).toMatch(/uppercase tracking-widest/);
   });
 
   it("imports a shared family once", () => {
@@ -54,7 +57,7 @@ describe("renderLockedLookBlock", () => {
     const text = renderLockedLookBlock(sera, null).join("\n");
     expect(text).not.toContain("**Typography:**");
     expect(text).not.toContain("next/font/google");
-    expect(text).toContain("--radius: 0.25rem");
+    expect(text).toContain("--radius: 0rem");
     expect(text).toContain("**Density:**");
   });
 
@@ -99,19 +102,19 @@ describe("projectInitVariant with a look", () => {
     const variant = warmLocal();
     const projected = projectInitVariant(variant, { intent: "website", designLook: sera, lockedColorPalette: sera.light });
     expect(projected.fontPairings).toEqual([sera.fonts]);
-    expect(projected.themeTokens?.radius).toBe("0.25rem");
+    expect(projected.themeTokens?.radius).toBe("0rem");
     expect(projected.themeTokens?.background).toBe(sera.light.background);
     expect(projected.signaturePatterns?.layouts.length).toBeGreaterThan(0);
     const block = renderScaffoldVariantBlock(projected).join("\n");
     expect(block).toContain("Playfair Display + Inter");
-    expect(block).toContain("--radius: 0.25rem");
+    expect(block).toContain("--radius: 0rem");
     expect(block).not.toContain(variant.fontPairings[0]!.heading);
   });
 
   it("still sets the radius when the brief's surfaces carry the colors", () => {
     const variant = warmLocal();
     const projected = projectInitVariant(variant, { intent: "website", designLook: sera });
-    expect(projected.themeTokens?.radius).toBe("0.25rem");
+    expect(projected.themeTokens?.radius).toBe("0rem");
     expect(projected.themeTokens?.background).toBe(variant.themeTokens?.background);
   });
 
@@ -120,7 +123,7 @@ describe("projectInitVariant with a look", () => {
     expect(customerDirectedTypography(options)).toBe(true);
     const projected = projectInitVariant(warmLocal(), options);
     expect(projected.fontPairings).toEqual([]);
-    expect(projected.themeTokens?.radius).toBe("0.25rem");
+    expect(projected.themeTokens?.radius).toBe("0rem");
   });
 
   it("leaves a variant untouched when no look is picked", () => {
@@ -182,7 +185,7 @@ describe("the look in the Deep Brief", () => {
     const text = formatBriefBuildChoicesForPrompt({ designThemePreset: "look-sera", colorModeHint: "light" })!;
     expect(text).toContain("- Look: Redaktionell & elegant (shadcn style Sera, base color stone)");
     expect(text).toContain("- Typography: headings Playfair Display, body Inter");
-    expect(text).toContain("- Corner radius: 0.25rem.");
+    expect(text).toContain("- Corner radius: 0rem.");
     expect(text).toContain(`- Brand colors: primary ${sera.colors.primary}`);
     expect(text).toContain(`- Surface colors: background ${sera.light.background}, text ${sera.light.foreground}`);
   });
