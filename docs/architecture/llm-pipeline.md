@@ -111,6 +111,10 @@ den publicerar ingen version, preview-URL eller sessionpekare före finalize.
 En förvärmd installation bevisar aldrig readiness. Lease, åtkomst och
 övertagande följer [preview-session-contract](../schemas/preview-session-contract.md)
 och [ENV](../ENV.md); aktivering kräver dess befintliga flagga.
+Skelettets `package.json` är baslinjen plus de valda dossierernas
+manifestberoenden (scaffolds tillför inga paket). Flaggan är av som standard och
+ska mätas med installtelemetrin (`installType`, `durationMs`, `seededFrom`)
+innan den slås på.
 
 ## Fas 3 — Finalize, verifiering och preview
 

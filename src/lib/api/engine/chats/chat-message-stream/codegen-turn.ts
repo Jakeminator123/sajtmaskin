@@ -548,13 +548,12 @@ export async function runCodegenTurn(params: {
   // + self-gating (flag / tier-2 / dedup). `hasFollowUpBase` is the
   // authoritative file-backed guard; even an inconsistent empty version
   // list must not prewarm an established follow-up workspace. Pass the
-  // scaffold orchestration already resolved above so the skeleton's
-  // `package.json` mirrors that scaffold's own dependencies instead of the
-  // generic baseline (higher fingerprint-hit rate at finalize).
+  // dossiers orchestration already selected so the skeleton's `package.json`
+  // is the baseline plus their manifest dependencies.
   if (!hasFollowUpBase && versionsQuerySucceeded && existingVersionsForChat.length === 0) {
     void prewarmPreviewSession(chatId, {
       leaseKey: prewarmLeaseKey,
-      scaffoldId: resolvedScaffold?.id ?? null,
+      selectedDossierIds: orchestrationBase.dossierSelection?.selected.map((selected) => selected.entry.id) ?? [],
     });
   }
   const engineStream = createOwnEnginePipelineAndGenerationStream({
