@@ -887,6 +887,24 @@ function trimSnippet(input) {
 // crash-looping. (Codex P2 on PR #454.)
 const DEPENDENCY_INSTALL_POLICY = "2026-07-13-dev-deps-local-toolchain";
 
+/**
+ * Install telemetry shared by the host, guest and verify lanes (SM-035):
+ * `installType` says how node_modules was reached — `skip` (fingerprint
+ * unchanged), `warm-seed` (copied from the guest image's warm layer),
+ * `workspace-reuse` (verify copied the live workspace's node_modules) or
+ * `cold-install` (the package manager ran; it may still hit the npm cache) —
+ * and `durationMs` is the wall-clock time of that step.
+ */
+const INSTALL_TYPES = ["skip", "warm-seed", "workspace-reuse", "cold-install"];
+
+function installMetrics(installType, startedAtMs, seededFrom = null) {
+  return {
+    installType,
+    durationMs: Math.max(0, Date.now() - startedAtMs),
+    seededFrom,
+  };
+}
+
 function dependencyFingerprint(filesJson) {
   const hash = createHash("sha256");
   hash.update("policy:");
@@ -956,6 +974,7 @@ let bootInstallRunner = runInstallCommandWithFallback;
 let bootPostconditionRunner = null;
 
 async function runInstallCommand(workspaceDir, previewSessionId, filesJson) {
+  const startedAtMs = Date.now();
   const fingerprint = dependencyFingerprint(filesJson);
   const install = resolveInstallCommand(filesJson);
   const nodeModulesDir = path.join(workspaceDir, "node_modules");
@@ -986,6 +1005,7 @@ async function runInstallCommand(workspaceDir, previewSessionId, filesJson) {
       peerConflictDetected: false,
       installKind: "skipped",
       dependencyFingerprint: fingerprint,
+      ...installMetrics("skip", startedAtMs),
     };
   }
   if (install.lockfileStale && fingerprint && priorDeps?.fingerprint === fingerprint) {
@@ -1063,6 +1083,7 @@ async function runInstallCommand(workspaceDir, previewSessionId, filesJson) {
           peerConflictDetected: Boolean(installResult.peerConflictDetected),
           installKind: installResult.usedFallback ? "fallback" : "strict_pass",
           dependencyFingerprint: fingerprint,
+          ...installMetrics("cold-install", startedAtMs),
         };
       }
     }
@@ -1073,6 +1094,7 @@ async function runInstallCommand(workspaceDir, previewSessionId, filesJson) {
       peerConflictDetected: Boolean(installResult.peerConflictDetected),
       installKind: installResult.usedFallback ? "fallback" : "strict_pass",
       dependencyFingerprint: fingerprint,
+      ...installMetrics("cold-install", startedAtMs),
     };
   }
 
@@ -1104,7 +1126,7 @@ async function runInstallCommand(workspaceDir, previewSessionId, filesJson) {
   const error = new Error(
     `${install.logLabel} failed with exit code ${installResult.exitCode ?? "unknown"} (${failureReason}${priorReason})`,
   );
-  error.installDiagnostics = diagnostics;
+  error.installDiagnostics = { ...diagnostics, ...installMetrics("cold-install", startedAtMs) };
   throw error;
 }
 
@@ -1140,6 +1162,8 @@ module.exports = {
   readLatestNpmDebugLog,
   runInstallCommandWithFallback,
   dependencyFingerprint,
+  INSTALL_TYPES,
+  installMetrics,
   tryShareNodeModules,
   runInstallCommand,
   setBootInstallRunnersForTesting,

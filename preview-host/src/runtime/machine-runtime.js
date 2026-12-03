@@ -32,6 +32,7 @@ const {
   INSTALL_TIMEOUT_MS,
   classifyInstallFailure,
   dependencyFingerprint,
+  installMetrics,
   isNoSpaceInstallFailure,
   isPeerDependencyInstallFailure,
   resolveInstallCommand,
@@ -176,6 +177,7 @@ async function runInstallAttemptsInGuest(guest, workspace, install) {
  */
 async function installInGuest({ guest, workspace, filesJson, previewSessionId, log }) {
   const emit = log ?? (previewSessionId ? (message) => appendRuntimeLog(previewSessionId, message) : async () => {});
+  const startedAtMs = Date.now();
   const fingerprint = dependencyFingerprint(filesJson);
   const install = resolveInstallCommand(filesJson);
   const state = await guest.state(workspace);
@@ -194,6 +196,7 @@ async function installInGuest({ guest, workspace, filesJson, previewSessionId, l
       peerConflictDetected: false,
       installKind: "skipped",
       dependencyFingerprint: fingerprint,
+      ...installMetrics("skip", startedAtMs),
     };
   }
   if (!install.lockfileStale) {
@@ -207,7 +210,7 @@ async function installInGuest({ guest, workspace, filesJson, previewSessionId, l
         peerConflictDetected: false,
         installKind: "strict_pass",
         dependencyFingerprint: fingerprint,
-        seededFrom: "warm",
+        ...installMetrics("warm-seed", startedAtMs, "warm"),
       };
     }
   }
@@ -231,6 +234,7 @@ async function installInGuest({ guest, workspace, filesJson, previewSessionId, l
       failureReason,
       runtime: "machine",
       npmDebugLog: null,
+      ...installMetrics("cold-install", startedAtMs),
     };
     throw error;
   }
@@ -267,6 +271,7 @@ async function installInGuest({ guest, workspace, filesJson, previewSessionId, l
     installKind: installResult.usedFallback ? "fallback" : "strict_pass",
     dependencyFingerprint: fingerprint,
     installOutput: installResult.output,
+    ...installMetrics("cold-install", startedAtMs),
   };
   if (install.lockfileStale) {
     for (const name of install.packageManager === "pnpm"

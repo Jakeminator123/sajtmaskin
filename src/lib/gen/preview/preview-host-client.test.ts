@@ -406,7 +406,18 @@ describe("preview-host cleanup retry", () => {
             jobStartedAt: "2026-04-05T09:00:00.000Z",
             jobFinishedAt: "2026-04-05T09:00:42.000Z",
             firstFailureCheck: null,
-            results: [{ check: "typecheck", passed: true, exitCode: 0, output: "", durationMs: 42 }],
+            results: [
+              {
+                check: "install",
+                passed: true,
+                exitCode: 0,
+                output: "",
+                durationMs: 1840,
+                installType: "warm-seed",
+                seededFrom: "warm",
+              },
+              { check: "typecheck", passed: true, exitCode: 0, output: "", durationMs: 42 },
+            ],
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         ),
@@ -422,8 +433,15 @@ describe("preview-host cleanup retry", () => {
 
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.results).toHaveLength(1);
-      expect(result.results[0]?.check).toBe("typecheck");
+      expect(result.results).toHaveLength(2);
+      expect(result.results[0]).toMatchObject({
+        check: "install",
+        durationMs: 1840,
+        installType: "warm-seed",
+        seededFrom: "warm",
+      });
+      expect(result.results[1]?.check).toBe("typecheck");
+      expect(result.results[1]).not.toHaveProperty("installType");
     }
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls[1]?.[0]).toBe("https://preview-host.example.com/admin/cleanup");
@@ -639,6 +657,7 @@ describe("fetchPreviewHostStatus version pinning (BUG-SWARM rank 1)", () => {
       peerConflictDetected: false,
       installKind: null,
       dependencyFingerprint: null,
+      installMetrics: null,
     });
   });
 
@@ -756,6 +775,7 @@ describe("fetchPreviewHostStatus version pinning (BUG-SWARM rank 1)", () => {
       peerConflictDetected: false,
       installKind: null,
       dependencyFingerprint: null,
+      installMetrics: null,
     });
   });
 
@@ -773,6 +793,25 @@ describe("fetchPreviewHostStatus version pinning (BUG-SWARM rank 1)", () => {
     const result = await fetchPreviewHostStatus("ps_1", { expectedVersionId: "v3" });
     expect(result?.installKind).toBe("skipped");
     expect(result?.usedLegacyPeerDeps).toBe(false);
+  });
+
+  it("surfaces the host install metrics (type, duration, seed source)", async () => {
+    process.env.SAJTMASKIN_PREVIEW_HOST_BASE_URL = "https://preview-host.example.com";
+    stubStatus({
+      ok: true,
+      running: true,
+      previewSessionId: "ps_1",
+      previewUrl: "https://live.example",
+      versionId: "v3",
+      installMetrics: { installType: "cold-install", durationMs: 41_200, seededFrom: null },
+    });
+
+    const result = await fetchPreviewHostStatus("ps_1", { expectedVersionId: "v3" });
+    expect(result?.installMetrics).toEqual({
+      installType: "cold-install",
+      durationMs: 41_200,
+      seededFrom: null,
+    });
   });
 
   it("surfaces the host install dependencyFingerprint", async () => {

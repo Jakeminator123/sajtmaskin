@@ -238,7 +238,42 @@ export type PreviewHostStatusResult = {
    * DB snapshot.
    */
   dependencyFingerprint?: string | null;
+  /** How long this boot's dependency step took and how node_modules was reached. */
+  installMetrics?: PreviewHostInstallMetrics | null;
 };
+
+/**
+ * Install telemetry from the host (SM-035): `skip` = fingerprint unchanged,
+ * `warm-seed` = copied from the guest image's warm layer, `workspace-reuse` =
+ * verify copied the live workspace's node_modules, `cold-install` = the
+ * package manager ran.
+ */
+export type PreviewHostInstallType = "skip" | "warm-seed" | "workspace-reuse" | "cold-install";
+
+export type PreviewHostInstallMetrics = {
+  installType: PreviewHostInstallType;
+  durationMs: number | null;
+  seededFrom: string | null;
+};
+
+function readInstallType(raw: unknown): PreviewHostInstallType | null {
+  return raw === "skip" || raw === "warm-seed" || raw === "workspace-reuse" || raw === "cold-install"
+    ? raw
+    : null;
+}
+
+function readInstallMetricsFromHostBody(body: Record<string, unknown>): PreviewHostInstallMetrics | null {
+  const raw = body.installMetrics;
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as Record<string, unknown>;
+  const installType = readInstallType(m.installType);
+  if (!installType) return null;
+  return {
+    installType,
+    durationMs: typeof m.durationMs === "number" && Number.isFinite(m.durationMs) ? m.durationMs : null,
+    seededFrom: nonEmptyString(m.seededFrom),
+  };
+}
 
 export type PreviewHostInstallDiagnostics = {
   exitCode: number | null;
@@ -392,6 +427,7 @@ export async function fetchPreviewHostStatus(
       peerConflictDetected: body.peerConflictDetected === true,
       installKind: isPreviewInstallKind(body.installKind) ? body.installKind : null,
       dependencyFingerprint: normalizeDependencyFingerprint(body.dependencyFingerprint),
+      installMetrics: readInstallMetricsFromHostBody(body),
     };
   } catch {
     return null;
@@ -428,6 +464,7 @@ export type PreviewHostReadinessVerdict = Pick<
   | "peerConflictDetected"
   | "installKind"
   | "dependencyFingerprint"
+  | "installMetrics"
 > & {
   running: boolean;
   /** Version the host says this session is pinned to, or `null` if unknown. */
@@ -503,6 +540,7 @@ export async function fetchPreviewHostReadinessVerdict(
       peerConflictDetected: body.peerConflictDetected === true,
       installKind: isPreviewInstallKind(body.installKind) ? body.installKind : null,
       dependencyFingerprint: normalizeDependencyFingerprint(body.dependencyFingerprint),
+      installMetrics: readInstallMetricsFromHostBody(body),
     };
   } catch {
     return null;
@@ -681,6 +719,9 @@ export type PreviewHostVerifyCheckResult = {
   exitCode: number;
   output: string;
   durationMs: number | null;
+  /** Only on the `install` check. */
+  installType?: PreviewHostInstallType;
+  seededFrom?: string | null;
 };
 
 export type PreviewHostVerifyOk = {
@@ -1315,6 +1356,7 @@ export async function runPreviewHostQualityGate(params: {
                   ? row.durationMs
                   : null;
               if (!check) return null;
+              const installType = readInstallType(row.installType);
               return {
                 check,
                 passed,
@@ -1326,6 +1368,9 @@ export async function runPreviewHostQualityGate(params: {
                 exitCode,
                 output,
                 durationMs,
+                ...(installType
+                  ? { installType, seededFrom: nonEmptyString(row.seededFrom) }
+                  : {}),
               };
             })
             .filter((entry): entry is NonNullable<typeof entry> => entry !== null)

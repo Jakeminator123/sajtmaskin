@@ -826,6 +826,34 @@ describe("buildServerVerifyQualityGateMeta", () => {
     });
   });
 
+  it("keeps install type and seed source on the install check", () => {
+    const meta = buildServerVerifyQualityGateMeta({
+      results: [
+        {
+          check: "install",
+          passed: true,
+          exitCode: 0,
+          output: "",
+          durationMs: 950,
+          installType: "workspace-reuse",
+          seededFrom: "live",
+        },
+      ],
+      verifyLaneDurationMs: 1000,
+      firstFailureCheck: null,
+      jobStartedAt: null,
+      jobFinishedAt: null,
+    });
+    expect(meta.checks?.[0]).toEqual({
+      check: "install",
+      passed: true,
+      exitCode: 0,
+      durationMs: 950,
+      installType: "workspace-reuse",
+      seededFrom: "live",
+    });
+  });
+
   it("includes repass metadata without inventing a passed flag", () => {
     expect(
       buildServerVerifyQualityGateMeta({
