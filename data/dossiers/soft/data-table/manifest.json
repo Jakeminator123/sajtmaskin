@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
+  "id": "data-table",
+  "label": "Sorterbar tabell med filter och sidor",
+  "capability": "data-table",
+  "codeFidelity": "rewritable",
+  "complexity": "simple",
+  "defaultForCapability": true,
+  "summary": "Generic DataTable<TData> built on @tanstack/react-table and the shadcn Table primitive. Column sorting (click or keyboard on the header, aria-sort), a text filter on one chosen column, and pagination with Swedish prev/next controls and a page counter. Data comes from props; the component never invents rows.",
+  "summarySv": "Tabell där besökaren kan sortera kolumner, filtrera på en kolumn och bläddra mellan sidor. Passar prislistor, medlemsregister eller produktlistor med många rader. Raderna kommer från sajtens egna uppgifter.",
+  "envVars": [],
+  "dependencies": [
+    "@tanstack/react-table"
+  ],
+  "files": [
+    {
+      "path": "components/data-table.tsx",
+      "role": "client"
+    }
+  ],
+  "exposes": [
+    {
+      "name": "DataTable",
+      "type": "component",
+      "import": "@/components/data-table"
+    }
+  ],
+  "lastVerified": "2026-12-03",
+  "sourceRepoUrl": "https://github.com/TanStack/table"
+}

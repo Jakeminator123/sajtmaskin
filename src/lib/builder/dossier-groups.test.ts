@@ -99,6 +99,7 @@ describe("resolveDossierGroup", () => {
       "local-text-draft": "data-content",
       "theme-toggle": "interactive",
       motion: "interactive",
+      "data-table": "data-content",
       analytics: "ops",
     };
 

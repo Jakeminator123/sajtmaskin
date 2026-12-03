@@ -116,6 +116,7 @@ const CAPABILITY_TO_GROUP_ID: Record<string, DossierGroupId> = {
   // the rest arrives through a dossier only when the customer asks.
   "theme-toggle": "interactive",
   motion: "interactive",
+  "data-table": "data-content",
   analytics: "ops",
 };
 

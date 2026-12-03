@@ -119,6 +119,7 @@ const STAGING_BY_ID: Record<string, DossierStagingSpec> = {
   "theme-toggle": NONE,
   // Primitiverna omsluter innehåll i befintliga sektioner; ingen egen sida.
   "motion-reveal": NONE,
+  "data-table": GENERIC_PLACEMENT,
   "content-comparison": GENERIC_PLACEMENT,
   "playable-piano": GENERIC_PLACEMENT,
   // Progress is tied to its article, so a separate page is not a suitable choice.

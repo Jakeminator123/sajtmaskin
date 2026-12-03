@@ -558,6 +558,13 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
       /(?<![\p{L}\p{N}_])(?:parallax|3d|webgl|three(?:\.js)?|lottie|gsap)(?![\p{L}\p{N}_])/iu,
     ],
   },
+  {
+    capability: "data-table",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:data[-\s]?table|sorterbar(?:a|t)?\s+tabell(?:er|en)?|filtrerbar(?:a|t)?\s+tabell(?:er|en)?|tabell(?:en)?\s+med\s+(?:sortering|filter(?:ering)?|paginering)|(?:sortable|filterable|paginated)\s+tables?|table\s+with\s+(?:sorting|filter(?:ing|s)?|pagination))(?![\p{L}\p{N}_])/iu,
+    ],
+  },
   // `cms` left the vocabulary 2026-09-02 with the parked sanity-cms dossier
   // (sole provider). A capability without a backing dossier selects nothing,
   // so detecting it would only mute a freehand-able content surface.
