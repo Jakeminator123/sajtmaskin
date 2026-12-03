@@ -3,7 +3,7 @@ import { requireNotBot } from "@/lib/bot-protection";
 import { withRateLimit } from "@/lib/rate-limit";
 import { getRequestUserId } from "@/lib/tenant";
 import { readRegistryItemSource } from "@/lib/shadcn/community-registry-fetch";
-import { getRegistryDescriptor } from "@/lib/shadcn/registry-descriptors";
+import { getAvailableRegistryDescriptor } from "@/lib/shadcn/registry-descriptors";
 import { SHADCNBLOCKS_NAMESPACE } from "@/lib/shadcn/community-registry-catalog";
 
 export const runtime = "nodejs";
@@ -56,7 +56,7 @@ export async function GET(req: Request) {
         return NextResponse.json({ error: "Invalid registry item query" }, { status: 400 });
       }
 
-      if (!getRegistryDescriptor(registry)?.surfaces.includes("insert")) {
+      if (!getAvailableRegistryDescriptor(registry)?.surfaces.includes("insert")) {
         return NextResponse.json(
           { error: `Unsupported community registry: ${registry}` },
           { status: 400 },
