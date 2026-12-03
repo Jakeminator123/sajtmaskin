@@ -46,7 +46,10 @@ export type Capability = string;
  * - `"build"` (default when omitted): the F3 build needs either a real value
  *   or a catalog-approved placeholder. Missing both blocks before codegen.
  *   Use only where an unconfigured value would break the build/runtime
- *   contract (currently Clerk's required auth configuration).
+ *   contract. No shipped manifest declares it today (every key is explicitly
+ *   `feature-runtime` or `warn-only`); the value stays because integration
+ *   detection uses it for env keys WITHOUT a backing dossier, which keeps the
+ *   deploy/readiness missing-key 409 live (`project-env-resolver.ts`).
  * - `"feature-runtime"`: the SDK is imported but the dossier's UI mounts a
  *   configuration banner / popup at runtime when the value is missing or
  *   placeholder. F3 reports this as a warning, not a blocker. The

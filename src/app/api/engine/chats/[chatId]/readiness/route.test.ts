@@ -69,7 +69,7 @@ vi.mock("@/lib/gen/verify/settle-stale-verification", () => ({
   RECONCILED_PROMOTE_SUMMARY: "Rekoncilierad (test)",
 }));
 
-vi.mock("@/lib/integrations/tier3-readiness-gate", () => ({
+vi.mock("@/lib/gen/verify/tier3-readiness", () => ({
   deriveTier3BuildSpecForVersion,
   readProductPostcheckVerdictForVersion,
 }));

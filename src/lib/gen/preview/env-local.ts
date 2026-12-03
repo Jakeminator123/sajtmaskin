@@ -206,7 +206,7 @@ export function loadTier3StubPlaceholderRecord(): Record<string, string> {
 
 /**
  * Deterministic F2/preview mock value for a selected dossier env key that has
- * no catalog placeholder (e.g. `EMAIL_FROM`, `CONTACT_EMAIL_TO`, `FAL_API_KEY`,
+ * no catalog placeholder (e.g. `EMAIL_FROM`, `CONTACT_EMAIL_TO`,
  * `MAILCHIMP_*`). The value embeds the stub vocabulary (`placeholder` +
  * `not_real`) required by `src/lib/integrations/stub-env-filter.ts`
  * (`STUB_VALUE_PATTERNS`) so `isLikelyStubEnvValue` / `filterStubEnvLines`
@@ -270,7 +270,7 @@ export async function resolvePreviewEnvLayers(params: {
    * is seeded with a deterministic stub ({@link dossierMockPreviewEnvValue}) so
    * the dossier UI renders its demo/mock mode — even keys the placeholder
    * catalog does not cover (e.g. `EMAIL_FROM`, `CONTACT_EMAIL_TO`,
-   * `FAL_API_KEY`, `MAILCHIMP_*`). Ignored in F3 (`integrations`): real values
+   * `MAILCHIMP_*`). Ignored in F3 (`integrations`): real values
    * are required there and the stub layer is stripped, so the mock seed must
    * never mask a missing real value or reach a deploy.
    */

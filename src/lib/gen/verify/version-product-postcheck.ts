@@ -19,7 +19,7 @@ import { emit as emitBusEvent } from "@/lib/logging/event-bus";
 import { getActivePreviewSessionAsync } from "@/lib/gen/preview/session-store";
 import { extractAppRoutePathsFromFilePaths } from "@/lib/gen/route-plan/path-utils";
 import { getPreviewHostBaseUrl } from "@/lib/gen/preview/tier2-config";
-import { readProductPostcheckVerdictForVersion } from "@/lib/integrations/tier3-readiness-gate";
+import { readProductPostcheckVerdictForVersion } from "@/lib/gen/verify/tier3-readiness";
 import { isLiveReviewEnabled } from "@/lib/openclaw/live-review-access";
 import { runProductPostcheck, type ProductPostcheckResult } from "./product-postcheck";
 import { beginLiveReviewSession, finishLiveReviewSession, type LiveReviewSession } from "./live-review-session";

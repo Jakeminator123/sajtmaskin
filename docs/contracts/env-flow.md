@@ -96,8 +96,8 @@ the filter. A plain landing page therefore no longer boots with the full
 **F2 dossier-mock-seed (design only):** on top of the layers above, F2 seeds a
 deterministic stub (`dossierMockPreviewEnvValue` → `<key>_placeholder_preview_not_real`)
 for every selected dossier env key still unset after the real layers — even keys
-the placeholder catalog does not cover (`EMAIL_FROM`, `CONTACT_EMAIL_TO`,
-`FAL_API_KEY`, `MAILCHIMP_*`) — so each dossier renders its demo/mock surface in
+the placeholder catalog does not cover (for example `EMAIL_FROM`,
+`CONTACT_EMAIL_TO` and `MAILCHIMP_*`) — so each dossier renders its demo/mock surface in
 the preview. It reuses the `tier3-stub` provenance on purpose (identical
 lifecycle: F2-only, stripped in F3), is never run in F3, never persisted to
 `projectEnvVars`, and never reaches a deploy. The stub vocabulary matches

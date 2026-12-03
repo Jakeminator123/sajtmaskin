@@ -44,7 +44,7 @@ import {
 import { resolveSelectedDossiersWithVersionPresence } from "@/lib/gen/dossiers/version-presence";
 import { resolvePendingIntegrationDossiers } from "@/lib/gen/dossiers";
 import { inspectMarketDataSource, marketDataOrderForVersion } from "@/lib/gen/verify/market-data-order";
-import { deriveTier3BuildSpecForVersion, readProductPostcheckVerdictForVersion } from "@/lib/integrations/tier3-readiness-gate";
+import { deriveTier3BuildSpecForVersion, readProductPostcheckVerdictForVersion } from "@/lib/gen/verify/tier3-readiness";
 import { hasRequiredRealBuildKeys } from "@/lib/integrations/tier3-build-spec";
 import { readProviderContractsFromSnapshot } from "@/lib/gen/orchestration-snapshot";
 import { scopePromotionSnapshotForVersion } from "@/lib/db/promote-guard";

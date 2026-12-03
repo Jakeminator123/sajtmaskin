@@ -277,7 +277,7 @@ vi.mock("@/lib/gen/version-manager", () => ({
   resolveChatPreferredVersionId,
 }));
 
-vi.mock("@/lib/integrations/tier3-readiness-gate", () => ({
+vi.mock("@/lib/gen/verify/tier3-readiness", () => ({
   checkTier3ReadinessForVersion,
 }));
 

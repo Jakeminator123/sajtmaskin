@@ -51,13 +51,13 @@ vi.mock("@/lib/db/services/product-postcheck-runs", () => ({
 // throwing Missing database connection string.
 vi.mock("@/lib/db/chat-repository-pg", () => ({ getVersionById }));
 vi.mock("@/lib/gen/dossiers/registry", async (importOriginal) =>
-  (await import("./build-enforced-dossier-mock")).withBuildEnforcedDossier(
+  (await import("@/lib/gen/dossiers/__fixtures__/build-enforced-dossier")).withBuildEnforcedDossier(
     await importOriginal<typeof import("@/lib/gen/dossiers/registry")>(),
     "clerk-auth",
   ),
 );
 
-import { checkTier3ReadinessForVersion } from "./tier3-readiness-gate";
+import { checkTier3ReadinessForVersion } from "./tier3-readiness";
 
 const stripeDetection = [
   {

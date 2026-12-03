@@ -106,7 +106,7 @@ vi.mock("@/lib/db/services/live-review-runs", () => ({
     ["chatId", "versionId", "filesRevision", "holderRunId"].every(key => typeof (value as Record<string, unknown>)[key] === "string")),
 }));
 
-vi.mock("@/lib/integrations/tier3-readiness-gate", () => ({
+vi.mock("@/lib/gen/verify/tier3-readiness", () => ({
   readProductPostcheckVerdictForVersion,
 }));
 

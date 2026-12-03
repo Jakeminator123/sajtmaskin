@@ -3,9 +3,11 @@ import type { DossierEntry } from "@/lib/gen/dossiers/types";
 type DossierRegistry = typeof import("@/lib/gen/dossiers/registry");
 
 /**
- * Test-only registry wrapper for `vi.mock("@/lib/gen/dossiers/registry")`.
- * No shipped dossier declares `build` env keys, so the F3 missing-env block
- * is only reachable through a patched manifest. Registry-internal derivations
+ * Test-only registry wrapper for `vi.mock("@/lib/gen/dossiers/registry")`
+ * (moved out of `src/lib/integrations/` so the production tree carries no
+ * test helper). No shipped dossier declares `build` env keys, but the
+ * manifest schema still allows them; this fixture is the reachability proof
+ * for that path (Integrationer 412 `tier3_env_not_ready`, `blocked-build`). Registry-internal derivations
  * (`getF3RequiredCapabilities`, `getCapabilityMap`, provider catalog defaults)
  * still read the unpatched entries.
  */

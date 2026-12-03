@@ -312,8 +312,9 @@ function buildDossierRequirement(
   const warnOnlyEnvKeys: string[] = [];
 
   // Exact dossier paths are governed solely by manifest enforcement. Global
-  // harmless-placeholder classification must never demote e.g. Clerk's public
-  // build key or Sanity's public feature-runtime keys.
+  // harmless-placeholder classification must never demote a manifest-declared
+  // key (e.g. Clerk's public `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, which is
+  // `feature-runtime`).
   for (const env of entry.envVars ?? []) {
     switch (env.enforcement ?? "build") {
       case "feature-runtime":
