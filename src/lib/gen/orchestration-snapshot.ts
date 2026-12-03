@@ -739,7 +739,6 @@ export function buildFollowUpBriefFromSnapshot(
 const FOLLOW_UP_QUALITY_TARGETS = [
   "standard",
   "premium",
-  "release-candidate",
 ] as const satisfies readonly BuildSpecQualityTarget[];
 
 /**

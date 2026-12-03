@@ -187,16 +187,6 @@ describe("inheritQualityTargetFromPriorVersion (P22)", () => {
     expect(result.qualityTarget).toBe("premium");
   });
 
-  it("does NOT inherit when prior would lower release-candidate (F3) → premium", () => {
-    const baseSpec = makeBuildSpec({
-      generationMode: "followUp",
-      qualityTarget: "release-candidate",
-    });
-    const result = inheritQualityTargetFromPriorVersion("chat-1", baseSpec, "premium");
-    expect(result).toBe(baseSpec);
-    expect(result.qualityTarget).toBe("release-candidate");
-  });
-
   it("leaves baseSpec untouched when no prior qualityTarget is provided", () => {
     const baseSpec = makeBuildSpec({
       generationMode: "followUp",
@@ -209,11 +199,11 @@ describe("inheritQualityTargetFromPriorVersion (P22)", () => {
   it("does not inherit on init runs even when a prior target is given", () => {
     const baseSpec = makeBuildSpec({
       generationMode: "init",
-      qualityTarget: "premium",
+      qualityTarget: "standard",
     });
-    const result = inheritQualityTargetFromPriorVersion("chat-1", baseSpec, "release-candidate");
+    const result = inheritQualityTargetFromPriorVersion("chat-1", baseSpec, "premium");
     expect(result).toBe(baseSpec);
-    expect(result.qualityTarget).toBe("premium");
+    expect(result.qualityTarget).toBe("standard");
   });
 
   it("is a no-op when prior target equals current target", () => {

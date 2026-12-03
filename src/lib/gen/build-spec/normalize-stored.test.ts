@@ -34,6 +34,24 @@ describe("normalizeStoredBuildSpec", () => {
     expect(normalizeStoredBuildSpec({ stage: 3, previewPolicy: "fidelity3" })).toEqual({ stage: "integrations" });
   });
 
+  it("maps the retired release-candidate target to premium", () => {
+    expect(normalizeStoredBuildSpec({ previewPolicy: "fidelity3", qualityTarget: "release-candidate" }))
+      .toEqual({ stage: "integrations", qualityTarget: "premium" });
+    expect(normalizeStoredBuildSpec({ stage: "design", qualityTarget: "premium" }))
+      .toEqual({ stage: "design", qualityTarget: "premium" });
+  });
+
+  it("recovers the stage from a fidelity3-only value when a persisted subset carries no stage", () => {
+    expect(normalizeStoredBuildSpec({ verificationPolicy: "strict" }))
+      .toEqual({ stage: "integrations", verificationPolicy: "standard" });
+    expect(normalizeStoredBuildSpec({ qualityTarget: "release-candidate" }))
+      .toEqual({ stage: "integrations", qualityTarget: "premium" });
+    expect(normalizeStoredBuildSpec({ previewPolicy: "fidelity2", verificationPolicy: "strict" }))
+      .toEqual({ stage: "design", verificationPolicy: "standard" });
+    expect(normalizeStoredBuildSpec({ verificationPolicy: "standard", qualityTarget: "premium" }))
+      .toEqual({ verificationPolicy: "standard", qualityTarget: "premium" });
+  });
+
   it("returns null for non-objects", () => {
     for (const value of [null, undefined, "fidelity3", 3, [], true]) {
       expect(normalizeStoredBuildSpec(value)).toBeNull();

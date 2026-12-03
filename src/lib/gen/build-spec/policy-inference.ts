@@ -195,7 +195,7 @@ export function inferQualityTarget(params: {
   routePlan: RoutePlan;
   routeRealization: RouteRealizationPolicy;
   preGenerationContracts: PreGenerationContractContext;
-  /** Explicit override — F3 lifecycle stage forces release-candidate. */
+  /** Lifecycle stage — an integrations build is never below premium. */
   stage: PreviewLifecycleStage;
   isFirstCodeGeneration?: boolean | null;
   brief?: BuildSpecBriefSignals;
@@ -215,7 +215,7 @@ export function inferQualityTarget(params: {
     brief,
     complexityHint,
   } = params;
-  if (stage === "integrations") return "release-candidate";
+  if (stage === "integrations") return "premium";
 
   // Byggval: ett explicit "Komplex"-val golvar init-kvaliteten på premium —
   // samma styrka som brief.qualityBar. "simple" demotar MEDVETET inte:

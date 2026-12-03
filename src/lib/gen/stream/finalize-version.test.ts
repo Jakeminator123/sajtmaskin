@@ -3181,7 +3181,6 @@ export default function Page() {
   it.each([
     ["app", "standard", "app_intent"],
     ["website", "premium", "high_quality_target"],
-    ["website", "release-candidate", "high_quality_target"],
   ] as const)("retains verification on fast copy edits for %s / %s", (buildIntent, qualityTarget, reason) => {
     const buildSpec = baseBuildSpec({
       buildIntent, qualityTarget, generationMode: "followUp", changeScope: "copy",

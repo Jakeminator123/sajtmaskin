@@ -43,7 +43,7 @@ export type BuildSpecChangeScope =
   | "page-addition"
   | "redesign"
   | "integration";
-export type BuildSpecQualityTarget = "standard" | "premium" | "release-candidate";
+export type BuildSpecQualityTarget = "standard" | "premium";
 /**
  * Byggval (init controls): structured user-chosen complexity. `complex`
  * floors qualityTarget at premium and biases contextPolicy heavier;

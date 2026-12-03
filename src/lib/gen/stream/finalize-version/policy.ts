@@ -18,10 +18,7 @@ import type { FinalizePathPolicy } from "./types";
 
 export function resolveImageMaterializationLimit(buildSpec?: BuildSpec | null): number {
   if (!buildSpec) return 6;
-  if (
-    buildSpec.stage === "integrations" ||
-    buildSpec.qualityTarget === "release-candidate"
-  ) {
+  if (buildSpec.stage === "integrations") {
     return 8;
   }
   if (

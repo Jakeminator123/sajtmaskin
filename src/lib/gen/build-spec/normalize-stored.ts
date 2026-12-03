@@ -17,6 +17,12 @@
  *   set at fidelity3, and everything it switched on is now keyed on
  *   `stage === "integrations"`; `standard` is what inference returns for an
  *   integrations build today (never `fast`).
+ * - `qualityTarget: "release-candidate"` → `"premium"`. It was only ever set
+ *   at fidelity3; an integrations build is `premium` today and everything
+ *   the old value switched on is keyed on the stage.
+ * - A row that carries neither `stage` nor `previewPolicy` but one of the two
+ *   fidelity3-only values (persisted subsets) gets `stage: "integrations"`,
+ *   so the bit those values encoded is not lost.
  *
  * Unknown values are left untouched (and an invalid `stage` is dropped) so
  * the caller's own validation still decides what garbage means.
@@ -46,7 +52,11 @@ export function normalizeStoredBuildSpec(value: unknown): Record<string, unknown
     const legacyStage =
       typeof previewPolicy === "string" ? LEGACY_PREVIEW_POLICY_TO_STAGE[previewPolicy] : undefined;
     if (legacyStage) out.stage = legacyStage;
+    else if (out.verificationPolicy === "strict" || out.qualityTarget === "release-candidate") {
+      out.stage = "integrations";
+    }
   }
   if (out.verificationPolicy === "strict") out.verificationPolicy = "standard";
+  if (out.qualityTarget === "release-candidate") out.qualityTarget = "premium";
   return out;
 }

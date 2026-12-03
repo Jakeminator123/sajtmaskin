@@ -199,7 +199,7 @@ export async function runCodegenTurn(params: {
   // (lagrad i orchestration_snapshot). `inheritQualityTargetFromPriorVersion`
   // i orchestrate.ts är no-op om värdet saknas eller redan matchar baseSpec.
   const snapshotBuildSpec = normalizeStoredBuildSpec(snapshotRecord?.buildSpec);
-  const PRIOR_QUALITY_TARGETS = ["standard", "premium", "release-candidate"] as const;
+  const PRIOR_QUALITY_TARGETS = ["standard", "premium"] as const;
   const rawPriorQualityTarget =
     snapshotBuildSpec && typeof snapshotBuildSpec.qualityTarget === "string"
       ? snapshotBuildSpec.qualityTarget

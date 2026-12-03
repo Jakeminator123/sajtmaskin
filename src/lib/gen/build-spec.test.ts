@@ -211,7 +211,7 @@ describe("deriveBuildSpec", () => {
     expect(spec.forbiddenPatterns).toContain("unrequested_full_redesign");
   });
 
-  it("enters F3 only via explicit stageOverride and forces release-candidate", () => {
+  it("enters integrations only via explicit stageOverride and makes the build premium", () => {
     const params = {
       prompt: "Gör detta deploy-ready och ready for production med billing och auth.",
       buildIntent: "app" as const,
@@ -245,10 +245,9 @@ describe("deriveBuildSpec", () => {
 
     const f2 = deriveBuildSpec(params);
     expect(f2.stage).toBe("design");
-    expect(f2.qualityTarget).not.toBe("release-candidate");
 
     const f3 = deriveBuildSpec({ ...params, stageOverride: "integrations" });
-    expect(f3.qualityTarget).toBe("release-candidate");
+    expect(f3.qualityTarget).toBe("premium");
     expect(f3.stage).toBe("integrations");
     expect(f3.verificationPolicy).toBe("standard");
     expect(f3.referenceCategories).toContain("backend");

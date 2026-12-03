@@ -63,7 +63,7 @@ ORCH_UNION_SPECS: tuple[tuple[str, str, str], ...] = (
     (
         "BuildSpec policies",
         "BuildSpecQualityTarget",
-        "Kvalitetsmål (standard/premium/release-candidate). release-candidate sätts numera bara via explicit F3-trigger.",
+        "Kvalitetsmål (standard/premium). Ett integrationsbygge är alltid premium; läget bärs av BuildSpec.stage.",
     ),
     (
         "Preview lifecycle",
