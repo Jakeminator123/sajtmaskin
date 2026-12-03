@@ -178,6 +178,54 @@
    "description": "Latest posts with cover images."
   },
   {
+   "name": "timeline1",
+   "type": "registry:block",
+   "title": "Timeline",
+   "description": "Vertical timeline of dated milestones with short descriptions."
+  },
+  {
+   "name": "cookie-banner1",
+   "type": "registry:block",
+   "title": "Cookie banner",
+   "description": "Bottom bar with a short consent text, accept and decline buttons."
+  },
+  {
+   "name": "services1",
+   "type": "registry:block",
+   "title": "Services grid",
+   "description": "Grid of service cards with icon, title and short text."
+  },
+  {
+   "name": "reviews1",
+   "type": "registry:block",
+   "title": "Customer reviews",
+   "description": "Star ratings with customer quotes and names."
+  },
+  {
+   "name": "banner1",
+   "type": "registry:block",
+   "title": "Announcement banner",
+   "description": "Slim bar above the navigation with a message and a link."
+  },
+  {
+   "name": "product-card1",
+   "type": "registry:block",
+   "title": "Product card",
+   "description": "Product photo with name, price and an add button."
+  },
+  {
+   "name": "shopping-cart1",
+   "type": "registry:block",
+   "title": "Shopping cart",
+   "description": "Line items with quantity controls and an order summary."
+  },
+  {
+   "name": "book-a-call1",
+   "type": "registry:block",
+   "title": "Book a call",
+   "description": "Short pitch beside a scheduling panel."
+  },
+  {
    "name": "hero-utils",
    "type": "registry:lib",
    "title": "Hero utilities",

@@ -1,4 +1,4 @@
-import { contentTokens, scoreText } from "@/lib/shadcn/registry-search";
+import { contentTokens, scoreText, SMALL_BUSINESS_SECTION_TERMS } from "@/lib/shadcn/registry-search";
 import { escapeRegexLiteral } from "@/lib/utils/unicode-word-boundary";
 import { isTermFullyNegated } from "@/lib/builder/prompt-negation";
 import type { DesignComposition } from "@/lib/builder/design-plan";
@@ -41,11 +41,11 @@ export type RecipeSelection = RecipeMaterial & {
   toolkit?: boolean;
 };
 
-const SECTION_TERMS: Record<string, string[]> = {
+const SECTION_TERMS: Record<string, readonly string[]> = {
   hero: ["hero", "opening", "intro", "inledning", "öppning", "introduktion"],
   gallery: ["gallery", "galleri", "portfolio", "photo grid", "image grid", "project index", "projektindex", "bildindex", "projektbilder"],
   pricing: ["pricing", "prislista", "priser", "prissättning", "plans", "paket"],
-  testimonials: ["testimonial", "reviews", "recension", "omdöme"],
+  testimonials: ["testimonial", "testimonials", "reviews", "recension", "recensioner", "omdöme", "omdömen", "kundomdömen", "kundröster"],
   faq: ["faq", "questions", "frågor"],
   stats: ["stats", "metrics", "siffror", "nyckeltal", "statistik"],
   features: ["features", "services", "tjänster", "funktioner"],
@@ -57,12 +57,20 @@ const SECTION_TERMS: Record<string, string[]> = {
   form: ["contact form", "kontaktformulär", "validated form"],
   carousel: ["carousel", "karusell", "bildspel"],
   "data table": ["data table", "tabell", "data grid", "record list"],
-  contact: ["contact", "kontakt"],
+  // A contact block is the layout that carries address, map and opening hours.
+  contact: [
+    "contact", "kontakt", "hitta hit", "hitta till oss", "öppettider", "öppettiderna",
+    "opening hours", "find us", "karta", "kartan", "map", "vägbeskrivning",
+  ],
   cta: ["cta", "primary action", "huvudåtgärd", "call to action"],
   menu: ["restaurant menu", "matmeny", "restaurangmeny", "meny med rätter", "dishes"],
   team: ["team", "medarbetare"],
   about: ["about us", "om oss"],
   content: ["content section", "innehållssektion"],
+  "logo-cloud": ["logo cloud", "logo-cloud", "logos", "logotyper", "kundlogotyper", "kundloggor", "partnerlogotyper", "trusted by"],
+  // After the original groups on purpose: needs derived from a prompt keep
+  // the first four matches in this order.
+  ...SMALL_BUSINESS_SECTION_TERMS,
 };
 
 const MATERIAL_TERMS = /^(?:image|images|bild|photo|photography|portrait|landscape|wide|square|mobile|mobil|section|sektion|long|short|compact|airy|layout|column|kolumn|stack|single|centered|left|right)$/u;
@@ -134,8 +142,16 @@ function matchRoles(text: string, patterns: ReadonlyArray<readonly [string, RegE
   return patterns.flatMap(([role, pattern]) => pattern.test(text) && !isTermFullyNegated(text, pattern) ? [role] : []);
 }
 
+// "Cookie banner" and "hero banner" name other blocks than the campaign banner.
+const OTHER_BANNER = /(?<![\p{L}\p{N}])(?:hero|cookie)[\s-]?banner(?![\p{L}\p{N}])/giu;
+const BANNER_PATTERN = SECTION_PATTERNS.filter(([group]) => group === "banner");
+
 function matchingSections(text: string): string[] {
-  return matchRoles(text, SECTION_PATTERNS);
+  const groups = matchRoles(text, SECTION_PATTERNS);
+  if (!groups.includes("banner") || matchRoles(text.replace(OTHER_BANNER, " "), BANNER_PATTERN).length) {
+    return groups;
+  }
+  return groups.filter((group) => group !== "banner");
 }
 
 /**

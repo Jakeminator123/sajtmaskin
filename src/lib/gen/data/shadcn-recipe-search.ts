@@ -46,7 +46,8 @@ export function requestsPricingUi(prompt: string): boolean {
 /** Section vocabulary → community section types (Swedish + English). */
 export function detectSectionTypes(prompt: string): string[] {
   const sectionPatterns: Array<{ terms: string[]; sectionType: string }> = [
-    { terms: ["hero", "hjälte", "banner", "splash"], sectionType: "hero" },
+    // No bare "banner": a cookie banner or a campaign banner is not an opening.
+    { terms: ["hero", "hjälte", "splash"], sectionType: "hero" },
     { terms: ["feature", "funktion", "förmåga"], sectionType: "features" },
     { terms: ["pricing", "pris", "kostnad", "paket"], sectionType: "pricing" },
     { terms: ["testimonial", "omdöme", "recension", "review"], sectionType: "testimonials" },

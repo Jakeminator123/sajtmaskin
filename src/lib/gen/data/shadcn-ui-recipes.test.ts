@@ -147,3 +147,83 @@ describe("resolveShadcnUiRecipes — one catalog, one ranker", () => {
     expect(sources.registryIndex).not.toHaveBeenCalled();
   });
 });
+
+describe("small-business sections (P0-1) on the committed catalog", () => {
+  it("gives hyphenated index families their section group, not their letter prefix", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    const catalog = await loadRecipeCatalog();
+    const groupsOf = (name: string) => catalog.items.find((item) => item.name === name)?.groups;
+
+    expect(catalog.origins["@shadcnblocks"]).toBe("index");
+    expect(groupsOf("@shadcnblocks/cookie-banner1")).toEqual(["cookie-banner"]);
+    expect(groupsOf("@shadcnblocks/shopping-cart1")).toEqual(["cart"]);
+    expect(groupsOf("@shadcnblocks/book-a-call1")).toEqual(["book-a-call"]);
+    expect(groupsOf("@shadcnblocks/product-card1")).toEqual(["products"]);
+    expect(groupsOf("@shadcnblocks/services1")).toEqual(["services"]);
+    expect(groupsOf("@shadcnblocks/reviews1")).toEqual(["reviews"]);
+    expect(groupsOf("@shadcnblocks/timeline1")).toEqual(["timeline"]);
+  });
+
+  it.each([
+    ["Lägg till en tidslinje över företagets historia", "timeline", "@shadcnblocks/timeline1"],
+    ["Lägg till en cookie-banner", "cookie-banner", "@shadcnblocks/cookie-banner1"],
+    ["Lägg till en sektion med våra tjänster", "services", "@shadcnblocks/services1"],
+    ["Visa recensioner från våra kunder", "reviews", "@shadcnblocks/reviews1"],
+    ["Lägg till en kampanjbanner högst upp", "banner", "@shadcnblocks/banner1"],
+    ["Lägg till en varukorg", "cart", "@shadcnblocks/shopping-cart1"],
+    ["Lägg till en ruta där man kan boka samtal", "book-a-call", "@shadcnblocks/book-a-call1"],
+    ["Visa de senaste nyheterna: blogg", "blog", "@shadcnblocks/blog1"],
+    ["Visa våra produkter med pris", "products", "@shadcnblocks/product-card1"],
+  ])("%s → a %s block from the index", async (prompt, section, block) => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    const recipes = await resolveShadcnUiRecipes({ capabilities: caps(), prompt, maxRecipes: 5 });
+
+    expect(recipes.map(({ name }) => name)).toContain(block);
+    expect(recipes.find(({ name }) => name === block)?.selection?.section).toBe(section);
+  });
+
+  it.each([
+    ["Visa våra öppettider", "contact"],
+    ["Lägg till en sektion: hitta hit", "contact"],
+    ["Visa recensioner från våra kunder", "testimonials"],
+    ["Lägg till en sektion med våra tjänster", "features"],
+    ["Visa logotyper från våra kunder", "logo-cloud"],
+  ])("%s → seeded %s blocks, also without any index", async (prompt, section) => {
+    _setRecipeCatalogSourcesForTests(offline);
+    const recipes = await resolveShadcnUiRecipes({ capabilities: caps(), prompt, maxRecipes: 5 });
+    const seeded = recipes.filter(({ selection }) => selection?.section === section);
+
+    expect(seeded.length).toBeGreaterThan(0);
+    expect(seeded.every(({ name }) => name.startsWith("@"))).toBe(true);
+  });
+
+  it("does not read a cookie banner as an opening or a campaign banner", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    const recipes = await resolveShadcnUiRecipes({
+      capabilities: caps(), prompt: "Lägg till en cookie-banner", maxRecipes: 5,
+    });
+
+    expect(new Set(recipes.map(({ selection }) => selection?.section))).toEqual(new Set(["cookie-banner"]));
+  });
+
+  it("keeps a hero banner an opening and still finds a campaign banner beside it", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    const sections = async (prompt: string) => new Set((await resolveShadcnUiRecipes({
+      capabilities: caps(), prompt, maxRecipes: 5,
+    })).map(({ selection }) => selection?.section));
+
+    expect(await sections("Byt till en större hero banner")).toEqual(new Set(["hero"]));
+    expect(await sections("En hero-banner och en kampanjbanner")).toEqual(new Set(["hero", "banner"]));
+  });
+
+  it.each([
+    "Vi är ett bageri som säljer cookies och bullar",
+    "En hemsida för min butik i Lund",
+    "Skolan sätter betyg varje termin",
+  ])("does not turn ordinary words into a section need: %s", async (prompt) => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    const recipes = await resolveShadcnUiRecipes({ capabilities: caps(), prompt, maxRecipes: 5 });
+
+    expect(recipes).toEqual([]);
+  });
+});

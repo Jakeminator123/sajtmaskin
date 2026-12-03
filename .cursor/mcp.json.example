@@ -3,7 +3,7 @@
     "shadcn": {
       "command": "cmd",
       "args": ["/d", "/s", "/c", "${workspaceFolder}\\scripts\\cursor\\shadcn-mcp.cmd"],
-      "note": "shadcn/ui registry-MCP via lokal wrapper (scripts/cursor/shadcn-mcp.cmd → shadcn-mcp.cjs). Pinnad till shadcn@4.13.1 (ingen @latest-drift). Enda command-servern här: den startar en lokal process, så den saknas tyst om wrappern eller Node inte går att köra — kontrollera Settings → Tools & MCP om den inte dyker upp."
+      "note": "shadcn/ui registry-MCP via lokal wrapper (scripts/cursor/shadcn-mcp.cmd → shadcn-mcp.cjs). Pinnad till shadcn@4.23.1 (ingen @latest-drift). Enda command-servern här: den startar en lokal process, så den saknas tyst om wrappern eller Node inte går att köra — kontrollera Settings → Tools & MCP om den inte dyker upp."
     },
     "vercel": {
       "url": "https://mcp.vercel.com/jakeminator123s-projects/sajtmaskin",

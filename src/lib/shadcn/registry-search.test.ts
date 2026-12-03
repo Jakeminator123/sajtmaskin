@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   loadSeededCommunityRegistries,
   matchCommunityItems,
+  SMALL_BUSINESS_SECTION_TERMS,
   toCommunitySearchRegistries,
 } from "./registry-search";
 import { getRegistryDescriptor, seededGroupsFor } from "./registry-descriptors";
@@ -38,6 +39,10 @@ describe("matchCommunityItems on the real seed", () => {
     ["meny", "menu"],
     ["hero", "hero"],
     ["omdömen", "testimonials"],
+    ["recensioner", "testimonials"],
+    ["öppettider", "contact"],
+    ["hitta hit", "contact"],
+    ["logotyper", "logo-cloud"],
   ])("%s ranks only %s items", (query, group) => {
     const groups = topGroups(query);
     expect(groups.length).toBeGreaterThan(0);
@@ -52,6 +57,37 @@ describe("matchCommunityItems on the real seed", () => {
     expect(names).toEqual(expect.arrayContaining(["pricing1", "pricing5", "mist-pricing-1", "pricing-section"]));
     expect(names).not.toContain("about1");
     expect(names).not.toContain("contact1");
+  });
+
+  it.each([
+    ["tidslinje", "timeline3"],
+    ["cookie-banner", "cookie-banner2"],
+    ["tjänster", "services4"],
+    ["kundrecensioner", "reviews5"],
+    ["varukorg", "shopping-cart1"],
+    ["boka samtal", "book-a-call1"],
+    ["nyhetsbrev", "newsletter2"],
+  ])("%s finds the index item of that section group", (query, expected) => {
+    const search = toCommunitySearchRegistries([
+      { registry: "@shadcnblocks", name: "timeline3", groups: ["timeline"] },
+      { registry: "@shadcnblocks", name: "cookie-banner2", groups: ["cookie-banner"] },
+      { registry: "@shadcnblocks", name: "services4", groups: ["services"] },
+      { registry: "@shadcnblocks", name: "reviews5", groups: ["reviews"] },
+      { registry: "@shadcnblocks", name: "shopping-cart1", groups: ["cart"] },
+      { registry: "@shadcnblocks", name: "book-a-call1", groups: ["book-a-call"] },
+      { registry: "@shadcnblocks", name: "newsletter2", groups: ["newsletter"] },
+      { registry: "@shadcnblocks", name: "about9", groups: ["about"] },
+    ]);
+
+    expect(matchCommunityItems(search, [query], 8)[0]?.name).toBe(expected);
+  });
+
+  // The build ranker names a prompt-derived need after the group key and
+  // looks the key up again; a key outside its own terms finds nothing.
+  it("keeps every shared section key among its own terms", () => {
+    for (const [group, terms] of Object.entries(SMALL_BUSINESS_SECTION_TERMS)) {
+      expect(terms, group).toContain(group);
+    }
   });
 
   it("returns nothing for a query without a relevant item", () => {
