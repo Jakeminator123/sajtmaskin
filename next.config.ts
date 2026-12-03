@@ -76,6 +76,13 @@ const nextConfig: NextConfig = {
         "./src/lib/utils.ts",
       ],
       "/api/openclaw/chat": ["./src/lib/sajtmaskin-registry/blocks/**", "./src/lib/utils.ts"],
+      // propose_components läser blockkällan och utils.ts från disk (turbopackIgnore).
+      "/api/engine/chats/*/component-proposals": [
+        "./src/lib/sajtmaskin-registry/blocks/**",
+        "./src/lib/utils.ts",
+      ],
+      // Bläddra läser @sajtmaskin i processen (buildRegistryItem → fs).
+      "/api/shadcn/community/item": ["./src/lib/sajtmaskin-registry/blocks/**"],
       "/api/engine/postchecks": [
         "./node_modules/playwright-core/browsers.json",
         "./node_modules/@sparticuz/chromium/bin/**",
