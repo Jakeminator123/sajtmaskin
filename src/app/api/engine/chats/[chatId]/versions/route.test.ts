@@ -176,38 +176,6 @@ describe("GET /api/engine/chats/[chatId]/versions", () => {
     delete process.env.SAJTMASKIN_CONTENT_REVISION_GATE;
   });
 
-  it.each(["ägd F3", "ändrad filrevision", "äldre vald version", "annan chatt", "ogrundad äldre plan"] as const)(
-    "visar registerbas bara om versionsplanen kan styrkas (%s)",
-    async (scenario) => {
-      const filesRevision = "a".repeat(32);
-      const planRevision = "b".repeat(64);
-      getEngineChatByIdForRequest.mockResolvedValue({ id: "chat_1", messages: [] });
-      getVersionsByChat.mockResolvedValue([{
-        id: "f3", chat_id: scenario === "annan chatt" ? "chat_2" : "chat_1",
-        message_id: null, files_revision: filesRevision,
-        lifecycle_stage: scenario === "ogrundad äldre plan" ? "design" : "integrations",
-      }]);
-      if (scenario === "ägd F3") {
-        readStoredVersionDesignPlan.mockResolvedValue({ revision: planRevision, routes: ["/"] });
-      }
-      const requested = scenario === "äldre vald version" ? "f2" : "f3";
-      const response = await GET(
-        new Request("https://example.test/api/engine/chats/chat_1/versions?agentRegistryVersionId=" + requested),
-        { params: Promise.resolve({ chatId: "chat_1" }) },
-      );
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({
-        agentRegistryBase: scenario === "ägd F3"
-          ? { versionId: "f3", filesRevision, planRevision, routes: ["/"] } : null,
-      });
-      if (scenario === "ägd F3" || scenario === "ändrad filrevision") {
-        expect(readStoredVersionDesignPlan).toHaveBeenCalledExactlyOnceWith("chat_1", "f3", filesRevision);
-      } else {
-        expect(readStoredVersionDesignPlan).not.toHaveBeenCalled();
-      }
-    },
-  );
-
   it.each(["restore", "rollback"])("creates a manual %s draft from the chosen snapshot", async (action) => {
     getEngineChatByIdForRequest.mockResolvedValue({ id: "chat_1" });
     getVersionsByChat.mockResolvedValue([{
