@@ -3,16 +3,35 @@ import Link from "next/link";
 import { Footer } from "@/components/layout/footer";
 import { SiteBackground } from "@/components/layout/site-background";
 import { TemplatesBrowser } from "@/components/templates/templates-browser";
-import { publicPageAlternates } from "@/lib/public-canonical-url";
+import { publicCanonicalPath, publicPageAlternates } from "@/lib/public-canonical-url";
+import { DEFAULT_PUBLIC_OG_IMAGE } from "@/lib/seo-landing-pages/metadata";
 import { Wand2 } from "lucide-react";
 
-// Search Console (2026-11-18): /templates ranks just below page one for "hemsidemallar".
-// Title, description and the short guide below the gallery target that query.
+// Search Console (2026-11-22–28): /templates is on page 1 for "hemsidemallar" with 0 clicks.
+// Title, description and Open Graph lead with that query. The gallery copy is unchanged.
+const title = "Hemsidemallar 2026 – utan prenumeration";
+const description =
+  "Hemsidemallar 2026 för landningssida, företagssajt, portfolio och e-handel. Anpassa mallen med AI. Credits är engångsköp, ingen prenumeration.";
+
 export const metadata: Metadata = {
-  title: "Hemsidemallar – färdiga mallar att anpassa med AI",
-  description:
-    "Hemsidemallar för företag: landningssidor, webbplatsmallar, portfolio och e-handel. Välj en mall och anpassa texter och design med AI i Sajtmaskin.",
+  title,
+  description,
   alternates: publicPageAlternates("/templates"),
+  openGraph: {
+    title,
+    description,
+    url: publicCanonicalPath("/templates"),
+    type: "website",
+    locale: "sv_SE",
+    siteName: "Sajtmaskin",
+    images: [DEFAULT_PUBLIC_OG_IMAGE],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title,
+    description,
+    images: [DEFAULT_PUBLIC_OG_IMAGE.url],
+  },
 };
 
 const TEMPLATE_GUIDE = [

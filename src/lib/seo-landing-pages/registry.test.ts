@@ -300,6 +300,24 @@ describe("SEO landing registry", () => {
     }
   });
 
+  it("keeps Search Console snippet copy inside the title and description budgets", () => {
+    const renderedTitleSuffix = " | Sajtmaskin";
+    const pages = [
+      ["hemsideprogram", "Bästa hemsideprogrammet"],
+      ["wordpress-alternativ", "WordPress-alternativ"],
+      ["one-com-alternativ", "one.com-alternativ"],
+    ] as const;
+    for (const [slug, keyword] of pages) {
+      const page = getSeoLandingEntry(slug);
+      expect(page.title.slice(0, keyword.length), page.title).toBe(keyword);
+      expect(page.title).toContain("2026");
+      expect(page.title.length + renderedTitleSuffix.length, page.title).toBeLessThanOrEqual(60);
+      expect(page.description.length, page.description).toBeGreaterThanOrEqual(140);
+      expect(page.description.length, page.description).toBeLessThanOrEqual(155);
+      expect(page.description).toMatch(/ingen prenumeration/i);
+    }
+  });
+
   it("allows the shared placeholder only for placeholder entries", () => {
     expect(() =>
       assertSeoLandingPlaceholderAllowed({
