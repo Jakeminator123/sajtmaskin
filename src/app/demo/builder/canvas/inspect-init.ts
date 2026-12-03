@@ -228,7 +228,7 @@ export async function inspectInit(input: unknown, options: { confirmedBuildChoic
       buildIntent: base.buildSpec.buildIntent,
       changeScope: base.buildSpec.changeScope,
       stylePack: base.buildSpec.stylePack,
-      previewPolicy: base.buildSpec.previewPolicy,
+      stage: base.buildSpec.stage,
       verificationPolicy: base.buildSpec.verificationPolicy,
       contextPolicy: base.buildSpec.contextPolicy,
     },

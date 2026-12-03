@@ -687,7 +687,7 @@ export async function resolveOrchestrationBase(
   // Gate integration-heavy capability hints (payments/database) on the
   // lifecycle stage so F2 (design) stays mock-first and never instructs real
   // env keys / API routes — those belong to F3. `lifecycleStage` is the same
-  // signal that drives `previewPolicy: "fidelity3"` below (F3 is opt-in via
+  // signal that drives `stage: "integrations"` below (F3 is opt-in via
   // the "Bygg integrationer" override only). See `.cursor/rules/env-flow-f2-mute.mdc`.
   const capabilityHints = [
     buildCapabilityHints(capabilities, {
@@ -894,8 +894,8 @@ export async function resolveOrchestrationBase(
         isFirstCodeGeneration: input.isFirstCodeGeneration,
         existingShellRoutePaths,
         scaffoldUnlockedForMatch: ignorePersistedScaffoldForMatch,
-        previewPolicyOverride:
-          input.lifecycleStage === "integrations" ? "fidelity3" : undefined,
+        stageOverride:
+          input.lifecycleStage === "integrations" ? "integrations" : undefined,
         // Q5a (2026-04-21): scale token budgets based on the resolved
         // model's input context window. Was implemented in build-spec but
         // never wired — 1M-window models silently used 200k-baseline budgets.
@@ -1032,7 +1032,7 @@ export async function resolveOrchestrationBase(
           ...pickedCapabilities, ...(semantic?.requestedIds ?? []), ...(semantic?.keywordAddedIds ?? []), ...requestedFollowUp3D,
         ],
         prompt: rawDossierPrompt,
-        previewPolicy: buildSpec.previewPolicy,
+        stage: buildSpec.stage,
       });
       const mergedCaps = promptFilter.capabilities;
       mutedCapabilities = promptFilter.mutedCapabilities;
@@ -1071,7 +1071,7 @@ export async function resolveOrchestrationBase(
         contractCapabilities: input.followUpContract?.capabilities ?? [],
         // F2-mute: keep F3-only integrations parked (don't restore them into
         // the F2 dossier selection); they return when the project is in F3.
-        previewPolicy: buildSpec.previewPolicy,
+        stage: buildSpec.stage,
         removedCapabilities: [...activeRemovals, ...speculativeDossiers],
       });
       if (capabilityFloor.floorApplied) {

@@ -593,7 +593,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "fast",
           contextPolicy: "light",
           referenceCategories: ["marketing-sites"],
@@ -706,7 +706,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "fast",
         contextPolicy: "light",
         referenceCategories: ["marketing-sites"],
@@ -765,7 +765,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "fast",
         contextPolicy: "light",
         referenceCategories: ["marketing-sites"],
@@ -3059,9 +3059,9 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(checkTier3ReadinessForVersion).toHaveBeenCalledWith(
         expect.objectContaining({ versionId: "ver_f2_parent" }),
       );
-      // Orchestrate sees the inherited stage → previewPolicyOverride "fidelity3"
+      // Orchestrate sees the inherited stage → stageOverride "integrations"
       // downstream (build-spec.test.ts locks that mapping), so tier3-sdk-guard-fixer
-      // (active only when previewPolicy !== "fidelity3") does NOT strip SDK imports.
+      // (active only when stage !== "integrations") does NOT strip SDK imports.
       expect(resolveOrchestrationBase).toHaveBeenCalledWith(
         expect.objectContaining({ lifecycleStage: "integrations" }),
       );

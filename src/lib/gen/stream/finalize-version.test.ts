@@ -253,7 +253,7 @@ function baseBuildSpec(overrides: Partial<BuildSpec> = {}): BuildSpec {
     routePlanSummary: "prompt:one-page:/",
     stylePack: "brand-led",
     qualityTarget: "premium",
-    previewPolicy: "fidelity2",
+    stage: "design",
     verificationPolicy: "standard",
     contextPolicy: "normal",
     referenceCategories: ["marketing-sites"],
@@ -505,7 +505,7 @@ describe("finalizeAndSaveVersion", () => {
     it("passes decided typed inputs and actual observations to the atomic creator before post-commit work", async () => {
       const generationInput = input();
       const result = await finalizeAndSaveVersion({ ...args(), generationInput,
-        buildSpec: baseBuildSpec({ previewPolicy: "fidelity3" }),
+        buildSpec: baseBuildSpec({ stage: "integrations" }),
         willRunQualityGate: true, qualityGatePlanned: true });
       const bootstrap = addAssistantMessageAndCreateDraftVersion.mock.calls[0][3].finalizeBootstrap;
       expect(bootstrap).toMatchObject({ source: "trusted_new_finalize", scopeId: "decided-lineage:root",
@@ -773,7 +773,7 @@ export default function Page() {
       expect(result.turnSummary).toContain("Den markerade illustrationen är kvar som den var.");
     });
 
-    it.each(["fidelity2", "fidelity3"] as const)("saves only the ordered homepage contact replacement with %s preflight", async (previewPolicy) => {
+    it.each(["design", "integrations"] as const)("saves only the ordered homepage contact replacement with %s preflight", async (stage) => {
       const originalPrompt = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +1 202 555 0147 och mejl atelje@example.org. Behåll rubriken Kontakt. Behåll arkivfilmen, 3D-scenen, huvudrubriken ”Sommarkväll vid kajen” och hela sidan /kontakt precis som de är. Ändra inget annat.";
       const form = '<form><input name="customerEmail" /><button type="button">Skicka</button></form>';
       const home = {
@@ -799,7 +799,7 @@ export default function Page() {
         accumulatedContent: "Jag har ändrat startsidan och sidan /kontakt enligt önskemål.\n\n" + serializeCodeProject(proposed),
         chatId: "chat_1", model: "gpt-5.4", resolvedScaffold: null, urlMap: {},
         previousFiles: [home, sibling], originalPrompt, startedAt: Date.now() - 500,
-        buildSpec: baseBuildSpec({ generationMode: "followUp", previewPolicy }),
+        buildSpec: baseBuildSpec({ generationMode: "followUp", stage }),
       });
 
       const [, persisted, saved] = addAssistantMessageAndCreateDraftVersion.mock.calls[0];
@@ -809,7 +809,7 @@ export default function Page() {
       expect(updatedHome).toBe(home.content.replace(form,
         '<p><a href="tel:+12025550147">+1 202 555 0147</a> · ' + href + '</p>'));
       expect(files.some(({ path }: CodeFile) => path === "sajtmaskin.integration-manifest.json"))
-        .toBe(previewPolicy === "fidelity3");
+        .toBe(stage === "integrations");
       expect(persisted).not.toContain("och sidan /kontakt enligt önskemål");
       expect(result.turnSummary).toContain("Jag ersatte kontaktformuläret på startsidan");
     });
@@ -1705,7 +1705,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -1757,7 +1757,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -1804,7 +1804,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -1851,7 +1851,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -1904,7 +1904,7 @@ export default function Page() {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "normal",
           referenceCategories: ["marketing-sites"],
@@ -1961,7 +1961,7 @@ export default function Page() {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "normal",
           referenceCategories: ["marketing-sites"],
@@ -2307,7 +2307,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "premium",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "strict",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -2377,7 +2377,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "premium",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "strict",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -2436,7 +2436,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "premium",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "strict",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -2498,7 +2498,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "premium",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "strict",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -2553,7 +2553,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "premium",
-        previewPolicy: "fidelity3",
+        stage: "integrations",
         verificationPolicy: "strict",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -2627,7 +2627,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "premium",
-        previewPolicy: "fidelity3",
+        stage: "integrations",
         verificationPolicy: "strict",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -2710,7 +2710,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "premium",
-        previewPolicy: "fidelity3",
+        stage: "integrations",
         verificationPolicy: "strict",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -2867,7 +2867,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "premium",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "strict",
         contextPolicy: "normal",
         referenceCategories: ["marketing-sites"],
@@ -3219,7 +3219,7 @@ export default function Page() {
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "fast",
         contextPolicy: "light",
         referenceCategories: ["marketing-sites"],
@@ -3264,7 +3264,7 @@ export default function Page() {
           buildSpec: expect.objectContaining({
             generationMode: "followUp",
             changeScope: "copy",
-            previewPolicy: "fidelity2",
+            stage: "design",
             verificationPolicy: "fast",
             contextPolicy: "light",
           }),
@@ -3297,7 +3297,7 @@ export default function Page() {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "premium",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "normal",
           referenceCategories: ["marketing-sites"],
@@ -3325,7 +3325,7 @@ export default function Page() {
           meta: expect.objectContaining({
             buildSpec: expect.objectContaining({
               qualityTarget: "premium",
-              previewPolicy: "fidelity2",
+              stage: "design",
             }),
             finalizePath: "full",
             finalizePathReason: "default",
@@ -3368,7 +3368,7 @@ export default function Page() {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
           contextPolicy: "normal",
           referenceCategories: ["marketing-sites"],
@@ -3423,7 +3423,7 @@ export default function Page() {
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "fast",
           contextPolicy: "light",
           referenceCategories: ["marketing-sites"],
@@ -3646,7 +3646,7 @@ export default function Page() {
       routePlanSummary: "prompt:one-page:/",
       stylePack: "brand-led",
       qualityTarget: "premium" as const,
-      previewPolicy: "fidelity2" as const,
+      stage: "design" as const,
       verificationPolicy: "strict" as const,
       contextPolicy: "normal" as const,
       referenceCategories: [],

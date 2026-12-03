@@ -205,7 +205,7 @@ export function renderF2ContractBlock(
    */
   builtSdkModules?: readonly string[] | null,
 ): string[] {
-  if (buildSpec?.previewPolicy === "fidelity3") return [];
+  if (buildSpec?.stage === "integrations") return [];
   const builtLines =
     builtSdkModules && builtSdkModules.length > 0
       ? [
@@ -258,7 +258,7 @@ export function renderGenerationProfileBlock(buildSpec: BuildSpec | null | undef
     ? `${buildSpec.stylePack} (with hints of ${buildSpec.stylePackSecondary})`
     : buildSpec.stylePack;
   const primaryAction = describeInitPrimaryAction(buildSpec.initBuildChoices);
-  const exclusions = buildSpec.generationMode === "init" && buildSpec.previewPolicy !== "fidelity3"
+  const exclusions = buildSpec.generationMode === "init" && buildSpec.stage !== "integrations"
     ? describeInitDossierExclusions(buildSpec.initBuildChoices) : "";
   const profileLines: string[] = [
     "## Generation Profile",
@@ -289,7 +289,7 @@ export function renderFileSurfaceBudgetBlock(params: {
   if (!buildSpec) return [];
   const simpleWebsite =
     buildSpec.buildIntent === "website" &&
-    buildSpec.previewPolicy === "fidelity2" &&
+    buildSpec.stage === "design" &&
     routeCount <= 3;
   const maxSurfaceFiles = simpleWebsite ? (routeCount <= 1 ? 8 : 12) : 14;
   return [
@@ -313,11 +313,11 @@ export function renderTier3IntegrationBlock(params: {
   const fileDerivedSpec = (tier3BuildSpec?.requirements.length ?? 0) > 0 ? tier3BuildSpec : null;
   const hasApprovedProviders = (approvedProviders?.length ?? 0) > 0;
   // ── Tier-3 Integration Build Plan (F3 only) ────────────────────────────
-  // When previewPolicy is fidelity3 we render the structured tier-3 spec
+  // When stage is fidelity3 we render the structured tier-3 spec
   // derived from the contracts. This block tells the F3 LLM exactly which
   // env keys are guaranteed present and what wiring steps to perform.
   if (
-    buildSpec?.previewPolicy !== "fidelity3" ||
+    buildSpec?.stage !== "integrations" ||
     (!fileDerivedSpec &&
       !hasApprovedProviders &&
       (!preGenerationContracts || preGenerationContracts.contracts.integrations.length === 0))
@@ -405,7 +405,7 @@ export function renderTier3IntegrationBlock(params: {
 // integration/env wiring guidance — it directly contradicts the F2 design
 // contract (`renderF2ContractBlock`), which forbids exactly these things.
 // Rendering both in the same prompt gives the LLM conflicting orders, so the
-// contracts block is gated to F3 (`previewPolicy === "fidelity3"`), mirroring
+// contracts block is gated to F3 (`stage === "integrations"`), mirroring
 // `renderTier3IntegrationBlock`. In F2 env keys stay parked in `env.example`
 // and are wired in F3 ("Bygg integrationer"). See
 // `.cursor/rules/env-flow-f2-mute.mdc`.
@@ -414,7 +414,7 @@ export function renderPreGenerationContractsBlock(
   buildSpec?: BuildSpec | null | undefined,
 ): string[] {
   if (!preGenerationContracts) return [];
-  if (buildSpec?.previewPolicy !== "fidelity3") return [];
+  if (buildSpec?.stage !== "integrations") return [];
   const { contracts, unresolvedDecisions } = preGenerationContracts;
   const hasContractSignal =
     contracts.dataMode !== "none" ||

@@ -120,7 +120,7 @@ export function writeOrchestrationDynamicDump(pkg: GenerationInputPackage): void
     scaffoldId: pkg.resolvedScaffold?.id ?? null,
     buildSpecChangeScope: pkg.buildSpec.changeScope,
     buildSpecContextPolicy: pkg.buildSpec.contextPolicy,
-    buildSpecPreviewPolicy: pkg.buildSpec.previewPolicy,
+    buildSpecStage: pkg.buildSpec.stage,
     promptLength: pkg.userPrompt.length,
     engineSystemPromptLength: pkg.promptSize.total.chars,
     engineSystemPromptEstimatedTokens: pkg.promptSize.total.estimatedTokens,

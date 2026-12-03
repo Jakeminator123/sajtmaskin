@@ -11,6 +11,10 @@
 import type { InitBuildChoicesMeta } from "@/lib/builder/init-build-choices";
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { ScaffoldId } from "../scaffolds/types";
+import type { PreviewLifecycleStage } from "@/lib/gen/preview/env-local";
+
+/** Lifecycle stage: `design` (F2, default) or `integrations` (F3, explicit). */
+export type { PreviewLifecycleStage };
 
 export type BuildSpecGenerationMode = "init" | "followUp";
 
@@ -48,7 +52,6 @@ export type BuildSpecQualityTarget = "standard" | "premium" | "release-candidate
  * `medium` is a recorded no-op. Init-only.
  */
 export type BuildSpecComplexityHint = "simple" | "medium" | "complex";
-export type BuildSpecPreviewPolicy = "fidelity2" | "fidelity3";
 export type BuildSpecVerificationPolicy = "fast" | "standard" | "strict";
 export type BuildSpecContextPolicy = "light" | "normal" | "heavy";
 
@@ -138,7 +141,7 @@ export interface BuildSpec {
    */
   stylePackSecondary?: string | null;
   qualityTarget: BuildSpecQualityTarget;
-  previewPolicy: BuildSpecPreviewPolicy;
+  stage: PreviewLifecycleStage;
   verificationPolicy: BuildSpecVerificationPolicy;
   contextPolicy: BuildSpecContextPolicy;
   /**

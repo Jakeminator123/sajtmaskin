@@ -19,7 +19,7 @@ import type { FinalizePathPolicy } from "./types";
 export function resolveImageMaterializationLimit(buildSpec?: BuildSpec | null): number {
   if (!buildSpec) return 6;
   if (
-    buildSpec.previewPolicy === "fidelity3" ||
+    buildSpec.stage === "integrations" ||
     buildSpec.qualityTarget === "release-candidate"
   ) {
     return 8;

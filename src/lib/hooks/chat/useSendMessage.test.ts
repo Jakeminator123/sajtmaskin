@@ -472,7 +472,7 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
   // `sendMessage(..., { lifecycleStageOverride: "integrations", ... })`, and
   // the request body must actually carry `meta.lifecycleStage: "integrations"`
   // + `meta.parentVersionId` for the server (`parseChatRequestMeta.ts` →
-  // `orchestrate.ts` → `buildSpec.previewPolicy: "fidelity3"`) to route the
+  // `orchestrate.ts` → `buildSpec.stage: "integrations"`) to route the
   // stream into the F3 lane instead of silently defaulting to F2.
   it("forwards lifecycleStageOverride + parentVersionIdOverride as meta.lifecycleStage/parentVersionId (F3 'Bygg integrationer' kick)", async () => {
     fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {

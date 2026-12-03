@@ -141,7 +141,7 @@ describe("5-5 undantag — förmågor som bara är instruktioner hålls inte vid
       resolvedMode: "followUp",
       resolvedCapabilities: [],
       contractCapabilities: ["interactive-game"],
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(decision.capabilities).toEqual([]);
     expect(decision.restoredCapabilities).toEqual([]);
@@ -149,12 +149,12 @@ describe("5-5 undantag — förmågor som bara är instruktioner hålls inte vid
   });
 
   it("släpper den i båda lägena — den parkeras inte som en F2-mutad integration", () => {
-    for (const previewPolicy of ["fidelity2", "fidelity3", undefined] as const) {
+    for (const stage of ["design", "integrations", undefined] as const) {
       const decision = enforceFollowUpCapabilityFloor({
         resolvedMode: "followUp",
         resolvedCapabilities: ["hero"],
         contractCapabilities: ["Interactive-Game", "video-embed"],
-        previewPolicy,
+        stage,
       });
       expect(decision.capabilities).toEqual(["hero"]);
     }
@@ -191,7 +191,7 @@ describe("5-5 capabilities can-only-grow — filter + floor (proves the bug fix 
     const filtered = filterDossierCapabilitiesForPrompt({
       capabilities: ["contact-form"],
       prompt: "Byt knappfärgen till blå.",
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(filtered).not.toContain("contact-form"); // proves the filter drops it
 
@@ -199,7 +199,7 @@ describe("5-5 capabilities can-only-grow — filter + floor (proves the bug fix 
       resolvedMode: "followUp",
       resolvedCapabilities: filtered,
       contractCapabilities: ["contact-form"],
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(f2Decision.capabilities).not.toContain("contact-form"); // parked in F2
     expect(f2Decision.floorApplied).toBe(false);
@@ -208,7 +208,7 @@ describe("5-5 capabilities can-only-grow — filter + floor (proves the bug fix 
       resolvedMode: "followUp",
       resolvedCapabilities: [],
       contractCapabilities: ["contact-form"],
-      previewPolicy: "fidelity3",
+      stage: "integrations",
     });
     expect(f3Decision.capabilities).toContain("contact-form"); // restored in F3
     expect(f3Decision.floorApplied).toBe(true);
@@ -218,7 +218,7 @@ describe("5-5 capabilities can-only-grow — filter + floor (proves the bug fix 
     const filtered = filterDossierCapabilitiesForPrompt({
       capabilities: ["payments"],
       prompt: "Gör hero-rubriken större.",
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(filtered).not.toContain("payments");
 

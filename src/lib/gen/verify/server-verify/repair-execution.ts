@@ -16,7 +16,7 @@ import {
   buildExportableProject,
   chatUsesVerbatimRepo,
 } from "@/lib/gen/export/build-exportable-project";
-import type { BuildSpecPreviewPolicy } from "@/lib/gen/build-spec";
+import type { PreviewLifecycleStage } from "@/lib/gen/build-spec";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import {
   customerFormReplacementDrift,
@@ -140,11 +140,11 @@ export async function tryServerRepairLoop(params: {
   /** Distributed-lease owner id (Plan C). Undefined = legacy Set-only path. */
   runId?: string;
   /**
-   * Version preview policy (F2 `"fidelity2"` / F3 `"fidelity3"`). Threaded into
+   * Version preview policy (F2 `"design"` / F3 `"integrations"`). Threaded into
    * `runRepairLoop` so the deterministic import-repair only (re)introduces
    * tier-3 backend SDK imports in F3. Omitted → F2-safe.
    */
-  previewPolicy?: BuildSpecPreviewPolicy;
+  stage?: PreviewLifecycleStage;
   /**
    * #260 Codex P2 (forced build gate): the re-verify that spawned this loop was
    * intentionally build-originated (`forceBuildCheck`). OR this into the local
@@ -197,7 +197,7 @@ export async function tryServerRepairLoop(params: {
     jobFinishedAt,
     onRepairAvailable,
     runId,
-    previewPolicy,
+    stage,
     forceBuildGate = false,
     contextRetryUsed = false,
     repairDeadlineEpochMs,
@@ -367,7 +367,7 @@ export async function tryServerRepairLoop(params: {
       warnLog("engine", "Server repair would remove an explicitly preserved contact", { chatId, versionId, method });
       return { promoted: false };
     }
-    if (previewPolicy === "fidelity3" && f3Readiness) {
+    if (stage === "integrations" && f3Readiness) {
       const repairedFilesJson = JSON.stringify(repairedFiles);
       const repairedRevision = resolveSnapshotFilesRevision({
         filesJson: repairedFilesJson,
@@ -546,7 +546,7 @@ export async function tryServerRepairLoop(params: {
           checks: resolveSameSignalGateChecks({
             originFailedChecks: failedOutputs.map((output) => output.check),
             buildOriginated,
-            previewPolicy,
+            stage,
           }),
           verifyDeadlineEpochMs,
         }),
@@ -718,7 +718,7 @@ export async function tryServerRepairLoop(params: {
   loopResult = await runRepairLoop({
     initialContent,
     chatId,
-    previewPolicy,
+    stage,
     verbatimRepo: repairVerbatimRepo,
     failedOutputs,
     contextLines: repairLogContext.contextLines,

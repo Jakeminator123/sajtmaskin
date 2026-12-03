@@ -16,7 +16,7 @@ export interface ScaffoldRouteContract {
 export interface GenerationValidateContract {
   requiredRoutePaths: string[];
   requiredFiles: string[];
-  previewPolicy: BuildSpec["previewPolicy"];
+  stage: BuildSpec["stage"];
   verificationPolicy: BuildSpec["verificationPolicy"];
   qualityTarget: BuildSpec["qualityTarget"];
 }
@@ -58,7 +58,7 @@ export function buildOrchestrationContract(params: {
     generationToValidate: {
       requiredRoutePaths,
       requiredFiles: ["app/layout.tsx", "app/page.tsx"],
-      previewPolicy: buildSpec.previewPolicy,
+      stage: buildSpec.stage,
       verificationPolicy: buildSpec.verificationPolicy,
       qualityTarget: buildSpec.qualityTarget,
     },

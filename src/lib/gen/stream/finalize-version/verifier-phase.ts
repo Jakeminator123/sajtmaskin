@@ -180,10 +180,10 @@ export async function runVerifierPhase(params: {
   try {
     // The stage rides along on every pass below: the review must judge a
     // design preview by the design contract (labelled demo flows are expected).
-    const previewPolicy = params.buildSpec?.previewPolicy;
+    const stage = params.buildSpec?.stage;
     const rawFindings = await runVerifierPass(contentForVersion, {
       resolvedTier: verifierTier,
-      previewPolicy,
+      stage,
       protectedContacts: params.protectedContacts,
     });
     devLogAppend("in-progress", {
@@ -229,7 +229,7 @@ export async function runVerifierPhase(params: {
     // `rawFindings` stays untouched above so the devLog keeps the true
     // pre-policy counts.
     const policyFindings = suppressTier3StrippedImportFindings(rawFindings, {
-      previewPolicy: params.buildSpec?.previewPolicy,
+      stage: params.buildSpec?.stage,
     });
 
     let findings = policyFindings;
@@ -246,7 +246,7 @@ export async function runVerifierPhase(params: {
           const repair = runDeterministicImportRepair(
             contentForVersion,
             diagnostics,
-            { previewPolicy: params.buildSpec?.previewPolicy },
+            { stage: params.buildSpec?.stage },
           );
           const candidate = repair.fixed ? await prepareCandidate(repair.content, "mechanical") : null;
           if (candidate && !candidate.preflightRegressed) {
@@ -393,12 +393,12 @@ export async function runVerifierPhase(params: {
       const timeout = setTimeout(() => abort.abort(), resolveVerifierRerunTimeoutMs());
       try {
         const confirmation = await runVerifierPass(contentForVersion, {
-          resolvedTier: verifierTier, abortSignal: abort.signal, previewPolicy,
+          resolvedTier: verifierTier, abortSignal: abort.signal, stage,
           protectedContacts: params.protectedContacts,
         });
         verifierBlockingFindings = didVerifierLlmComplete(confirmation)
           ? dropResolvedVerifierFindings(
-              suppressTier3StrippedImportFindings(confirmation, { previewPolicy: params.buildSpec?.previewPolicy }).blocking,
+              suppressTier3StrippedImportFindings(confirmation, { stage: params.buildSpec?.stage }).blocking,
               parseCodeProject(contentForVersion).files,
               { classes: ["package-json"] },
             ).kept
@@ -491,7 +491,7 @@ export async function runVerifierPhase(params: {
             const rerunPass = await runVerifierPass(candidate.content, {
               resolvedTier: verifierTier,
               abortSignal: rerunAbort.signal,
-              previewPolicy,
+              stage,
               protectedContacts: params.protectedContacts,
             });
             // Provider/timeout/invalid structured output used to return only
@@ -511,7 +511,7 @@ export async function runVerifierPhase(params: {
               // same fail-closed path as a thrown rerun.
             } else {
               const rerunRaw = suppressTier3StrippedImportFindings(rerunPass, {
-                previewPolicy: params.buildSpec?.previewPolicy,
+                stage: params.buildSpec?.stage,
               });
               const rerunStale = dropResolvedVerifierFindings(
                 rerunRaw.blocking,
@@ -648,7 +648,7 @@ export async function runVerifierPhase(params: {
           fixerImproved,
           severity: classifyVerifierFindingSeverity(
             verifierBlockingFindings,
-            params.buildSpec?.previewPolicy,
+            params.buildSpec?.stage,
           ),
         });
       } catch (verifierFixErr) {
@@ -677,7 +677,7 @@ export async function runVerifierPhase(params: {
           fixerImproved: false,
           severity: classifyVerifierFindingSeverity(
             verifierBlockingFindings,
-            params.buildSpec?.previewPolicy,
+            params.buildSpec?.stage,
           ),
         });
       }

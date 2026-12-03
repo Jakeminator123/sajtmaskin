@@ -17,7 +17,7 @@ import type {
   BuildSpecCapabilityFlags,
   BuildSpecChangeScope,
   BuildSpecGenerationMode,
-  BuildSpecPreviewPolicy,
+  PreviewLifecycleStage,
 } from "./types";
 
 export function deriveReferenceCategories(
@@ -76,9 +76,9 @@ export function deriveForbiddenPatterns(params: {
   buildIntent: BuildIntent;
   generationMode: BuildSpecGenerationMode;
   changeScope: BuildSpecChangeScope;
-  previewPolicy: BuildSpecPreviewPolicy;
+  stage: PreviewLifecycleStage;
 }): string[] {
-  const { buildIntent, generationMode, changeScope, previewPolicy } = params;
+  const { buildIntent, generationMode, changeScope, stage } = params;
   const patterns = new Set<string>([
     "leave_bracket_placeholders",
     "compat_preview_primary",
@@ -90,7 +90,7 @@ export function deriveForbiddenPatterns(params: {
   if (generationMode === "followUp" && changeScope !== "redesign") {
     patterns.add("unrequested_full_redesign");
   }
-  if (previewPolicy === "fidelity2") {
+  if (stage === "design") {
     patterns.add("require_full_build_verification");
   }
   if (changeScope === "copy") {

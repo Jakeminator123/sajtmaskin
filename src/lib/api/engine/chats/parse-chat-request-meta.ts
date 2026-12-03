@@ -86,7 +86,7 @@ export interface ParsedChatRequestMeta {
   /**
    * F2/F3 lifecycle stage. `"integrations"` is set by the
    * `/finalize-design` route after Tier-3 readiness has passed; the
-   * stream pipeline propagates it to `BuildSpec.previewPolicyOverride`
+   * stream pipeline propagates it to `BuildSpec.stageOverride`
    * and to `engine_versions.lifecycle_stage`. Defaults to `"design"`.
    */
   lifecycleStage: "design" | "integrations";

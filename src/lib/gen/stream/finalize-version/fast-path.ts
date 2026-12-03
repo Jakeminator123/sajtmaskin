@@ -247,14 +247,14 @@ export async function runFinalizeFastPath(params: {
     chatId,
     model,
     resolvedTier,
-    previewPolicy: buildSpec?.previewPolicy,
+    stage: buildSpec?.stage,
     builtSdkModules,
     alreadyMechanicallyFixed,
     // Wave 3 consolidation: the warm-tsc pass now lives inside
     // `validateAndFix` and runs after esbuild reaches `passed`. F3 keeps
     // forcing it on so the integrations build always pays for the check.
     resolvedScaffold,
-    forceTsc: !skipWarmTsc && buildSpec?.previewPolicy === "fidelity3",
+    forceTsc: !skipWarmTsc && buildSpec?.stage === "integrations",
     skipWarmTsc,
     repairLedger,
     repairScopeId,
@@ -448,7 +448,7 @@ export async function runFinalizeFastPath(params: {
     repairPassIndex, onProgress, repairLedger, repairScopeId,
     contentForVersion: serializeProjectCandidateForVerifier(JSON.parse(preflightOutcome.filesJson) as CodeFile[]),
     runAutoFix: (content) =>
-      runAutoFix(content, { chatId, model, previewPolicy: buildSpec?.previewPolicy, builtSdkModules }),
+      runAutoFix(content, { chatId, model, stage: buildSpec?.stage, builtSdkModules }),
     prepareCandidate: async (repairedContent, source) => {
       const currentFiles = JSON.parse(preflightOutcome.filesJson) as CodeFile[];
       // The model sees env keys only. Never replace persisted env bytes with

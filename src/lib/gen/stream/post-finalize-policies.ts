@@ -96,7 +96,7 @@ export function shouldTriggerPostFinalizeServerVerify(params: {
 export function getPostFinalizeQualityGateChecks(
   buildSpec: BuildSpec | null | undefined,
 ): readonly QualityGateCheck[] {
-  if (buildSpec?.previewPolicy === "fidelity3") {
+  if (buildSpec?.stage === "integrations") {
     return INTEGRATIONS_BUILD_QUALITY_GATE_CHECKS;
   }
   return DESIGN_PREVIEW_QUALITY_GATE_CHECKS;
@@ -127,7 +127,7 @@ export type ServerVerifyDecision = {
  * Decide whether to run async server-verify after finalize.
  *
  * Simplified 2026-04: the post-finalize verify lane is now driven primarily
- * by `previewPolicy === "fidelity3"`. F2 generations skip the async verify
+ * by `stage === "integrations"`. F2 generations skip the async verify
  * unless this is a repair pass or a verifier blocker exists. The earlier
  * multi-OR signal heuristic (buildIntent/app, contextPolicy/heavy,
  * changeScope/integration etc.) was redundant once F3 became an explicit
@@ -188,7 +188,7 @@ export function resolvePostFinalizeServerVerifyDecision(params: {
 
   // F3 (integrations/ReleaseGate) and any repair pass always run the server
   // verify lane — their contracts are unchanged by the F2 single-lane fix.
-  if (buildSpec.previewPolicy === "fidelity3" || repairPassIndex > 0) {
+  if (buildSpec.stage === "integrations" || repairPassIndex > 0) {
     return { run: true, reason: "policy_match" };
   }
 
@@ -198,7 +198,7 @@ export function resolvePostFinalizeServerVerifyDecision(params: {
   // Counted hard preflight errors (rare in F2, since real blockers usually set
   // previewBlocked/verificationBlocked handled above) still fall through so the
   // server lane can surface them.
-  const isFidelity2Design = buildSpec.previewPolicy === "fidelity2";
+  const isFidelity2Design = buildSpec.stage === "design";
   const hasBlockingPreflightErrors =
     preflightErrorCount !== null && preflightErrorCount > 0;
   if (isFidelity2Design && !hasBlockingPreflightErrors) {

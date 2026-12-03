@@ -251,7 +251,7 @@ export async function runFinalizePreflight({
           // Thread the version's real policy: with `undefined` the tier-3 SDK
           // guard in the autofix pipeline treats the project as F2 and can
           // strip genuine integration imports from an F3 (fidelity3) build.
-          previewPolicy: buildSpec?.previewPolicy,
+          stage: buildSpec?.stage,
           // A Design follow-up on an integration version keeps the SDK
           // imports the base version already built.
           builtSdkModules: collectBuiltTier3SdkModules(previousFiles ?? []),

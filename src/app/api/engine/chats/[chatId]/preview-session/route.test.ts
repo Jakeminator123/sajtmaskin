@@ -134,7 +134,7 @@ describe("POST preview-session (engine)", () => {
       project_id: "proj_1",
       orchestration_snapshot: {
         buildSpec: {
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
         },
       },
@@ -362,7 +362,7 @@ describe("POST preview-session (engine)", () => {
       expect.objectContaining({
         chatId: "chat_1",
         appProjectId: "proj_1",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         versionIdForSession: "ver_1",
         skipRepair: true,

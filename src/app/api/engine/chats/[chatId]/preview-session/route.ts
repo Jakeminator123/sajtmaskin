@@ -4,6 +4,7 @@ import { withRateLimit } from "@/lib/rate-limit";
 import { getPreferredVersion, getLatestVersion, type Version } from "@/lib/db/chat-repository-pg";
 import { getEngineChatByIdForRequest, getEngineVersionForChatByIdForRequest } from "@/lib/tenant";
 import { httpStatusForPreviewSessionFailure } from "@/lib/gen/preview/preview-errors";
+import { isPreviewLifecycleStage, normalizeStoredBuildSpec } from "@/lib/gen/build-spec/normalize-stored";
 import { ensureVersionPreview, persistVersionPreviewOutcome } from "@/lib/gen/preview/ensure-version-preview";
 import { isTier2PreviewConfigured, TIER2_PREVIEW_SETUP_HINT } from "@/lib/gen/preview/tier2-config";
 
@@ -94,17 +95,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
         versionRow = scoped.version;
       }
 
-      const persistedBuildSpec =
-        chat.orchestration_snapshot &&
-        typeof chat.orchestration_snapshot === "object" &&
-        (chat.orchestration_snapshot as Record<string, unknown>).buildSpec &&
-        typeof (chat.orchestration_snapshot as Record<string, unknown>).buildSpec === "object"
-          ? ((chat.orchestration_snapshot as Record<string, unknown>).buildSpec as Record<string, unknown>)
-          : null;
-      const previewPolicy =
-        persistedBuildSpec?.previewPolicy === "fidelity2" || persistedBuildSpec?.previewPolicy === "fidelity3"
-          ? persistedBuildSpec.previewPolicy
-          : null;
+      const persistedBuildSpec = normalizeStoredBuildSpec(
+        chat.orchestration_snapshot && typeof chat.orchestration_snapshot === "object"
+          ? (chat.orchestration_snapshot as Record<string, unknown>).buildSpec
+          : null,
+      );
+      const storedStage = persistedBuildSpec?.stage;
+      const stage = isPreviewLifecycleStage(storedStage) ? storedStage : null;
       const verificationPolicy =
         persistedBuildSpec?.verificationPolicy === "fast" ||
         persistedBuildSpec?.verificationPolicy === "standard" ||
@@ -115,7 +112,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ chatId: string
       const outcome = await ensureVersionPreview({
         chat: { id: chatId, project_id: chat.project_id ?? null },
         version: versionRow,
-        policy: { previewPolicy, verificationPolicy },
+        policy: { stage, verificationPolicy },
         forceRestart: parsed.data.forceRestart === true,
       });
       if (!outcome.ok) {

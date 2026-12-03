@@ -216,7 +216,7 @@ export interface OrchestrationInput {
   isFirstCodeGeneration?: boolean;
   /**
    * F2/F3 lifecycle stage. `"integrations"` triggers F3:
-   * `BuildSpec.previewPolicyOverride: "fidelity3"` and the dynamic
+   * `BuildSpec.stageOverride: "integrations"` and the dynamic
    * context block `## Tier-3 Integration Build Plan` is rendered.
    * Defaults to `"design"` (F2) when unset.
    */

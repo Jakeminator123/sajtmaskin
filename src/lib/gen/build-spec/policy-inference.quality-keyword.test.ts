@@ -4,7 +4,7 @@ import type { RoutePlan } from "../route-plan";
 import { inferQualityTarget } from "./policy-inference";
 import type {
   BuildSpecGenerationMode,
-  BuildSpecPreviewPolicy,
+  PreviewLifecycleStage,
   RouteRealizationPolicy,
 } from "./types";
 
@@ -41,7 +41,7 @@ const fullRouteRealization: RouteRealizationPolicy = {
 function inferQualityForPrompt(params: {
   prompt: string;
   generationMode?: BuildSpecGenerationMode;
-  previewPolicy?: BuildSpecPreviewPolicy;
+  stage?: PreviewLifecycleStage;
 }) {
   return inferQualityTarget({
     prompt: params.prompt,
@@ -51,7 +51,7 @@ function inferQualityForPrompt(params: {
     routePlan: singleRoutePlan,
     routeRealization: fullRouteRealization,
     preGenerationContracts: emptyContracts,
-    previewPolicy: params.previewPolicy ?? "fidelity2",
+    stage: params.stage ?? "design",
   });
 }
 
@@ -89,7 +89,7 @@ describe("inferQualityTarget prompt keyword promotion", () => {
     expect(
       inferQualityForPrompt({
         prompt: "Bygg en snygg landing page",
-        previewPolicy: "fidelity3",
+        stage: "integrations",
       }),
     ).toBe("release-candidate");
   });

@@ -36,7 +36,7 @@ function formWithoutAction(demoOnly: boolean) {
 
 describe("SM-060 fake_form in designläge", () => {
   it("ber generatorn i F2 att märka demoformulär med data-demo-only", () => {
-    const f2 = { previewPolicy: "fidelity2" } as BuildSpec;
+    const f2 = { stage: "design" } as BuildSpec;
     const block = renderF2ContractBlock(f2).join("\n");
 
     expect(block).toContain("data-demo-only");
@@ -44,7 +44,7 @@ describe("SM-060 fake_form in designläge", () => {
   });
 
   it("ber inte F3 att märka formulär som demo", () => {
-    const f3 = { previewPolicy: "fidelity3" } as BuildSpec;
+    const f3 = { stage: "integrations" } as BuildSpec;
     expect(renderF2ContractBlock(f3).join("\n")).not.toContain("data-demo-only");
   });
 

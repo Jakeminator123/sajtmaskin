@@ -56,7 +56,7 @@ describe("resolveOrchestrationBase importedRepoMode (v0-template / ZIP follow-up
     expect(base.scaffoldContext).toBeUndefined();
     // Route plan / BuildSpec still resolve for the follow-up.
     expect(base.routePlan.routes.length).toBeGreaterThan(0);
-    expect(base.buildSpec.previewPolicy).toBe("fidelity2");
+    expect(base.buildSpec.stage).toBe("design");
   });
 
   it("neutralizes a persisted scaffold id pinned by older buggy follow-ups", async () => {

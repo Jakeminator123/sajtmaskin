@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { BuildSpecPreviewPolicy } from "@/lib/gen/build-spec";
+import type { PreviewLifecycleStage } from "@/lib/gen/build-spec";
 
 // The LLM fixer is mocked so the loop never makes a real model call — we
 // control exactly what "the LLM returned" and assert how the post-LLM
@@ -82,7 +82,7 @@ const unrelatedGateFailure = {
 
 async function runLoopCapturingPromotedContent(opts: {
   initialContent: string;
-  previewPolicy: BuildSpecPreviewPolicy;
+  stage: PreviewLifecycleStage;
   failedOutputs: Array<{ check: string; exitCode: number; output: string }>;
   maxLlmPasses: number;
   promoteOn: RepairMethod;
@@ -90,7 +90,7 @@ async function runLoopCapturingPromotedContent(opts: {
   let promotedContent: string | null = null;
   const result = await runRepairLoop<{ captured: true }>({
     initialContent: opts.initialContent,
-    previewPolicy: opts.previewPolicy,
+    stage: opts.stage,
     failedOutputs: opts.failedOutputs,
     contextLines: [],
     maxLlmPasses: opts.maxLlmPasses,
@@ -120,7 +120,7 @@ describe("runRepairLoop — F2/F3 SDK-guard policy (Codex P1)", () => {
     it("F3: preserves valid tier-3 backend SDK imports through the initial autofix", async () => {
       const { promotedContent, method } = await runLoopCapturingPromotedContent({
         initialContent: integrationsProject,
-        previewPolicy: "fidelity3",
+        stage: "integrations",
         failedOutputs: [unrelatedGateFailure],
         maxLlmPasses: 2,
         promoteOn: "deterministic",
@@ -138,7 +138,7 @@ describe("runRepairLoop — F2/F3 SDK-guard policy (Codex P1)", () => {
     it("F2: still strips tier-3 backend SDK imports in the initial autofix", async () => {
       const { promotedContent, method } = await runLoopCapturingPromotedContent({
         initialContent: integrationsProject,
-        previewPolicy: "fidelity2",
+        stage: "design",
         failedOutputs: [unrelatedGateFailure],
         maxLlmPasses: 2,
         promoteOn: "deterministic",
@@ -195,7 +195,7 @@ export default function Checkout() {
 
       const { promotedContent, method } = await runLoopCapturingPromotedContent({
         initialContent: brokenInitial,
-        previewPolicy: "fidelity3",
+        stage: "integrations",
         failedOutputs: [brokenSyntaxFailure],
         maxLlmPasses: 1,
         promoteOn: "llm",
@@ -212,7 +212,7 @@ export default function Checkout() {
 
       const { promotedContent, method } = await runLoopCapturingPromotedContent({
         initialContent: brokenInitial,
-        previewPolicy: "fidelity2",
+        stage: "design",
         failedOutputs: [brokenSyntaxFailure],
         maxLlmPasses: 1,
         promoteOn: "llm",

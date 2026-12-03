@@ -854,7 +854,7 @@ export const engineVersions = pgTable(
      *   - `"design"` (default) — F2 design preview row.
      *   - `"integrations"` — F3 row produced by `/finalize-design`.
      *
-     * Derived at row insertion time from `BuildSpec.previewPolicy`, or set
+     * Derived at row insertion time from `BuildSpec.stage`, or set
      * explicitly by the deterministic exact-file F3 fork. Stored directly so
      * deploy-readiness queries don't need to re-read orchestration state.
      */

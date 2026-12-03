@@ -10,7 +10,7 @@ function spec(partial: Partial<BuildSpec> & Pick<BuildSpec, "changeScope" | "con
     routePlanSummary: "prompt:one-page:/",
     stylePack: "brand-led",
     qualityTarget: "standard",
-    previewPolicy: "fidelity2",
+    stage: "design",
     verificationPolicy: "fast",
     referenceCategories: [],
     forbiddenPatterns: [],

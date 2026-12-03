@@ -1,7 +1,7 @@
 import { RepairLedger, resolveLlmRepairConfig, runLlmRepairGate } from "./llm-repair-gate";
 import { runAutoFix } from "./pipeline";
 import { runDeterministicImportRepair } from "./deterministic-import-repair";
-import type { BuildSpecPreviewPolicy } from "@/lib/gen/build-spec";
+import type { PreviewLifecycleStage } from "@/lib/gen/build-spec";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { incEarlyStop, recordPhaseDuration } from "@/lib/observability/metrics";
@@ -72,7 +72,7 @@ export interface ValidateAndFixOptions {
   resolvedTier?: CanonicalModelId;
   onProgress?: ValidateFixProgressCallback;
   fixBudgetMs?: number;
-  previewPolicy?: BuildSpecPreviewPolicy;
+  stage?: PreviewLifecycleStage;
   /** Built SDK modules of the base version; the Design guard keeps them. */
   builtSdkModules?: readonly string[];
   alreadyMechanicallyFixed?: boolean;
@@ -121,7 +121,7 @@ async function runWarmTscPass(
     chatId: string;
     model: string;
     resolvedTier?: CanonicalModelId;
-    previewPolicy?: BuildSpecPreviewPolicy;
+    stage?: PreviewLifecycleStage;
     builtSdkModules?: readonly string[];
     resolvedScaffold?: ScaffoldManifest | null;
     forceTsc?: boolean;
@@ -248,7 +248,7 @@ async function runWarmTscPass(
       const importRepair = runDeterministicImportRepair(
         contentForVersion,
         result.diagnostics.map((d) => ({ file: d.filePath, message: d.message })),
-        { previewPolicy: opts.previewPolicy },
+        { stage: opts.stage },
       );
       if (importRepair.fixed) {
         devLogAppend("in-progress", {
@@ -337,7 +337,7 @@ async function runWarmTscPass(
         const reFixed = await runAutoFix(repaired.fixedContent, {
           chatId: opts.chatId,
           model: opts.model,
-          previewPolicy: opts.previewPolicy,
+          stage: opts.stage,
           builtSdkModules: opts.builtSdkModules,
         });
         if (!isBudgetExceeded(opts.budgetDeadline)) {
@@ -466,7 +466,7 @@ async function validateAndFixInner(
       const preFixResult = await runAutoFix(content, {
         chatId: opts.chatId,
         model: opts.model,
-        previewPolicy: opts.previewPolicy,
+        stage: opts.stage,
         builtSdkModules: opts.builtSdkModules,
       });
       currentContent = preFixResult.fixedContent;
@@ -560,7 +560,7 @@ async function validateAndFixInner(
               chatId: opts.chatId,
               model: opts.model,
               resolvedTier: opts.resolvedTier,
-              previewPolicy: opts.previewPolicy,
+              stage: opts.stage,
               builtSdkModules: opts.builtSdkModules,
               resolvedScaffold: opts.resolvedScaffold,
               forceTsc: opts.forceTsc,
@@ -721,7 +721,7 @@ async function validateAndFixInner(
         const reFixed = await runAutoFix(fixerResult.fixedContent, {
           chatId: opts.chatId,
           model: opts.model,
-          previewPolicy: opts.previewPolicy,
+          stage: opts.stage,
           builtSdkModules: opts.builtSdkModules,
         });
         currentContent = reFixed.fixedContent;
@@ -774,7 +774,7 @@ async function validateAndFixInner(
                 chatId: opts.chatId,
                 model: opts.model,
                 resolvedTier: opts.resolvedTier,
-                previewPolicy: opts.previewPolicy,
+                stage: opts.stage,
                 builtSdkModules: opts.builtSdkModules,
                 resolvedScaffold: opts.resolvedScaffold,
                 forceTsc: opts.forceTsc,

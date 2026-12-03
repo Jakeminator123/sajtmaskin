@@ -20,7 +20,7 @@ function baseSnapshot(): Record<string, unknown> {
     previewSessionId: "preview_sess_1",
     buildSpec: {
       qualityTarget: "premium",
-      previewPolicy: "fidelity2",
+      stage: "design",
     },
     briefSummary: {
       projectTitle: "Hotel Solskenet",

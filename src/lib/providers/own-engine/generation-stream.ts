@@ -464,7 +464,7 @@ export function createOwnEngineGenerationStream(
 
         const hasOnlyIntegrationToolCalls =
           toolCalls.length > 0 && toolCalls.every((name) => toolOnlyIntegrationTools.has(name));
-        const isF3Round = buildSpec.previewPolicy === "fidelity3";
+        const isF3Round = buildSpec.stage === "integrations";
         // Bugbot HIGH (PR #383): a completely SILENT F3 round — zero tool
         // calls AND zero code (the prod "Model produced no text events"
         // case, and any approval round where the model answers empty even
@@ -585,7 +585,7 @@ export function createOwnEngineGenerationStream(
 
         // C1/C3 (empty-output tool feedback, prod chat e298da50): the F3
         // branch above already owns "zero surviving tool calls" via
-        // `isSilentF3NoCode`, so this only fires for F2 (or a `previewPolicy`
+        // `isSilentF3NoCode`, so this only fires for F2 (or a `stage`
         // that never entered F3 at all) — exactly the reported bug, where
         // free chat text like "Bygg integrationer nu" runs the default F2
         // lane and a malformed suggestIntegration call gets dropped silently.
@@ -834,7 +834,7 @@ export function createOwnEngineGenerationStream(
                       malformedIntegrationToolCallCount += 1;
                     },
                     lifecycleStage:
-                      buildSpec.previewPolicy === "fidelity3" ? "integrations" : "design",
+                      buildSpec.stage === "integrations" ? "integrations" : "design",
                   },
                   toolData,
                 );

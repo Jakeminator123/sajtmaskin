@@ -418,8 +418,8 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
     // F3) AND the post-repair gate lane (#291 Codex P1): an F3 repair is always
     // re-gated on the full integrations lane so a preserved/re-added backend SDK
     // import cannot be promoted after tsc-only.
-    const previewPolicy =
-      scopedVersion.version.lifecycle_stage === "integrations" ? "fidelity3" : "fidelity2";
+    const stage =
+      scopedVersion.version.lifecycle_stage === "integrations" ? "integrations" : "design";
 
     async function promoteIfPostRepairGatePasses(params: {
       projectContent: string;
@@ -534,7 +534,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
         checks: resolveSameSignalGateChecks({
           originFailedChecks: gateFailures.map((failure) => failure.check),
           buildOriginated: reverifyForceBuildCheck,
-          previewPolicy,
+          stage,
         }),
         verifyDeadlineEpochMs,
       });
@@ -672,7 +672,7 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       chatId,
       // F2/F3 gate for the deterministic import-repair pre-pass: tier-3 backend
       // SDK imports (stripe/Clerk-server) are only (re)introduced in F3.
-      previewPolicy,
+      stage,
       verbatimRepo,
       failedOutputs: normalizedFailures,
       contextLines: gateErrorLines,

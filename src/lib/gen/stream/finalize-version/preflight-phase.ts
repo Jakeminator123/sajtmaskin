@@ -217,7 +217,7 @@ export async function runPreflightPhase(params: {
       chatId,
       resolvedTier,
       partialFileIssues: issues,
-      previewPolicy: buildSpec?.previewPolicy,
+      stage: buildSpec?.stage,
       builtSdkModules: collectBuiltTier3SdkModules(previousFiles ?? []),
       repairLedger,
       repairScopeId,
@@ -306,7 +306,7 @@ export async function runPreflightPhase(params: {
   }
 
   const envLifecycleStage: "design" | "integrations" =
-    buildSpec?.previewPolicy === "fidelity3" ? "integrations" : "design";
+    buildSpec?.stage === "integrations" ? "integrations" : "design";
   // This scope owns both persisted env artifacts: the visible `env.example`
   // and the pipeline-authored `.env.local` needed by preflight verification.
   // Follow-up rounds often have an empty this-round dossier pick (visual
@@ -448,7 +448,7 @@ export async function runPreflightPhase(params: {
       chatId,
       resolvedTier,
       partialFileIssues,
-      previewPolicy: buildSpec?.previewPolicy,
+      stage: buildSpec?.stage,
       builtSdkModules: collectBuiltTier3SdkModules(previousFiles ?? []),
       repairLedger,
       repairScopeId,

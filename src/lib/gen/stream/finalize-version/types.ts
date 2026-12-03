@@ -106,7 +106,7 @@ export interface FinalizeParams {
   /**
    * F3 only: id of the F2 design version this build is forked from.
    * Stored on the new `engine_versions` row as `parent_version_id`.
-   * Set by the `/finalize-design` flow; ignored when `buildSpec.previewPolicy`
+   * Set by the `/finalize-design` flow; ignored when `buildSpec.stage`
    * is not `fidelity3`.
    */
   lifecycleParentVersionId?: string | null;

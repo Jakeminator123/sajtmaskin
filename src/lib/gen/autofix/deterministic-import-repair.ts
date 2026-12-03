@@ -79,7 +79,7 @@ import {
   isGuardablePath,
 } from "./rules/import-binding-ast";
 import type { FixEntry } from "./types";
-import type { BuildSpecPreviewPolicy } from "@/lib/gen/build-spec";
+import type { PreviewLifecycleStage } from "@/lib/gen/build-spec";
 
 // TS2304 ("Cannot find name 'X'.") and TS2552 (the "...Did you mean 'Y'?"
 // spelling-suggestion variant) are distinct tsc codes that the known-import
@@ -152,11 +152,11 @@ export interface DeterministicImportRepairResult {
 export interface DeterministicImportRepairOptions {
   /**
    * The version's preview policy. Tier-3 backend SDK imports (stripe, Clerk
-   * server, …) are only re-introduced when `"fidelity3"` (F3). In F2 / unknown
+   * server, …) are only re-introduced when `"integrations"` (F3). In F2 / unknown
    * they stay residual so the F2/F3 contract is never violated by a silent
    * deterministic promotion. Defaults to F2-safe behaviour.
    */
-  previewPolicy?: BuildSpecPreviewPolicy;
+  stage?: PreviewLifecycleStage;
 }
 
 function toPosixPath(value: string): string {
@@ -358,7 +358,7 @@ export function runDeterministicImportRepair(
 ): DeterministicImportRepairResult {
   // F3 (integrations build) is the only stage allowed to (re)introduce tier-3
   // backend SDK imports. F2 / unknown → keep them residual (P1 contract guard).
-  const allowTier3 = options.previewPolicy === "fidelity3";
+  const allowTier3 = options.stage === "integrations";
   // Bucket diagnostics by the fixer they drive.
   const ts2304Diagnostics: DeterministicImportRepairDiagnostic[] = [];
   const cannotFindNamesByFile = new Map<string, Set<string>>();

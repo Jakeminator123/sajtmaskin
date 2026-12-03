@@ -38,7 +38,7 @@ export interface DossierCapabilityPromptFilterResult {
 export function filterDossierCapabilitiesForPrompt(params: {
   capabilities: string[];
   prompt: string;
-  previewPolicy: BuildSpec["previewPolicy"];
+  stage: BuildSpec["stage"];
 }): string[] {
   return filterDossierCapabilitiesForPromptWithMutes(params).capabilities;
 }
@@ -48,7 +48,7 @@ export function filterDossierCapabilitiesForPromptWithMutes(params: {
   /** The user selected these registry-backed capabilities directly. */
   explicitCapabilities?: string[];
   prompt: string;
-  previewPolicy: BuildSpec["previewPolicy"];
+  stage: BuildSpec["stage"];
 }): DossierCapabilityPromptFilterResult {
   const f2MutedIntegrationCapabilities = getF2MutedIntegrationCapabilities();
   const mutedCapabilities: string[] = [];
@@ -76,7 +76,7 @@ export function filterDossierCapabilitiesForPromptWithMutes(params: {
     // now strictly F3; F2 renders the form as a visual mockup (see the F2
     // contract's Forms guidance in `session-contracts.ts`).
     if (
-      params.previewPolicy !== "fidelity3" &&
+      params.stage !== "integrations" &&
       f2MutedIntegrationCapabilities.has(capability)
     ) {
       mutedCapabilities.push(capability);

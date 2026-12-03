@@ -18,7 +18,7 @@ export type {
   BuildSpecComplexityHint,
   BuildSpecContextPolicy,
   BuildSpecGenerationMode,
-  BuildSpecPreviewPolicy,
+  PreviewLifecycleStage,
   BuildSpecQualityTarget,
   BuildSpecTokenBudgets,
   BuildSpecVerificationPolicy,

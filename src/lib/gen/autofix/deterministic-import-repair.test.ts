@@ -104,7 +104,7 @@ export default clerkMiddleware((auth, req) => {
     const result = runDeterministicImportRepair(
       stripeContent,
       [diag(STRIPE_ROUTE, "Cannot find name 'Stripe'. Did you mean 'stripe'?")],
-      { previewPolicy: "fidelity3" },
+      { stage: "integrations" },
     );
 
     expect(result.fixed).toBe(true);
@@ -134,7 +134,7 @@ export default clerkMiddleware((auth, req) => {
         diag(STRIPE_ROUTE, "Cannot find name 'Stripe'. Did you mean 'stripe'?"),
         diag("components/pricing.tsx", "Cannot find name 'Stripe'."),
       ],
-      { previewPolicy: "fidelity3" },
+      { stage: "integrations" },
     );
 
     expect(result.fixed).toBe(true);
@@ -159,7 +159,7 @@ export default clerkMiddleware((auth, req) => {
     const result = runDeterministicImportRepair(
       resendContent,
       [diag(RESEND_ROUTE, "Cannot find name 'Resend'. Did you mean 'resend'?")],
-      { previewPolicy: "fidelity3" },
+      { stage: "integrations" },
     );
 
     expect(result.fixed).toBe(true);
@@ -170,7 +170,7 @@ export default clerkMiddleware((auth, req) => {
   it("leaves Resend residual in F2 and reports the tier-3 gate in the telemetry summary", () => {
     const result = runDeterministicImportRepair(resendContent, [
       diag(RESEND_ROUTE, "Cannot find name 'Resend'."),
-    ]); // no previewPolicy → F2-safe default
+    ]); // no stage → F2-safe default
 
     expect(result.fixed).toBe(false);
     expect(result.content).not.toContain('from "resend"');
@@ -246,7 +246,7 @@ export function IconList() {
         diag(CLERK_MW, "Cannot find name 'clerkMiddleware'."),
         diag(CLERK_MW, "Cannot find name 'createRouteMatcher'."),
       ],
-      { previewPolicy: "fidelity3" },
+      { stage: "integrations" },
     );
 
     expect(result.fixed).toBe(true);
@@ -258,7 +258,7 @@ export function IconList() {
     // an F2 design-preview promote silently with a forbidden backend import.
     const stripeF2 = runDeterministicImportRepair(stripeContent, [
       diag(STRIPE_ROUTE, "Cannot find name 'Stripe'. Did you mean 'stripe'?"),
-    ]); // no previewPolicy → F2-safe default
+    ]); // no stage → F2-safe default
     expect(stripeF2.fixed).toBe(false);
     expect(stripeF2.handledCodes).toEqual([]);
     expect(stripeF2.content).not.toContain('import Stripe from "stripe"');
@@ -269,7 +269,7 @@ export function IconList() {
         diag(CLERK_MW, "Cannot find name 'clerkMiddleware'."),
         diag(CLERK_MW, "Cannot find name 'createRouteMatcher'."),
       ],
-      { previewPolicy: "fidelity2" },
+      { stage: "design" },
     );
     expect(clerkF2.fixed).toBe(false);
     expect(clerkF2.content).not.toContain('from "@clerk/nextjs/server"');
@@ -284,8 +284,8 @@ export function IconList() {
     );
     const diagnostics = [diag("app/page.tsx", "Cannot find name 'Card'.")];
 
-    for (const previewPolicy of ["fidelity2", "fidelity3"] as const) {
-      const result = runDeterministicImportRepair(content, diagnostics, { previewPolicy });
+    for (const stage of ["design", "integrations"] as const) {
+      const result = runDeterministicImportRepair(content, diagnostics, { stage });
       expect(result.fixed).toBe(true);
       expect(result.content).toContain('import { Card } from "@/components/ui/card"');
     }

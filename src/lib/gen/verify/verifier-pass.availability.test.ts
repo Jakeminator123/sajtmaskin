@@ -210,19 +210,19 @@ describe("runVerifierPass LLM availability receipt", () => {
   });
 
   it.each([
-    { previewPolicy: "fidelity2", toaster: "vendored", files: APP_TOASTER_FILES },
-    { previewPolicy: "fidelity2", toaster: "direct", files: [APP_DIRECT_TOASTER] },
-    { previewPolicy: "fidelity3", toaster: "vendored", files: APP_TOASTER_FILES },
+    { stage: "design", toaster: "vendored", files: APP_TOASTER_FILES },
+    { stage: "design", toaster: "direct", files: [APP_DIRECT_TOASTER] },
+    { stage: "integrations", toaster: "vendored", files: APP_TOASTER_FILES },
   ])(
-    "replays misleading delivery findings in $previewPolicy with $toaster Toaster and reports unresolved findings",
-    async ({ previewPolicy, files }) => {
+    "replays misleading delivery findings in $stage with $toaster Toaster and reports unresolved findings",
+    async ({ stage, files }) => {
       generateObject.mockResolvedValueOnce({
         object: { blocking: [DEMO_DELIVERY, BROKEN_DELIVERY], quality: [BROKEN_CTA] },
         usage: { inputTokens: 120, outputTokens: 80 },
       });
 
       const project = `${FORMS_PAGE}\n\n${serializeCodeProject(files)}`;
-      const result = await runVerifierPass(project, { resolvedTier: "pro", previewPolicy });
+      const result = await runVerifierPass(project, { resolvedTier: "pro", stage });
       const receipt = buildTurnSummary({
         generationMode: "init",
         files: parseCodeProject(project).files,
@@ -235,7 +235,7 @@ describe("runVerifierPass LLM availability receipt", () => {
       expect(result.blocking).toContainEqual(BROKEN_CTA);
       expect(receipt).toContain(BROKEN_DELIVERY.detail);
       expect(receipt).toContain(BROKEN_CTA.detail);
-      if (previewPolicy === "fidelity2") {
+      if (stage === "design") {
         expect(result.blocking).toEqual([BROKEN_DELIVERY, BROKEN_CTA]);
         expect(receipt).not.toContain(DEMO_DELIVERY.detail);
         expect(generateObject).toHaveBeenCalledWith(expect.objectContaining({
@@ -268,7 +268,7 @@ describe("runVerifierPass LLM availability receipt", () => {
     });
 
     const completeProject = `${project}\n\n${serializeCodeProject(APP_TOASTER_FILES)}`;
-    const result = await runVerifierPass(completeProject, { resolvedTier: "pro", previewPolicy: "fidelity2" });
+    const result = await runVerifierPass(completeProject, { resolvedTier: "pro", stage: "design" });
 
     expect(result.llmAvailability).toBe("completed");
     expect(result.blocking).toContainEqual(DEMO_DELIVERY);
@@ -304,7 +304,7 @@ describe("runVerifierPass LLM availability receipt", () => {
 
     const result = await runVerifierPass(`${page}\n\n${serializeCodeProject(files)}`, {
       resolvedTier: "pro",
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
 
     expect(result.llmAvailability).toBe("completed");

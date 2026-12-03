@@ -6,6 +6,7 @@ import { SERVER_REPAIR_MAX_PASSES } from "@/lib/gen/defaults";
 import type { RepairLedgerInvocation, RepairLedgerRecord } from "@/lib/gen/autofix/llm-repair-gate";
 import type { Version } from "@/lib/db/chat-repository/types";
 import type { BuildSpec } from "@/lib/gen/build-spec";
+import { isPreviewLifecycleStage, normalizeStoredBuildSpec } from "@/lib/gen/build-spec/normalize-stored";
 import type { BuildFinalizePreflightLogBundleParams } from "@/lib/gen/stream/finalize-preflight-logs";
 import type { ServerVerifyDecision } from "@/lib/gen/stream/post-finalize-policies";
 import { SERVER_REPAIR_BUDGET_LOG_CATEGORY } from "./version-errors";
@@ -40,7 +41,7 @@ export type ServerFinalizeBootstrap = {
   materializeImages?: boolean;
   finalize: RepairLedgerInvocation[];
 };
-type StartPolicy = Pick<BuildSpec, "previewPolicy" | "verificationPolicy"> & {
+type StartPolicy = Pick<BuildSpec, "stage" | "verificationPolicy"> & {
   serverVerify: ServerVerifyDecision;
   preview: { canStartPreview: boolean; hasBuildBreakingFindings: boolean };
   // A server-verify skip (normal F2) is NOT a skip of image/product/QG work.
@@ -121,7 +122,7 @@ function validHistory(value: unknown): value is ServerRepairBudgetHistory {
   return new Set(keys).size === keys.length && value.consumed.every((slot) => slot.slot !== "retry" || keys.includes(`${slot.passIndex}:primary`));
 }
 function validStartPolicy(value: unknown): value is StartPolicy {
-  return object(value) && ["fidelity2", "fidelity3"].includes(value.previewPolicy as string) &&
+  return object(value) && isPreviewLifecycleStage(value.stage) &&
     ["fast", "standard", "strict"].includes(value.verificationPolicy as string) &&
     object(value.serverVerify) && typeof value.serverVerify.run === "boolean" && text(value.serverVerify.reason) &&
     (value.serverVerify.diagnosticOnly === undefined || typeof value.serverVerify.diagnosticOnly === "boolean") &&
@@ -153,9 +154,11 @@ function readBudget(rows: Receipt[], target: ServerRepairBudgetTarget): { init: 
   const root = rows.find((row) => row.id === initId(target.versionId));
   if (!root || root.category !== SERVER_REPAIR_BUDGET_LOG_CATEGORY || !object(root.meta)) return null;
   const meta = root.meta;
+  // Legacy init rows carry `previewPolicy`; read them in the current shape.
+  const startPolicy = normalizeStoredBuildSpec(meta.startPolicy);
   if (meta.kind !== "init" || meta.schema !== 1 || meta.chatId !== target.chatId || meta.versionId !== target.versionId ||
-    !text(meta.scopeId) || !text(meta.filesRevision) || meta.maxPasses !== SERVER_REPAIR_MAX_PASSES || !validHistory(meta.history) || !validStartPolicy(meta.startPolicy)) return null;
-  const init = meta as Init;
+    !text(meta.scopeId) || !text(meta.filesRevision) || meta.maxPasses !== SERVER_REPAIR_MAX_PASSES || !validHistory(meta.history) || !validStartPolicy(startPolicy)) return null;
+  const init = { ...meta, startPolicy } as Init;
   const used: Used[] = init.history.consumed.map((slot) => ({ ...slot }));
   const outcomes: OutcomeReceipt[] = [];
   for (const row of rows) {
@@ -211,7 +214,7 @@ export async function writeServerFinalizeBootstrap(
     previewStart: input.preflight.previewStart,
   };
   const startPolicy: StartPolicy = {
-    previewPolicy: input.buildSpec.previewPolicy,
+    stage: input.buildSpec.stage,
     verificationPolicy: input.buildSpec.verificationPolicy,
     serverVerify: resolvePostFinalizeServerVerifyDecision({ buildSpec: input.buildSpec, finalized: { version, preflight } }),
     preview: { canStartPreview: input.preflight.previewStart.canStartPreview, hasBuildBreakingFindings: input.previewHasBuildBreakingFindings },

@@ -1,4 +1,4 @@
-import type { BuildSpecPreviewPolicy, BuildSpecVerificationPolicy } from "@/lib/gen/build-spec";
+import type { PreviewLifecycleStage, BuildSpecVerificationPolicy } from "@/lib/gen/build-spec";
 import type { Version } from "@/lib/db/chat-repository-pg";
 import { updateVersionPreviewUrl } from "@/lib/db/chat-repository-pg";
 import { canExposeEnginePreview, type EngineVersionLifecycleLike } from "@/lib/db/engine-version-lifecycle";
@@ -22,7 +22,7 @@ export type EnsureVersionPreviewInput = {
   version: Readonly<EngineVersionLifecycleLike & Pick<Version,
     "id" | "preview_url" | "files_json" | "files_revision" | "selected_dossier_env_keys">>;
   policy: Readonly<{
-    previewPolicy: BuildSpecPreviewPolicy | null;
+    stage: PreviewLifecycleStage | null;
     verificationPolicy: BuildSpecVerificationPolicy | null;
   }>;
   forceRestart: boolean;
@@ -126,7 +126,7 @@ export async function ensureVersionPreview(
     chatId: chat.id,
     appProjectId: chat.project_id?.trim() || null,
     forceRestart,
-    previewPolicy: policy.previewPolicy,
+    stage: policy.stage,
     verificationPolicy: policy.verificationPolicy,
     versionIdForSession: version.id,
     filesRevisionForSession: revision,

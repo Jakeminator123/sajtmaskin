@@ -230,7 +230,7 @@ export async function runAutofixPrePhase(params: {
       model,
       requestedCapabilities,
       selectedDossierIds,
-      previewPolicy: buildSpec?.previewPolicy,
+      stage: buildSpec?.stage,
       builtSdkModules,
       scaffoldId: resolvedScaffold?.id ?? null,
       variantId: variantId ?? null,

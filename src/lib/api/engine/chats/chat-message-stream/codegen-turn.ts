@@ -4,6 +4,7 @@
  * pipeline/generation stream. Extracted verbatim from
  * `chat-message-stream-post.ts`.
  */
+import { normalizeStoredBuildSpec } from "@/lib/gen/build-spec/normalize-stored";
 import type { FollowUpCapabilityDetection } from "@/lib/builder/follow-up-capability-detection";
 import { getAiModelsManifest } from "@/lib/ai-models/load-manifest";
 import { ENGINE_ROUTE_MAX_DURATION_SECONDS } from "@/lib/gen/defaults";
@@ -197,10 +198,7 @@ export async function runCodegenTurn(params: {
   // P22b: ärv qualityTarget från senaste accepterad versions buildSpec
   // (lagrad i orchestration_snapshot). `inheritQualityTargetFromPriorVersion`
   // i orchestrate.ts är no-op om värdet saknas eller redan matchar baseSpec.
-  const snapshotBuildSpec =
-    snapshotRecord && snapshotRecord.buildSpec && typeof snapshotRecord.buildSpec === "object"
-      ? (snapshotRecord.buildSpec as Record<string, unknown>)
-      : null;
+  const snapshotBuildSpec = normalizeStoredBuildSpec(snapshotRecord?.buildSpec);
   const PRIOR_QUALITY_TARGETS = ["standard", "premium", "release-candidate"] as const;
   const rawPriorQualityTarget =
     snapshotBuildSpec && typeof snapshotBuildSpec.qualityTarget === "string"

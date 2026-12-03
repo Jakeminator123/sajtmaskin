@@ -20,7 +20,7 @@
  * the two canonical lanes with only stylistic differences.
  */
 import { getQualityGateTiersFromManifest } from "@/lib/ai-models/load-manifest";
-import type { BuildSpecPreviewPolicy } from "@/lib/gen/build-spec";
+import type { PreviewLifecycleStage } from "@/lib/gen/build-spec";
 
 export const QUALITY_GATE_CHECK_VALUES = ["typecheck", "lint", "build"] as const;
 
@@ -81,7 +81,7 @@ export const INTEGRATIONS_BUILD_QUALITY_GATE_CHECKS = sanitizeTierChecks(
  * cheap design-preview lane unchanged.
  *
  * F3 / integrations (#291 Codex P1 — keep F3 repairs on the integrations gate):
- * an `"fidelity3"` version must ALWAYS re-gate on the full integrations lane
+ * an `"integrations"` version must ALWAYS re-gate on the full integrations lane
  * (`typecheck + lint + build`), regardless of which check first failed. A
  * deterministic/LLM repair that preserves or re-adds tier-3 backend SDK imports
  * (stripe / Clerk-server / supabase) could otherwise be promoted to
@@ -91,9 +91,9 @@ export const INTEGRATIONS_BUILD_QUALITY_GATE_CHECKS = sanitizeTierChecks(
  */
 export function resolvePostRepairGateChecks(
   buildOriginated: boolean,
-  previewPolicy?: BuildSpecPreviewPolicy,
+  stage?: PreviewLifecycleStage,
 ): readonly QualityGateCheck[] {
-  if (previewPolicy === "fidelity3") return INTEGRATIONS_BUILD_QUALITY_GATE_CHECKS;
+  if (stage === "integrations") return INTEGRATIONS_BUILD_QUALITY_GATE_CHECKS;
   if (!buildOriginated) return DESIGN_PREVIEW_QUALITY_GATE_CHECKS;
   return [...new Set<QualityGateCheck>([...DESIGN_PREVIEW_QUALITY_GATE_CHECKS, "build"])];
 }
@@ -123,11 +123,11 @@ export function resolveSameSignalGateChecks(params: {
   originFailedChecks: readonly string[];
   /** Build-origin-signal (preview-VM build-error, forceBuildCheck, …). */
   buildOriginated: boolean;
-  previewPolicy?: BuildSpecPreviewPolicy;
+  stage?: PreviewLifecycleStage;
 }): readonly QualityGateCheck[] {
   const buildOriginated =
     params.buildOriginated || params.originFailedChecks.includes("build");
-  const base = resolvePostRepairGateChecks(buildOriginated, params.previewPolicy);
+  const base = resolvePostRepairGateChecks(buildOriginated, params.stage);
   const origin = params.originFailedChecks.filter(
     (check): check is QualityGateCheck =>
       QUALITY_GATE_CHECK_SET.has(check as QualityGateCheck),

@@ -30,7 +30,7 @@ import { lookupProductPostcheckRun, normalizeProductPostcheckMutationRevision } 
 import { repairBuildErrorUnderLease } from "./build-error-trigger";
 import { holdVersionForIntegrationMigration } from "@/lib/db/chat-repository/version-lifecycle";
 import { parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
-import type { BuildSpecPreviewPolicy } from "@/lib/gen/build-spec";
+import type { PreviewLifecycleStage } from "@/lib/gen/build-spec";
 import {
   fullProjectProtectedDroppedPaths,
   missingProtectedPathsPersistBlock,
@@ -290,7 +290,7 @@ export async function runVersionPostchecks(input: VersionPostchecksInput): Promi
     // Import has a separate, non-paid, non-mutating F2 control contract.
     if (target.imported && snapshot.lifecycleStage !== "design") return stop("import_stage", false);
     const storedPolicy = target.imported ? {
-      previewPolicy: "fidelity2" as const, verificationPolicy: "strict" as const,
+      stage: "design" as const, verificationPolicy: "strict" as const,
       preview: { canStartPreview: true, hasBuildBreakingFindings: false },
       postChecks: { materializeImages: false, willRunQualityGate: true, qualityGatePlanned: true },
       serverVerify: { run: false, reason: "import_postchecks_resume", diagnosticOnly: false },
@@ -592,8 +592,8 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
     // + lint) and is never green-lit on the F2/design (typecheck-only) lane
     // (#291 Codex P1 — the first gate can `promoteVersion` before the repair
     // branch is ever reached).
-    const previewPolicy: BuildSpecPreviewPolicy =
-      snapshot.lifecycleStage === "integrations" ? "fidelity3" : "fidelity2";
+    const stage: PreviewLifecycleStage =
+      snapshot.lifecycleStage === "integrations" ? "integrations" : "design";
     const actualFilesRevision = snapshot.filesRevision;
     const filesRevision = resolveSnapshotFilesRevision({
       filesRevision: snapshot.filesRevision,
@@ -601,7 +601,7 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
     });
     const parentVersionId = snapshot.parentVersionId ?? null;
     let f3ReadinessContext: ServerVerifyF3ReadinessContext | null = null;
-    if (previewPolicy === "fidelity3") {
+    if (stage === "integrations") {
       {
         const loaded = await loadServerVerifyF3ReadinessContext(chatId);
         if ("error" in loaded) {
@@ -758,7 +758,7 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
       passed &&
       !advisoryPromoted &&
       !diagnosticOnly &&
-      previewPolicy === "fidelity3" &&
+      stage === "integrations" &&
       f3ReadinessContext
     ) {
       const readiness = await evaluateServerOwnedF3Readiness({
@@ -1057,7 +1057,7 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
           const prepass = await runDeterministicRepairPrepass({
             initialContent,
             failedOutputs,
-            previewPolicy,
+            stage,
             chatId,
             verbatimRepo: repairVerbatimRepo,
           });
@@ -1185,7 +1185,7 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
       baseFilesJson,
       baseFilesRevision: actualFilesRevision,
       baseEditKind: snapshot.editKind,
-      previewPolicy,
+      stage,
       failedOutputs,
       verifyLaneDurationMs: gateResult.verifyLaneDurationMs,
       firstFailureCheck: gateResult.firstFailureCheck,
@@ -1209,7 +1209,7 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
       contextRetryUsed,
       repairAuthority: params.repairAuthority,
       f3Readiness:
-        previewPolicy === "fidelity3" && f3ReadinessContext
+        stage === "integrations" && f3ReadinessContext
           ? {
               parentVersionId,
               orchestrationSnapshot: f3ReadinessContext.orchestrationSnapshot,

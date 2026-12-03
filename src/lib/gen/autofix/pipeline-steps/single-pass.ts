@@ -189,9 +189,9 @@ export async function runAutoFixSinglePass(
   const defaultExportIndex = buildProjectDefaultExportIndex(project.files);
   // F2 SDK guard runs whenever we are NOT in F3. Backend SDK imports leaking
   // into a design-phase build are a hard preview-blocker, so absent
-  // `previewPolicy` defaults to "guard on" — legacy callers that genuinely
+  // `stage` defaults to "guard on" — legacy callers that genuinely
   // want F3 semantics must opt in explicitly.
-  const tier3GuardActive = context?.previewPolicy !== "fidelity3";
+  const tier3GuardActive = context?.stage !== "integrations";
   const builtSdkModules = new Set(context?.builtSdkModules ?? []);
   // Verbatim repos manage scoped @radix-ui/* in their own manifest; rewriting
   // their imports to "radix-ui" targets a package the manifest never declared.

@@ -82,7 +82,7 @@ describe("design follow-up on a saved integration version", () => {
       { path: "app/layout.tsx", language: "tsx", content: LAYOUT("Boka din tid idag") },
     ]);
     const result = await runAutoFix(modelOutput, {
-      previewPolicy: "fidelity2",
+      stage: "design",
       builtSdkModules: built,
     });
     const layout = byPath(parseCodeProject(result.fixedContent).files).get("app/layout.tsx") ?? "";
@@ -96,7 +96,7 @@ describe("design follow-up on a saved integration version", () => {
       file.path === "app/layout.tsx" ? { ...file, content: LAYOUT("Boka din tid idag") } : file,
     );
     const result = await runAutoFix(serializeCodeProject(merged), {
-      previewPolicy: "fidelity2",
+      stage: "design",
       builtSdkModules: built,
     });
     const files = byPath(parseCodeProject(result.fixedContent).files);
@@ -117,7 +117,7 @@ describe("design follow-up on a saved integration version", () => {
         content: 'import { Resend } from "resend";\n\nexport default function Page() {\n  return <h1>Hej</h1>;\n}\n',
       },
     ]);
-    const result = await runAutoFix(modelOutput, { previewPolicy: "fidelity2", builtSdkModules: built });
+    const result = await runAutoFix(modelOutput, { stage: "design", builtSdkModules: built });
     const page = byPath(parseCodeProject(result.fixedContent).files).get("app/page.tsx") ?? "";
     expect(page).not.toContain('from "resend"');
   });

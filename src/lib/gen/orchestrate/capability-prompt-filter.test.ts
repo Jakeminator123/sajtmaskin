@@ -7,8 +7,8 @@ import {
   filterDossierCapabilitiesForPromptWithMutes,
 } from "./capability-prompt-filter";
 
-const f2 = { previewPolicy: "fidelity2" } as BuildSpec;
-const f3 = { previewPolicy: "fidelity3" } as BuildSpec;
+const f2 = { stage: "design" } as BuildSpec;
+const f3 = { stage: "integrations" } as BuildSpec;
 
 const MAILCHIMP_PROMPT =
   "koppla på nyhetsbrev via Mailchimp och lägg till en /personal-sida";
@@ -18,7 +18,7 @@ describe("filterDossierCapabilitiesForPromptWithMutes", () => {
     const result = filterDossierCapabilitiesForPromptWithMutes({
       capabilities: ["newsletter-subscribe", "contact-form"],
       prompt: MAILCHIMP_PROMPT,
-      previewPolicy: f2.previewPolicy,
+      stage: f2.stage,
     });
 
     expect(result.capabilities).not.toContain("newsletter-subscribe");
@@ -30,7 +30,7 @@ describe("filterDossierCapabilitiesForPromptWithMutes", () => {
     const result = filterDossierCapabilitiesForPromptWithMutes({
       capabilities: ["newsletter-subscribe"],
       prompt: MAILCHIMP_PROMPT,
-      previewPolicy: f3.previewPolicy,
+      stage: f3.stage,
     });
 
     expect(result.capabilities).toContain("newsletter-subscribe");
@@ -41,7 +41,7 @@ describe("filterDossierCapabilitiesForPromptWithMutes", () => {
     const result = filterDossierCapabilitiesForPromptWithMutes({
       capabilities: ["carousel"],
       prompt: "gör rubriken större",
-      previewPolicy: f2.previewPolicy,
+      stage: f2.stage,
     });
 
     expect(result.capabilities).not.toContain("carousel");
@@ -52,7 +52,7 @@ describe("filterDossierCapabilitiesForPromptWithMutes", () => {
     const params = {
       capabilities: ["newsletter-subscribe", "contact-form"],
       prompt: MAILCHIMP_PROMPT,
-      previewPolicy: f2.previewPolicy,
+      stage: f2.stage,
     };
 
     expect(filterDossierCapabilitiesForPrompt(params)).toEqual(
@@ -66,7 +66,7 @@ describe("F2 prompt naming Mailchimp", () => {
     const filtered = filterDossierCapabilitiesForPromptWithMutes({
       capabilities: ["newsletter-subscribe"],
       prompt: MAILCHIMP_PROMPT,
-      previewPolicy: f2.previewPolicy,
+      stage: f2.stage,
     });
 
     const selection = selectDossiersForRequest({
@@ -107,12 +107,12 @@ describe("carousel word gate", () => {
     "Ett bildspel med kundcase",
     "Lägg karusellen överst",
   ])("keeps carousel for %s", (prompt) => {
-    expect(filterDossierCapabilitiesForPrompt({ capabilities: ["carousel"], prompt, previewPolicy: f2.previewPolicy }))
+    expect(filterDossierCapabilitiesForPrompt({ capabilities: ["carousel"], prompt, stage: f2.stage }))
       .toContain("carousel");
   });
 
   it("drops a suggested carousel for a plain heading edit", () => {
-    expect(filterDossierCapabilitiesForPrompt({ capabilities: ["carousel"], prompt: "Bläddra inte i menyn, gör rubriken större", previewPolicy: f2.previewPolicy }))
+    expect(filterDossierCapabilitiesForPrompt({ capabilities: ["carousel"], prompt: "Bläddra inte i menyn, gör rubriken större", stage: f2.stage }))
       .toEqual([]);
   });
 });
