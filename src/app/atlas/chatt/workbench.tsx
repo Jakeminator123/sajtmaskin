@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { COMPOSER_MODES, COMPOSER_MODE_META, type ComposerMode } from "@/lib/builder/composer-route";
 import type { OpenClawMessage } from "@/lib/openclaw/openclaw-store";
 import { createInitialVersion, SITE_THEMES, type SiteVersion } from "@/app/demo/_lib/mock-data";
 import { stages } from "@/app/demo/builder/canvas/stages";
-import { outcomes, simulateTurn } from "./logic";
+import { canAnswerWorkbenchQuestion, outcomes, simulateTurn } from "./logic";
 
 type Turn = { text: string; result: ReturnType<typeof simulateTurn> };
 type ChatStage = "agent" | "prompt";
@@ -22,7 +22,8 @@ const examples = [
   "Gör sajten mörk och lägg till bokning.",
 ];
 const firstExamples = [
-  "Hej, jag funderar på en sida åt mitt kafé.",
+  "Jag funderar på en sida åt min cykelverkstad i Umeå.",
+  "Bygg den",
   "Bygg en webbplats åt Kafé Linnea i Göteborg.",
 ];
 
@@ -41,6 +42,7 @@ export function Workbench({ onSelectStage }: { onSelectStage?: (stage: ChatStage
   const theme = site ? SITE_THEMES[site.theme] : null;
   const Container = onSelectStage ? "section" : "main";
   const Heading = onSelectStage ? "h2" : "h1";
+  const input = { text: draft.trim(), mode, site, history, agentCanBuild, builderAwaitingReply };
 
   useEffect(() => {
     const list = messages.current;
@@ -56,19 +58,18 @@ export function Workbench({ onSelectStage }: { onSelectStage?: (stage: ChatStage
     onSelectStage?.("prompt");
   }
 
-  function send(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const text = draft.trim();
+  function send(timestamp: number, replyToBuilder = false) {
+    const { text } = input;
     if (!text) return;
-    const result = simulateTurn({ text, mode, site, history, agentCanBuild, builderAwaitingReply });
+    const result = simulateTurn(input, replyToBuilder);
     setTurns([...turns, { text, result }]);
     onSelectStage?.(stageForTurn(result));
-    if (result.kind === "blocked") return;
+    if (result.kind === "blocked" || result.kind === "clarify") return;
     setDraft("");
     if (result.routing.answersBuilder) setBuilderAwaitingReply(false);
     if (result.next) setSite(result.next);
-    const user: OpenClawMessage = { id: `tur-${turns.length + 1}`, role: "user", content: text, timestamp: Date.now() };
-    if (result.kind !== "clarify") setHistory([...history, user, ...(result.advice ? [result.advice] : [])]);
+    const user: OpenClawMessage = { id: `tur-${turns.length + 1}`, role: "user", content: text, timestamp };
+    setHistory([...history, user, ...(result.advice ? [result.advice] : [])]);
   }
 
   return (
@@ -101,7 +102,10 @@ export function Workbench({ onSelectStage }: { onSelectStage?: (stage: ChatStage
           <div className="examples" aria-label="Exempel att prova">
             {(site ? examples : firstExamples).map((text) => <button key={text} type="button" onClick={() => setDraft(text)}>{text}</button>)}
           </div>
-          <form onSubmit={send} className="send">
+          {canAnswerWorkbenchQuestion(input) && (
+            <button type="button" onClick={() => send(Date.now(), true)}>Svara på byggfrågan</button>
+          )}
+          <form onSubmit={(event) => { event.preventDefault(); send(Date.now()); }} className="send">
             <label className="sr-only" htmlFor="draft">Meddelande</label>
             <textarea id="draft" value={draft} onChange={(event) => setDraft(event.currentTarget.value)} rows={2} placeholder="Skriv ett meddelande…" />
             <button type="submit" disabled={!draft.trim()}>Skicka</button>
@@ -133,7 +137,8 @@ export function Workbench({ onSelectStage }: { onSelectStage?: (stage: ChatStage
                 : <Link href={`/atlas?steg=${stage}`}>{stages[stage].title}</Link>}</dd>
               <dt>Nodens kodägare</dt><dd><code>{stages[stage].owner}</code></dd>
               <dt>Komposerns kod</dt><dd><code>{stages.prompt.owner}</code></dd>
-              <dt>Version för turen</dt><dd>{last.next ? `Simulerad skiss v${last.next.number}` : "Ingen ny version"}</dd>
+              <dt>Skiss för turen</dt><dd>{last.next ? `Simulerad skiss v${last.next.number}` : "Ingen ny skissversion i provet"}</dd>
+              {last.builderReply && <><dt>Svar på byggfrågan i {last.builderReply.baseVersion}</dt><dd>{last.builderReply.text}</dd></>}
             </dl>}
             {lastOrder?.order && <div className="order">
               <h3>{lastOrder === last ? "Simulerad order för turen" : "Föregående simulerade order"}</h3>

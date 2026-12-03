@@ -363,6 +363,16 @@ const FUTURE_APPROVAL = uWordRegex(
   "(?:i|we) (?:want|need) to approve(?: (?:it|the change))? (?:first|before)",
   "iu",
 );
+const CONDITIONAL_START_SIGNAL = uWordRegex(
+  "(?:när|efter(?: att)?|om|(?:inte|aldrig) (?:innan|förrän)) (?:jag|vi) (?:väl )?(?:säger till|ger (?:dig |er )?klartecken)|" +
+  "(?:after|once|when|if|not (?:before|until)) (?:i|we) (?:say so|tell you to|give (?:you )?the go[- ]ahead)|" +
+  "if (?:i|we) (?:approve|have approved)",
+  "giu",
+);
+const SITE_DISPLAY_CLAUSE = uWordRegex(
+  "som (?:(?:ska|kan) )?(?:visas|visar)|(?:that|which) (?:(?:will|should|can) )?(?:shows?|displays?|appears?|is shown|is displayed)",
+  "iu",
+);
 
 function withoutScopedRestriction(text: string): string {
   return text.replace(new RegExp(SCOPED_CHANGE_RESTRICTION.source, "giu"), "");
@@ -388,7 +398,14 @@ export function isReadOnlyComposerRequest(rawText: string): boolean {
     .replace(/^(?:jag sa|i said) [\p{L}-]+,\s*(?:inte|not) [\p{L}-]+\b/iu, "")
     .replace(/\b(?:t\.ex|e\.g)\.\s*/giu, "exempelvis ");
   if (parseStopDirective(outsideQuotes)) return true;
-  if (FUTURE_APPROVAL.test(normalize(outsideQuotes))) return true;
+  const approvalText = normalize(outsideQuotes);
+  if (FUTURE_APPROVAL.test(approvalText)) return true;
+  // An attached condition can describe the requested UI. An independent request
+  // to approve the change always takes precedence, including inside parentheses.
+  for (const match of approvalText.matchAll(CONDITIONAL_START_SIGNAL)) {
+    const precedingClause = approvalText.slice(0, match.index).split(/[(),;:.!?–—]|\s+(?:men|och|but|and)\s+/iu).at(-1) ?? "";
+    if (!SITE_DISPLAY_CLAUSE.test(precedingClause)) return true;
+  }
   if (DEFERRED_APPROVAL.test(outsideQuotes) &&
       outsideQuotes.split(DIRECT_ORDER_SEPARATORS).some((part) =>
         part.split(REVIEW_CLAUSE_SEPARATORS).some((clause) => matchesAtStart(DEFERRED_APPROVAL, clause.trim())))) {

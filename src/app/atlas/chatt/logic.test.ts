@@ -40,8 +40,40 @@ describe("Atlas provchatt", () => {
   it("registrerar ett byggsvar som svar utan att tillämpa det som ändring", () => {
     const result = simulateTurn({ ...draft(), text: "Alternativ B", builderAwaitingReply: true });
     expect(result.routing).toEqual({ route: "build", answersBuilder: true });
-    expect(result.order?.details).toEqual({ svarPåByggfråga: "Alternativ B", basversion: "v1" });
+    expect(result.builderReply).toEqual({ text: "Alternativ B", baseVersion: "v1" });
+    expect(result.order).toBeUndefined();
     expect(result.next).toBeUndefined();
+  });
+
+  it("ber om underlag för första bygget även efter bara en hälsning", () => {
+    const result = simulateTurn({
+      ...draft(), site: null, text: "Bygg den", history: [
+        { id: "1", role: "user", content: "Hej", timestamp: 0 },
+        { id: "2", role: "assistant", content: "Hej!", timestamp: 1 },
+      ],
+    });
+    expect(result.kind).toBe("clarify");
+    expect(result.next).toBeUndefined();
+    expect(result.order).toBeUndefined();
+  });
+
+  it("skickar ett aktuellt, valt råd som kundens order när agentens mandat är av", () => {
+    const input = { ...draft(), agentCanBuild: false };
+    const { advice } = simulateTurn({ ...input, text: "Föreslå två ändringar för sajten." });
+    const history = advice ? [advice] : [];
+    const result = simulateTurn({ ...input, history, text: "Gör punkt 1." });
+    expect(result).toMatchObject({
+      kind: "build", routing: { route: "build" },
+      next: { parentId: input.site.id, content: { hero: { title: "En plats för kvarteret" } } },
+      order: { details: { basversion: input.site.id, kundtext: "Gör punkt 1." } },
+    });
+    expect(result.order?.details).not.toHaveProperty("sajtagentOrder");
+    const stale = simulateTurn({ ...input, history, site: result.next!, text: "Gör punkt 2." });
+    expect(stale.kind).toBe("clarify");
+    expect(stale.next).toBeUndefined();
+    const askOnly = simulateTurn({ ...input, history, mode: "agent", text: "Gör punkt 1." });
+    expect(askOnly.order).toBeUndefined();
+    expect(askOnly.next).toBeUndefined();
   });
 
   it("binder en snabbändring till skissens bas och uppdaterar bara beställt fält", () => {

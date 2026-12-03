@@ -72,7 +72,7 @@ const scenarios: Record<string, Scenario> = {
     example: "Ja, gör det",
     active: ["clarify"],
     result: "Chatten frågar vilket du menar",
-    note: "I Auto kan ja-svaret syfta på två saker. I provchatten kan du välja Bygg för att svara på byggfrågan, eller ange förslagets punkt i Auto.",
+    note: "I Auto kan ja-svaret syfta på två saker. I provchatten kan du välja Svara på byggfrågan eller skriva vilken punkt du vill genomföra.",
   },
   read: {
     label: "Auto · läs koden",
@@ -191,7 +191,7 @@ export function ConversationMap() {
       <div className={styles.header}>
         <h2 id={`${prefix}-heading`}>Sajtagenten och byggmotorn</h2>
         <label className={styles.control}>
-          Situation
+          Situation i illustrationen
           <select value={selected} onChange={(event) => setSelected(event.currentTarget.value)}>
             {Object.entries(scenarios).map(([id, entry]) => <option value={id} key={id}>{entry.label}</option>)}
           </select>

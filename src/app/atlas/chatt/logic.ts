@@ -3,21 +3,26 @@ import {
   isAgentProposalReference,
   isBareProposalConfirmation,
   isImplicitProposalAcceptance,
+  isReadOnlyComposerRequest,
   resolveComposerDecision,
+  type ComposerDecision,
   type ComposerMode,
 } from "@/lib/builder/composer-route";
 import { resolveAgentProposalReference } from "@/lib/builder/composer-route-reference";
 import { parseAgentBuildOrder } from "@/lib/openclaw/agent-build-order";
+import { prepareFirstBuildBrief } from "@/lib/openclaw/first-build-brief";
+import { MAX_CHAT_MESSAGE_CHARS } from "@/lib/builder/prompt-limits";
 import type { OpenClawMessage } from "@/lib/openclaw/openclaw-store";
 import { validateOpenClawApplyQuickEditAction } from "@/lib/openclaw/quick-edit-action";
 import { applyFollowUp, createInitialVersion, THEME_PROMPTS, type SiteVersion } from "@/app/demo/_lib/mock-data";
 import { sketchOrder } from "@/app/demo/_lib/studio-order";
 
-export type Outcome = "agent" | "quick" | "build" | "clarify" | "blocked";
+export type Outcome = "agent" | "quick" | "build" | "builderReply" | "clarify" | "blocked";
 export const outcomes: Record<Outcome, string> = {
   agent: "Sajtagenten",
   quick: "Snabborder",
   build: "Full byggorder",
+  builderReply: "Svar till byggmotorn",
   clarify: "Förtydligande",
   blocked: "Blockerad",
 };
@@ -27,6 +32,7 @@ type TurnResult = {
   reply: string;
   routing: ReturnType<typeof resolveComposerDecision>;
   order?: { instruction: string; details: Record<string, unknown> };
+  builderReply?: { text: string; baseVersion: string };
   next?: SiteVersion;
   advice?: OpenClawMessage;
 };
@@ -42,14 +48,16 @@ function isSupportedSketchOrder(instruction: string): boolean {
   );
 }
 
-export function simulateTurn(input: {
+type TurnInput = {
   text: string;
   mode: ComposerMode;
   site: SiteVersion | null;
   history: readonly OpenClawMessage[];
   agentCanBuild: boolean;
   builderAwaitingReply: boolean;
-}): TurnResult {
+};
+
+function resolveWorkbenchComposer(input: TurnInput) {
   const { text, mode, site, history, agentCanBuild, builderAwaitingReply } = input;
   const target = site ? { chatId: "lokal-demo", versionId: site.id } : null;
   const explicitReference = isAgentProposalReference(text);
@@ -65,17 +73,30 @@ export function simulateTurn(input: {
     builderAwaitingReply: Boolean(site) && builderAwaitingReply,
     hasCompetingProposal: implicit && Boolean(proposal?.kind === "resolved" || proposal?.hasActionableAlternatives),
   });
+  const canAnswerBuilder = Boolean(site && mode === "auto" && builderAwaitingReply && text.trim() &&
+    !isReadOnlyComposerRequest(text) && routing.route !== "build");
+  return { target, proposal, explicitReference, routing, canAnswerBuilder };
+}
+
+export function canAnswerWorkbenchQuestion(input: TurnInput): boolean {
+  return resolveWorkbenchComposer(input).canAnswerBuilder;
+}
+
+export function simulateTurn(input: TurnInput, replyToBuilder = false): TurnResult {
+  const { text, mode, site, history, agentCanBuild } = input;
+  const { target, proposal, explicitReference, routing: decision, canAnswerBuilder } = resolveWorkbenchComposer(input);
+  let routing: ComposerDecision = replyToBuilder && canAnswerBuilder ? { route: "build", answersBuilder: true } : decision;
   if (routing.route === "blocked") {
     return { kind: "blocked", routing, reply: "Komposern stoppade utskicket. Utkastet finns kvar." };
   }
 
   if (routing.clarifyBuilderOrProposal) {
-    return { kind: "clarify", routing, reply: "Menar du frågan från byggmotorn eller Sajtagentens förslag?" };
+    return { kind: "clarify", routing, reply: "Menar du frågan från byggmotorn eller Sajtagentens förslag? Välj Svara på byggfrågan eller skriv vilken punkt du vill genomföra." };
   }
-  if (routing.answersBuilder) {
+  if (routing.answersBuilder && site) {
     return {
-      kind: "build", routing, reply: "Svaret hör till den väntande byggfrågan. Skissen väntar på byggmotorns nästa steg.",
-      order: { instruction: text, details: { svarPåByggfråga: text, basversion: site?.id ?? null } },
+      kind: "builderReply", routing, builderReply: { text, baseVersion: site.id },
+      reply: "Provet visar att byggmotorn är mottagare. Hur svaret tolkas och vad som händer sedan beror på vilken byggfråga som väntar.",
     };
   }
   if (routing.route === "agent" && proposal?.kind === "clarify" && (explicitReference || proposal.hasActionableAlternatives)) {
@@ -83,6 +104,7 @@ export function simulateTurn(input: {
   }
   const proposalInstruction = routing.route === "agent" && proposal?.kind === "resolved" ? proposal.reference.instruction : undefined;
   const authorized = composerAllowsAgentBuild({ mode, text, proposalInstruction });
+  if (site && proposalInstruction && authorized && mode === "auto" && !agentCanBuild) routing = { route: "build" };
   if (routing.route === "agent" && (!site || !agentCanBuild || !authorized)) {
     const proposals = /(?:^|[^\p{L}])(?:föreslå|förslag|alternativ|förbättra)(?!\p{L})/iu.test(text);
     const reply = proposals && site
@@ -96,7 +118,13 @@ export function simulateTurn(input: {
     };
   }
 
-  const instruction = proposalInstruction ?? text;
+  const instruction = site ? proposalInstruction ?? text : prepareFirstBuildBrief(text, history);
+  if (instruction === null) {
+    return { kind: "clarify", routing, reply: "Vilken sajt vill du bygga? Beskriv det du vill ha med i första versionen." };
+  }
+  if (!site && instruction.length > MAX_CHAT_MESSAGE_CHARS) {
+    return { kind: "clarify", routing, reply: "Beställningen är för lång. Sammanfatta vad som ska byggas i en kortare beställning." };
+  }
   // Only explicit edits supported by the sketched fields may change a sketch.
   const exact = site
     ? /^(?:byt|ändra|sätt)\s+(huvudrubriken|rubriken|knapptexten)\s+till\s+(?:[“”"]([^“”"\r\n]+)[“”"][.!]?|([^“”"\r\n]+))$/iu.exec(instruction)

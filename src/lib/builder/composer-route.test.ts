@@ -848,8 +848,38 @@ describe("resolveComposerRoute", () => {
   });
 
   it.each([
+    "Byt rubriken till Sommar först när jag säger till.",
+    "Lägg till bokning, men inte förrän vi ger klartecken.",
+    "Lägg till bokning när jag ger dig klartecken.",
+    "Lägg till bokning när vi ger er klartecken i morgon.",
+    "Change the headline to Summer only when I say so.",
+    "Add booking once we give you the go-ahead.",
+    "Lägg till en kolumn som visar priset (jag vill godkänna ändringen först).",
+    "Add a column that shows the price I need to approve the change first.",
+  ])("väntar på kundens besked också i direkt Bygg: %s", (text) => {
+    for (const mode of ["auto", "build"] as const) {
+      expect(composerAllowsAgentBuild({ mode, text })).toBe(false);
+      expect(resolveComposerDecision({ ...base, mode, text, builderAwaitingReply: true })).toEqual({ route: "agent" });
+    }
+  });
+
+  it.each([
+    "Add a column that shows if I approved the booking.",
+    "Add a notice that appears when I give you the go-ahead.",
+    "Add a notice that appears on the staff dashboard when I give you the go-ahead.",
+    "Lägg till ett meddelande som visas när jag säger till kunden att ordern är klar.",
+    "Lägg till en etikett som visar om jag ger klartecken.",
+    "Lägg till ett meddelande som visas för personalen när jag säger till leverantören att fakturan är betald.",
+  ])("bygger webbplatsens villkor: %s", (text) => {
+    expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(true);
+    expect(resolveComposerDecision({ ...base, mode: "build", text })).toEqual({ route: "build" });
+  });
+
+  it.each([
     "Byt rubriken till ”Vänta tills jag godkänt”",
     "Byt rubriken till ”Först efter mitt godkännande.”",
+    "Byt rubriken till ”Först när jag säger till”",
+    'Change the headline to "Only when I say so".',
     "Byt rubriken nu, jag har godkänt den",
   ])("bevarar redan godkänd order och citerad rubriktext: %s", (text) => {
     expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(true);

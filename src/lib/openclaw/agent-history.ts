@@ -14,7 +14,8 @@ import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import { useOpenClawStore, type OpenClawMessage } from "@/lib/openclaw/openclaw-store";
 import { classifyAgentMessage, type AgentMessageKind } from "@/lib/openclaw/agent-message-kind";
 import { isBuilderWelcomeScope } from "@/lib/builder/studio-ui";
-import { isFirstBuildReference, isSocialMessage } from "@/lib/builder/composer-route";
+import { isFirstBuildReference } from "@/lib/builder/composer-route";
+import { prepareFirstBuildBrief } from "./first-build-brief";
 import { describeQuickEditReceipt, quickEditReceiptSchema, type QuickEditReceipt } from "./quick-edit-receipt";
 import { parseOpenClawMessage } from "./text-field-actions";
 import { verifiedRegistryChoicesSchema, type VerifiedRegistryChoices } from "./registry-advice-receipt";
@@ -67,13 +68,7 @@ function studioWelcomeMessages(): OpenClawMessage[] {
 /** A short, explicit order can refer back to the idea discussed before a site exists. */
 export function studioFirstBuildBrief(order: string): string | null {
   if (!isFirstBuildReference(order)) return order;
-  const messages = studioWelcomeMessages();
-  const hasIdea = messages.some(({ role, content }) =>
-    role === "user" && !isSocialMessage(content) && !isFirstBuildReference(content),
-  );
-  if (!hasIdea || !messages.some((message) => message.role === "assistant")) return null;
-  const conversation = messages.map((message) => (message.role === "user" ? "Användaren" : "Sajtagenten") + ": " + message.content).join("\n\n");
-  return order + "\n\nSamtalet om den här sajten före första bygget:\n" + conversation;
+  return prepareFirstBuildBrief(order, studioWelcomeMessages());
 }
 
 export function bindStudioWelcomeHistory(chatId: string): void {

@@ -529,6 +529,39 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(useOpenClawStore.getState().messages.find((message) => message.id === "prior")?.allowBuild).toBe(false);
   });
 
+  it.each([
+    ["Auto", "Byt rubriken till Sommar först när jag säger till."],
+    ["Bygg", "Lägg till bokning när jag ger dig klartecken."],
+    ["Auto", "Lägg till en ruta som visas när jag säger till kunden att ordern är klar, men bygg först när jag ger er klartecken."],
+    ["Bygg", "Lägg till en kolumn som visar priset (jag vill godkänna ändringen först)."],
+    ["Auto", "Add a column that shows the price (I need to approve the change first)."],
+  ])("skickar ändringen utan byggmedgivande i %s: %s", async (mode, text) => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} builderAwaitingReply />);
+    fireEvent.click(screen.getByRole("radio", { name: mode }));
+
+    await typeAndSend(text);
+    expect(build).not.toHaveBeenCalled();
+    expect(agent.send).toHaveBeenCalledExactlyOnceWith(text, expect.objectContaining({ allowBuild: false, restrictBuild: true }));
+  });
+
+  it.each([
+    "Add a column that shows if I approved the booking.",
+    "Lägg till ett meddelande som visas när jag säger till kunden att ordern är klar.",
+  ])("skickar ordern att bygga ett villkor i sajten: %s", async (text) => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
+    fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+
+    await typeAndSend(text);
+    expect(build).toHaveBeenCalledExactlyOnceWith(text, expect.anything());
+    expect(agent.send).not.toHaveBeenCalled();
+  });
+
   it.each(["Läs koden", "Ja", "Jag funderar på en mörkare startsida"])(
     "behåller samtalsutkastet utan att bygga när agenten är nere: %s",
     async (text) => {
