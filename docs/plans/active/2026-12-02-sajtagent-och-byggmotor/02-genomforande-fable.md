@@ -78,7 +78,7 @@ om en kundtur bara får läsa (`registryAdviceKind`) finns kvar som spärr.
 | Designs SDK-spärr täcker inte de hårda dossierernas paket | Bekräftat. Spärren härleds ur de hårda dossierernas beroenden plus en liten restlista. |
 | Byggnyckelgrinden kan aldrig nås | Delvis fel, se Beslut. |
 | Döda miljönycklar | Bekräftat för tio nycklar, som är borttagna. `OC_DEBUGG` läses fortfarande och finns kvar. Elva nycklar som lästes rått är registrerade i schemat. |
-| Tre fält kodar samma läge (`previewPolicy`, `strict`, `release-candidate`) | Se [Återstår](#återstår) för status. |
+| Tre fält kodar samma läge (`previewPolicy`, `strict`, `release-candidate`) | Bekräftat. BuildSpec bär `stage` (`design` eller `integrations`) och de tre synonymerna är borta. Ett integrationsbygge är `premium` och verifieras `standard`; det som bara gäller i integrationsläget läser `stage`. Sparade snapshots migreras inte utan översätts vid läsning av `normalizeStoredBuildSpec` (`src/lib/gen/build-spec/normalize-stored.ts`). Namn med F2/F3 i filer och funktioner är kvar som alias. |
 
 ## Att göra vid driftsättning
 
@@ -87,9 +87,10 @@ om en kundtur bara får läsa (`registryAdviceKind`) finns kvar som spärr.
 | Bygg en ny gästimage för preview-värden | Warm-lagret träffar först när imagen innehåller den genererade `package.json`. |
 | Räkna med en ominstallation per befintligt projekt | Baslinjemergen ger andra `package.json`-bytes för projekt som importerar baslinjepaket. |
 | Ta bort `SAJTMASKIN_SHADCN_RESOLVER_SEARCH` och `NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE` i Vercel om de är satta | Flaggorna läses inte längre. |
+| Bygg om OpenClaw-gatewayens image | Registreringen av registrets MCP-server är borttagen ur `infra/openclaw/generate-config.mjs`. |
 | Byt `DEPLOY_DISABLE_AUTO_FIX` mot `SAJTMASKIN_DEPLOY_DISABLE_AUTO_FIX` om det oprefixade namnet används | Aliaset är borttaget. |
 | Migrera egna eller kuraterade dossiermanifest från `mock` till `demoDescription` | Schemat godkänner inte längre `mock`. |
-| Kontrollera nya paketpins mot npm (`npm run baseline-deps:verify`) | Miljön där ändringen gjordes saknade nät. |
+| Kontrollera nya paketpins mot npm (`npm run baseline-deps:verify`, `npm run dossiers:check-dependencies:registry`) | Miljön där ändringen gjordes saknade nät. Gäller `tw-animate-css` 1.4.0, `react-compare-slider` `^3.1.0` och `qrcode.react` `^4.2.0`. |
 | Kör eval på uppföljningar | Uppföljningar får nu en receptlista med beskrivningar och läser källa genom verktyget i stället för förhämtade filer. |
 
 ## Borttaget
@@ -101,10 +102,33 @@ om en kundtur bara får läsa (`registryAdviceKind`) finns kvar som spärr.
 | Mirror-audit | policy, skript, npm-skript, Backoffice-sidan `shadcn-audit` |
 | Paletter | Composer-paletten, `ADD_PANEL`-flaggan, `page-blocks-catalog`, `page-block-patch`, `palette.ts`, Atlas palettpanel |
 | Registerrådgivning på regex | `registry-advice-reply.server.ts`, kvittenshuvudet, `RegistryChoiceCard`, `?agentRegistryVersionId` |
-| Beskriv, registrets MCP-par, fliken Block | Se [Återstår](#återstår) för status |
+| Beskriv-lagret | `src/lib/shadcn/describe.ts`, `describe-feature.ts`, `/api/shadcn/describe`, `PreviewPanelDescribeTab`, `scripts/shadcn/describe-eval.ts`, flaggan `NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE` |
+| Registrets MCP-par | `src/lib/shadcn/customer-registry-mcp.ts`, `/api/openclaw/registry-mcp`, registreringen i `infra/openclaw/generate-config.mjs` |
+| Fliken Block | `PreviewPanelFeaturedBlocks` och listan med åtta utvalda block |
+| Lägesfältets synonymer | `BuildSpecPreviewPolicy`, `inferPreviewPolicy`, värdena `strict` och `release-candidate` |
 | Dossierernas `mock`-enum | `DossierMockMode` och dess hjälpare; fasaden `tier3-readiness-gate.ts` |
 | Miljönycklar | `AUDIT_WEB_SEARCH`, `ENABLE_PEXELS`, `PEXELS_API_KEY`, `LOG_PROMPTS`, `DESIGN_SYSTEM_ID`, `INBOUND_WEBHOOK_SHARED_SECRET`, `GITHUB_WORKFLOW_TOKEN`, `LEGACY_EMAIL_AUTO_VERIFY_BEFORE`, `NEXT_PUBLIC_ADMIN_EMAIL`, `NEXT_PUBLIC_ADMIN_EMAILS` |
 
+## Nya funktionsbundna paket
+
+Sex fristående dossierer tillkom: `theme-toggle`, `motion-reveal`, `data-table`,
+`before-after-slider`, `markdown-content` och `qr-code`. Paket, funktions-id
+och regeln för baslinje mot funktionsbundna paket står i
+[paketpolicyn](../../../dependency-policy.md#baslinje-och-funktionsbundna-paket).
+`theme-toggle` och `motion` fanns redan som funktions-id utan dossier och
+kommer nu ur dossierregistret.
+
 ## Återstår
 
-Fylls i när de sista delarna har landat.
+| Vad | Varför det inte gjordes här |
+|---|---|
+| Prov mot riktig modell, preview-VM och deploy: förslagsytan, referensvägen, uppföljningarnas receptlista, warm-lagrets träffar | Uppdraget tillät inga riktiga modell- eller betalanrop och miljön saknade nät. |
+| Kontroll av de nya paketintervallen mot npm | Samma skäl. |
+| Stillbilder av marknadsblocken och Tailarks publicerade index | Kräver Playwright och nät. Blocken visas med wireframe tills vidare. |
+| Skyddet för byggda integrationer i reparationsloopen och verifieringsfasen | `runAutoFix` anropas där utan `builtSdkModules`; ändringen rör verifieringskedjan och bör provas mot riktiga byggen. |
+| Att ta bort 412, `blocked-build` och `F3RequirementsSurface` | Grindarna är nåbara. Kräver ägarbeslut, cirka 40 filer. |
+| Pilot med riktiga kunder före förenkling (punkt 2.4) | De äldre lagren togs bort på ägarens uppdrag utan pilot. |
+| Dossier för `scroll-parallax` och `pointer-parallax` | `motion-reveal` täcker inte parallax ärligt. |
+| Bryggflaggorna i uppföljningsvokabulären och verbet ”gör” som starkt tilläggsverb | Ett försök gav 20 röda tester och återställdes; felet med ”gör” fanns före ändringen. |
+| Atlas etiketter för F2/F3 | Atlas låg utanför de fyra rapporterna. |
+| `preview-warm:check` i `preview-host:verify` och installmätning från live-boot till databasen | CI-jobbet för preview-värden saknar eventuellt `tsx`; enhetstestet på byte-likhet är CI-vakten. |
