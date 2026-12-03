@@ -17,6 +17,8 @@ describe("requestedSourcePageUrl", () => {
     ["hämta räksmörgås.se", "https://xn--rksmrgs-5wao1o.se/"],
     ["läs t.ex. aftonbladet.se", "https://aftonbladet.se/"],
     ["besök http://exempel.se/om-oss", "http://exempel.se/om-oss"],
+    // The port belongs to the address; dropping it would read another origin.
+    ["läs exempel.se:8443/priser", "https://exempel.se:8443/priser"],
   ])("%s → %s", (text, expected) => {
     expect(requestedSourcePageUrl(text)).toBe(expected);
   });
@@ -34,6 +36,8 @@ describe("requestedSourcePageUrl", () => {
     "läs app/page.tsx",
     "kolla globals.css",
     "öppna logo.ai",
+    "läs about.me",
+    "kolla do.it",
     "läs README.md",
     "läs package.json",
     // An e-mail address is not a page.

@@ -69,19 +69,17 @@ export const MAX_COMMUNITY_MATCHES = 8;
  * and the build ranker (`SECTION_TERMS` in `shadcn-composition-recipes.ts`),
  * so a new group is added once. Phrases, not loose words: the build ranker
  * also runs them over the whole prompt, where "cookies" is a pastry, "butik"
- * a kind of company and "betyg" a school grade. Each key is one of its own
- * terms: a need derived from a prompt carries the key as its section name.
+ * a kind of company, "betyg" a school grade and "process" any routine. Each
+ * key is one of its own terms: a need derived from a prompt carries the key
+ * as its section name. No word may also sit in an older group: a prompt keeps
+ * four needs, and one word must not take two of them. Services and reviews
+ * therefore stay in `features` and `testimonials`.
  */
 export const SMALL_BUSINESS_SECTION_TERMS: Readonly<Record<string, readonly string[]>> = {
-  services: ["services", "our services", "tjänster", "tjänsterna", "våra tjänster", "tjänsteutbud"],
-  reviews: [
-    "reviews", "customer reviews", "recension", "recensioner", "recensionerna", "kundrecensioner",
-    "kundbetyg", "stjärnbetyg",
-  ],
   timeline: [
-    "timeline", "tidslinje", "tidslinjen", "milstolpar", "process", "processen", "processteg",
-    "vår process", "arbetsprocess", "how it works", "så funkar det", "så fungerar det",
-    "så går det till", "steg för steg", "step by step",
+    "timeline", "tidslinje", "tidslinjen", "milstolpar", "processteg", "process steps",
+    "vår process", "our process", "arbetsprocess", "how it works", "så funkar det",
+    "så fungerar det", "så går det till", "steg för steg", "step by step",
   ],
   "cookie-banner": [
     "cookie banner", "cookie-banner", "cookiebanner", "cookie consent", "cookie notice",
@@ -113,9 +111,12 @@ export const SMALL_BUSINESS_SECTION_TERMS: Readonly<Record<string, readonly stri
 export const SECTION_SEARCH_TERMS: Readonly<Record<string, readonly string[]>> = {
   ...SMALL_BUSINESS_SECTION_TERMS,
   hero: ["hero", "banner", "opening", "intro", "inledning", "introduktion", "toppsektion"],
-  features: ["features", "feature", "funktioner", "funktion", "tjänster", "services", "förmågor"],
+  features: ["features", "feature", "funktioner", "funktion", "tjänster", "tjänsterna", "services", "förmågor"],
   pricing: ["pricing", "prices", "plans", "prislista", "priser", "prissättning", "pris", "paket", "abonnemang"],
-  testimonials: ["testimonials", "testimonial", "reviews", "omdömen", "omdöme", "recensioner", "recension", "kundröster"],
+  testimonials: [
+    "testimonials", "testimonial", "reviews", "omdömen", "omdöme", "recensioner", "recension",
+    "kundrecensioner", "kundomdömen", "kundröster",
+  ],
   cta: ["cta", "call to action", "uppmaning"],
   faq: ["faq", "questions", "answers", "vanliga frågor", "frågor", "svar"],
   footer: ["footer", "sidfot"],

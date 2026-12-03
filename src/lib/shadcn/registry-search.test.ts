@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   loadSeededCommunityRegistries,
   matchCommunityItems,
+  SECTION_SEARCH_TERMS,
   SMALL_BUSINESS_SECTION_TERMS,
   toCommunitySearchRegistries,
 } from "./registry-search";
@@ -64,6 +65,7 @@ describe("matchCommunityItems on the real seed", () => {
     ["cookie-banner", "cookie-banner2"],
     ["tjänster", "services4"],
     ["kundrecensioner", "reviews5"],
+    ["så funkar det", "timeline3"],
     ["varukorg", "shopping-cart1"],
     ["boka samtal", "book-a-call1"],
     ["nyhetsbrev", "newsletter2"],
@@ -71,8 +73,8 @@ describe("matchCommunityItems on the real seed", () => {
     const search = toCommunitySearchRegistries([
       { registry: "@shadcnblocks", name: "timeline3", groups: ["timeline"] },
       { registry: "@shadcnblocks", name: "cookie-banner2", groups: ["cookie-banner"] },
-      { registry: "@shadcnblocks", name: "services4", groups: ["services"] },
-      { registry: "@shadcnblocks", name: "reviews5", groups: ["reviews"] },
+      { registry: "@shadcnblocks", name: "services4", groups: ["features"] },
+      { registry: "@shadcnblocks", name: "reviews5", groups: ["testimonials"] },
       { registry: "@shadcnblocks", name: "shopping-cart1", groups: ["cart"] },
       { registry: "@shadcnblocks", name: "book-a-call1", groups: ["book-a-call"] },
       { registry: "@shadcnblocks", name: "newsletter2", groups: ["newsletter"] },
@@ -88,6 +90,17 @@ describe("matchCommunityItems on the real seed", () => {
     for (const [group, terms] of Object.entries(SMALL_BUSINESS_SECTION_TERMS)) {
       expect(terms, group).toContain(group);
     }
+  });
+
+  // A prompt keeps four needs; a word in two groups would spend two of them.
+  it("shares no word between two section groups", () => {
+    const owners = new Map<string, string[]>();
+    for (const [group, terms] of Object.entries(SECTION_SEARCH_TERMS)) {
+      for (const term of terms) owners.set(term, [...(owners.get(term) ?? []), group]);
+    }
+    const shared = [...owners].filter(([, groups]) => groups.length > 1);
+    // `banner` as an opening is older than the campaign banner group.
+    expect(shared).toEqual([["banner", ["banner", "hero"]]]);
   });
 
   it("returns nothing for a query without a relevant item", () => {

@@ -159,16 +159,15 @@ describe("small-business sections (P0-1) on the committed catalog", () => {
     expect(groupsOf("@shadcnblocks/shopping-cart1")).toEqual(["cart"]);
     expect(groupsOf("@shadcnblocks/book-a-call1")).toEqual(["book-a-call"]);
     expect(groupsOf("@shadcnblocks/product-card1")).toEqual(["products"]);
-    expect(groupsOf("@shadcnblocks/services1")).toEqual(["services"]);
-    expect(groupsOf("@shadcnblocks/reviews1")).toEqual(["reviews"]);
+    // Same sections as features and testimonials: one word, one need.
+    expect(groupsOf("@shadcnblocks/services1")).toEqual(["features"]);
+    expect(groupsOf("@shadcnblocks/reviews1")).toEqual(["testimonials"]);
     expect(groupsOf("@shadcnblocks/timeline1")).toEqual(["timeline"]);
   });
 
   it.each([
     ["Lägg till en tidslinje över företagets historia", "timeline", "@shadcnblocks/timeline1"],
     ["Lägg till en cookie-banner", "cookie-banner", "@shadcnblocks/cookie-banner1"],
-    ["Lägg till en sektion med våra tjänster", "services", "@shadcnblocks/services1"],
-    ["Visa recensioner från våra kunder", "reviews", "@shadcnblocks/reviews1"],
     ["Lägg till en kampanjbanner högst upp", "banner", "@shadcnblocks/banner1"],
     ["Lägg till en varukorg", "cart", "@shadcnblocks/shopping-cart1"],
     ["Lägg till en ruta där man kan boka samtal", "book-a-call", "@shadcnblocks/book-a-call1"],
@@ -180,6 +179,31 @@ describe("small-business sections (P0-1) on the committed catalog", () => {
 
     expect(recipes.map(({ name }) => name)).toContain(block);
     expect(recipes.find(({ name }) => name === block)?.selection?.section).toBe(section);
+  });
+
+  // Services and reviews blocks share the features and testimonials needs,
+  // so they compete with the seeded blocks of those sections for the slots.
+  it.each([
+    ["Lägg till en sektion med våra tjänster", "features", "@shadcnblocks/services1"],
+    ["Visa recensioner från våra kunder", "testimonials", "@shadcnblocks/reviews1"],
+  ])("%s → ranks the %s family from the index among the candidates", async (prompt, section, block) => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    const recipes = await resolveShadcnUiRecipes({ capabilities: caps(), prompt, maxRecipes: 12 });
+
+    expect(recipes.find(({ name }) => name === block)?.selection?.section).toBe(section);
+  });
+
+  it("spends one need per word, so later sections in the prompt keep their place", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    const recipes = await resolveShadcnUiRecipes({
+      capabilities: caps(),
+      prompt: "Hemsida för en klinik med våra tjänster, recensioner, priser och vanliga frågor",
+      maxRecipes: 12,
+    });
+
+    expect(new Set(recipes.map(({ selection }) => selection?.section))).toEqual(
+      new Set(["pricing", "testimonials", "faq", "features"]),
+    );
   });
 
   it.each([
@@ -220,6 +244,7 @@ describe("small-business sections (P0-1) on the committed catalog", () => {
     "Vi är ett bageri som säljer cookies och bullar",
     "En hemsida för min butik i Lund",
     "Skolan sätter betyg varje termin",
+    "Vi förenklar en process för våra kunder",
   ])("does not turn ordinary words into a section need: %s", async (prompt) => {
     vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
     const recipes = await resolveShadcnUiRecipes({ capabilities: caps(), prompt, maxRecipes: 5 });

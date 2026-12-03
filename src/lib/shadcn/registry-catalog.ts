@@ -38,8 +38,11 @@ const CATEGORY_TO_SECTION: Readonly<Record<string, string>> = {
   logos: "logo-cloud",
   logo: "logo-cloud",
   integration: "integrations",
-  service: "services",
-  review: "reviews",
+  // Services and reviews are the same sections as features and testimonials.
+  service: "features",
+  services: "features",
+  review: "testimonials",
+  reviews: "testimonials",
   "cookie-banner": "cookie-banner",
   "shopping-cart": "cart",
   "book-a-call": "book-a-call",

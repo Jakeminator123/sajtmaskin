@@ -6,20 +6,21 @@ const WEB_ADDRESS_SPAN = /\b(?:https?:\/\/|www\.)[^\s<>"']+/giu;
  * Top-level domains a bare address (`aftonbladet.se`, no scheme, no `www.`)
  * may end in. A closed list on purpose: the chat is full of dotted words that
  * are not addresses — abbreviations (`t.ex.`, `m.fl.`, `s.k.`) and file names
- * (`page.tsx`, `README.md`, `globals.css`). Any other domain still works with
+ * (`page.tsx`, `README.md`, `globals.css`). Top-level domains that are also
+ * English words (`.it`, `.is`, `.me`, `.at`) are left out. Any other domain still works with
  * `https://` or `www.` in front, and the panel takes every address.
  */
 const BARE_DOMAIN_TLDS = [
   "se", "nu", "com", "net", "org", "io", "dev", "app", "co", "eu", "info", "biz",
-  "no", "dk", "fi", "is", "ax", "de", "nl", "be", "fr", "es", "it", "pl", "ch", "at",
-  "uk", "ie", "us", "ca", "au", "shop", "store", "online", "site", "tech", "blog",
-  "news", "design", "studio", "agency", "cloud", "xyz", "me", "tv",
+  "no", "dk", "fi", "ax", "de", "nl", "fr", "es", "pl", "ch", "uk", "ie", "ca", "au",
+  "shop", "store", "online", "site", "tech", "blog", "news", "design", "studio",
+  "agency", "cloud", "xyz", "tv",
 ].join("|");
 
 // Not glued to an e-mail address, a path or a longer dotted name on either side.
 const BARE_DOMAIN_SPAN = new RegExp(
   String.raw`(?<![\p{L}\p{N}@/._-])(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+(?:${BARE_DOMAIN_TLDS})` +
-    String.raw`(?![\p{L}\p{N}_@-]|\.[\p{L}\p{N}])(?:[/?#][^\s<>"']*)?`,
+    String.raw`(?![\p{L}\p{N}_@-]|\.[\p{L}\p{N}])(?::\d{2,5}(?!\d))?(?:[/?#][^\s<>"']*)?`,
   "giu",
 );
 
