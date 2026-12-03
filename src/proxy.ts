@@ -366,7 +366,7 @@ export async function proxy(request: NextRequest) {
   }
 
   // ---- Page auth redirects ----
-  const privateAlinaAsset = pathname.startsWith("/video/aida/presenter-v2/") &&
+  const privateAlinaAsset = pathname.startsWith("/video/alina/presenter-v2/") &&
     !(process.env.NODE_ENV === "development" && ["127.0.0.1", "localhost", "[::1]"].includes(hostname));
   if (privateAlinaAsset || needsAdminAuth(pathname) || needsUserAuth(pathname)) {
     const token = getTokenFromRequestEdge(request);
@@ -429,7 +429,7 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/video/aida/presenter-v2/:path*",
+    "/video/alina/presenter-v2/:path*",
     "/((?!_next/static|_next/image|favicon\\.ico|icons|images|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };

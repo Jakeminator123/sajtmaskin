@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-import { proxy } from "./proxy";
+import { config, proxy } from "./proxy";
 
 async function cspFor(url: string): Promise<string> {
   const res = await proxy(new NextRequest(new URL(url)));
@@ -79,11 +79,15 @@ describe("proxy duplicate public host redirect", () => {
 describe("proxy auth gate — customer portal routes", () => {
   it.each(["SCEN/index.html", "TAL/valkommen.mp4", "SCEN/kvall.webp"])(
     "keeps hosted Alina assets private without a session (%s)", async asset => {
-      const response = await proxy(new NextRequest("https://sajtmaskin.example/video/aida/presenter-v2/" + asset));
+      const response = await proxy(new NextRequest("https://sajtmaskin.example/video/alina/presenter-v2/" + asset));
       expect(response.status).toBe(404);
       expect(response.headers.get("cache-control")).toBe("private, no-store");
     },
   );
+  it("runs the private gate for Alina's media, including the image files the general matcher skips", () => {
+    expect(config.matcher).toContain("/video/alina/presenter-v2/:path*");
+    expect(config.matcher.some((pattern) => pattern.includes("/video/aida/"))).toBe(false);
+  });
   it.each(["/projects", "/projects/abc123", "/projects/abc123/", "/buy-credits", "/konto"])(
     "redirects an anonymous visitor away from %s",
     async (path) => {

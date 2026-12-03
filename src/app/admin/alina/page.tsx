@@ -6,7 +6,7 @@ export default function AlinaAdminPage() {
   return (
     <iframe
       title="Regissörsvy för Alina"
-      src="/video/aida/presenter-v2/SCEN/index.html?edit=1"
+      src="/video/alina/presenter-v2/SCEN/index.html?edit=1"
       allow="autoplay"
       className="h-[84dvh] w-full rounded-xl border border-white/10"
     />

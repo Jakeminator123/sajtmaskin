@@ -68,7 +68,7 @@ export function AlinaStage({ reply, draft, userTurn, expression, interrupted, wa
       <iframe
         ref={frame}
         title="Alina i studion"
-        src="/video/aida/presenter-v2/SCEN/index.html?embed=1"
+        src="/video/alina/presenter-v2/SCEN/index.html?embed=1"
         allow="autoplay"
         style={{
           colorScheme: "dark",
