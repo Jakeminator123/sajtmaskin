@@ -1,10 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { flushSync } from "react-dom";
-import { LayoutGrid, MessageSquareText, Search, X } from "lucide-react";
+import { Search, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { isShadcnDescribeEnabled } from "@/lib/shadcn/describe-feature";
 import type { ShadcnInsertHandler, ShadcnPlacementPicker } from "@/lib/builder/shadcn-insert";
 import {
   Dialog,
@@ -14,37 +13,32 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { PreviewPanelFeaturedBlocks } from "./PreviewPanelFeaturedBlocks";
 import { PreviewPanelBrowseGallery } from "./PreviewPanelBrowseGallery";
-import { PreviewPanelDescribeTab } from "./PreviewPanelDescribeTab";
+import { PreviewPanelProposeTab } from "./PreviewPanelProposeTab";
 
 /**
  * "Lägg till"-ytan — tabbad vänsterkolumn i buildern (alltid på).
  *
  * Flikar:
- * - **Block**   — kuraterade @shadcnblocks-snabbval (own-engine-insättning).
+ * - **Föreslå** (standard) — sektionschip eller fritext → förslagsytan med
+ *   registerblock (`PreviewPanelProposeTab`). Fritexten går till Sajtagenten
+ *   när den finns; ett val blir en byggorder via builderbryggan.
  * - **Bläddra** — teaser i asiden + overlay-galleri (shadcn/ui + Marknadsblock);
  *   kortval → stäng overlay → `onPickPlacement` → `onInsertShadcnItem`
  *   (own-engine-lane v1, se `shadcn-insert.ts`). Galleriet ritas aldrig i
  *   den 280 px smala asiden — kategorichips + rutnät kräver overlay-ytan.
- * - **Beskriv** — fritext → `/api/shadcn/describe` → rankade kandidatkort →
- *   välj → samma insättnings-lane. Kräver även
- *   `NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE` (annars "kommer snart"-platshållare).
- *
- * Del av plan: `docs/plans/avklarat/2026-07-22-shadcn-registry-beskriv-komposition.md`
- * (Fas 2 v1 + Fas 3). Block/Marknadsblock levererat i #994 (`72abd4b53`).
  */
 
-type AddPanelTab = "block" | "browse" | "describe";
+type AddPanelTab = "propose" | "browse";
 
 interface PreviewPanelAddPanelProps {
   disabled?: boolean;
-  onDragStart?: () => void;
-  onDragEnd?: () => void;
+  /** Sidan som visas i previewn; förslagen gäller den. */
+  currentRoute?: string | null;
   /**
-   * Insättnings-lane v1: valt registry-kort (Bläddra eller Beskriv) skickas
-   * som välformat prompt-meddelande genom befintliga sendMessage/own-engine-
-   * vägen. Saknas callbacken är insättningsknapparna disabled (read-only-läge).
+   * Insättnings-lane v1: valt kort i Bläddra skickas som välformat prompt-
+   * meddelande genom befintliga sendMessage/own-engine-vägen. Saknas
+   * callbacken är insättningsknapparna disabled (read-only-läge).
    */
   onInsertShadcnItem?: ShadcnInsertHandler;
   /** Klick-väg: befintligt placeringsläge innan insättning (Esc → avbryt). */
@@ -54,26 +48,20 @@ interface PreviewPanelAddPanelProps {
 const TABS: {
   id: AddPanelTab;
   label: string;
-  icon: typeof LayoutGrid;
+  icon: typeof Search;
 }[] = [
-  { id: "block", label: "Block", icon: LayoutGrid },
+  { id: "propose", label: "Föreslå", icon: Sparkles },
   { id: "browse", label: "Bläddra", icon: Search },
-  { id: "describe", label: "Beskriv", icon: MessageSquareText },
 ];
 
 export function PreviewPanelAddPanel({
   disabled,
-  onDragStart,
-  onDragEnd,
+  currentRoute,
   onInsertShadcnItem,
   onPickPlacement,
 }: PreviewPanelAddPanelProps) {
-  const [activeTab, setActiveTab] = useState<AddPanelTab>("block");
+  const [activeTab, setActiveTab] = useState<AddPanelTab>("propose");
   const [browseOpen, setBrowseOpen] = useState(false);
-  // Beskriv-fliken kräver describe-flaggan. Läs EFTER mount (initial false)
-  // för att undvika SSR/CSR-hydratmismatch — samma mönster som add-panel-
-  // flaggan i PreviewPanel.tsx (NEXT_PUBLIC-flaggor läses aldrig direkt i render).
-  const [describeEnabled, setDescribeEnabled] = useState(false);
 
   const closeBrowseOverlay = useCallback(() => {
     // Synkron stängning så overlayn hinner få `data-state="closed"` innan
@@ -86,10 +74,6 @@ export function PreviewPanelAddPanel({
     setActiveTab(tab);
     if (tab !== "browse") setBrowseOpen(false);
   }, []);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- engångs mount-läsning av NEXT_PUBLIC-flaggan (SSR/CSR-hydratmönstret), ingen kaskad
-    setDescribeEnabled(isShadcnDescribeEnabled());
-  }, []);
 
   return (
     <aside
@@ -99,7 +83,7 @@ export function PreviewPanelAddPanel({
       <div className="border-b border-violet-900/40 px-3 py-2">
         <p className="text-[11px] font-medium text-violet-100">Lägg till i sajten</p>
         <p className="mt-0.5 text-[10px] leading-snug text-zinc-500">
-          Dra till previewn för placering, eller klicka och välj var det ska sitta.
+          Låt Sajtmaskin föreslå block, eller bläddra själv i galleriet.
         </p>
       </div>
       <div
@@ -110,7 +94,6 @@ export function PreviewPanelAddPanel({
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
-          const soon = tab.id === "describe" && !describeEnabled;
           return (
             <button
               key={tab.id}
@@ -118,7 +101,6 @@ export function PreviewPanelAddPanel({
               role="tab"
               aria-selected={isActive}
               onClick={() => handleSelectTab(tab.id)}
-              title={soon ? "Beskriv-läget kommer snart" : undefined}
               className={cn(
                 "flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition",
                 isActive
@@ -128,36 +110,15 @@ export function PreviewPanelAddPanel({
             >
               <Icon className="h-3.5 w-3.5" aria-hidden />
               {tab.label}
-              {soon ? (
-                <span className="rounded-full bg-violet-900/60 px-1 text-[8px] font-semibold tracking-wide text-violet-200/80 uppercase">
-                  snart
-                </span>
-              ) : null}
             </button>
           );
         })}
       </div>
 
-      {activeTab === "block" ? (
-        <PreviewPanelFeaturedBlocks
-          disabled={disabled}
-          onInsertItem={onInsertShadcnItem}
-          onPickPlacement={onPickPlacement}
-          onDragStart={onDragStart}
-          onDragEnd={onDragEnd}
-        />
-      ) : activeTab === "browse" ? (
-        <BrowseTeaser disabled={disabled} onOpen={() => setBrowseOpen(true)} />
-      ) : describeEnabled ? (
-        <PreviewPanelDescribeTab
-          disabled={disabled}
-          onInsertItem={onInsertShadcnItem}
-          onPickPlacement={onPickPlacement}
-          onDragStart={onDragStart}
-          onDragEnd={onDragEnd}
-        />
+      {activeTab === "propose" ? (
+        <PreviewPanelProposeTab disabled={disabled} currentRoute={currentRoute} />
       ) : (
-        <DescribePlaceholder />
+        <BrowseTeaser disabled={disabled} onOpen={() => setBrowseOpen(true)} />
       )}
 
       <Dialog open={browseOpen} onOpenChange={setBrowseOpen}>
@@ -211,20 +172,6 @@ function BrowseTeaser({
       >
         Öppna galleri
       </button>
-    </div>
-  );
-}
-
-/** Platshållare när `NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE` är av. */
-function DescribePlaceholder() {
-  return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-4 py-8 text-center">
-      <MessageSquareText className="h-6 w-6 text-zinc-600" aria-hidden />
-      <p className="text-[12px] font-medium text-violet-200/80">Beskriv — kommer snart</p>
-      <p className="text-[11px] leading-snug text-zinc-500">
-        Här ska du kunna beskriva i fritext vad du vill ha, så hittar en agent bästa matchande
-        block och sätter in det åt dig. Ytan är inte aktiverad i den här miljön ännu.
-      </p>
     </div>
   );
 }

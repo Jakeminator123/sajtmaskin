@@ -205,7 +205,6 @@ export function PreviewPanelSurface(props: PreviewPanelSurfaceProps) {
     composerMode,
     placementMode,
     onPickPlacement,
-    setIsComposerDragging,
     onShadcnItemInsert,
     isLoading,
     iframeDiagnosticCode,
@@ -383,8 +382,7 @@ export function PreviewPanelSurface(props: PreviewPanelSurfaceProps) {
           {composerMode ? (
             <PreviewPanelAddPanel
               disabled={!previewUrl || Boolean(placementMode)}
-              onDragStart={() => setIsComposerDragging(true)}
-              onDragEnd={() => setIsComposerDragging(false)}
+              currentRoute={activePreviewRoute}
               onInsertShadcnItem={onShadcnItemInsert}
               onPickPlacement={onPickPlacement}
             />
