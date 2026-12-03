@@ -1,0 +1,267 @@
+.map {
+  --map-ink: #271f2b;
+  --map-muted: #634e63;
+  --map-grid: #fbf7fb;
+  --map-border: #eadde9;
+  color: var(--map-ink);
+  min-width: 0;
+  border: 1px solid var(--map-border);
+  border-radius: 16px;
+  background: #fff;
+  padding: clamp(10px, 3%, 20px);
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.header h2 {
+  margin: 0;
+  font-size: clamp(1.13rem, 3.5vw, 1.4rem);
+  font-weight: 720;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.control {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 194px;
+  max-width: 18rem;
+  min-width: 0;
+  font-size: 0.79rem;
+  font-weight: 650;
+  color: var(--map-muted);
+}
+
+.control select {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.45rem;
+  padding: 5px 8px;
+  border: 1px solid #c9abca;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--map-ink);
+  font: inherit;
+}
+
+.control select:focus-visible {
+  outline: 2px solid #824680;
+  outline-offset: 3px;
+}
+
+.figure {
+  margin: 0;
+}
+
+.diagram {
+  position: relative;
+  height: 346px;
+  border-radius: 10px;
+  background: var(--map-grid);
+  container-type: inline-size;
+  overflow: hidden;
+}
+
+.wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.edge {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.edge[data-broken] {
+  stroke-dasharray: 4 4;
+}
+
+.edge[data-tone="build"],
+.node[data-tone="build"] {
+  color: #295a92;
+}
+
+.edge[data-tone="agent"],
+.node[data-tone="agent"] {
+  color: #227250;
+}
+
+.edge[data-tone="neutral"],
+.node[data-tone="neutral"] {
+  color: #754d7c;
+}
+
+.edge[data-tone="warning"] {
+  color: #9c5e17;
+}
+
+.node {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 44%;
+  text-align: center;
+  line-height: 1.12;
+}
+
+.node[data-node="source"] {
+  top: 4px;
+  width: 64%;
+}
+
+.node[data-node="builder"],
+.node[data-node="agent"] {
+  top: 104px;
+}
+
+.node[data-node="engine"],
+.node[data-node="quick"] {
+  top: 191px;
+}
+
+.node[data-node="builder"],
+.node[data-node="engine"] {
+  left: 26.25%;
+}
+
+.node[data-node="agent"],
+.node[data-node="quick"] {
+  left: 73.75%;
+}
+
+.node[data-node="timeline"] {
+  top: 275px;
+}
+
+.node strong,
+.node span {
+  display: block;
+}
+
+.node strong {
+  color: currentColor;
+  font-size: 0.8rem;
+  font-weight: 730;
+}
+
+.node span {
+  margin-top: 3px;
+  font-size: 0.69rem;
+  color: var(--map-muted);
+}
+
+.node[data-active="false"] {
+  color: #755e79;
+}
+
+.node[data-active="false"] .art {
+  opacity: 0.34;
+}
+
+.art {
+  display: block;
+  width: clamp(67px, 20cqw, 89px);
+  height: 36px;
+  margin: 0 auto 2px;
+  overflow: visible;
+}
+
+.paper {
+  stroke: currentColor;
+  stroke-width: 1.35px;
+  fill: #fff;
+}
+
+.shade {
+  fill: currentColor;
+  opacity: 0.12;
+}
+
+.tint {
+  fill: currentColor;
+  opacity: 0.24;
+}
+
+.ink {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.42px;
+  stroke-linecap: round;
+}
+
+.wireLabel {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 3px;
+  background: var(--map-grid);
+  color: var(--map-muted);
+  padding: 1px 3px;
+  font-size: 0.625rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.wireLabel[data-label="toBuilder"] {
+  left: 28%;
+  top: 84px;
+}
+
+.wireLabel[data-label="toAgent"] {
+  left: 72%;
+  top: 84px;
+}
+
+.wireLabel[data-label="handoff"] {
+  left: 50%;
+  top: 112px;
+}
+
+.wireLabel[data-label="answer"] {
+  left: 82%;
+  top: 319px;
+}
+
+.wireLabel[data-label="receipt"] {
+  left: 78%;
+  top: 307px;
+}
+
+.caption {
+  margin-top: 12px;
+  color: var(--map-muted);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.caption p {
+  margin: 0;
+}
+
+.caption p + p {
+  margin-top: 4px;
+}
+
+.example {
+  font-weight: 620;
+}
+
+.result {
+  color: var(--map-ink);
+  font-weight: 730;
+}
+
+.result[data-open="true"] {
+  color: #875014;
+}

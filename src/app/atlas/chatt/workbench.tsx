@@ -9,6 +9,9 @@ import { stages } from "@/app/demo/builder/canvas/stages";
 import { outcomes, simulateTurn } from "./logic";
 
 type Turn = { text: string; result: ReturnType<typeof simulateTurn> };
+type ChatStage = "agent" | "prompt";
+const stageForTurn = (result?: Turn["result"]): ChatStage =>
+  result?.routing.route === "agent" ? "agent" : "prompt";
 const example = () => createInitialVersion("Bygg en webbplats åt Kafé Linnea i Göteborg.", "amber");
 const examples = [
   "Vad tycker du om huvudrubriken?",
@@ -23,7 +26,7 @@ const firstExamples = [
   "Bygg en webbplats åt Kafé Linnea i Göteborg.",
 ];
 
-export function Workbench() {
+export function Workbench({ onSelectStage }: { onSelectStage?: (stage: ChatStage) => void } = {}) {
   const [site, setSite] = useState<SiteVersion | null>(example);
   const [mode, setMode] = useState<ComposerMode>("auto");
   const [agentCanBuild, setAgentCanBuild] = useState(true);
@@ -34,8 +37,10 @@ export function Workbench() {
   const messages = useRef<HTMLDivElement>(null);
   const last = turns.at(-1)?.result;
   const lastOrder = turns.findLast((turn) => turn.result.order)?.result;
-  const stage = last?.routing.route === "agent" ? "agent" : "prompt";
+  const stage = stageForTurn(last);
   const theme = site ? SITE_THEMES[site.theme] : null;
+  const Container = onSelectStage ? "section" : "main";
+  const Heading = onSelectStage ? "h2" : "h1";
 
   useEffect(() => {
     const list = messages.current;
@@ -48,6 +53,7 @@ export function Workbench() {
     setBuilderAwaitingReply(false);
     setTurns([]);
     setHistory([]);
+    onSelectStage?.("prompt");
   }
 
   function send(event: FormEvent<HTMLFormElement>) {
@@ -56,6 +62,7 @@ export function Workbench() {
     if (!text) return;
     const result = simulateTurn({ text, mode, site, history, agentCanBuild, builderAwaitingReply });
     setTurns([...turns, { text, result }]);
+    onSelectStage?.(stageForTurn(result));
     if (result.kind === "blocked") return;
     setDraft("");
     if (result.routing.answersBuilder) setBuilderAwaitingReply(false);
@@ -65,11 +72,11 @@ export function Workbench() {
   }
 
   return (
-    <main className="dummy-workbench">
+    <Container className="dummy-workbench" aria-labelledby="workbench-title">
       <header className="top">
-        <div><h1>Prova en byggchatt</h1><p>Lokal simulering · inga modell-, bygg- eller publiceringsanrop</p></div>
+        <div><Heading id="workbench-title" className="workbench-title">Prova en byggchatt</Heading><p>Lokal simulering · inga modell-, bygg- eller publiceringsanrop</p></div>
         <div className="controls">
-          <Link href="/atlas">Till Atlas</Link>
+          {onSelectStage ? <a href="#karta">Till rosa kartan</a> : <Link href="/atlas">Till Atlas</Link>}
           <button type="button" onClick={() => reset(example())}>Återställ exempelsajt</button>
           <button type="button" onClick={() => reset(null)}>Börja utan sajt</button>
         </div>
@@ -121,7 +128,9 @@ export function Workbench() {
             <div className="panel-head"><h2 id="route-title">Routing och order</h2>{last && <span className="tag" role="status">{outcomes[last.kind]}</span>}</div>
             {last && <dl className="trace">
               <dt>Komposerns beslut</dt><dd><code>{last.routing.route}</code>{last.routing.blockReason ? ` · ${last.routing.blockReason}` : ""}</dd>
-              <dt>Rosa kartans nod</dt><dd><Link href={`/atlas?steg=${stage}`}>{stages[stage].title}</Link></dd>
+              <dt>Rosa kartans nod</dt><dd>{onSelectStage
+                ? <a href="#karta" onClick={() => onSelectStage(stage)}>{stages[stage].title}</a>
+                : <Link href={`/atlas?steg=${stage}`}>{stages[stage].title}</Link>}</dd>
               <dt>Nodens kodägare</dt><dd><code>{stages[stage].owner}</code></dd>
               <dt>Komposerns kod</dt><dd><code>{stages.prompt.owner}</code></dd>
               <dt>Version för turen</dt><dd>{last.next ? `Simulerad skiss v${last.next.number}` : "Ingen ny version"}</dd>
@@ -136,6 +145,6 @@ export function Workbench() {
           </section>
         </aside>
       </div>
-    </main>
+    </Container>
   );
 }
