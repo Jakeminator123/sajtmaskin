@@ -1,6 +1,6 @@
 # Dossier — urvalsflöde och prompt-injection
 
-**Källtruth:** `src/lib/gen/dossiers/select.ts`, `src/lib/gen/contract/provider-compatibility.ts` + `src/lib/gen/system-prompt/`. **Schema:** `docs/schemas/strict/dossier.schema.json`. **Operativ guide:** [`dossier-cheatsheet.md`](dossier-cheatsheet.md). **Uppdaterad:** 2026-10-04.
+**Källtruth:** `src/lib/gen/dossiers/select.ts`, `src/lib/gen/contract/provider-compatibility.ts` + `src/lib/gen/system-prompt/`. **Schema:** `docs/schemas/strict/dossier.schema.json`. **Operativ guide:** [`dossier-cheatsheet.md`](dossier-cheatsheet.md). **Uppdaterad:** 2026-12-03.
 
 Den här filen visar **hur** en dossier väljs och **var** den landar i prompten — komplement till [`dossier-system.md`](../contracts/dossier-system.md) som beskriver **vad** systemet är.
 
@@ -73,6 +73,15 @@ Kända metodval följer samma request-local beslut: Prisma får inte false-grön
 byteforkas utan faktisk Prisma-kod, och befintlig Stripe Elements-kod får inte
 överlagras med hosted Checkout. Känd dossierlös provider i generisk F3 betyder
 bara att byggsteget får starta; det är inte en accepted/live-status.
+
+## Capabilitykällor före urvalet
+
+Orkestreringen (`src/lib/gen/orchestrate/resolve-base.ts`) bygger capability-listan innan `selectDossiersForRequest` körs.
+
+- **Katalog:** intenttolkningen och Deep Brief ser samma id-lista, renderad ur dossierregistret plus semantiska id:n utan dossier (`src/lib/builder/customer-intent-capabilities.ts`). Ny dossier syns automatiskt för LLM:en.
+- **Med grundad tolkning (`intent=llm`):** tolkningens `requested` är basen och dess `excluded` vinner alltid. En entydig vokabulärträff i kundens egen text lägger till en capability som modellen missade. Träffar som modellen citerat som ämne eller bevarande, strukturella ändringar och ändringar av befintlig capability lägger inte till något. Briefens förslag utan sådan träff räknas som spekulativa.
+- **Utan tolkning (`intent=fallback`):** briefens `requestedCapabilities`, bryggflaggorna och vokabulären används.
+- Spekulativa/orderkrävande filter, 3D-grindar och demoläget (F2) gäller i båda lägena. Loggraden `[orchestrate] capability_intent` visar läge och vilka capabilities nyckelord lade till.
 
 ## Två klasser (path-encoded)
 
