@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { registrySourceRevisionSchema } from "./registry-choice";
+import { componentIdSchema } from "./registry-item-id";
 
 export const REGISTRY_ADVICE_HEADER = "X-Sajtmaskin-Registry-Advice";
 export const REGISTRY_ADVICE_MAX_ITEMS = 6;
-export const registryItemIdSchema = z.string().regex(/^(@shadcn|@sajtmaskin)\/([a-z0-9][a-z0-9-]{0,80})$/);
+export const registryItemIdSchema = componentIdSchema;
 export const registryAdviceMessageIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,120}$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 

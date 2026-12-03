@@ -102,6 +102,9 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
   // Community index is metadata-only (files stripped) but still hits upstream
   // on cold cache — keep below the generic read bucket.
   "shadcn:community-index": { maxRequests: 60, windowMs: 60 * 1000 },
+  // Komponentförslag: ren läsning utan modellanrop, men kan slå mot registren
+  // vid kall cache.
+  "registry:proposals": { maxRequests: 30, windowMs: 60 * 1000 },
   "figma:preview": { maxRequests: 20, windowMs: 60 * 1000 },
   "github:export": { maxRequests: 8, windowMs: 60 * 1000 },
   "fetch:html": { maxRequests: 12, windowMs: 60 * 1000 },
