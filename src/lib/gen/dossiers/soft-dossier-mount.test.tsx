@@ -65,6 +65,8 @@ const MOUNTED: Record<string, string> = {
   "password-requirements/components/password-requirements.tsx": "denna fil",
   "product-comparison/components/product-comparison.tsx": "denna fil",
   "record-csv-export/components/record-csv-export.tsx": "denna fil",
+  "motion-reveal/components/motion-primitives.tsx":
+    "motion-reveal-dossier.test.tsx + motion-reveal-reduced-motion.test.tsx",
   "theme-toggle/components/theme-provider.tsx": "theme-toggle-dossier.test.tsx",
   "theme-toggle/components/theme-toggle.tsx": "theme-toggle-dossier.test.tsx",
   "scroll-story-orchestrator/components/scroll-story.tsx":

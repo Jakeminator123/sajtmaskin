@@ -547,6 +547,17 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
       /(?<![\p{L}\p{N}_])(?:dark[-\s]?mode|light[-\s]?(?:and|\/)[-\s]?dark|theme[-\s]?(?:toggle|switch(?:er)?)|(?:mörkt|mörka)\s+(?:läge(?:t)?|tema(?:t)?)|(?:ljust|ljusa)\s+(?:och|eller)\s+(?:mörkt|mörka)|tema[-\s]?(?:växlar(?:e|en)|knapp(?:en)?|val(?:et)?)|växla\s+(?:mellan\s+)?(?:ljust|mörkt|tema(?:t)?))(?![\p{L}\p{N}_])/iu,
     ],
   },
+  {
+    capability: "motion",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:animationer(?:na)?|animering(?:ar|arna)?|scroll[-\s]?(?:reveal|animation(?:er|s)?)|animate[-\s]on[-\s]scroll|fade[-\s]?in\s+on\s+scroll|(?:ton(?:a|ar)|fad(?:a|ar))\s+in\s+(?:vid|när|on)\s+(?:scroll(?:ning|a)?|besökaren\s+scrollar)|hover[-\s]?(?:effekt(?:er|erna)?|animation(?:er|s)?|effects?)|staggered?\s+(?:animations?|reveal|list)|animations?)(?![\p{L}\p{N}_])/iu,
+    ],
+    // Parallax and 3D motion are written freehand / by other dossiers.
+    vetoes: [
+      /(?<![\p{L}\p{N}_])(?:parallax|3d|webgl|three(?:\.js)?|lottie|gsap)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
   // `cms` left the vocabulary 2026-09-02 with the parked sanity-cms dossier
   // (sole provider). A capability without a backing dossier selects nothing,
   // so detecting it would only mute a freehand-able content surface.

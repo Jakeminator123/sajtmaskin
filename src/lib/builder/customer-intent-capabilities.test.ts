@@ -12,14 +12,14 @@ describe("customer capability catalog", () => {
     const missing = [...new Set(getAllDossiers().map(({ capability }) => capability))].filter((id) => !listed(id));
     expect(missing).toEqual([]);
     for (const id of ["record-csv-export", "password-requirements", "product-comparison", "local-text-draft",
-      "content-comparison", "reading-progress", "playable-piano", "interactive-game", "video-embed", "theme-toggle"]) {
+      "content-comparison", "reading-progress", "playable-piano", "interactive-game", "video-embed", "theme-toggle", "motion"]) {
       expect(listed(id), id).toBe(true);
     }
   });
 
   it("covers every vocabulary capability and keeps the semantic ids without a dossier", () => {
     expect(CAPABILITY_VOCABULARY.map(({ capability }) => capability).filter((id) => !listed(id))).toEqual([]);
-    for (const id of ["ecommerce", "testimonials-section", "fabricated-testimonials", "scroll-parallax", "pointer-parallax", "motion"]) {
+    for (const id of ["ecommerce", "testimonials-section", "fabricated-testimonials", "scroll-parallax", "pointer-parallax"]) {
       expect(listed(id), id).toBe(true);
     }
   });

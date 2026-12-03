@@ -21,7 +21,6 @@ export const SEMANTIC_CUSTOMER_CAPABILITIES: readonly CustomerCapabilityCatalogE
   { id: "fabricated-testimonials", label: "Påhittade omdömen (används som uteslutning)", source: "semantic" },
   { id: "scroll-parallax", label: "Parallax vid scroll", source: "semantic" },
   { id: "pointer-parallax", label: "Parallax som följer muspekaren", source: "semantic" },
-  { id: "motion", label: "Uttryckligt beställda animationer", source: "semantic" },
 ];
 
 /** Strip the provider suffix ("Inloggning — Clerk" → "Inloggning"). */

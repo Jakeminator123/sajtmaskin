@@ -1,0 +1,45 @@
+{
+  "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
+  "id": "motion-reveal",
+  "label": "Animationer vid scroll och hover",
+  "capability": "motion",
+  "codeFidelity": "rewritable",
+  "complexity": "simple",
+  "defaultForCapability": true,
+  "summary": "Small set of framer-motion primitives for explicitly requested animation: Reveal (fade/slide in when scrolled into view, once), Stagger + StaggerItem (list items appear one after another) and HoverLift (subtle lift on hover). Every primitive renders plain static markup when the visitor has prefers-reduced-motion set. Uses the baseline framer-motion package, so it adds no install weight.",
+  "summarySv": "Mjuka animationer som tonar in innehåll när besökaren scrollar, låter listor dyka upp en i taget och lyfter kort vid hover. Visas utan rörelse för besökare som har valt minskad rörelse. Välj det bara om du uttryckligen vill ha animationer.",
+  "envVars": [],
+  "dependencies": [
+    "framer-motion"
+  ],
+  "files": [
+    {
+      "path": "components/motion-primitives.tsx",
+      "role": "client"
+    }
+  ],
+  "exposes": [
+    {
+      "name": "Reveal",
+      "type": "component",
+      "import": "@/components/motion-primitives"
+    },
+    {
+      "name": "Stagger",
+      "type": "component",
+      "import": "@/components/motion-primitives"
+    },
+    {
+      "name": "StaggerItem",
+      "type": "component",
+      "import": "@/components/motion-primitives"
+    },
+    {
+      "name": "HoverLift",
+      "type": "component",
+      "import": "@/components/motion-primitives"
+    }
+  ],
+  "lastVerified": "2026-12-03",
+  "sourceRepoUrl": "https://github.com/motiondivision/motion"
+}

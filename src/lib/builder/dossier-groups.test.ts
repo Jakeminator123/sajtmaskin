@@ -98,6 +98,7 @@ describe("resolveDossierGroup", () => {
       "product-comparison": "commerce",
       "local-text-draft": "data-content",
       "theme-toggle": "interactive",
+      motion: "interactive",
       analytics: "ops",
     };
 
