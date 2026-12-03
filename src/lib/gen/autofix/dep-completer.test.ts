@@ -219,10 +219,9 @@ describe("dep-completer", () => {
     expect(KNOWN_PACKAGES["@stripe/stripe-js"]).not.toBe("latest");
   });
 
-  // Codex P1 (PR #422): dependency-handling change without regression coverage.
-  // Selecting the dashboard-charts capability must inject the VisActor package
-  // (pinned via KNOWN_PACKAGES, never falling through to `latest`).
-  it("injects @visactor/react-vchart when dashboard-charts is selected", () => {
+  // One chart stack (owner decision 2026-12-03): dashboard-charts ships Recharts,
+  // the baseline chart library, and no second chart package can be injected.
+  it("resolves dashboard-charts to the pinned Recharts baseline and never VisActor", () => {
     const dossierSelection = selectDossiersForRequest({
       requestedCapabilities: ["dashboard-charts"],
     });
@@ -231,11 +230,10 @@ describe("dep-completer", () => {
     );
 
     const deps = resolveCapabilityDependencies(["dashboard-charts"]);
-    expect(deps["@visactor/react-vchart"]).toBe(
-      KNOWN_PACKAGES["@visactor/react-vchart"],
-    );
-    expect(deps["@visactor/react-vchart"]).toBeDefined();
-    expect(deps["@visactor/react-vchart"]).not.toBe("latest");
+    expect(deps.recharts).toBeDefined();
+    expect(deps.recharts).not.toBe("latest");
+    expect(deps["@visactor/react-vchart"]).toBeUndefined();
+    expect(KNOWN_PACKAGES["@visactor/react-vchart"]).toBeUndefined();
   });
 
   // Dossier wave 1 (legacy import 2026-07-08): each new hard dossier's manifest

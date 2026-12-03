@@ -506,7 +506,7 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
     ],
   },
   {
-    // Client-side dashboard chart primitives (VisActor wrapper + chart card).
+    // Client-side dashboard chart primitives (Recharts wrapper + chart card).
     // Distinct from `analytics` (visitor tracking) and `stats-counter` (animated
     // KPI number band) — this is for actual data charts/graphs on the page.
     capability: "dashboard-charts",
@@ -523,9 +523,9 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
       /(?<![\p{L}\p{N}_])(?:visualisera\s+(?:data|siffror|statistik)|data-?visualisering|data-?visualization)(?![\p{L}\p{N}_])/iu,
     ],
     // Flow/org diagrams are structural drawings, not data charts. Analytics
-    // provider requests route to `analytics`, not a chart section. An explicit
-    // chart-library name (Chart.js, Recharts, …) means the user has chosen a
-    // stack — injecting the VisActor dossier would fight that choice.
+    // provider requests route to `analytics`, not a chart section. Another
+    // named chart library (Chart.js, Highcharts, …) means the user has chosen a
+    // stack — injecting the Recharts dossier would fight that choice.
     vetoes: [
       // Codex/VADE P2 (PR #422): also cover the space-separated English forms
       // ("flow chart", "org chart", "organizational chart"), which the bare
@@ -534,8 +534,8 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
       /(?<![\p{L}\p{N}_])(?:plausible|google[-\s]?analytics|posthog|mixpanel|fathom|matomo|statcounter|vercel[-\s]?analytics)(?![\p{L}\p{N}_])/iu,
       // Codex P2 round 2: cover spaced/hyphenated Chart.js spellings too
       // ("chart js", "chart-js") — the bare noun guard alone must not be the
-      // only thing standing between an explicit library choice and VisActor.
-      /(?<![\p{L}\p{N}_])(?:chart[-.\s]?js|react-?chartjs(?:-2)?|recharts|highcharts|apexcharts|plotly|nivo|d3(?:\.js)?)(?![\p{L}\p{N}_])/iu,
+      // only thing standing between an explicit library choice and the dossier.
+      /(?<![\p{L}\p{N}_])(?:chart[-.\s]?js|react-?chartjs(?:-2)?|highcharts|apexcharts|plotly|nivo|d3(?:\.js)?)(?![\p{L}\p{N}_])/iu,
     ],
   },
   // `cms` left the vocabulary 2026-09-02 with the parked sanity-cms dossier

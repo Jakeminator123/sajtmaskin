@@ -33,6 +33,8 @@ import { ContentComparison } from "../../../../data/dossiers/soft/content-compar
 import { PlayablePiano } from "../../../../data/dossiers/soft/playable-piano/components/playable-piano";
 import { ReadingProgress } from "../../../../data/dossiers/soft/reading-progress/components/reading-progress";
 import { ChartCard } from "../../../../data/dossiers/soft/dashboard-charts/components/chart-card";
+import { DataLineChart } from "../../../../data/dossiers/soft/dashboard-charts/components/line-chart";
+import { sampleSalesSeries } from "../../../../data/dossiers/soft/dashboard-charts/components/lib/chart-sample-data";
 import { Carousel } from "../../../../data/dossiers/soft/embla-carousel/components/carousel";
 import { GalleryLightbox } from "../../../../data/dossiers/soft/gallery-lightbox/components/gallery-lightbox";
 
@@ -55,6 +57,7 @@ const MOUNTED: Record<string, string> = {
   "maplibre-map/components/map-display.tsx": "map-display.test.tsx",
   "embla-carousel/components/carousel.tsx": "denna fil",
   "dashboard-charts/components/chart-card.tsx": "denna fil",
+  "dashboard-charts/components/line-chart.tsx": "denna fil",
   "content-comparison/components/content-comparison.tsx": "denna fil",
   "playable-piano/components/playable-piano.tsx": "denna fil",
   "reading-progress/components/reading-progress.tsx": "denna fil",
@@ -81,8 +84,6 @@ const MOUNTED: Record<string, string> = {
  * testas, hör den i `MOUNTED`.
  */
 const UNMOUNTABLE: Record<string, string> = {
-  "dashboard-charts/components/visactor-chart.tsx":
-    "`@visactor/react-vchart` är ett genererad-sajtsberoende som inte är installerat i det här repot och saknar stub; en montering skulle inte ens resolva.",
   "local-site-search/components/site-search.tsx":
     "`minisearch` är inte installerat i det här repot och saknar stub; comboboxen kan inte importeras utan paketet.",
   "three-fiber-canvas/components/three-canvas-shell.tsx":
@@ -425,6 +426,13 @@ describe("ChartCard — diagramkort (dashboard-charts)", () => {
     expect(screen.getByRole("heading", { level: 3, name: "Försäljning" })).toBeTruthy();
     expect(screen.getByText("Per månad")).toBeTruthy();
     expect(screen.getByText("Diagramyta")).toBeTruthy();
+  });
+
+  it("monterar Recharts-linjediagrammet som en namngiven bild med stabil höjd", () => {
+    render(<DataLineChart data={sampleSalesSeries} xKey="date" yKey="value" label="Försäljning per dag" height={200} />);
+
+    const chart = screen.getByRole("img", { name: "Försäljning per dag" });
+    expect(chart.style.height).toBe("200px");
   });
 });
 

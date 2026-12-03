@@ -810,15 +810,16 @@ describe("detectFollowUpCapabilities — dashboard-charts", () => {
     expect(result.capabilityIds).not.toContain("dashboard-charts");
   });
 
-  // Bugbot PR #422: an explicit chart-library choice must not pull in VisActor.
+  // Bugbot PR #422: another named chart library must not pull in the Recharts dossier.
   it("does NOT detect dashboard-charts for a Chart.js integration ask", () => {
     const result = detectFollowUpCapabilities("integrera Chart.js på sidan");
     expect(result.capabilityIds).not.toContain("dashboard-charts");
   });
 
-  it("does NOT detect dashboard-charts for 'använd recharts för graferna'", () => {
+  // One chart stack (2026-12-03): the dossier is Recharts, so naming it selects it.
+  it("detects dashboard-charts for 'använd recharts för graferna'", () => {
     const result = detectFollowUpCapabilities("använd recharts för graferna");
-    expect(result.capabilityIds).not.toContain("dashboard-charts");
+    expect(result.capabilityIds).toContain("dashboard-charts");
   });
 
   // Codex P2 round 2 (PR #422): an intensity adverb between the noun and the
