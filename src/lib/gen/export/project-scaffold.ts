@@ -73,7 +73,8 @@ const PACKAGE_JSON = `{
     "react-error-boundary": "6.1.2",
     "react-intersection-observer": "10.0.3",
     "canvas-confetti": "1.9.4",
-    "@tanstack/react-virtual": "3.14.4"
+    "@tanstack/react-virtual": "3.14.4",
+    "tw-animate-css": "1.4.0"
   },
   "devDependencies": {
     "eslint": "9.39.4",
@@ -564,10 +565,13 @@ export function mergePackageJsonWithBaseline(
 
   const dependencies: Record<string, string> = { ...bDep, ...mDep };
   const devDependencies: Record<string, string> = { ...bDevDep, ...mDevDep };
-  // Keep actual manifest declarations. A synthetic runtime dependency is
-  // only a default until an import resolves through the dependency owner.
+  // Keep actual manifest declarations and the baseline's exact pins. A
+  // detected import only adds packages the manifest does not already declare:
+  // replacing a baseline pin (`sonner: 2.0.7`) with the allowlist range
+  // (`^2`) changed package.json bytes for nearly every project, so the
+  // dependency fingerprint never matched the guest image's warm layer.
   for (const [name, version] of Object.entries(detected.dependencies)) {
-    if (!Object.hasOwn(mDep, name) && !Object.hasOwn(devDependencies, name)) {
+    if (!Object.hasOwn(dependencies, name) && !Object.hasOwn(devDependencies, name)) {
       dependencies[name] = version;
     }
   }
@@ -605,6 +609,17 @@ export function mergePackageJsonWithBaseline(
     devDependencies,
     overrides: { ...mOverrides, ...bOverrides },
   };
+}
+
+/**
+ * Exact `package.json` bytes the preview host receives for an own-engine
+ * project that adds no dependencies beyond the baseline (imports of baseline
+ * packages included). `preview-host/guest/warm/package.json` is generated from
+ * this string (`npm run preview-warm:write`), so the guest image's warm
+ * `node_modules` matches the project's dependency fingerprint byte for byte.
+ */
+export function baselinePackageJsonContent(): string {
+  return applyBaselinePackageJsonMerge([], { dependencies: {} })[0]!.content;
 }
 
 function parseModelPackageJson(content: string): Record<string, unknown> {

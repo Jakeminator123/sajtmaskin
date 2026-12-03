@@ -143,6 +143,8 @@
     "typography:validate-pairings": "npx tsx scripts/scaffolds/validate-font-pairings.ts",
     "baseline-deps:verify": "node --import tsx scripts/deps/validate-baseline-npm-versions.ts",
     "baseline-deps:tree": "node --import tsx scripts/deps/validate-baseline-npm-tree.ts",
+    "preview-warm:write": "node --import tsx scripts/deps/generate-preview-warm-package-json.ts",
+    "preview-warm:check": "node --import tsx scripts/deps/generate-preview-warm-package-json.ts --check",
     "lucide:generate": "node scripts/dev/generate-lucide-icons.mjs",
     "eval": "npx tsx src/lib/gen/eval/cli.ts",
     "db:migrate": "npx tsx scripts/db/run-migrations.ts",

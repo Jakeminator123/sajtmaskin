@@ -11,7 +11,7 @@ här bilden; ingenting här deployas med `fly deploy` som en tjänst.
 | `agent.js` | HTTP-agent: token-skyddade workspace-, exec-, dev- och proxy-endpoints. Vägrar starta utan `SAJTMASKIN_GUEST_TOKEN` och `SAJTMASKIN_GUEST_CHAT_ID`. |
 | `lib/workspace.js` | Path-jail och manifest-semantik (samma kontrakt som hostens `workspace-files.js`). |
 | `lib/process.js` | `sh -lc`-körning med timeout/processgrupp, allowlistad barn-env, en dev-process med generation. |
-| `warm/package.json` | Baslinjens beroenden; bygget förvärmer npm-cachen och ett `node_modules` som kopieras vid exakt fingerprint-träff. |
+| `warm/package.json` | Genererad ur scaffold-baslinjen (`npm run preview-warm:write`, kontroll `npm run preview-warm:check` och `project-scaffold-warm-layer.test.ts`). Byte-identisk med den `package.json` hosten skickar för ett projekt utan extra beroenden; bygget förvärmer npm-cachen och ett `node_modules` som kopieras vid exakt fingerprint-träff. Redigera aldrig för hand. |
 | `scripts/write-warm-state.cjs` | Stämplar den varma baslinjens fingerprint (samma algoritm som hostens `dependencyFingerprint`). |
 | `Dockerfile`, `fly.toml` | Bild (node:24-alpine, egen användare `guest`) och gäst-appens hem. |
 
@@ -104,6 +104,10 @@ binder `127.0.0.1`; syskonmaskiner kommer inte åt den utan token.
   `PREVIEW_GUEST_HOST_IDENTITY`. Maskiner från en annan host rörs aldrig.
 - Ny bild: pusha, uppdatera `PREVIEW_GUEST_IMAGE`; hosten byter ut gäster med
   gammal bild vid nästa boot.
+- Ändrad baslinje (`PACKAGE_JSON` i `src/lib/gen/export/project-scaffold.ts`)
+  eller ändrad `DEPENDENCY_INSTALL_POLICY`: kör `npm run preview-warm:write`
+  och bygg en **ny gäst-image**. Förrän den nya bilden är aktiv träffar
+  warm-lagret inte och varje ny chat gör en vanlig install.
 - Nödläge: `PREVIEW_HOST_ISOLATION=shared` återgår till baslinjen
   (`docs/runbooks/preview-host-shared-baseline.md`), men **först** måste
   hostens VM-storlek höjas igen (kontrollplanet kör `performance-1x`/2 GB och
