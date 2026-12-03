@@ -315,6 +315,155 @@
     animation: shimmer 2s infinite;
   }
 
+  /* --- Förhandsvisningens rörelselager (fx-*) ---
+     Delade nyttoklasser för skimmer och svep över en förhandsvisning. Förlagan
+     är /demo (`lab-scan`, `lab-shimmer-text`, `lab-version-sweep` i demo.css).
+     Skannerlinjen och svepet flyttas bara med transform, så de ritas av
+     kompositorn och kostar ingen layout. Färgerna styrs med `--fx-*`. */
+
+  /* Skannerlinje: ett ljusband som glider uppifrån och ned. Föräldern ska
+     klippa (`overflow: hidden`). */
+  .fx-scan {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+        180deg,
+        transparent,
+        hsl(var(--fx-accent, var(--brand-blue)) / 0.1) 70%,
+        hsl(var(--fx-accent, var(--brand-blue)) / 0.5) 98%,
+        transparent
+      )
+      bottom / 100% 140px no-repeat;
+    transform: translateY(-100%);
+    animation: fx-scan 2.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+
+  @keyframes fx-scan {
+    from {
+      transform: translateY(-100%);
+    }
+    to {
+      transform: translateY(140px);
+    }
+  }
+
+  /* Skimmertext för korta statusrader. */
+  .fx-shimmer-text {
+    background: linear-gradient(
+      90deg,
+      var(--fx-shimmer-base, hsl(var(--muted-foreground))) 0%,
+      var(--fx-shimmer-peak, hsl(var(--foreground))) 50%,
+      var(--fx-shimmer-base, hsl(var(--muted-foreground))) 100%
+    );
+    background-size: 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: fx-shimmer-text 2s linear infinite;
+  }
+
+  @keyframes fx-shimmer-text {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: -100% 0;
+    }
+  }
+
+  /* Ljussvep, en gång, när en ny version visas. Nyckla elementet på versionen. */
+  .fx-version-sweep {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .fx-version-sweep::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    width: 60%;
+    background: linear-gradient(
+      100deg,
+      transparent 0%,
+      hsl(var(--fx-accent, var(--brand-blue)) / 0.26) 42%,
+      hsl(var(--fx-accent-2, var(--brand-teal)) / 0.2) 58%,
+      transparent 100%
+    );
+    transform: translateX(-100%);
+    animation: fx-version-sweep 1.1s cubic-bezier(0.65, 0, 0.35, 1) 1 forwards;
+  }
+
+  @keyframes fx-version-sweep {
+    to {
+      transform: translateX(170%);
+    }
+  }
+
+  /* Andande kantljus runt en yta som byggs om. */
+  .fx-edge-pulse {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    box-shadow:
+      inset 0 0 0 1px hsl(var(--fx-accent, var(--brand-blue)) / 0.45),
+      inset 0 0 28px -8px hsl(var(--fx-accent, var(--brand-blue)) / 0.4);
+    opacity: 0.35;
+    /* Tonas in efter samma fördröjning som `fx-fade-in`, sedan andas det. */
+    animation:
+      fx-edge-in 0.25s ease-out 0.25s backwards,
+      fx-edge-pulse 2.4s ease-in-out 0.5s infinite;
+  }
+
+  @keyframes fx-edge-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes fx-edge-pulse {
+    0%,
+    100% {
+      opacity: 0.35;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+
+  /* Fördröjd intoning: ett tillstånd som varar kortare än fördröjningen syns
+     aldrig, så snabba växlingar inte blinkar. */
+  .fx-fade-in {
+    animation: fx-fade-in 0.25s ease-out 0.25s both;
+  }
+
+  @keyframes fx-fade-in {
+    from {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.97);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .fx-scan,
+    .fx-version-sweep {
+      display: none;
+    }
+
+    .fx-shimmer-text,
+    .fx-edge-pulse,
+    .fx-fade-in {
+      animation: none;
+    }
+  }
+
   /* --- Card Hover Effect --- */
   .hover-lift {
     transition:

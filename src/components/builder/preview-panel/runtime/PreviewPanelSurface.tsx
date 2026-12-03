@@ -103,6 +103,11 @@ type PreviewPanelSurfaceProps = {
   iframeRef: RefObject<HTMLIFrameElement | null>;
   handleIframeLoad: () => void;
   handleIframeError: () => void;
+  /** Vidarebefordras till `PreviewPanelFrame`s rörelselager. */
+  isGenerating?: boolean;
+  generationLabel?: string;
+  versionId?: string | null;
+  versionOnScreen?: boolean;
   versionMismatchPayload: PreviewPanelProps["versionMismatchPayload"];
   onForcePreviewResync?: PreviewPanelProps["onForcePreviewResync"];
   onPreviewSessionSuspect?: PreviewPanelProps["onPreviewSessionSuspect"];
@@ -215,6 +220,10 @@ export function PreviewPanelSurface(props: PreviewPanelSurfaceProps) {
     iframeRef,
     handleIframeLoad,
     handleIframeError,
+    isGenerating,
+    generationLabel,
+    versionId,
+    versionOnScreen,
     versionMismatchPayload,
     onForcePreviewResync,
     onPreviewSessionSuspect,
@@ -404,6 +413,10 @@ export function PreviewPanelSurface(props: PreviewPanelSurfaceProps) {
               bypassLoadingHardCap={isTier2LivePreview && iframeLoading && !externalLoading}
               versionMismatchPayload={versionMismatchPayload}
               onForceRestart={onForcePreviewResync ?? onPreviewSessionSuspect}
+              isGenerating={isGenerating}
+              generationLabel={generationLabel}
+              versionId={versionId}
+              versionOnScreen={versionOnScreen}
             >
               {showComposerOverlay ? (
                 <PreviewPanelComposerOverlay
