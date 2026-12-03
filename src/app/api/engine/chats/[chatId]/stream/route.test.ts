@@ -238,6 +238,8 @@ vi.mock("@/lib/builder/site-brief-generation", async (importOriginal) => ({
 // kept as-is so unrelated consumers behave exactly like production.
 const openClawEditEnabled = vi.hoisted(() => ({ value: false }));
 const registryReceiptTestKey = vi.hoisted(() => "local-menu-receipt-test");
+const readRegistryReferenceInstructions = vi.hoisted(() => vi.fn(async () => null as string | null));
+vi.mock("@/lib/openclaw/registry-reference.server", () => ({ readRegistryReferenceInstructions }));
 
 vi.mock("@/lib/config", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/config")>();
@@ -1378,6 +1380,72 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
           choice, pagePath: "app/meny/page.tsx", packages: ["radix-ui"],
         }),
       }));
+    });
+  });
+
+  describe("valt referensblock i ordinarie byggstream", () => {
+    const reference = {
+      itemId: "@shadcnblocks/pricing4",
+      title: "Tre priskort",
+      section: "Priser",
+      route: "/priser",
+    } as const;
+    const instructions = "REGISTERKÄLLA: @shadcnblocks/pricing4 som förlaga.";
+
+    async function postReference({ message }: { message?: string } = {}) {
+      const { registryReferenceCustomerOrder } = await import("@/lib/openclaw/component-proposal");
+      const text = message ?? registryReferenceCustomerOrder(reference);
+      const order = {
+        originalCustomerPrompt: text, agentCustomerTurnId: "u", agentActionId: "a", registryReference: reference,
+      };
+      getEngineChatByIdForRequest.mockResolvedValue({
+        id: "chat_1", project_id: "app_proj_1", scaffold_id: "landing-page", messages: [],
+      });
+      getVersionsByChat.mockResolvedValueOnce([{
+        id: "ref-base", chat_id: "chat_1", message_id: null, files_revision: "a".repeat(32), lifecycle_stage: "design",
+      }]);
+      resolveFollowUpPreviousBase.mockResolvedValue({
+        versionId: "ref-base", filesRevision: "a".repeat(32), selectedDossierEnvKeys: [], files: [{
+          path: "app/priser/page.tsx", content: "export default function Page(){return <main/>}", language: "tsx",
+        }],
+      });
+      const { sendMessageSchema } = await vi.importActual<typeof import("@/lib/validations/chat-schemas")>("@/lib/validations/chat-schemas");
+      sendMessageSchemaSafeParse.mockImplementationOnce((body) => sendMessageSchema.safeParse(body));
+      createGenerationPipeline.mockReturnValue(buildPipelineStream([{ event: "done", data: {} }]));
+      return POST(new Request("https://example.test/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        body: JSON.stringify({ message: text, meta: { buildIntent: "website", engineBaseVersionId: "ref-base", buildOrder: order } }),
+      }), { params: Promise.resolve({ chatId: "chat_1" }) });
+    }
+
+    it("avvisar en ordertext som inte är serverns exakta text före källhämtning och krediter", async () => {
+      const response = await postReference({ message: "Lägg in tre priskort någonstans." });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: "invalid_registry_reference" });
+      expect(readRegistryReferenceInstructions).not.toHaveBeenCalled();
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("startar ingen generation när blockets källa inte går att läsa", async () => {
+      readRegistryReferenceInstructions.mockResolvedValueOnce(null);
+      const response = await postReference();
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: "registry_reference_unavailable" });
+      expect(readRegistryReferenceInstructions).toHaveBeenCalledWith(reference, expect.anything());
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(addMessage).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("skickar ordern med källans instruktioner sist till ordinarie generation", async () => {
+      readRegistryReferenceInstructions.mockResolvedValueOnce(instructions);
+      const response = await postReference();
+      expect(response.status).toBe(200);
+      await readSseEvents(response);
+      expect(createGenerationPipeline).toHaveBeenCalledTimes(1);
+      const prompt = String(createGenerationPipeline.mock.calls[0][0].prompt);
+      expect(prompt.endsWith(instructions)).toBe(true);
     });
   });
 
