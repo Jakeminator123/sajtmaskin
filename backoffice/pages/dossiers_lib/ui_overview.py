@@ -45,7 +45,6 @@ from .constants import (
     VALIDATE_MANIFEST_TS_PATH,
     _KEBAB_RE,
     _COMPLEXITY_FALLBACK,
-    _MOCK_FALLBACK,
     _ALLOWED_ENFORCEMENT,
     _INSTRUCTIONS_STUB,
 )
@@ -54,7 +53,6 @@ from .labels import (
     _describe_capability_group_hint,
     _summarize_enforcement,
     class_label,
-    mock_label,
     requires_f3,
     is_default_for_capability,
 )
@@ -63,7 +61,6 @@ from .io import (
     _dossier_key_id,
     _schema_enum,
     _COMPLEXITY_OPTIONS,
-    _MOCK_OPTIONS,
     _existing_default_for_capability,
     _load_json,
     _save_json,
@@ -106,7 +103,7 @@ def _section_list(dossiers: list[dict[str, Any]]) -> None:
             "Klass": class_label(d["_class"]),
             "Funktion": d.get("capability"),
             "Standardval": "✓" if is_default_for_capability(d) else "",
-            "Demoläge": mock_label(d.get("mock")) if d["_class"] == "hard" else "—",
+            "Utan nyckel": (d.get("demoDescription") or "—") if d["_class"] == "hard" else "—",
             "Kräver integrationsbygge": "✓" if requires_f3(d) else "",
             "Kodtrohet": d.get("codeFidelity"),
             "Komplexitet": d.get("complexity"),
@@ -122,7 +119,7 @@ def _section_list(dossiers: list[dict[str, Any]]) -> None:
 
     st.caption(
         "**Standardval** = vinner när flera byggblock delar samma funktion. "
-        "**Demoläge** = hur ett Kopplat byggblock beter sig i designläget utan "
+        "**Utan nyckel** = vad ett Kopplat byggblocks egen kod gör utan "
         "livekonfiguration. "
         "**Kräver integrationsbygge** = den riktiga integrationen byggs i ett eget "
         "steg (byggnödvändig nyckel eller serverfil) — det följer *inte* av "

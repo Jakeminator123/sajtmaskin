@@ -75,73 +75,55 @@ Aktuell capability→grupp-vy:
 | 9   | `ops`          | Drift & mätning     | `analytics`                                                                  |
 | 10  | `other`        | Övrigt              | (fångstnät för omappade capabilities)                                        |
 
-**Fallback-principen:** demo-_mönstret_ (seed-data, canned-svar, fejkad
-success) är gemensamt per capability, men garantin gäller **per dossier**:
-runtime läser alltid den _valda_ dossierns eget `mock`-fält — väljs en
-icke-default provider via `relevanceKeywords` (t.ex. "logga in med supabase" →
-`supabase-auth`) används den dossierns mock-läge. Därför kräver kontraktet att
-**varje** hard-dossier under en icke-undantagen capability deklarerar ett
-riktigt mock-läge — inte bara defaulten.
+**Fallback-principen:** garantin gäller **per dossier**. Runtime använder
+alltid den _valda_ dossierns egen kod — väljs en icke-default provider via
+`relevanceKeywords` (t.ex. "logga in med supabase" → `supabase-auth`) är det
+den dossierns beteende utan nyckel som gäller. Därför ska **varje** hard-dossier
+som deklarerar env-nycklar beskriva det beteendet i fältet `demoDescription`
+(svensk fritext som kunden ser och modellen får).
 
-**CI-invariant:**
-**varje hard-dossier** i en icke-undantagen capability ska ha `mock ≠ none`,
-och varje hard-capability ska ha exakt en upplösbar default-dossier — annars
-måste capabilityn stå på undantagslistan nedan. Kontrollen är CI-blockerande
-via `npm run dossiers:validate-all` och implementeras av
-`findMissingMockFallbacks()` i
-[`validate-manifest.ts`](../../src/lib/gen/dossiers/validate-manifest.ts)
-(ingen ny schemadimension). Undantagen är **capability-breda** (en framtida
-provider under t.ex. `payments` ärver undantaget). Default-upplösningen är
-avsiktligt **strängare än runtime-selektionen**: CI godkänner den enda dossiern
-med `defaultForCapability: true`, eller — om ingen är flaggad — capabilityns
-_enda_ dossier. Flera hard-dossiers utan flaggad default är ett CI-fel här
-(ingen upplösbar standard-demo), medan `select.ts` i det läget tyst väljer
-första dossiern i id-ordning; flera _flaggade_ defaults ägs av
+**CI-invariant:** varje hard-dossier med minst en `envVars`-post har en
+icke-tom `demoDescription`, och varje hard-capability har exakt en upplösbar
+default-dossier. Kontrollen är CI-blockerande via `npm run dossiers:validate-all`
+och implementeras av `findMissingDemoDescriptions()` i
+[`validate-manifest.ts`](../../src/lib/gen/dossiers/validate-manifest.ts).
+En nyckelfri hard-dossier (t.ex. `vercel-analytics`, `envVars: []`) behöver
+ingen beskrivning, så den tidigare capability-breda undantagslistan behövs inte.
+Default-upplösningen är avsiktligt **strängare än runtime-selektionen**: CI
+godkänner den enda dossiern med `defaultForCapability: true`, eller — om ingen
+är flaggad — capabilityns _enda_ dossier. Flera hard-dossiers utan flaggad
+default är ett CI-fel här, medan `select.ts` i det läget tyst väljer första
+dossiern i id-ordning; flera _flaggade_ defaults ägs av
 `defaultForCapability`-unikhetskontrollen. **Obs:** detta är en
 metadata-invariant — beteendegarantin (monterar utan krasch, känner igen
-placeholders, gör inga riktiga provider-anrop, visar ärlig config-notis)
-är ett acceptanskriterium som ägs av detta kontrakt och bevisas med tester
-(t.ex. `dossier-config-fallback.test.tsx`), inte bara med manifest-fält.
-**Undantagslistan** (`MOCKLESS_CAPABILITY_EXCEPTIONS` i samma fil) — capabilities
-där `mock: none` är legitimt eftersom det inte finns någon användarsynlig yta
-alls att visa demo på. Varje användarsynlig kategori ska i stället ha en
-demo-fallback. `payments` och `auth` deklarerar därför `mock: "visual"`: den
-interaktiva ytan renderas fullt ut och handlingen öppnar en ärlig demo-notis/
-modal i stället för att utföra den riktiga operationen, utan fejkade sessioner,
-debiteringar eller transport.
-
-| Capability  | Varför undantagen                                                                                                                              |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `analytics` | Fire-and-forget-beacons har ingen visuell yta att mocka; dossiern har `envVars: []` och komponenten self-disablar utan hosting-token. |
-
-Att lägga till en capability här är ett kontraktsbeslut, inte en genväg: en
-demo-bar capability (DB, CMS, e-post, AI, betalning, inloggning …) ska i
-stället få ett riktigt `mock`-läge. Nya behov blir nya capabilities i en
-befintlig grupp, inte en ny grupp.
+placeholders, gör inga riktiga provider-anrop, visar ärlig notis) är ett
+acceptanskriterium som ägs av detta kontrakt och bevisas med tester (t.ex.
+`dossier-config-fallback.test.tsx`), inte med manifestfält. Nya behov blir nya
+capabilities i en befintlig grupp, inte en ny grupp.
 
 ## Tre oberoende axlar (läs denna innan du drar en slutsats om en dossier)
 
-Systemets vanligaste feltolkning är att de tre axlarna nedan svarar på
-varandra. Det gör de inte — **ingen av dem kan härledas ur någon av de andra.**
+Systemets vanligaste feltolkning är att de tre fakta nedan svarar på
+varandra. Det gör de inte — **inget av dem kan härledas ur något av de andra.**
 
 | Axel                                     | Frågan den svarar på                                         | Kanonisk ägare                                                                                                   | Var användaren ser den                                                          |
 | ---------------------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | **Kopplad / Fristående** (`hard`/`soft`) | Har manifestet en deklarerad provider-/integrationskoppling, eller saknar det sådan provider och konfiguration? | mappen `data/dossiers/{hard,soft}/`                                                                              | Badge på varje rad i Byggblock-panelen + `Klass`-kolumnen i backoffice          |
-| **Demoläge** (`mock`)                    | Hur beter sig ytan i F2/preview _utan livekonfiguration_?    | manifestfältet `mock` på den **valda** dossiern                                                                  | Chip i den expanderade raden ("Demoläge: …") + `Demoläge`-kolumnen i backoffice |
-| **Kräver F3**                            | Måste den riktiga integrationen byggas i ett eget steg?      | [`dossierRequiresF3()`](../../src/lib/gen/dossiers/types.ts) — `enforcement: "build"` **eller** `role: "server"` | Badge "Kräver F3" i panelens båda flikar + `Kräver F3`-kolumnen i backoffice    |
+| **Utan nyckel** (`demoDescription`)      | Vad gör blockets egen kod _utan livekonfiguration_?          | svensk fritext i manifestet på den **valda** dossiern                                                            | Rad i den expanderade raden ("Utan nyckel: …") + kolumn i backoffice            |
+| **Byggs i integrationssteget**           | Måste den riktiga integrationen byggas i ett eget steg?      | [`dossierRequiresF3()`](../../src/lib/gen/dossiers/types.ts) — `enforcement: "build"` **eller** `role: "server"`; Design-muten avgör nästa steg i katalogen | Badge "Kräver integrationsbygge" i panelens båda flikar + kolumn i backoffice  |
 
 Konkreta kombinationer som visar oberoendet:
 
-| Dossier            | Kopplad? | Demoläge | Kräver F3? | Varför                                                                                       |
-| ------------------ | -------- | -------- | ---------- | -------------------------------------------------------------------------------------------- |
-| `stripe-checkout`  | Ja       | `visual` | Ja         | Serverfil (`/api/checkout-session`) — inte nyckeln; `STRIPE_SECRET_KEY` är `feature-runtime` |
-| `clerk-auth`       | Ja       | `visual` | Ja         | Serverfil (middleware) — inte nycklarna; båda Clerk-nycklarna är `feature-runtime`          |
-| `vercel-analytics` | Ja       | `none`   | **Nej**    | Inga egna env-nycklar (`envVars: []`) + bara klientfil; F2-policyn mutar ändå analytics (`F2_MUTE_POLICY_ONLY_CAPABILITIES`) så den inte injiceras i designläget; self-disable utan hosting-token |
-| `calcom-booking`   | Ja       | `visual` | **Nej**    | Publik event-path med `feature-runtime` + bara klientfil; riktig kalender körs direkt medan saknad config ger ärligt demoläge |
+| Dossier            | Kopplad? | Utan nyckel | Integrationssteget? | Varför                                                                                       |
+| ------------------ | -------- | ----------- | ------------------- | -------------------------------------------------------------------------------------------- |
+| `stripe-checkout`  | Ja       | ärlig demonotis | Ja         | Serverfil (`/api/checkout-session`) — inte nyckeln; `STRIPE_SECRET_KEY` är `feature-runtime` |
+| `clerk-auth`       | Ja       | ärlig demonotis | Ja         | Serverfil (middleware) — inte nycklarna; båda Clerk-nycklarna är `feature-runtime`          |
+| `vercel-analytics` | Ja       | — (inga nycklar) | **Nej** (men uppskjuten i Design)   | Inga egna env-nycklar (`envVars: []`) + bara klientfil; F2-policyn mutar ändå analytics (`F2_MUTE_POLICY_ONLY_CAPABILITIES`) så den inte injiceras i designläget; self-disable utan hosting-token |
+| `calcom-booking`   | Ja       | ärlig demonotis | **Nej**    | Publik event-path med `feature-runtime` + bara klientfil; riktig kalender körs direkt medan saknad config ger ärligt demoläge |
 | `embla-carousel`   | Nej      | —        | Nej        | Fristående; npm-paket + lokal komponentfil                                                    |
 
-Följden av detta: **läs aldrig av "Kopplad" som "kräver F3"**, och läs aldrig av
-`mock` som en fas-signal. Vokabulären ägs av
+Följden av detta: **läs aldrig av "Kopplad" som "kräver integrationsbygge"**,
+och läs aldrig av `demoDescription` som en fas-signal. Vokabulären ägs av
 [`src/lib/builder/dossier-axes.ts`](../../src/lib/builder/dossier-axes.ts)
 (produkt-UI). Kurator-UI speglar orden via
 [`backoffice/pages/dossiers_lib/`](../../backoffice/pages/dossiers_lib/)
@@ -201,26 +183,35 @@ Samma dossier kan spänna över F2 och F3 — det är inte två separata dossier
 
 **Kanonisk signal i dagens kod** för "kräver F3" är dossierns eget kontrakt, via helpern [`dossierRequiresF3()`](../../src/lib/gen/dossiers/types.ts) (enda källan). Två regler:
 
-1. **Env-kontrakt:** en `envVars`-post med `enforcement: "build"` (default när `enforcement` utelämnas). Ingen levererad dossier har i dag `build`-enforcement: alla (Clerk, Stripe, OpenAI, DB, e-post …) är `feature-runtime`/`warn-only` och degraderar via sitt mock-läge i stället för att blockera. Utan Clerk-nycklar är skyddade routes öppna i demoläget. En `build`-nyckel skulle göra dossiern F3-relevant via env-vägen, och readiness blockerar bara om både ett riktigt projektvärde och en katalog-godkänd placeholder saknas. Regeln finns kvar för framtida dossiers och testas med en testmockad dossier.
+1. **Env-kontrakt:** en `envVars`-post med `enforcement: "build"` (default när `enforcement` utelämnas). Ingen levererad dossier har i dag `build`-enforcement: alla (Clerk, Stripe, OpenAI, DB, e-post …) är `feature-runtime`/`warn-only` och degraderar via sitt beteende utan nyckel (`demoDescription`) i stället för att blockera. Utan Clerk-nycklar är skyddade routes öppna i demoläget. En `build`-nyckel skulle göra dossiern F3-relevant via env-vägen, och readiness blockerar bara om både ett riktigt projektvärde och en katalog-godkänd placeholder saknas. Regeln finns kvar för framtida dossiers och testas med en testmockad dossier.
 2. **Server-yta:** en `files[]`-post med `role: "server"` — dossiers som skeppar backend-wiring (API-route, middleware, server-config) hör till F3 även utan build-secret. Exempel: `resend-contact-form` (alla nycklar `feature-runtime`, men `/api/contact`-routen importerar `resend` som F2:s SDK-deny-lista strippar) och `mailchimp-newsletter`. I F2 renderas formuläret som visuell mockup enligt F2-kontraktet i `session-contracts.ts`; mejl/prenumeration aktiveras först i F3 ("Bygg integrationer").
 
 [`getF3RequiredCapabilities()`](../../src/lib/gen/dossiers/registry.ts) räknar upp de capability-nycklar vars dossier kräver F3, och `orchestrate.ts` deriverar F2-mute-listan därifrån (union med policy-residualen `{analytics}` — icke-secret, server-fri integration som ändå ska F2-mutas, per [`env-flow-f2-mute`](../../.cursor/rules/env-flow-f2-mute.mdc)). En dossier med `envVars: []` och enbart klientfiler (t.ex. `interactive-game-loop`) är alltså **fullt F2-användbar**. Utöka gränsen i helpern om ett framtida fall behöver det — inte via en ny per-dossier-flagga eller separat hårdkodad lista.
 
-### Mock/demo-läge (`mock`) — hur en hard-dossier beter sig i F2 utan livekonfiguration
+### Utan nyckel (`demoDescription`) — vad en hard-dossier gör utan livekonfiguration
 
-Det deklarativa `mock`-fältet ([`DossierMockMode`](../../src/lib/gen/dossiers/types.ts)) beskriver hur en hard-dossier gör sin **visuella yta** funktionell i F2/preview utan livekonfiguration, till exempel när en nyckel saknas eller är en preview-stub. Fältet driver dels dossierns egen komponentkod (den emitterade användarsajtens degraderingsväg), dels en promptrad till codegen-LLM:n via `describeMockMode` ([`system-prompt/sections/dossiers.ts`](../../src/lib/gen/system-prompt/sections/dossiers.ts)) så modellen förlitar sig på den inbyggda fallbacken i stället för att hitta på en egen.
+`demoDescription` är svensk fritext i manifestet: vad dossierns egen kod gör när
+en nyckel saknas eller är en preview-stub (t.ex. "Chatten strömmar ett
+förberett demosvar tills OpenAI-nyckeln är sparad."). Fältet styr ingen
+runtime-logik. Det visas i Byggblock-panelen ("Utan nyckel: …") och blir en
+promptrad till codegen-modellen så att den behåller den inbyggda fallbacken i
+stället för att hitta på en egen. Det ersätter det tidigare `mock`-enumet
+(`canned`/`seed`/`success`/`visual`/`none`), som bara gav prompttext, en
+UI-etikett och en valideringsregel (beslut 2026-12-03).
 
-| `mock`                         | Beteende i F2/preview utan livekonfiguration                                                                                                                                                                                                                                                                                                                                                                                                                                             | Exempel-dossiers                                                                    |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `canned`                       | Server-routen returnerar ett trovärdigt fabricerat svar i demo-läge (chatboten streamar ett canned-svar). Riktiga vägen återupptas när en riktig nyckel sätts.                                                                                                                                                                                                                                                                                                                          | `openai-chat`                                                                       |
-| `seed`                         | Data-lagret faller tillbaka på medskeppad `seedData` + en diskret `<DbConfigNotice />` när connection-strängen saknas/är stub, så DB-vyer renderar utan riktig databas. **Medvetet vald framför in-preview-SQLite:** `better-sqlite3` kräver native-build på preview-VM:en (skört), medan in-memory seed ger samma visuella resultat utan native-deps.                                                                                                                                  | `postgres-drizzle`, `vercel-blob-media`, `visitor-counter`                          |
-| `success`                      | Mutations-endpoints returnerar en fejkad success + en demo-notis (`demo: true`) så formulär går igenom i F2 utan att koppla providern.                                                                                                                                                                                                                                                                                                                                                  | `resend-contact-form`, `mailchimp-newsletter`                                       |
-| `visual`                       | Den interaktiva ytan renderas fullt ut (betalknapp, inloggningsknappar, live-widget) och **handlingen** öppnar en ärlig demo-notis/modal i stället för att utföra den riktiga operationen — aldrig fejkade sessioner, debiteringar eller transport. Riktiga backend aktiveras när leverantörsvärden sparas. Exempel: stripe-checkouts `CheckoutButton` är klickbar och öppnar "Demoläge — ingen riktig betalning"-modalen; clerk-auths knappar öppnar "Inloggning i demoläge"-dialogen. | `stripe-checkout`, `clerk-auth`, `supabase-auth`                                    |
-| `none` (default vid utelämnat) | Ingen användarsynlig demo-yta alls → komponenten self-disablar (analytics) eller visar en diskret konfigurationsbanner.                                                                                                                                                                                                                                                                                                                                                                 | `vercel-analytics`                                                                  |
-
-`mock` beskriver fallbackbeteende, inte ett env-värde. F2:s deterministiska mock-seed är **preview-only**: den persisteras aldrig till `projectEnvVars` och når aldrig deploy. Själva fallbackkoden följer däremot med dossiern och kan fortsatt visa demo/setup i F3 eller en publicerad sajt när enforcement tillåter och riktig konfiguration saknas. Kataloggodkända placeholders kan hålla build/preview körbar men är aldrig livebevis eller riktig providerkonfiguration. En dossier som fått en _riktig_ primärnyckel men saknar en riktig sekundärkonfiguration tar den ärliga setup-vägen (t.ex. `resend-contact-form`: riktig `RESEND_API_KEY` men saknad/placeholder `EMAIL_FROM`/`CONTACT_EMAIL_TO` → `503 email-not-configured` + `IntegrationConfigNotice`), aldrig ett riktigt anrop med fejkad config. Export/deploy strippar den pipeline-ägda `.env.local`; riktiga `projectEnvVars` hanteras separat av runtime/deploy.
-
-**Alla hard-dossiers har ett explicit `mock`-läge utom analytics-undantaget.** Endast `vercel-analytics` utelämnar fältet → `none`; det är korrekt eftersom den saknar egna env-nycklar (`envVars: []` — komponenten self-disablar helt utan visuell yta att mocka) och capability `analytics` står på undantagslistan. Att **varje** hard-dossier i en icke-undantagen capability har `mock ≠ none` är **CI-tvingat** — se **Fallback-principen** i grupp-sektionen ovan (`findMissingMockFallbacks` i `validate-manifest.ts`). Aktuell katalog: [`docs/generated/dossiers.generated.md`](../generated/dossiers.generated.md).
+Fallbackkoden följer med dossiern och kan fortsatt visa demo/setup i
+Integrationer eller en publicerad sajt när enforcement tillåter och riktig
+konfiguration saknas. Designlägets deterministiska env-stubbar är
+**preview-only**: de persisteras aldrig till `projectEnvVars` och når aldrig
+deploy. Kataloggodkända placeholders kan hålla build/preview körbar men är
+aldrig livebevis. En dossier som fått en _riktig_ primärnyckel men saknar en
+riktig sekundärkonfiguration tar den ärliga setup-vägen (t.ex.
+`resend-contact-form`: riktig `RESEND_API_KEY` men saknad/placeholder
+`EMAIL_FROM`/`CONTACT_EMAIL_TO` → `503 email-not-configured` +
+`IntegrationConfigNotice`), aldrig ett riktigt anrop med fejkad config.
+Export/deploy strippar den pipeline-ägda `.env.local`; riktiga `projectEnvVars`
+hanteras separat av runtime/deploy. Aktuell katalog:
+[`docs/generated/dossiers.generated.md`](../generated/dossiers.generated.md).
 
 ## Two code-fidelities (per-dossier default + per-file override)
 
@@ -321,7 +312,7 @@ The block is emit-time prevention, which is the part the pipeline can guarantee:
 {
   "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
   "id": "stripe-checkout",
-  "mock": "visual",
+  "demoDescription": "Betalknappen visas. Utan Stripe-nyckel öppnar den en ärlig demonotis och ingen betalning görs.",
   "label": "Betalning — Stripe",
   "capability": "payments",
   "providers": ["stripe"],
@@ -380,7 +371,7 @@ The block is emit-time prevention, which is the part the pipeline can guarantee:
 | `sourceRepoUrl`         | optional                   | Provenance pointer to the upstream implementation/reference. Never use it as the user's provider-setup link; that belongs on `envVars[].setupUrl`.                                                                                                                                                                                                                                                                                                                      |
 | `notes`                 | optional                   | Curator-only free text (drafts from `dossiers:curate`); never reaches the prompt. Remove once validated.                                                                                                                                                                                                                                                                                                                                                                |
 | `promptInstructionMode` | optional                   | How much of `instructions.md` reaches the prompt: `compact` (default — manifest-derived summary), `selected-sections`, or `full`.                                                                                                                                                                                                                                                                                                                                       |
-| `mock`                  | optional                   | How the dossier renders its visual surface in F2/preview without live configuration: `canned` / `seed` / `success` / `visual` / `none`. Omitted = `none`. Drives the dossier's own degradation code + a codegen-prompt hint. See the **Mock/demo-läge** section above.                                                                                                                                                                                                     |
+| `demoDescription`       | optional (required for hard dossiers with `envVars`) | Swedish free text: what the dossier's own code does without live configuration. Shown in the Byggblock panel ("Utan nyckel: …") and given to the codegen model; drives no runtime logic. See **Utan nyckel** above. |
 | `summarySv`             | optional                   | Swedish catalog description shown to END USERS (builder Byggblock panel + backoffice). Never reaches the codegen prompt — the English `summary` owns that surface. UI falls back to `summary` when omitted.                                                                                                                                                                                                                                                             |
 
 ## `instructions.md` template
@@ -597,7 +588,7 @@ instead of becoming a dangling module import.
 Output: `DossierSelectionResult` consumed by `src/lib/gen/system-prompt/` to render three blocks:
 
 - `## Available Dossiers` — compact list of selected dossiers.
-- `## Selected Dossier Instructions` — per-dossier runtime instructions, rendered per `promptInstructionMode`: `compact` (default; manifest-derived summary plus class, `requiresF3`, mock, env enforcement and compact env purpose), `selected-sections`, or `full` (the whole `instructions.md`). The full file is thus NOT injected by default. Instructions-only behavioral dossiers should use `selected-sections`; otherwise their actual rules never reach codegen.
+- `## Selected Dossier Instructions` — per-dossier runtime instructions, rendered per `promptInstructionMode`: `compact` (default; manifest-derived summary plus class, build step, `demoDescription`, env enforcement and compact env purpose), `selected-sections`, or `full` (the whole `instructions.md`). The full file is thus NOT injected by default. Instructions-only behavioral dossiers should use `selected-sections`; otherwise their actual rules never reach codegen.
 - `## Dossier Files To Emit Verbatim` — files whose effective injection mode is `verbatim`. Resolution: per-file `files[].injectionMode` overrides the dossier-level `codeFidelity`. So a `rewritable` dossier can still mark one file as `verbatim` (or vice-versa). On follow-ups, verbatim files already in the project render as pointers under `## Dossier Verbatim Files Already in Project`.
 
 ## Adding a new dossier
@@ -661,7 +652,7 @@ dossiers because provider APIs, SDKs and webhook contracts drift faster.
 Do **not** bump `lastVerified` just to make CI green. A completed pass means:
 
 1. the dossier materializes and production-builds without provider secrets;
-2. its F2 mock/seed/visual path remains usable and honest with missing or
+2. its key-less path (`demoDescription`) remains usable and honest with missing or
    placeholder values;
 3. for a hard dossier, the primary F3 flow works with credentials from a
    dedicated provider sandbox/test account;
@@ -709,8 +700,9 @@ Klarna". Checklista:
 1. `data/dossiers/hard/<provider-id>/manifest.json` med **samma `capability`**
    som syskonet, `defaultForCapability: false` (befintlig default behåller
    tie-breaken) och `relevanceKeywords: ["klarna", …]` — högprecisa ord, max 12.
-2. `mock ≠ none` — garantin gäller **per dossier**, inte per capability. Väljs
-   din leverantör via ett nyckelord är det _din_ fallback besökaren ser.
+2. `demoDescription` när dossiern har env-nycklar — garantin gäller **per
+   dossier**, inte per capability. Väljs din leverantör via ett nyckelord är
+   det _din_ fallback besökaren ser.
 3. `instructions.md` (minst `When to use` + `How to integrate`) och
    komponentfilerna under `components/`.
 4. `npm run dossiers:validate-all` (CI-blockerande) och backoffice → Capability
@@ -729,9 +721,8 @@ En **ny capability** (inte bara en ny leverantör) kostar tre saker till:
 en rad i [`dossier-groups.ts`](../../src/lib/builder/dossier-groups.ts) (annars
 fäller `dossier-groups.test.ts` — den läser capabilities ur manifesten, inte ur
 den genererade capability-mapen), ett ord i brief-promptens capability-lista
-(`src/lib/builder/site-brief-generation.ts`) och ett ställningstagande om
-capabilityn behöver stå i `MOCKLESS_CAPABILITY_EXCEPTIONS` (nästan aldrig — en
-demo-bar capability ska ha ett riktigt `mock`-läge).
+(`src/lib/builder/site-brief-generation.ts`) och, om dossiern har nycklar, en
+`demoDescription`.
 
 ## Validation (canonical validator + capability-map status)
 
@@ -741,8 +732,8 @@ in [`src/lib/gen/dossiers/validate-manifest.ts`](../../src/lib/gen/dossiers/vali
 
 - **Runtime** — `registry.ts` excludes any manifest that fails it from the pool.
 - **CI** — `npm run dossiers:validate-all` (blocking) plus exposes/import-closure,
-  `defaultForCapability` uniqueness, the hard-capability mock-fallback invariant
-  (`findMissingMockFallbacks`; see the grupp-section's **Fallback-principen**),
+  `defaultForCapability` uniqueness, the hard-dossier key-less invariant
+  (`findMissingDemoDescriptions`; see the grupp-section's **Fallback-principen**),
   instructions headings, deterministic dependency ranges, explicit SDK
   `apiVersion` pins and the module-level SDK-init rule (below). The dependency
   check covers every manifest package even when there are zero explicit
@@ -773,7 +764,7 @@ rule and the strict JSON schema before backup/write. The lightweight
 strict-schema pass prevents the raw editor from bypassing canonical shape
 rules. Node/AJV remains the full source of truth because
 `dossiers:validate-all` additionally checks cross-manifest defaults,
-instructions, files/import closure, mock fallbacks, and SDK construction; run
+instructions, files/import closure, key-less descriptions, and SDK construction; run
 it after backoffice edits.
 
 **Capability map:** `data/dossiers/_index/capability-map.json` is a **generated

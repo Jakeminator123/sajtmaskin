@@ -114,7 +114,7 @@ class DeleteDossierDirTests(unittest.TestCase):
                     "summary": "A CMS building block used by the guarded deletion tests.",
                     "lastVerified": "2026-08-11",
                     "providers": ["acme"],
-                    "mock": "seed",
+                    "demoDescription": "Visar en lokal demo utan nycklar.",
                     "defaultForCapability": is_default,
                 }
             ),
@@ -1046,7 +1046,7 @@ class ApplyCapabilityOverrideTests(unittest.TestCase):
                     "summary": "A CMS building block used for exercising the override tests.",
                     "lastVerified": "2026-07-12",
                     "providers": ["acme"],
-                    "mock": "seed",
+                    "demoDescription": "Visar en lokal demo utan nycklar.",
                 }
             ),
             encoding="utf-8",
@@ -1135,7 +1135,7 @@ class ApplyCapabilityOverrideTests(unittest.TestCase):
 
     def test_override_transfers_old_family_default_atomically(self) -> None:
         current = json.loads(self.manifest_path.read_text(encoding="utf-8"))
-        current.update({"defaultForCapability": True, "mock": "seed"})
+        current.update({"defaultForCapability": True, "demoDescription": "Visar en lokal demo utan nycklar."})
         self.manifest_path.write_text(json.dumps(current), encoding="utf-8")
         sibling_paths: list[Path] = []
         for dossier_id in ("beta-cms", "gamma-cms"):
@@ -1471,7 +1471,7 @@ class RunCurateFinalizeTests(unittest.TestCase):
 
 class SwedishLabelCoverageTests(unittest.TestCase):
     """Varje enum-värde i strict-schemat ska ha en etikett i projektionens
-    ``labelsSv``-ordlista (fångar nytt mock-värde utan ord)."""
+    ``labelsSv``-ordlista (fångar nytt värde utan ord)."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -1492,21 +1492,6 @@ class SwedishLabelCoverageTests(unittest.TestCase):
                 hint, f"_class-värdet {klass!r} saknar svensk förklaring i projektionen"
             )
 
-    def test_every_mock_enum_value_has_swedish_label(self) -> None:
-        schema = json.loads(
-            dossiers_page.STRICT_SCHEMA_PATH.read_text(encoding="utf-8")
-        )
-        mock_values = schema["properties"]["mock"]["enum"]
-        self.assertTrue(mock_values)
-        for value in mock_values:
-            label = str(
-                (self.labels["mock"].get(value) or {}).get("label") or ""
-            ).strip()
-            self.assertTrue(
-                label,
-                f"mock-värdet {value!r} saknar svensk etikett i projektionen",
-            )
-
     def test_labels_keep_the_technical_value_in_parentheses(self) -> None:
         self.assertEqual(
             dossiers_page.class_label("hard", projection=self.projection),
@@ -1516,20 +1501,10 @@ class SwedishLabelCoverageTests(unittest.TestCase):
             dossiers_page.class_label("soft", projection=self.projection),
             "Fristående (soft)",
         )
-        self.assertIn(
-            "(seed)", dossiers_page.mock_label("seed", projection=self.projection)
-        )
-        # Utelämnat mock-fält räknas som `none`, precis som i runtime.
-        self.assertIn(
-            "(none)", dossiers_page.mock_label(None, projection=self.projection)
-        )
 
     def test_unknown_values_render_raw_instead_of_guessing(self) -> None:
         self.assertEqual(
             dossiers_page.class_label("weird", projection=self.projection), "weird"
-        )
-        self.assertEqual(
-            dossiers_page.mock_label("weird", projection=self.projection), "weird"
         )
         self.assertEqual(
             dossiers_page.class_hint("weird", projection=self.projection), ""
@@ -1546,7 +1521,6 @@ class SwedishLabelCoverageTests(unittest.TestCase):
         self.assertEqual(
             dossiers_page.class_description("hard", projection=empty), "hard"
         )
-        self.assertEqual(dossiers_page.mock_label("seed", projection=empty), "seed")
         with mock.patch.object(
             dossiers_page, "CAPABILITY_MAP_PATH", Path("saknas-capability-map.json")
         ):
@@ -1558,7 +1532,6 @@ class SwedishLabelCoverageTests(unittest.TestCase):
                 self.assertEqual(dossiers_page.class_label("hard"), "hard")
                 self.assertEqual(dossiers_page.class_hint("hard"), "")
                 self.assertEqual(dossiers_page.class_description("hard"), "hard")
-                self.assertEqual(dossiers_page.mock_label("seed"), "seed")
 
     def test_field_labels_cover_the_dossier_form_fields(self) -> None:
         from backoffice.shared import field_label
@@ -1572,7 +1545,7 @@ class SwedishLabelCoverageTests(unittest.TestCase):
             "codeFidelity",
             "complexity",
             "defaultForCapability",
-            "mock",
+            "demoDescription",
             "lastVerified",
         ):
             self.assertIn(f"(`{key}`)", field_label(key))
@@ -1614,51 +1587,6 @@ class ProjectionReaderTests(unittest.TestCase):
             dossiers_page.class_description("hard", projection=broken),
             "Kopplad (hard)",
         )
-
-    def test_mockless_exceptions_come_from_policy_node(self) -> None:
-        projection = {
-            "policy": {"mocklessCapabilityExceptions": ["analytics", "extra-cap"]}
-        }
-        self.assertEqual(
-            dossiers_page._load_mockless_capability_exceptions(projection),
-            frozenset({"analytics", "extra-cap"}),
-        )
-
-    def test_broken_policy_is_fail_closed_empty_set(self) -> None:
-        self.assertEqual(
-            dossiers_page._load_mockless_capability_exceptions({"policy": {}}),
-            frozenset(),
-        )
-        self.assertEqual(
-            dossiers_page._load_mockless_capability_exceptions({}),
-            frozenset(),
-        )
-
-    def test_missing_policy_on_disk_refreshes_before_fail_closed(self) -> None:
-        # Äldre projektion utan policy-nod ska synkas — inte tyst neka analytics.
-        from backoffice.pages.dossiers_lib import io as dossiers_io
-
-        stale = {"capabilities": {}, "dossiers": [], "groups": {}, "f2Policy": {}}
-        refreshed = {
-            "policy": {"mocklessCapabilityExceptions": ["analytics"]},
-            "labelsSv": {},
-            "dossiers": [],
-            "groups": {},
-            "f2Policy": {},
-        }
-        with (
-            mock.patch.object(dossiers_io, "_load_json", return_value=stale),
-            mock.patch.object(
-                dossiers_page,
-                "_ensure_capability_map_current",
-                return_value=(refreshed, None),
-            ) as ensure,
-        ):
-            self.assertEqual(
-                dossiers_page._load_mockless_capability_exceptions(),
-                frozenset({"analytics"}),
-            )
-            ensure.assert_called_once()
 
     def test_requires_f3_reads_projection_for_saved_dossier(self) -> None:
         projection = {
@@ -1728,7 +1656,6 @@ class SchemaEnumParityTests(unittest.TestCase):
         return tuple(schema["properties"][field]["enum"])
 
     def test_options_match_the_strict_schema(self) -> None:
-        self.assertEqual(dossiers_page._MOCK_OPTIONS, self._schema_enum("mock"))
         self.assertEqual(
             dossiers_page._COMPLEXITY_OPTIONS, self._schema_enum("complexity")
         )
@@ -1738,9 +1665,18 @@ class SchemaEnumParityTests(unittest.TestCase):
             dossiers_page, "STRICT_SCHEMA_PATH", Path("saknas-helt.json")
         ):
             self.assertEqual(
-                dossiers_page._schema_enum("mock", dossiers_page._MOCK_FALLBACK),
-                dossiers_page._MOCK_FALLBACK,
+                dossiers_page._schema_enum(
+                    "complexity", dossiers_page._COMPLEXITY_FALLBACK
+                ),
+                dossiers_page._COMPLEXITY_FALLBACK,
             )
+
+    def test_schema_has_demo_description_and_no_mock(self) -> None:
+        schema = json.loads(
+            dossiers_page.STRICT_SCHEMA_PATH.read_text(encoding="utf-8")
+        )
+        self.assertIn("demoDescription", schema["properties"])
+        self.assertNotIn("mock", schema["properties"])
 
 
 class RequiresF3Tests(unittest.TestCase):
@@ -1772,12 +1708,11 @@ class RequiresF3Tests(unittest.TestCase):
         )
 
     def test_hard_dossier_can_be_done_in_f2(self) -> None:
-        # Kopplad + demoläge, men varken build-nyckel eller serverfil
+        # Kopplad, men varken build-nyckel eller serverfil
         # (analytics-mönstret) ⇒ inget F3-steg behövs.
         manifest = {
             "envVars": [{"key": "K", "enforcement": "warn-only"}],
             "files": [{"path": "components/analytics.tsx", "role": "client"}],
-            "mock": "none",
         }
         self.assertFalse(
             dossiers_page.requires_f3(manifest, projection={"dossiers": []})
@@ -1820,7 +1755,7 @@ class CreateDossierSkeletonTests(unittest.TestCase):
             "label": "Acme Maps",
             "capability": "map-display",
             "summary": "An interactive map building block used to exercise the skeleton tests.",
-            "mock": "visual",
+            "demo_description": "Visar en statisk karta utan API-nyckel.",
             "providers": ["acme"],
         }
         if target_class == "soft":
@@ -1845,7 +1780,7 @@ class CreateDossierSkeletonTests(unittest.TestCase):
             "complexity": "simple",
             "summary": "A sibling map building block used by the creation guard tests.",
             "lastVerified": "2026-08-11",
-            "mock": "visual",
+            "demoDescription": "Visar en statisk karta utan API-nyckel.",
             "defaultForCapability": False,
         }
         if valid:
@@ -1867,7 +1802,10 @@ class CreateDossierSkeletonTests(unittest.TestCase):
             validate_json_against_schema(manifest, dossiers_page.STRICT_SCHEMA_PATH), []
         )
         self.assertEqual(manifest["id"], "acme-maps")
-        self.assertEqual(manifest["mock"], "visual")
+        self.assertEqual(
+            manifest["demoDescription"], "Visar en statisk karta utan API-nyckel."
+        )
+        self.assertNotIn("mock", manifest)
         self.assertEqual(manifest["providers"], ["acme"])
         instructions = (target / "instructions.md").read_text(encoding="utf-8")
         # De två H1-rubriker som `dossiers:validate-all` kräver.
@@ -1905,11 +1843,14 @@ class CreateDossierSkeletonTests(unittest.TestCase):
         self.assertIn("Ogiltig klass", msg)
         self._assert_nothing_written()
 
-    def test_hard_without_demo_mode_is_rejected(self) -> None:
-        for mock_value in (None, "none"):
-            ok, msg = self._create(capability="payments", mock=mock_value)
-            self.assertFalse(ok, str(mock_value))
-            self.assertIn("demoläge", msg.lower())
+    def test_legacy_mock_argument_is_not_accepted(self) -> None:
+        with self.assertRaises(TypeError):
+            self._create(mock="visual")
+        self._assert_nothing_written()
+
+    def test_too_short_demo_description_is_rejected_by_schema(self) -> None:
+        ok, msg = self._create(demo_description="för kort")
+        self.assertFalse(ok)
         self._assert_nothing_written()
 
     def test_hard_without_provider_is_rejected(self) -> None:
@@ -1922,16 +1863,16 @@ class CreateDossierSkeletonTests(unittest.TestCase):
         ok, msg = self._create(
             target_class="soft",
             target_id="faq-block",
-            mock=None,
+            demo_description=None,
             providers=["acme"],
         )
         self.assertFalse(ok)
         self.assertIn("får inte deklarera providers", msg)
         self._assert_nothing_written()
 
-    def test_hard_exception_capability_may_skip_demo_mode(self) -> None:
+    def test_keyless_hard_skeleton_needs_no_demo_description(self) -> None:
         ok, msg = self._create(
-            target_id="acme-analytics", capability="analytics", mock=None
+            target_id="acme-analytics", capability="analytics", demo_description=None
         )
         self.assertTrue(ok, msg)
         manifest = json.loads(
@@ -1939,10 +1880,13 @@ class CreateDossierSkeletonTests(unittest.TestCase):
                 encoding="utf-8"
             )
         )
+        self.assertNotIn("demoDescription", manifest)
         self.assertNotIn("mock", manifest)
 
-    def test_soft_skeleton_needs_no_demo_mode(self) -> None:
-        ok, msg = self._create(target_class="soft", target_id="faq-block", mock=None)
+    def test_soft_skeleton_needs_no_demo_description(self) -> None:
+        ok, msg = self._create(
+            target_class="soft", target_id="faq-block", demo_description=None
+        )
         self.assertTrue(ok, msg)
         self.assertTrue(
             (self.dossier_root / "soft" / "faq-block" / "manifest.json").is_file()
@@ -2047,7 +1991,7 @@ class CreateDossierSkeletonTests(unittest.TestCase):
 
 class ApplyManifestFieldEditsTests(unittest.TestCase):
     """C4-grinden: fält-formulärets skrivväg går genom samma fail-closed-kedja
-    (_validate_manifest → strict-schema → demoläges-regeln → backup + skriv)."""
+    (_validate_manifest → strict-schema → demoDescription-regeln → backup + skriv)."""
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -2130,7 +2074,7 @@ elif phase == "after-primary":
 
 page._apply_manifest_field_edits(
     primary,
-    {"mock": "seed", "defaultForCapability": False},
+    {"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": False},
     dossier_class="hard",
     replacement_default_path=successor,
 )
@@ -2147,10 +2091,10 @@ os._exit(90)
 
     def test_process_kill_mid_manifest_handoff_recovers_by_rollback(self) -> None:
         current = self._saved()
-        current.update({"mock": "seed", "defaultForCapability": True})
+        current.update({"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": True})
         self.manifest_path.write_text(json.dumps(current), encoding="utf-8")
         successor = self._write_manifest(
-            "hard", "beta-cms", "cms", mock="seed", defaultForCapability=False
+            "hard", "beta-cms", "cms", demoDescription="Visar en lokal demo utan nycklar.", defaultForCapability=False
         )
 
         result = self._run_killed_manifest_handoff("after-successor", successor)
@@ -2162,10 +2106,10 @@ os._exit(90)
 
     def test_process_kill_after_complete_manifest_handoff_keeps_commit(self) -> None:
         current = self._saved()
-        current.update({"mock": "seed", "defaultForCapability": True})
+        current.update({"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": True})
         self.manifest_path.write_text(json.dumps(current), encoding="utf-8")
         successor = self._write_manifest(
-            "hard", "beta-cms", "cms", mock="seed", defaultForCapability=False
+            "hard", "beta-cms", "cms", demoDescription="Visar en lokal demo utan nycklar.", defaultForCapability=False
         )
 
         result = self._run_killed_manifest_handoff("after-primary", successor)
@@ -2181,7 +2125,7 @@ os._exit(90)
             {
                 "label": "Acme CMS v2",
                 "complexity": "medium",
-                "mock": "seed",
+                "demoDescription": "Visar en lokal demo utan nycklar.",
                 "summarySv": "Ett CMS-byggblock för svenska katalogtexten.",
             },
             dossier_class="hard",
@@ -2190,7 +2134,9 @@ os._exit(90)
         saved = self._saved()
         self.assertEqual(saved["label"], "Acme CMS v2")
         self.assertEqual(saved["complexity"], "medium")
-        self.assertEqual(saved["mock"], "seed")
+        self.assertEqual(
+            saved["demoDescription"], "Visar en lokal demo utan nycklar."
+        )
 
     def test_partial_edit_write_restores_original_bytes(self) -> None:
         from backoffice.pages.dossiers_lib import io as dossiers_io
@@ -2204,7 +2150,7 @@ os._exit(90)
         with mock.patch.object(dossiers_io, "_save_json", truncate_then_fail):
             ok, msg = dossiers_page._apply_manifest_field_edits(
                 self.manifest_path,
-                {"label": "Ny etikett", "mock": "seed"},
+                {"label": "Ny etikett", "demoDescription": "Visar en lokal demo utan nycklar."},
                 dossier_class="hard",
             )
 
@@ -2219,7 +2165,7 @@ os._exit(90)
         with mock.patch.object(dossiers_io, "backup_file", return_value=None):
             ok, msg = dossiers_page._apply_manifest_field_edits(
                 self.manifest_path,
-                {"label": "Ny etikett", "mock": "seed"},
+                {"label": "Ny etikett", "demoDescription": "Visar en lokal demo utan nycklar."},
                 dossier_class="hard",
             )
 
@@ -2231,7 +2177,7 @@ os._exit(90)
         from backoffice.pages.dossiers_lib import io as dossiers_io
 
         original = self.manifest_path.read_bytes()
-        edited = {**self._saved(), "label": "Rå ny etikett", "mock": "seed"}
+        edited = {**self._saved(), "label": "Rå ny etikett", "demoDescription": "Visar en lokal demo utan nycklar."}
 
         def truncate_then_fail(path: Path, _data: dict[str, object]) -> None:
             path.write_bytes(b'{"partial":')
@@ -2250,7 +2196,7 @@ os._exit(90)
         from backoffice.pages.dossiers_lib import io as dossiers_io
 
         original = self.manifest_path.read_bytes()
-        edited = {**self._saved(), "label": "Rå ny etikett", "mock": "seed"}
+        edited = {**self._saved(), "label": "Rå ny etikett", "demoDescription": "Visar en lokal demo utan nycklar."}
         with mock.patch.object(dossiers_io, "backup_file", return_value=None):
             ok, msg = dossiers_page._save_raw_manifest(
                 self.manifest_path, edited, dossier_class="hard"
@@ -2261,37 +2207,49 @@ os._exit(90)
         self.assertEqual(self.manifest_path.read_bytes(), original)
 
     def test_none_removes_an_optional_field(self) -> None:
-        # Fristående (soft) dossier: demoläget är valfritt, så borttagningen
+        # Fristående (soft) dossier: beskrivningen är valfri, så borttagningen
         # visar att ``None`` faktiskt plockar bort fältet.
         path = self._write_manifest("soft", "acme-tabell", "data-table")
         ok, msg = dossiers_page._apply_manifest_field_edits(
-            path, {"mock": "seed"}, dossier_class="soft"
+            path, {"demoDescription": "Visar en lokal demo utan nycklar."}, dossier_class="soft"
         )
         self.assertTrue(ok, msg)
         ok, msg = dossiers_page._apply_manifest_field_edits(
-            path, {"mock": None}, dossier_class="soft"
+            path, {"demoDescription": None}, dossier_class="soft"
         )
         self.assertTrue(ok, msg)
-        self.assertNotIn("mock", self._saved(path))
+        self.assertNotIn("demoDescription", self._saved(path))
 
-    def test_hard_may_not_lose_its_demolage(self) -> None:
-        # Samma regel som skapa-formuläret: utan den kunde redigera-vägen
-        # skriva ett tillstånd som `npm run dossiers:validate-all` fäller.
+    def test_hard_with_env_keys_may_not_lose_its_demo_description(self) -> None:
+        # Samma regel som TS `findMissingDemoDescriptions`: utan den kunde
+        # redigera-vägen skriva ett tillstånd som `dossiers:validate-all` fäller.
+        path = self._write_manifest(
+            "hard",
+            "acme-keyed",
+            "keyed",
+            envVars=[{"key": "ACME_SECRET", "required": True, "purpose": "Authenticates server-side requests to Acme."}],
+            demoDescription="Visar en lokal demo utan nycklar.",
+        )
+        ok, msg = dossiers_page._apply_manifest_field_edits(
+            path, {"demoDescription": None}, dossier_class="hard"
+        )
+        self.assertFalse(ok)
+        self.assertIn("demoDescription", msg)
+        self.assertEqual(
+            self._saved(path)["demoDescription"], "Visar en lokal demo utan nycklar."
+        )
+
+    def test_legacy_mock_key_is_rejected_by_strict_schema(self) -> None:
         ok, msg = dossiers_page._apply_manifest_field_edits(
             self.manifest_path, {"mock": "seed"}, dossier_class="hard"
         )
-        self.assertTrue(ok, msg)
-        ok, msg = dossiers_page._apply_manifest_field_edits(
-            self.manifest_path, {"mock": None}, dossier_class="hard"
-        )
         self.assertFalse(ok)
-        self.assertIn("demoläge", msg)
-        self.assertEqual(self._saved()["mock"], "seed")
+        self.assertNotIn("mock", self._saved())
 
     def test_hard_may_not_lose_provider_ownership(self) -> None:
         ok, msg = dossiers_page._apply_manifest_field_edits(
             self.manifest_path,
-            {"mock": "seed", "providers": None},
+            {"demoDescription": "Visar en lokal demo utan nycklar.", "providers": None},
             dossier_class="hard",
         )
         self.assertFalse(ok)
@@ -2310,26 +2268,23 @@ os._exit(90)
         self.assertIn("providers", msg)
         self.assertEqual(self._saved(path), before)
 
-    def test_hard_on_the_exception_list_may_have_no_demolage(self) -> None:
-        # Undantagslistan läses ur validate-manifest.ts — samma källa som
-        # skapa-vägen och runtime.
-        capability = sorted(dossiers_page._load_mockless_capability_exceptions())[0]
-        path = self._write_manifest("hard", "acme-matning", capability)
+    def test_keyless_hard_may_have_no_demo_description(self) -> None:
+        path = self._write_manifest("hard", "acme-matning", "analytics")
         ok, msg = dossiers_page._apply_manifest_field_edits(
             path, {"label": "Acme Mätning"}, dossier_class="hard"
         )
         self.assertTrue(ok, msg)
-        self.assertNotIn("mock", self._saved(path))
+        self.assertNotIn("demoDescription", self._saved(path))
 
     def test_second_default_for_the_same_capability_is_refused(self) -> None:
         # Kors-manifest-kravet syns bara för dossiers:validate-all; varken
         # strict-schemat eller _validate_manifest ser syskonen.
         self._write_manifest(
-            "soft", "acme-cms-lite", "cms", defaultForCapability=True, mock="seed"
+            "soft", "acme-cms-lite", "cms", defaultForCapability=True, demoDescription="Visar en lokal demo utan nycklar."
         )
         ok, msg = dossiers_page._apply_manifest_field_edits(
             self.manifest_path,
-            {"mock": "seed", "defaultForCapability": True},
+            {"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": True},
             dossier_class="hard",
         )
         self.assertFalse(ok)
@@ -2341,11 +2296,11 @@ os._exit(90)
         # Valideraren räknar strikt `=== true`. En sträng (möjlig via
         # rå-JSON-vägen) får inte göra grinden strängare än CI.
         self._write_manifest(
-            "soft", "acme-cms-strang", "cms", defaultForCapability="false", mock="seed"
+            "soft", "acme-cms-strang", "cms", defaultForCapability="false", demoDescription="Visar en lokal demo utan nycklar."
         )
         ok, msg = dossiers_page._apply_manifest_field_edits(
             self.manifest_path,
-            {"mock": "seed", "defaultForCapability": True},
+            {"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": True},
             dossier_class="hard",
         )
         self.assertTrue(ok, msg)
@@ -2369,15 +2324,15 @@ os._exit(90)
         self,
     ) -> None:
         current = self._saved()
-        current.update({"mock": "seed", "defaultForCapability": True})
+        current.update({"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": True})
         self.manifest_path.write_text(json.dumps(current), encoding="utf-8")
         self._write_manifest(
-            "hard", "beta-cms", "cms", mock="seed", defaultForCapability=False
+            "hard", "beta-cms", "cms", demoDescription="Visar en lokal demo utan nycklar.", defaultForCapability=False
         )
 
         ok, msg = dossiers_page._apply_manifest_field_edits(
             self.manifest_path,
-            {"mock": "seed", "defaultForCapability": False},
+            {"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": False},
             dossier_class="hard",
         )
 
@@ -2388,15 +2343,15 @@ os._exit(90)
 
     def test_default_is_transferred_to_sibling_in_one_save(self) -> None:
         current = self._saved()
-        current.update({"mock": "seed", "defaultForCapability": True})
+        current.update({"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": True})
         self.manifest_path.write_text(json.dumps(current), encoding="utf-8")
         successor_path = self._write_manifest(
-            "hard", "beta-cms", "cms", mock="seed", defaultForCapability=False
+            "hard", "beta-cms", "cms", demoDescription="Visar en lokal demo utan nycklar.", defaultForCapability=False
         )
 
         ok, msg = dossiers_page._apply_manifest_field_edits(
             self.manifest_path,
-            {"mock": "seed", "defaultForCapability": False},
+            {"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": False},
             dossier_class="hard",
             replacement_default_path=successor_path,
         )
@@ -2409,10 +2364,10 @@ os._exit(90)
         from backoffice.pages.dossiers_lib import io as dossiers_io
 
         current = self._saved()
-        current.update({"mock": "seed", "defaultForCapability": True})
+        current.update({"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": True})
         self.manifest_path.write_text(json.dumps(current), encoding="utf-8")
         successor_path = self._write_manifest(
-            "hard", "beta-cms", "cms", mock="seed", defaultForCapability=False
+            "hard", "beta-cms", "cms", demoDescription="Visar en lokal demo utan nycklar.", defaultForCapability=False
         )
         external = {**current, "label": "Extern ändring"}
 
@@ -2430,7 +2385,7 @@ os._exit(90)
         ):
             ok, msg = dossiers_page._apply_manifest_field_edits(
                 self.manifest_path,
-                {"mock": "seed", "defaultForCapability": False},
+                {"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": False},
                 dossier_class="hard",
                 replacement_default_path=successor_path,
             )
@@ -2442,11 +2397,11 @@ os._exit(90)
 
     def test_concurrent_handoffs_cannot_leave_duplicate_defaults(self) -> None:
         current = self._saved()
-        current.update({"mock": "seed", "defaultForCapability": True})
+        current.update({"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": True})
         self.manifest_path.write_text(json.dumps(current), encoding="utf-8")
         successors = [
             self._write_manifest(
-                "hard", dossier_id, "cms", mock="seed", defaultForCapability=False
+                "hard", dossier_id, "cms", demoDescription="Visar en lokal demo utan nycklar.", defaultForCapability=False
             )
             for dossier_id in ("beta-cms", "gamma-cms")
         ]
@@ -2458,7 +2413,7 @@ os._exit(90)
             results.append(
                 dossiers_page._apply_manifest_field_edits(
                     self.manifest_path,
-                    {"mock": "seed", "defaultForCapability": False},
+                    {"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": False},
                     dossier_class="hard",
                     replacement_default_path=successor_path,
                 )
@@ -2486,7 +2441,7 @@ os._exit(90)
     def test_cas_rejects_external_change_before_single_manifest_write(self) -> None:
         from backoffice.pages.dossiers_lib import io as dossiers_io
 
-        external = {**self._saved(), "label": "Extern ändring", "mock": "seed"}
+        external = {**self._saved(), "label": "Extern ändring", "demoDescription": "Visar en lokal demo utan nycklar."}
 
         def race(*_args: object, **_kwargs: object) -> list[str]:
             self.manifest_path.write_text(json.dumps(external), encoding="utf-8")
@@ -2497,7 +2452,7 @@ os._exit(90)
         ):
             ok, msg = dossiers_page._apply_manifest_field_edits(
                 self.manifest_path,
-                {"label": "Backoffice-ändring", "mock": "seed"},
+                {"label": "Backoffice-ändring", "demoDescription": "Visar en lokal demo utan nycklar."},
                 dossier_class="hard",
             )
 
@@ -2511,10 +2466,10 @@ os._exit(90)
         from backoffice.pages.dossiers_lib import io as dossiers_io
 
         current = self._saved()
-        current.update({"mock": "seed", "defaultForCapability": True})
+        current.update({"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": True})
         self.manifest_path.write_text(json.dumps(current), encoding="utf-8")
         successor_path = self._write_manifest(
-            "hard", "other-cms", "cms", mock="seed", defaultForCapability=False
+            "hard", "other-cms", "cms", demoDescription="Visar en lokal demo utan nycklar.", defaultForCapability=False
         )
         mismatched_path = successor_path.parent.parent / "beta-cms" / "manifest.json"
         mismatched_path.parent.mkdir(parents=True)
@@ -2527,7 +2482,7 @@ os._exit(90)
 
         ok, msg = dossiers_page._apply_manifest_field_edits(
             self.manifest_path,
-            {"mock": "seed", "defaultForCapability": False},
+            {"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": False},
             dossier_class="hard",
             replacement_default_path=mismatched_path,
         )
@@ -2541,10 +2496,10 @@ os._exit(90)
         from backoffice.pages.dossiers_lib import io as dossiers_io
 
         current = self._saved()
-        current.update({"mock": "seed", "defaultForCapability": True})
+        current.update({"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": True})
         self.manifest_path.write_text(json.dumps(current), encoding="utf-8")
         successor_path = self._write_manifest(
-            "hard", "beta-cms", "cms", mock="seed", defaultForCapability=False
+            "hard", "beta-cms", "cms", demoDescription="Visar en lokal demo utan nycklar.", defaultForCapability=False
         )
         original_save_json = dossiers_io._save_json
 
@@ -2556,7 +2511,7 @@ os._exit(90)
         with mock.patch.object(dossiers_io, "_save_json", fail_primary_write):
             ok, msg = dossiers_page._apply_manifest_field_edits(
                 self.manifest_path,
-                {"mock": "seed", "defaultForCapability": False},
+                {"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": False},
                 dossier_class="hard",
                 replacement_default_path=successor_path,
             )
@@ -2570,10 +2525,10 @@ os._exit(90)
         from backoffice.pages.dossiers_lib import io as dossiers_io
 
         current = self._saved()
-        current.update({"mock": "seed", "defaultForCapability": True})
+        current.update({"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": True})
         self.manifest_path.write_text(json.dumps(current), encoding="utf-8")
         successor_path = self._write_manifest(
-            "hard", "beta-cms", "cms", mock="seed", defaultForCapability=False
+            "hard", "beta-cms", "cms", demoDescription="Visar en lokal demo utan nycklar.", defaultForCapability=False
         )
         original_save_json = dossiers_io._save_json
 
@@ -2586,7 +2541,7 @@ os._exit(90)
             with self.assertRaises(KeyboardInterrupt):
                 dossiers_page._apply_manifest_field_edits(
                     self.manifest_path,
-                    {"mock": "seed", "defaultForCapability": False},
+                    {"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": False},
                     dossier_class="hard",
                     replacement_default_path=successor_path,
                 )
@@ -2596,10 +2551,10 @@ os._exit(90)
 
     def test_raw_editor_cannot_bypass_hard_default_invariant(self) -> None:
         current = self._saved()
-        current.update({"mock": "seed", "defaultForCapability": True})
+        current.update({"demoDescription": "Visar en lokal demo utan nycklar.", "defaultForCapability": True})
         self.manifest_path.write_text(json.dumps(current), encoding="utf-8")
         self._write_manifest(
-            "hard", "beta-cms", "cms", mock="seed", defaultForCapability=False
+            "hard", "beta-cms", "cms", demoDescription="Visar en lokal demo utan nycklar.", defaultForCapability=False
         )
         edited = {**current, "defaultForCapability": False}
 
@@ -2671,7 +2626,7 @@ class CuratedDossierTransactionTests(unittest.TestCase):
                     "summary": "A payments building block used by transaction tests.",
                     "lastVerified": "2026-08-11",
                     "providers": ["acme"],
-                    "mock": "seed",
+                    "demoDescription": "Visar en lokal demo utan nycklar.",
                     "defaultForCapability": False,
                 }
             ),
@@ -2857,27 +2812,23 @@ os._exit(90)
         self.assertTrue((target / "manifest.json").exists())
         self.assertTrue((target / "instructions.md").exists())
 
-    def test_curated_hard_stage_without_demolage_is_not_published(self) -> None:
-        # validate-all fäller en hard-dossier utan demoläge; kurations-commit
+    def test_curated_hard_stage_with_keys_without_demo_description_is_not_published(self) -> None:
+        # validate-all fäller en hard-dossier med nycklar utan demoDescription; kurations-commit
         # publicerade den ändå tidigare.
         from backoffice.pages.dossiers_lib import io as dossiers_io
 
         stage = self._stage()
         manifest = json.loads((stage / "manifest.json").read_text(encoding="utf-8"))
-        manifest.pop("mock")
+        manifest.pop("demoDescription")
+        manifest["envVars"] = [{"key": "ACME_SECRET", "required": True, "purpose": "Authenticates server-side requests to Acme."}]
         (stage / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
-        with mock.patch.object(
-            dossiers_io,
-            "_load_mockless_capability_exceptions",
-            return_value=frozenset({"analytics"}),
-        ):
-            ok, msg = dossiers_io._commit_curated_dossier_stage(
-                stage, "hard", "acme-pay", force=False
-            )
+        ok, msg = dossiers_io._commit_curated_dossier_stage(
+            stage, "hard", "acme-pay", force=False
+        )
 
         self.assertFalse(ok)
-        self.assertIn("demoläge", msg)
+        self.assertIn("demoDescription", msg)
         self.assertFalse((self.dossier_root / "hard" / "acme-pay").exists())
         self.assertFalse(stage.exists())
 
@@ -3103,7 +3054,7 @@ os._exit(90)
             "summary": "A payments building block used by link guard tests.",
             "lastVerified": "2026-08-11",
             "providers": ["acme"],
-            "mock": "seed",
+            "demoDescription": "Visar en lokal demo utan nycklar.",
         }
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         original = manifest_path.read_bytes()
@@ -3141,7 +3092,7 @@ os._exit(90)
             capability="payments",
             summary="A payments building block used by link guard tests.",
             providers=["acme"],
-            mock="seed",
+            demo_description="Visar en lokal demo utan nycklar.",
         )
 
         self.assertFalse(ok)
@@ -3206,7 +3157,7 @@ class _TempPoolMixin:
         self.map_path = self.dossier_root / "_index" / "capability-map.json"
         self.map_path.parent.mkdir(parents=True)
         self.map_path.write_text(
-            json.dumps({"policy": {"mocklessCapabilityExceptions": ["analytics"]}}),
+            json.dumps({"policy": {"demoDescriptionRequiredFor": "hard-with-env-keys"}}),
             encoding="utf-8",
         )
         for patch in (
@@ -3311,8 +3262,8 @@ class RawJsonEditorStalenessTests(_TempPoolMixin, unittest.TestCase):
         self.assertEqual((state["t"], state["s"]), ("v2 + osparad ändring", "2"))
 
 
-class HardDemoModeEveryWriterTests(_TempPoolMixin, unittest.TestCase):
-    """`findMissingMockFallbacks` gäller varje skrivväg, inte bara fältformuläret."""
+class HardDemoDescriptionEveryWriterTests(_TempPoolMixin, unittest.TestCase):
+    """`findMissingDemoDescriptions` gäller varje skrivväg, inte bara fältformuläret."""
 
     def setUp(self) -> None:
         self._setup_pool()
@@ -3326,34 +3277,58 @@ class HardDemoModeEveryWriterTests(_TempPoolMixin, unittest.TestCase):
             **extra,
         }
 
-    def test_raw_save_cannot_drop_demolage_of_hard_dossier(self) -> None:
-        path = self._write("hard", "shop", self._hard("shop", "checkout", mock="visual"))
+    def test_raw_save_cannot_drop_demo_description_of_keyed_hard_dossier(self) -> None:
+        env = [{"key": "ACME_SECRET", "required": True, "purpose": "Authenticates server-side requests to Acme."}]
+        path = self._write(
+            "hard",
+            "shop",
+            self._hard(
+                "shop",
+                "checkout",
+                envVars=env,
+                demoDescription="Visar en lokal demo utan nycklar.",
+            ),
+        )
         original = path.read_bytes()
-        edited = self._hard("shop", "checkout")
+        edited = self._hard("shop", "checkout", envVars=env)
 
         ok, msg = dossiers_page._save_raw_manifest(path, edited, dossier_class="hard")
 
         self.assertFalse(ok)
-        self.assertIn("demoläge", msg)
+        self.assertIn("demoDescription", msg)
         self.assertEqual(path.read_bytes(), original)
 
-    def test_capability_change_cannot_move_mockless_hard_out_of_exception(self) -> None:
-        path = self._write("hard", "beacon", self._hard("beacon", "analytics"))
+    def test_capability_change_keeps_keyed_hard_without_description_blocked(self) -> None:
+        path = self._write(
+            "hard",
+            "shop",
+            self._hard("shop", "checkout", envVars=[{"key": "ACME_SECRET", "required": True, "purpose": "Authenticates server-side requests to Acme."}]),
+        )
         original = path.read_bytes()
 
         ok, msg = dossiers_page._apply_capability_override(path, "hard", "payments")
 
         self.assertFalse(ok)
-        self.assertIn("demoläge", msg)
+        self.assertIn("demoDescription", msg)
         self.assertEqual(path.read_bytes(), original)
 
-    def test_mockless_hard_stays_editable_inside_the_exception(self) -> None:
+    def test_keyless_hard_stays_editable_without_demo_description(self) -> None:
         path = self._write("hard", "beacon", self._hard("beacon", "analytics"))
         edited = {**self._hard("beacon", "analytics"), "notes": "ok"}
 
         ok, msg = dossiers_page._save_raw_manifest(path, edited, dossier_class="hard")
 
         self.assertTrue(ok, msg)
+
+    def test_raw_save_rejects_legacy_mock_key(self) -> None:
+        path = self._write("hard", "beacon", self._hard("beacon", "analytics"))
+        original = path.read_bytes()
+        edited = {**self._hard("beacon", "analytics"), "mock": "seed"}
+
+        ok, _msg = dossiers_page._save_raw_manifest(path, edited, dossier_class="hard")
+
+        self.assertFalse(ok)
+        self.assertEqual(path.read_bytes(), original)
 
 
 class FilesAndExposesContractTests(_TempPoolMixin, unittest.TestCase):

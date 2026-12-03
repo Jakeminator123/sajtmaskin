@@ -43,7 +43,7 @@ respektive kod, manifest eller policy. Aktuella inventarier finns i
 | Parkerad dossier-identitet | Designläget sparar både behovet i `mutedCapabilities` och exakt provider-dossier i `mutedDossierIds` för senare integrationsbygge. |
 | Capability removal | Explicit follow-up-signal för att ta bort ett befintligt Byggblock/integration. |
 | F3 build plan | Strukturerad `Tier3BuildSpec` för integrations-codegen. |
-| Mock mode (dossier) | Deklarativt `mock`-fält ("demoläge": `canned`/`seed`/`success`/`visual`/`none`) på hard-dossiers som beskriver hur den visuella ytan fungerar i designläge/preview utan livekonfiguration. |
+| Utan nyckel (dossier) | Manifestfältet `demoDescription`: svensk fritext om vad en hard-dossiers egen kod gör utan nycklar (leverantörssimulering). Visas för kunden och ges till modellen; styr ingen runtime-logik. Ersatte `mock`-enumet 2026-12-03. |
 | Template (v0-mall) | Färdigt helprojekt i galleriet (`/templates`, builderns Mallar-tab). |
 | Showcase-exempel | Publika exempel på `/exempel`: rekonstruktioner (`noindex`) och egna live-projekt. Inte kundcase, inte Preview-ytan och inte bevis för nuvarande codegen. Live-URL:er ägs av `src/lib/exempel/showcase-sites.ts`. Glass bara `glass-showcase-umber`. |
 | Importerat repo-läge | Runtimeläge för kompletta Template-/ZIP-/GitHub-importer; saknar Scaffold och är inte `Scaffold: Av`. |
@@ -180,7 +180,7 @@ persisterade token- eller kluster-id:n utifrån ordlistan.
 | `StructuredBrief` | `Deep Brief`; kodschemat heter `siteBriefSchema` |
 | scaffold family | `Scaffold Variant` |
 | kategori / grupp (om capability) | `Dossier-grupp` för UI-bucketen; `Capability` är det som styr selektionen |
-| mock / mockup / fallback (om dossier-demo) | `Demoläge` (manifestfältet `mock`) |
+| mock / mockup / fallback / demoläge (om dossier-demo) | `Utan nyckel` (manifestfältet `demoDescription`); blockstatusen heter **Demo** |
 | hård / mjuk dossier (i user-synlig copy) | `Kopplad` (hard) / `Fristående` (soft) |
 | dossier (i user-synlig UI-copy) | `Byggblock` — kodidentifierare och routes behåller `dossier` |
 | dashboard (om adminytan) | `backoffice/` eller `sajtmaskin_backoffice.py` |

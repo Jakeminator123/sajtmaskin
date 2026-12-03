@@ -48,7 +48,7 @@ export async function GET() {
       // derived once, never re-implemented per surface.
       requiresF3: dossierRequiresF3(entry),
       deferredInDesign: designMuted.has(entry.capability),
-      mock: entry.mock,
+      ...(entry.demoDescription ? { demoDescription: entry.demoDescription } : {}),
       groupId: group.id,
       groupLabel: group.label,
     };

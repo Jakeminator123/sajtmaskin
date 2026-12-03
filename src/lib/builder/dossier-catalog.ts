@@ -10,8 +10,6 @@
  * cache-friendly (static filesystem data).
  */
 
-import type { DossierMockMode } from "@/lib/gen/dossiers/types";
-
 /** Manifest env-key metadata only — never values or secrets. */
 export interface DossierCatalogEnvVar {
   key: string;
@@ -48,8 +46,8 @@ export interface DossierCatalogEntry {
    * (`vercel-analytics` has no server file yet waits for Integrationer).
    */
   deferredInDesign: boolean;
-  /** Manifest `mock`; omitted = `none`, same as runtime reads it. */
-  mock?: DossierMockMode;
+  /** Manifest `demoDescription`: what the block does without its keys (Swedish). */
+  demoDescription?: string;
   groupId: string;
   groupLabel: string;
 }

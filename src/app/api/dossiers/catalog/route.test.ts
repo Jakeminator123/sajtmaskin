@@ -92,13 +92,13 @@ describe("GET /api/dossiers/catalog", () => {
   // integrationen byggs i F3 innan hen väljer byggblocket. hard/soft svarar
   // inte på den frågan — `dossierRequiresF3()` gör det (build-nyckel ELLER
   // serverfil), och routen får aldrig re-implementera den regeln.
-  it("carries the derived F3 requirement and the demo mode per entry", async () => {
+  it("carries the derived F3 requirement and the key-less description per entry", async () => {
     getAllDossiers.mockReturnValue([
       // Build-enforced key ⇒ kräver F3 via env-vägen.
       dossier({
         id: "clerk-auth",
         capability: "auth",
-        mock: "visual",
+        demoDescription: "Inloggningen visar en ärlig demonotis utan nycklar.",
         envVars: [
           { key: "CLERK_SECRET_KEY", required: true, purpose: "auth", enforcement: "build" },
         ],
@@ -107,7 +107,7 @@ describe("GET /api/dossiers/catalog", () => {
       dossier({
         id: "resend-contact-form",
         capability: "contact-form",
-        mock: "success",
+        demoDescription: "Formuläret tackar med en demonotis utan nyckel.",
         envVars: [
           { key: "RESEND_API_KEY", required: true, purpose: "mail", enforcement: "feature-runtime" },
         ],
@@ -135,10 +135,11 @@ describe("GET /api/dossiers/catalog", () => {
     // Muted in Design: the F3 capabilities plus the analytics policy residual.
     expect(byId.get("clerk-auth")?.deferredInDesign).toBe(true);
     expect(byId.get("vercel-analytics")?.deferredInDesign).toBe(true);
-    expect(byId.get("resend-contact-form")?.mock).toBe("success");
-    // Utelämnat manifestfält lämnas utelämnat — konsumenten tolkar det som
-    // `none`, precis som runtime gör.
-    expect(byId.get("vercel-analytics")?.mock).toBeUndefined();
+    expect(byId.get("resend-contact-form")?.demoDescription).toBe(
+      "Formuläret tackar med en demonotis utan nyckel.",
+    );
+    // Utelämnat manifestfält lämnas utelämnat.
+    expect(byId.get("vercel-analytics")?.demoDescription).toBeUndefined();
     expect(byId.get("clerk-auth")?.envVars).toEqual([
       { key: "CLERK_SECRET_KEY", required: true },
     ]);

@@ -59,7 +59,7 @@ happened in production (chat `747636c8`, 2026-07-13).
 
 # Mock/demo mode
 
-`mock: canned`. The `route.ts` handler detects when there is no real
+The `route.ts` handler detects when there is no real
 `OPENAI_API_KEY` (missing OR a preview stub value containing `placeholder` /
 `not_real`) and, instead of calling OpenAI, streams a short canned Swedish demo
 reply over the **same** AI SDK UI-message-stream protocol the client already
@@ -88,4 +88,4 @@ when you adapt the route; do not remove the canned fallback.
 - Type "Hello" in the chat panel — tokens stream visibly.
 - Open the network tab: `POST /api/chat` returns `200` with `Transfer-Encoding: chunked`.
 - Server logs show no `OPENAI_API_KEY` redacted leak.
-- With `OPENAI_API_KEY` removed (or a preview stub), the panel still streams a canned demo reply (no client crash) — `mock: canned` in action.
+- With `OPENAI_API_KEY` removed (or a preview stub), the panel still streams a canned demo reply (no client crash).

@@ -344,7 +344,9 @@ function buildDossierRequirement(
       `Use the injected \`${entry.id}\` dossier as the exact implementation contract: ${entry.summary}`,
       `Materialize and wire only its declared files: ${declaredFiles || "(no shipped files)"}.`,
       `Mount its declared exports in the existing design: ${declaredExports || "(no declared exports)"}.`,
-      `Preserve the dossier's \`${entry.mock ?? "none"}\` F2 fallback while activating the real provider path.`,
+      entry.demoDescription
+        ? `Preserve the dossier's key-less behaviour while activating the real provider path: ${entry.demoDescription}`
+        : "Keep the dossier's own key-less behaviour while activating the real provider path.",
     ],
     setupGuide: manifestSetupGuide(entry),
     hasConfigNoticeComponent: dossierShipsConfigNotice(entry),

@@ -91,7 +91,7 @@ The `<id>` MUST equal the directory name and match the regex
 
 ## Strict hard-manifest skeleton (copy this and fill in)
 
-For a soft dossier, remove `providers`, `mock`, and `envVars` entirely.
+For a soft dossier, remove `providers`, `demoDescription`, and `envVars` entirely.
 
 ```json
 {
@@ -103,7 +103,7 @@ For a soft dossier, remove `providers`, `mock`, and `envVars` entirely.
   "codeFidelity": "rewritable",
   "complexity": "simple",
   "defaultForCapability": true,
-  "mock": "seed",
+  "demoDescription": "<Swedish: what the block does without its keys>",
   "summary": "<30-600 chars: what it does, when to use, configuration/safety contract>",
   "envVars": [],
   "dependencies": [],
@@ -132,7 +132,7 @@ For a soft dossier, remove `providers`, `mock`, and `envVars` entirely.
 | `codeFidelity` | enum | yes | `verbatim` for SDK glue/webhooks/auth that must not be paraphrased. `rewritable` for UI components the LLM may adapt. |
 | `complexity` | enum | yes | `simple` = 1-2 files, no env. `medium` = 3-5 files OR env required. `advanced` = >5 files or multi-step setup. |
 | `defaultForCapability` | bool | no (default false) | Set `true` for the canonical implementation. When two dossiers share a capability the default wins selection. |
-| `mock` | enum | no (omitted = `none`) | How the dossier's VISUAL surface works in F2/preview without live provider configuration: `canned` (fabricated server response), `seed` (shipped seed data + notice), `success` (fake success + demo notice), `visual` (full interactive surface; the ACTION opens an honest demo notice/modal — never fake sessions/charges/transport), `none` (self-disable — analytics/error-tracking only). **EVERY hard dossier must declare `mock ≠ none`** (per-dossier since 2026-07-12) unless the capability is in `MOCKLESS_CAPABILITY_EXCEPTIONS` (only `analytics` + `error-tracking` since 2026-07-22) — enforced by `dossiers:validate-all` (see checklist item 9). Omit for soft dossiers. |
+| `demoDescription` | string (20-400) | hard with `envVars`: yes; otherwise omit | Swedish free text for the site owner: what the dossier's own code does without its keys (e.g. "Chatten strömmar ett förberett demosvar tills OpenAI-nyckeln är sparad."). Shown in the Byggblock panel and given to the codegen model; drives no runtime logic. |
 | `summarySv` | string | no | Swedish catalog description for END USERS (builder Byggblock panel + backoffice). Never reaches the codegen prompt; UI falls back to `summary` when omitted. Write for a non-technical site owner. |
 | `summary` | string (30-600) | yes | 1-3 sentences: what it does, when to use, and its configuration/safety contract. Written for the codegen LLM, not for humans. Verbs in present tense. |
 | `envVars` | array | no | Only for `hard` dossiers. Each entry needs `key` (UPPER_SNAKE_CASE), `required` (bool), `purpose` (10-240 chars), and optional `enforcement` (see below). |
@@ -252,10 +252,8 @@ local `npx tsc --noEmit` pointing at the file before declaring it ready.
    exposed symbols.
 9. Run `npm run dossiers:validate-all` — the CI-blocking gate. Beyond the
    schema it enforces exposes/import-closure, default uniqueness, and the
-   mock-fallback invariant (per-dossier since 2026-07-12): EVERY hard dossier
-   must declare `mock ≠ none` unless the capability is listed in
-   `MOCKLESS_CAPABILITY_EXCEPTIONS` (see
-   `docs/contracts/dossier-system.md` § CI-invariant).
+   key-less invariant: EVERY hard dossier that declares `envVars` must have a
+   `demoDescription` (see `docs/contracts/dossier-system.md` § CI-invariant).
 
 ## Anti-patterns (do not ship a dossier that does these)
 

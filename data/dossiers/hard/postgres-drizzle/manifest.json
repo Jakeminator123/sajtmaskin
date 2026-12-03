@@ -1,7 +1,7 @@
 {
   "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
   "id": "postgres-drizzle",
-  "mock": "seed",
+  "demoDescription": "Datavyerna visar medskickad exempeldata och en diskret notis tills en riktig databas är kopplad.",
   "label": "Databas — Postgres (standard)",
   "capability": "database",
   "providers": ["postgres"],

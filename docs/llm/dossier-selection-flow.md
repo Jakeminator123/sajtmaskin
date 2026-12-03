@@ -100,8 +100,9 @@ härleds inte ur dossier-id, dependencies eller integrationskategori. Manifestet
 (`configuredEnvKeys`, trädat från `getStoredProjectEnvVarMap`) — inte
 plattformens `process.env` (deprecerad fallback för callers utan
 projekt-env-map). Flaggan är en prompt-signal, aldrig kopplad till en gate.
-Codegen-LLM:n får dessutom dossierns `mock`-läge (`describeMockMode`) så
-demo-ytan renderar i F2 utan livekonfiguration i stället för att krascha.
+Codegen-LLM:n får dessutom dossierns `demoDescription` (`describeKeylessBehaviour`)
+så den behåller dossierns inbyggda beteende utan nyckel i stället för att
+hitta på en egen attrapp.
 
 ## Två kod-fideliteter (per-dossier default + per-fil override)
 
@@ -136,7 +137,7 @@ Renderingen styrs av manifestets `promptInstructionMode`:
 
 | Läge | Vad codegen-prompten får |
 |---|---|
-| `compact` eller utelämnat (default) | Manifest-härledd sammanfattning av capability, mock, env, dependencies och exports; brödtexten i `instructions.md` injiceras inte. |
+| `compact` eller utelämnat (default) | Manifest-härledd sammanfattning av capability, `demoDescription`, env, dependencies och exports; brödtexten i `instructions.md` injiceras inte. |
 | `selected-sections` | De avgränsade H1-sektionerna **When to use**, **How to integrate** och **Avoid**; kodblock tas bort. Varje sektion kapas för sig vid `SELECTED_SECTION_CHAR_CAP` (480) — **inte** en delad budget — så «Avoid» inte svälts av en lång tidigare rubrik (Codex #254 P2). För katalogens kopplade dossiers är detta normalpolicyn; `openai-chat` behåller defaultläget `compact`. Den aktuella inventeringen ägs av respektive canonical manifest, inte av antal i denna dokumentation. |
 | `full` | Hela `instructions.md`; används bara när manifestet uttryckligen väljer det eller för det äldre beyond-dossier-3D-undantaget. |
 
@@ -183,7 +184,7 @@ Två vägar (full guide i [`dossier-cheatsheet.md`](dossier-cheatsheet.md)):
 3. Skriv `instructions.md` med de två obligatoriska och helst de tre
    rekommenderade H1-sektionerna.
 4. Lägg ev. komponentfiler under `<id>/components/`.
-5. Kör `npm run dossiers:validate-all` (CI-blockerande; inkluderar mock-fallback-invarianten — **varje** hard-dossier behöver `mock ≠ none` eller ett dokumenterat capability-undantag, per-dossier sedan 2026-07-12, se `docs/contracts/dossier-system.md`).
+5. Kör `npm run dossiers:validate-all` (CI-blockerande; inkluderar invarianten att **varje** hard-dossier med `envVars` har en `demoDescription`, se `docs/contracts/dossier-system.md`).
 6. Backoffice → Dossiers → Capability map → "Bygg om" så `_index/capability-map.json` synkar.
 
 ### B. AI-curate från upstream-repo

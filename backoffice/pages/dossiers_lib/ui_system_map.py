@@ -8,7 +8,7 @@ import streamlit as st
 from backoffice.shared_lib.validation import _provider_setup_url_format_is_valid
 
 from .io import _ensure_capability_map_current, _load_json
-from .labels import class_hint, class_label, mock_label
+from .labels import class_hint, class_label
 from .truth_map import (
     build_system_map_dot,
     build_system_map_rows,
@@ -135,7 +135,7 @@ def _render_system_map_row_detail(
         st.markdown(f"**Dependencies:** {_join_or_dash(row['dependencies'])}")
         st.markdown("**Standardval för capability:** " + ("Ja" if row["default"] else "Nej"))
         if row["class"] == "hard":
-            st.markdown(f"**Demoläge när byggt:** {mock_label(row['mock'])}")
+            st.markdown(f"**Utan nyckel:** {row['demo_description'] or '—'}")
     with cols[1]:
         st.markdown(
             f"**F2:** {_F2_LABELS.get(row['f2_disposition'], row['f2_disposition'])} "
@@ -327,7 +327,7 @@ def _section_system_map(dossiers: list[dict[str, Any]]) -> None:
                 "Standardval": "✓" if row["default"] else "",
                 "F2": _F2_LABELS.get(row["f2_disposition"], row["f2_disposition"]),
                 "F2-orsak": _F2_REASON_LABELS.get(row["f2_reason"], row["f2_reason"]),
-                "Demoläge när byggt": mock_label(row["mock"])
+                "Utan nyckel": (row["demo_description"] or "—")
                 if row["class"] == "hard"
                 else "—",
                 "Build/server-krav": "Ja" if row["build_server_requirement"] else "Nej",
@@ -422,9 +422,8 @@ def _section_system_map(dossiers: list[dict[str, Any]]) -> None:
             "- **F2** kommer från `getF2MutedIntegrationCapabilities()` (projekterat som "
             "`f2Disposition`). Planerad betyder att normal F2 bygger en lokal yta och "
             "skjuter provider-dossiern till integrationssteget.\n"
-            "- **Demoläge när byggt** är manifestets fallback efter materialisering utan "
-            "livekonfiguration; det betyder inte att hard-dossiern injiceras i normal F2. "
-            "Etiketter läses ur projektionens `labelsSv.mock` (samma som buildern).\n"
+            "- **Utan nyckel** är manifestets `demoDescription`: vad blockets egen kod gör utan "
+            "livekonfiguration; det betyder inte att hard-dossiern injiceras i normal F2.\n"
             f"- **Build/server-krav** (`{requires_f3}` / `{clear_in_f2}`) kommer från "
             "`dossierRequiresF3()`: build-env eller serverfil. En kataloggodkänd "
             "placeholder kan ge ett demo/advisory-bygge; den räknas aldrig som live."

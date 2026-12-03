@@ -47,7 +47,6 @@ from .constants import (
     VALIDATE_MANIFEST_TS_PATH,
     _KEBAB_RE,
     _COMPLEXITY_FALLBACK,
-    _MOCK_FALLBACK,
     _ALLOWED_ENFORCEMENT,
     _INSTRUCTIONS_STUB,
 )
@@ -57,15 +56,12 @@ from .labels import (
     _summarize_enforcement,
     class_description,
     class_label,
-    mock_label,
     is_default_for_capability,
 )
 
 from .io import (
-    _load_mockless_capability_exceptions,
     _schema_enum,
     _COMPLEXITY_OPTIONS,
-    _MOCK_OPTIONS,
     _existing_default_for_capability,
     _load_json,
     _save_json,
@@ -161,7 +157,7 @@ def _section_create_from_scratch() -> None:
             key="create_scratch_default",
         )
         provider_ids: list[str] | None = None
-        mock_choice: str | None = None
+        demo_text: str | None = None
         if target_class == "hard":
             provider_text = st.text_input(
                 field_label(
@@ -175,19 +171,13 @@ def _section_create_from_scratch() -> None:
                 for value in re.split(r"[,\n]", provider_text)
                 if value.strip()
             ]
-            mock_choice = st.selectbox(
-                field_label("mock", hint="obligatoriskt för Kopplade byggblock"),
-                list(_facade()._MOCK_OPTIONS),
-                # Enum:arna kommer från schemat, så "visual" kan inte antas finnas.
-                index=_facade()._MOCK_OPTIONS.index("visual")
-                if "visual" in _facade()._MOCK_OPTIONS
-                else 0,
-                format_func=mock_label,
-            )
-            st.caption(
-                "`none` godtas bara för funktioner på undantagslistan "
-                f"(`{'`, `'.join(sorted(_load_mockless_capability_exceptions()))}`) "
-                "— annars stoppar både formuläret och `dossiers:validate-all`."
+            demo_text = st.text_area(
+                field_label(
+                    "demoDescription",
+                    hint="valfri, 20-400 tecken — vad blocket gör utan nycklar",
+                ),
+                height=80,
+                key="create_scratch_demo_description",
             )
         submitted = st.form_submit_button("Skapa byggblock", type="primary")
 
@@ -201,7 +191,7 @@ def _section_create_from_scratch() -> None:
             summary=summary,
             complexity=complexity,
             code_fidelity=code_fidelity,
-            mock=mock_choice,
+            demo_description=demo_text,
             summary_sv=summary_sv,
             default_for_capability=default_flag,
         )
@@ -296,11 +286,10 @@ def _section_curate() -> None:
             _describe_capability_group_hint(decided_capability, chosen_group_id, groups)
         )
     st.caption(
-        "Påminnelse: **varje** hard-dossier måste ha `mock` ≠ `none` — om inte "
-        "capabilityn står på undantagslistan "
-        "(`MOCKLESS_CAPABILITY_EXCEPTIONS` i `src/lib/gen/dossiers/validate-manifest.ts`, "
-        "dokumenterad i `docs/contracts/dossier-system.md`). Annars stoppar "
-        "`npm run dossiers:validate-all`."
+        "Påminnelse: varje hard-dossier som deklarerar `envVars` måste ha "
+        "`demoDescription` (vad blocket gör utan nycklar; "
+        "`findMissingDemoDescriptions` i `src/lib/gen/dossiers/validate-manifest.ts`). "
+        "Annars stoppar `npm run dossiers:validate-all`."
     )
 
     cols = st.columns(3)

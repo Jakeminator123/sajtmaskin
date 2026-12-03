@@ -7,7 +7,7 @@
  * share it without pulling server-only code into the client bundle.
  */
 
-import type { DossierMockMode, SelectedDossier } from "@/lib/gen/dossiers/types";
+import type { SelectedDossier } from "@/lib/gen/dossiers/types";
 import type { DossierLifecycleOverviewStatus } from "@/lib/gen/dossiers/lifecycle";
 
 /**
@@ -67,11 +67,10 @@ export interface DossierOverviewEntry {
   complexity: "simple" | "medium" | "advanced";
   requiresF3: boolean;
   /**
-   * Manifest `mock` — how the surface behaves in F2 without live configuration.
-   * Omitted = `none`, same as runtime. Independent of both `class` and
-   * `requiresF3`; see `dossier-axes.ts`.
+   * Manifest `demoDescription` — Swedish text for what the block's own code
+   * does without its keys. Independent of `class` and `requiresF3`.
    */
-  mock?: DossierMockMode;
+  demoDescription?: string;
   configured: boolean;
   dependencies: string[];
   envVars: DossierOverviewEnvVar[];

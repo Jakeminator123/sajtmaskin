@@ -34,7 +34,7 @@ const TRUTH_VIEW_KEYS = [
   "capability",
   "providers",
   "defaultForCapability",
-  "mock",
+  "demoDescription",
   "envVars",
   "configInputs",
   "providerSetup",
@@ -151,7 +151,6 @@ describe("capability-map projection: truth view", () => {
   it("embeds resolved Swedish labels from dossier-axes on every entry", () => {
     for (const entry of truth) {
       expect(entry.labelsSv.class.label.length).toBeGreaterThan(0);
-      expect(entry.labelsSv.mock.label.length).toBeGreaterThan(0);
       expect(entry.labelsSv.requiresF3.label.length).toBeGreaterThan(0);
       expect(entry.labelsSv.requiresF3).toEqual(
         buildLabelsSvVocabulary().requiresF3[entry.buildServerRequirement ? "true" : "false"],
@@ -161,14 +160,12 @@ describe("capability-map projection: truth view", () => {
 });
 
 describe("capability-map projection: vocabulary + policy", () => {
-  it("covers every class/mock/F3 value used by the UI", () => {
+  it("covers every class/F3 value used by the UI", () => {
     const labels = buildLabelsSvVocabulary();
+    expect(Object.keys(labels).sort()).toEqual(["class", "requiresF3"]);
     expect(Object.keys(labels.class).sort()).toEqual(["hard", "soft"]);
-    expect(Object.keys(labels.mock).sort()).toEqual(
-      ["canned", "none", "seed", "success", "visual"].sort(),
-    );
     expect(Object.keys(labels.requiresF3).sort()).toEqual(["false", "true"]);
-    for (const axis of [labels.class, labels.mock, labels.requiresF3]) {
+    for (const axis of [labels.class, labels.requiresF3]) {
       for (const descriptor of Object.values(axis)) {
         expect(descriptor.label.trim().length).toBeGreaterThan(0);
         expect(descriptor.hint.trim().length).toBeGreaterThan(0);
@@ -176,8 +173,8 @@ describe("capability-map projection: vocabulary + policy", () => {
     }
   });
 
-  it("projects mockless exceptions from validate-manifest without inventing extras", () => {
-    expect(buildPolicy()).toEqual({ mocklessCapabilityExceptions: ["analytics"] });
+  it("projects the key-less description policy from validate-manifest", () => {
+    expect(buildPolicy()).toEqual({ demoDescriptionRequiredFor: "hard-with-env-keys" });
   });
 });
 

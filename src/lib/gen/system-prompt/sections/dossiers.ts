@@ -105,25 +105,15 @@ function shouldUseFullInstructions(
 }
 
 /**
- * One-line demo/mock-mode hint for a hard dossier, threaded from the manifest
- * `mock` field (Våg 2). Tells the codegen LLM how the dossier's own code keeps
- * the visual surface working in F2/preview without a real key, so it relies on
- * that built-in fallback instead of inventing a throwaway mock. Omitted `mock`
- * = `none` (discreet demo/config banner).
+ * One-line key-less hint for a hard dossier, from the manifest's Swedish
+ * `demoDescription`. Tells the model what the dossier's own code already does
+ * without keys, so it keeps that behaviour instead of inventing a throwaway
+ * mock. Keyless dossiers have no description and get no line.
  */
-function describeMockMode(mock: DossierEntry["mock"]): string {
-  switch (mock) {
-    case "canned":
-      return "mock: canned — the dossier's server route returns a believable fabricated response in demo mode (canned chat reply / placeholder image) when the key is missing or a stub, so the UI works in F2 without a real key.";
-    case "seed":
-      return "mock: seed — the data layer falls back to shipped `seedData` + a discreet notice when the connection is missing/placeholder, so DB views render in F2 without a real database.";
-    case "success":
-      return "mock: success — mutation endpoints return a fake success + a demo notice (`demo: true`) when no real key is set, so forms complete in F2 without wiring the provider.";
-    case "visual":
-      return "mock: visual — render the full interactive surface (button/controls/widget); when unconfigured the ACTION opens the dossier's honest demo notice instead of performing the real operation. Never fabricate sessions, charges or live transport; the real backend activates once provider values are set.";
-    default:
-      return "mock: none — no meaningful demo surface; render a discreet demo/configuration banner (IntegrationConfigNotice) when unconfigured, or self-disable.";
-  }
+function describeKeylessBehaviour(entry: DossierEntry): string | null {
+  const text = entry.demoDescription?.trim();
+  if (!text) return null;
+  return `Without keys the dossier's own code already does this (keep it, do not add another mock): ${text}`;
 }
 
 function renderCompactDossierInstructions(
@@ -154,7 +144,9 @@ function renderCompactDossierInstructions(
     "",
     `- ${sel.entry.summary}`,
     configuredLine,
-    ...(sel.entry.class === "hard" ? [`- ${describeMockMode(sel.entry.mock)}`] : []),
+    ...(sel.entry.class === "hard" && describeKeylessBehaviour(sel.entry)
+      ? [`- ${describeKeylessBehaviour(sel.entry)}`]
+      : []),
     `- Capability: \`${sel.entry.capability}\`; class: ${sel.entry.class}; built in: ${projectDossierIntegration(sel.entry).requiresF3 ? "Integrations step" : "Design (directly)"}; code fidelity: ${sel.entry.codeFidelity}.`,
     dependencies
       ? `- Dependencies if used: ${dependencies}.`
