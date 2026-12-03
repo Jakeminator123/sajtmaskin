@@ -76,13 +76,13 @@ export interface OpenClawChatStreamEndLog {
 const MAX_DETAIL_CHARS = 400;
 
 /** Terminal empty-state when a finished stream has nothing visible to show. */
-export const OPENCLAW_EMPTY_REPLY_COPY = "Sajtagenten skickade inget synligt svar.";
+export const OPENCLAW_EMPTY_REPLY_COPY = "Alina skickade inget synligt svar.";
 
 const FRIENDLY_MESSAGE: Record<GatewayErrorKind, string> = {
   rate_limit:
-    "Sajtagenten har tillfälligt slut på kapacitet hos sin modelleverantör. Försök igen om en stund.",
-  auth: "Sajtagenten kunde inte autentisera mot sin modelleverantör. Det behöver åtgärdas i gatewayen.",
-  unknown: "Sajtagenten kunde inte slutföra svaret.",
+    "Alina har tillfälligt slut på kapacitet hos sin modelleverantör. Försök igen om en stund.",
+  auth: "Alina kunde inte autentisera mot sin modelleverantör. Det behöver åtgärdas i gatewayen.",
+  unknown: "Alina kunde inte slutföra svaret.",
 };
 
 interface ErrorEnvelope {

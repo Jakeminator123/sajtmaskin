@@ -37,7 +37,7 @@ const blueprintFile = "infra/openclaw/render.yaml";
 const phaseFile = "src/lib/models/phase-routing.ts";
 const readerFile = "src/lib/openclaw/read-task.ts";
 const layers = [
-  ["chat", "Sajtagenten"],
+  ["chat", "Alina"],
   ["build", "Byggmotorn"],
   ["quality", "Kvalitet"],
   ["research", "Analys"],
@@ -83,7 +83,7 @@ const descriptions: Record<string, Description> = {
   manual_repair_route_llm: [
     "quality",
     "Reparera på begäran",
-    "Försöker laga en version när du eller Sajtagenten begär reparation.",
+    "Försöker laga en version när du eller Alina begär reparation.",
   ],
   server_verify_repair_llm: [
     "quality",
@@ -474,7 +474,7 @@ function extraTasks(root: string, workloads: Workload[]): Task[] {
       "edit-file",
       "chat",
       "Verkställa en snabbändring",
-      "Sajtagenten kan föreslå att text ersätts, en tillåten fil skapas eller en fil tas bort. När du gett medgivande tillämpar Buildern ändringen på rätt version med vanlig kod.",
+      "Alina kan föreslå att text ersätts, en tillåten fil skapas eller en fil tas bort. När du gett medgivande tillämpar Buildern ändringen på rätt version med vanlig kod.",
       "src/lib/gen/quick-edit/apply.ts",
     ],
     [
@@ -502,7 +502,7 @@ function extraTasks(root: string, workloads: Workload[]): Task[] {
       "alina-call",
       "chat",
       "Chatta med Alina",
-      "På /alina/chatt visar Alina Sajtagentens svar. Bild och röst beror på Alinas rösttjänst. Samtalsknappen på /demo/builder öppnar ett simulerat samtal.",
+      "På /alina/chatt svarar Alina med bild och röst när Alinas rösttjänst finns. Samtalsknappen på /demo/builder öppnar ett simulerat samtal utan Alina.",
       "src/app/alina/chatt/page.tsx",
     ],
     [

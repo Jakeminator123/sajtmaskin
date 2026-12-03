@@ -68,7 +68,7 @@ describe("OpenClawChatPanel takeover degradation", () => {
   it("stays a plain text chat when avatar mode is on but no talserver answered", () => {
     const { container } = render(<OpenClawChatPanel onClose={vi.fn()} />);
 
-    expect(screen.getByPlaceholderText("Fråga Sajtagenten...")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Fråga Alina...")).toBeTruthy();
     expect(screen.getByText("Hej från takeover-test")).toBeTruthy();
     expect(screen.getByText("Textsvaret syns utan avatar")).toBeTruthy();
     expect(screen.getByText("Textläge")).toBeTruthy();
@@ -82,8 +82,8 @@ describe("OpenClawChatPanel takeover degradation", () => {
   it("asks for Alina's spoken summary only while her stage is on", () => {
     const { rerender } = render(<OpenClawChatPanel onClose={vi.fn()} />);
     const send = (text: string) => {
-      fireEvent.change(screen.getByPlaceholderText("Fråga Sajtagenten..."), { target: { value: text } });
-      fireEvent.keyDown(screen.getByPlaceholderText("Fråga Sajtagenten..."), { key: "Enter" });
+      fireEvent.change(screen.getByPlaceholderText("Fråga Alina..."), { target: { value: text } });
+      fireEvent.keyDown(screen.getByPlaceholderText("Fråga Alina..."), { key: "Enter" });
     };
     send("Utan talserver");
     expect(chatMock.send).toHaveBeenLastCalledWith("Utan talserver", undefined);
@@ -157,7 +157,7 @@ describe("OpenClawChatPanel takeover degradation", () => {
     });
     const { container } = render(<OpenClawChatPanel onClose={vi.fn()} />);
 
-    expect(screen.getByPlaceholderText("Fråga Sajtagenten...")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Fråga Alina...")).toBeTruthy();
     expect(screen.getByText("Hej från takeover-test")).toBeTruthy();
     expect(screen.getByText("Textläge")).toBeTruthy();
     expect(container.querySelector("video")).toBeNull();

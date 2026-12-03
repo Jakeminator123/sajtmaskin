@@ -90,10 +90,10 @@ function getKostnadsfriSurfaceContent(
   config?: KostnadsfriOpenClawSurfaceContext | null,
 ): OpenClawSurfaceContent {
   const roleLabel = config?.roleLabel || "en digital receptionist";
-  const introTitle = config?.introTitle || `Hej! Jag kan bli ${companyName}s Sajtagent.`;
+  const introTitle = config?.introTitle || `Hej! Jag kan bli ${companyName}s sajtagent.`;
   const introBody =
     config?.introBody ||
-    `Jag kan skissa på hur en Sajtagent för ${companyName} kan ta emot frågor, guida besökare och driva fler förfrågningar direkt på sajten.`;
+    `Jag kan skissa på hur en sajtagent för ${companyName} kan ta emot frågor, guida besökare och driva fler förfrågningar direkt på sajten.`;
 
   return {
     panel: {
@@ -107,8 +107,8 @@ function getKostnadsfriSurfaceContent(
     teaserTitle: `Visa ${companyName} med ${roleLabel}`,
     teaserBody: introBody,
     teaserTags: ["Företagston", "FAQ", "Lead capture"],
-    teaserCta: `Prova Sajtagenten för ${companyName}`,
-    fabTitle: "Fråga Sajtagenten",
+    teaserCta: `Prova en sajtagent för ${companyName}`,
+    fabTitle: "Fråga Alina",
     fabSubtitle: `${companyName} · text eller avatar`,
     showTeaser: false,
   };
@@ -209,10 +209,10 @@ function getSurfaceContent(
     panel: DEFAULT_OPENCLAW_CHAT_PANEL_CONTENT,
     teaserTitle: "Ge din sajt en digital receptionist",
     teaserBody:
-      "Sajtagenten kan guida besökare, svara på vanliga frågor och visa hur hemsidan kan kännas mer levande direkt på sajten.",
+      "Alina kan guida besökare, svara på vanliga frågor och visa hur hemsidan kan kännas mer levande direkt på sajten.",
     teaserTags: ["FAQ", "Lead capture", "SMB tone"],
-    teaserCta: "Prova Sajtagenten",
-    fabTitle: "Fråga Sajtagenten",
+    teaserCta: "Prova Alina",
+    fabTitle: "Fråga Alina",
     fabSubtitle: "Text först · avatar vid behov",
     showTeaser: false,
   };
@@ -357,7 +357,7 @@ export function OpenClawChat() {
                 type="button"
                 onClick={() => setShowTeaser(false)}
                 className="rounded-full border border-white/10 bg-white/5 p-1.5 text-slate-300 transition-colors hover:text-white"
-                aria-label="Dölj Sajtagenten-intro"
+                aria-label="Dölj Alina-intro"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -423,7 +423,7 @@ export function OpenClawChat() {
           type="button"
           onClick={handleOpen}
           className="group pointer-events-auto relative flex items-center gap-0 self-end overflow-hidden rounded-full border border-cyan-400/30 bg-slate-950 px-3 py-2.5 text-slate-50 shadow-lg shadow-cyan-950/40 transition-all duration-200 hover:-translate-y-0.5 sm:gap-3 sm:px-4 sm:py-3"
-          aria-label="Fråga Sajtagenten — öppna chattrutan"
+          aria-label="Fråga Alina — öppna chattrutan"
         >
           <span className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(34,211,238,0.24),transparent_45%),radial-gradient(circle_at_bottom_right,rgba(168,85,247,0.18),transparent_38%)]" />
           <MessageCircle className="relative h-5 w-5" />

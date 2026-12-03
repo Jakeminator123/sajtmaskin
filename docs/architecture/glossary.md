@@ -82,10 +82,10 @@ respektive kod, manifest eller policy. Aktuella inventarier finns i
 | Superseded ("Ersatt") | Terminal-neutralt `verification_state`: en nyare version tog över medan denna verifierades. |
 | Fast Edit Lane | Exakt deterministisk filändring utan LLM, sparad som minor-version. |
 | Minor-version | Quick-edit-version under en major, exempelvis `v3.1`. |
-| Sajtagenten / OpenClaw | Användarsynlig assistent; OpenClaw är agentplattformen bakom (gateway på Render). I buildern i samma chatt som byggmotorn, annars flytande bubbla. |
-| Gemensam chatt (builder) | En input och en tidslinje för byggmotor och Sajtagent; `composer-route.ts` väljer mottagare. Agenthistorik i `agent_messages`, aldrig `engine_messages`; `start_build` startar bygge. |
+| Alina (sajtagenten) / OpenClaw | Användarsynlig assistent, Sajtmaskins sajtagent. OpenClaw är agentplattformen bakom (gateway på Render, agent-id `sajtagenten`, `-balanced`, `-fast`). Bild och röst kommer från Alinas talserver (RunPod) när `/api/alina/config` svarar `enabled`; D-ID är borttaget. I buildern i samma chatt som byggmotorn, annars flytande bubbla. |
+| Gemensam chatt (builder) | En input och en tidslinje för byggmotor och Alina; `composer-route.ts` väljer mottagare. Agenthistorik i `agent_messages`, aldrig `engine_messages`; `start_build` startar bygge. |
 | Extra befogenheter (OpenClaw) | UI-opt-in ovanpå `OC_EDIT`: sköldknapp + `armed_autonomy` («Agerar direkt») / `quick_edit` / `live_review`; ny builderchatt får alla tre. |
-| Armerad autonomi | Sajtagentens follow-up-serie efter uttrycklig armering. Övriga åtgärder körs direkt enligt handlingsmedgivandet (`agent-action-consent.ts`). |
+| Armerad autonomi | Alinas follow-up-serie efter uttrycklig armering. Övriga åtgärder körs direkt enligt handlingsmedgivandet (`agent-action-consent.ts`). |
 | Snabbändring (OpenClaw) | Befogenhet: `apply_quick_edit` med exakta filoperationer via Fast Edit Lane till en minor-version, direkt eller efter godkännande. |
 | False-green | Systemet visar grönt trots blocker/degradation. |
 | Innehållsrevision (`files_revision`) | Innehållsidentiteten för en `engine_versions`-rad: DB-genererad `md5(files_json)`. |

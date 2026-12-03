@@ -3,7 +3,7 @@ import { liveReviewExpiresAt } from "@/lib/gen/verify/live-review-claim";
 import { formatOpenClawLiveReviewBlock } from "./live-review-context";
 
 describe("formatOpenClawLiveReviewBlock", () => {
-  it("gör completed-resultatet läsbart för Sajtagenten", () => {
+  it("gör completed-resultatet läsbart för Alina", () => {
     const block = formatOpenClawLiveReviewBlock({
       id: "lr_1",
       chatId: "chat_1",

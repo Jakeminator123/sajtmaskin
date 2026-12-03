@@ -77,11 +77,11 @@ export function SajtagentRow({
     <Message from={isUser ? "user" : "assistant"} data-testid="sajtagent-row" data-agent-role={msg.role}>
       <MessageContent className={isUser ? undefined : "w-full max-w-full"}>
         {isUser ? (
-          <span className="text-muted-foreground text-[11px] font-medium">Till Sajtagenten</span>
+          <span className="text-muted-foreground text-[11px] font-medium">Till Alina</span>
         ) : (
           <div className="flex min-w-0 items-center gap-2">
             <SajtagentMark />
-            <span className="text-foreground text-xs font-semibold">Sajtagenten</span>
+            <span className="text-foreground text-xs font-semibold">Alina</span>
             {streaming ? (
               // Innan första tecknet tänker agenten; sedan skriver den.
               <span className="text-muted-foreground inline-flex items-center gap-1.5 text-[11px]">

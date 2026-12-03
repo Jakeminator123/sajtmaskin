@@ -490,12 +490,12 @@ export function useOpenClawChat() {
           const friendly =
             res.status === 404
               ? process.env.NODE_ENV === "development"
-                ? "Sajtagenten svarar inte just nu (404). Kontrollera att dev-servern och OpenClaw-gatewayen är igång."
-                : "Sajtagenten svarar inte just nu (404). Försök igen om en stund."
+                ? "Alina svarar inte just nu (404). Kontrollera att dev-servern och OpenClaw-gatewayen är igång."
+                : "Alina svarar inte just nu (404). Försök igen om en stund."
               : res.status === 503
-                ? "Sajtagenten är tillfälligt avstängd (503)."
+                ? "Alina är tillfälligt avstängd (503)."
                 : res.status >= 500
-                  ? `Sajtagenten kunde inte svara (${res.status}). Försök igen om en stund.`
+                  ? `Alina kunde inte svara (${res.status}). Försök igen om en stund.`
                   : `Hm, jag fick ett fel (${res.status}). Försök igen om en stund.`;
           updateAssistantMessage(
             placeholderId,

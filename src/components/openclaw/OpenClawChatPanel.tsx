@@ -68,11 +68,11 @@ export interface OpenClawChatPanelContent {
 
 export const DEFAULT_OPENCLAW_CHAT_PANEL_CONTENT: OpenClawChatPanelContent = {
   badgeLabel: "AI-assistent",
-  assistantLabel: "Sajtagenten",
+  assistantLabel: "Alina",
   idleStatus: "Guidar, förklarar och visar möjligheter",
-  emptyTitle: "Hej! Jag är Sajtagenten.",
+  emptyTitle: "Hej! Jag är Alina.",
   emptyBody: "Fråga om din sajt, funktionerna eller vad som är smartast att göra härnäst.",
-  inputPlaceholder: "Fråga Sajtagenten...",
+  inputPlaceholder: "Fråga Alina...",
 };
 
 // Web Speech API constructor type (sv-SE recognition)

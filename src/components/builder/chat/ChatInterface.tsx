@@ -1137,7 +1137,7 @@ export function ChatInterface({
     }
     if (decision.clarifyBuilderOrProposal) {
       setClarification({ chatId, text: trimmed,
-        question: "Menar du frågan från byggmotorn eller Sajtagentens förslag? Välj Svara på byggfrågan eller skriv vilken punkt du vill genomföra.",
+        question: "Menar du frågan från byggmotorn eller Alinas förslag? Välj Svara på byggfrågan eller skriv vilken punkt du vill genomföra.",
       });
       return;
     }
@@ -1156,7 +1156,7 @@ export function ChatInterface({
         return;
       }
       if (agentStreaming) {
-        toast("Sajtagenten svarar fortfarande — vänta en stund.");
+        toast("Alina svarar fortfarande — vänta en stund.");
         return;
       }
       if (proposal?.kind === "clarify") {
@@ -1190,14 +1190,14 @@ export function ChatInterface({
             onTurnSent?.();
           }
         },
-      }).catch(() => toast("Sajtagenten kunde inte ta emot frågan. Ditt utkast finns kvar."))
+      }).catch(() => toast("Alina kunde inte ta emot frågan. Ditt utkast finns kvar."))
         // Aldrig mottagen (eller klar): utkastet är ett vanligt utkast igen.
         .finally(settleAgentDispatch);
       return;
     }
     if (route !== "build") return;
     if (builderLocked && !canQueueUserBuild) {
-      toast("Ett bygge pågår. Vänta tills det är klart, eller ställ en fråga till Sajtagenten.");
+      toast("Ett bygge pågår. Vänta tills det är klart, eller ställ en fråga till Alina.");
       return;
     }
     // Det här är användarens eget bygge. En reparation som agenten begärde men
@@ -1782,13 +1782,13 @@ export function ChatInterface({
           >
             <span className="inline-flex items-center gap-1.5">
               <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-              Sajtagenten svarar…
+              Alina svarar…
             </span>
             <button
               type="button"
               onClick={agent.stop}
               className="border-border/70 text-foreground hover:bg-muted focus-visible:ring-ring inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none"
-              aria-label="Stoppa Sajtagenten"
+              aria-label="Stoppa Alina"
             >
               <Square className="size-2.5" aria-hidden="true" />
               Stoppa

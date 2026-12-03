@@ -102,12 +102,12 @@ describe("OpenClawChat handoff avatar isolation", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole("button", { name: "Fråga Sajtagenten — öppna chattrutan" }),
+        screen.getByRole("button", { name: "Fråga Alina — öppna chattrutan" }),
       ).toBeTruthy();
     });
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Fråga Sajtagenten — öppna chattrutan" }),
+      screen.getByRole("button", { name: "Fråga Alina — öppna chattrutan" }),
     );
 
     expect(useOpenClawStore.getState()).toMatchObject({
