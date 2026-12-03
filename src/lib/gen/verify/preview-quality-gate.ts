@@ -39,7 +39,7 @@ export type QualityGateCheckResult = {
   output: string;
   durationMs?: number | null;
   /** `install` check only: how node_modules was reached (SM-035 telemetry). */
-  installType?: "skip" | "warm-seed" | "workspace-reuse" | "cold-install";
+  installType?: "skip" | "warm-seed" | "base-seed" | "workspace-reuse" | "cold-install";
   seededFrom?: string | null;
 };
 

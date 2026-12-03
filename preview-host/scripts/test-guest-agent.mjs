@@ -11,10 +11,16 @@
  *      the same files (the policy string is duplicated on purpose).
  *
  * Plain node, no framework: node scripts/test-guest-agent.mjs
+ *   6. Warm seeding: an exact fingerprint takes the whole warm tree
+ *      (`warm-seed`), the baseline plus extra packages takes the baseline and
+ *      installs only the delta (`base-seed`), and any changed baseline version,
+ *      removed baseline package or lockfile falls back to a full install
+ *      (`cold-install`). Hard links are used when possible, never for files
+ *      npm rewrites in place, and symlinks stay relative.
  */
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +32,10 @@ const warmState = require("../guest/scripts/write-warm-state.cjs");
 const tmp = mkdtempSync(join(tmpdir(), "preview-guest-test-"));
 process.env.PREVIEW_HOST_DATA_DIR = join(tmp, "host-data");
 const packageInstall = require("../src/runtime/package-install.js");
+const guestWorkspace = require("../guest/lib/workspace.js");
+const warmBase = require("../guest/lib/warm-base.js");
+const { createGuestClient } = require("../src/machines/guest-client.js");
+const { installInGuest } = require("../src/runtime/machine-runtime.js");
 
 let failures = 0;
 function check(label, condition) {
@@ -82,6 +92,64 @@ function freePort() {
   writeFileSync(join(warmDir, "project", "package.json"), baseline["package.json"]);
   const state = warmState.writeWarmState(warmDir);
   check("writeWarmState stamps the same fingerprint", state.fingerprint === packageInstall.dependencyFingerprint(baseline));
+}
+
+// 6a. A small warm node_modules for the seed guards below: one package with a
+// nested file, npm's root-level hidden lockfile and a relative `.bin` link.
+const WARM_BASELINE = JSON.stringify({ name: "x", dependencies: { next: "16.4.2" } });
+const canSymlink = process.platform !== "win32";
+{
+  const modules = join(tmp, "warm", "project", "node_modules");
+  mkdirSync(join(modules, "next", "dist", "bin"), { recursive: true });
+  mkdirSync(join(modules, ".bin"), { recursive: true });
+  writeFileSync(join(modules, "next", "package.json"), JSON.stringify({ name: "next", version: "16.4.2" }));
+  writeFileSync(join(modules, "next", "dist", "bin", "next"), "#!/usr/bin/env node\n");
+  writeFileSync(join(modules, ".package-lock.json"), JSON.stringify({ name: "x", lockfileVersion: 3 }));
+  if (canSymlink) symlinkSync("../next/dist/bin/next", join(modules, ".bin", "next"));
+}
+
+// 6b. The delta rule, without a process.
+{
+  const delta = (project, lockfiles = []) =>
+    warmBase.resolveWarmBaseDelta({ warmPackageJson: WARM_BASELINE, projectPackageJson: JSON.stringify(project), lockfiles });
+  const added = delta({ name: "p", dependencies: { next: "16.4.2", three: "0.185.1" }, devDependencies: { "@types/three": "^0.185.0" } });
+  check("baseline + extra packages is a base seed and names the delta", added.ok === true && added.deltaPackages.join(",") === "@types/three,three");
+  check("identical dependencies with another name is a base seed with an empty delta", delta({ name: "other", dependencies: { next: "16.4.2" } }).deltaPackages?.length === 0);
+  check("a changed baseline version is refused", delta({ dependencies: { next: "16.4.3", three: "0.185.1" } }).reason === "baseline_version_differs:next");
+  check("a removed baseline package is refused", delta({ dependencies: { three: "0.185.1" } }).reason === "baseline_package_missing:next");
+  check("a lockfile is refused", delta({ dependencies: { next: "16.4.2", three: "0.185.1" } }, ["package-lock.json"]).reason === "lockfile:package-lock.json");
+  check("another package manager is refused", delta({ packageManager: "pnpm@10.0.0", dependencies: { next: "16.4.2" } }).reason === "package_manager_not_npm");
+  check("overrides the baseline lacks are refused", delta({ dependencies: { next: "16.4.2" }, overrides: { react: "19.0.0" } }).reason === "field_differs:overrides");
+  check("an unreadable project package.json is refused", warmBase.resolveWarmBaseDelta({ warmPackageJson: WARM_BASELINE, projectPackageJson: "{nope" }).reason === "project_package_json_unreadable");
+}
+
+// 6c. seedDirectory: links where possible, copies otherwise, never shares root files.
+{
+  const source = join(tmp, "warm", "project", "node_modules");
+  const linked = join(tmp, "seed-linked");
+  const linkResult = guestWorkspace.seedDirectory(source, linked);
+  const nested = ["next", "dist", "bin", "next"];
+  const sameInode = (a, b) => statSync(a).ino === statSync(b).ino;
+  check(`seedDirectory reports its method (${linkResult.method}, ${linkResult.linkedFiles} linked, ${linkResult.copiedFiles} copied)`, linkResult.method === "hardlink" || linkResult.method === "copy");
+  if (linkResult.method === "hardlink") {
+    check("nested files are hard links to the warm layer", sameInode(join(source, ...nested), join(linked, ...nested)));
+  }
+  check("root-level files are copies (npm rewrites .package-lock.json in place)", !sameInode(join(source, ".package-lock.json"), join(linked, ".package-lock.json")));
+  writeFileSync(join(linked, ".package-lock.json"), "changed");
+  check("writing a seeded root file leaves the warm layer untouched", readFileSync(join(source, ".package-lock.json"), "utf8").includes("lockfileVersion"));
+  if (canSymlink) {
+    check("relative symlinks stay relative (not rewritten into the warm layer)", readlinkSync(join(linked, ".bin", "next")) === "../next/dist/bin/next");
+  }
+  rmSync(join(linked, "next"), { recursive: true, force: true });
+  check("removing a seeded package leaves the warm layer intact", existsSync(join(source, ...nested)));
+
+  const copied = join(tmp, "seed-copied");
+  const copyResult = guestWorkspace.seedDirectory(source, copied, { preferLinks: false });
+  check("preferLinks:false copies every file", copyResult.method === "copy" && copyResult.linkedFiles === 0 && !sameInode(join(source, ...nested), join(copied, ...nested)));
+  check("copied tree has the same content", readFileSync(join(copied, "next", "package.json"), "utf8") === readFileSync(join(source, "next", "package.json"), "utf8"));
+  writeFileSync(join(copied, "stale.txt"), "x");
+  guestWorkspace.seedDirectory(source, copied, { preferLinks: false });
+  check("seeding replaces the target instead of merging into it", !existsSync(join(copied, "stale.txt")));
 }
 
 // Spawn a real agent.
@@ -278,6 +346,160 @@ try {
   const del = await call("DELETE", "/workspaces/live");
   check("workspace delete removes the directory", del.status === 200 && !existsSync(join(root, "live")));
   check("workspace delete after a stopped dev process is prompt", Date.now() - delAt < 8000);
+
+  // 6d. Seed endpoint over HTTP.
+  const fp = (packageJson) => packageInstall.dependencyFingerprint({ "package.json": packageJson });
+  const putPackageJson = (workspace, packageJson, extra = {}) =>
+    call("PUT", `/workspaces/${workspace}`, {
+      files: { "package.json": { encoding: "utf8", content: packageJson }, ...extra },
+    });
+  const seed = (workspace, body) => call("POST", `/workspaces/${workspace}/seed-node-modules`, body);
+  const stateOf = async (workspace) => (await call("GET", `/workspaces/${workspace}/state`)).body;
+  const withThree = JSON.stringify({ name: "p", dependencies: { next: "16.4.2", three: "0.185.1" } });
+  const otherNext = JSON.stringify({ name: "p", dependencies: { next: "16.4.3", three: "0.185.1" } });
+  {
+    await putPackageJson("verify-seed-exact", WARM_BASELINE);
+    const exact = await seed("verify-seed-exact", { fingerprint: fp(WARM_BASELINE), from: "warm" });
+    check(`exact fingerprint seeds the whole warm tree (${exact.body.method})`, exact.body.seeded === true && exact.body.mode === "exact" && typeof exact.body.durationMs === "number");
+    const exactState = await stateOf("verify-seed-exact");
+    check("exact seed stamps the fingerprint", exactState.dependencyState?.fingerprint === fp(WARM_BASELINE) && exactState.hasNodeModules === true);
+
+    await putPackageJson("verify-seed-base", withThree);
+    await call("POST", "/workspaces/verify-seed-base/deps-state", { fingerprint: "b".repeat(64) });
+    const legacy = await seed("verify-seed-base", { fingerprint: fp(withThree), from: "warm" });
+    check("without mode:base a different fingerprint is refused as before", legacy.body.seeded === false && legacy.body.reason === "fingerprint_mismatch");
+    check("a refused seed leaves the workspace untouched", (await stateOf("verify-seed-base")).dependencyState?.fingerprint === "b".repeat(64));
+    const base = await seed("verify-seed-base", { fingerprint: fp(withThree), from: "warm", mode: "base" });
+    check("baseline + three is a base seed that names the delta", base.body.seeded === true && base.body.mode === "base" && base.body.deltaPackages?.join(",") === "three");
+    const baseState = await stateOf("verify-seed-base");
+    check("base seed copies the baseline tree", existsSync(join(root, "verify-seed-base", "node_modules", "next", "package.json")) && !existsSync(join(root, "verify-seed-base", "node_modules", "three")));
+    check("base seed does not stamp a fingerprint and clears an older one", baseState.dependencyState === null);
+
+    await putPackageJson("verify-seed-drift", otherNext);
+    const drift = await seed("verify-seed-drift", { fingerprint: fp(otherNext), from: "warm", mode: "base" });
+    check("a changed baseline version is not seeded", drift.body.seeded === false && drift.body.reason === "base_mismatch:baseline_version_differs:next");
+    check("a refused base seed creates no node_modules", (await stateOf("verify-seed-drift")).hasNodeModules === false);
+
+    await putPackageJson("verify-seed-lock", withThree, { "package-lock.json": { encoding: "utf8", content: "{}" } });
+    const locked = await seed("verify-seed-lock", { fingerprint: fp(withThree), from: "warm", mode: "base" });
+    check("a workspace with a lockfile is not base seeded", locked.body.seeded === false && locked.body.reason === "base_mismatch:lockfile:package-lock.json");
+    const health = (await call("GET", "/health")).body;
+    check("health reports no cache state for an image without one", health.warm?.cache === null);
+  }
+
+  // 6e. Host install flow against the real agent. Only the package manager is
+  // faked: "install" creates the declared packages that are missing, and
+  // `npm ls` answers from what is really on the guest's disk.
+  {
+    const realGuest = createGuestClient({ baseUrl: base, token });
+    const modulesOf = (workspace) => join(root, workspace, "node_modules");
+    const makeGuest = ({ failInstalls = 0 } = {}) => {
+      const calls = { installs: 0, removals: 0, seeds: [] };
+      let remainingFailures = failInstalls;
+      const guest = {
+        ...realGuest,
+        seedNodeModules: (name, options) => {
+          calls.seeds.push(options.mode ?? "exact");
+          return realGuest.seedNodeModules(name, options);
+        },
+        exec: async (name, { command, timeoutMs, env }) => {
+          if (command.startsWith("npm install")) {
+            calls.installs += 1;
+            if (remainingFailures > 0) {
+              remainingFailures -= 1;
+              return { exitCode: 1, signal: null, timedOut: false, durationMs: 1, output: "npm error code ETARGET" };
+            }
+            const declared = JSON.parse(readFileSync(join(root, name, "package.json"), "utf8")).dependencies ?? {};
+            for (const dep of Object.keys(declared)) {
+              const dir = join(modulesOf(name), dep);
+              if (existsSync(dir)) continue;
+              mkdirSync(dir, { recursive: true });
+              writeFileSync(join(dir, "package.json"), JSON.stringify({ name: dep, version: "0.0.0-installed" }));
+            }
+            return { exitCode: 0, signal: null, timedOut: false, durationMs: 1, output: "" };
+          }
+          if (command.startsWith("npm ls")) {
+            const present = existsSync(modulesOf(name))
+              ? readdirSync(modulesOf(name)).filter((entry) => !entry.startsWith("."))
+              : [];
+            return {
+              exitCode: 0,
+              durationMs: 1,
+              output: JSON.stringify({ dependencies: Object.fromEntries(present.map((dep) => [dep, { version: "x" }])) }),
+            };
+          }
+          if (command.includes("rmSync('node_modules'")) calls.removals += 1;
+          return realGuest.exec(name, { command, timeoutMs, env });
+        },
+      };
+      return { guest, calls };
+    };
+    const run = async (workspace, packageJson, options) => {
+      await putPackageJson(workspace, packageJson);
+      const { guest, calls } = makeGuest(options);
+      const outcome = await installInGuest({ guest, workspace, filesJson: { "package.json": packageJson }, log: async () => {} });
+      return { outcome, calls, state: await stateOf(workspace) };
+    };
+
+    const exactRun = await run("verify-flow-exact", WARM_BASELINE);
+    check(
+      `exact baseline reports warm-seed (${JSON.stringify(exactRun.outcome.installType)}, ${exactRun.outcome.seedMethod})`,
+      exactRun.outcome.installType === "warm-seed" && exactRun.outcome.seededFrom === "warm" && exactRun.calls.installs === 0 &&
+        ["hardlink", "copy"].includes(exactRun.outcome.seedMethod),
+    );
+
+    const baseRun = await run("verify-flow-base", withThree);
+    check(
+      `baseline + three reports base-seed (${JSON.stringify(baseRun.outcome.installType)})`,
+      baseRun.outcome.installType === "base-seed" && baseRun.outcome.seededFrom === "warm" && baseRun.outcome.deltaPackageCount === 1 &&
+        typeof baseRun.outcome.durationMs === "number" && typeof baseRun.outcome.seedDurationMs === "number",
+    );
+    check("base-seed runs the package manager once, on top of the baseline", baseRun.calls.installs === 1 && baseRun.calls.removals === 0 &&
+      readFileSync(join(modulesOf("verify-flow-base"), "next", "package.json"), "utf8").includes("16.4.2") && existsSync(join(modulesOf("verify-flow-base"), "three")));
+    check("base-seed stamps the fingerprint only after the install", baseRun.state.dependencyState?.fingerprint === fp(withThree));
+    const again = await makeGuest();
+    const skipped = await installInGuest({ guest: again.guest, workspace: "verify-flow-base", filesJson: { "package.json": withThree }, log: async () => {} });
+    check("the next boot with the same dependencies skips", skipped.installType === "skip" && again.calls.installs === 0);
+
+    const driftRun = await run("verify-flow-drift", otherNext);
+    check(
+      `a changed baseline version reports cold-install (${JSON.stringify(driftRun.outcome.installType)})`,
+      driftRun.outcome.installType === "cold-install" && driftRun.outcome.seededFrom === null && driftRun.calls.installs === 1 &&
+        driftRun.outcome.seedMethod === undefined,
+    );
+    check("cold-install got no seeded baseline", readFileSync(join(modulesOf("verify-flow-drift"), "next", "package.json"), "utf8").includes("0.0.0-installed"));
+
+    const failRun = await run("verify-flow-fallback", withThree, { failInstalls: 1 });
+    check(
+      "a failed install on the baseline drops the seed and falls back to a full install",
+      failRun.outcome.installType === "cold-install" && failRun.outcome.seededFrom === null && failRun.calls.installs === 2 && failRun.calls.removals === 1 &&
+        readFileSync(join(modulesOf("verify-flow-fallback"), "next", "package.json"), "utf8").includes("0.0.0-installed"),
+    );
+
+    const lockedFiles = { "package.json": withThree, "package-lock.json": "{}" };
+    await call("PUT", "/workspaces/verify-flow-lock", {
+      files: Object.fromEntries(Object.entries(lockedFiles).map(([name, content]) => [name, { encoding: "utf8", content }])),
+    });
+    const lockGuest = makeGuest();
+    lockGuest.guest.exec = async (name, { command }) =>
+      command.startsWith("npm ls")
+        ? { exitCode: 0, durationMs: 1, output: JSON.stringify({ dependencies: { next: {}, three: {} } }) }
+        : { exitCode: 0, signal: null, timedOut: false, durationMs: 1, output: "" };
+    const lockRun = await installInGuest({ guest: lockGuest.guest, workspace: "verify-flow-lock", filesJson: lockedFiles, log: async () => {} });
+    check("a project with a lockfile never asks for a base seed", lockRun.installType === "cold-install" && !lockGuest.calls.seeds.includes("base"));
+
+    // A follow-up that adds a package to an installed workspace keeps its tree.
+    const grown = JSON.stringify({ name: "p", dependencies: { next: "16.4.2", three: "0.185.1", "maplibre-gl": "^5" } });
+    await call("PATCH", "/workspaces/verify-flow-base", { files: { "package.json": { encoding: "utf8", content: grown } }, removedPaths: [] });
+    const growGuest = makeGuest();
+    const grownRun = await installInGuest({ guest: growGuest.guest, workspace: "verify-flow-base", filesJson: { "package.json": grown }, log: async () => {} });
+    check("an existing node_modules is not replaced by the baseline", grownRun.installType === "cold-install" && !growGuest.calls.seeds.includes("base") &&
+      existsSync(join(modulesOf("verify-flow-base"), "three")) && existsSync(join(modulesOf("verify-flow-base"), "maplibre-gl")));
+
+    const metrics = packageInstall.installMetrics("base-seed", Date.now(), "warm", { seedMethod: "magic", seedDurationMs: -1, deltaPackageCount: 2.4, extra: "x" });
+    check("installMetrics keeps only valid detail fields", metrics.seedMethod === undefined && metrics.seedDurationMs === undefined && metrics.deltaPackageCount === 2 && metrics.extra === undefined);
+    check("base-seed is a declared install type", packageInstall.INSTALL_TYPES.includes("base-seed"));
+  }
 
   // IPv6: Fly's private network is IPv6-only, so the default bind must answer
   // on an IPv6 address. Second agent with the default bind, reached via ::1.

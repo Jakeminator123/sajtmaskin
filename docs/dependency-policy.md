@@ -74,6 +74,8 @@ Preview, guest-imagens warm-lager och deploy använder samma träd:
 - `preview-host/guest/warm/package.json` genereras ur basen
   (`npm run preview-warm:write`, kontroll `npm run preview-warm:check` och
   `project-scaffold-warm-layer.test.ts`). Ändrad bas kräver ny guest-image.
+  Samma kommando genererar `preview-host/guest/warm/cache-packages.json`:
+  dossierpaketen utanför basen, som imagen lägger i sin npm-cache.
 - Deploy (`pre-deploy-fix.ts`) publicerar versionens sparade `package.json` och
   kompletterar bara saknade importer via `completeProjectDependencies`; saknas
   manifestet används basmergen. Det finns inget eget deploylager för paket.

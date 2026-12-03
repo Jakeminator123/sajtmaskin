@@ -217,7 +217,7 @@ try {
   check(`boot A reaches httpReady (${ready?.status}/${ready?.readinessState}: ${ready?.readinessError ?? ""})`, ready?.httpReady === true);
   check(
     `boot A status reports install metrics (${JSON.stringify(ready?.installMetrics ?? null)})`,
-    ["skip", "warm-seed", "cold-install"].includes(ready?.installMetrics?.installType) &&
+    ["skip", "warm-seed", "base-seed", "cold-install"].includes(ready?.installMetrics?.installType) &&
       typeof ready?.installMetrics?.durationMs === "number",
   );
 
@@ -305,7 +305,7 @@ try {
   check("verify install passes in the guest", verify.status === 200 && installCheck?.passed === true);
   check(
     `verify install reports type and measured duration (${installCheck?.installType}, ${installCheck?.durationMs} ms)`,
-    ["skip", "warm-seed", "workspace-reuse", "cold-install"].includes(installCheck?.installType) &&
+    ["skip", "warm-seed", "base-seed", "workspace-reuse", "cold-install"].includes(installCheck?.installType) &&
       typeof installCheck?.durationMs === "number" &&
       installCheck.durationMs >= 0 &&
       (installCheck.installType !== "workspace-reuse" || installCheck.seededFrom === "live"),
