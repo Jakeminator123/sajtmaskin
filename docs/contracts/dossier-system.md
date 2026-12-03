@@ -152,8 +152,8 @@ F3-kravet speglas också som `buildServerRequirement` i
 ### Härledd livscykelvy för Byggblock-panelen
 
 [`resolveDossierLifecycle()`](../../src/lib/gen/dossiers/lifecycle.ts) är den
-rena ägaren av panelens befintliga fem statusar: `planned`, `self-contained`,
-`blocked-build`, `built-demo` och `built-live`. Routens adapter laddar och
+rena ägaren av panelens sex interna statusar: `instruction-selected`,
+`planned`, `self-contained`, `blocked-build`, `built-demo` och `built-live`. Routens adapter laddar och
 normaliserar bevisen; resolvern gör ingen DB-, registry- eller filläsning.
 
 Detta är **inte** en ordnad state machine. Följande bevis förblir separata:
@@ -177,9 +177,13 @@ aldrig återanvändas som readiness-, deploy-, installations- eller
 versionsverifieringsbevis.
 Exakt filnärvaro ägs fortsatt av `resolveDossierIdsPresentInVersion` och används
 uppströms av pending-/modellbyggd-logiken; den skickas inte genom
-`resolveDossierLifecycle()` som ett oanvänt echo-fält. Produkt-UI visar
-`self-contained` som **Ingår direkt** och `built-live` som **Konfigurerad** —
-inget av orden är ett kvitto på ett lyckat externt provideranrop.
+`resolveDossierLifecycle()` som ett oanvänt echo-fält. Produkt-UI visar de sex
+utfallen genom `DOSSIER_CUSTOMER_LEVEL`
+([`dossier-overview.ts`](../../src/lib/builder/dossier-overview.ts)):
+`instruction-selected`/`self-contained` → **Ingår direkt**, `planned` →
+**Planerad**, `built-demo` → **Demo**, `built-live` → **Live** (konfigurerad:
+nycklar och kodevidens) och `blocked-build` → **Nyckel krävs** som eget besked.
+Inget av orden är ett kvitto på ett lyckat externt provideranrop.
 
 Versionsverifiering hör **inte** till denna per-dossierprojektion. RenderGate/
 ReleaseGate och revisionsmatchning kvitterar hela versionssnapshoten; att
@@ -817,7 +821,7 @@ Set `SAJTMASKIN_DOSSIER_PIPELINE=false` (or `0`) in any environment to skip doss
 | `src/lib/gen/dossiers/registry.ts`                                                                                         | Disk reader + mtime cache                                                                                                                                                                                                                                                                                                       |
 | `src/lib/gen/dossiers/select.ts`                                                                                           | Deterministic capability-driven selection                                                                                                                                                                                                                                                                                       |
 | `src/lib/gen/dossiers/version-presence.ts`                                                                                 | Canonical "which dossiers are IN this version" resolver (server files + ≥1 distinctive file; se § Version-presence union) + `resolveSelectedDossiersWithVersionPresence` — the snapshot ∪ presence union shared by panel, readiness, finalize-design, F3-gate and deploy.                                                       |
-| `src/lib/gen/dossiers/lifecycle.ts`                                                                                        | Pure evidence/status projection for the builder overview; preserves independent pending/configured/detected/server-evidence axes and the existing five internal statuses. Exact manifest presence stays upstream in `version-presence.ts`, not as a lifecycle echo.                                                                 |
+| `src/lib/gen/dossiers/lifecycle.ts`                                                                                        | Pure evidence/status projection for the builder overview; preserves independent pending/configured/detected/server-evidence axes and the six internal statuses. Exact manifest presence stays upstream in `version-presence.ts`, not as a lifecycle echo.                                                                 |
 | `src/lib/gen/dossiers/types.ts`                                                                                            | `DossierEntry`, `SelectedDossier`, `DossierSelectionResult`                                                                                                                                                                                                                                                                     |
 | `src/lib/gen/system-prompt/`                                                                                               | Renders the three dossier blocks into the system prompt                                                                                                                                                                                                                                                                         |
 | `scripts/dossiers/curate-from-reference.ts`                                                                                | AI-curation script (single dossier from a cloned reference repo). The model comes from `config/ai_models/manifest.json` → workload `backoffice_dossier_curation`; `--model=<id>` picks another id from that entry and an unlisted id is rejected before the LLM call                                                            |

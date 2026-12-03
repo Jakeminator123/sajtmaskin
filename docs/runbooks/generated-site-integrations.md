@@ -11,8 +11,8 @@ OpenAI-chatten som först avslöjade felet är ett exempel; kontrakten är gener
 3. En separat integrationsversion materialiserar dossierns server- och klientfiler.
 4. Projektvärden som `OPENAI_API_KEY`, `RESEND_API_KEY` eller
    `CONTACT_EMAIL_TO` injiceras i preview-runtimen.
-5. Varje Byggblock rapporterar sitt eget läge: `Inte byggd än`, `Demo`,
-   `Nyckel krävs`, `Live` eller `Klar`.
+5. Varje Byggblock rapporterar sin egen status: `Planerad`, `Demo`, `Live`,
+   `Ingår direkt` eller det blockerade beskedet `Nyckel krävs`.
 
 `design`/`integrations` är versions- och verifieringslanes. De är inte ett
 mognadsbetyg på hela sajten. En AI-chatt kan vara live samtidigt som ett annat

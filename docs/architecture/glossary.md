@@ -54,8 +54,8 @@ respektive kod, manifest eller policy. Aktuella inventarier finns i
 | Dynamic Context | Request-specifik promptdel. |
 | Core Rules | Statiska produktregler i `config/prompt-core/`. |
 | System Prompt | Core Rules + Dynamic Context. |
-| Designläge / designversion | Design- och previewläge; legacy-alias F2. |
-| Integrationsbygge / integrationsversion | Explicit integration-, build- och deploybarhetsläge; legacy-alias F3. |
+| Designläge / designversion | Byggläget **Design**; legacy-alias F2. |
+| Integrationsbygge / integrationsversion | Byggläget **Integrationer**: explicit integration-, build- och deploybarhetsläge; legacy-alias F3. |
 | `setupUrl` / `sourceRepoUrl` | `envVars[].setupUrl` är användarhjälp: officiell provider-sida för att hämta just värdet. `sourceRepoUrl` är kurator-proveniens för dossierns källimplementation, inte provider-setup. |
 | Dossier-verifiering | `verificationStatus: "unverified"` betyder uttryckligen att `lastVerified` bara är import-/källdatum och **inte** acceptansbevis. |
 | dossierEnvScope | Preflight-scope som begränsar `env.example` och pipeline-skapad `.env.local` till valda dossiers relevanta env-nycklar. |
@@ -105,6 +105,32 @@ respektive kod, manifest eller policy. Aktuella inventarier finns i
 4. Scaffold Variant och övriga valbara Källpaket,
 5. Core Rules-defaults,
 6. modellens komplettering inom ovanstående ramar.
+
+## Byggläge och blockstatus (beslut 2026-12-03)
+
+Kund, Sajtagent och ny prompt-/UI-text använder ett ordförråd. F2/F3,
+`fidelity2/3`, tier 2/3, `designPreview`/`integrationsBuild` och `f2Disposition`
+är kodidentifierare eller legacy-alias, inte ord i ny text. Filnamn och
+identifierare byts inte i det här beslutet.
+
+| Axel | Ord | Kod |
+|---|---|---|
+| Byggläge | **Design** · **Integrationer** | `lifecycleStage: "design" \| "integrations"` |
+| Blockstatus | **Planerad** · **Demo** · **Live**, plus **Ingår direkt** för block utan leverantörsbygge och **Nyckel krävs** som eget blockerat besked | `DOSSIER_CUSTOMER_LEVEL` i `src/lib/builder/dossier-overview.ts` över de sex interna utfallen i `src/lib/gen/dossiers/lifecycle.ts` |
+| Byggs | **direkt** eller **i integrationssteget** | `dossierRequiresF3()` och Design-muten (`getF2MutedIntegrationCapabilities()`), aldrig Kopplad/Fristående |
+
+Live betyder konfigurerad: de nycklar som krävs är sparade och integrationskoden
+finns i versionen. Att ett anrop till leverantören fungerar kräver separat bevis.
+
+"Demo" betyder olika saker. Skriv ut vilken:
+
+| Betydelse | Term |
+|---|---|
+| Produktytan `/demo` (Byggdemon) | `/demo`-ytan |
+| Förhandsvisning av kundens sajt (`previewUrl`, fältet `demoUrl`) | Preview-yta / förhandsvisning |
+| Dossierkodens eget beteende utan nyckel (manifestfältet `demoDescription`) | leverantörssimulering |
+| Designlägets attrapp (`data-demo-only`) för ett block som byggs i integrationssteget | attrapp |
+| Blockstatusen `built-demo` | blockstatus **Demo** |
 
 ## Publicering och URL-nivåer
 
@@ -182,8 +208,8 @@ persisterade token- eller kluster-id:n utifrån ordlistan.
 | Vercel i användar-copy | skriv leverantörsneutralt ("publicera", "hosting", "domän") — Sajtmaskin är varumärket; Vercel är infrastruktur |
 | AI Gateway | Direkt provider / modellregistry |
 | prompt-static | `Core Rules` |
-| F2 / F3 (om produktläge) | designläge / designversion (`fidelity2`) · integrationsbygge / integrationsversion (`fidelity3`) — F2/F3 är legacy-alias, inte användarord |
-| tier 2 / tier 3 (om produktläge) | designläge / designversion (`fidelity2`) · integrationsbygge / integrationsversion (`fidelity3`) |
+| F2 / F3 (om produktläge) | **Design** (`fidelity2`) · **Integrationer** (`fidelity3`) — F2/F3 är legacy-alias, inte användarord |
+| tier 2 / tier 3 (om produktläge) | **Design** · **Integrationer** (filnamnet `preview/tier2-config.ts` avser VM-previewn, inte läget) |
 | `command-search` | `command-palette` (capability-id sedan 2026-07-22) |
 | `supabase-auth` som capability | `auth` — `supabase-auth` är dossier-/leverantörs-id under den |
 | mallar / templates om runtime-startpunkter | `Scaffold` |
@@ -209,8 +235,8 @@ persisterade token- eller kluster-id:n utifrån ordlistan.
 | `hasRealBuildIntegrations` som "har externa integrationer" | Kostnadssignal: `true` = «Bygg integrationer» tar LLM-vägen (planerad dossier saknas i versionen, eller integrationen har ett verkligt buildkrav). |
 | `previewPending` som previewstatus | `/preview-status` äger previewstatusen. |
 | `canPin` som versionsegenskap | Legacy v0-fält. Own-engine-versioner har `canPin: false` och pin-försök svarar 409 |
-| `self-contained` som "fungerar utan externa tjänster" | **Ingår direkt** — inget separat integrationsbygge krävs; ordet är inte live- eller providerbevis. |
-| `built-live` som liveacceptans | **Konfigurerad** — den deklarerade projekt-/kodevidensen är uppfylld; ett externt provideranrop är inte liveverifierat. |
+| `self-contained` / `instruction-selected` som "fungerar utan externa tjänster" | **Ingår direkt** — inget separat integrationsbygge krävs; ordet är inte live- eller providerbevis. |
+| `built-live` som liveacceptans | Blockstatus **Live** (konfigurerad) — den deklarerade projekt-/kodevidensen är uppfylld; ett externt provideranrop är inte liveverifierat. |
 | `filesRevision` som versionsidentitet | `versionId` = radens identitet, `filesRevision` = innehållets. |
 | Stewart / stewart | `Steward` (agentroll) |
 | Herde / mergare / merge-agent | `Steward` (agentroll) |

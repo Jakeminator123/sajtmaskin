@@ -45,7 +45,7 @@ Ett andra undantag gäller capabilities där varje dossier bara är instruktione
 utan filer, env-nycklar eller beroenden (i dag spel och videoinbäddning). De
 läses in på nytt när den aktuella rundan uttryckligen beställer dem. Den
 sparade briefen och capability-golvet skickar inte instruktionerna på nytt.
-Byggblock visar ett sparat val som **Vald instruktion** på den valda versionen.
+Byggblock visar ett sparat val som **Ingår direkt** på den valda versionen.
 En neutral ändring ärver valet från sin basversion. En uttrycklig borttagning
 tar bort valet på den grenen. Äldre versioner behöver ett sparat val för att
 visa en instruktionsrad.

@@ -31,7 +31,7 @@ import type { DossierLifecycleOverviewStatus } from "@/lib/gen/dossiers/lifecycl
  *   server file or an API route referencing its env keys) — filled keys
  *   alone never make a client-side mock "live".
  * - `built-live` — the overview's declared code/key evidence is satisfied.
- *   This reporting status is shown as "Konfigurerad" and is never evidence
+ *   This reporting status is shown as "Live" (hint: konfigurerad) and is never evidence
  *   that an external provider request has succeeded.
  */
 export type DossierStatus = DossierLifecycleOverviewStatus;
@@ -161,8 +161,36 @@ export interface DossierStatusDescriptor {
 }
 
 /**
+ * Customer-facing block level — a PRESENTATION mapping on top of the six
+ * internal overview outcomes (glossary § Byggläge och blockstatus):
+ *
+ * | Nivå | Etikett | Interna utfall |
+ * |---|---|---|
+ * | `included` | Ingår direkt | `self-contained`, `instruction-selected` |
+ * | `planned` | Planerad | `planned` |
+ * | `demo` | Demo | `built-demo` |
+ * | `live` | Live | `built-live` (nycklar + kodevidens = konfigurerad; inget provat anrop) |
+ * | `blocked` | Nyckel krävs | `blocked-build` (eget besked: bygget väntar på en nyckel) |
+ *
+ * The internal statuses stay (rapportering, tester, telemetri); only the
+ * words the customer sees collapse to Planerad / Demo / Live.
+ */
+export type DossierCustomerLevel = "included" | "planned" | "demo" | "live" | "blocked";
+
+export const DOSSIER_CUSTOMER_LEVEL: Readonly<Record<DossierStatus, DossierCustomerLevel>> = {
+  "instruction-selected": "included",
+  "self-contained": "included",
+  planned: "planned",
+  "blocked-build": "blocked",
+  "built-demo": "demo",
+  "built-live": "live",
+};
+
+/**
  * Human-facing status label + tone for a dossier row. Kept here (not in the
  * component) so the route's status enum and the UI copy stay in one place.
+ * Labels follow {@link DOSSIER_CUSTOMER_LEVEL}: Ingår direkt / Planerad /
+ * Demo / Live, plus the explicit blocked message "Nyckel krävs".
  *
  * `dossierClass` is optional but matters for `self-contained`: the route sets
  * that status from `!requiresF3`, which a KOPPLAD (hard) dossier can also
@@ -178,9 +206,9 @@ export function describeDossierStatus(
   switch (status) {
     case "instruction-selected":
       return {
-        label: "Vald instruktion",
+        label: "Ingår direkt",
         tone: "neutral",
-        hint: "Byggblocket har valts som vägledning för den här versionen. Kontrollera resultatet i förhandsvisningen.",
+        hint: "Byggblocket har valts som vägledning för den här versionen och kräver ingen nyckel. Kontrollera resultatet i förhandsvisningen.",
       };
     case "self-contained":
       return {
@@ -193,10 +221,10 @@ export function describeDossierStatus(
       };
     case "built-live":
       return {
-        label: "Konfigurerad",
+        label: "Live",
         tone: "success",
         hint:
-          "Projektets deklarerade integrationskrav har påvisats. Ett externt provideranrop är inte liveverifierat.",
+          "Konfigurerad: de nycklar som krävs är sparade och integrationskoden finns i versionen. Ett anrop till leverantören är inte liveverifierat.",
       };
     case "built-demo":
       return {
@@ -205,7 +233,7 @@ export function describeDossierStatus(
         // Two causes share this status (M#li1): a missing runtime key, or
         // filled keys WITHOUT server-side file evidence in the version — the
         // copy must not claim the code is wired when the cap was evidence.
-        hint: "Funktionen kör i demo-läge — en runtime-nyckel saknas, eller så är integrationens serverkod inte påvisad i den här versionen ännu.",
+        hint: "Riktig kod är byggd men kör i demoläge — en nyckel saknas, eller så är integrationens serverkod inte påvisad i den här versionen ännu.",
       };
     case "blocked-build":
       return {
@@ -216,12 +244,12 @@ export function describeDossierStatus(
     case "planned":
     default:
       return {
-        label: "Inte byggd än",
+        label: "Planerad",
         tone: "muted",
         hint:
           lifecycleStage === "integrations"
             ? "Funktionen blev inte färdig i integrationsbygget. Kör \u201dBygg integrationer\u201d igen."
-            : "Ytan kan visas som demo. Kör \u201dBygg integrationer\u201d för integrationskod; livekonfiguration verifieras separat.",
+            : "Vald. I Design visas en attrapp. Kör \u201dBygg integrationer\u201d för den riktiga koden; nycklar läggs till separat.",
       };
   }
 }
