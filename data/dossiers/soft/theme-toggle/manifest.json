@@ -1,0 +1,40 @@
+{
+  "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
+  "id": "theme-toggle",
+  "label": "Ljust och mörkt tema",
+  "capability": "theme-toggle",
+  "codeFidelity": "rewritable",
+  "complexity": "simple",
+  "defaultForCapability": true,
+  "summary": "Light/dark/system theme switch built on next-themes. A ThemeProvider wraps the app in the root layout (class strategy, system default, no flash on load) and a ThemeToggle button cycles between light and dark. Only for customers who explicitly ask for a theme switch; the site works in one theme without it.",
+  "summarySv": "Låter besökaren växla mellan ljust och mörkt utseende. Valet sparas i webbläsaren och följer som standard besökarens egen inställning. Välj det bara om du uttryckligen vill ha ett temaval.",
+  "envVars": [],
+  "dependencies": [
+    "next-themes",
+    "lucide-react"
+  ],
+  "files": [
+    {
+      "path": "components/theme-provider.tsx",
+      "role": "client"
+    },
+    {
+      "path": "components/theme-toggle.tsx",
+      "role": "client"
+    }
+  ],
+  "exposes": [
+    {
+      "name": "ThemeProvider",
+      "type": "component",
+      "import": "@/components/theme-provider"
+    },
+    {
+      "name": "ThemeToggle",
+      "type": "component",
+      "import": "@/components/theme-toggle"
+    }
+  ],
+  "lastVerified": "2026-12-03",
+  "sourceRepoUrl": "https://github.com/pacocoursey/next-themes"
+}

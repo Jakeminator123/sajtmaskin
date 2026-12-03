@@ -538,6 +538,15 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
       /(?<![\p{L}\p{N}_])(?:chart[-.\s]?js|react-?chartjs(?:-2)?|highcharts|apexcharts|plotly|nivo|d3(?:\.js)?)(?![\p{L}\p{N}_])/iu,
     ],
   },
+  // Capability-bound packages (2026-12-03): each id below is delivered by a soft
+  // dossier and only arrives when the customer's own order names it.
+  {
+    capability: "theme-toggle",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:dark[-\s]?mode|light[-\s]?(?:and|\/)[-\s]?dark|theme[-\s]?(?:toggle|switch(?:er)?)|(?:mörkt|mörka)\s+(?:läge(?:t)?|tema(?:t)?)|(?:ljust|ljusa)\s+(?:och|eller)\s+(?:mörkt|mörka)|tema[-\s]?(?:växlar(?:e|en)|knapp(?:en)?|val(?:et)?)|växla\s+(?:mellan\s+)?(?:ljust|mörkt|tema(?:t)?))(?![\p{L}\p{N}_])/iu,
+    ],
+  },
   // `cms` left the vocabulary 2026-09-02 with the parked sanity-cms dossier
   // (sole provider). A capability without a backing dossier selects nothing,
   // so detecting it would only mute a freehand-able content surface.

@@ -1,6 +1,6 @@
 {
   "$comment": "Generated tooling projection from the validated runtime registry: dossier facts, capability → dossier ids, presentation groups from src/lib/builder/dossier-groups.ts, Swedish labels from src/lib/builder/dossier-axes.ts, the key-less description policy from validate-manifest.ts, and the F2 integration-mute from src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities. Regenerated automatically by backoffice/pages/dossiers.py on source drift, explicitly with `npm run dossiers:capability-map:write`, and CI-gated by `npm run dossiers:capability-map:check`. Runtime walks data/dossiers/{hard,soft}/ directly; this file is not a runtime owner. Do not hand-edit.",
-  "generatedAt": "2026-12-03T02:41:43.012Z",
+  "generatedAt": "2026-12-03T02:47:32.436Z",
   "capabilities": {
     "ai-chat": [
       "openai-chat"
@@ -85,6 +85,9 @@
     "spatial-canvas": [
       "xyflow-spatial-canvas"
     ],
+    "theme-toggle": [
+      "theme-toggle"
+    ],
     "video-embed": [
       "native-video-embed"
     ],
@@ -158,6 +161,7 @@
         "playable-piano",
         "scroll-story",
         "spatial-canvas",
+        "theme-toggle",
         "visual-3d"
       ]
     },
@@ -1350,6 +1354,42 @@
       }
     },
     {
+      "id": "theme-toggle",
+      "label": "Ljust och mörkt tema",
+      "class": "soft",
+      "capability": "theme-toggle",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 2
+      },
+      "dependencies": [
+        "lucide-react",
+        "next-themes"
+      ],
+      "summarySv": "Låter besökaren växla mellan ljust och mörkt utseende. Valet sparas i webbläsaren och följer som standard besökarens egen inställning. Välj det bara om du uttryckligen vill ha ett temaval.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-03",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
       "id": "three-fiber-canvas",
       "label": "3D-scen (Three.js)",
       "class": "soft",
@@ -1522,13 +1562,14 @@
     "data/dossiers/soft/reading-progress/manifest.json": "41a65ca983d49df5cafebcc2001f1a6069945a947f239b2a5d2ea2b2d1f59b6a",
     "data/dossiers/soft/record-csv-export/manifest.json": "4154e86cf2e38b653c3f5bc5bbfeaa482420ac4b493d91c18c5f7e7dcb3ee879",
     "data/dossiers/soft/scroll-story-orchestrator/manifest.json": "2b4673ffe542674392184c1f7c3929bb1fd129788d653ccf95962a7ca2dc033a",
+    "data/dossiers/soft/theme-toggle/manifest.json": "6827106ebb50f1306618ed3ee9e0c818eadf72f2782f08c582f9fe02992951fb",
     "data/dossiers/soft/three-fiber-canvas/manifest.json": "a465b0c30f26663c8b0067f16f4e99ec2bfae59d3463d170a38c04d3f6bffad2",
     "data/dossiers/soft/three-fiber-physics/manifest.json": "2a5e800eec37b151ba4f63b449a9e9a9c038984f872cb9c962f0f098e10eff72",
     "data/dossiers/soft/xyflow-spatial-canvas/manifest.json": "0e1f14c77efeb99f5de9d0793156de66c1e31190d717c4ea932a384b5c005f4e",
     "docs/schemas/strict/dossier.schema.json": "2d6ed35d935abaf0f39a1655793498709826d1f11dc8ccb8a951d98adacbb1b2",
     "scripts/dossiers/regenerate-capability-map.ts": "1578bb4b1b44676695c5a7d6182eac63ec7fd304046597a6e8ebacb2f78dd6e0",
     "src/lib/builder/dossier-axes.ts": "ad0b8292be89484f57b04391789ce3216062f1db74c8492496776513547f3146",
-    "src/lib/builder/dossier-groups.ts": "1697d4635ebbf17d90379e9e0fc706adc2700c526b6e12287b0cdb82459e6259",
+    "src/lib/builder/dossier-groups.ts": "f9bd89a1be9da010a27093da77aa385ce8c179189eefec4c0ccd3cdf523af516",
     "src/lib/gen/dossiers/f2-mute.ts": "24cd69cade2b3ef53c3c74abb55817e47adc8df06b59d99475b643645f00a903",
     "src/lib/gen/dossiers/output-path.ts": "b0f9a7107577b3fa083cda16e8f9d0d85277f38c6d95e4ba333dedbb90e62f9f",
     "src/lib/gen/dossiers/registry.ts": "135a894223aa5eadbf6f86cd9760e4038ff7c53395a92089e859d7d046ac24e4",

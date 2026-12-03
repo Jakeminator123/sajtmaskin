@@ -115,6 +115,8 @@ const STAGING_BY_ID: Record<string, DossierStagingSpec> = {
   "product-comparison": GENERIC_PLACEMENT,
   "embla-carousel": GENERIC_PLACEMENT,
   "gallery-lightbox": GENERIC_PLACEMENT,
+  // Ligger i sidhuvudet och rotlayouten; ingen egen sida att placera.
+  "theme-toggle": NONE,
   "content-comparison": GENERIC_PLACEMENT,
   "playable-piano": GENERIC_PLACEMENT,
   // Progress is tied to its article, so a separate page is not a suitable choice.

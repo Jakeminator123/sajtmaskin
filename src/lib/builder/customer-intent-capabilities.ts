@@ -22,7 +22,6 @@ export const SEMANTIC_CUSTOMER_CAPABILITIES: readonly CustomerCapabilityCatalogE
   { id: "scroll-parallax", label: "Parallax vid scroll", source: "semantic" },
   { id: "pointer-parallax", label: "Parallax som följer muspekaren", source: "semantic" },
   { id: "motion", label: "Uttryckligt beställda animationer", source: "semantic" },
-  { id: "theme-toggle", label: "Växla ljust/mörkt tema", source: "semantic" },
 ];
 
 /** Strip the provider suffix ("Inloggning — Clerk" → "Inloggning"). */
