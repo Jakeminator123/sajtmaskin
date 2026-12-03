@@ -4,7 +4,8 @@ import { CHECKOUT_FLOW_TERMS, CLAUSE_BOUNDARY_RE, hasFullyNegatedEcommerceIntent
 import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import { inferCapabilities, type InferredCapabilities } from "../capability-inference";
 import { INFERRED_CAPABILITY_DOSSIER_BRIDGE } from "../capability-dossier-bridge";
-import { getDossiersByCapability, getDossierById, normalizeCapabilityId } from "../dossiers";
+import { getDossierById, normalizeCapabilityId } from "../dossiers";
+import { isCustomerCapabilityId } from "@/lib/builder/customer-intent-capabilities";
 import type { ShadcnUiRecipe } from "../data/shadcn-ui-recipes";
 
 const inferredFlags = {
@@ -91,13 +92,7 @@ export function suppressCustomerCapabilityFlags(
 export function resolveCustomerCapabilityId(value: string | null): string | null {
   if (!value) return null;
   const slug = normalizeCapabilityId(value.trim().toLowerCase());
-  return getDossierById(slug)?.capability ??
-    (Object.hasOwn(inferredFlags, slug) ||
-      slug === "fabricated-testimonials" ||
-      slug === "testimonials-section" ||
-      getDossiersByCapability(slug).length > 0
-      ? slug
-      : null);
+  return getDossierById(slug)?.capability ?? (isCustomerCapabilityId(slug) ? slug : null);
 }
 
 export function resolveCustomerIntentSignals(intent: CustomerIntent) {
