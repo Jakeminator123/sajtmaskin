@@ -92,7 +92,7 @@ Aktuella checklistor per lane ägs av
    förberedd men inte schemalagd; utan separat aktivering sker ingen periodisk
    återstart. Ett builder-besök startar inte längre verifieringen.
 
-F3 (`previewPolicy: "fidelity3"`) ägs av serverns gemensamma post-finalize-kedja,
+F3 (`stage: "integrations"`) ägs av serverns gemensamma post-finalize-kedja,
 utom den deterministiska F3-forken där klientens
 `runF3FinalizeAction` är enda gate-anropare.
 

@@ -208,7 +208,7 @@ persisterade token- eller kluster-id:n utifrån ordlistan.
 | Vercel i användar-copy | skriv leverantörsneutralt ("publicera", "hosting", "domän") — Sajtmaskin är varumärket; Vercel är infrastruktur |
 | AI Gateway | Direkt provider / modellregistry |
 | prompt-static | `Core Rules` |
-| F2 / F3 (om produktläge) | **Design** (`fidelity2`) · **Integrationer** (`fidelity3`) — F2/F3 är legacy-alias, inte användarord |
+| F2 / F3 (om produktläge) | **Design** (`stage: "design"`) · **Integrationer** (`stage: "integrations"`) — F2/F3 och `fidelity2/3` är legacy-alias, inte användarord |
 | tier 2 / tier 3 (om produktläge) | **Design** · **Integrationer** (filnamnet `preview/tier2-config.ts` avser VM-previewn, inte läget) |
 | `command-search` | `command-palette` (capability-id sedan 2026-07-22) |
 | `supabase-auth` som capability | `auth` — `supabase-auth` är dossier-/leverantörs-id under den |
