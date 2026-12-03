@@ -103,6 +103,8 @@ describe("resolveDossierGroup", () => {
       "markdown-content": "data-content",
       "before-after-slider": "media",
       "qr-code": "contact",
+      "animated-logo": "interactive",
+      "cookie-consent": "ops",
       analytics: "ops",
     };
 

@@ -107,7 +107,25 @@ Fristående dossierer som tillkom den 3 december 2026:
 | `before-after-slider` | `before-after-slider` | `react-compare-slider` `^3.1.0` | ny, inte kontrollerad mot npm |
 | `qr-code` | `qr-code` | `qrcode.react` `^4.2.0` | ny, inte kontrollerad mot npm |
 
-De två nya intervallen skrevs i en miljö utan nät. Kör
+Tillkom samma dag i en andra omgång (B5):
+
+| Dossier | Funktion | Paket | Källa för versionen |
+|---|---|---|---|
+| `cookie-consent` | `cookie-consent` | inga | – |
+| `animated-logo-svg` | `animated-logo` (default) | `framer-motion` | baslinjens pin |
+| `animated-logo-lottie` | `animated-logo` | `@lottiefiles/dotlottie-react` `^0.13.0` | ny, inte kontrollerad mot npm |
+| `animated-logo-rive` | `animated-logo` | `@rive-app/react-canvas` `^4.18.0` | ny, inte kontrollerad mot npm |
+
+`lenis` `^1` och `@number-flow/react` `^0.5` är rena paketpinnar utan dossier
+(inte kontrollerade mot npm). `gsap` får ingen dossier (ägarbeslut 2026-12-03);
+pinnen finns kvar så att en import inte ger ett trasigt bygge. När en form ska
+väljas gäller [principen i dossierkontraktet](contracts/dossier-system.md#dossier-block-eller-bara-paket).
+
+Dossierpaketen ligger också i guest-imagens npm-cache
+(`preview-host/guest/warm/cache-packages.json`, genererad av
+`npm run preview-warm:write`), så att de installeras från disk ovanpå baslagret.
+
+De nya intervallen skrevs i en miljö utan nät. Kör
 `npm run dossiers:check-dependencies:registry` och `npm run baseline-deps:verify`
 (gäller även baslinjens nya `tw-animate-css` 1.4.0) innan ändringen når
 produktion.

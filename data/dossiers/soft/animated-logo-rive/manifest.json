@@ -1,0 +1,39 @@
+{
+  "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
+  "id": "animated-logo-rive",
+  "label": "Animerad logotyp — Rive",
+  "capability": "animated-logo",
+  "codeFidelity": "rewritable",
+  "complexity": "simple",
+  "defaultForCapability": false,
+  "relevanceKeywords": [
+    "rive",
+    "rive-app",
+    "rive-animation",
+    "rive-fil",
+    "rive-logga",
+    "rive-logotyp",
+    "riveanimation"
+  ],
+  "summary": "Plays the customer's own Rive logo (.riv) with @rive-app/react-canvas, optionally driven by a named state machine for hover or click reactions. Fixed size so the header never shifts, and falls back to the still logo for reduced motion and when the file or the WASM runtime cannot load. Only when the customer supplies a .riv file or explicitly asks for Rive.",
+  "summarySv": "Spelar upp er egen Rive-animation som logotyp, även interaktiva som reagerar på muspekaren. Visar den vanliga logotypen för besökare som har valt minskad rörelse och om animationen inte kan laddas. Välj det när ni har en färdig Rive-fil.",
+  "envVars": [],
+  "dependencies": [
+    "@rive-app/react-canvas"
+  ],
+  "files": [
+    {
+      "path": "components/animated-logo-rive.tsx",
+      "role": "client"
+    }
+  ],
+  "exposes": [
+    {
+      "name": "AnimatedLogoRive",
+      "type": "component",
+      "import": "@/components/animated-logo-rive"
+    }
+  ],
+  "lastVerified": "2026-12-03",
+  "sourceRepoUrl": "https://github.com/rive-app/rive-react"
+}

@@ -123,6 +123,12 @@ const STAGING_BY_ID: Record<string, DossierStagingSpec> = {
   "markdown-content": GENERIC_PLACEMENT,
   "before-after-slider": GENERIC_PLACEMENT,
   "qr-code": GENERIC_PLACEMENT,
+  // Logotypen sitter redan i sidhuvudet eller hero; ingen egen placering.
+  "animated-logo-svg": NONE,
+  "animated-logo-lottie": NONE,
+  "animated-logo-rive": NONE,
+  // Rutan monteras i rotlayouten och länken i sidfoten.
+  "cookie-consent": NONE,
   "content-comparison": GENERIC_PLACEMENT,
   "playable-piano": GENERIC_PLACEMENT,
   // Progress is tied to its article, so a separate page is not a suitable choice.
