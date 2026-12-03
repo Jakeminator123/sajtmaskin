@@ -61,6 +61,7 @@ describe("resolveAgentActionConsent", () => {
   it.each([
     "Vad tycker du om startsidan?", "Läs koden", "Ja", "Jag funderar på en mörkare startsida", "Ändra inget", "Stopp!",
     "Byt rubriken till Sommar först när jag säger till.",
+    "Lägg till bokning när jag ger dig klartecken.",
   ])(
     "does not trust a consent flag on «%s»",
     (text) => {

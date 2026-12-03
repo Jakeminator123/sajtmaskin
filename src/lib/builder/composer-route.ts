@@ -357,12 +357,18 @@ const DEFERRED_APPROVAL = uWordRegex(
 );
 const FUTURE_APPROVAL = uWordRegex(
   "(?:när|efter(?: att)?|om|(?:inte|aldrig) (?:innan|förrän)) (?:jag|vi) (?:väl )?" +
-    "(?:(?:har |hunnit |fått )?godkän(?:ner|t|na)|säger till|ger klartecken)|" +
+    "(?:(?:har |hunnit |fått )?godkän(?:ner|t|na)|säger till|ger (?:dig |er )?klartecken)|" +
   "efter (?:mitt|vårt) godkännande|" +
   "(?:(?:jag|vi) (?:vill|behöver|måste)(?: få)?|låt (?:mig|oss)) godkänna(?: (?:det|den|ändringen|förslaget))? (?:först|innan)|" +
-  "(?:after|once|when|if|not (?:before|until)) (?:i|we) " +
+  "(?:(?:after|once|when|not (?:before|until)) (?:i|we) |if (?:i|we) (?!approved))" +
     "(?:(?:have )?approv(?:e|ed)|say so|tell you to|give (?:you )?the go[- ]ahead)|after (?:my|our) approval|" +
   "(?:i|we) (?:want|need) to approve(?: (?:it|the change))? (?:first|before)",
+  "giu",
+);
+// An attached display condition describes when the requested UI should appear.
+// Check each match so a later permission clause still applies to the actual build.
+const SITE_DISPLAY_CLAUSE = uWordRegex(
+  "som (?:(?:ska|kan) )?(?:visas|visar)|(?:that|which) (?:(?:will|should|can) )?(?:shows?|displays?|appears?|is shown|is displayed)",
   "iu",
 );
 
@@ -390,7 +396,11 @@ export function isReadOnlyComposerRequest(rawText: string): boolean {
     .replace(/^(?:jag sa|i said) [\p{L}-]+,\s*(?:inte|not) [\p{L}-]+\b/iu, "")
     .replace(/\b(?:t\.ex|e\.g)\.\s*/giu, "exempelvis ");
   if (parseStopDirective(outsideQuotes)) return true;
-  if (FUTURE_APPROVAL.test(normalize(outsideQuotes))) return true;
+  const approvalText = normalize(outsideQuotes);
+  for (const match of approvalText.matchAll(FUTURE_APPROVAL)) {
+    const precedingClause = approvalText.slice(0, match.index).split(/[,;:.!?–—]|\s+(?:men|och|but|and)\s+/iu).at(-1) ?? "";
+    if (!SITE_DISPLAY_CLAUSE.test(precedingClause)) return true;
+  }
   if (DEFERRED_APPROVAL.test(outsideQuotes) &&
       outsideQuotes.split(DIRECT_ORDER_SEPARATORS).some((part) =>
         part.split(REVIEW_CLAUSE_SEPARATORS).some((clause) => matchesAtStart(DEFERRED_APPROVAL, clause.trim())))) {

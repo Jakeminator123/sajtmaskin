@@ -529,17 +529,35 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(useOpenClawStore.getState().messages.find((message) => message.id === "prior")?.allowBuild).toBe(false);
   });
 
-  it.each(["Auto", "Bygg"])("skickar en ändring som ska vänta på kundens besked utan byggmedgivande i %s", async (mode) => {
+  it.each([
+    ["Auto", "Byt rubriken till Sommar först när jag säger till."],
+    ["Bygg", "Lägg till bokning när jag ger dig klartecken."],
+    ["Auto", "Lägg till en ruta som visas när jag säger till kunden att ordern är klar, men bygg först när jag ger er klartecken."],
+  ])("skickar ändringen utan byggmedgivande i %s: %s", async (mode, text) => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} builderAwaitingReply />);
     fireEvent.click(screen.getByRole("radio", { name: mode }));
 
-    const text = "Byt rubriken till Sommar först när jag säger till.";
     await typeAndSend(text);
     expect(build).not.toHaveBeenCalled();
     expect(agent.send).toHaveBeenCalledExactlyOnceWith(text, expect.objectContaining({ allowBuild: false, restrictBuild: true }));
+  });
+
+  it.each([
+    "Add a column that shows if I approved the booking.",
+    "Lägg till ett meddelande som visas när jag säger till kunden att ordern är klar.",
+  ])("skickar ordern att bygga ett villkor i sajten: %s", async (text) => {
+    const agent = makeAgent();
+    sajtagent.value = agent;
+    const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={build} />);
+    fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+
+    await typeAndSend(text);
+    expect(build).toHaveBeenCalledExactlyOnceWith(text, expect.anything());
+    expect(agent.send).not.toHaveBeenCalled();
   });
 
   it.each(["Läs koden", "Ja", "Jag funderar på en mörkare startsida"])(

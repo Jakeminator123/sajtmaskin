@@ -850,6 +850,8 @@ describe("resolveComposerRoute", () => {
   it.each([
     "Byt rubriken till Sommar först när jag säger till.",
     "Lägg till bokning, men inte förrän vi ger klartecken.",
+    "Lägg till bokning när jag ger dig klartecken.",
+    "Lägg till bokning när vi ger er klartecken i morgon.",
     "Change the headline to Summer only when I say so.",
     "Add booking once we give you the go-ahead.",
   ])("väntar på kundens besked också i direkt Bygg: %s", (text) => {
@@ -857,6 +859,18 @@ describe("resolveComposerRoute", () => {
       expect(composerAllowsAgentBuild({ mode, text })).toBe(false);
       expect(resolveComposerDecision({ ...base, mode, text, builderAwaitingReply: true })).toEqual({ route: "agent" });
     }
+  });
+
+  it.each([
+    "Add a column that shows if I approved the booking.",
+    "Add a notice that appears when I give you the go-ahead.",
+    "Add a notice that appears on the staff dashboard when I give you the go-ahead.",
+    "Lägg till ett meddelande som visas när jag säger till kunden att ordern är klar.",
+    "Lägg till en etikett som visar om jag ger klartecken.",
+    "Lägg till ett meddelande som visas för personalen när jag säger till leverantören att fakturan är betald.",
+  ])("bygger webbplatsens villkor: %s", (text) => {
+    expect(composerAllowsAgentBuild({ mode: "auto", text })).toBe(true);
+    expect(resolveComposerDecision({ ...base, mode: "build", text })).toEqual({ route: "build" });
   });
 
   it.each([
