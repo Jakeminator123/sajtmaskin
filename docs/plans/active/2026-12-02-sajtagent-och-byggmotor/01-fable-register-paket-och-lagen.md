@@ -9,6 +9,32 @@ Bedömning den 3 december 2026 mot [preview på 5f3fbec82](https://github.com/Ja
 | `fable-3-paket-grunduppsattning.md` | Paketbas, funktionsval, installation, förkontroll och publicering | Mät verkliga installationer och samordna vilka funktioner motorn kan beställa. |
 | `fable-4-dossierer-lagen.md` | Dossiers (funktionspaket), bygglägen, nyckelkrav, status och gamla flaggor | Rätta felaktigt byggkrav i panelen och prova en vanlig designändring på en fungerande integration. |
 
+## Status efter genomförandet
+
+Läget på grenen `fable/rapporter-genomforande-2026-12-03`. Vad som ändrades, besluten och driftstegen finns i [genomförandet](02-genomforande-fable.md). ”Klart i kod” betyder verifierat med typkontroll och enhetstester, inte med riktig modell eller riktig preview.
+
+| Punkt | Status | Kvar att göra |
+|---|---|---|
+| 1.1 Rankning per post | Klart i kod | – |
+| 1.2 Källornas metadata | Klart i kod: en deskriptor per register | Licensstatus per post och Tailarks index kunde inte läsas utan nät. |
+| 1.3 Recepturval och källbudget | Klart i kod: en resolverväg, tak per källa, lokal reserv | Eval på uppföljningar. Magic UI är avfört. |
+| 1.4 Städning | Klart i kod | – |
+| 2.1 Bilder och val | Klart i kod: levande förhandsvisning av egna block, wireframe som reserv | Renderade stillbilder för marknadsblocken (kräver Playwright och nät). |
+| 2.2 Den öppna sidan | Klart i kod för förslagen: sida, sektion och placering följer med ordern | Manuell Bläddra använder fortfarande placeringsläget i previewn. |
+| 2.3 Ett strukturerat förslag | Klart i kod: `propose_components` och plusknappens flik Föreslå delar yta och order | – |
+| 2.4 Pilot före förenkling | Ej gjort | Piloten kräver riktiga kunder. De äldre lagren togs ändå bort på ägarens uppdrag. |
+| 3.1 Mät installationen | Klart i kod | Ny gästimage och mätning i drift. |
+| 3.2 Gemensam ordlista | Klart i kod | – |
+| 3.3 Samma paketversioner | Klart i kod: deploy återanvänder previewens beroendemerge | Kontrollera nya pins mot npm. |
+| 3.4 Typkontrollen | Klart i kod | – |
+| 3.5 Stack per beställning | Delvis: Recharts är enda diagramstacken, nya funktionsbundna paket | Val mellan stackar per beställning är inte byggt. |
+| 4.1 Verkligt byggkrav i panelen | Klart i kod | – |
+| 4.2 Ord efter bevis | Klart i kod | Atlas etiketter. |
+| 4.3 Bevara integrationer vid designändring | Klart i kod för autofix och promptkontrakt | Reparationsloopen och verifieringsfasen får inte samma skydd än. |
+| 4.4 Aktiva publiceringskontroller | Behållna | Att ta bort 412 och `blocked-build` kräver ägarbeslut. |
+| 4.5 Metadata och reservvägar | Klart i kod: `demoDescription`, härledd SDK-spärr | – |
+| 4.6 Städning av drift och dokumentation | Klart i kod | Ta bort de avförda nycklarna i Vercel. |
+
 ## Vem gör vad från förslag till färdig ändring?
 
 Tabellen beskriver målbilden. Genomförandet och avvikelserna från den finns i [genomförandet av Fables fyra granskningar](02-genomforande-fable.md).
@@ -35,7 +61,7 @@ Vid en eventuell avveckling av en palett, kontrollera även promptens fasta pale
 
 | Ordning | Åtgärd och ägare | Godkänn när |
 |---|---|---|
-| 1 | **Builderns gränssnitt får användbara bilder och val.** De åtta utvalda korten saknar bildkälla. Beskriv kan skapa en bildadress även där katalogen saknar bild. Förslagen kan nämna officiella träffar men de signerade valen omfattar idag fem egna block. Visa verklig bild från en renderad exempelkomponent när den finns, samt synlig information om vad som går att göra med träffen. | Egna alternativ kan jämföras på mobil och dator. Saknad bild hanteras avsiktligt. Varje valbar knapp fungerar och en referens har rätt märkning. [Utvalda kort](../../../../src/components/builder/preview-panel/composer/PreviewPanelFeaturedBlocks.tsx) · [Valbara block](../../../../src/lib/openclaw/registry-choice.ts) |
+| 1 | **Builderns gränssnitt får användbara bilder och val.** De åtta utvalda korten saknar bildkälla. Beskriv kan skapa en bildadress även där katalogen saknar bild. Förslagen kan nämna officiella träffar men de signerade valen omfattar idag fem egna block. Visa verklig bild från en renderad exempelkomponent när den finns, samt synlig information om vad som går att göra med träffen. | Egna alternativ kan jämföras på mobil och dator. Saknad bild hanteras avsiktligt. Varje valbar knapp fungerar och en referens har rätt märkning. Utvalda kort (den borttagna fliken Block) · [Valbara block](../../../../src/lib/openclaw/registry-choice.ts) |
 | 2 | **Builder och motor använder den öppna sidan.** Placeringsreserven instruerar idag modellen att skriva på startsidan. Den manuella vägen kan ge endast titel och beskrivning för bland annat Tailark, Magic UI och egna block. Skicka rätt route, sektion och ankare. Låt motorn hämta tillåten källa på servern och ange vilket underlag som verkligen använts. | En beställning till en undersida går att hitta där i den sparade versionen. Startsidan och andra sektioner bevaras. En misslyckad hämtning ger begripligt besked innan kunden godkänner ett annat resultat. [Placering](../../../../src/lib/builder/placement-utils.ts) · [Insättning](../../../../src/lib/builder/shadcn-insert.ts) |
 | 3 | **Sajtagenten och plusknappen delar ett strukturerat förslag.** Ersätt på sikt tolkning av numrerad modelltext med en serverfunktion för 1–4 konkreta kandidater. Utgå från befintlig signerad kvittens. Behåll manuell bläddring när agenten är otillgänglig. Låt Fråga visa förslag, med ett uttryckligt steg för att beställa. | Samma val via chatt och plus ger samma verifierade order och avsedd sida. Avbryt ger noll versioner. Gammalt förslag, revision som bytts och två öppna förslag hanteras uttryckligen. Installationsfiler hålls på servern. [Förslagskatalogen](../../../../src/lib/openclaw/component-proposal-catalog.server.ts) |
 | 4 | **Pilota före förenkling.** Använd restaurangmenyn med sex priser från huvudplanen. Visa två relevanta varianter med faktiska bilder. Mät förslagens relevans, modellsteg, väntetid och tokens för samma uppgift. Beskriv kan idag göra två egna modellanrop innan ordinarie generering. | Rätt sex priser, vald variant och typografi finns kvar på sparad sida, mobil och dator. Prova även avslag och katalogavbrott. Först därefter bedöms Beskriv-fliken, dubbla insättningshandlers, den äldre paletten och kundens MCP-transport var för sig. Utvecklarens MCP har andra användare. |
