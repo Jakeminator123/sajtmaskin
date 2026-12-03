@@ -124,7 +124,8 @@ export function _setRecipeCatalogSourcesForTests(sources: RecipeCatalogSources |
   injectedSources = sources;
 }
 
-async function catalogSources(): Promise<RecipeCatalogSources> {
+/** Catalog sources of this process: injected, committed fixtures under test, otherwise the network. */
+export async function recipeCatalogSources(): Promise<RecipeCatalogSources> {
   if (injectedSources) return injectedSources;
   if (process.env.NODE_ENV === "test") {
     const { fixtureRecipeCatalogSources } = await import("./shadcn-recipe-catalog-fixtures");
@@ -158,7 +159,7 @@ export interface RecipeCatalog {
 
 /** The single recipe catalog: local toolkit, official index, descriptor registries. */
 export async function loadRecipeCatalog(): Promise<RecipeCatalog> {
-  const sources = await catalogSources();
+  const sources = await recipeCatalogSources();
   const [official, registries] = await Promise.all([
     sources.officialIndex().catch(() => null),
     loadRegistryCatalog("resolver", (namespace) => sources.registryIndex(namespace)),
