@@ -72,7 +72,7 @@ const scenarios: Record<string, Scenario> = {
     example: "Ja, gör det",
     active: ["clarify"],
     result: "Chatten frågar vilket du menar",
-    note: "I Auto kan ja-svaret syfta på två olika saker. Välj Svara på byggfrågan eller ange vilken förslagspunkt du vill genomföra.",
+    note: "I Auto kan ja-svaret syfta på två saker. I provchatten kan du välja Bygg för att svara på byggfrågan, eller ange förslagets punkt i Auto.",
   },
   read: {
     label: "Auto · läs koden",
