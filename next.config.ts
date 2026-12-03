@@ -86,7 +86,6 @@ const nextConfig: NextConfig = {
     // matches the "/r/[name]" route id ("[name]" literally would be parsed
     // as a character class and never match).
     "/r/*": ["./src/lib/sajtmaskin-registry/blocks/**"],
-    "/api/openclaw/registry-mcp": ["./src/lib/sajtmaskin-registry/blocks/**"],
   },
   outputFileTracingExcludes: {
     "*": [
