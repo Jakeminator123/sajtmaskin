@@ -3,7 +3,7 @@
 **Purpose:** Sajtmaskin's own shadcn-compatible registry (Fas 6 of plan
 `2026-07-22-shadcn-registry-beskriv-komposition.md`). Curated, proven blocks
 from the scaffold library, served as shadcn registry items so the shadcn
-CLI/MCP, the resolver, and the Beskriv/insert lane can consume them as
+CLI/MCP, the resolver, component proposals and the insert lane can consume them as
 `@sajtmaskin/<name>`.
 
 **Endpoints** (served by `src/app/r/[name]/route.ts` — static JSON from

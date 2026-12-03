@@ -44,10 +44,10 @@ export type ShadcnInsertSelection = {
   description?: string;
   dependencies?: string[];
   registryDependencies?: string[];
-  /** `shadcn add`-kommando från describe-kandidaten (referens, körs aldrig). */
+  /** `shadcn add`-kommando för valt block (referens, körs aldrig). */
   addCommand?: string;
   /** Var valet gjordes. Styr inte prompt-innehållet — bara telemetri/copy. */
-  origin: "browse" | "describe";
+  origin: "browse";
   /**
    * Placeringsankare från drag-and-drop eller klick-placeringsläge mot previewn
    * (`nearestInsertionPoint` / `handlePlacementClick`): t.ex. `top`, `bottom`,
@@ -129,7 +129,7 @@ export function parseShadcnDragPayload(raw: string): ShadcnInsertSelection | nul
     if (!parsed || typeof parsed !== "object") return null;
     if (typeof parsed.name !== "string" || !parsed.name.trim()) return null;
     if (typeof parsed.registry !== "string" || !parsed.registry.trim()) return null;
-    if (parsed.origin !== "browse" && parsed.origin !== "describe") return null;
+    if (parsed.origin !== "browse") return null;
     return parsed as ShadcnInsertSelection;
   } catch {
     return null;

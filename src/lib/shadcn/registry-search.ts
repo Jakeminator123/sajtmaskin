@@ -2,11 +2,10 @@
  * Registry Discovery — pure search/match helpers over shadcn registries
  * =====================================================================
  *
- * Deterministic, network-free fuzzy matching over registry data. Extracted
- * from `describe.ts` (Fas 1) so the generation-path resolver (Fas 4,
- * `src/lib/gen/data/shadcn-ui-recipes.ts`) can reuse the SAME search engine
- * without importing the describe orchestrator's LLM machinery. `describe.ts`
- * re-exports everything here, so its public surface is unchanged.
+ * Deterministic, network-free fuzzy matching over registry data. Shared by
+ * the component proposal catalog
+ * (`src/lib/openclaw/component-proposal-catalog.server.ts`) and the
+ * generation-path resolver (`src/lib/gen/data/shadcn-ui-recipes.ts`).
  *
  * Design constraints:
  * - Pure over provided data: callers fetch the index/items themselves.
@@ -221,7 +220,7 @@ export function matchCommunityItems(
 export function toCommunitySearchRegistries(
   catalog: readonly RegistryCatalogItem[],
 ): CommunityRegistryDescriptor[] {
-  return registryDescriptorsFor("describe").flatMap((descriptor) => {
+  return registryDescriptorsFor("propose").flatMap((descriptor) => {
     const items = catalog.filter(({ registry }) => registry === descriptor.namespace);
     return items.length ? [{
       namespace: descriptor.namespace,
@@ -234,12 +233,12 @@ export function toCommunitySearchRegistries(
 }
 
 /**
- * The Beskriv registries from the committed seed (synchronous, network-free).
+ * The proposal registries from the committed seed (synchronous, network-free).
  * Registry list, URL templates and per-item metadata come from the
  * descriptors (`registry-descriptors.ts`).
  */
-export function loadDescribeCommunityRegistries(): CommunityRegistryDescriptor[] {
-  return registryDescriptorsFor("describe").map((descriptor) => ({
+export function loadSeededCommunityRegistries(): CommunityRegistryDescriptor[] {
+  return registryDescriptorsFor("propose").map((descriptor) => ({
     namespace: descriptor.namespace,
     urlTemplate: descriptor.url,
     description: descriptor.description,

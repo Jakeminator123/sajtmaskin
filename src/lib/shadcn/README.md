@@ -1,7 +1,7 @@
 # `src/lib/shadcn` — component registries for builder, search and resolver
 
 **Purpose:** describe every component registry once, read its catalog and item
-source, and serve the builder (Bläddra, Beskriv, insert), the Sajtagent and
+source, and serve the builder (Föreslå, Bläddra, insert), the Sajtagent and
 the build model's UI Recipes from that one description. Active runtime code.
 
 ## Registries
@@ -22,7 +22,7 @@ animated items are not section recipes.
 single source for URL template, published index (`index.url` + `format`),
 bearer env (`auth.bearerEnv`), `publicItems` (no-key fallback, not a cap),
 `source` (`http` | `in-process`), `install` (`verified` | `reference`),
-`surfaces` (`browse`, `describe`, `resolver`, `insert`, `customer-search`),
+`surfaces` (`browse`, `propose`, `resolver`, `insert`),
 `previewImages`, `maxPerGeneration`, the seed `sectionMappings` (per-item
 groups) and small per-item `items` overrides (description/material where the
 index has none). `components.json` keeps a copy of each URL for the shadcn
@@ -40,14 +40,13 @@ CLI/MCP; `registry-descriptors.test.ts` locks the two together.
 | `registry-descriptors.ts` | Client-safe descriptor reader and helpers: `getRegistryDescriptor`, `registryDescriptorsFor(surface)`, `browsableRegistryNamespaces()`, `isBrowsableRegistry(ns)`, `canHydrateRegistrySource(ns)`, `seedRegistryCatalog`, `buildShadcnAddCommand(registry, name)` (pinned `SHADCN_CLI_VERSION`). |
 | `registry-catalog.ts` | Server: `loadRegistryCatalog(surface, loadIndex)` → per-item catalog (index / seed fallback / in-process) with origins. |
 | `community-registry-fetch.ts` | Server: the single community item fetcher `readRegistryItemSource(ns, name)` and the host-bound key guard (`buildCommunityRegistryRequest`). |
-| `community-registry-index.ts` | Server: cached (2 h) published index per descriptor, strip `files`, search/category/cursor, `names=` capped at 32. |
-| `community-registry-catalog.ts` | Client-safe browse types, featured shadcnblocks set, category labels. |
+| `community-registry-index.ts` | Server: cached (2 h) published index per descriptor, strip `files`, search/category/cursor. |
+| `community-registry-catalog.ts` | Client-safe browse types and category labels. |
 | `community-registry-client.ts` | Browser helpers for the community proxy routes. |
-| `registry-search.ts` | Pure ranking for Beskriv: official index + community items scored per item (name, title, description, section groups and their Swedish/English synonyms). |
+| `registry-search.ts` | Pure ranking for component proposals and the build-model recipes: official index + community items scored per item (name, title, description, section groups and their Swedish/English synonyms). |
 | `registry-service.ts` / `registry-cache.ts` / `registry-memory-cache.ts` | Official registry index/items, DB-backed index cache (official only), shared memory cache. |
 | `registry-url.ts` | Base URL and style resolution (`new-york-v4` canonical). |
 | `registry-utils.ts` | Import rewrites and insert prompt text (`buildShadcnBlockPrompt`, …). |
-| `describe.ts`, `describe-feature.ts`, `customer-registry-mcp.ts` | Beskriv and the OpenClaw registry MCP (scheduled for removal; use the descriptor helpers). |
 
 ## Build-model recipes (`src/lib/gen/data/shadcn-ui-recipes.ts`)
 
@@ -69,4 +68,3 @@ indexes by default (`__fixtures__/`), so no test needs the network.
 - `api/shadcn/community/index` — any browsable descriptor (bot gate, rate limit).
 - `api/shadcn/community/item` — source for any descriptor with `insert`
   (logged-in non-guest, per-user rate limit, `private, no-store`).
-- `api/shadcn/describe` — Beskriv.

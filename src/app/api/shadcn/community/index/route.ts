@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { requireNotBot } from "@/lib/bot-protection";
 import { withRateLimit } from "@/lib/rate-limit";
 import {
-  capCommunityIndexNames,
   queryCommunityRegistryIndex,
   SHADCNBLOCKS_NAMESPACE,
 } from "@/lib/shadcn/community-registry-index";
@@ -11,7 +10,6 @@ import { isBrowsableRegistry } from "@/lib/shadcn/registry-descriptors";
 export const runtime = "nodejs";
 export const revalidate = 300;
 const MAX_QUERY_VALUE_CHARS = 256;
-const MAX_NAMES_VALUE_CHARS = 4_096;
 
 /**
  * GET /api/shadcn/community/index
@@ -19,7 +17,6 @@ const MAX_NAMES_VALUE_CHARS = 4_096;
  * Publicerat registerindex (ingen nyckel; `files` strippas). Query:
  * - namespace (default @shadcnblocks; any descriptor with `browse` + `index`)
  * - q, category, limit, cursor
- * - names=hero1,feature1… (featured resolve; skips pagination; capped)
  *
  * `force` is intentionally not exposed — public callers must not bypass the
  * two-hour in-memory cache (upstream bandwidth / parse load).
@@ -34,13 +31,11 @@ export async function GET(req: Request) {
     const q = searchParams.get("q")?.trim() || undefined;
     const category = searchParams.get("category")?.trim() || undefined;
     const cursor = searchParams.get("cursor")?.trim() || undefined;
-    const namesRaw = searchParams.get("names")?.trim();
     if (
       namespace.length > MAX_QUERY_VALUE_CHARS ||
       (q?.length ?? 0) > MAX_QUERY_VALUE_CHARS ||
       (category?.length ?? 0) > MAX_QUERY_VALUE_CHARS ||
-      (cursor?.length ?? 0) > MAX_QUERY_VALUE_CHARS ||
-      (namesRaw?.length ?? 0) > MAX_NAMES_VALUE_CHARS
+      (cursor?.length ?? 0) > MAX_QUERY_VALUE_CHARS
     ) {
       return NextResponse.json({ error: "Invalid community registry query" }, { status: 400 });
     }
@@ -51,9 +46,6 @@ export async function GET(req: Request) {
       );
     }
 
-    const names = capCommunityIndexNames(
-      namesRaw ? namesRaw.split(",") : undefined,
-    );
     const limitRaw = searchParams.get("limit");
     const limit = limitRaw ? Number.parseInt(limitRaw, 10) : undefined;
 
@@ -63,7 +55,6 @@ export async function GET(req: Request) {
         q,
         category,
         cursor,
-        names,
         limit: Number.isFinite(limit) ? limit : undefined,
       });
       return NextResponse.json(page);

@@ -10,8 +10,8 @@
  *   fallback chain;
  * - every `OFFICIAL_BLOCK_PREVIEW_IMAGE_NAMES` thumbnail (light + dark);
  * - every seeded and public item of each HTTP descriptor registry
- *   (`config/community-registries.json`) plus the featured shadcnblocks
- *   shortcuts, with the descriptor's key when it is set (`@sajtmaskin` is
+ *   (`config/community-registries.json`), with the descriptor's key when it
+ *   is set (`@sajtmaskin` is
  *   in-process and covered by its unit tests).
  *
  * Unit tests mock fetch, so this is the only check that proves the names still
@@ -28,10 +28,6 @@
  *   npm run shadcn:health -- --strict  # exit 1 on any failed probe
  */
 
-import {
-  FEATURED_SHADCNBLOCKS,
-  SHADCNBLOCKS_NAMESPACE,
-} from "../../src/lib/shadcn/community-registry-catalog";
 import {
   buildCommunityRegistryRequest,
   registryDescriptorForUrl,
@@ -312,17 +308,6 @@ async function main() {
         namespace: registry.namespace,
         urlTemplate: registry.url,
         name,
-      });
-    }
-  }
-  const shadcnblocks = httpRegistries.find((registry) => registry.namespace === SHADCNBLOCKS_NAMESPACE);
-  if (shadcnblocks) {
-    for (const item of FEATURED_SHADCNBLOCKS) {
-      communityTasks.push({
-        group: "FEATURED_SHADCNBLOCKS",
-        namespace: shadcnblocks.namespace,
-        urlTemplate: shadcnblocks.url,
-        name: item.name,
       });
     }
   }

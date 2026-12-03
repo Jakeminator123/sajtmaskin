@@ -15,7 +15,7 @@ defekten är reproducerad och kodägaren är känd.
 <!-- prettier-ignore -->
 | Signal | Steg | Godkänt utfall |
 | --- | --- | --- |
-| Block/Marknadsblock | Efter preview: öppna ”Lägg till” och infoga `hero1`. | Block/Bläddra/Beskriv syns och previewn använder hämtad Pro-källa, inte metadata-fallback. |
+| Föreslå/Bläddra | Efter preview: öppna ”Lägg till”, välj Föreslå → Hero och välj ett block; infoga `hero1` via Bläddra. | Föreslå och Bläddra syns, förslagsytan öppnas utan ny version och previewn använder hämtad Pro-källa, inte metadata-fallback. |
 | `SM-025` Product Postcheck | Skapa v1 och en follow-up v2+. | Postcheck körs utan `browser-closed`/skip; korrelera annars samma `chatId` mot `/logg`. |
 | Chromium `/tmp` | Läs capture-logg bara om thumbnail/capture failar. | Free/total MB och profilkataloger visar inte en växande instansläcka. |
 | Fast Edit Lane | Gör en riktig quick edit på Fly. | Previewn kör den nya chunken; utan mismatch lämnas lanen orörd. |

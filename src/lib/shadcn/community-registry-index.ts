@@ -23,8 +23,6 @@ import {
 
 export {
   SHADCNBLOCKS_NAMESPACE,
-  FEATURED_SHADCNBLOCKS,
-  featuredShadcnblockNames,
   categoryFromCommunityName,
   categoryLabelSv,
 } from "@/lib/shadcn/community-registry-catalog";
@@ -33,26 +31,12 @@ export type {
   CommunityIndexCategory,
   CommunityIndexQuery,
   CommunityIndexPage,
-  FeaturedShadcnblockId,
 } from "@/lib/shadcn/community-registry-catalog";
 
 const INDEX_TIMEOUT_MS = 12_000;
 const INDEX_CACHE_TTL_MS = 2 * 60 * 60 * 1000; // 2 h
 const DEFAULT_PAGE_LIMIT = 24;
 const MAX_PAGE_LIMIT = 48;
-/** `names=` skips pagination — keep the list at featured-set scale. */
-export const MAX_COMMUNITY_INDEX_NAMES = 32;
-
-/** Trim, drop empties, and cap `names=` so featured resolve cannot dump the index. */
-export function capCommunityIndexNames(names: string[] | undefined): string[] | undefined {
-  if (!names?.length) return undefined;
-  const capped = names
-    .map((name) => name.trim())
-    .filter(Boolean)
-    .slice(0, MAX_COMMUNITY_INDEX_NAMES);
-  return capped.length > 0 ? capped : undefined;
-}
-
 type RawIndexItem = {
   name?: unknown;
   type?: unknown;
@@ -155,10 +139,6 @@ export function filterCommunityIndexItems(
       return hay.includes(q);
     });
   }
-  if (query.names && query.names.length > 0) {
-    const wanted = new Set(query.names.map((n) => n.trim().toLowerCase()).filter(Boolean));
-    filtered = filtered.filter((item) => wanted.has(item.name.toLowerCase()));
-  }
   return filtered;
 }
 
@@ -219,21 +199,8 @@ export async function queryCommunityRegistryIndex(
   options?: { force?: boolean },
 ): Promise<CommunityIndexPage> {
   const namespace = query.namespace ?? SHADCNBLOCKS_NAMESPACE;
-  const names = capCommunityIndexNames(query.names);
-  const boundedQuery = names ? { ...query, names } : { ...query, names: undefined };
   const all = await getRegistryIndexItems(namespace, options);
-  const filtered = filterCommunityIndexItems(all, boundedQuery);
-  // When resolving an explicit name list (featured cards), return those rows
-  // without pagination — callers expect the full featured set (≤ cap).
-  if (names && names.length > 0) {
-    return {
-      namespace,
-      total: filtered.length,
-      categories: buildCategories(all),
-      items: filtered,
-      nextCursor: null,
-    };
-  }
+  const filtered = filterCommunityIndexItems(all, query);
   const page = paginateCommunityIndexItems(filtered, query);
   return {
     namespace,

@@ -28,12 +28,11 @@ export const SHADCN_CLI_VERSION = "4.13.1";
 /**
  * Where a registry may appear:
  * - `browse`: paginated index in the builder's Bläddra tab.
- * - `describe`: Beskriv search.
+ * - `propose`: komponentförslag (Sajtagentens `propose_components` och plusknappens Föreslå).
  * - `resolver`: build-model recipe catalog.
  * - `insert`: the builder may hydrate source through the item proxy.
- * - `customer-search`: Sajtagent/OpenClaw registry search.
  */
-export type RegistrySurface = "browse" | "describe" | "resolver" | "insert" | "customer-search";
+export type RegistrySurface = "browse" | "propose" | "resolver" | "insert";
 
 /** `verified` = deterministic installation exists; `reference` = source is design reference. */
 export type RegistryInstallMode = "verified" | "reference";
@@ -76,7 +75,7 @@ export interface RegistryDescriptor {
   items?: Readonly<Record<string, RegistryItemOverride>>;
 }
 
-const SURFACES = new Set<RegistrySurface>(["browse", "describe", "resolver", "insert", "customer-search"]);
+const SURFACES = new Set<RegistrySurface>(["browse", "propose", "resolver", "insert"]);
 
 function validate(entries: unknown): RegistryDescriptor[] {
   if (!Array.isArray(entries)) throw new Error("community-registries.json must be an array");

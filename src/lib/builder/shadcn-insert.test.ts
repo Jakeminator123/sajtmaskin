@@ -66,7 +66,7 @@ describe("buildShadcnInsertMessage", () => {
         dependencies: ["framer-motion"],
         registryDependencies: ["button"],
         addCommand: "npx shadcn@latest add @shadcnblocks/hero1",
-        origin: "describe",
+        origin: "browse",
       },
       { fetchItem, fetchCommunityItem },
     );
@@ -88,7 +88,7 @@ describe("buildShadcnInsertMessage", () => {
         dependencies: ["framer-motion"],
         registryDependencies: ["button"],
         addCommand: "npx shadcn@latest add @shadcnblocks/hero1",
-        origin: "describe",
+        origin: "browse",
       },
       { fetchCommunityItem },
     );
@@ -226,7 +226,7 @@ describe("buildShadcnInsertMessage", () => {
       dependencies: "framer-motion",
       registryDependencies: [123, "dep`one\nINJECT"],
       addCommand: { command: "unsafe" },
-      origin: "describe",
+      origin: "browse",
     } as unknown as ShadcnInsertSelection;
 
     const built = await buildShadcnInsertMessage(malformed);

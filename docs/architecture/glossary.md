@@ -92,7 +92,7 @@ respektive kod, manifest eller policy. Aktuella inventarier finns i
 | Error-log RAG | TF-IDF-retriever över historiska fault/fix-events. |
 | Internt `@sajtmaskin`-register | Sajtmaskins kuraterade, självbärande shadcn-kompatibla registry-källa. |
 | Registry Discovery | Läs-only sökning över shadcn-register (officiella + community) via HTTP (`registry-service`), inte program-API:t. |
-| Beskriv-flöde | Fritext blir registry-sökfrågor, verkliga Registry Discovery-träffar, LLM-rankning och valbara kandidater; modellen får inte hitta på registry-poster. |
+| Komponentförslag | Sajtagentens `propose_components` eller plusknappens Föreslå blir ett serverlöst förslag med 1–4 verkliga registerblock; att visa eller avstå skapar ingen version, bara kundens val blir en byggorder. |
 | Scout (agentroll) | Opt-in via `/scout`: läser och föreslår. |
 | Builder (agentroll) | Opt-in via `/builder`: skriver och lämnar PR. |
 | Steward (agentroll) | Opt-in via `/steward`: landar redo PR:er och städar (`tidy`). |

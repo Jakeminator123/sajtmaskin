@@ -8,7 +8,6 @@ vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_req: Request, _bucket: string, handler: () => Promise<Response>) => handler(),
 }));
 vi.mock("@/lib/shadcn/community-registry-index", () => ({
-  capCommunityIndexNames: (names?: string[]) => names,
   queryCommunityRegistryIndex,
   SHADCNBLOCKS_NAMESPACE: "@shadcnblocks",
 }));

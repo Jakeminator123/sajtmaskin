@@ -105,12 +105,12 @@ version, filrevision och giltighetstid stämmer.
 `src/lib/openclaw/`. Gatewayns direkta verktygskonfiguration ägs av
 `infra/openclaw/generate-config.mjs`.
 
-I registerpiloten kan kunden till exempel skriva ”Visa två menyblock för en
-kvällskrog och föreslå ett typsnitt”. Sajtagenten söker och läser varje
-alternativ via MCP i `@sajtmaskin` eller `@shadcn`. Förslagen visar exakta
-register-ID:n och eventuella förhandsbilder. Sökning, jämförelse och ett avslag
-skapar noll versioner. När ett register inte går att nå kan agenten föreslå en
-egen lösning i chatten. [Konfiguration och prov](../runbooks/openclaw-gateway.md#registerpilot).
+Ber kunden om block, till exempel ”Visa två menyblock för en kvällskrog”,
+svarar Sajtagenten med `propose_components`. Servern löser behovet till ett
+förslag med ett till fyra registerblock och kunden väljer i förslagsytan.
+Plusknappens Föreslå använder samma förslag och samma yta. Att visa eller avstå
+skapar noll versioner; bara ett val skickar en byggorder.
+[Förslagskatalogen](../../src/lib/openclaw/component-proposal-catalog.server.ts).
 
 Agenten svarar med text och högst ett `<openclaw-action>`-block per svar.
 Parsern i [`text-field-actions.ts`](../../src/lib/openclaw/text-field-actions.ts)

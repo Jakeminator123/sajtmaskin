@@ -9,7 +9,7 @@
     "publicItems": ["hero1", "hero3", "hero7", "feature1", "faq1", "gallery6"],
     "source": "http",
     "install": "reference",
-    "surfaces": ["browse", "describe", "resolver", "insert"],
+    "surfaces": ["browse", "propose", "resolver", "insert"],
     "previewImages": false,
     "maxPerGeneration": 3,
     "sectionMappings": {
@@ -42,7 +42,7 @@
     "url": "https://oss.tailark.com/r/radix/{name}.json",
     "source": "http",
     "install": "reference",
-    "surfaces": ["describe", "resolver", "insert"],
+    "surfaces": ["propose", "resolver", "insert"],
     "previewImages": false,
     "maxPerGeneration": 2,
     "sectionMappings": {
@@ -94,7 +94,7 @@
     "url": "https://sajtmaskin.vercel.app/r/{name}.json",
     "source": "in-process",
     "install": "verified",
-    "surfaces": ["describe", "resolver", "insert", "customer-search"],
+    "surfaces": ["propose", "resolver", "insert"],
     "previewImages": false,
     "maxPerGeneration": 1,
     "sectionMappings": {

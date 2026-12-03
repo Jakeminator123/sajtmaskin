@@ -35,7 +35,9 @@ describe("registry descriptors", () => {
       "@shadcnblocks", "@tailark-oss", "@sajtmaskin",
     ]);
     expect(browsableRegistryNamespaces()).toEqual(["@shadcnblocks"]);
-    expect(registryDescriptorsFor("customer-search").map(({ namespace }) => namespace)).toEqual(["@sajtmaskin"]);
+    expect(registryDescriptorsFor("propose").map(({ namespace }) => namespace)).toEqual([
+      "@shadcnblocks", "@tailark-oss", "@sajtmaskin",
+    ]);
     const own = REGISTRY_DESCRIPTORS.find(({ namespace }) => namespace === "@sajtmaskin");
     expect(own).toMatchObject({ source: "in-process", install: "verified" });
   });

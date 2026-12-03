@@ -22,7 +22,7 @@ import type { ComponentCatalog, ComponentCatalogItem } from "./component-proposa
 import { componentIdSchema } from "./registry-item-id";
 
 /** Registerytan som förslagen läser ur deskriptorn. */
-export const PROPOSAL_SURFACE: RegistrySurface = "describe";
+export const PROPOSAL_SURFACE: RegistrySurface = "propose";
 
 interface LoadedCatalog {
   registries: CommunityRegistryDescriptor[];

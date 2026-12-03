@@ -28,8 +28,6 @@ export type CommunityIndexQuery = {
   category?: string;
   limit?: number;
   cursor?: string | null;
-  /** Resolve featured names even when outside the current page. */
-  names?: string[];
 };
 
 export type CommunityIndexPage = {
@@ -59,23 +57,6 @@ const CATEGORY_LABELS: Record<string, string> = {
   team: "Team",
   testimonial: "Omdömen",
 };
-
-export const FEATURED_SHADCNBLOCKS = [
-  { name: "hero1", labelSv: "Hero", category: "hero" },
-  { name: "feature1", labelSv: "Funktioner", category: "feature" },
-  { name: "pricing1", labelSv: "Prissättning", category: "pricing" },
-  { name: "testimonial1", labelSv: "Omdömen", category: "testimonial" },
-  { name: "cta1", labelSv: "CTA", category: "cta" },
-  { name: "faq1", labelSv: "FAQ", category: "faq" },
-  { name: "footer1", labelSv: "Sidfot", category: "footer" },
-  { name: "navbar1", labelSv: "Navbar", category: "navbar" },
-] as const satisfies ReadonlyArray<{ name: string; labelSv: string; category: string }>;
-
-export type FeaturedShadcnblockId = (typeof FEATURED_SHADCNBLOCKS)[number]["name"];
-
-export function featuredShadcnblockNames(): string[] {
-  return FEATURED_SHADCNBLOCKS.map((entry) => entry.name);
-}
 
 /**
  * Derive a gallery category from a shadcnblocks item name.

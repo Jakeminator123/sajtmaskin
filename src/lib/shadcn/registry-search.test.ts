@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  loadDescribeCommunityRegistries,
+  loadSeededCommunityRegistries,
   matchCommunityItems,
   toCommunitySearchRegistries,
 } from "./registry-search";
@@ -12,7 +12,7 @@ import { getRegistryDescriptor, seededGroupsFor } from "./registry-descriptors";
  * Every hit must belong to the queried section; a section query must never
  * fall back to alphabetic order over the whole registry (about1, about4, …).
  */
-const registries = loadDescribeCommunityRegistries();
+const registries = loadSeededCommunityRegistries();
 
 function groupsOf(registry: string, name: string): string[] {
   const descriptor = getRegistryDescriptor(registry);
