@@ -41,4 +41,46 @@ describe("Rosa kartan och provchatten", () => {
     vi.stubEnv("VERCEL_ENV", "production");
     expect(() => RosaLayout({ children: "prov" })).toThrow(/404/);
   });
+
+  it("tar med den lokala idén i första byggordern och tömmer historiken vid omstart", () => {
+    render(<RosaWorkspace />);
+    const restart = screen.getByRole("button", { name: "Börja utan sajt" });
+    const draft = screen.getByRole("textbox", { name: "Meddelande" });
+    const send = screen.getByRole("button", { name: "Skicka" });
+    const routing = screen.getByRole("region", { name: "Routing och order" });
+    fireEvent.click(restart);
+    const idea = "Jag funderar på en sida åt min cykelverkstad i Umeå.";
+    fireEvent.change(draft, { target: { value: idea } });
+    fireEvent.click(send);
+    fireEvent.change(draft, { target: { value: "Bygg den" } });
+    fireEvent.click(send);
+    expect(within(routing).getByLabelText("Orderdata").textContent).toContain(idea);
+    expect(within(routing).getByText("Simulerad skiss v1")).toBeDefined();
+    fireEvent.click(restart);
+    fireEvent.change(draft, { target: { value: "Bygg den" } });
+    fireEvent.click(send);
+    expect(within(routing).getByRole("status").textContent).toBe("Förtydligande");
+    expect((draft as HTMLTextAreaElement).value).toBe("Bygg den");
+    expect(within(routing).queryByLabelText("Orderdata")).toBeNull();
+  });
+
+  it("bevarar ett tvetydigt utkast tills kunden väljer att svara på byggfrågan", () => {
+    render(<RosaWorkspace />);
+    const draft = screen.getByRole("textbox", { name: "Meddelande" });
+    const send = screen.getByRole("button", { name: "Skicka" });
+    const routing = screen.getByRole("region", { name: "Routing och order" });
+    fireEvent.change(draft, { target: { value: "Föreslå två ändringar för sajten." } });
+    fireEvent.click(send);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Simulera väntande byggfråga" }));
+    fireEvent.change(draft, { target: { value: "Ja, gör det." } });
+    fireEvent.click(send);
+    expect(within(routing).getByRole("status").textContent).toBe("Förtydligande");
+    expect((draft as HTMLTextAreaElement).value).toBe("Ja, gör det.");
+    fireEvent.click(screen.getByRole("button", { name: "Svara på byggfrågan" }));
+    expect(within(routing).getByRole("status").textContent).toBe("Svar till byggmotorn");
+    expect(within(routing).getByText("Ja, gör det.")).toBeDefined();
+    expect(within(routing).queryByLabelText("Orderdata")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Sajtskiss" })).getByText("Skiss 1")).toBeDefined();
+    expect((draft as HTMLTextAreaElement).value).toBe("");
+  });
 });
