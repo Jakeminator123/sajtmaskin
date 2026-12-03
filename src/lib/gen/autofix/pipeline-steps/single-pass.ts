@@ -52,6 +52,7 @@ import {
   resolveCapabilityDependencies,
   runDepCompleter,
 } from "../dep-completer";
+import { withoutUnusedThreeStack } from "@/lib/gen/export/project-scaffold";
 import { validateAndUpgradeDeps } from "../dep-version-validator";
 import { runSecurityChecks } from "../../security/run-security-checks";
 import { toFixEntries, type FixEntryDraft } from "../types";
@@ -1080,9 +1081,11 @@ export async function runAutoFixSinglePass(
   // Capability-driven dependency injection (plan-07 short): when the
   // orchestration metadata marks e.g. `visual-3d`, inject the dossier deps
   // deterministically even if the LLM forgot the imports.
-  const capabilityDependencies = resolveCapabilityDependencies(
-    context?.requestedCapabilities,
-    context?.selectedDossierIds,
+  // The React-Three stack is only kept when the code imports it; filtering here
+  // avoids injecting it just for the baseline merge to strip it again.
+  const capabilityDependencies = withoutUnusedThreeStack(
+    resolveCapabilityDependencies(context?.requestedCapabilities, context?.selectedDossierIds),
+    allDependencies,
   );
   if (Object.keys(capabilityDependencies).length > 0) {
     allDependencies = { ...capabilityDependencies, ...allDependencies };

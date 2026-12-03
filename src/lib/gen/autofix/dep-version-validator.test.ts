@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { randomUUID } from "node:crypto";
+import { getBaselinePackagePins } from "@/lib/gen/export/project-scaffold";
 import { validateAndUpgradeDeps } from "./dep-version-validator";
 
 /**
@@ -67,6 +68,20 @@ describe("dep-version-validator", () => {
       to: "^0.469.0",
       field: "dependencies",
     });
+  });
+
+  it("never asks the registry about exact baseline pins", async () => {
+    const fetchSpy = mockNpmFetch({});
+    const pins = getBaselinePackagePins();
+
+    const result = await validateAndUpgradeDeps({
+      dependencies: { next: pins.next!, sonner: pins.sonner! },
+      devDependencies: { typescript: pins.typescript! },
+    });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(result.corrections).toEqual([]);
+    expect(result.dependencies).toEqual({ next: pins.next, sonner: pins.sonner });
   });
 
   it("leaves a valid spec untouched", async () => {

@@ -7,6 +7,7 @@ import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import { deriveBuildSpec } from "@/lib/gen/build-spec";
 import { collectJsxImageSources } from "@/lib/utils/image-jsx-sources";
 import { buildUnsplashUrl } from "@/lib/gen/post-process/unsplash-stock-photos";
+import { getBaselinePackagePins } from "@/lib/gen/export/project-scaffold";
 import { runFinalizeFastPath } from "./fast-path";
 import { resolveFinalizePathPolicy } from "./policy";
 import { serializeProjectCandidateForVerifier } from "../finalize-merge";
@@ -129,7 +130,8 @@ describe("package declarations in ordinary F2 finalization", () => {
     });
     const candidate = packageManifest(result);
     expect(candidate.files.find((item) => item.path === path)?.content).toContain('from "cmdk"');
-    expect(candidate.parsed.dependencies.cmdk).toBe("^1");
+    // cmdk is a baseline package: its exact pin wins over the allowlist range.
+    expect(candidate.parsed.dependencies.cmdk).toBe(getBaselinePackagePins().cmdk);
   });
 
   it("keeps the existing manifest byte-for-byte when a Motion follow-up emits only the page", async () => {

@@ -908,3 +908,13 @@ describe("individual Radix primitive ranges", () => {
     expect(resolveKnownVersion("@radix-ui/react-dialog")).toBe("^1");
   });
 });
+
+describe("autoprefixer is not a built-in", () => {
+  // The baseline ships no autoprefixer (Tailwind v4), so an explicit import
+  // must be pinned or the VM build fails with "Module not found".
+  it("pins an explicit autoprefixer import", () => {
+    expect(isBuiltinPackage("autoprefixer")).toBe(false);
+    const result = runDepCompleter('import autoprefixer from "autoprefixer";\n');
+    expect(result.dependencies.autoprefixer).toBe(KNOWN_PACKAGES.autoprefixer);
+  });
+});

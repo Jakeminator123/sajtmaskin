@@ -522,6 +522,35 @@ const THREE_STACK = [
   "@react-three/rapier",
 ] as const;
 
+/**
+ * Drop React-Three stack members from a capability-injected dependency map
+ * unless the scanned code imports one of them. Finalize applies this at the
+ * injection point so the stack is never added just to be stripped again by
+ * {@link applyThreeStackPolicy} during the baseline merge.
+ */
+export function withoutUnusedThreeStack(
+  injected: Record<string, string>,
+  detected: Record<string, string>,
+): Record<string, string> {
+  if (THREE_STACK.some((pkg) => detected[pkg] !== undefined)) return injected;
+  const next = { ...injected };
+  for (const pkg of THREE_STACK) delete next[pkg];
+  return next;
+}
+
+/**
+ * Exact baseline pins (`dependencies` + `devDependencies`). The registry check
+ * skips these: they are verified by `npm run baseline-deps:verify` and
+ * installed by the guest image's warm layer, so asking npm about them on every
+ * finalize only costs time.
+ */
+export function getBaselinePackagePins(): Readonly<Record<string, string>> {
+  return {
+    ...((BASELINE_PACKAGE_JSON.dependencies as Record<string, string> | undefined) ?? {}),
+    ...((BASELINE_PACKAGE_JSON.devDependencies as Record<string, string> | undefined) ?? {}),
+  };
+}
+
 function applyThreeStackPolicy(
   dependencies: Record<string, string>,
   detected: Record<string, string>,

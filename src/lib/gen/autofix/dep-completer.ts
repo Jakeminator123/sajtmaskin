@@ -183,7 +183,6 @@ const BUILTIN_PACKAGES = new Set([
   "next/dynamic",
   "tailwindcss",
   "postcss",
-  "autoprefixer",
   "typescript",
   "clsx",
   "tailwind-merge",
@@ -241,6 +240,9 @@ export const KNOWN_PACKAGES: Record<string, string> = {
   // The own-engine baseline ships it; imported repos still need the pin or
   // install misses the package (M#ma1 / chat 4cc467d2).
   "tw-animate-css": "^1.3.4",
+  // Not in the baseline (Tailwind v4 needs no autoprefixer), so an explicit
+  // import must be pinned like any other package instead of treated as built in.
+  autoprefixer: "^10",
   "@vercel/analytics": "^1.6.1",
   "nuqs": "^2",
   "swr": "^2",

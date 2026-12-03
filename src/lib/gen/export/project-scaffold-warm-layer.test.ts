@@ -4,7 +4,11 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { baselinePackageJsonContent, buildCompleteProject } from "./project-scaffold";
+import {
+  baselinePackageJsonContent,
+  buildCompleteProject,
+  withoutUnusedThreeStack,
+} from "./project-scaffold";
 
 const require = createRequire(import.meta.url);
 const repoRoot = path.resolve(__dirname, "../../../..");
@@ -76,5 +80,22 @@ describe("guest warm layer = scaffold baseline", () => {
     expect(dependencyFingerprint({ "package.json": content })).not.toBe(
       dependencyFingerprint({ "package.json": warm }),
     );
+  });
+});
+
+describe("three-stack injection is filtered at the source", () => {
+  const injected = {
+    three: "0.185.1",
+    "@react-three/fiber": "9.8.2",
+    "@react-three/drei": "10.7.9",
+    stripe: "^20",
+  };
+
+  it("drops the stack when no code imports it", () => {
+    expect(withoutUnusedThreeStack(injected, { stripe: "^20" })).toEqual({ stripe: "^20" });
+  });
+
+  it("keeps the stack when the code imports a member", () => {
+    expect(withoutUnusedThreeStack(injected, { "@react-three/fiber": "9.8.2" })).toEqual(injected);
   });
 });
