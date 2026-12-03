@@ -113,6 +113,16 @@ export type RunRepairLoopParams<TPayload = unknown> = {
    */
   stage?: PreviewLifecycleStage;
   /**
+   * Deny-listed SDK modules the version under repair already imports
+   * (`collectBuiltTier3SdkModules(<saved version files>)`). The saved version
+   * has been through finalize, where the Design SDK guard removed every
+   * tier-3 import the base version had not built, so what is left is built
+   * integration wiring. Threaded into every mechanical `runAutoFix` pass so a
+   * repair of a Design follow-up on an integration version keeps Stripe/Clerk
+   * instead of stripping them. Omitted → nothing built (guard strips all).
+   */
+  builtSdkModules?: readonly string[];
+  /**
    * True for verbatim imported repos (v0 template / ZIP). Threaded into the
    * deterministic prepass and later mechanical `runAutoFix` calls so scoped
    * `@radix-ui/*` imports are not rewritten to `"radix-ui"`.
@@ -616,6 +626,8 @@ export async function runDeterministicRepairPrepass(params: {
   initialContent: string;
   failedOutputs: RepairFailedOutput[];
   stage?: PreviewLifecycleStage;
+  /** See `RunRepairLoopParams.builtSdkModules`. */
+  builtSdkModules?: readonly string[];
   chatId?: string;
   /**
    * True for verbatim imported repos. Threaded into the mechanical pass so the
@@ -633,6 +645,7 @@ export async function runDeterministicRepairPrepass(params: {
   let content = (
     await runAutoFix(params.initialContent, {
       stage: params.stage,
+      builtSdkModules: params.builtSdkModules,
       verbatimRepo: params.verbatimRepo,
     })
   ).fixedContent;
@@ -699,6 +712,7 @@ export async function runRepairLoop<TPayload = unknown>(
     initialContent: params.initialContent,
     failedOutputs: params.failedOutputs,
     stage: params.stage,
+    builtSdkModules: params.builtSdkModules,
     chatId: params.chatId,
     verbatimRepo: params.verbatimRepo,
   });
@@ -989,6 +1003,7 @@ export async function runRepairLoop<TPayload = unknown>(
       const fixerOutput = bundle ? bundle.mergeBack(result.fixedContent) : result.fixedContent;
       const reFixed = await runAutoFix(fixerOutput, {
         stage: params.stage,
+        builtSdkModules: params.builtSdkModules,
         verbatimRepo: params.verbatimRepo,
       });
       content = reFixed.fixedContent;
@@ -1139,6 +1154,7 @@ export async function runRepairLoop<TPayload = unknown>(
     // valid backend SDK import is not stripped by the F2 guard.
     const reFixed = await runAutoFix(fixerOutput, {
       stage: params.stage,
+      builtSdkModules: params.builtSdkModules,
       verbatimRepo: params.verbatimRepo,
     });
     content = reFixed.fixedContent;
