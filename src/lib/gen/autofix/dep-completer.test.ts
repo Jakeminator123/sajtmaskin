@@ -16,6 +16,7 @@ import {
     markLockfileStaleInFiles,
     mergeMissingDependenciesIntoPackageJson,
     parseManifestDependencySpec,
+    RADIX_PRIMITIVE_RANGES,
     resolveCapabilityDependencies,
     resolveExportableVersion,
     resolveKnownVersion,
@@ -869,5 +870,43 @@ describe("imported template dependency completion + stale marker (req A1)", () =
       marked.find((f) => f.path === "package.json")!.content,
     ) as { dependencies?: Record<string, string> };
     expect(pkg.dependencies?.zod).toBeTruthy();
+  });
+});
+
+describe("individual Radix primitive ranges", () => {
+  // Every primitive the unified `radix-ui` package depends on must resolve to a
+  // range that admits the version radix-ui itself ships: a blanket `^1` asked
+  // npm for dropdown-menu/select 1.x, which are 2.x lines.
+  const radixManifest = JSON.parse(
+    readFileSync(resolve(process.cwd(), "node_modules/radix-ui/package.json"), "utf8"),
+  ) as { dependencies: Record<string, string> };
+
+  function admits(range: string, version: string): boolean {
+    const [rMajor, rMinor, rPatch] = range.replace(/^\^/, "").split(".").map(Number);
+    const [vMajor, vMinor, vPatch] = version.split(".").map(Number);
+    if (rMajor !== vMajor) return false;
+    if (rMajor > 0) return true;
+    if (rMinor === undefined) return true;
+    if (rMinor !== vMinor) return false;
+    return rMinor > 0 || rPatch === undefined || rPatch === vPatch;
+  }
+
+  it("admits the exact versions radix-ui depends on", () => {
+    const primitives = Object.entries(radixManifest.dependencies).filter(([name]) =>
+      name.startsWith("@radix-ui/react-"),
+    );
+    expect(primitives.length).toBeGreaterThan(20);
+    const mismatches = primitives
+      .filter(([name, version]) => !admits(resolveKnownVersion(name)!, version))
+      .map(([name, version]) => `${name}: ${resolveKnownVersion(name)} vs radix-ui ${version}`);
+    expect(mismatches).toEqual([]);
+  });
+
+  it("keeps the explicit table to non-1.x lines", () => {
+    for (const range of Object.values(RADIX_PRIMITIVE_RANGES)) {
+      expect(range).not.toBe("^1");
+    }
+    expect(resolveKnownVersion("@radix-ui/react-dropdown-menu")).toBe("^2");
+    expect(resolveKnownVersion("@radix-ui/react-dialog")).toBe("^1");
   });
 });

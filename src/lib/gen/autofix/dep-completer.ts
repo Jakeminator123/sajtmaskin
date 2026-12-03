@@ -238,8 +238,8 @@ export const KNOWN_PACKAGES: Record<string, string> = {
   "react-resizable-panels": "^4",
   "next-themes": "^0.4",
   // Prompt + variant addenda teach `@import "tw-animate-css"` in globals.css.
-  // Deploy already pins it (`dependency-utils.ts`); preview dep-completer must
-  // too or install misses the package (M#ma1 / chat 4cc467d2).
+  // The own-engine baseline ships it; imported repos still need the pin or
+  // install misses the package (M#ma1 / chat 4cc467d2).
   "tw-animate-css": "^1.3.4",
   "@vercel/analytics": "^1.6.1",
   "nuqs": "^2",
@@ -354,18 +354,34 @@ export const KNOWN_PACKAGES: Record<string, string> = {
 };
 
 /**
- * Scoped package prefixes where any sub-package maps to the same version.
- * E.g. `@radix-ui/react-dialog`, `@radix-ui/react-hover-card` etc. all resolve to `^1`.
+ * Individual `@radix-ui/react-*` primitives (older shadcn/v0 templates import
+ * them instead of the unified `radix-ui`). Most are 1.x, but not all — a
+ * blanket `^1` would ask npm for a major that was never published for e.g.
+ * dropdown-menu/select (2.x) or form (0.x). The non-1.x majors below are the
+ * ones `radix-ui@1.8.1` itself depends on; `dep-completer.test.ts` locks them
+ * against the installed `radix-ui` manifest.
  */
-const SCOPED_PACKAGE_PREFIXES: Record<string, string> = {
-  "@radix-ui/react-": "^1",
+const RADIX_PRIMITIVE_PREFIX = "@radix-ui/react-";
+const RADIX_PRIMITIVE_DEFAULT_RANGE = "^1";
+export const RADIX_PRIMITIVE_RANGES: Readonly<Record<string, string>> = {
+  "@radix-ui/react-context-menu": "^2",
+  "@radix-ui/react-dropdown-menu": "^2",
+  "@radix-ui/react-label": "^2",
+  "@radix-ui/react-menu": "^2",
+  "@radix-ui/react-primitive": "^2",
+  "@radix-ui/react-select": "^2",
+  "@radix-ui/react-form": "^0.3",
+  "@radix-ui/react-one-time-password-field": "^0.2",
+  "@radix-ui/react-password-toggle-field": "^0.2",
+  "@radix-ui/react-use-effect-event": "^0.0.5",
+  "@radix-ui/react-use-is-hydrated": "^0.1",
 };
 
 export function resolveKnownVersion(pkg: string): string | undefined {
   const direct = KNOWN_PACKAGES[pkg];
   if (direct) return direct;
-  for (const [prefix, version] of Object.entries(SCOPED_PACKAGE_PREFIXES)) {
-    if (pkg.startsWith(prefix)) return version;
+  if (pkg.startsWith(RADIX_PRIMITIVE_PREFIX)) {
+    return RADIX_PRIMITIVE_RANGES[pkg] ?? RADIX_PRIMITIVE_DEFAULT_RANGE;
   }
   return undefined;
 }
