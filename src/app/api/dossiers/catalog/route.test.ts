@@ -3,9 +3,19 @@ import type { DossierEntry } from "@/lib/gen/dossiers/types";
 
 const getAllDossiers = vi.hoisted(() => vi.fn());
 
-vi.mock("@/lib/gen/dossiers/registry", () => ({
-  getAllDossiers,
-}));
+vi.mock("@/lib/gen/dossiers/registry", async () => {
+  const { dossierRequiresF3 } = await import("@/lib/gen/dossiers/types");
+  return {
+    getAllDossiers,
+    // Same derivation as the real registry so the Design mute is exercised.
+    getF3RequiredCapabilities: () =>
+      new Set(
+        (getAllDossiers() as DossierEntry[])
+          .filter((entry) => dossierRequiresF3(entry))
+          .map((entry) => entry.capability),
+      ),
+  };
+});
 
 import { GET } from "./route";
 import type { DossierCatalogResponse } from "@/lib/builder/dossier-catalog";
@@ -122,6 +132,9 @@ describe("GET /api/dossiers/catalog", () => {
     expect(byId.get("clerk-auth")?.requiresF3).toBe(true);
     expect(byId.get("resend-contact-form")?.requiresF3).toBe(true);
     expect(byId.get("vercel-analytics")?.requiresF3).toBe(false);
+    // Muted in Design: the F3 capabilities plus the analytics policy residual.
+    expect(byId.get("clerk-auth")?.deferredInDesign).toBe(true);
+    expect(byId.get("vercel-analytics")?.deferredInDesign).toBe(true);
     expect(byId.get("resend-contact-form")?.mock).toBe("success");
     // Utelämnat manifestfält lämnas utelämnat — konsumenten tolkar det som
     // `none`, precis som runtime gör.

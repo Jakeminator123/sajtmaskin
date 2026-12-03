@@ -96,6 +96,29 @@ export function describeDossierMockMode(
 }
 
 /**
+ * The next step a customer sees right after picking a catalog block in the
+ * current build mode. Reads the REAL requirement — `requiresF3`
+ * (`dossierRequiresF3()`: build-enforced key or server file) and
+ * `deferredInDesign` (the capability is muted in Design, e.g. analytics by
+ * policy) — never the provider class: a Kopplad block such as
+ * `calcom-booking` is fully usable in Design. Returns `null` when the block
+ * lands directly in the current mode.
+ */
+export function describeDossierDesignNextStep(
+  entry: { requiresF3: boolean; deferredInDesign: boolean },
+  stage: "design" | "integrations",
+): string | null {
+  if (stage === "integrations") return null;
+  if (entry.requiresF3) {
+    return 'I Design visas en demo. Kör "Bygg integrationer" för riktig funktion.';
+  }
+  if (entry.deferredInDesign) {
+    return 'Läggs in först när du kör "Bygg integrationer". Designen visar det inte än.';
+  }
+  return null;
+}
+
+/**
  * Axis 3 — the one that actually decides when the user gets the real thing.
  * Derived server-side from `dossierRequiresF3()`; never re-derived in the UI.
  */

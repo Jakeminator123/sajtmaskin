@@ -42,6 +42,12 @@ export interface DossierCatalogEntry {
    * hard/soft does not answer that question (`dossier-axes.ts`).
    */
   requiresF3: boolean;
+  /**
+   * The capability is muted in Design (`getF2MutedIntegrationCapabilities()`):
+   * every `requiresF3` block plus policy-only deferrals such as analytics
+   * (`vercel-analytics` has no server file yet waits for Integrationer).
+   */
+  deferredInDesign: boolean;
   /** Manifest `mock`; omitted = `none`, same as runtime reads it. */
   mock?: DossierMockMode;
   groupId: string;

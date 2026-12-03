@@ -14,6 +14,7 @@
 import { NextResponse } from "next/server";
 import { getAllDossiers } from "@/lib/gen/dossiers/registry";
 import { dossierRequiresF3 } from "@/lib/gen/dossiers/types";
+import { getF2MutedIntegrationCapabilities } from "@/lib/gen/dossiers/f2-mute";
 import { DOSSIER_GROUP_ORDER, resolveDossierGroup } from "@/lib/builder/dossier-groups";
 import type {
   DossierCatalogEntry,
@@ -27,6 +28,7 @@ export const runtime = "nodejs";
 export const revalidate = 300;
 
 export async function GET() {
+  const designMuted = getF2MutedIntegrationCapabilities();
   const entries: DossierCatalogEntry[] = getAllDossiers().map((entry) => {
     const group = resolveDossierGroup(entry.capability);
     return {
@@ -45,6 +47,7 @@ export async function GET() {
       // Same helper the wired-overview route uses — the F2/F3 boundary is
       // derived once, never re-implemented per surface.
       requiresF3: dossierRequiresF3(entry),
+      deferredInDesign: designMuted.has(entry.capability),
       mock: entry.mock,
       groupId: group.id,
       groupLabel: group.label,

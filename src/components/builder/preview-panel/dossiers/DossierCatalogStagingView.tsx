@@ -4,6 +4,7 @@ import { ExternalLink, KeyRound, Loader2 } from "lucide-react";
 import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { describeDossierDesignNextStep } from "@/lib/builder/dossier-axes";
 import type { DossierCatalogEntry } from "@/lib/builder/dossier-catalog";
 import {
   buildDossierStagingLines,
@@ -49,7 +50,9 @@ export function DossierCatalogStagingView({
   );
   const envVars = entry.envVars ?? [];
   const showKeys = entry.class === "hard" && envVars.length > 0;
-  const showF2HardNotice = stage !== "integrations" && entry.class === "hard";
+  // The real requirement, never the provider class: Cal.com is Kopplad but
+  // lands directly in Design.
+  const designNextStep = describeDossierDesignNextStep(entry, stage);
   const filledKeyCount = envVars.filter(
     (env) => (keyValues[env.key] ?? "").trim().length > 0,
   ).length;
@@ -68,10 +71,9 @@ export function DossierCatalogStagingView({
         <p className="mt-0.5 text-xs text-gray-500">
           {confirmed ? "Tillagt via chatten" : "Valt, ej tillagt"}
         </p>
-        {showF2HardNotice ? (
+        {designNextStep ? (
           <p className="mt-2 text-xs text-sky-200" aria-live="polite">
-            I designen visas en demo. Kör &quot;Bygg integrationer&quot; för
-            riktig funktion.
+            {designNextStep}
           </p>
         ) : null}
       </div>

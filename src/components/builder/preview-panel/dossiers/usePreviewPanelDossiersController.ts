@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import type { DossierOverviewEntry, DossierOverviewResponse } from "@/lib/builder/dossier-overview";
 import type { DossierCatalogEntry, DossierCatalogResponse } from "@/lib/builder/dossier-catalog";
+import { describeDossierDesignNextStep } from "@/lib/builder/dossier-axes";
 import {
   DOSSIERS_PANEL_OPEN_EVENT,
   PROJECT_ENV_VARS_UPDATED_EVENT,
@@ -872,9 +873,10 @@ export function usePreviewPanelDossiersController({
         finishAbandoned();
         return;
       }
-      // F2 + hårt byggblock: håll popovern öppen med yta-notisen (nu i
-      // staging-vyn). Övriga val stänger — meddelandet syns i chatten.
-      if (!(stage !== "integrations" && pickedEntry.class === "hard")) {
+      // Byggblock som väntar på Integrationer i Design (verkligt byggkrav
+      // eller uppskjuten capability, aldrig providerklassen): håll popovern
+      // öppen med nästa steg. Övriga val stänger — meddelandet syns i chatten.
+      if (describeDossierDesignNextStep(pickedEntry, stage) === null) {
         handleOpenChange(false);
       } else {
         setStagingConfirming(false);

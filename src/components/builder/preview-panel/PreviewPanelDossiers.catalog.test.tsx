@@ -29,6 +29,7 @@ function catalogWithAnalytics(): DossierCatalogResponse {
             envVarCount: 0,
             envVars: [],
             requiresF3: false,
+            deferredInDesign: true,
             groupId: "analytics",
             groupLabel: "Analys",
           },
@@ -167,7 +168,7 @@ describe("PreviewPanelDossiers catalog", () => {
     expect(onRequestDossier).not.toHaveBeenCalled();
     expect(screen.getByText("Valt, ej tillagt")).toBeTruthy();
     expect(screen.getByText("Var ska blocket placeras?")).toBeTruthy();
-    expect(screen.getByText(/I designen visas en demo/i)).toBeTruthy();
+    expect(screen.getByText(/I Design visas en demo/i)).toBeTruthy();
     expect(screen.queryByText("Klarna Checkout")).toBeNull();
 
     fireEvent.click(screen.getByRole("radio", { name: "Egen sida" }));
@@ -179,7 +180,63 @@ describe("PreviewPanelDossiers catalog", () => {
       label: "Stripe Checkout",
       stagingLines: ["Placering: Egen sida"],
     });
-    expect(screen.getByText(/I designen visas en demo/i)).toBeTruthy();
+    expect(screen.getByText(/I Design visas en demo/i)).toBeTruthy();
+  });
+
+  it("closes after confirming a Kopplad block that lands directly in Design (no hard ⇒ F3 reading)", async () => {
+    stubFetch({ wired: wiredResponse({ lifecycleStage: "design" }) });
+    const onRequestDossier = vi.fn();
+
+    render(
+      <PreviewPanelDossiers
+        chatId="chat_1"
+        versionId="ver_1"
+        lifecycleStage="design"
+        onRequestDossier={onRequestDossier}
+      />,
+    );
+
+    await act(async () => {
+      openDossiersPanel();
+    });
+
+    fireEvent.click(await screen.findByTitle("Välj byggblocket Klarna Checkout"));
+    expect(screen.queryByText(/Bygg integrationer/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Lägg till i sajten" }));
+
+    await waitFor(() => {
+      expect(onRequestDossier).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByText("Tillagt via chatten")).toBeNull();
+  });
+
+  it("keeps the popover open with the next step for a block deferred in Design", async () => {
+    stubFetch({
+      wired: wiredResponse({ lifecycleStage: "design" }),
+      catalog: catalogWithAnalytics(),
+    });
+    const onRequestDossier = vi.fn();
+
+    render(
+      <PreviewPanelDossiers
+        chatId="chat_1"
+        versionId="ver_1"
+        lifecycleStage="design"
+        onRequestDossier={onRequestDossier}
+      />,
+    );
+
+    await act(async () => {
+      openDossiersPanel();
+    });
+
+    fireEvent.click(await screen.findByTitle("Välj byggblocket Besöksstatistik"));
+    fireEvent.click(screen.getByRole("button", { name: "Lägg till i sajten" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Tillagt via chatten")).toBeTruthy();
+    });
+    expect(screen.getByText(/Läggs in först när du kör "Bygg integrationer"/)).toBeTruthy();
   });
 
   it("cancels a staged pick without calling onRequestDossier", async () => {
