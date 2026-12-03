@@ -1,9 +1,5 @@
-import {
-  SHADCN_BASELINE_PACKAGES,
-  collectExternalPackageNames,
-  ensureDependenciesInPackageJson,
-  getDeployVersionMap,
-} from "@/lib/deploy/dependency-utils";
+import { completeProjectDependencies } from "@/lib/gen/autofix/dep-completer";
+import { applyBaselinePackageJsonMerge } from "@/lib/gen/export/project-scaffold";
 
 type PreDeployDiagnostics = {
   files: Array<{ name: string; content: string }>;
@@ -15,14 +11,11 @@ type PreDeployDiagnostics = {
 
 /**
  * K-007 (2026-03-26): pre-deploy auto-fix stays **enabled by default**; only skip when
- * body `skipAutoFix` or deploy-disable env vars are set. See `docs/architecture/llm-pipeline.md` (detalj: arkiv `deploy-precheck.md`).
+ * body `skipAutoFix` or `SAJTMASKIN_DEPLOY_DISABLE_AUTO_FIX=1` is set. See `docs/architecture/llm-pipeline.md` (detalj: arkiv `deploy-precheck.md`).
  */
 export function shouldSkipPreDeployAutoFix(bodySkipAutoFix?: boolean): boolean {
   if (bodySkipAutoFix === true) return true;
-  return (
-    process.env.SAJTMASKIN_DEPLOY_DISABLE_AUTO_FIX === "1" ||
-    process.env.DEPLOY_DISABLE_AUTO_FIX === "1"
-  );
+  return process.env.SAJTMASKIN_DEPLOY_DISABLE_AUTO_FIX === "1";
 }
 
 export function runPreDeployFixPipeline(
@@ -33,7 +26,7 @@ export function runPreDeployFixPipeline(
     return {
       files: files.map((f) => ({ ...f })),
       fixesApplied: [
-        "Pre-deploy auto-fix skipped (skipAutoFix in body or SAJTMASKIN_DEPLOY_DISABLE_AUTO_FIX=1 / DEPLOY_DISABLE_AUTO_FIX=1)",
+        "Pre-deploy auto-fix skipped (skipAutoFix in body or SAJTMASKIN_DEPLOY_DISABLE_AUTO_FIX=1)",
       ],
       warnings: [],
       invalidFiles: [],
@@ -65,48 +58,6 @@ function applyPreDeployFixes(
       `Removed lockfiles to prefer npm: ${Array.from(removedLockfiles).join(", ")}`,
     );
   }
-
-  const versionMap = getDeployVersionMap();
-
-  const buildBasePackageJson = () => {
-    const missing: string[] = [];
-    const dependencies: Record<string, string> = {};
-    const devDependencies: Record<string, string> = {};
-    const addVersion = (target: Record<string, string>, pkg: string) => {
-      const version = versionMap[pkg];
-      if (version) {
-        target[pkg] = version;
-      } else {
-        missing.push(pkg);
-      }
-    };
-    ["next", "react", "react-dom"].forEach((pkg) => addVersion(dependencies, pkg));
-    [
-      "typescript",
-      "@types/react",
-      "@types/react-dom",
-      "@types/node",
-      "tailwindcss",
-      "postcss",
-      "@tailwindcss/postcss",
-    ].forEach((pkg) => addVersion(devDependencies, pkg));
-    const base = {
-      name: "generated-site",
-      version: "0.1.0",
-      private: true,
-      scripts: {
-        dev: "next dev --webpack",
-        build: "next build",
-        start: "next start",
-      },
-      dependencies,
-      devDependencies,
-    };
-    return {
-      content: `${JSON.stringify(base, null, 2)}\n`,
-      missing,
-    };
-  };
 
   const removeBrokenUtilityBlocks = (content: string) => {
     if (!content.includes("@utility")) {
@@ -242,44 +193,60 @@ function applyPreDeployFixes(
     }
   }
 
-  const requiredPackages = new Set<string>(SHADCN_BASELINE_PACKAGES);
-  const importedPackages = collectExternalPackageNames(nextFiles);
-  importedPackages.forEach((pkg) => requiredPackages.add(pkg));
-
-  const normalizePackageName = (name: string) => name.replace(/^\/+/, "");
-  let packageFile = nextFiles.find((f) => normalizePackageName(f.name) === "package.json");
-  if (!packageFile) {
-    const base = buildBasePackageJson();
-    if (base.missing.length > 0) {
-      warnings.push(`Missing versions for base deps in package.json: ${base.missing.join(", ")}`);
-    }
-    packageFile = { name: "package.json", content: base.content };
-    nextFiles.push(packageFile);
-    fixesApplied.push("Added package.json scaffold");
-  }
-
-  if (packageFile?.content) {
-    try {
-      const result = ensureDependenciesInPackageJson({
-        packageJsonContent: packageFile.content,
-        requiredPackages,
-        versionMap,
-      });
-      packageFile.content = result.content;
-      if (result.added.length > 0) {
-        fixesApplied.push(`Added missing dependencies: ${result.added.join(", ")}`);
-      }
-      if (result.missing.length > 0) {
-        warnings.push(
-          `Missing versions for dependencies: ${result.missing.slice(0, 10).join(", ")}`,
-        );
-      }
-    } catch (error) {
-      warnings.push("Failed to update package.json dependencies (invalid JSON)");
-      invalidFiles.push("package.json");
-      console.warn("[deploy] Failed to patch package.json:", error);
-    }
-  }
+  completeDeployDependencies(nextFiles, { fixesApplied, warnings, invalidFiles });
 
   return { files: nextFiles, fixesApplied, warnings, invalidFiles };
+}
+
+/**
+ * Deploy has no dependency layer of its own: it ships the persisted
+ * `package.json` — the manifest the preview installed and verified — and only
+ * completes it through the same owners preview/finalize use.
+ *
+ * - `package.json` present (own-engine versions are persisted after
+ *   `buildCompleteProject`; imported repos verbatim): `completeProjectDependencies`
+ *   adds allowlisted packages that code imports but the manifest lacks and
+ *   never rewrites declared versions, so a preview-verified tree deploys
+ *   unchanged and an older imported template keeps its framework majors.
+ * - `package.json` missing: the own-engine baseline merge
+ *   (`applyBaselinePackageJsonMerge`) fills it exactly like preview does.
+ */
+function completeDeployDependencies(
+  files: Array<{ name: string; content: string }>,
+  report: Pick<PreDeployDiagnostics, "fixesApplied" | "warnings" | "invalidFiles">,
+): void {
+  const packageIndex = files.findIndex((file) => file.name.replace(/^\/+/, "") === "package.json");
+  const asCodeFiles = files.map((file) => ({ path: file.name.replace(/^\/+/, ""), content: file.content }));
+
+  if (packageIndex === -1) {
+    const merged = applyBaselinePackageJsonMerge(
+      asCodeFiles.map((file) => ({ ...file, language: "" })),
+    ).find((file) => file.path === "package.json")!;
+    files.push({ name: "package.json", content: merged.content });
+    report.fixesApplied.push("Added package.json from the Sajtmaskin baseline");
+    return;
+  }
+
+  try {
+    JSON.parse(files[packageIndex]!.content);
+  } catch {
+    report.warnings.push("Failed to update package.json dependencies (invalid JSON)");
+    report.invalidFiles.push("package.json");
+    return;
+  }
+
+  const completion = completeProjectDependencies(asCodeFiles);
+  const pinned = Object.keys(completion.pinnedDependencies);
+  if (pinned.length > 0) {
+    files[packageIndex] = {
+      ...files[packageIndex]!,
+      content: completion.files.find((file) => file.path === "package.json")!.content,
+    };
+    report.fixesApplied.push(`Added missing dependencies: ${pinned.join(", ")}`);
+  }
+  if (completion.unknownPackages.length > 0) {
+    report.warnings.push(
+      `Imported packages without a known version (not in package.json): ${completion.unknownPackages.slice(0, 10).join(", ")}`,
+    );
+  }
 }

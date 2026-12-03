@@ -156,7 +156,6 @@ describe("GET readiness — ReleaseGate paritet (A#25 / A#12)", () => {
 
   it.each(["pnpm-lock.yaml", "yarn.lock"])("checks the ordinary deploy transformation instead of discarded %s evidence", async (path) => {
     vi.stubEnv("SAJTMASKIN_DEPLOY_DISABLE_AUTO_FIX", "");
-    vi.stubEnv("DEPLOY_DISABLE_AUTO_FIX", "");
     try {
       getPreferredVersion.mockResolvedValue({ id: "ver_1", chat_id: "chat_1", lifecycle_stage: "design", verification_state: "passed", release_state: "promoted" });
       const files = [

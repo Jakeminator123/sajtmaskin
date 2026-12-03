@@ -10,7 +10,11 @@ function sanitizeProcessEnv(): Record<string, string | undefined> {
 }
 
 // ---------------------------------------------------------------------------
-// Schema – single source of truth for every env var the app reads
+// Schema – registry of the env vars the app reads and governs (kept in parity
+// with config/env-policy.json by env-policy-parity.test.ts). Not exhaustive:
+// vars named by `envKey` in config/ai_models/manifest.json (read via
+// src/lib/gen/defaults.ts), NEXT_PUBLIC_* inlined at build, platform vars and
+// a few raw `process.env` reads for per-call toggles live outside it.
 // ---------------------------------------------------------------------------
 
 export const serverSchema = z.object({
@@ -49,7 +53,6 @@ export const serverSchema = z.object({
 
   // Auth
   JWT_SECRET: z.string().optional(),
-  INBOUND_WEBHOOK_SHARED_SECRET: z.string().optional(),
   DID_CONVERSATION_WEBHOOK_SECRET: z.string().optional(),
 
   // API keys
@@ -64,7 +67,6 @@ export const serverSchema = z.object({
   STRIPE_PRICE_POPULAR: z.string().optional(),
   STRIPE_PRICE_PRO: z.string().optional(),
   UNSPLASH_ACCESS_KEY: z.string().optional(),
-  PEXELS_API_KEY: z.string().optional(),
   FIGMA_ACCESS_TOKEN: z.string().optional(),
   GOOGLE_API_KEY: z.string().optional(),
   RESEND_API_KEY: z.string().optional(),
@@ -118,13 +120,11 @@ export const serverSchema = z.object({
   SUPERADMIN_PASSWORD: z.string().optional(),
   SUPERADMIN_DIAMONDS: z.string().optional(),
   ENV_VAR_ENCRYPTION_KEY: z.string().optional(),
-  GITHUB_WORKFLOW_TOKEN: z.string().optional(),
   GITHUB_TOKEN: z.string().optional(),
 
   // Test
   TEST_USER_EMAIL: z.string().optional(),
   TEST_USER_PASSWORD: z.string().optional(),
-  LEGACY_EMAIL_AUTO_VERIFY_BEFORE: z.string().optional(),
   KOSTNADSFRI_API_KEY: z.string().optional(),
   QUICK_KOSTNADSFRI: z.string().optional(),
   KOSTNADSFRI_PASSWORD_SEED: z.string().optional(),
@@ -234,18 +234,14 @@ export const serverSchema = z.object({
   SAJTMASKIN_BRIEF_MODEL: z.string().optional(),
   SAJTMASKIN_AUTO_BRIEF_MODEL_OPENAI: z.string().optional(),
   SAJTMASKIN_AUTO_BRIEF_MODEL_ANTHROPIC: z.string().optional(),
-  // v0 Design System
-  DESIGN_SYSTEM_ID: z.string().optional(),
 
   // Feature flags
-  ENABLE_PEXELS: z.string().optional(),
   USE_RESPONSES_API: z.string().optional(),
-  AUDIT_WEB_SEARCH: z.string().optional(),
   /** Dossier system v2: deterministic capability-driven selection from data/dossiers/{hard,soft}/ injected into prompt. Default is on unless explicitly set to false/0. See docs/contracts/dossier-system.md. */
   SAJTMASKIN_DOSSIER_PIPELINE: z.string().optional(),
   /** When true/1, init generations may plan multiple routes but only fully realize the primary route while extras become lightweight shells. */
   SAJTMASKIN_DEFER_EXTRA_ROUTES_ON_INIT: z.string().optional(),
-  /** F2 Product Postcheck: server-side Playwright DOM checks for preview URLs. Default off. */
+  /** F2 Product Postcheck: server-side Playwright DOM checks for preview URLs. Default ON (emergency brake: set to false). Read via `FEATURES.f2ProductPostcheck`. */
   SAJTMASKIN_F2_PRODUCT_POSTCHECK: z.string().optional(),
   /** A7-2 (BUG-SWARM N#1): when affirmative, the cross-file import checker refuses to fabricate a silent null-render stub for a dossier-exposed import; the unresolved import degrades/blocks instead. Default off — flipping is a separate decision. */
   SAJTMASKIN_REFUSE_DOSSIER_STUBS: z.string().optional(),
@@ -263,8 +259,29 @@ export const serverSchema = z.object({
   SAJTMASKIN_LIVE_REVIEW_PILOT_CHAT_IDS: z.string().optional(),
   /** Kill-switch for the automatic F2 design-preview quality gate (RenderGate) — the ~5-7s "verifying" post-check after a new version renders. Affirmative ("1"/"true") short-circuits the client-triggered `POST /quality-gate` F2 lane: no preview-host verify run, no `verifying` spinner, no superseded mutation, and NO promotion — the version stays unverified/pending (a skipped gate must never read as `passed`). The explicit F3 integrations ReleaseGate is UNAFFECTED. Read via `isQualityGateDisabledByEnv` in `src/lib/gen/verify/preview-quality-gate.ts`. Default off. */
   SAJTMASKIN_DISABLE_QUALITY_GATE: z.string().optional(),
+  /** Pre-VM `tsc --noEmit` against the warm scaffold cache. Default off; forced on for F3/integration generations. Read raw in `src/lib/gen/preview/warm-typecheck.ts` and `finalize-version/fast-path.ts`. */
+  SAJTMASKIN_PRE_VM_TYPECHECK: z.string().optional(),
+  /** Override directory for the warm typecheck/eslint cache (default `<tmpdir>/sajtmaskin/typecheck-cache`). Read raw in `warm-typecheck.ts`, `warm-eslint.ts`. */
+  SAJTMASKIN_PRE_VM_TYPECHECK_CACHE_ROOT: z.string().optional(),
+  /** Local, non-authoritative warm-cache ESLint diagnostics. Default off. Read raw in `src/lib/gen/preview/warm-eslint.ts`. */
+  SAJTMASKIN_BLOCKING_ESLINT: z.string().optional(),
+  /** Warning threshold for the warm-eslint diagnostics (code default 20). */
+  SAJTMASKIN_BLOCKING_ESLINT_MAX_WARNINGS: z.string().optional(),
+  /** Kill-switch for server-side Auto Brief on init; exactly `1` disables. Read raw in `src/lib/builder/server-auto-brief-policy.ts`. */
+  SAJTMASKIN_DISABLE_SERVER_AUTO_BRIEF: z.string().optional(),
+  /** Rollout valve: `1`/`true`/`on` downgrades unresolved local imports from error to warning. Default strict. Read raw in `src/lib/gen/validation/project-sanity.ts`. */
+  SAJTMASKIN_SANITY_ALLOW_UNRESOLVED_IMPORT_WARNINGS: z.string().optional(),
+  /** Exactly `1` makes the system-prompt assert throw on a blocker instead of only logging. Default off. Read raw in `src/lib/gen/system-prompt-assert.ts`. */
+  SAJTMASKIN_STRICT_SYSTEM_PROMPT_ASSERT: z.string().optional(),
+  /** Integer score threshold for BuildSpec contextPolicy heavy vs normal (code default 3). Read raw in `src/lib/gen/build-spec/policy-inference.ts`. */
+  SAJTMASKIN_CONTEXT_POLICY_HEAVY_THRESHOLD: z.string().optional(),
+  /** `0`/`false`/`off`/`disabled` skips scaffold keyword selection (intent baseline only). Default on. Read raw in `src/lib/gen/scaffolds/matcher.ts`. */
+  SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH: z.string().optional(),
+  /** Float in (0, 2] weighting embedding vs keyword scaffold score (code default 0.65). Read raw in `matcher.ts`. */
+  SAJTMASKIN_SCAFFOLD_EMBED_VS_KEYWORD_BIAS: z.string().optional(),
+  /** Exactly `1` skips the pre-deploy auto-fix pass (body `skipAutoFix` does the same). Read raw in `src/app/api/v0/deployments/_route/pre-deploy-fix.ts`. */
+  SAJTMASKIN_DEPLOY_DISABLE_AUTO_FIX: z.string().optional(),
   IMPLEMENT_UNDERSCORE_CLAW: z.string().optional(),
-  LOG_PROMPTS: z.string().optional(),
   CSP_ENFORCE: z.string().optional(),
   DB_SSL_REJECT_UNAUTHORIZED: z.string().optional(),
   /** PEM CA for the app's Postgres pool; supplying it requires strict TLS. */
@@ -287,8 +304,6 @@ export const serverSchema = z.object({
   // Public (validated server-side; client sees them via Next.js inlining)
   NEXT_PUBLIC_APP_URL: z.string().default("http://localhost:3000"),
   NEXT_PUBLIC_BASE_URL: z.string().optional(),
-  NEXT_PUBLIC_ADMIN_EMAIL: z.string().optional(),
-  NEXT_PUBLIC_ADMIN_EMAILS: z.string().optional(),
   NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: z.string().optional(),
   NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: z.string().optional(),
   NEXT_PUBLIC_AVATAR_ENABLED: z.string().optional(),
@@ -305,8 +320,6 @@ export const serverSchema = z.object({
   NEXT_PUBLIC_SAJTMASKIN_INSPECT_BRIDGE: z.string().optional(),
   /** "Beskriv"-discovery-lager (Fas 1): server-route `POST /api/shadcn/describe` som översätter en fritext-beskrivning till registry-sökfrågor, söker officiella + community-register och rankar verkliga träffar. Default AV — flagga av = routen svarar 404, noll beteendeändring. Skriver inget till användarsajten. Read via `isShadcnDescribeEnabled` i `src/lib/shadcn/describe-feature.ts`. */
   NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE: z.string().optional(),
-  /** Tabbad "Lägg till"-panel i preview-ytan (Block/Bläddra/Beskriv). Default AV — opt-in, reversibel. Läses via `isAddPanelEnabled` i `src/lib/builder/add-panel-feature.ts`. */
-  NEXT_PUBLIC_SAJTMASKIN_ADD_PANEL: z.string().optional(),
   /** Comma-separated hostname suffixes for tier-2 preview URLs (e.g. `.fly.dev`) — iframe live detection. */
   NEXT_PUBLIC_SAJTMASKIN_TIER2_PREVIEW_HOST_SUFFIXES: z.string().optional(),
   /** Domain of per-chat preview origins (`p-<hex>.<domain>`, M03). Code default `vm.sajtmaskin.com`; set only to move to another domain. Read via `getPreviewOriginDomain` in `src/lib/gen/preview/preview-origin.ts`. */

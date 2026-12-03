@@ -1,13 +1,5 @@
 import { getAiModelsManifest } from "@/lib/ai-models/load-manifest";
-
-function readIntEnv(name: string, fallback: number, min: number, max: number): number {
-  const raw = Number(process.env[name]);
-  if (!Number.isFinite(raw)) return fallback;
-  const rounded = Math.floor(raw);
-  if (rounded < min) return min;
-  if (rounded > max) return max;
-  return rounded;
-}
+import { readIntEnv } from "@/lib/env-read-int";
 
 export function resolvePostGenerationVerifierConfig(): {
   maxOutputTokens: number;

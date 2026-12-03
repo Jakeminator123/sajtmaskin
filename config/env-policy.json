@@ -32,7 +32,6 @@
     "NEXT_PUBLIC_OPENAI_ADS_PIXEL_ID",
     "NEXT_PUBLIC_REGISTRY_BASE_URL",
     "NEXT_PUBLIC_REGISTRY_STYLE",
-    "NEXT_PUBLIC_SAJTMASKIN_ADD_PANEL",
     "NEXT_PUBLIC_SAJTMASKIN_INSPECT_BRIDGE",
     "NEXT_PUBLIC_SAJTMASKIN_MESSAGE_SCROLLER",
     "NEXT_PUBLIC_SAJTMASKIN_PREVIEW_ORIGIN_DOMAIN",
@@ -40,7 +39,6 @@
     "NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE",
     "NEXT_PUBLIC_SAJTMASKIN_TIER2_PREVIEW_HOST_SUFFIXES",
     "OAUTH_ALLOWED_ORIGINS",
-    "PEXELS_API_KEY",
     "POSTGRES_URL_NON_POOLING",
     "REGISTRY_AUTH_TOKEN",
     "SAJTMASKIN_AUTO_REPAIR_BUILD_ERROR",
@@ -104,8 +102,6 @@
     "AI_BRIEF_MAX_TOKENS",
     "SAJTMASKIN_MAX_PROMPT_LENGTH",
     "SAJTMASKIN_WARN_PROMPT_LENGTH",
-    "ENABLE_PEXELS",
-    "LEGACY_EMAIL_AUTO_VERIFY_BEFORE",
     "EMAIL_FROM"
   ],
   "extraKnownKeys": [
@@ -129,13 +125,11 @@
     "CSP_ENFORCE",
     "DB_SSL_CA_CERT",
     "DB_SSL_REJECT_UNAUTHORIZED",
-    "DESIGN_SYSTEM_ID",
     "DID_API_KEY",
     "DID_CONVERSATION_WEBHOOK_SECRET",
     "ELASTICSEARCH_API_KEY",
     "ELASTICSEARCH_NODE_URL",
     "EMAIL_FROM",
-    "ENABLE_PEXELS",
     "GENERATIONSLOGG",
     "GITHUB_APP_ID",
     "GITHUB_APP_INSTALLATION_ID",
@@ -146,14 +140,12 @@
     "GITHUB_CLIENT_SECRET_DEV",
     "GITHUB_SITES_ORG",
     "GITHUB_TOKEN",
-    "GITHUB_WORKFLOW_TOKEN",
     "GOOGLE_API_KEY",
     "GOOGLE_CLIENT_ID",
     "GOOGLE_CLIENT_ID_DEV",
     "GOOGLE_CLIENT_SECRET",
     "GOOGLE_CLIENT_SECRET_DEV",
     "IMPLEMENT_UNDERSCORE_CLAW",
-    "INBOUND_WEBHOOK_SHARED_SECRET",
     "KOSTNADSFRI_API_KEY",
     "KOSTNADSFRI_LOOKUP_SECRET",
     "KOSTNADSFRI_LOOKUP_URL",
@@ -161,7 +153,6 @@
     "KV_REST_API_TOKEN",
     "KV_REST_API_URL",
     "KV_URL",
-    "LOG_PROMPTS",
     "LOOPIA_API_PASSWORD",
     "LOOPIA_API_USER",
     "LOOPIA_SE_RESELLER_TARIFF",
@@ -171,8 +162,6 @@
     "MEILISEARCH_API_KEY",
     "MEILISEARCH_HOST",
     "MONGODB_URI",
-    "NEXT_PUBLIC_ADMIN_EMAIL",
-    "NEXT_PUBLIC_ADMIN_EMAILS",
     "NEXT_PUBLIC_ALGOLIA_APPLICATION_ID",
     "NEXT_PUBLIC_ALGOLIA_SEARCH_API_KEY",
     "NEXT_PUBLIC_AVATAR_AGENT_ID",
@@ -192,7 +181,6 @@
     "NEXT_PUBLIC_OPENAI_ADS_PIXEL_ID",
     "NEXT_PUBLIC_REGISTRY_BASE_URL",
     "NEXT_PUBLIC_REGISTRY_STYLE",
-    "NEXT_PUBLIC_SAJTMASKIN_ADD_PANEL",
     "NEXT_PUBLIC_SAJTMASKIN_INSPECT_BRIDGE",
     "NEXT_PUBLIC_SAJTMASKIN_MESSAGE_SCROLLER",
     "NEXT_PUBLIC_SAJTMASKIN_PREVIEW_ORIGIN_DOMAIN",
@@ -217,7 +205,6 @@
     "OPENCLAW_GATEWAY_TOKEN",
     "OPENCLAW_GATEWAY_URL",
     "OPENCLAW_MODEL_ROUTING_ENABLED",
-    "PEXELS_API_KEY",
     "PIPELINE_TEST_ACCOUNT_EMAIL",
     "PIPELINE_TEST_ACCOUNT_PASSWORD",
     "POSTGRES_CONNECT_TIMEOUT_MS",
@@ -268,8 +255,6 @@
     "SAJTMASKIN_METRICS_TOKEN",
     "SAJTMASKIN_PHASE_FORCE_AUDIT_CHARS",
     "SAJTMASKIN_PHASE_FORCE_CHARS",
-    "SAJTMASKIN_PLAN_MODE_MAX_PLAN_CHARS",
-    "SAJTMASKIN_PLAN_MODE_PHASE_THRESHOLD_CHARS",
     "SAJTMASKIN_PREVIEW_HMR_PROXY",
     "SAJTMASKIN_PREVIEW_HOST_API_KEY",
     "SAJTMASKIN_PREVIEW_HOST_BASE_URL",
@@ -408,12 +393,6 @@
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "Standard Webhooks signing secret (whsec_…) for inbound OpenAI platform webhooks on POST /api/webhooks/openai. Verified events are stored in openai_webhook_events. OpenAI only fires these for background/batch/fine-tuning jobs — not for the pipeline's synchronous calls."
-    },
-    {
-      "key": "AUDIT_WEB_SEARCH",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Optional flag for OpenAI-backed audit web search."
     },
     {
       "key": "FIGMA_ACCESS_TOKEN",
@@ -758,12 +737,6 @@
       "notes": "Opt-in, code default OFF. Vercel is set to 1 in development, preview and production (CLI-verified 2026-08-18). Enables the Fas 1 \"Beskriv\" discovery route POST /api/shadcn/describe (plan 2026-07-22-shadcn-registry-beskriv-komposition.md). The route translates a free-text description into registry search queries, searches the official + community registries over HTTP and ranks real matches; it writes NOTHING to the user site. Flag off = the route returns 404 and no new code path runs (zero behavior change). Reuses existing OPENAI_API_KEY / ANTHROPIC_API_KEY via src/lib/models/*; no new secret. NEXT_PUBLIC_ prefix is required so the builder client can gate the UI, and it inlines at build so a new deploy is needed to flip it. Read via isShadcnDescribeEnabled (src/lib/shadcn/describe-feature.ts)."
     },
     {
-      "key": "NEXT_PUBLIC_SAJTMASKIN_ADD_PANEL",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Opt-in, code default OFF. Vercel is set to 1 in development, preview and production (CLI-verified 2026-08-18, readable/non-sensitive). Enables the tabbed Add panel (Block / Bläddra / Beskriv). Block = eight curated @shadcnblocks shortcuts; Bläddra = official shadcn/ui + Marknadsblock index; Beskriv also needs NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE. Insert goes through own-engine (shadcn-insert.ts), never raw file patch. Flag off = standalone Composer palette with local snippets. Read via isAddPanelEnabled (src/lib/builder/add-panel-feature.ts)."
-    },
-    {
       "key": "NEXT_PUBLIC_AVATAR_AGENT_ID",
       "classification": "environment_specific",
       "recommendedVercelTargets": ["production", "preview"],
@@ -828,12 +801,6 @@
       "classification": "local_only",
       "recommendedVercelTargets": [],
       "notes": "Local GitHub API token for tooling (gh/scripts). Not used by any deployed runtime path."
-    },
-    {
-      "key": "GITHUB_WORKFLOW_TOKEN",
-      "classification": "local_only",
-      "recommendedVercelTargets": [],
-      "notes": "Local GitHub workflow-dispatch token for tooling. Not used by any deployed runtime path."
     },
     {
       "key": "DATA_DIR",
@@ -1076,12 +1043,6 @@
       "notes": "Database TLS strictness."
     },
     {
-      "key": "LOG_PROMPTS",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Prompt logging toggle."
-    },
-    {
       "key": "CSP_ENFORCE",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
@@ -1178,18 +1139,6 @@
       "notes": "Production-only prompt budget tuning."
     },
     {
-      "key": "SAJTMASKIN_PLAN_MODE_MAX_PLAN_CHARS",
-      "classification": "environment_specific",
-      "recommendedVercelTargets": ["production"],
-      "notes": "Production-only prompt budget tuning."
-    },
-    {
-      "key": "SAJTMASKIN_PLAN_MODE_PHASE_THRESHOLD_CHARS",
-      "classification": "environment_specific",
-      "recommendedVercelTargets": ["production"],
-      "notes": "Production-only prompt budget tuning."
-    },
-    {
       "key": "SAJTMASKIN_SOFT_TARGET_APP_CHARS",
       "classification": "environment_specific",
       "recommendedVercelTargets": ["production"],
@@ -1254,6 +1203,30 @@
       "classification": "environment_specific",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "Deterministic capability-driven dossier pipeline. Code-default is on (see src/lib/config.ts). Explicitly set to true on all three Vercel targets per docs/ENV.md (deploy-status 2026-04-23). Set to 'false'/'0' to disable. No tuning knobs."
+    },
+    {
+      "key": "SAJTMASKIN_STRICT_SYSTEM_PROMPT_ASSERT",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": [],
+      "notes": "Set to exactly '1' to make the system-prompt assert (src/lib/gen/system-prompt-assert.ts) throw on a blocker instead of only logging. Default off; leave unset in production."
+    },
+    {
+      "key": "SAJTMASKIN_DEPLOY_DISABLE_AUTO_FIX",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": [],
+      "notes": "Set to exactly '1' to skip the pre-deploy auto-fix pass (same as `skipAutoFix` in the deploy body). Default off. Replaces the former unprefixed DEPLOY_DISABLE_AUTO_FIX. Source: src/app/api/v0/deployments/_route/pre-deploy-fix.ts."
+    },
+    {
+      "key": "SAJTMASKIN_SCAFFOLD_KEYWORD_MATCH",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["development", "preview", "production"],
+      "notes": "Set to 0/false/off/disabled to skip keyword-based scaffold selection (matchScaffold returns the intent baseline only). Default on. Source: src/lib/gen/scaffolds/matcher.ts."
+    },
+    {
+      "key": "SAJTMASKIN_SCAFFOLD_EMBED_VS_KEYWORD_BIAS",
+      "classification": "optional_runtime",
+      "recommendedVercelTargets": ["development", "preview", "production"],
+      "notes": "Float in (0, 2] weighting the embedding score against the keyword score in scaffold matching. Code default 0.65; invalid values fall back to the default. Source: src/lib/gen/scaffolds/matcher.ts."
     },
     {
       "key": "SAJTMASKIN_DISABLE_SERVER_AUTO_BRIEF",
@@ -1400,28 +1373,10 @@
       "notes": "Recipient address for generated-site F3 contact forms. Usually non-secret; encrypted Vercel storage is sufficient and sensitive-only is unnecessary."
     },
     {
-      "key": "ENABLE_PEXELS",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Feature flag: Pexels image sourcing in placeholder materialization."
-    },
-    {
       "key": "USE_RESPONSES_API",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["development", "preview", "production"],
       "notes": "Feature flag: OpenAI Responses API path."
-    },
-    {
-      "key": "DESIGN_SYSTEM_ID",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "v0 design system id."
-    },
-    {
-      "key": "LEGACY_EMAIL_AUTO_VERIFY_BEFORE",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Cutoff timestamp for legacy email auto-verify behavior."
     },
     {
       "key": "GITHUB_CLIENT_SECRET_DEV",
