@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { parseChatRequestMeta } from "@/lib/api/engine/chats/parse-chat-request-meta";
-import { agentBuildOrderPart, appendAgentBuildReferences, resolveAgentBuildOrder } from "./agent-build-order";
+import { sendMessageSchema } from "@/lib/validations/chat-schemas";
+import {
+  agentBuildOrderPart, appendAgentBuildReferences, parseAgentBuildOrder, resolveAgentBuildOrder,
+} from "./agent-build-order";
+import { registryReferenceCustomerOrder } from "./component-proposal";
 import { parseOpenClawMessage } from "./text-field-actions";
 
 const customer = { id: "turn-1", role: "user", content: "Behåll mejlen. Gör bara loggan modern." } as const;
@@ -32,5 +36,48 @@ describe("Sajtagentens byggorder", () => {
 
   it("retains the original user row for older direct replies", () => {
     expect(resolveAgentBuildOrder([customer, { ...action, turnId: undefined }], action.id)?.originalCustomerPrompt).toBe(customer.content);
+  });
+});
+
+describe("byggorder för ett valt referensblock", () => {
+  const registryReference = {
+    itemId: "@shadcnblocks/pricing4", title: "Tre priskort", section: "Priser", route: "/priser",
+    placement: { mode: "replace", anchor: "Priser" },
+  } as const;
+  const order = {
+    originalCustomerPrompt: registryReferenceCustomerOrder(registryReference),
+    agentCustomerTurnId: "turn-1",
+    agentActionId: "proposal-1",
+    registryReference,
+  };
+  const registryChoice = {
+    versionId: "v1", filesRevision: "a".repeat(32), planRevision: "b".repeat(64),
+    itemId: "@sajtmaskin/pricing-section", route: "/", section: "Priser", sourceRevision: "c".repeat(64),
+  } as const;
+
+  it("round-trips registryReference through the request meta and the stored part", () => {
+    expect(parseAgentBuildOrder(order)).toEqual(order);
+    const meta = parseChatRequestMeta({ buildOrder: order });
+    expect(meta.buildOrder).toEqual(order);
+    expect(meta.originalCustomerPrompt).toBe(order.originalCustomerPrompt);
+    expect(agentBuildOrderPart(meta.buildOrder!)).toEqual({ type: "sajtagent-build-order", ...order });
+    expect(sendMessageSchema.safeParse({ message: order.originalCustomerPrompt, meta: { buildOrder: order } }).success)
+      .toBe(true);
+  });
+
+  it("rejects an order that is both a verified installation and a reference", () => {
+    expect(parseAgentBuildOrder({ ...order, registryChoice })).toBeNull();
+    expect(parseAgentBuildOrder({ ...order, registryReference: undefined, registryChoice })).toMatchObject({ registryChoice });
+  });
+
+  it.each([
+    ["unknown registry", { ...registryReference, itemId: "@okant/pricing" }],
+    ["unknown section", { ...registryReference, section: "Kassa" }],
+    ["unsafe route", { ...registryReference, route: "https://evil.test" }],
+    ["extra source field", { ...registryReference, files: [{ path: "app/page.tsx", content: "" }] }],
+  ])("rejects an invalid reference (%s)", (_label, reference) => {
+    expect(parseAgentBuildOrder({ ...order, registryReference: reference })).toBeNull();
+    expect(sendMessageSchema.safeParse({ message: "x", meta: { buildOrder: { ...order, registryReference: reference } } }).success)
+      .toBe(false);
   });
 });
