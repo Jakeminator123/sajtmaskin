@@ -6,7 +6,7 @@ prioriterar riktiga integrationer, build och deploybarhet.
 
 De är **versions- och gate-lanes**, inte ett svartvitt mognadsbetyg på hela
 sajten. Blockstatus (Planerad / Demo / Live, eller Ingår direkt) avgörs per
-Byggblock; ordförrådet ägs av [glossaryn](../architecture/glossary.md#byggläge-och-blockstatus-beslut-2026-12-03). En OpenAI-chatt kan därför
+Byggblock; ordförrådet ägs av [dossierkontraktet](../contracts/dossier-system.md#byggläge-och-blockstatus). En OpenAI-chatt kan därför
 vara live i en integrationsversion samtidigt som tre andra Kopplade Byggblock
 fortfarande är planerade eller kör demo. Ett lyckat integrationsbygge ska inte
 förändra chattens visuella design; det byter wiring och verifieringskrav.

@@ -68,7 +68,7 @@ describe("init-bladets export", () => {
     expect(html).toContain('aria-label="Kundprojektets paket och Fly-preview"');
     expect(html).toContain('data-package-choice="embla-carousel-react"');
     expect(html).toContain("lucide-react");
-    expect(html).toContain("Komponentpaletten i byggprompten");
+    expect(html).not.toContain("Komponentpaletten i byggprompten");
     expect(html).toContain("Helimport och mallinspiration");
     expect(html).toContain("Alla 3 mallar är avstängda efter granskning");
     expect(html).toContain("Jämför scaffoldlägen för");

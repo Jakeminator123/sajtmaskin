@@ -213,6 +213,34 @@ Export/deploy strippar den pipeline-ägda `.env.local`; riktiga `projectEnvVars`
 hanteras separat av runtime/deploy. Aktuell katalog:
 [`docs/generated/dossiers.generated.md`](../generated/dossiers.generated.md).
 
+## Byggläge och blockstatus
+
+Beslut 2026-12-03. Kund, Sajtagent och ny prompt- och UI-text använder ett
+ordförråd. F2/F3, `fidelity2/3`, tier 2/3, `designPreview`/`integrationsBuild`
+och `f2Disposition` är kodidentifierare eller legacy-alias, inte ord i ny text.
+
+| Axel | Ord | Kod |
+|---|---|---|
+| Byggläge | **Design** · **Integrationer** | `stage: "design" \| "integrations"` i BuildSpec, `lifecycle_stage` på versionen |
+| Blockstatus | **Planerad** · **Demo** · **Live**, plus **Ingår direkt** för block utan leverantörsbygge och **Nyckel krävs** som eget blockerat besked | `DOSSIER_CUSTOMER_LEVEL` i `src/lib/builder/dossier-overview.ts` över de sex interna utfallen i `src/lib/gen/dossiers/lifecycle.ts` |
+| Byggs | **direkt** eller **i integrationssteget** | `dossierRequiresF3()` och Design-muten (`getF2MutedIntegrationCapabilities()`), aldrig Kopplad/Fristående |
+
+### Vad demo betyder
+
+Ordet ”demo” används om fem olika saker. Skriv ut vilken som avses:
+
+| Betydelse | Term |
+|---|---|
+| Produktytan `/demo` (Byggdemon) | `/demo`-ytan |
+| Förhandsvisning av kundens sajt (`previewUrl`, fältet `demoUrl`) | Preview-yta / förhandsvisning |
+| Dossierkodens eget beteende utan nyckel (manifestfältet `demoDescription`) | leverantörssimulering |
+| Designlägets attrapp (`data-demo-only`) för ett block som byggs i integrationssteget | attrapp |
+| Blockstatusen `built-demo` | blockstatus **Demo** |
+
+Blockstatusen **Live** betyder konfigurerad: de nycklar som krävs är sparade och
+integrationskoden finns i versionen. Att ett anrop till leverantören fungerar
+kräver separat bevis.
+
 ## Two code-fidelities (per-dossier default + per-file override)
 
 | Fidelity     | When                                                                                                                | Effect on prompt                                                                                                                                              |

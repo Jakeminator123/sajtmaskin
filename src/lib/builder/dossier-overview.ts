@@ -161,7 +161,7 @@ export interface DossierStatusDescriptor {
 
 /**
  * Customer-facing block level — a PRESENTATION mapping on top of the six
- * internal overview outcomes (glossary § Byggläge och blockstatus):
+ * internal overview outcomes (docs/contracts/dossier-system.md § Byggläge och blockstatus):
  *
  * | Nivå | Etikett | Interna utfall |
  * |---|---|---|

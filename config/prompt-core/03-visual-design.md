@@ -32,6 +32,6 @@ Build a distinctive site that matches the subject and brief. Avoid generic "mode
 
 ## Charts
 
-- Use Recharts, the one chart library in the baseline. The `dashboard-charts` dossier delivers the composition when it is in scope; follow its instructions when present.
+- Use Recharts, the one chart library in the baseline; with the shadcn `chart` primitive that means ChartContainer / ChartTooltip around the Recharts chart. The `dashboard-charts` dossier delivers the composition when it is in scope; follow its instructions when present.
 - Use the supplied observations, units and labels. For a requested demo with sample observations, identify them visibly as demo data.
 - Use semantic colors from the chart config, not hardcoded hex values.
