@@ -66,6 +66,20 @@ Därför finns samma paket inte i auto-merge-allowlisten — en Dependabot-patch
 
 Samma paket är dessutom **uteslutna ur Dependabots grupperingar** (`exclude-patterns` i `npm-production-patch` och `npm-low-risk-minor` i [`.github/dependabot.yml`](../.github/dependabot.yml)) så att deras bumpar kommer som **isolerade PR:ar** i stället för att dra en "ren" grupp-PR röd. Annars skapar Dependabot varje vecka en grupp-PR som alltid går rött på parity-testet — motsatsen till låg risk (t.ex. #401 där `lucide-react`-minorn låg i `npm-low-risk-minor`-gruppen).
 
+## Baslinjen, warm-lagret och deploy
+
+`PACKAGE_JSON` i `src/lib/gen/export/project-scaffold.ts` är den enda paketbasen.
+Preview, guest-imagens warm-lager och deploy använder samma träd:
+
+- `preview-host/guest/warm/package.json` genereras ur basen
+  (`npm run preview-warm:write`, kontroll `npm run preview-warm:check` och
+  `project-scaffold-warm-layer.test.ts`). Ändrad bas kräver ny guest-image.
+- Deploy (`pre-deploy-fix.ts`) publicerar versionens sparade `package.json` och
+  kompletterar bara saknade importer via `completeProjectDependencies`; saknas
+  manifestet används basmergen. Det finns inget eget deploylager för paket.
+- En import av ett baspaket ändrar inte basens exakta pin, så ett projekt utan
+  extra paket får samma bytes och samma fingeravtryck som warm-lagret.
+
 ## Playwright — två spår
 
 `playwright` och `@playwright/test` måste ha exakt samma version; annars laddar

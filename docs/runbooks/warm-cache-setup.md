@@ -53,12 +53,13 @@ SDK:er ur dossier-manifestens `dependencies` — paket repot inte installerar
 (`ably`, `@supabase/ssr`, `mongodb`, `@sentry/nextjs`, `@clerk/nextjs`, …). `tsc`
 i cachen rapporterar därför `TS2307` på **korrekt** genererad kod.
 
-Kontraktet sedan 2026-07-25: pre-VM-passet **släpper** olösbara
-modul-diagnostiker för dossier-deklarerade paket i stället för att gissa
-installationsstatus ([`src/lib/gen/preview/generated-only-modules.ts`](../../src/lib/gen/preview/generated-only-modules.ts)). Detaljer:
+Kontraktet: pre-VM-passet **släpper** olösbara modul-diagnostiker för paket
+som exportlagret kan pinna i stället för att gissa installationsstatus
+([`src/lib/gen/preview/generated-only-modules.ts`](../../src/lib/gen/preview/generated-only-modules.ts)). Detaljer:
 
-- Gäller bara `TS2307` där paketnamnet är dossier-deklarerat **och** saknas i cachens `node_modules` — en trasig subpath på ett installerat paket (`"stripe/nope"`) är ett riktigt fel och behålls.
-- Säkert eftersom `dep-completer.ts` pinnar varje dossier-deklarerat paket i den genererade `package.json` när koden importerar det; `dep-completer.test.ts` låser den täckningen som invariant. Ny dossier kräver alltså **inget** arbete här.
+- Gäller bara `TS2307` där `resolveExportableVersion` kan pinna paketet (allowlist, enskilda Radix-primitiver, dossier-pins) **och** paketet saknas i cachens `node_modules` — en trasig subpath på ett installerat paket (`"stripe/nope"`) är ett riktigt fel och behålls.
+- Ett felstavat eller påhittat paket som ingen kan pinna behålls som `TS2307` med en förklaring, så reparationen rättar importen.
+- Säkert eftersom `dep-completer.ts` pinnar varje sådant paket i den genererade `package.json` när koden importerar det; `dep-completer.test.ts` låser täckningen för dossier-paketen. Ny dossier kräver alltså **inget** arbete här.
 - Släppta paket loggas som `validate.tsc.undecidable-modules` i devLog, så en filtrering aldrig är osynlig. VM-bygget (ReleaseGate) är fortsatt auktoritativt för om ett beroende verkligen finns.
 - **Inga per-paket-stubbar.** #600/#603 aliasade `@clerk/nextjs` till en teststub i cachen; en stub som är smalare än riktiga SDK:n byter bara `TS2307` mot `TS2305` (`has no exported member 'useUser'`) — samma falska diagnostik i en annan kod. Aliaset togs bort 2026-07-25 och `provision:warm-cache` raderar `__sdk-stubs/` från gamla cachar.
 - **Stale cache = kall cache.** `runPreVmTypecheck` validerar numera själv cachens tsconfig (samma krav som smoke-checken: `@/*` → `./*` och inga andra alias). En cache som provisionerats av en äldre scriptversion ger diagnostiker som beskriver cachen och som INTE kan filtreras i efterhand, så den behandlas som `cache_cold` med en `console.warn` som namnger problemet. Kör om provisioneringen.
