@@ -6,7 +6,7 @@ import {
   type DeterministicImportRepairDiagnostic,
   type DeterministicImportRepairResult,
 } from "../deterministic-import-repair";
-import type { BuildSpecPreviewPolicy } from "@/lib/gen/build-spec";
+import type { PreviewLifecycleStage } from "@/lib/gen/build-spec";
 
 function fenceLanguage(path: string): string {
   if (path.endsWith(".ts")) return "ts";
@@ -50,7 +50,7 @@ type EvalCase = {
   prodEvidence: string;
   content: string;
   diagnostics: DeterministicImportRepairDiagnostic[];
-  previewPolicy?: BuildSpecPreviewPolicy;
+  stage?: PreviewLifecycleStage;
   assert: (result: DeterministicImportRepairResult) => void;
 };
 
@@ -599,7 +599,7 @@ describe("control-flow phase 6 deterministic import-repair eval suite", () => {
       const result = runDeterministicImportRepair(
         testCase.content,
         testCase.diagnostics,
-        testCase.previewPolicy ? { previewPolicy: testCase.previewPolicy } : {},
+        testCase.stage ? { stage: testCase.stage } : {},
       );
       testCase.assert(result);
     });

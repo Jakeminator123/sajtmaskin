@@ -7,9 +7,9 @@
   "codeFidelity": "verbatim",
   "complexity": "medium",
   "defaultForCapability": true,
-  "summary": "Hosted appointment scheduling through an inline Cal.com calendar. Use for service businesses, consultants and teams that need real availability, time-zone handling, reminders and booking confirmation without building a scheduling backend. Demo mode (mock: visual): without a valid Cal.com event link, the component renders a complete sample availability surface whose time buttons open an honest demo dialog — no appointment is created.",
+  "summary": "Hosted appointment scheduling through an inline Cal.com calendar. Use for service businesses, consultants and teams that need real availability, time-zone handling, reminders and booking confirmation without building a scheduling backend. Demo mode: without a valid Cal.com event link, the component renders a complete sample availability surface whose time buttons open an honest demo dialog — no appointment is created.",
   "summarySv": "Robust tidsbokning via Cal.com för exempelvis salonger, konsulter och kliniker. Besökaren kan välja en verklig ledig tid direkt på sajten när en Cal.com-länk är kopplad. Utan länken visas ett tydligt demoläge där bokningsflödet går att prova, men ingen tid reserveras.",
-  "mock": "visual",
+  "demoDescription": "Bokningskalendern visas med exempeltider. Utan Cal.com-länk öppnar varje tid en ärlig demonotis och ingen bokning skapas.",
   "envVars": [
     {
       "key": "NEXT_PUBLIC_CALCOM_LINK",

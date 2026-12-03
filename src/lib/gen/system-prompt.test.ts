@@ -14,7 +14,7 @@ const lightFollowUpSpec: BuildSpec = {
   routePlanSummary: "prompt:one-page:/",
   stylePack: "brand-led",
   qualityTarget: "standard",
-  previewPolicy: "fidelity2",
+  stage: "design",
   verificationPolicy: "fast",
   contextPolicy: "light",
   referenceCategories: ["marketing-sites"],

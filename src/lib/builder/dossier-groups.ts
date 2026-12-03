@@ -112,6 +112,14 @@ const CAPABILITY_TO_GROUP_ID: Record<string, DossierGroupId> = {
   "password-requirements": "auth",
   "product-comparison": "commerce",
   "local-text-draft": "data-content",
+  // Capability-bound packages (2026-12-03): baseline holds what every site needs,
+  // the rest arrives through a dossier only when the customer asks.
+  "theme-toggle": "interactive",
+  motion: "interactive",
+  "data-table": "data-content",
+  "markdown-content": "data-content",
+  "before-after-slider": "media",
+  "qr-code": "contact",
   analytics: "ops",
 };
 

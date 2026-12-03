@@ -36,7 +36,6 @@ export const LLM_PHASES = [
   "classifier",
   "prompt_assist",
   "qa",
-  "describe",
   "wizard",
   "audit",
   "analyze",

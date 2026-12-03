@@ -9,7 +9,6 @@ import { CatalogOverview, PolicyGuide } from "./scaffold-insights";
 import type { ScaffoldModeComparisonData } from "../../lib/atlas/scaffold-mode-comparison";
 import { ScaffoldModeComparison } from "./scaffold-mode-comparison";
 import { TemplateArchiveGuide } from "./template-archive";
-import { ComponentPalettePanel } from "./component-palette-panel";
 import { PackageInventoryPanel } from "./package-inventory-panel";
 import { ComponentLibrary, DossierLibrary } from "./block-library";
 import { stageEvidence } from "./init-evidence";
@@ -142,10 +141,6 @@ export function InitAtlasSheet({
                   <>
                     <BudgetEvidence example={sheet.budgetExample} />
                     <PackageInventoryPanel inventory={sheet.packages} dossiers={sheet.dossiers} />
-                    <ComponentPalettePanel
-                      probe={sheet.defaultComponentPalette}
-                      modules={sheet.componentModules}
-                    />
                     <ComponentLibrary sheet={sheet} />
                   </>
                 )}

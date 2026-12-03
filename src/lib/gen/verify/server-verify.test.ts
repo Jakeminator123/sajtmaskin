@@ -83,7 +83,7 @@ describe("server verification persisted bootstrap readback", () => {
     const gate = vi.spyOn(previewGate, "runQualityGateOnExportable").mockResolvedValue(null);
     const read = vi.spyOn(repairBudget, "readServerRepairBudget").mockResolvedValue(mode === "known"
       ? { status: "ready", snapshot: { scopeId: "original:root", filesRevision: "actual-db-revision", finalize: [], consumed: [],
-        startPolicy: { previewPolicy: "fidelity2", verificationPolicy: "standard",
+        startPolicy: { stage: "design", verificationPolicy: "standard",
           serverVerify: { run: false, reason: "design_preview_skip_verify" },
           preview: { canStartPreview: true, hasBuildBreakingFindings: false },
           postChecks: { willRunQualityGate: true, qualityGatePlanned: true } } } }
@@ -692,8 +692,8 @@ describe("resolvePostRepairGateChecks (#260 P2 — build-origin false-green)", (
     expect(checks).toContain("typecheck");
   });
 
-  it("keeps F2 behaviour when previewPolicy is fidelity2 (typecheck-only for non-build repairs)", () => {
-    expect(resolvePostRepairGateChecks(false, "fidelity2")).toEqual(
+  it("keeps F2 behaviour when stage is fidelity2 (typecheck-only for non-build repairs)", () => {
+    expect(resolvePostRepairGateChecks(false, "design")).toEqual(
       DESIGN_PREVIEW_QUALITY_GATE_CHECKS,
     );
   });
@@ -703,14 +703,14 @@ describe("resolvePostRepairGateChecks (#260 P2 — build-origin false-green)", (
     // import must not be promoted after tsc-only — it has to pass the documented
     // integrations lane (typecheck + build; lint dropped from the blocking lane
     // 2026-07-22, see quality-gate-checks.ts).
-    const checks = resolvePostRepairGateChecks(false, "fidelity3");
+    const checks = resolvePostRepairGateChecks(false, "integrations");
     expect(checks).toEqual(INTEGRATIONS_BUILD_QUALITY_GATE_CHECKS);
     expect(checks).toContain("build");
     expect(checks).toContain("typecheck");
   });
 
   it("#291 P1: F3 integrations lane is independent of the build-origin flag", () => {
-    expect(resolvePostRepairGateChecks(true, "fidelity3")).toEqual(
+    expect(resolvePostRepairGateChecks(true, "integrations")).toEqual(
       INTEGRATIONS_BUILD_QUALITY_GATE_CHECKS,
     );
   });
@@ -721,7 +721,7 @@ describe("resolveSameSignalGateChecks (Fas 3 samma-signal-kontrakt)", () => {
     const checks = resolveSameSignalGateChecks({
       originFailedChecks: ["typecheck"],
       buildOriginated: false,
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(checks).toContain("typecheck");
   });
@@ -730,7 +730,7 @@ describe("resolveSameSignalGateChecks (Fas 3 samma-signal-kontrakt)", () => {
     const checks = resolveSameSignalGateChecks({
       originFailedChecks: ["typecheck", "build"],
       buildOriginated: false,
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(checks).toContain("build");
     expect(checks).toContain("typecheck");
@@ -740,7 +740,7 @@ describe("resolveSameSignalGateChecks (Fas 3 samma-signal-kontrakt)", () => {
     const checks = resolveSameSignalGateChecks({
       originFailedChecks: [],
       buildOriginated: true,
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(checks).toContain("build");
   });
@@ -749,7 +749,7 @@ describe("resolveSameSignalGateChecks (Fas 3 samma-signal-kontrakt)", () => {
     const checks = resolveSameSignalGateChecks({
       originFailedChecks: ["lint"],
       buildOriginated: false,
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(checks).toContain("lint");
     expect(checks).toContain("typecheck");
@@ -759,9 +759,9 @@ describe("resolveSameSignalGateChecks (Fas 3 samma-signal-kontrakt)", () => {
     const checks = resolveSameSignalGateChecks({
       originFailedChecks: ["lint"],
       buildOriginated: true,
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
-    for (const base of resolvePostRepairGateChecks(true, "fidelity2")) {
+    for (const base of resolvePostRepairGateChecks(true, "design")) {
       expect(checks).toContain(base);
     }
   });
@@ -770,7 +770,7 @@ describe("resolveSameSignalGateChecks (Fas 3 samma-signal-kontrakt)", () => {
     const checks = resolveSameSignalGateChecks({
       originFailedChecks: ["typecheck"],
       buildOriginated: false,
-      previewPolicy: "fidelity3",
+      stage: "integrations",
     });
     expect([...checks].sort()).toEqual(
       [...INTEGRATIONS_BUILD_QUALITY_GATE_CHECKS].sort(),
@@ -781,7 +781,7 @@ describe("resolveSameSignalGateChecks (Fas 3 samma-signal-kontrakt)", () => {
     const checks = resolveSameSignalGateChecks({
       originFailedChecks: ["install-cache-share", "typecheck"],
       buildOriginated: false,
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
     expect(checks).not.toContain("install-cache-share");
     expect(checks).toContain("typecheck");
@@ -823,6 +823,34 @@ describe("buildServerVerifyQualityGateMeta", () => {
       jobStartedAt: "2026-04-03T12:00:00.000Z",
       jobFinishedAt: "2026-04-03T12:00:03.200Z",
       serverOwned: true,
+    });
+  });
+
+  it("keeps install type and seed source on the install check", () => {
+    const meta = buildServerVerifyQualityGateMeta({
+      results: [
+        {
+          check: "install",
+          passed: true,
+          exitCode: 0,
+          output: "",
+          durationMs: 950,
+          installType: "workspace-reuse",
+          seededFrom: "live",
+        },
+      ],
+      verifyLaneDurationMs: 1000,
+      firstFailureCheck: null,
+      jobStartedAt: null,
+      jobFinishedAt: null,
+    });
+    expect(meta.checks?.[0]).toEqual({
+      check: "install",
+      passed: true,
+      exitCode: 0,
+      durationMs: 950,
+      installType: "workspace-reuse",
+      seededFrom: "live",
     });
   });
 

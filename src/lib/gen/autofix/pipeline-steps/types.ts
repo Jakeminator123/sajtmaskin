@@ -1,4 +1,4 @@
-import type { BuildSpecPreviewPolicy } from "@/lib/gen/build-spec";
+import type { PreviewLifecycleStage } from "@/lib/gen/build-spec";
 import type { FixEntry, FixEntryDraft } from "../types";
 
 /** @deprecated Use `FixEntry` from `src/lib/gen/autofix/types` for new code. */
@@ -17,11 +17,18 @@ export interface AutoFixContext {
   /**
    * Lifecycle stage of the build. Drives the F2 SDK guard
    * (`tier3-sdk-guard-fixer`): tier-3 backend SDK imports are stripped
-   * unless `previewPolicy === "fidelity3"`. Absent/undefined is treated
+   * unless `stage === "integrations"`. Absent/undefined is treated
    * as F2 — preview-blocking SDK leakage is the bigger risk than an
    * occasional false-positive strip in test harnesses.
    */
-  previewPolicy?: BuildSpecPreviewPolicy;
+  stage?: PreviewLifecycleStage;
+  /**
+   * Deny-listed SDK modules the base version already imports
+   * (`collectBuiltTier3SdkModules(previousFiles)`). The Design SDK guard keeps
+   * these imports so a Design follow-up on an integration version does not
+   * strip already-built integration wiring. Absent = nothing built.
+   */
+  builtSdkModules?: readonly string[];
   /**
    * True when the fileset is a verbatim imported repo (v0 template / ZIP —
    * `edit_kind="imported_repo"`). Such a repo owns its `package.json`, so the

@@ -5,31 +5,29 @@
 
 import type { ShadcnRegistryItem } from "@/lib/shadcn/registry-types";
 import {
-  FEATURED_SHADCNBLOCKS,
   SHADCNBLOCKS_NAMESPACE,
-  featuredShadcnblockNames,
   type CommunityIndexPage,
 } from "@/lib/shadcn/community-registry-catalog";
 import { isUsableRegistryItem } from "@/lib/shadcn/registry-service";
 
 export type CommunityIndexClientQuery = {
+  /** Bläddringsbart register (standard `@shadcnblocks`). */
+  namespace?: string;
   q?: string;
   category?: string;
   limit?: number;
   cursor?: string | null;
-  names?: string[];
 };
 
 export async function fetchCommunityIndexPage(
   query: CommunityIndexClientQuery = {},
 ): Promise<CommunityIndexPage> {
   const params = new URLSearchParams();
-  params.set("namespace", SHADCNBLOCKS_NAMESPACE);
+  params.set("namespace", query.namespace ?? SHADCNBLOCKS_NAMESPACE);
   if (query.q?.trim()) params.set("q", query.q.trim());
   if (query.category?.trim()) params.set("category", query.category.trim());
   if (query.cursor?.trim()) params.set("cursor", query.cursor.trim());
   if (query.limit != null) params.set("limit", String(query.limit));
-  if (query.names?.length) params.set("names", query.names.join(","));
 
   const response = await fetch(`/api/shadcn/community/index?${params.toString()}`);
   if (!response.ok) {
@@ -37,10 +35,6 @@ export async function fetchCommunityIndexPage(
     throw new Error(body?.error || `Kunde inte hämta marknadsblock (HTTP ${response.status})`);
   }
   return (await response.json()) as CommunityIndexPage;
-}
-
-export async function fetchFeaturedShadcnblocks(): Promise<CommunityIndexPage> {
-  return fetchCommunityIndexPage({ names: featuredShadcnblockNames() });
 }
 
 export async function fetchCommunityRegistryItem(
@@ -61,4 +55,4 @@ export async function fetchCommunityRegistryItem(
   }
 }
 
-export { FEATURED_SHADCNBLOCKS, SHADCNBLOCKS_NAMESPACE };
+export { SHADCNBLOCKS_NAMESPACE };

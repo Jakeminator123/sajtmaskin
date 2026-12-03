@@ -11,7 +11,7 @@ import {
 } from "./session-contracts";
 
 const f3BuildSpec = {
-  previewPolicy: "fidelity3",
+  stage: "integrations",
 } as BuildSpec;
 
 describe("renderImportedRepoBlock", () => {

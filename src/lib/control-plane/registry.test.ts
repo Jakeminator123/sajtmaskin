@@ -289,7 +289,7 @@ describe("control-plane registry coverage", () => {
   });
 
   it.each([
-    ["community-registries", "test:ci", "wired", "shadcn-audit"],
+    ["community-registries", "test:ci", "wired", null],
     ["db-targets", "db:check-target", "n/a", null],
     ["domain-pricing", "test:ci", "wired", null],
     ["dossier-verification-policy", "dossiers:check-freshness", "n/a", null],

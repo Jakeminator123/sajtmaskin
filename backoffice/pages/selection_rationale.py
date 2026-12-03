@@ -15,7 +15,8 @@ Två filbaserade källor (komplement, inte duplikat, av `LLM-flöde telemetri`):
      ``topCandidates``/``keywordScores``/``briefContextApplied`` m.fl. — se
      ``ScaffoldSelectionMeta`` i ``src/lib/gen/scaffolds/matcher.ts``), vald
      ``scaffoldId``/``variantId`` samt ``buildSpec`` (buildIntent/qualityTarget/
-     changeScope/previewPolicy/contextPolicy/stylePack). Endast SENASTE körningen
+     changeScope/stage/contextPolicy/stylePack; äldre dumpar har
+     ``previewPolicy`` fidelity2/fidelity3 som läses som stage design/integrations). Endast SENASTE körningen
      (filen skrivs över per generation).
 
   2. **Generationslogg** ``logs/generationslogg/<run>/`` (``meta.json`` +
@@ -334,6 +335,11 @@ def _render_scaffold_dump_panel(dump: dict[str, Any] | None) -> None:
 
     # buildSpec → modell/tier-relaterad rationale (qualityTarget styr build-modell).
     if build_spec:
+        legacy_stage = {"fidelity2": "design", "fidelity3": "integrations"}.get(
+            str(build_spec.get("previewPolicy"))
+        )
+        if "stage" not in build_spec and legacy_stage:
+            build_spec = {**build_spec, "stage": legacy_stage}
         st.markdown("**buildSpec** (intent/quality/policy som styr modell-tier och bygge)")
         bs_rows = [
             {"fält": key, "värde": _txt(build_spec.get(key))}
@@ -342,7 +348,7 @@ def _render_scaffold_dump_panel(dump: dict[str, Any] | None) -> None:
                 "generationMode",
                 "changeScope",
                 "qualityTarget",
-                "previewPolicy",
+                "stage",
                 "verificationPolicy",
                 "contextPolicy",
                 "scaffoldId",

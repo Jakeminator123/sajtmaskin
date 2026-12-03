@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
+  "id": "markdown-content",
+  "label": "Långtext från Markdown",
+  "capability": "markdown-content",
+  "codeFidelity": "rewritable",
+  "complexity": "simple",
+  "defaultForCapability": true,
+  "summary": "Renders long-form content (articles, policies, guides, changelogs) from a Markdown string with react-markdown and remark-gfm (tables, task lists, strikethrough). Raw HTML in the source is never rendered: no rehype-raw, skipHtml on. Elements are styled with theme tokens, links to other sites open safely, and h1 is demoted to h2 so the page keeps a single h1.",
+  "summarySv": "Visar längre texter som artiklar, villkor eller guider utifrån Markdown, med rubriker, listor, länkar och tabeller i sajtens utseende. Inbäddad HTML i texten visas aldrig, så innehållet förblir säkert.",
+  "envVars": [],
+  "dependencies": [
+    "react-markdown",
+    "remark-gfm"
+  ],
+  "files": [
+    {
+      "path": "components/markdown-content.tsx",
+      "role": "client"
+    }
+  ],
+  "exposes": [
+    {
+      "name": "MarkdownContent",
+      "type": "component",
+      "import": "@/components/markdown-content"
+    }
+  ],
+  "lastVerified": "2026-12-03",
+  "sourceRepoUrl": "https://github.com/remarkjs/react-markdown"
+}

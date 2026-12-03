@@ -47,7 +47,6 @@ from .constants import (
     VALIDATE_MANIFEST_TS_PATH,
     _KEBAB_RE,
     _COMPLEXITY_FALLBACK,
-    _MOCK_FALLBACK,
     _ALLOWED_ENFORCEMENT,
     _INSTRUCTIONS_STUB,
 )
@@ -56,15 +55,12 @@ from .labels import (
     _describe_capability_group_hint,
     _summarize_enforcement,
     class_label,
-    mock_label,
     is_default_for_capability,
 )
 
 from .io import (
-    _load_mockless_capability_exceptions,
     _schema_enum,
     _COMPLEXITY_OPTIONS,
-    _MOCK_OPTIONS,
     _existing_default_for_capability,
     _load_json,
     _save_json,
@@ -174,12 +170,7 @@ def _render_manifest_edit_controls(
             "`soft/`) och kan inte bytas här; ett klassbyte kräver att "
             "katalogen flyttas manuellt."
         )
-        current_mock = str(manifest.get("mock") or "none")
-        mock_index = (
-            _facade()._MOCK_OPTIONS.index(current_mock)
-            if current_mock in _facade()._MOCK_OPTIONS
-            else len(_facade()._MOCK_OPTIONS) - 1
-        )
+        current_demo = str(manifest.get("demoDescription") or "")
         current_complexity = str(manifest.get("complexity") or "medium")
         complexity_index = (
             _facade()._COMPLEXITY_OPTIONS.index(current_complexity)
@@ -227,19 +218,18 @@ def _render_manifest_edit_controls(
                         "Valet används bara när nuvarande Standardval avmarkeras."
                     ),
                 )
-            edited_mock = st.selectbox(
+            edited_demo = st.text_area(
                 field_label(
-                    "mock", hint="hur ytan fungerar i F2 utan livekonfiguration"
+                    "demoDescription",
+                    hint="vad blocket gör utan nycklar, 20-400 tecken",
                 ),
-                list(_facade()._MOCK_OPTIONS),
-                index=mock_index,
-                format_func=mock_label,
+                value=current_demo,
+                height=80,
             )
             if chosen["_class"] == "hard":
                 st.caption(
-                    "`none` godtas bara för funktioner på undantagslistan "
-                    f"(`{'`, `'.join(sorted(_load_mockless_capability_exceptions()))}`) "
-                    "— annars vägrar sparningen, precis som i skapa-formuläret."
+                    "Krävs för Kopplade byggblock som deklarerar `envVars` — "
+                    "annars vägrar sparningen."
                 )
             submitted = st.form_submit_button("Spara fält", type="primary")
         if submitted:
@@ -250,8 +240,8 @@ def _render_manifest_edit_controls(
                     "label": edited_label.strip(),
                     "complexity": edited_complexity,
                     "summarySv": edited_summary_sv.strip() or None,
-                    # `none` är samma sak som utelämnat fält — skriv inte in det.
-                    "mock": edited_mock if edited_mock != "none" else None,
+                    # Tomt fält = utelämnat — skriv inte in en tom sträng.
+                    "demoDescription": edited_demo.strip() or None,
                     # Sätt bara False explicit om fältet redan finns i filen.
                     "defaultForCapability": True
                     if edited_default

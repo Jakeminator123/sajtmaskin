@@ -5,6 +5,7 @@ import {
 
 import { parseOpenClawVideoProposal, type OpenClawVideoProposal } from "./video-proposal";
 import { parseAgentBuildReferences, type AgentBuildReferences } from "./agent-build-order";
+import { parseProposeComponentsAction, type OpenClawProposeComponentsAction } from "./component-proposal";
 
 const OPENCLAW_ACTION_OPEN_TAG = "<openclaw-action>";
 const OPENCLAW_ACTION_CLOSE_TAG = "</openclaw-action>";
@@ -103,7 +104,8 @@ export type OpenClawAction =
   | OpenClawStartBuildAction
   | OpenClawReadFilesAction
   | OpenClawVideoProposal
-  | OpenClawApplyQuickEditAction;
+  | OpenClawApplyQuickEditAction
+  | OpenClawProposeComponentsAction;
 
 export interface ParsedOpenClawMessage {
   visibleContent: string;
@@ -324,6 +326,13 @@ function parseOpenClawAction(value: unknown): OpenClawActionParseResult {
     return parsed
       ? { action: parsed, error: null }
       : { action: null, error: "Videoförslaget saknar en giltig beskrivning." };
+  }
+  if (type === "propose_components") {
+    // Förslag är ren visning: inget skrivs förrän kunden väljer ett alternativ.
+    const parsed = parseProposeComponentsAction(value);
+    return parsed
+      ? { action: parsed, error: null }
+      : { action: null, error: "Komponentförslaget saknar en beskrivning av vad kunden behöver." };
   }
   if (type === "apply_quick_edit") {
     // Validera i stället för att parsa: förfiltret har redan tydliga svenska

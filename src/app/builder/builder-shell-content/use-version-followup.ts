@@ -1,7 +1,3 @@
-import type { ComposerAiFallbackPayload } from "@/components/builder/preview-panel/preview-panel-types";
-import { buildPromptSourceMessage } from "@/lib/builder/prompt-builder";
-import { getPageBlockById } from "@/lib/builder/page-blocks-catalog";
-import { analyzeSections } from "@/lib/builder/section-analyzer";
 import { mapVersionStatusToDisplay } from "@/lib/builder/version-status-display";
 import { resolveEngineVersionLifecycleStatus } from "@/lib/db/engine-version-lifecycle";
 import { dispatchVersionStatusRefreshed } from "@/lib/builder/project-env-events";
@@ -16,7 +12,6 @@ import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 import { isOpenClawPreparedSend } from "@/lib/openclaw/prepared-prompt";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { toast } from "sonner";
 import type { BuilderViewModel } from "../useBuilderPageController";
 
 export function useShellVersionFollowup(vm: BuilderViewModel) {
@@ -210,33 +205,6 @@ export function useShellVersionFollowup(vm: BuilderViewModel) {
     dispatchVersionStatusRefreshed();
   }, [vm.versionStatusNonce]);
 
-  const handleComposerAiFallback = useCallback(
-    async (payload: ComposerAiFallbackPayload) => {
-      if (!vm.chatId) return;
-      const block = getPageBlockById(payload.blockId);
-      if (!block) {
-        toast.error("Okänt sajblock.");
-        return;
-      }
-      const sections = payload.homePageContent ? analyzeSections(payload.homePageContent) : [];
-      const built = buildPromptSourceMessage(
-        {
-          kind: "page-block",
-          label: block.label,
-          description: block.description,
-          implementationPrompt: block.implementationPrompt,
-          placement: payload.placement,
-          detectedSections: sections,
-        },
-        {
-          placementLabel: payload.placementLabel,
-          anchorLabel: payload.anchorSection?.label ?? null,
-        },
-      );
-      await sendMessage(built.message, { promptSourceMeta: built.meta });
-    },
-    [sendMessage, vm.chatId],
-  );
   return {
     isBusy,
     isInteractionLocked,
@@ -249,6 +217,5 @@ export function useShellVersionFollowup(vm: BuilderViewModel) {
     preferredVersionStatus,
     followUpBaseInfo,
     sendMessage,
-    handleComposerAiFallback,
   };
 }

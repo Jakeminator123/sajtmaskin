@@ -5,7 +5,6 @@
 import type { CustomerIntent } from "@/lib/builder/customer-intent";
 import type { BuildIntent, BuildMethod } from "@/lib/builder/build-intent";
 import type { PromptStrategyMeta } from "@/lib/builder/prompt-orchestration";
-import type { PaletteState } from "@/lib/builder/palette";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
 import type { CapabilitySpecificityTier } from "@/lib/builder/follow-up-capability-detection";
 import type { Tier3BuildSpec } from "@/lib/integrations/tier3-build-spec";
@@ -142,7 +141,6 @@ export interface OrchestrationInput {
   brief?: Record<string, unknown> | null;
   themeColors?: ThemeColors | null;
   imageGenerations?: boolean;
-  componentPalette?: PaletteState | null;
   designThemePreset?: string | null;
   designReferences?: DesignReferenceAsset[];
   /**
@@ -218,7 +216,7 @@ export interface OrchestrationInput {
   isFirstCodeGeneration?: boolean;
   /**
    * F2/F3 lifecycle stage. `"integrations"` triggers F3:
-   * `BuildSpec.previewPolicyOverride: "fidelity3"` and the dynamic
+   * `BuildSpec.stageOverride: "integrations"` and the dynamic
    * context block `## Tier-3 Integration Build Plan` is rendered.
    * Defaults to `"design"` (F2) when unset.
    */

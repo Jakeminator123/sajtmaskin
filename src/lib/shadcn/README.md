@@ -1,32 +1,70 @@
-# `src/lib/shadcn` — registry client for the builder
+# `src/lib/shadcn` — component registries for builder, search and resolver
 
-**Purpose:** fetch and present [shadcn/ui](https://ui.shadcn.com) **registry JSON** (`/r/styles/...`) for the builder UI and for LLM prompt snippets (block/component code, dependencies). This is **active runtime** code, not a mirror of external repos.
+**Purpose:** describe every component registry once, read its catalog and item
+source, and serve the builder (Föreslå, Bläddra, insert), the Sajtagent and
+the build model's UI Recipes from that one description. Active runtime code.
 
-**Not included here**
+## Registries
 
-- **`_template_refs/`**, **`config/shadcn-mirror-audit-policy.json`**, **`scripts/audit/audit-shadcn-mirror-repos.mjs`** — research/audit/mirror hygiene. They do **not** power runtime fetches; keep them separate from this layer.
-- **Scaffolds / dossiers** — own-engine starters and retrieval artifacts live under `src/lib/gen/scaffolds/` and committed dossiers under `data/dossiers/`.
+| Namespace | Role | Catalog | Source read |
+|---|---|---|---|
+| `@shadcn` (official, implicit) | Primitive base; `src/components/ui/` is the local copy | Official index (`registry-service.ts`) | `/r/styles/{style}/{name}.json` |
+| `@shadcnblocks` | Primary market source (Pro with `SHADCNBLOCKS_API_KEY`) | Full published index; without key only `publicItems` | HTTP, Bearer only to its own hosts |
+| `@tailark-oss` | Free market fallback | Committed seed (no verified index yet) | HTTP |
+| `@sajtmaskin` | Verified installation | `src/lib/sajtmaskin-registry` | In-process, never public HTTP |
 
-**Main modules**
+`@magicui` was removed (2026-12-03): it never reached the init path and its
+animated items are not section recipes.
+
+## Registry descriptor
+
+`config/community-registries.json` holds one object per registry; it is the
+single source for URL template, published index (`index.url` + `format`),
+bearer env (`auth.bearerEnv`), `publicItems` (no-key fallback, not a cap),
+`source` (`http` | `in-process`), `install` (`verified` | `reference`),
+`surfaces` (`browse`, `propose`, `resolver`, `insert`),
+`previewImages`, `maxPerGeneration`, the seed `sectionMappings` (per-item
+groups) and small per-item `items` overrides (description/material where the
+index has none). `components.json` keeps a copy of each URL for the shadcn
+CLI/MCP; `registry-descriptors.test.ts` locks the two together.
+
+**Add a registry:** add one descriptor entry (and the same URL to
+`components.json`). If it publishes a standard shadcn `registry.json`, set
+`index` and it is searched in full; a new index format needs one parser in
+`community-registry-index.ts`. No namespace branches elsewhere.
+
+## Modules
 
 | File | Role |
-|------|------|
-| `registry-url.ts` | Registry base URL, style resolution (`new-york-v4` canonical default; legacy/incomplete `new-york`/`default`/`radix-vega` coerced to it for ui.shadcn.com), docs URLs (`buildShadcnDocsUrl`), `LEGACY_STYLE_DEFAULT`. |
-| `registry-service.ts` | Fetch registry index/items (with in-memory cache keys scoped by **source** `official` \| `legacy`), categories, curated lists. |
-| `registry-cache.ts` | Optional DB-backed cache for registry index (server). Uses same `source` + style + base URL as routes. |
-| `registry-utils.ts` | Import rewrites, markdown previews, **prompt text** for adding blocks/components (`buildShadcnBlockPrompt`, …). |
-| `registry-types.ts` | Types for registry JSON. |
-| `community-registry-fetch.ts` | Shared community HTTP: `www.shadcnblocks.com` rewrite + `Authorization: Bearer` from `SHADCNBLOCKS_API_KEY` (only that host). Used by `describe.ts`, `shadcn-ui-recipes.ts`, and community item proxy. |
-| `community-registry-catalog.ts` | Client-safe namespace, featured set, category labels. No fetch/key. |
-| `community-registry-index.ts` | Publikt shadcnblocks `registry.json` (cache, strip `files`, sök/kategori/cursor, `names=` capped at 32). Driver `/api/shadcn/community/index`. |
-| `community-registry-client.ts` | Browser helpers mot community-proxyroutes (featured + index + item). |
-| `registry-search.ts` | Pure, deterministic search/match engine over registry data (tokenize, fuzzy index/community matching, community-registry loading from `components.json` + seed). Shared by `describe.ts` (Fas 1) and the generation-path resolver `src/lib/gen/data/shadcn-ui-recipes.ts` (Fas 4). No LLM, no network. |
-| `describe.ts` | Fas 1 "Beskriv"-discovery: free-text → LLM search queries → search official + community registries (HTTP) → rank REAL hits. Reads registries only; writes nothing. Deterministic heuristic fallback when no provider key. Re-exports the `registry-search.ts` engine. |
-| `describe-feature.ts` | Flag helper `isShadcnDescribeEnabled()` for `NEXT_PUBLIC_SAJTMASKIN_SHADCN_DESCRIBE` (default off → route 404). |
+|---|---|
+| `registry-descriptors.ts` | Client-safe descriptor reader and helpers: `getRegistryDescriptor`, `registryDescriptorsFor(surface)`, `browsableRegistryNamespaces()`, `isBrowsableRegistry(ns)`, `canHydrateRegistrySource(ns)`, `seedRegistryCatalog`, `buildShadcnAddCommand(registry, name)` (pinned `SHADCN_CLI_VERSION`). |
+| `registry-catalog.ts` | Server: `loadRegistryCatalog(surface, loadIndex)` → per-item catalog (index / seed fallback / in-process) with origins. |
+| `community-registry-fetch.ts` | Server: the single community item fetcher `readRegistryItemSource(ns, name)` and the host-bound key guard (`buildCommunityRegistryRequest`). |
+| `community-registry-index.ts` | Server: cached (2 h) published index per descriptor, strip `files`, search/category/cursor. |
+| `community-registry-catalog.ts` | Client-safe browse types and category labels. |
+| `community-registry-client.ts` | Browser helpers for the community proxy routes. |
+| `registry-search.ts` | Pure ranking for component proposals and the build-model recipes: official index + community items scored per item (name, title, description, section groups and their Swedish/English synonyms). |
+| `registry-service.ts` / `registry-cache.ts` / `registry-memory-cache.ts` | Official registry index/items, DB-backed index cache (official only), shared memory cache. |
+| `registry-url.ts` | Base URL and style resolution (`new-york-v4` canonical). |
+| `registry-utils.ts` | Import rewrites and insert prompt text (`buildShadcnBlockPrompt`, …). |
 
-**Related (outside this folder)**
+## Build-model recipes (`src/lib/gen/data/shadcn-ui-recipes.ts`)
 
-- `src/lib/gen/data/shadcn-components.ts` — PascalCase → import slug map for prompts/post-processing.
-- `src/lib/builder/shadcn-component-metadata.ts` — UI metadata (categories, preview hints) for the picker.
+One path for init and "lägg till"-follow-ups: section needs (composition, or
+derived from capabilities and prompt) → one catalog (local toolkit, official
+index, every `resolver` descriptor) → one ranker
+(`shortlistCompositionRecipes`, capped per registry by `maxPerGeneration`).
+The model gets a description-only shortlist (max 5) and may read source for at
+most two of them in ONE `readUiRecipeSource` call. If an index is unreachable,
+the same ranker runs over the local catalog (toolkit, seeds, `@sajtmaskin`);
+the debug log records each registry's origin. Tests use the committed fixture
+indexes by default (`__fixtures__/`), so no test needs the network.
 
-**API routes:** `src/app/api/shadcn/registry/{index,item,refresh}/` — proxy/cache for browser `fetch` and server refresh. `src/app/api/shadcn/community/{index,item}/` — shadcnblocks index (public metadata, bot-gate + rate limit, no cache-bypass query, `names=` capped) + item hydrate (Bearer; requires logged-in non-guest + per-user rate limit). `src/app/api/shadcn/describe/` — flag-gated Fas 1 discovery route (`POST`, default 404).
+## API routes
+
+- `api/shadcn/registry/{index,item,refresh}` — official proxy/cache. No public
+  `force`/`source` bypass; only the cron refresh (`src/lib/cron-auth.ts`)
+  rewrites the DB cache.
+- `api/shadcn/community/index` — any browsable descriptor (bot gate, rate limit).
+- `api/shadcn/community/item` — source for any descriptor with `insert`
+  (logged-in non-guest, per-user rate limit, `private, no-store`).

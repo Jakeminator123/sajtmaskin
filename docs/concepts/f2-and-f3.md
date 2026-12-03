@@ -5,7 +5,8 @@ prioriterar trovärdig design och snabb iteration. Integrationsbygget
 prioriterar riktiga integrationer, build och deploybarhet.
 
 De är **versions- och gate-lanes**, inte ett svartvitt mognadsbetyg på hela
-sajten. Demo/live/planerad avgörs per Byggblock. En OpenAI-chatt kan därför
+sajten. Blockstatus (Planerad / Demo / Live, eller Ingår direkt) avgörs per
+Byggblock; ordförrådet ägs av [dossierkontraktet](../contracts/dossier-system.md#byggläge-och-blockstatus). En OpenAI-chatt kan därför
 vara live i en integrationsversion samtidigt som tre andra Kopplade Byggblock
 fortfarande är planerade eller kör demo. Ett lyckat integrationsbygge ska inte
 förändra chattens visuella design; det byter wiring och verifieringskrav.
@@ -99,8 +100,8 @@ när den finns på master.
 
 | Legacy-ord | Använd i stället | Kodidentifierare som behålls |
 | ---------- | ---------------- | ---------------------------- |
-| F2 | designläge / designversion | `fidelity2`, `lifecycleStage: "design"`, `designPreview` |
-| F3 | integrationsbygge / integrationsversion | `fidelity3`, `lifecycleStage: "integrations"`, `integrationsBuild` |
+| F2 | Design (designläge / designversion) | `fidelity2`, `lifecycleStage: "design"`, `designPreview` |
+| F3 | Integrationer (integrationsbygge / integrationsversion) | `fidelity3`, `lifecycleStage: "integrations"`, `integrationsBuild` |
 | Kräver F3 | Kräver integrationsbygge | `requiresF3`, `dossierRequiresF3()` |
 
 Filnamnet `f2-and-f3.md` behålls så att befintliga länkar fortsätter att peka

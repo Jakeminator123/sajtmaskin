@@ -1,0 +1,30 @@
+{
+  "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
+  "id": "qr-code",
+  "label": "QR-kod till länk eller text",
+  "capability": "qr-code",
+  "codeFidelity": "rewritable",
+  "complexity": "simple",
+  "defaultForCapability": true,
+  "summary": "QR code for a link or a short text, rendered as SVG in the browser with qrcode.react. Wraps the library with a required label, a white plate with black modules so cameras can read the code in both themes, and a visible fallback link for visitors who cannot scan.",
+  "summarySv": "Visar en QR-kod som besökaren skannar med mobilen för att öppna en länk, till exempel menyn, bokningen eller en betalsida. Länken visas också som text för den som inte kan skanna.",
+  "envVars": [],
+  "dependencies": [
+    "qrcode.react"
+  ],
+  "files": [
+    {
+      "path": "components/qr-code.tsx",
+      "role": "client"
+    }
+  ],
+  "exposes": [
+    {
+      "name": "QrCode",
+      "type": "component",
+      "import": "@/components/qr-code"
+    }
+  ],
+  "lastVerified": "2026-12-03",
+  "sourceRepoUrl": "https://github.com/zpao/qrcode.react"
+}

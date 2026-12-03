@@ -340,7 +340,7 @@ export interface FollowUpCapabilityFloorInput {
    */
   contractCapabilities: string[];
   /**
-   * Active preview policy for this generation. When it is NOT `"fidelity3"`
+   * Active preview policy for this generation. When it is NOT `"integrations"`
    * (i.e. F2 / design) the floor must not silently re-introduce F2-muted
    * integrations ({@link getF2MutedIntegrationCapabilities}) that
    * `filterDossierCapabilitiesForPrompt` just dropped — F2 is integration-mute.
@@ -348,7 +348,7 @@ export interface FollowUpCapabilityFloorInput {
    * is lifted to F3. Optional/back-compat: when absent the floor restores every
    * missing capability (legacy behaviour). See `.cursor/rules/env-flow-f2-mute.mdc`.
    */
-  previewPolicy?: BuildSpec["previewPolicy"];
+  stage?: BuildSpec["stage"];
   /**
    * Bugg B: integration capabilities the follow-up EXPLICITLY asked to remove
    * (`detectCapabilityRemoval`). Unlike the F2-mute park (which keeps the
@@ -402,12 +402,12 @@ function normalizeCapabilityList(capabilities: readonly unknown[]): string[] {
  * integration the user already has (can-only-grow holds across a redesign).
  * No-op on init (no contract floor) and whenever the floor is already covered.
  *
- * F2-mute exception: when `previewPolicy` is supplied and is NOT `"fidelity3"`
+ * F2-mute exception: when `stage` is supplied and is NOT `"integrations"`
  * the floor will not restore F2-muted integrations
  * ({@link getF2MutedIntegrationCapabilities}). They are integration wiring that the
  * F2 design pass must not emit; they remain frozen in the contract and the
- * floor restores them once the project is lifted to F3 (previewPolicy
- * `"fidelity3"`), so can-only-grow still holds across the lifecycle.
+ * floor restores them once the project is lifted to F3 (stage
+ * `"integrations"`), so can-only-grow still holds across the lifecycle.
  * See `.cursor/rules/env-flow-f2-mute.mdc`.
  *
  * Instruction-only exception: a capability whose every dossier is
@@ -442,8 +442,8 @@ export function enforceFollowUpCapabilityFloor(
   let restoredCapabilities = floor.filter((capability) => !resolvedSet.has(capability));
   // F2 (design) is integration-mute: do not re-introduce F2-muted integrations
   // the prompt filter dropped for this preview policy. Parked in the contract;
-  // restored in F3 (when previewPolicy is "fidelity3" or absent/back-compat).
-  if (input.previewPolicy && input.previewPolicy !== "fidelity3") {
+  // restored in F3 (when stage is "integrations" or absent/back-compat).
+  if (input.stage && input.stage !== "integrations") {
     const f2MutedIntegrationCapabilities = getF2MutedIntegrationCapabilities();
     restoredCapabilities = restoredCapabilities.filter(
       (capability) => !f2MutedIntegrationCapabilities.has(capability),

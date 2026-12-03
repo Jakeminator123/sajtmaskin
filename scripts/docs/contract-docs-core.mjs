@@ -365,7 +365,6 @@ function renderCapabilities(dossiers, dossierRequiresF3, resolveDossierGroup, f2
       const defaultDossier = sorted.find((entry) => entry.defaultForCapability);
       const classes = [...new Set(sorted.map((entry) => entry.class))].sort(compareText);
       const f3Dossiers = sorted.filter(dossierRequiresF3).map((entry) => entry.id);
-      const mockModes = [...new Set(sorted.map((entry) => entry.mock ?? "none"))].sort(compareText);
       const group = resolveDossierGroup(capability);
       const f2Disposition = f2MutedCapabilities.has(capability)
         ? "Planned (deferred)"
@@ -373,7 +372,7 @@ function renderCapabilities(dossiers, dossierRequiresF3, resolveDossierGroup, f2
 
       return `| ${code(group.id)} (${group.label}) | ${code(capability)} | ${f2Disposition} | ${list(sorted.map((entry) => entry.id))} | ${
         defaultDossier ? code(defaultDossier.id) : "—"
-      } | ${list(classes)} | ${list(mockModes)} | ${list(f3Dossiers)} |`;
+      } | ${list(classes)} | ${list(f3Dossiers)} |`;
     });
 
   return [
@@ -401,8 +400,8 @@ function renderCapabilities(dossiers, dossierRequiresF3, resolveDossierGroup, f2
     "Capability is the selection key. Dossier groups are presentation only. Designläge disposition and the integrationsbygge/build-server contract are independent: Analytics is currently planned in designläge while having no build/server requirement.",
     "Canonical owners: dossier manifest `capability`; `resolveDossierGroup()` for presentation groups; `getF2MutedIntegrationCapabilities()` for designläge disposition; `dossierRequiresF3()` for the build/server contract.",
     "",
-    "| Group | Capability | Designläge | Dossiers | Default dossier | Classes | Manifest mock modes | Build/server-required dossiers |",
-    "|---|---|---|---|---|---|---|---|",
+    "| Group | Capability | Designläge | Dossiers | Default dossier | Classes | Build/server-required dossiers |",
+    "|---|---|---|---|---|---|---|",
     ...rows,
     "",
   ].join("\n");
@@ -444,7 +443,7 @@ function renderDossiers(dossiers, dossierRequiresF3, resolveDossierGroup, f2Mute
           dossier.class,
         )} | ${list(dossier.providers ?? [])} | ${
           f2MutedCapabilities.has(dossier.capability) ? "Planned (deferred)" : "Available"
-        } | ${code(dossier.mock ?? "none")} | ${yesNo(
+        } | ${yesNo(Boolean(dossier.demoDescription))} | ${yesNo(
           dossierRequiresF3(dossier),
         )} | ${yesNo(dossier.defaultForCapability)} | ${renderEnvVars(dossier)} | ${list(
           dossier.dependencies ?? [],
@@ -470,10 +469,10 @@ function renderDossiers(dossiers, dossierRequiresF3, resolveDossierGroup, f2Mute
     "# Dossiers",
     "",
     `This catalog contains ${dossiers.length} manifests accepted by the runtime dossier registry.`,
-    "Env values and instruction text are intentionally excluded. Manifest mock mode describes behavior after dossier materialization without live configuration; it does not mean the dossier is injected during normal designläge.",
+    "Env values and instruction text are intentionally excluded. `Key-less description` says whether the manifest's `demoDescription` describes what the materialized dossier does without live configuration; it does not mean the dossier is injected during normal designläge.",
     "Canonical owners: dossier manifests; designläge disposition in `getF2MutedIntegrationCapabilities()`; build/server requirement in `dossierRequiresF3()`; presentation group in `resolveDossierGroup()`. Validator/schema mirror: runtime manifest validation and the strict dossier schema.",
     "",
-    "| Group | Capability | ID | Label | Class | Providers | Designläge | Manifest mock | Build/server requirement | Default | Env contract | Dependencies | File roles | Verification status | Last verified |",
+    "| Group | Capability | ID | Label | Class | Providers | Designläge | Key-less description | Build/server requirement | Default | Env contract | Dependencies | File roles | Verification status | Last verified |",
     "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ...rows,
     "",

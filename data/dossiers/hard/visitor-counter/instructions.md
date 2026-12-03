@@ -8,7 +8,7 @@ Mount `<VisitBeacon />` once and keep `/statistik` plus the API and server core.
 
 # Mock/demo mode
 
-`mock: seed`. No real store → `lib/visits/config.ts` seeds a plausible 14-day series (weekday/weekend rhythm) in memory; live page views still tick today's numbers within the running server instance, so the preview feels alive, but every payload carries `demo: true` and the page says "Demoläge – visar exempelsiffror". A real store → `INCR` per hit in Upstash Redis, `demo: false`, no notice.
+No real store → `lib/visits/config.ts` seeds a plausible 14-day series (weekday/weekend rhythm) in memory; live page views still tick today's numbers within the running server instance, so the preview feels alive, but every payload carries `demo: true` and the page says "Demoläge – visar exempelsiffror". A real store → `INCR` per hit in Upstash Redis, `demo: false`, no notice.
 
 # UX rules
 

@@ -6,11 +6,13 @@
  *
  * - official ui.shadcn.com: index, a component, a block and a preview PNG for
  *   the canonical runtime style (`src/lib/shadcn/registry-url.ts`);
- * - every name in `FEATURED_BLOCKS`, `CURATED_UI_COLLECTIONS` and the legacy
- *   UI-recipe candidates, fetched through the runtime style fallback chain;
+ * - every name in `FEATURED_BLOCKS`, fetched through the runtime style
+ *   fallback chain;
  * - every `OFFICIAL_BLOCK_PREVIEW_IMAGE_NAMES` thumbnail (light + dark);
- * - every community item seeded in `config/community-registries.json` plus the
- *   featured shadcnblocks shortcuts, with `SHADCNBLOCKS_API_KEY` when it is set.
+ * - every seeded and public item of each HTTP descriptor registry
+ *   (`config/community-registries.json`), with the descriptor's key when it
+ *   is set (`@sajtmaskin` is
+ *   in-process and covered by its unit tests).
  *
  * Unit tests mock fetch, so this is the only check that proves the names still
  * exist upstream. A shadcnblocks Pro item answering 401 is a warning without a
@@ -26,16 +28,15 @@
  *   npm run shadcn:health -- --strict  # exit 1 on any failed probe
  */
 
-import { inferCapabilities } from "../../src/lib/gen/capability-inference";
-import { buildLegacyCandidates } from "../../src/lib/gen/data/shadcn-ui-recipes";
-import { FEATURED_SHADCNBLOCKS } from "../../src/lib/shadcn/community-registry-catalog";
 import {
   buildCommunityRegistryRequest,
-  isShadcnblocksRegistryUrl,
+  registryDescriptorForUrl,
 } from "../../src/lib/shadcn/community-registry-fetch";
-import { loadDescribeCommunityRegistries } from "../../src/lib/shadcn/registry-search";
 import {
-  CURATED_UI_COLLECTIONS,
+  REGISTRY_DESCRIPTORS,
+  seededItemNames,
+} from "../../src/lib/shadcn/registry-descriptors";
+import {
   FEATURED_BLOCKS,
   OFFICIAL_BLOCK_PREVIEW_IMAGE_NAMES,
   buildPreviewImageUrl,
@@ -181,8 +182,9 @@ async function checkCommunityItem(
         ? { group, name: label, outcome: "pass", detail: "" }
         : { group, name: label, outcome: "fail", detail: "200 without file content" };
     }
-    if (res.status === 401 && isShadcnblocksRegistryUrl(request.url)) {
-      return process.env.SHADCNBLOCKS_API_KEY?.trim()
+    const bearerEnv = registryDescriptorForUrl(request.url)?.auth?.bearerEnv;
+    if (res.status === 401 && bearerEnv) {
+      return process.env[bearerEnv]?.trim()
         ? {
             group,
             name: label,
@@ -206,13 +208,6 @@ async function checkCommunityItem(
       detail: err instanceof Error ? err.message : String(err),
     };
   }
-}
-
-function allCapabilitiesOn() {
-  const caps = inferCapabilities("");
-  return Object.fromEntries(
-    Object.entries(caps).map(([key, value]) => [key, typeof value === "boolean" ? true : value]),
-  ) as typeof caps;
 }
 
 function report(results: ReferenceResult[]): { failures: number; warnings: number } {
@@ -287,15 +282,6 @@ async function main() {
   const chain = getStyleFallbackChain(undefined, base);
   const officialGroups: Array<[string, string[]]> = [
     ["FEATURED_BLOCKS", FEATURED_BLOCKS.flatMap((group) => group.blocks)],
-    ["CURATED_UI_COLLECTIONS", CURATED_UI_COLLECTIONS.flatMap((c) => c.itemNames)],
-    [
-      "legacy UI-recipe candidates",
-      // Some candidates (e.g. `tabs`) only come from prompt keywords, so the
-      // prompt must hit every keyword branch in buildLegacyCandidates.
-      buildLegacyCandidates(allCapabilitiesOn(), "modal dashboard login pricing").map(
-        (c) => c.name,
-      ),
-    ],
   ];
   const officialTasks = officialGroups.flatMap(([group, names]) =>
     [...new Set(names)].map((name) => ({ group, name })),
@@ -314,25 +300,14 @@ async function main() {
     urlTemplate: string;
     name: string;
   }> = [];
-  const registries = loadDescribeCommunityRegistries();
-  for (const registry of registries) {
-    for (const name of registry.itemNames) {
+  const httpRegistries = REGISTRY_DESCRIPTORS.filter((descriptor) => descriptor.source === "http");
+  for (const registry of httpRegistries) {
+    for (const name of new Set([...seededItemNames(registry), ...(registry.publicItems ?? [])])) {
       communityTasks.push({
         group: `community ${registry.namespace}`,
         namespace: registry.namespace,
-        urlTemplate: registry.urlTemplate,
+        urlTemplate: registry.url,
         name,
-      });
-    }
-  }
-  const shadcnblocks = registries.find((registry) => registry.namespace === "@shadcnblocks");
-  if (shadcnblocks) {
-    for (const item of FEATURED_SHADCNBLOCKS) {
-      communityTasks.push({
-        group: "FEATURED_SHADCNBLOCKS",
-        namespace: shadcnblocks.namespace,
-        urlTemplate: shadcnblocks.urlTemplate,
-        name: item.name,
       });
     }
   }

@@ -7,6 +7,7 @@ import type { DossierEntry } from "@/lib/gen/dossiers/types";
 import { deriveBuildSpec } from "@/lib/gen/build-spec";
 import { collectJsxImageSources } from "@/lib/utils/image-jsx-sources";
 import { buildUnsplashUrl } from "@/lib/gen/post-process/unsplash-stock-photos";
+import { getBaselinePackagePins } from "@/lib/gen/export/project-scaffold";
 import { runFinalizeFastPath } from "./fast-path";
 import { resolveFinalizePathPolicy } from "./policy";
 import { serializeProjectCandidateForVerifier } from "../finalize-merge";
@@ -129,7 +130,8 @@ describe("package declarations in ordinary F2 finalization", () => {
     });
     const candidate = packageManifest(result);
     expect(candidate.files.find((item) => item.path === path)?.content).toContain('from "cmdk"');
-    expect(candidate.parsed.dependencies.cmdk).toBe("^1");
+    // cmdk is a baseline package: its exact pin wins over the allowlist range.
+    expect(candidate.parsed.dependencies.cmdk).toBe(getBaselinePackagePins().cmdk);
   });
 
   it("keeps the existing manifest byte-for-byte when a Motion follow-up emits only the page", async () => {
@@ -565,7 +567,7 @@ describe("complete candidate before semantic verification", () => {
     const old = renderFixture(linjePhoto, "690 kr");
     const placeholder = '<figure data-stock-photo-frame><img src="/placeholder.svg?role=hero&text=indoor+choir+rehearsal&avoid=concert+audience" fetchPriority="high" alt="Körrepetition i rummet" /></figure>';
     const request = photoFollowUp("Behåll layouten. Ändra priset till 790 kr och sök en ny bild till hero av en kör under repetition.", renderFixture(placeholder));
-    const buildSpec = { ...request.buildSpec, verificationPolicy: "strict" as const };
+    const buildSpec = { ...request.buildSpec, stage: "integrations" as const, verificationPolicy: "standard" as const };
     const fetchMock = vi.fn(async (input: string | URL) => {
       const { hostname } = new URL(input);
       if (hostname === "api.unsplash.com") return Response.json({ results: [] });
@@ -613,7 +615,7 @@ describe("complete candidate before semantic verification", () => {
       expect(content).toContain(liveUrl);
       return { result: { success: true, fixedContent: content.replace("Contact our team for a conversation", "Contact the workshop"), partial: false }, fixerModel: "offline" };
     });
-    const buildSpec = { ...request.buildSpec, verificationPolicy: "strict" as const };
+    const buildSpec = { ...request.buildSpec, stage: "integrations" as const, verificationPolicy: "standard" as const };
     const finalizePath = resolveFinalizePathPolicy({
       buildSpec, originalPrompt: request.originalPrompt, repairPassIndex: 0,
     });

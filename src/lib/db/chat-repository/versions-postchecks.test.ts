@@ -56,7 +56,7 @@ describe("canonical latest-first server candidates and stored identity", () => {
     return { id: receiptId(row.id, "init"), category: "server-repair:budget", versionId: row.id, meta: {
       kind: "init", schema: 1, chatId: row.chatId, versionId: row.id, filesRevision: row.filesRevision, scopeId: row.id + ":original",
       maxPasses: SERVER_REPAIR_MAX_PASSES, history: { source: "observed_fixer_calls", finalize: [], consumed: [] },
-      startPolicy: { previewPolicy: "fidelity2", verificationPolicy: "standard", serverVerify: { run: false, reason: "design_preview_skip_verify" },
+      startPolicy: { stage: "design", verificationPolicy: "standard", serverVerify: { run: false, reason: "design_preview_skip_verify" },
         preview: { canStartPreview, hasBuildBreakingFindings }, postChecks: { willRunQualityGate: true, qualityGatePlanned: true, materializeImages: false } },
     } };
   }

@@ -443,7 +443,7 @@ export default function DashboardPage() {
 
     const result = await runVerifierPhase({
       ...baseParams(content),
-      buildSpec: { previewPolicy: "fidelity2" } as never,
+      buildSpec: { stage: "design" } as never,
     });
 
     expect(result.contentForVersion).toContain('import { toast } from "sonner"');
@@ -623,7 +623,7 @@ export default function Page() {
 
     const result = await runVerifierPhase({
       ...baseParams(route),
-      buildSpec: { previewPolicy: "fidelity2" } as never,
+      buildSpec: { stage: "design" } as never,
     });
 
     expect(result.contentForVersion).not.toContain('from "resend"');
@@ -857,7 +857,7 @@ describe("runVerifierPhase verifier-fixer RAG honesty (prod incident 2026-07-09)
 
     await runVerifierPhase({
       ...baseParams(PAGE),
-      buildSpec: { previewPolicy: "fidelity2" } as never,
+      buildSpec: { stage: "design" } as never,
       onProgress: (step, data) => progressEvents.push({ step, data }),
     });
 
@@ -933,7 +933,7 @@ describe("runVerifierPhase verifier-fixer RAG honesty (prod incident 2026-07-09)
 
     const result = await runVerifierPhase({
       ...baseParams(PAGE),
-      buildSpec: { previewPolicy: "fidelity2" } as never,
+      buildSpec: { stage: "design" } as never,
       runAutoFix: vi.fn().mockRejectedValueOnce(new Error("auto-fix unavailable")),
       onProgress: (step, data) => progressEvents.push({ step, data }),
     });
@@ -1383,7 +1383,7 @@ describe("runVerifierPhase first-pass LLM availability (C1 residual)", () => {
 
     const result = await runVerifierPhase({
       ...baseParams(CLEAN_PAGE),
-      buildSpec: { previewPolicy: "fidelity2" } as never,
+      buildSpec: { stage: "design" } as never,
       onProgress: (step, data) => progressEvents.push({ step, data }),
     });
 
@@ -1408,10 +1408,10 @@ describe("runVerifierPhase first-pass LLM availability (C1 residual)", () => {
     });
     // F2: receipt is advisory (preview may start). F3: any finding gates.
     expect(
-      classifyVerifierFindingSeverity(result.verifierBlockingFindings, "fidelity2"),
+      classifyVerifierFindingSeverity(result.verifierBlockingFindings, "design"),
     ).toBe("advisory");
     expect(
-      classifyVerifierFindingSeverity(result.verifierBlockingFindings, "fidelity3"),
+      classifyVerifierFindingSeverity(result.verifierBlockingFindings, "integrations"),
     ).toBe("blocking");
   });
 
@@ -1481,16 +1481,16 @@ describe("runVerifierPhase keeps the full blocker list for gating (C2)", () => {
 
     const result = await runVerifierPhase({
       ...baseParams(fencedFile("app/page.tsx", "export default function Page(){return <main />}")),
-      buildSpec: { previewPolicy: "fidelity2" } as never,
+      buildSpec: { stage: "design" } as never,
     });
 
     expect(result.verifierBlockingFindings).toHaveLength(6);
     expect(result.verifierBlockingFindings[5]).toEqual(residualBuildBreaker);
     expect(
-      classifyVerifierFindingSeverity(result.verifierBlockingFindings, "fidelity2"),
+      classifyVerifierFindingSeverity(result.verifierBlockingFindings, "design"),
     ).toBe("blocking");
     expect(
-      classifyVerifierFindingSeverity(result.verifierBlockingFindings.slice(0, 5), "fidelity2"),
+      classifyVerifierFindingSeverity(result.verifierBlockingFindings.slice(0, 5), "design"),
     ).toBe("advisory");
   });
 });

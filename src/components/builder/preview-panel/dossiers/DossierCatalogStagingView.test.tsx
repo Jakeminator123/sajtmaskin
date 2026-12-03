@@ -12,6 +12,7 @@ const stripeEntry: DossierCatalogEntry = {
   envVarCount: 1,
   envVars: [{ key: "STRIPE_SECRET_KEY", required: true }],
   requiresF3: true,
+  deferredInDesign: true,
   groupId: "commerce",
   groupLabel: "Betalning & handel",
 };
@@ -70,5 +71,65 @@ describe("DossierCatalogStagingView", () => {
     expect(screen.getByText("krävs för live")).toBeTruthy();
     expect(screen.queryByText("rekommenderad")).toBeNull();
     expect(screen.getByText(/Redan sparade nycklar ligger kvar/i)).toBeTruthy();
+  });
+
+  describe("next step in Design reads the real requirement, not the provider class", () => {
+    const base: Pick<
+      DossierCatalogEntry,
+      "envVarCount" | "envVars" | "groupId" | "groupLabel" | "summary"
+    > = { envVarCount: 0, envVars: [], groupId: "x", groupLabel: "X", summary: "x" };
+    const calcom: DossierCatalogEntry = {
+      ...base,
+      id: "calcom-booking",
+      label: "Cal.com-bokning",
+      capability: "booking",
+      class: "hard",
+      requiresF3: false,
+      deferredInDesign: false,
+    };
+    const gallery: DossierCatalogEntry = {
+      ...base,
+      id: "gallery-lightbox",
+      label: "Bildgalleri",
+      capability: "gallery-lightbox",
+      class: "soft",
+      requiresF3: false,
+      deferredInDesign: false,
+    };
+    const analytics: DossierCatalogEntry = {
+      ...base,
+      id: "vercel-analytics",
+      label: "Besöksstatistik",
+      capability: "analytics",
+      class: "hard",
+      requiresF3: false,
+      deferredInDesign: true,
+    };
+
+    it("a Kopplad block that lands directly (calcom-booking) gets no integration step", () => {
+      renderView({ entry: calcom, keyValues: {} });
+      expect(screen.queryByText(/Bygg integrationer/)).toBeNull();
+    });
+
+    it("a block with a real server build requirement points at Bygg integrationer", () => {
+      renderView();
+      expect(screen.getByText(/I Design visas en demo\. Kör "Bygg integrationer"/)).toBeTruthy();
+    });
+
+    it("a standalone block gets no integration step", () => {
+      renderView({ entry: gallery, keyValues: {} });
+      expect(screen.queryByText(/Bygg integrationer/)).toBeNull();
+    });
+
+    it("a block deferred in Design without server requirement says it lands in the integration step", () => {
+      renderView({ entry: analytics, keyValues: {} });
+      expect(screen.getByText(/Läggs in först när du kör "Bygg integrationer"/)).toBeTruthy();
+      expect(screen.queryByText(/I Design visas en demo/)).toBeNull();
+    });
+
+    it("shows no next step in Integrationer", () => {
+      renderView({ stage: "integrations" });
+      expect(screen.queryByText(/Bygg integrationer/)).toBeNull();
+    });
   });
 });

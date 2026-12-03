@@ -89,7 +89,7 @@ import {
 import { buildDossierIntegrationPlan } from "@/lib/gen/contract/provider-compatibility";
 import { detectProjectProviderEvidence } from "@/lib/gen/contract/project-provider-evidence";
 import { getPreGenerationContractsConfigFromManifest } from "@/lib/ai-models/load-manifest";
-import { deriveTier3BuildSpecForVersion } from "@/lib/integrations/tier3-readiness-gate";
+import { deriveTier3BuildSpecForVersion } from "@/lib/gen/verify/tier3-readiness";
 import {
   mapProviderKeysToDossierCapabilities,
   validateTier3Readiness,
@@ -398,7 +398,7 @@ async function buildDossierOverview(
       summarySv: entry.summarySv,
       complexity: entry.complexity,
       requiresF3: lifecycle.requiresF3,
-      mock: entry.mock,
+      ...(entry.demoDescription ? { demoDescription: entry.demoDescription } : {}),
       configured: selected.configured,
       dependencies: entry.dependencies ?? [],
       envVars: (entry.envVars ?? []).map((env) => ({

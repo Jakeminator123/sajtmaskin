@@ -39,7 +39,7 @@ function makePkg(): GenerationInputPackage {
       buildIntent: "website",
       changeScope: "full",
       contextPolicy: "standard",
-      previewPolicy: "fidelity2",
+      stage: "design",
     },
     resolvedScaffold: { id: "landing-page" },
     promptSize: {

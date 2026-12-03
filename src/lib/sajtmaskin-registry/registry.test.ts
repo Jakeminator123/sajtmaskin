@@ -7,6 +7,8 @@ import {
   buildRegistryItem,
   listRegistryItemNames,
 } from "./registry";
+import { REGISTRY_CHOICES } from "@/lib/openclaw/registry-choice";
+import { getRegistryDescriptor, seededItemNames } from "@/lib/shadcn/registry-descriptors";
 
 /**
  * Schema + self-containment guards for the @sajtmaskin registry (Fas 6).
@@ -147,5 +149,19 @@ describe("@sajtmaskin registry self-containment", () => {
         ).toBe(true);
       }
     }
+  });
+});
+
+describe("@sajtmaskin: register, val och deskriptor hålls ihop", () => {
+  it("varje egen post har ett registerval och en seed i deskriptorn, och tvärtom", () => {
+    const own = getRegistryDescriptor("@sajtmaskin");
+    expect(own).toBeDefined();
+    const items = [...listRegistryItemNames()].sort();
+    const choices = Object.keys(REGISTRY_CHOICES)
+      .map((id) => id.replace(/^@sajtmaskin\//, ""))
+      .sort();
+    const seeded = seededItemNames(own!).sort();
+    expect(choices).toEqual(items);
+    expect(seeded).toEqual(items);
   });
 });

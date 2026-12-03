@@ -24,10 +24,10 @@ import {
 // that the review is told about the stage at all, and only in the stage where
 // demo flows are the contract.
 describe("buildVerifierSystemPrompt", () => {
-  it.each([undefined, null, "fidelity2"])(
+  it.each([undefined, null, "design"])(
     "tells a design-stage review (%s) that labelled demo flows are expected",
-    (previewPolicy) => {
-      const prompt = buildVerifierSystemPrompt(previewPolicy);
+    (stage) => {
+      const prompt = buildVerifierSystemPrompt(stage);
       expect(prompt).toContain("Stage: DESIGN PREVIEW");
       expect(prompt).toContain("data-demo-only");
       // Real defects stay reportable in the same breath.
@@ -37,7 +37,7 @@ describe("buildVerifierSystemPrompt", () => {
   );
 
   it("keeps the integration-stage review strict", () => {
-    const prompt = buildVerifierSystemPrompt("fidelity3");
+    const prompt = buildVerifierSystemPrompt("integrations");
     expect(prompt).not.toContain("DESIGN PREVIEW");
     expect(prompt).not.toContain("data-demo-only");
     expect(prompt).toContain("navigation-placeholder-actions");
@@ -1214,7 +1214,7 @@ describe("suppressTier3StrippedImportFindings", () => {
         ],
         quality: [],
       },
-      { previewPolicy: "fidelity2" },
+      { stage: "design" },
     );
 
     expect(findings.blocking).toEqual([]);
@@ -1231,7 +1231,7 @@ describe("suppressTier3StrippedImportFindings", () => {
         ],
         quality: [],
       },
-      { previewPolicy: "fidelity2" },
+      { stage: "design" },
     );
 
     expect(findings.blocking).toEqual([]);
@@ -1249,7 +1249,7 @@ describe("suppressTier3StrippedImportFindings", () => {
         ],
         quality: [],
       },
-      { previewPolicy: "fidelity3" },
+      { stage: "integrations" },
     );
 
     expect(findings.blocking).toHaveLength(1);
@@ -1267,7 +1267,7 @@ describe("suppressTier3StrippedImportFindings", () => {
         ],
         quality: [],
       },
-      { previewPolicy: "fidelity2" },
+      { stage: "design" },
     );
 
     expect(findings.blocking).toHaveLength(1);
@@ -1285,7 +1285,7 @@ describe("suppressTier3StrippedImportFindings", () => {
         ],
         quality: [],
       },
-      { previewPolicy: "fidelity2" },
+      { stage: "design" },
     );
 
     // Dropping this wholesale would take the legitimate zod error with it.
@@ -1303,7 +1303,7 @@ describe("suppressTier3StrippedImportFindings", () => {
         ],
         quality: [],
       },
-      { previewPolicy: "fidelity2" },
+      { stage: "design" },
     );
 
     expect(findings.blocking).toHaveLength(1);

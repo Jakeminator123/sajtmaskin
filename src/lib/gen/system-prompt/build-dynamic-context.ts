@@ -131,7 +131,6 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
     preGenerationContracts,
     tier3BuildSpec,
     tier3ApprovedProviders,
-    componentPalette,
     designThemePreset,
     designReferences,
     customInstructions,
@@ -223,7 +222,9 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
     ...renderImportedRepoBlock(options.importedRepoMode, options.importedRepoContractContext),
   );
   parts.push(...renderCustomInstructionsBlock(customInstructions));
-  parts.push(...renderF2ContractBlock(buildSpec, options.mutedCapabilities));
+  parts.push(
+    ...renderF2ContractBlock(buildSpec, options.mutedCapabilities, options.builtSdkModules),
+  );
   parts.push(...renderBuildIntentBlock(intent));
   parts.push(...renderGenerationProfileBlock(buildSpec));
   parts.push(
@@ -283,7 +284,6 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
     ...renderToolkitBlock({
       resolvedScaffold,
       capabilityHints,
-      componentPalette,
       compact: compactFollowUpContext,
     }),
   );

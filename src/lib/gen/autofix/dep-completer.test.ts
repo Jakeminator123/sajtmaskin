@@ -16,6 +16,7 @@ import {
     markLockfileStaleInFiles,
     mergeMissingDependenciesIntoPackageJson,
     parseManifestDependencySpec,
+    RADIX_PRIMITIVE_RANGES,
     resolveCapabilityDependencies,
     resolveExportableVersion,
     resolveKnownVersion,
@@ -218,10 +219,9 @@ describe("dep-completer", () => {
     expect(KNOWN_PACKAGES["@stripe/stripe-js"]).not.toBe("latest");
   });
 
-  // Codex P1 (PR #422): dependency-handling change without regression coverage.
-  // Selecting the dashboard-charts capability must inject the VisActor package
-  // (pinned via KNOWN_PACKAGES, never falling through to `latest`).
-  it("injects @visactor/react-vchart when dashboard-charts is selected", () => {
+  // One chart stack (owner decision 2026-12-03): dashboard-charts ships Recharts,
+  // the baseline chart library, and no second chart package can be injected.
+  it("resolves dashboard-charts to the pinned Recharts baseline and never VisActor", () => {
     const dossierSelection = selectDossiersForRequest({
       requestedCapabilities: ["dashboard-charts"],
     });
@@ -230,11 +230,10 @@ describe("dep-completer", () => {
     );
 
     const deps = resolveCapabilityDependencies(["dashboard-charts"]);
-    expect(deps["@visactor/react-vchart"]).toBe(
-      KNOWN_PACKAGES["@visactor/react-vchart"],
-    );
-    expect(deps["@visactor/react-vchart"]).toBeDefined();
-    expect(deps["@visactor/react-vchart"]).not.toBe("latest");
+    expect(deps.recharts).toBeDefined();
+    expect(deps.recharts).not.toBe("latest");
+    expect(deps["@visactor/react-vchart"]).toBeUndefined();
+    expect(KNOWN_PACKAGES["@visactor/react-vchart"]).toBeUndefined();
   });
 
   // Dossier wave 1 (legacy import 2026-07-08): each new hard dossier's manifest
@@ -869,5 +868,53 @@ describe("imported template dependency completion + stale marker (req A1)", () =
       marked.find((f) => f.path === "package.json")!.content,
     ) as { dependencies?: Record<string, string> };
     expect(pkg.dependencies?.zod).toBeTruthy();
+  });
+});
+
+describe("individual Radix primitive ranges", () => {
+  // Every primitive the unified `radix-ui` package depends on must resolve to a
+  // range that admits the version radix-ui itself ships: a blanket `^1` asked
+  // npm for dropdown-menu/select 1.x, which are 2.x lines.
+  const radixManifest = JSON.parse(
+    readFileSync(resolve(process.cwd(), "node_modules/radix-ui/package.json"), "utf8"),
+  ) as { dependencies: Record<string, string> };
+
+  function admits(range: string, version: string): boolean {
+    const [rMajor, rMinor, rPatch] = range.replace(/^\^/, "").split(".").map(Number);
+    const [vMajor, vMinor, vPatch] = version.split(".").map(Number);
+    if (rMajor !== vMajor) return false;
+    if (rMajor > 0) return true;
+    if (rMinor === undefined) return true;
+    if (rMinor !== vMinor) return false;
+    return rMinor > 0 || rPatch === undefined || rPatch === vPatch;
+  }
+
+  it("admits the exact versions radix-ui depends on", () => {
+    const primitives = Object.entries(radixManifest.dependencies).filter(([name]) =>
+      name.startsWith("@radix-ui/react-"),
+    );
+    expect(primitives.length).toBeGreaterThan(20);
+    const mismatches = primitives
+      .filter(([name, version]) => !admits(resolveKnownVersion(name)!, version))
+      .map(([name, version]) => `${name}: ${resolveKnownVersion(name)} vs radix-ui ${version}`);
+    expect(mismatches).toEqual([]);
+  });
+
+  it("keeps the explicit table to non-1.x lines", () => {
+    for (const range of Object.values(RADIX_PRIMITIVE_RANGES)) {
+      expect(range).not.toBe("^1");
+    }
+    expect(resolveKnownVersion("@radix-ui/react-dropdown-menu")).toBe("^2");
+    expect(resolveKnownVersion("@radix-ui/react-dialog")).toBe("^1");
+  });
+});
+
+describe("autoprefixer is not a built-in", () => {
+  // The baseline ships no autoprefixer (Tailwind v4), so an explicit import
+  // must be pinned or the VM build fails with "Module not found".
+  it("pins an explicit autoprefixer import", () => {
+    expect(isBuiltinPackage("autoprefixer")).toBe(false);
+    const result = runDepCompleter('import autoprefixer from "autoprefixer";\n');
+    expect(result.dependencies.autoprefixer).toBe(KNOWN_PACKAGES.autoprefixer);
   });
 });

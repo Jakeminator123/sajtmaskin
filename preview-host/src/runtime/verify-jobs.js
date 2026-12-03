@@ -22,6 +22,7 @@ const {
 const { writeFilesIntoWorkspace } = require("./workspace-files.js");
 const {
   dependencyFingerprint,
+  installMetrics,
   isNoSpaceInstallFailure,
   resolveInstallCommand,
   runInstallCommandWithFallback,
@@ -189,6 +190,7 @@ async function runVerifyJobInMachine(params) {
     await guest.putWorkspace(workspace, prepareGuestFiles(filesJson));
     const install = resolveInstallCommand(filesJson);
     const fingerprint = dependencyFingerprint(filesJson);
+    const installStartedAtMs = Date.now();
     let shared = { reused: false, reason: "lockfile_stale" };
     if (!install.lockfileStale) {
       const seeded = await guest
@@ -218,7 +220,7 @@ async function runVerifyJobInMachine(params) {
       installResult = {
         passed: true,
         exitCode: 0,
-        durationMs: 0,
+        ...installMetrics("workspace-reuse", installStartedAtMs, "live"),
         output: "Dependency fingerprint matched; copied project-local node_modules and skipped install.",
         usedFallback: false,
         peerConflictDetected: false,
@@ -229,7 +231,9 @@ async function runVerifyJobInMachine(params) {
         installResult = {
           passed: true,
           exitCode: 0,
-          durationMs: 0,
+          // Wall clock of the whole guest step (seed attempt + install), not
+          // the 0 ms this lane used to report after a real install.
+          ...installMetrics(outcome.installType ?? "cold-install", installStartedAtMs, outcome.seededFrom ?? null),
           output: outcome.installOutput || install.successLabel,
           usedFallback: outcome.usedFallback === true,
           peerConflictDetected: outcome.peerConflictDetected === true,
@@ -239,7 +243,7 @@ async function runVerifyJobInMachine(params) {
         installResult = {
           passed: false,
           exitCode: diagnostics?.exitCode ?? 1,
-          durationMs: 0,
+          ...installMetrics("cold-install", installStartedAtMs),
           output: error instanceof Error ? error.message : "Install failed in guest.",
           failureReason: diagnostics?.failureReason ?? null,
           usedFallback: false,
@@ -255,6 +259,8 @@ async function runVerifyJobInMachine(params) {
       passed: installResult.passed,
       exitCode: installResult.exitCode,
       durationMs: installResult.durationMs,
+      installType: installResult.installType,
+      seededFrom: installResult.seededFrom ?? null,
       repairable: installResult.passed ? false : !installDiskFull,
       failureKind: installResult.passed ? null : installDiskFull ? "tooling" : "code",
       output: installResult.passed
@@ -364,6 +370,7 @@ async function runVerifyJob(params) {
       // the verify lane (Bugbot finding 2): reusing the live workspace's
       // node_modules on a fingerprint match would inherit the same
       // not-yet-reconciled tree and skip the one corrective install.
+      const installStartedAtMs = Date.now();
       const shareNodeModulesResult = install.lockfileStale
         ? { reused: false, reason: "lockfile_stale" }
         : tryShareNodeModules({
@@ -396,12 +403,15 @@ async function runVerifyJob(params) {
         ? {
             passed: true,
             exitCode: 0,
-            durationMs: 0,
+            ...installMetrics("workspace-reuse", installStartedAtMs, "live"),
             output: "Dependency fingerprint matched; copied project-local node_modules and skipped install.",
             usedFallback: false,
             peerConflictDetected: false,
           }
-        : await verifyInstallRunner(workspaceDir, install);
+        : {
+            ...(await verifyInstallRunner(workspaceDir, install)),
+            ...installMetrics("cold-install", installStartedAtMs),
+          };
       // A disk-full install is a host problem, not a defect in the generated
       // project. Marking it `code`/repairable (the default for a failed check)
       // sent the app's repair loop off to "fix" `npm error code ENOSPC` in the
@@ -415,6 +425,8 @@ async function runVerifyJob(params) {
           passed: installResult.passed,
           exitCode: installResult.exitCode,
           durationMs: installResult.durationMs,
+          installType: installResult.installType,
+          seededFrom: installResult.seededFrom ?? null,
           repairable: installResult.passed ? false : !installDiskFull,
           failureKind: installResult.passed ? null : installDiskFull ? "tooling" : "code",
           output:

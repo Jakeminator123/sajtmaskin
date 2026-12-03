@@ -19,6 +19,9 @@ COPY lib ./lib
 COPY scripts ./scripts
 
 # Warm layer: the baseline dependency set every generated project starts from.
+# `warm/package.json` is GENERATED from the scaffold baseline
+# (`npm run preview-warm:write` in the repo root) and is byte-identical to the
+# package.json the host sends for a project without extra dependencies.
 # `write-warm-state.cjs` stamps the fingerprint of the baseline package.json
 # BEFORE install so a project whose package.json is byte-identical can copy
 # node_modules instead of installing; the populated npm cache serves every

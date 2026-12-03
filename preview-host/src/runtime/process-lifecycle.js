@@ -1260,6 +1260,7 @@ async function bootRuntimeForSession(session, options = {}) {
     delete stored.usedLegacyPeerDeps;
     delete stored.peerConflictDetected;
     delete stored.installKind;
+    delete stored.installMetrics;
     delete stored.dependencyFingerprint;
     stored.updatedAt = nowIso();
   });
@@ -1354,6 +1355,14 @@ async function bootRuntimeForSession(session, options = {}) {
           stored.installKind = installOutcome.installKind;
         } else if (installOutcome && installOutcome.skipped === true) {
           stored.installKind = "skipped";
+        }
+        if (installOutcome && typeof installOutcome.installType === "string") {
+          stored.installMetrics = {
+            installType: installOutcome.installType,
+            durationMs:
+              typeof installOutcome.durationMs === "number" ? installOutcome.durationMs : null,
+            seededFrom: installOutcome.seededFrom ?? null,
+          };
         }
         if (
           installOutcome &&

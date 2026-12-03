@@ -403,9 +403,9 @@ export function PolicyGuide({ sheet }: { sheet: Pick<InitSheet, "policies" | "sc
       <h4>Vilka kontroller en körning får</h4>
       <p>
         {policies.verification.map((p, i) => (
-          <span key={p.previewPolicy}>
+          <span key={p.stage}>
             {i > 0 && " · "}
-            <code>{p.previewPolicy}</code> → <strong>{p.policy}</strong>
+            <code>{p.stage}</code> → <strong>{p.policy}</strong>
           </span>
         ))}{" "}
         vid init. F3 avser integrationsfasen. Ord som ”strict” i en beställning väljer inte ensamma

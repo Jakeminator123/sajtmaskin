@@ -53,8 +53,6 @@ import {
   isExplicitArmedFollowupOrder,
   isReadOnlyComposerRequest,
 } from "@/lib/builder/composer-route";
-import { registryAdviceKind } from "@/lib/openclaw/registry-advice";
-import { readRegistryAdviceHeader } from "@/lib/openclaw/registry-advice-receipt";
 import { resolveAgentActionConsent } from "@/lib/openclaw/agent-action-consent";
 import { isPostBuildDigestTurn } from "@/lib/openclaw/agent-message-kind";
 import { describeRejectedPostBuildAction, rejectPostBuildAction } from "@/lib/openclaw/post-build-digest";
@@ -226,8 +224,6 @@ export function useOpenClawChat() {
         return;
       }
       const readTask = options?.internal ? options.readTask : resolveOpenClawReadTask(trimmed, options?.readTask);
-      const registryAdvice = options?.internal ? null : registryAdviceKind(trimmed);
-      const readOnlyRegistryAdvice = Boolean(registryAdvice);
       const buildRestricted = !options?.internal &&
         (Boolean(readTask) || options?.restrictBuild === true || isReadOnlyComposerRequest(trimmed));
       // Ett stopp gäller oavsett befogenhet: det återkallar också ett pågående
@@ -409,7 +405,6 @@ export function useOpenClawChat() {
       );
 
       let accumulated = "";
-      let registryStream = "";
       let streamSucceeded = false;
       let dispatchAccepted = false;
       try {
@@ -418,7 +413,6 @@ export function useOpenClawChat() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             messages: apiMessages,
-            ...(registryAdvice === "compare" && { assistantMessageId: placeholderId }),
             ...(options?.alinaVoice || (live.avatarMode && (turn.scopeKey === "/alina/chatt" || process.env.NODE_ENV === "development"))
               ? { alinaVoice: true } : {}),
             context: clientContext,
@@ -530,10 +524,6 @@ export function useOpenClawChat() {
           if (voice) {
             voiceResponse += event.text;
             accumulated = splitAlinaSpeech(voiceResponse).full;
-            if (readOnlyRegistryAdvice) accumulated = parseOpenClawMessage(accumulated).visibleContent;
-          } else if (readOnlyRegistryAdvice) {
-            registryStream += event.text;
-            accumulated = parseOpenClawMessage(registryStream).visibleContent;
           } else accumulated += event.text;
           updateAssistantMessage(placeholderId, accumulated);
         });
@@ -571,15 +561,6 @@ export function useOpenClawChat() {
             updateAssistantMessage(placeholderId, accumulated);
           }
           streamSucceeded = true;
-          if (registryAdvice === "compare" && streamSummary.sawDoneMarker) {
-            const verifiedRegistryChoices = readRegistryAdviceHeader(res.headers);
-            if (verifiedRegistryChoices) {
-              useOpenClawStore.setState(({ messages }) => ({
-                messages: messages.map((message) => message.id === placeholderId
-                  ? { ...message, verifiedRegistryChoices } : message),
-              }));
-            }
-          }
         }
 
         const parsedEnd = parseOpenClawMessage(accumulated);

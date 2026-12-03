@@ -1,19 +1,15 @@
 import { NextResponse } from "next/server";
 import {
   getRegistryBaseUrl,
-  LEGACY_STYLE_DEFAULT,
   resolveRegistryStyle,
 } from "@/lib/shadcn/registry-url";
 
 export const runtime = "nodejs";
 export const revalidate = 300;
 
-function buildRegistryItemUrl(name: string, style?: string, source: "official" | "legacy" = "official"): string {
+function buildRegistryItemUrl(name: string, style?: string): string {
   const baseUrl = getRegistryBaseUrl();
-  const resolvedStyle =
-    source === "legacy"
-      ? (style?.trim() || LEGACY_STYLE_DEFAULT)
-      : resolveRegistryStyle(style, baseUrl);
+  const resolvedStyle = resolveRegistryStyle(style, baseUrl);
   return `${baseUrl}/r/styles/${encodeURIComponent(resolvedStyle)}/${encodeURIComponent(
     name,
   )}.json`;
@@ -29,24 +25,17 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const name = searchParams.get("name")?.trim();
   const style = searchParams.get("style")?.trim() || undefined;
-  const force = searchParams.get("force") === "1";
-  const source = (searchParams.get("source")?.trim() || "official") as
-    | "official"
-    | "legacy";
 
   if (!name) {
     return NextResponse.json({ error: "name is required" }, { status: 400 });
   }
 
-  const url = buildRegistryItemUrl(name, style, source);
+  // No `force` bypass for public callers: upstream is read through the
+  // five-minute fetch cache.
+  const url = buildRegistryItemUrl(name, style);
   let response: Response;
   try {
-    response = await fetch(
-      url,
-      force
-        ? { headers: buildRegistryHeaders(), cache: "no-store" }
-        : { headers: buildRegistryHeaders(), next: { revalidate } },
-    );
+    response = await fetch(url, { headers: buildRegistryHeaders(), next: { revalidate } });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Network error";
     return NextResponse.json(

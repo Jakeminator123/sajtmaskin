@@ -1,6 +1,7 @@
 import { classifyAgentMessage, type AgentMessageKindInput } from "./agent-message-kind";
 import { acceptedRegistryChoiceSchema, registryCustomerRequestSchema, type AcceptedRegistryChoice } from "./registry-choice";
 import { verifiedRegistryChoicesSchema, type VerifiedRegistryChoices } from "./registry-advice-receipt";
+import { acceptedRegistryReferenceSchema, type AcceptedRegistryReference } from "./component-proposal";
 
 /** Suggested engineering references. The engine resolves available catalog entries. */
 export interface AgentBuildReferences {
@@ -18,6 +19,8 @@ export interface AgentBuildOrder {
   registryChoice?: AcceptedRegistryChoice;
   registryAdviceReceipt?: VerifiedRegistryChoices;
   registryCustomerRequest?: string;
+  /** Ett valt referensblock. Motorn hämtar källan på servern. */
+  registryReference?: AcceptedRegistryReference;
 }
 
 export const AGENT_BUILD_ORDER_PART = "sajtagent-build-order";
@@ -73,12 +76,18 @@ export function parseAgentBuildOrder(value: unknown): AgentBuildOrder | null {
     ? undefined
     : registryCustomerRequestSchema.safeParse(source.registryCustomerRequest);
   if (registryCustomerRequest?.success === false) return null;
+  const registryReference = source.registryReference === undefined
+    ? undefined
+    : acceptedRegistryReferenceSchema.safeParse(source.registryReference);
+  // Ett val är antingen en verifierad installation eller en referens, aldrig båda.
+  if (registryReference?.success === false || (registryReference && registryChoice)) return null;
   return {
     originalCustomerPrompt, agentCustomerTurnId, agentActionId,
     ...(references && { references }),
     ...(registryChoice?.success && { registryChoice: registryChoice.data }),
     ...(registryAdviceReceipt?.success && { registryAdviceReceipt: registryAdviceReceipt.data }),
     ...(registryCustomerRequest?.success && { registryCustomerRequest: registryCustomerRequest.data }),
+    ...(registryReference?.success && { registryReference: registryReference.data }),
   };
 }
 

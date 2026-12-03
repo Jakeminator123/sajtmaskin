@@ -82,22 +82,6 @@ def class_description(klass: str, *, projection: dict[str, Any] | None = None) -
     return f"{display_label}: {hint}" if hint else display_label
 
 
-def mock_label(mock: str | None, *, projection: dict[str, Any] | None = None) -> str:
-    """Svensk etikett för demoläget (`mock`), tekniskt värde i parentes.
-    Utelämnat fält räknas som `none`, precis som i runtime.
-
-    Läses ur projektionens ``labelsSv.mock``. Saknas etikett → rått värde.
-    """
-    value = (mock or "none").strip() or "none"
-    vocab = _labels_sv_vocab(projection).get("mock")
-    label = ""
-    if isinstance(vocab, dict):
-        label = _axis_label(vocab.get(value))
-    if not label:
-        return str(value)
-    return f"{label} ({value})"
-
-
 def _requires_f3_from_manifest(manifest: dict[str, Any]) -> bool:
     """Lokal draft-regel för OSPARADE manifest-utkast som ännu inte finns i
     projektionen. Speglar ``dossierRequiresF3()`` i types.ts (build-nyckel

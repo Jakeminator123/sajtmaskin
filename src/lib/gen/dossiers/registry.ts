@@ -129,7 +129,7 @@ function loadEntry(klass: DossierClass, id: string): DossierEntry | null {
     sourceRepoUrl: data.sourceRepoUrl,
     notes: data.notes,
     promptInstructionMode: data.promptInstructionMode,
-    mock: data.mock,
+    demoDescription: data.demoDescription,
   };
   _entryCache.set(cacheKey, { mtimeMs: mtime, value: entry });
   return entry;

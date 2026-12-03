@@ -1,5 +1,5 @@
 import type { CodeFile } from "../parser";
-import type { BuildSpecPreviewPolicy, BuildSpecVerificationPolicy } from "../build-spec";
+import type { BuildSpecVerificationPolicy } from "../build-spec";
 import { logPreviewLifecycleTelemetry } from "@/lib/gen/preview/lifecycle-telemetry";
 import {
   buildPreviewEnvLocalContents,
@@ -488,7 +488,7 @@ export type StartPreviewSessionOptions = {
   preparedEnvLocalContents?: string;
   chatId?: string | null;
   previewMode?: PreviewSessionMode;
-  previewPolicy?: BuildSpecPreviewPolicy | null;
+  stage?: PreviewLifecycleStage | null;
   verificationPolicy?: BuildSpecVerificationPolicy | null;
   /**
    * Ignore any resumable preview session and build a fresh VM.

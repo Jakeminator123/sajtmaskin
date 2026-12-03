@@ -76,28 +76,6 @@ Alla tre agentmål har normalt `session_status` som enda tillåtna gatewayverkty
 Sajtmaskin verkställer snabbändringar, byggen och reparationer genom sina
 versionshanterade byggkommandon och chattens befogenheter.
 
-## Registerpilot
-
-En gateway avsedd för Preview kan aktivera de skrivskyddade verktygen
-`shadcn__search_registry` och `shadcn__read_registry_item` för Sajtagenten.
-Sätt `SAJTAGENT_SHADCN_MCP_URL` till Preview-appens
-`/api/openclaw/registry-mcp` och samma separata
-`SAJTAGENT_SHADCN_MCP_TOKEN` i gatewayns och Preview-appens servermiljöer.
-Gatewayn skickar token som Bearer över Streamable HTTP. Alinas profil har
-fortsatt enbart `session_status`. [OpenClaws MCP-klient](https://docs.openclaw.ai/tools/mcp).
-
-OpenClaw kan visa shadcn-verktygen direkt eller skjuta upp dem. Vid uppskjuten
-upptäckt använder agenten `tool_search` för det bokstavliga verktygsnamnet,
-exempelvis `shadcn__search_registry`, och anropar verktygets ID med kundens
-ämne. Verktygskatalogens söksvar gäller tillgängliga verktyg. Registersökningens
-`items` och `unavailableRegistries` visar vad som hittades och vilka register
-som inte kunde nås.
-
-1. Kör `openclaw mcp probe shadcn` i pilotgatewayns miljö. Kontrollera att den listar två verktyg.
-2. Skriv ”Visa två menyblock för en kvällskrog och föreslå ett typsnitt” i den vanliga byggarchatten. Appens `[shadcn/mcp]`-logg ska visa en sökning och en läsning av var och en av de två föreslagna posterna. Kontrollera mobil- och datorbeskrivningen och eventuella förhandsbilder.
-3. Skriv ”Nej tack, jag avstår båda”. Kontrollera att antalet sajtversioner är oförändrat efter båda turerna.
-4. Prova med det officiella registret otillgängligt i en isolerad pilot. Kontrollera att agenten faktiskt anropar sökverktyget och att `unavailableRegistries` innehåller `@shadcn`. Agenten ska kunna beskriva en lokal lösning och versionsantalet ska vara oförändrat.
-
 ## Dashboard-inloggning
 
 Control UI är publikt nåbar. Inloggning är **token + engångsgodkännande av

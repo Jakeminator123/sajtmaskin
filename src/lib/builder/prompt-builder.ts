@@ -10,11 +10,8 @@ import { buildApprovedPlanExecutionPrompt } from "@/lib/gen/plan/review";
 
 export type PromptSourceKind =
   | "inline"
-  | "shadcn-block"
-  | "shadcn-component"
   | "shadcn-item"
   | "approved-plan"
-  | "page-block"
   | "autofix";
 
 export type PromptSourceMeta = {
@@ -26,18 +23,6 @@ export type PromptSourceMeta = {
 export type InlinePromptSource = {
   kind: "inline";
   message: string;
-};
-
-export type ShadcnPromptSource = {
-  kind: "shadcn-block" | "shadcn-component";
-  registryItem: ShadcnRegistryItem;
-  style?: string;
-  displayName?: string;
-  description?: string;
-  dependencyItems?: ShadcnRegistryItem[];
-  placement?: PlacementOption;
-  detectedSections?: DetectedSection[];
-  existingUiComponents?: string[];
 };
 
 export type ApprovedPlanPromptSource = {
@@ -74,22 +59,10 @@ export type ShadcnItemPromptSource = {
   detectedSections?: DetectedSection[];
 };
 
-/** Generellt sajtblock från Visual Composer (ej AI-elements). */
-export type PageBlockPromptSource = {
-  kind: "page-block";
-  label: string;
-  description?: string;
-  implementationPrompt: string;
-  placement?: PlacementOption;
-  detectedSections?: DetectedSection[];
-};
-
 export type PromptSource =
   | InlinePromptSource
-  | ShadcnPromptSource
   | ShadcnItemPromptSource
-  | ApprovedPlanPromptSource
-  | PageBlockPromptSource;
+  | ApprovedPlanPromptSource;
 
 export type PromptEnvelopeOptions = {
   placementLabel?: string;
@@ -291,68 +264,6 @@ export function buildPromptSourceMessage(
         },
       };
 
-    case "shadcn-block": {
-      const title = source.displayName || source.registryItem.name || "Block";
-      const depsLabel = formatDependencySuffix(source.registryItem.registryDependencies);
-      const technicalPrompt = buildShadcnBlockPrompt(source.registryItem, {
-        style: source.style,
-        displayName: source.displayName,
-        description: source.description,
-        dependencyItems: source.dependencyItems,
-        placement: source.placement,
-        detectedSections: source.detectedSections,
-        existingUiComponents: source.existingUiComponents,
-      });
-      return {
-        title,
-        depsLabel,
-        message: wrapPlacementMessage(
-          "UI‑element (block)",
-          title,
-          depsLabel,
-          technicalPrompt,
-          source.placement,
-          options,
-        ),
-        meta: {
-          sourceKind: "shadcn-block",
-          isTechnical: true,
-          preservePayload: true,
-        },
-      };
-    }
-
-    case "shadcn-component": {
-      const title = source.displayName || source.registryItem.name || "Komponent";
-      const depsLabel = formatDependencySuffix(source.registryItem.registryDependencies);
-      const technicalPrompt = buildShadcnComponentPrompt(source.registryItem, {
-        style: source.style,
-        displayName: source.displayName,
-        description: source.description,
-        dependencyItems: source.dependencyItems,
-        placement: source.placement,
-        detectedSections: source.detectedSections,
-        existingUiComponents: source.existingUiComponents,
-      });
-      return {
-        title,
-        depsLabel,
-        message: wrapPlacementMessage(
-          "UI‑element (komponent)",
-          title,
-          depsLabel,
-          technicalPrompt,
-          source.placement,
-          options,
-        ),
-        meta: {
-          sourceKind: "shadcn-component",
-          isTechnical: true,
-          preservePayload: true,
-        },
-      };
-    }
-
     case "shadcn-item": {
       // Titeln och dependency-suffixen ligger i det yttre placement-kuvertet,
       // alltså måste samma community-metadata-hygien gälla där som i
@@ -400,39 +311,6 @@ export function buildPromptSourceMessage(
         ),
         meta: {
           sourceKind: "shadcn-item",
-          isTechnical: true,
-          preservePayload: true,
-        },
-      };
-    }
-
-    case "page-block": {
-      const depsLabel = "";
-      const body = [
-        source.description?.trim() ? `Beskrivning: ${source.description.trim()}` : null,
-        "",
-        "Implementera följande på landningssidan (föredra `app/page.tsx` om den finns):",
-        source.implementationPrompt.trim(),
-        "",
-        "Behåll befintlig Tailwind-tema, typografi och komponentstil.",
-        "Gör inga onödiga beroenden — använd bara React, Next.js App Router och befintliga UI-mönster.",
-      ]
-        .filter(Boolean)
-        .join("\n");
-
-      return {
-        title: source.label,
-        depsLabel,
-        message: wrapPlacementMessage(
-          "sajtsektion (composer)",
-          source.label,
-          depsLabel,
-          body,
-          source.placement,
-          options,
-        ),
-        meta: {
-          sourceKind: "page-block",
           isTechnical: true,
           preservePayload: true,
         },

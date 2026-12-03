@@ -1,14 +1,16 @@
 /**
- * Community registry index (shadcnblocks)
- * ======================================
+ * Community registry index
+ * ========================
  *
- * Publikt index: `GET https://www.shadcnblocks.com/r/registry.json`
- * (ingen API-nyckel). Stripping av `files` + server-side sök/paginering så
- * klienten aldrig får ~1800 råa poster. Item-hydrering (Pro) ägs av
- * `community-registry-fetch.ts` + `/api/shadcn/community/item`.
+ * Fetches and caches the published index of every descriptor that declares
+ * `index` (today `@shadcnblocks`: `/r/registry.json`, ~1 800 entries, public).
+ * Strips `files`, and serves server-side search/pagination so the client never
+ * receives the raw index. Index URL and auth come from the descriptor
+ * (`registry-descriptors.ts`); item hydration is `readRegistryItemSource`.
  */
 
 import { buildCommunityRegistryRequest } from "@/lib/shadcn/community-registry-fetch";
+import { getRegistryDescriptor } from "@/lib/shadcn/registry-descriptors";
 import {
   SHADCNBLOCKS_NAMESPACE,
   categoryFromCommunityName,
@@ -21,8 +23,6 @@ import {
 
 export {
   SHADCNBLOCKS_NAMESPACE,
-  FEATURED_SHADCNBLOCKS,
-  featuredShadcnblockNames,
   categoryFromCommunityName,
   categoryLabelSv,
 } from "@/lib/shadcn/community-registry-catalog";
@@ -31,28 +31,12 @@ export type {
   CommunityIndexCategory,
   CommunityIndexQuery,
   CommunityIndexPage,
-  FeaturedShadcnblockId,
 } from "@/lib/shadcn/community-registry-catalog";
-
-export const SHADCNBLOCKS_INDEX_URL = "https://www.shadcnblocks.com/r/registry.json";
 
 const INDEX_TIMEOUT_MS = 12_000;
 const INDEX_CACHE_TTL_MS = 2 * 60 * 60 * 1000; // 2 h
 const DEFAULT_PAGE_LIMIT = 24;
 const MAX_PAGE_LIMIT = 48;
-/** `names=` skips pagination — keep the list at featured-set scale. */
-export const MAX_COMMUNITY_INDEX_NAMES = 32;
-
-/** Trim, drop empties, and cap `names=` so featured resolve cannot dump the index. */
-export function capCommunityIndexNames(names: string[] | undefined): string[] | undefined {
-  if (!names?.length) return undefined;
-  const capped = names
-    .map((name) => name.trim())
-    .filter(Boolean)
-    .slice(0, MAX_COMMUNITY_INDEX_NAMES);
-  return capped.length > 0 ? capped : undefined;
-}
-
 type RawIndexItem = {
   name?: unknown;
   type?: unknown;
@@ -66,7 +50,7 @@ type CachedIndex = {
   items: CommunityIndexItem[];
 };
 
-let memoryCache: CachedIndex | null = null;
+const memoryCache = new Map<string, CachedIndex>();
 
 export function normalizeCommunityIndexItem(raw: RawIndexItem): CommunityIndexItem | null {
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
@@ -155,10 +139,6 @@ export function filterCommunityIndexItems(
       return hay.includes(q);
     });
   }
-  if (query.names && query.names.length > 0) {
-    const wanted = new Set(query.names.map((n) => n.trim().toLowerCase()).filter(Boolean));
-    filtered = filtered.filter((item) => wanted.has(item.name.toLowerCase()));
-  }
   return filtered;
 }
 
@@ -181,15 +161,17 @@ export function paginateCommunityIndexItems(
 }
 
 export function clearCommunityRegistryIndexCache(): void {
-  memoryCache = null;
+  memoryCache.clear();
 }
 
-async function fetchRemoteIndex(): Promise<CommunityIndexItem[]> {
-  const request = buildCommunityRegistryRequest(SHADCNBLOCKS_INDEX_URL, {
+async function fetchRemoteIndex(namespace: string): Promise<CommunityIndexItem[]> {
+  const index = getRegistryDescriptor(namespace)?.index;
+  if (!index) throw new Error(`Registry ${namespace} publishes no index`);
+  // The index is public; the descriptor's own key may still be attached
+  // (same host), never another registry's.
+  const request = buildCommunityRegistryRequest(index.url, {
     signal: AbortSignal.timeout(INDEX_TIMEOUT_MS),
   });
-  // Index is public — do not require auth. buildCommunityRegistryRequest may
-  // still attach Bearer when the key is set; that is fine for www.
   const response = await fetch(request.url, request.init);
   if (!response.ok) {
     throw new Error(`Community registry index HTTP ${response.status}`);
@@ -198,14 +180,17 @@ async function fetchRemoteIndex(): Promise<CommunityIndexItem[]> {
   return parseCommunityRegistryIndex(payload);
 }
 
-export async function getCommunityRegistryIndexItems(options?: {
-  force?: boolean;
-}): Promise<CommunityIndexItem[]> {
-  if (!options?.force && memoryCache && Date.now() - memoryCache.fetchedAt < INDEX_CACHE_TTL_MS) {
-    return memoryCache.items;
+/** Cached (2 h) published index of a descriptor registry. Throws on failure. */
+export async function getRegistryIndexItems(
+  namespace: string,
+  options?: { force?: boolean },
+): Promise<CommunityIndexItem[]> {
+  const cached = memoryCache.get(namespace);
+  if (!options?.force && cached && Date.now() - cached.fetchedAt < INDEX_CACHE_TTL_MS) {
+    return cached.items;
   }
-  const items = await fetchRemoteIndex();
-  memoryCache = { fetchedAt: Date.now(), items };
+  const items = await fetchRemoteIndex(namespace);
+  memoryCache.set(namespace, { fetchedAt: Date.now(), items });
   return items;
 }
 
@@ -213,24 +198,12 @@ export async function queryCommunityRegistryIndex(
   query: CommunityIndexQuery = {},
   options?: { force?: boolean },
 ): Promise<CommunityIndexPage> {
-  const names = capCommunityIndexNames(query.names);
-  const boundedQuery = names ? { ...query, names } : { ...query, names: undefined };
-  const all = await getCommunityRegistryIndexItems(options);
-  const filtered = filterCommunityIndexItems(all, boundedQuery);
-  // When resolving an explicit name list (featured cards), return those rows
-  // without pagination — callers expect the full featured set (≤ cap).
-  if (names && names.length > 0) {
-    return {
-      namespace: SHADCNBLOCKS_NAMESPACE,
-      total: filtered.length,
-      categories: buildCategories(all),
-      items: filtered,
-      nextCursor: null,
-    };
-  }
+  const namespace = query.namespace ?? SHADCNBLOCKS_NAMESPACE;
+  const all = await getRegistryIndexItems(namespace, options);
+  const filtered = filterCommunityIndexItems(all, query);
   const page = paginateCommunityIndexItems(filtered, query);
   return {
-    namespace: SHADCNBLOCKS_NAMESPACE,
+    namespace,
     total: page.total,
     categories: buildCategories(all),
     items: page.items,

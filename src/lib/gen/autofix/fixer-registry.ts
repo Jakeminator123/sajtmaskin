@@ -175,7 +175,7 @@ export const FIXER_REGISTRY: readonly FixerRegistryEntry[] = [
     triggers: ["import from tier-3 SDK in F2"],
     status: "active",
     ownerPhase: "pre-syntax",
-    notes: "Active when previewPolicy !== 'fidelity3'.",
+    notes: "Active when stage !== 'integrations'.",
   },
   {
     id: "import-validator",

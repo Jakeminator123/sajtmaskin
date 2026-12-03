@@ -20,6 +20,7 @@ import type { OrchestrationContract } from "@/lib/gen/orchestration-contract";
 import type { ScaffoldManifest } from "@/lib/gen/scaffolds";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { isEnvArtifactPath } from "@/lib/integrations/stub-env-filter";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { mergeVersionFilesWithWarnings } from "@/lib/gen/version-file-merge";
 import type { CanonicalModelId } from "@/lib/models/catalog";
 import type { RoutePlan } from "@/lib/gen/route-plan";
@@ -216,7 +217,8 @@ export async function runPreflightPhase(params: {
       chatId,
       resolvedTier,
       partialFileIssues: issues,
-      previewPolicy: buildSpec?.previewPolicy,
+      stage: buildSpec?.stage,
+      builtSdkModules: collectBuiltTier3SdkModules(previousFiles ?? []),
       repairLedger,
       repairScopeId,
     });
@@ -304,7 +306,7 @@ export async function runPreflightPhase(params: {
   }
 
   const envLifecycleStage: "design" | "integrations" =
-    buildSpec?.previewPolicy === "fidelity3" ? "integrations" : "design";
+    buildSpec?.stage === "integrations" ? "integrations" : "design";
   // This scope owns both persisted env artifacts: the visible `env.example`
   // and the pipeline-authored `.env.local` needed by preflight verification.
   // Follow-up rounds often have an empty this-round dossier pick (visual
@@ -446,7 +448,8 @@ export async function runPreflightPhase(params: {
       chatId,
       resolvedTier,
       partialFileIssues,
-      previewPolicy: buildSpec?.previewPolicy,
+      stage: buildSpec?.stage,
+      builtSdkModules: collectBuiltTier3SdkModules(previousFiles ?? []),
       repairLedger,
       repairScopeId,
     });

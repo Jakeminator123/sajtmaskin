@@ -121,7 +121,7 @@ const initialize = (finalize: ServerFinalizeBootstrap["finalize"] = [], material
   state.version.chatId, { id: state.version.id, chat_id: state.version.chatId, files_revision: state.version.filesRevision, edit_kind: null }, {
     source: "trusted_new_finalize", scopeId: target.scopeId, finalize,
     buildSpec: { buildIntent: "website", generationMode: "init", changeScope: "redesign", scaffoldId: null,
-      routePlanSummary: "", stylePack: "clean", qualityTarget: "standard", previewPolicy: "fidelity2",
+      routePlanSummary: "", stylePack: "clean", qualityTarget: "standard", stage: "design",
       verificationPolicy: "standard", contextPolicy: "normal", referenceCategories: [], forbiddenPatterns: [],
       tokenBudgets: { scaffoldChars: 0, refsChars: 0, systemContextChars: 0 } },
     verifierGatesVerification: false, previewHasBuildBreakingFindings: false,
@@ -521,6 +521,24 @@ describe("durable server repair budget receipts", () => {
     } });
     expect(await reserveServerRepairBudget(target, primary)).toEqual({ status: "duplicate" });
     expect(JSON.stringify(state.logs)).toBe(originalReceipts);
+  });
+
+  it("reads a legacy previewPolicy init receipt as stage without rewriting it", async () => {
+    await initialize();
+    const stored = state.logs[0].meta.startPolicy as Record<string, unknown>;
+    delete stored.stage;
+    stored.previewPolicy = "fidelity3";
+    const originalReceipts = JSON.stringify(state.logs);
+    const read = await readServerRepairBudget(target);
+    expect(read).toMatchObject({ status: "ready", snapshot: { startPolicy: { stage: "integrations" } } });
+    expect(read.status === "ready" && "previewPolicy" in read.snapshot.startPolicy).toBe(false);
+    expect(JSON.stringify(state.logs)).toBe(originalReceipts);
+  });
+
+  it("rejects a stored start policy without any lifecycle stage", async () => {
+    await initialize();
+    delete (state.logs[0].meta.startPolicy as Record<string, unknown>).stage;
+    expect(await readServerRepairBudget(target)).toEqual({ status: "history_unknown" });
   });
 
   it("rejects a wrong-type stored image choice instead of authorizing any new attempt", async () => {

@@ -163,16 +163,6 @@ const descriptions: Record<string, Description> = {
     "Skriva sidtitel och metabeskrivning",
     "Kan förbättra metadata vid publicering när SEO-kontrollen hittar brister.",
   ],
-  shadcn_describe_queries: [
-    "tools",
-    "Formulera komponentsökningar",
-    "Översätter en UI-beskrivning till sökfraser.",
-  ],
-  shadcn_describe_ranking: [
-    "tools",
-    "Rangordna UI-komponenter",
-    "Bedömer vilka faktiska komponentträffar som passar beskrivningen.",
-  ],
   backoffice_scaffold_wizard_persona: [
     "office",
     "Tolka en mallreferens",

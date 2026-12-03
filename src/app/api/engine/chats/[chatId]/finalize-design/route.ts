@@ -47,7 +47,7 @@ import { getPreGenerationContractsConfigFromManifest } from "@/lib/ai-models/loa
 import { integrationRegistryByKey } from "@/lib/integrations/registry";
 import {
   checkTier3ReadinessForVersion,
-} from "@/lib/integrations/tier3-readiness-gate";
+} from "@/lib/gen/verify/tier3-readiness";
 import { hasRequiredRealBuildKeys } from "@/lib/integrations/tier3-build-spec";
 import { pendingMarketDataOrder } from "@/lib/gen/verify/market-data-order";
 import { logTier3MissingEnvBlockedDetached } from "@/lib/integrations/log-tier3-missing-env";

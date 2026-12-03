@@ -236,6 +236,9 @@ export function buildServerVerifyQualityGateMeta(
           : {}),
         exitCode: result.exitCode,
         durationMs: result.durationMs ?? null,
+        ...(result.installType
+          ? { installType: result.installType, seededFrom: result.seededFrom ?? null }
+          : {}),
       })) ?? null,
     durationMs: verifyLaneDurationMs,
     verifyLaneDurationMs,

@@ -1,12 +1,11 @@
 import previewIndex from "../../../public/demo/scaffold-previews/index.json";
 import { inferVerificationPolicy } from "../gen/build-spec/policy-inference";
 import { SHADCN_COMPONENTS } from "../gen/data/shadcn-components";
-import { loadDescribeCommunityRegistries } from "../shadcn/registry-search";
+import { loadSeededCommunityRegistries } from "../shadcn/registry-search";
 import { getF2MutedIntegrationCapabilities } from "../gen/dossiers/f2-mute";
 import { getAllDossiers } from "../gen/dossiers/registry";
 import { dossierRequiresF3 } from "../gen/dossiers/types";
 import { resolveScaffoldSerializeMode } from "../gen/scaffolds/serialize";
-import { buildComponentPaletteProbe } from "./component-palette";
 import { buildPackageInventory } from "./package-inventory";
 import { buildInitCatalog } from "./init-catalog";
 import {
@@ -34,11 +33,10 @@ export function buildInitSheet() {
     templateExamples: getTemplateDecisionExamples(),
     budgetExample: getBudgetExample(),
     portfolioPromptExample: getPortfolioPromptExample(),
-    defaultComponentPalette: buildComponentPaletteProbe(),
     componentModules: Array.from(modules, ([path, names]) => ({ path, names })).sort((a, b) =>
       a.path.localeCompare(b.path, "en"),
     ),
-    communityRegistries: loadDescribeCommunityRegistries().map(
+    communityRegistries: loadSeededCommunityRegistries().map(
       ({ namespace, description, itemNames }) => ({ namespace, description, itemNames }),
     ),
     dossiers: getAllDossiers().map((entry) => ({
@@ -81,13 +79,13 @@ export function buildInitSheet() {
         generationMode: "followUp",
         contextPolicy: "normal",
       }),
-      verification: (["fidelity2", "fidelity3"] as const).map((previewPolicy) => ({
-        previewPolicy,
+      verification: (["design", "integrations"] as const).map((stage) => ({
+        stage,
         policy: inferVerificationPolicy({
           generationMode: "init",
           changeScope: "redesign",
           capabilityHeavy: false,
-          previewPolicy,
+          stage,
         }),
       })),
     },

@@ -97,6 +97,12 @@ describe("resolveDossierGroup", () => {
       "password-requirements": "auth",
       "product-comparison": "commerce",
       "local-text-draft": "data-content",
+      "theme-toggle": "interactive",
+      motion: "interactive",
+      "data-table": "data-content",
+      "markdown-content": "data-content",
+      "before-after-slider": "media",
+      "qr-code": "contact",
       analytics: "ops",
     };
 

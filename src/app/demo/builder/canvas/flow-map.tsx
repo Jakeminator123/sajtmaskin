@@ -60,7 +60,7 @@ export function FlowMap({
         variant: plan.variant?.id ?? "Ingen variant",
         reference: plan.reference?.title ?? "Ingen referens",
         addendum: plan.addendum ? plan.addendum.paths.length + " utdrag" : "Utan utdrag",
-        package: plan.buildSpec.previewPolicy,
+        package: plan.buildSpec.stage,
         code: "Ej körd",
         verify: "Ej körd",
         preview: "Ingen byggd version",

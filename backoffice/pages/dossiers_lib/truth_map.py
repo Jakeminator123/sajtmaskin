@@ -55,7 +55,7 @@ def build_system_map_rows(projection: dict[str, Any]) -> list[dict[str, Any]]:
                 "providers": [str(value) for value in (raw_dossier.get("providers") or [])],
                 "dependencies": [str(value) for value in (raw_dossier.get("dependencies") or [])],
                 "default": raw_dossier.get("defaultForCapability") is True,
-                "mock": str(raw_dossier.get("mock") or "none"),
+                "demo_description": str(raw_dossier.get("demoDescription") or ""),
                 "f2_disposition": str(raw_dossier.get("f2Disposition") or ""),
                 "f2_reason": str(raw_dossier.get("f2Reason") or ""),
                 "build_server_requirement": raw_dossier.get("buildServerRequirement") is True,

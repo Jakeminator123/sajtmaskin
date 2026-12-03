@@ -212,7 +212,7 @@ describe("PreviewPanelDossiers status", () => {
             summary: "Postgres via Drizzle.",
             complexity: "medium",
             requiresF3: true,
-            mock: "seed",
+            demoDescription: "Datavyerna visar medskickad exempeldata.",
             configured: false,
             dependencies: [],
             envVars: [],
@@ -233,11 +233,11 @@ describe("PreviewPanelDossiers status", () => {
     const row = await screen.findByText("Databas — Postgres");
     expect(screen.getByText("Demo")).toBeTruthy();
     expect(screen.queryByText("Kopplad")).toBeNull();
-    // Demoläget bor i den expanderade raden (där det finns plats för det).
-    expect(screen.queryByText(/Demoläge: Medskickad demo-data/)).toBeNull();
+    // Beteendet utan nyckel bor i den expanderade raden (där det finns plats för det).
+    expect(screen.queryByText(/Utan nyckel: Datavyerna visar medskickad exempeldata/)).toBeNull();
     fireEvent.click(row);
     expect(screen.getByText("Kopplad")).toBeTruthy();
-    expect(screen.getByText(/Demoläge: Medskickad demo-data/)).toBeTruthy();
+    expect(screen.getByText(/Utan nyckel: Datavyerna visar medskickad exempeldata/)).toBeTruthy();
   });
 
   it("visar byggsteget bara för katalogbyggblock som behöver det", async () => {

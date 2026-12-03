@@ -356,7 +356,10 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
     // the F2/F3 gate that still requires one of these words before injection.
     capability: "carousel",
     patterns: [
-      /(?<![\p{L}\p{N}_])(?:carousel|karusell|bild[-\s]?karusell|produkt[-\s]?karusell|slider|swipe|swipa|slideshow|bildspel|hero[-\s]?slider|embla)(?![\p{L}\p{N}_])/iu,
+      /(?<![\p{L}\p{N}_])(?:carousel|karusell(?:en)?|bild[-\s]?karusell(?:en)?|produkt[-\s]?karusell(?:en)?|slider|swipe|swipa|slideshow|bildspel(?:et)?|bildslinga(?:n)?|hero[-\s]?slider|embla)(?![\p{L}\p{N}_])/iu,
+      // Customer phrasing without the component name ("bläddra mellan bilderna",
+      // "rullande bilder"). Kept to image/case objects so plain navigation stays out.
+      /(?<![\p{L}\p{N}_])(?:bläddra\s+(?:mellan|bland|igenom|i)\s+(?:[\p{L}-]+\s+){0,2}(?:bilder(?:na)?|foton(?:a)?|fotografier(?:na)?|kundcase(?:n)?|case|projekt(?:en)?|referenser(?:na)?)|rullande\s+(?:bilder|foton|bildspel|kundcase|logotyper)|(?:scroll|swipe|flip)\s+through\s+(?:the\s+)?(?:images|photos|pictures|slides))(?![\p{L}\p{N}_])/iu,
     ],
   },
   {
@@ -503,7 +506,7 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
     ],
   },
   {
-    // Client-side dashboard chart primitives (VisActor wrapper + chart card).
+    // Client-side dashboard chart primitives (Recharts wrapper + chart card).
     // Distinct from `analytics` (visitor tracking) and `stats-counter` (animated
     // KPI number band) — this is for actual data charts/graphs on the page.
     capability: "dashboard-charts",
@@ -520,9 +523,9 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
       /(?<![\p{L}\p{N}_])(?:visualisera\s+(?:data|siffror|statistik)|data-?visualisering|data-?visualization)(?![\p{L}\p{N}_])/iu,
     ],
     // Flow/org diagrams are structural drawings, not data charts. Analytics
-    // provider requests route to `analytics`, not a chart section. An explicit
-    // chart-library name (Chart.js, Recharts, …) means the user has chosen a
-    // stack — injecting the VisActor dossier would fight that choice.
+    // provider requests route to `analytics`, not a chart section. Another
+    // named chart library (Chart.js, Highcharts, …) means the user has chosen a
+    // stack — injecting the Recharts dossier would fight that choice.
     vetoes: [
       // Codex/VADE P2 (PR #422): also cover the space-separated English forms
       // ("flow chart", "org chart", "organizational chart"), which the bare
@@ -531,8 +534,56 @@ export const CAPABILITY_VOCABULARY: CapabilityVocabularyEntry[] = [
       /(?<![\p{L}\p{N}_])(?:plausible|google[-\s]?analytics|posthog|mixpanel|fathom|matomo|statcounter|vercel[-\s]?analytics)(?![\p{L}\p{N}_])/iu,
       // Codex P2 round 2: cover spaced/hyphenated Chart.js spellings too
       // ("chart js", "chart-js") — the bare noun guard alone must not be the
-      // only thing standing between an explicit library choice and VisActor.
-      /(?<![\p{L}\p{N}_])(?:chart[-.\s]?js|react-?chartjs(?:-2)?|recharts|highcharts|apexcharts|plotly|nivo|d3(?:\.js)?)(?![\p{L}\p{N}_])/iu,
+      // only thing standing between an explicit library choice and the dossier.
+      /(?<![\p{L}\p{N}_])(?:chart[-.\s]?js|react-?chartjs(?:-2)?|highcharts|apexcharts|plotly|nivo|d3(?:\.js)?)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  // Capability-bound packages (2026-12-03): each id below is delivered by a soft
+  // dossier and only arrives when the customer's own order names it.
+  {
+    capability: "theme-toggle",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:dark[-\s]?mode|light[-\s]?(?:and|\/)[-\s]?dark|theme[-\s]?(?:toggle|switch(?:er)?)|(?:mörkt|mörka)\s+(?:läge(?:t)?|tema(?:t)?)|(?:ljust|ljusa)\s+(?:och|eller)\s+(?:mörkt|mörka)|tema[-\s]?(?:växlar(?:e|en)|knapp(?:en)?|val(?:et)?)|växla\s+(?:mellan\s+)?(?:ljust|mörkt|tema(?:t)?))(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "motion",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:animationer(?:na)?|animering(?:ar|arna)?|scroll[-\s]?(?:reveal|animation(?:er|s)?)|animate[-\s]on[-\s]scroll|fade[-\s]?in\s+on\s+scroll|(?:ton(?:a|ar)|fad(?:a|ar))\s+in\s+(?:vid|när|on)\s+(?:scroll(?:ning|a)?|besökaren\s+scrollar)|hover[-\s]?(?:effekt(?:er|erna)?|animation(?:er|s)?|effects?)|staggered?\s+(?:animations?|reveal|list)|animations?)(?![\p{L}\p{N}_])/iu,
+    ],
+    // Parallax and 3D motion are written freehand / by other dossiers.
+    vetoes: [
+      /(?<![\p{L}\p{N}_])(?:parallax|3d|webgl|three(?:\.js)?|lottie|gsap)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "data-table",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:data[-\s]?table|sorterbar(?:a|t)?\s+tabell(?:er|en)?|filtrerbar(?:a|t)?\s+tabell(?:er|en)?|tabell(?:en)?\s+med\s+(?:sortering|filter(?:ering)?|paginering)|(?:sortable|filterable|paginated)\s+tables?|table\s+with\s+(?:sorting|filter(?:ing|s)?|pagination))(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "before-after-slider",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:före[-\s/]*(?:och|&|\/)?[-\s]*efter[-\s]?(?:bild(?:er|erna)?|slider|reglage(?:t)?|jämförelse(?:n)?|visning)|före\s*[/&-]\s*efter|(?:bild)?jämförelse(?:reglage|slider)(?:n)?|before[-\s/]*(?:and|&|\/)?[-\s]*after[-\s]?(?:slider|images?|photos?|comparison|gallery)|image[-\s]?compar(?:e|ison)[-\s]?slider)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "markdown-content",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:markdown(?:[-\s]?(?:innehåll(?:et)?|text(?:er|erna)?|filer(?:na)?|content|files?|artiklar(?:na)?|articles?))?|md[-\s]?filer(?:na)?)(?![\p{L}\p{N}_])/iu,
+    ],
+  },
+  {
+    capability: "qr-code",
+    requiresOrderEvidence: true,
+    patterns: [
+      /(?<![\p{L}\p{N}_])(?:qr[-\s]?kod(?:en|er|erna)?|qr[-\s]?codes?)(?![\p{L}\p{N}_])/iu,
     ],
   },
   // `cms` left the vocabulary 2026-09-02 with the parked sanity-cms dossier

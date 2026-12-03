@@ -10,8 +10,6 @@
  * cache-friendly (static filesystem data).
  */
 
-import type { DossierMockMode } from "@/lib/gen/dossiers/types";
-
 /** Manifest env-key metadata only — never values or secrets. */
 export interface DossierCatalogEnvVar {
   key: string;
@@ -42,8 +40,14 @@ export interface DossierCatalogEntry {
    * hard/soft does not answer that question (`dossier-axes.ts`).
    */
   requiresF3: boolean;
-  /** Manifest `mock`; omitted = `none`, same as runtime reads it. */
-  mock?: DossierMockMode;
+  /**
+   * The capability is muted in Design (`getF2MutedIntegrationCapabilities()`):
+   * every `requiresF3` block plus policy-only deferrals such as analytics
+   * (`vercel-analytics` has no server file yet waits for Integrationer).
+   */
+  deferredInDesign: boolean;
+  /** Manifest `demoDescription`: what the block does without its keys (Swedish). */
+  demoDescription?: string;
   groupId: string;
   groupLabel: string;
 }

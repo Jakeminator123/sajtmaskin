@@ -120,7 +120,6 @@ const intentTypes: Record<RecipeSearchIntent["kind"], string> = {
   capability: "förmåga",
   keyword: "promptord",
   section: "sektion",
-  effect: "effekt",
 };
 
 export function ComponentLibrary({

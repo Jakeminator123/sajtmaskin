@@ -12,7 +12,7 @@ import {
 } from "@/lib/gen/dossiers";
 import type { CodeFile } from "@/lib/gen/parser";
 import { resolveChatPreferredVersionId } from "@/lib/gen/version-manager";
-import { checkTier3ReadinessForVersion } from "@/lib/integrations/tier3-readiness-gate";
+import { checkTier3ReadinessForVersion } from "@/lib/gen/verify/tier3-readiness";
 import {
   hasRequiredRealBuildKeys,
   type Tier3BuildSpec,

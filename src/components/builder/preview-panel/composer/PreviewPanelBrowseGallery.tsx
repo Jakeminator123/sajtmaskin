@@ -12,13 +12,15 @@ import {
   type ComponentItem,
   type RegistryItemKind,
 } from "@/lib/shadcn/registry-service";
-import {
-  fetchCommunityIndexPage,
-  SHADCNBLOCKS_NAMESPACE,
-} from "@/lib/shadcn/community-registry-client";
+import { fetchCommunityIndexPage } from "@/lib/shadcn/community-registry-client";
 import type { CommunityIndexCategory } from "@/lib/shadcn/community-registry-catalog";
 import {
-  OFFICIAL_SHADCN_REGISTRY,
+  browsableRegistryNamespaces,
+  buildShadcnAddCommand,
+  getRegistryDescriptor,
+  OFFICIAL_REGISTRY,
+} from "@/lib/shadcn/registry-descriptors";
+import {
   type ShadcnInsertHandler,
   type ShadcnInsertSelection,
   type ShadcnPlacementPicker,
@@ -36,7 +38,9 @@ import { RegistryItemThumb } from "./RegistryItemThumb";
  */
 
 type BrowseItemType = RegistryItemKind;
-type BrowseSource = "official" | "shadcnblocks";
+/** `official` = shadcn/ui; annars namnrymden för ett bläddringsbart register. */
+type BrowseSource = string;
+const OFFICIAL_SOURCE = "official";
 
 type BrowseGalleryItem = ComponentItem & { registry: string };
 
@@ -66,16 +70,23 @@ export function toBrowseSelection(item: BrowseGalleryItem): ShadcnInsertSelectio
     title: item.title,
     description: item.description || undefined,
     origin: "browse",
-    ...(item.registry !== OFFICIAL_SHADCN_REGISTRY
-      ? { addCommand: `npx shadcn@latest add ${item.registry}/${item.name}` }
+    ...(item.registry !== OFFICIAL_REGISTRY
+      ? { addCommand: buildShadcnAddCommand(item.registry, item.name) }
       : {}),
   };
 }
 
-const SOURCE_TABS: { id: BrowseSource; label: string }[] = [
-  { id: "official", label: "shadcn/ui" },
-  { id: "shadcnblocks", label: "Marknadsblock" },
-];
+/** Källflikar ur registerdeskriptorerna: varje register med `browse` + index får en flik. */
+function sourceTabs(): { id: BrowseSource; label: string }[] {
+  const market = browsableRegistryNamespaces();
+  return [
+    { id: OFFICIAL_SOURCE, label: "shadcn/ui" },
+    ...market.map((namespace) => ({
+      id: namespace,
+      label: market.length === 1 ? "Marknadsblock" : getRegistryDescriptor(namespace)?.label ?? namespace,
+    })),
+  ];
+}
 
 const ITEM_TYPE_TABS: { id: BrowseItemType; label: string }[] = [
   { id: "block", label: "Block" },
@@ -84,14 +95,9 @@ const ITEM_TYPE_TABS: { id: BrowseItemType; label: string }[] = [
 
 const COMMUNITY_PAGE_SIZE = 24;
 
-function withOfficialRegistry(categories: ComponentCategory[]): ComponentCategory[] {
-  // ComponentItem has no registry field in the official path — stamp at map time.
-  return categories;
-}
-
 function stampOfficialItems(categories: ComponentCategory[]): BrowseGalleryItem[] {
   return categories.flatMap((category) =>
-    category.items.map((item) => ({ ...item, registry: OFFICIAL_SHADCN_REGISTRY })),
+    category.items.map((item) => ({ ...item, registry: OFFICIAL_REGISTRY })),
   );
 }
 
@@ -101,7 +107,8 @@ export function PreviewPanelBrowseGallery({
   onPickPlacement,
   onCloseBeforeInsert,
 }: PreviewPanelBrowseGalleryProps) {
-  const [source, setSource] = useState<BrowseSource>("official");
+  const tabs = useMemo(sourceTabs, []);
+  const [source, setSource] = useState<BrowseSource>(OFFICIAL_SOURCE);
   const [itemType, setItemType] = useState<BrowseItemType>("block");
   const [categories, setCategories] = useState<ComponentCategory[]>([]);
   const [communityCategories, setCommunityCategories] = useState<CommunityIndexCategory[]>([]);
@@ -121,7 +128,7 @@ export function PreviewPanelBrowseGallery({
   const communityFilterRef = useRef({
     query: "",
     category: null as string | null,
-    source: "official" as BrowseSource,
+    source: OFFICIAL_SOURCE as BrowseSource,
   });
   communityFilterRef.current = {
     query: debouncedQuery,
@@ -135,7 +142,7 @@ export function PreviewPanelBrowseGallery({
   }, [query]);
 
   useEffect(() => {
-    if (source !== "official") return;
+    if (source !== OFFICIAL_SOURCE) return;
     let ignore = false;
     setLoading(true);
     setError(null);
@@ -143,7 +150,7 @@ export function PreviewPanelBrowseGallery({
     fetcher()
       .then((result) => {
         if (ignore) return;
-        setCategories(withOfficialRegistry(result));
+        setCategories(result);
         setCommunityItems([]);
         setCommunityCategories([]);
         setLoading(false);
@@ -160,7 +167,7 @@ export function PreviewPanelBrowseGallery({
   }, [source, itemType, reloadToken]);
 
   useEffect(() => {
-    if (source !== "shadcnblocks") return;
+    if (source === OFFICIAL_SOURCE) return;
     let ignore = false;
     const requestId = ++communityRequestIdRef.current;
     setLoading(true);
@@ -169,6 +176,7 @@ export function PreviewPanelBrowseGallery({
     setLoadingMore(false);
     setCommunityCursor(null);
     fetchCommunityIndexPage({
+      namespace: source,
       q: debouncedQuery || undefined,
       category: activeCategory || undefined,
       limit: COMMUNITY_PAGE_SIZE,
@@ -185,7 +193,7 @@ export function PreviewPanelBrowseGallery({
             description: item.description,
             category: item.category,
             type: "block" as const,
-            registry: SHADCNBLOCKS_NAMESPACE,
+            registry: source,
             previewKind: "layout" as const,
             iconKey: "layout" as const,
           })),
@@ -234,7 +242,7 @@ export function PreviewPanelBrowseGallery({
   }, [categories, query, activeCategory]);
 
   const visibleItems: BrowseGalleryItem[] = useMemo(() => {
-    if (source === "shadcnblocks") return communityItems;
+    if (source !== OFFICIAL_SOURCE) return communityItems;
     return stampOfficialItems(officialFilteredCategories);
   }, [source, communityItems, officialFilteredCategories]);
 
@@ -247,7 +255,7 @@ export function PreviewPanelBrowseGallery({
   }, []);
 
   const handleLoadMore = useCallback(async () => {
-    if (!communityCursor || loadingMore || source !== "shadcnblocks") return;
+    if (!communityCursor || loadingMore || source === OFFICIAL_SOURCE) return;
     const requestId = communityRequestIdRef.current;
     const requestQuery = debouncedQuery;
     const requestCategory = activeCategory;
@@ -256,6 +264,7 @@ export function PreviewPanelBrowseGallery({
     setLoadMoreError(null);
     try {
       const page = await fetchCommunityIndexPage({
+        namespace: source,
         q: requestQuery || undefined,
         category: requestCategory || undefined,
         limit: COMMUNITY_PAGE_SIZE,
@@ -267,7 +276,7 @@ export function PreviewPanelBrowseGallery({
         requestId !== communityRequestIdRef.current ||
         requestQuery !== current.query ||
         requestCategory !== current.category ||
-        current.source !== "shadcnblocks"
+        current.source !== source
       ) {
         return;
       }
@@ -280,7 +289,7 @@ export function PreviewPanelBrowseGallery({
           description: item.description,
           category: item.category,
           type: "block" as const,
-          registry: SHADCNBLOCKS_NAMESPACE,
+          registry: source,
           previewKind: "layout" as const,
           iconKey: "layout" as const,
         })),
@@ -298,7 +307,7 @@ export function PreviewPanelBrowseGallery({
   }, [activeCategory, communityCursor, debouncedQuery, loadingMore, source]);
 
   const categoryChips =
-    source === "official"
+    source === OFFICIAL_SOURCE
       ? categories.map((category) => ({
           id: category.id,
           label: `${category.icon} ${category.labelSv}`,
@@ -328,7 +337,7 @@ export function PreviewPanelBrowseGallery({
       ) : (
         <>
           <div className="flex items-center gap-1 border-b border-violet-900/40 px-2 py-2">
-            {SOURCE_TABS.map((tab) => (
+            {tabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
@@ -346,7 +355,7 @@ export function PreviewPanelBrowseGallery({
             ))}
           </div>
 
-          {source === "official" ? (
+          {source === OFFICIAL_SOURCE ? (
             <div className="flex items-center gap-1 border-b border-violet-900/40 px-2 py-2">
               {ITEM_TYPE_TABS.map((tab) => (
                 <button
@@ -378,7 +387,7 @@ export function PreviewPanelBrowseGallery({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={
-                  source === "official"
+                  source === OFFICIAL_SOURCE
                     ? "Sök block, t.ex. login, chart, sidebar"
                     : "Sök marknadsblock, t.ex. hero, pricing"
                 }
@@ -387,7 +396,7 @@ export function PreviewPanelBrowseGallery({
               />
             </div>
 
-            {source === "official" && itemType === "block" ? (
+            {source === OFFICIAL_SOURCE && itemType === "block" ? (
               <div className="mt-2 flex flex-wrap gap-1">
                 {FEATURED_BLOCKS.slice(0, 8).map((group) => (
                   <button
@@ -458,7 +467,7 @@ export function PreviewPanelBrowseGallery({
               </p>
             ) : (
               <>
-                {source === "shadcnblocks" ? (
+                {source !== OFFICIAL_SOURCE ? (
                   <p className="mb-2 px-0.5 text-[10px] text-zinc-500">
                     Visar {visibleItems.length} av {communityTotal}
                   </p>
@@ -472,7 +481,7 @@ export function PreviewPanelBrowseGallery({
                     />
                   ))}
                 </div>
-                {source === "shadcnblocks" && loadMoreError ? (
+                {source !== OFFICIAL_SOURCE && loadMoreError ? (
                   <div className="mt-3 rounded-md border border-rose-900/50 bg-rose-950/20 px-3 py-2 text-center text-[11px] text-rose-200/90">
                     <p>{loadMoreError}</p>
                     <button
@@ -484,7 +493,7 @@ export function PreviewPanelBrowseGallery({
                     </button>
                   </div>
                 ) : null}
-                {source === "shadcnblocks" && communityCursor ? (
+                {source !== OFFICIAL_SOURCE && communityCursor ? (
                   <button
                     type="button"
                     onClick={() => void handleLoadMore()}
@@ -534,7 +543,7 @@ function CategoryChip({
 
 /** Thumbnail-URL: officiella block har PNG; marknadsblock använder ikon-fallback. */
 function thumbnailUrl(item: BrowseGalleryItem): string | null {
-  if (item.registry !== OFFICIAL_SHADCN_REGISTRY) return null;
+  if (item.registry !== OFFICIAL_REGISTRY) return null;
   if (item.type !== "block") return null;
   return item.lightImageUrl ?? null;
 }
@@ -561,6 +570,7 @@ function BrowseCard({
           alt={item.title}
           previewKind={item.previewKind ?? (item.type === "block" ? "layout" : undefined)}
           iconKey={item.iconKey}
+          wireframeHints={item.type === "block" ? { name: item.name, title: item.title, category: item.category } : undefined}
         />
       </div>
       <div className="space-y-0.5 px-2 py-1.5">
@@ -665,6 +675,7 @@ function BrowseDetailView({
             fallbackLabel="Ingen förhandsbild"
             previewKind={item.previewKind ?? (item.type === "block" ? "layout" : undefined)}
             iconKey={item.iconKey}
+            wireframeHints={item.type === "block" ? { name: item.name, title: item.title, category: item.category } : undefined}
           />
         </div>
         <h3 className="text-sm font-semibold text-violet-100">{item.title}</h3>

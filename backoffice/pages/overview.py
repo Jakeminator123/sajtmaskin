@@ -73,7 +73,6 @@ def render(ctx: BackofficeContext) -> None:
         "codegen-core-manifest.json": ctx.config_dir / "codegen-core-manifest.json",
         "tier3-sdk-deny.json": ctx.config_dir / "integrations" / "tier3-sdk-deny.json",
         "env-policy.json": ctx.config_dir / "env-policy.json",
-        "shadcn-mirror-audit-policy.json": ctx.config_dir / "shadcn-mirror-audit-policy.json",
         "ai_models/manifest.json": ctx.config_dir / "ai_models" / "manifest.json",
     }
     items = list(paths.items())

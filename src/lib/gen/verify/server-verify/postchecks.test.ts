@@ -49,7 +49,7 @@ describe("ONE generation/cron postchecks core", () => {
       version: { id: "v", chat_id: "c", files_revision: revision, files_json: JSON.stringify(files), lifecycle_stage: "design",
         edit_kind: null, release_state: "draft", verification_state: "pending", verification_summary: null,
         selected_dossier_env_keys: null, preview_url: null, created_at: new Date(NOW - 600_000).toISOString() } as never };
-    policy = { previewPolicy: "fidelity2", verificationPolicy: "standard", serverVerify: { run: false, reason: "design_preview_skip_verify" },
+    policy = { stage: "design", verificationPolicy: "standard", serverVerify: { run: false, reason: "design_preview_skip_verify" },
       preview: { canStartPreview: true, hasBuildBreakingFindings: false },
       postChecks: { materializeImages: true, willRunQualityGate: false, qualityGatePlanned: false } };
     vi.spyOn(repo, "getServerPostcheckTarget").mockImplementation(async () => ({ ...target, version: { ...target.version, files_revision: revision } }));
@@ -416,7 +416,7 @@ describe("ONE generation/cron postchecks core", () => {
   });
   it.each(["f2_qg", "f3_verify", "diagnostic_only"])("selects exactly ONE held gate for %s, never a promotive diagnostic fallback", async lane => {
     policy.postChecks.willRunQualityGate = true; policy.postChecks.qualityGatePlanned = true;
-    if (lane === "f3_verify") { target.version.lifecycle_stage = "integrations"; policy.previewPolicy = "fidelity3"; policy.serverVerify.run = true; }
+    if (lane === "f3_verify") { target.version.lifecycle_stage = "integrations"; policy.stage = "integrations"; policy.serverVerify.run = true; }
     if (lane === "diagnostic_only") { policy.serverVerify.run = true; policy.serverVerify.diagnosticOnly = true; }
     await runVersionPostchecks(input);
     expect(gate.runQualityGateOnExportable).toHaveBeenCalledTimes(1);

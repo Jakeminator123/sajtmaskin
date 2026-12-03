@@ -117,10 +117,10 @@ export type VerifierFindingSeverity = "advisory" | "blocking";
 
 export function classifyVerifierFindingSeverity(
   findings: readonly VerifierFinding[] | undefined | null,
-  previewPolicy: string | undefined | null,
+  stage: string | undefined | null,
 ): VerifierFindingSeverity {
   if (!findings || findings.length === 0) return "advisory";
-  if (previewPolicy === "fidelity3") return "blocking";
+  if (stage === "integrations") return "blocking";
   return hasBuildBreakingVerifierFindings(findings) ? "blocking" : "advisory";
 }
 

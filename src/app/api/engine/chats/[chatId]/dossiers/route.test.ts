@@ -102,7 +102,7 @@ vi.mock("@/lib/gen/orchestration-snapshot", async (importOriginal) => {
   };
 });
 
-vi.mock("@/lib/integrations/tier3-readiness-gate", () => ({
+vi.mock("@/lib/gen/verify/tier3-readiness", () => ({
   deriveTier3BuildSpecForVersion,
 }));
 

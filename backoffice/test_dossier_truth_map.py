@@ -54,7 +54,7 @@ PROJECTION = {
             "capability": "payments",
             "providers": ["stripe"],
             "defaultForCapability": True,
-            "mock": "demo",
+            "demoDescription": "Visar en lokal kassa utan Stripe-nycklar.",
             "envVars": [
                 {"key": "STRIPE_SECRET_KEY", "required": True, "enforcement": "build"},
                 {"key": "STRIPE_PUBLIC_KEY", "required": False},
@@ -77,7 +77,7 @@ PROJECTION = {
             "capability": "analytics",
             "providers": ["vercel-analytics"],
             "defaultForCapability": True,
-            "mock": "none",
+            "demoDescription": None,
             "envVars": [],
             "fileRoles": {"client": 1},
             "dependencies": ["@vercel/analytics"],
@@ -96,7 +96,7 @@ PROJECTION = {
             "capability": "site-search",
             "providers": [],
             "defaultForCapability": True,
-            "mock": None,
+            "demoDescription": None,
             "envVars": [],
             "fileRoles": {},
             "dependencies": [],
@@ -163,8 +163,12 @@ class BuildSystemMapRowsTests(unittest.TestCase):
         self.assertFalse(analytics["build_server_requirement"])
         self.assertEqual(analytics["build_server_reasons"], [])
 
-    def test_missing_mock_becomes_none_and_file_roles_are_ints(self) -> None:
-        self.assertEqual(self.by_id["local-site-search"]["mock"], "none")
+    def test_demo_description_defaults_empty_and_file_roles_are_ints(self) -> None:
+        self.assertEqual(self.by_id["local-site-search"]["demo_description"], "")
+        self.assertEqual(
+            self.by_id["stripe-checkout"]["demo_description"],
+            "Visar en lokal kassa utan Stripe-nycklar.",
+        )
         self.assertEqual(self.by_id["stripe-checkout"]["file_roles"], {"client": 2, "server": 1})
 
     def test_non_dict_entries_and_missing_views_are_skipped(self) -> None:
@@ -420,8 +424,8 @@ class CapabilityMapFreshnessTests(unittest.TestCase):
             "dossiers": [],
             "groups": {},
             "f2Policy": {"mutedCapabilities": []},
-            "labelsSv": {"class": {}, "mock": {}, "requiresF3": {}},
-            "policy": {"mocklessCapabilityExceptions": ["analytics"]},
+            "labelsSv": {"class": {}, "requiresF3": {}},
+            "policy": {"demoDescriptionRequiredFor": "hard-with-env-keys"},
             "sourceFiles": {
                 "data/dossiers/hard/acme/manifest.json": self._sha(self.manifest),
                 "src/lib/gen/dossiers/f2-mute.ts": self._sha(self.source),
@@ -554,8 +558,8 @@ class EnsureCapabilityMapCurrentTests(unittest.TestCase):
                     "dossiers": [],
                     "groups": {},
                     "f2Policy": {"mutedCapabilities": []},
-                    "labelsSv": {"class": {}, "mock": {}, "requiresF3": {}},
-                    "policy": {"mocklessCapabilityExceptions": ["analytics"]},
+                    "labelsSv": {"class": {}, "requiresF3": {}},
+                    "policy": {"demoDescriptionRequiredFor": "hard-with-env-keys"},
                     "sourceFiles": {
                         "src/lib/gen/dossiers/f2-mute.ts": _source_file_sha256(source),
                     },

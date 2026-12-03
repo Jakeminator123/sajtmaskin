@@ -507,9 +507,9 @@ function isTier3OnlyImportFinding(detail: string): boolean {
  */
 export function suppressTier3StrippedImportFindings(
   findings: VerifierFindings,
-  options: { previewPolicy?: string | null } = {},
+  options: { stage?: string | null } = {},
 ): VerifierFindings {
-  if (options.previewPolicy === "fidelity3") return findings;
+  if (options.stage === "integrations") return findings;
 
   const shouldKeep = (finding: { id: string; detail: string }) => {
     const mentionsImport = /import/i.test(finding.id) || /import/i.test(finding.detail);
@@ -1438,8 +1438,8 @@ Still report in this stage: links whose target does not exist, buttons or links 
  * (including a missing build spec) is the design stage, matching
  * `renderF2ContractBlock` and `suppressTier3StrippedImportFindings`.
  */
-export function buildVerifierSystemPrompt(previewPolicy?: string | null): string {
-  const designStageClause = previewPolicy === "fidelity3" ? "" : VERIFIER_DESIGN_STAGE_CLAUSE;
+export function buildVerifierSystemPrompt(stage?: string | null): string {
+  const designStageClause = stage === "integrations" ? "" : VERIFIER_DESIGN_STAGE_CLAUSE;
   return `You are a read-only QA reviewer for a generated Next.js site (CodeProject).
 Return structured findings only. Do not output code fixes.
 - blocking: issues that likely break build, types, imports, or critical runtime (wrong paths, missing exports, obvious TS errors). Put file paths inside detail when relevant.
@@ -1465,7 +1465,7 @@ export async function runVerifierPass(
     resolvedTier: CanonicalModelId;
     abortSignal?: AbortSignal;
     /** Lifecycle stage of the build; see {@link buildVerifierSystemPrompt}. */
-    previewPolicy?: string | null;
+    stage?: string | null;
     protectedContacts?: readonly string[];
   },
 ): Promise<VerifierPassResult> {
@@ -1523,8 +1523,8 @@ export async function runVerifierPass(
     return recordOnExit(deterministic, "skipped");
   }
 
-  const system = buildVerifierSystemPrompt(opts.previewPolicy);
-  const demoFormLocations = opts.previewPolicy === "fidelity3" ? [] : findVerifiedDemoFormLocations(files);
+  const system = buildVerifierSystemPrompt(opts.stage);
+  const demoFormLocations = opts.stage === "integrations" ? [] : findVerifiedDemoFormLocations(files);
   const expectedDemoDetails = new Set(
     demoFormLocations.map((location) => `${location}${FORM_DELIVERY_FINDING_SUFFIX}`),
   );

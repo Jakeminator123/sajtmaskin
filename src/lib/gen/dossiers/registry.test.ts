@@ -24,23 +24,16 @@ const ROOT = resolve(process.cwd(), "data", "dossiers");
 beforeEach(() => clearDossierRegistryCache());
 afterEach(() => clearDossierRegistryCache());
 
-describe("loadEntry copies the manifest mock field (bugbot #468)", () => {
-  it("surfaces the declared mock mode on loaded entries, not a dropped default", () => {
+describe("loadEntry copies the manifest demoDescription (bugbot #468)", () => {
+  it("surfaces the declared key-less description on loaded entries, not a dropped field", () => {
     const all = getAllDossiers();
-    const openaiChat = all.find((d) => d.id === "openai-chat");
-    expect(openaiChat?.mock).toBe("canned");
-    const resend = all.find((d) => d.id === "resend-contact-form");
-    expect(resend?.mock).toBe("success");
-    const drizzle = all.find((d) => d.id === "postgres-drizzle");
-    expect(drizzle?.mock).toBe("seed");
-    // neon-postgres / mongodb-atlas parked 2026-08-06 — seed mock lives on
-    // the sole remaining database dossier above.
-    // Taxonomy 2026-07-22: payment/auth surfaces render a full interactive
-    // demo surface (mock: visual) instead of a dead placeholder.
-    const stripe = all.find((d) => d.id === "stripe-checkout");
-    expect(stripe?.mock).toBe("visual");
-    const supabaseAuth = all.find((d) => d.id === "supabase-auth");
-    expect(supabaseAuth?.mock).toBe("visual");
+    for (const id of ["openai-chat", "resend-contact-form", "postgres-drizzle", "stripe-checkout", "supabase-auth"]) {
+      expect({ id, text: (all.find((d) => d.id === id)?.demoDescription ?? "").length > 20 }).toEqual({
+        id,
+        text: true,
+      });
+    }
+    expect(all.find((d) => d.id === "vercel-analytics")?.demoDescription).toBeUndefined();
   });
 
   it("surfaces provider ownership and verification status", () => {

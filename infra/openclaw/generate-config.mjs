@@ -110,32 +110,6 @@ const modelSettings = Object.fromEntries(
 );
 const workspace = path.join(openClawDir, "workspace-sajtagenten");
 
-const registryMcpUrl = env("SAJTAGENT_SHADCN_MCP_URL").trim();
-const registryMcpToken = env("SAJTAGENT_SHADCN_MCP_TOKEN").trim();
-const registryToolNames = ["search_registry", "read_registry_item"];
-const exposedRegistryToolNames = registryToolNames.map((name) => `shadcn__${name}`);
-function registryMcp() {
-  if (!registryMcpUrl || !registryMcpToken) return null;
-  const url = parseHttpUrl("SAJTAGENT_SHADCN_MCP_URL", registryMcpUrl);
-  if ((url.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
-      || url.pathname !== "/api/openclaw/registry-mcp" || url.search || url.hash) {
-    throw new Error("SAJTAGENT_SHADCN_MCP_URL must point to the registry MCP endpoint over HTTPS or loopback");
-  }
-  return {
-    servers: {
-      shadcn: {
-        transport: "streamable-http",
-        url: url.href,
-        headers: { Authorization: `Bearer ${registryMcpToken}` },
-        connectionTimeoutMs: 4_000,
-        requestTimeoutMs: 6_000,
-        toolFilter: { include: registryToolNames },
-      },
-    },
-  };
-}
-const mcp = registryMcp();
-
 // Preserve the gateway's previous minimal tool set across OpenClaw releases.
 // Version 2026.10.34 also includes gateway administration and presence in minimal.
 const chatTools = {
@@ -143,16 +117,6 @@ const chatTools = {
   allow: ["session_status"],
   deny: ["gateway", "presence"],
 };
-
-const registryTools = mcp ? {
-  ...chatTools,
-  allow: [...chatTools.allow, ...exposedRegistryToolNames],
-} : chatTools;
-const customerAgentTools = mcp ? {
-  profile: chatTools.profile,
-  alsoAllow: exposedRegistryToolNames,
-  deny: chatTools.deny,
-} : chatTools;
 
 function agent({ id, model, thinkingDefault }) {
   return {
@@ -162,7 +126,7 @@ function agent({ id, model, thinkingDefault }) {
     model,
     thinkingDefault,
     skills: [],
-    tools: customerAgentTools,
+    tools: chatTools,
   };
 }
 
@@ -194,8 +158,7 @@ const config = {
       },
     },
   },
-  tools: registryTools,
-  ...(mcp && { mcp }),
+  tools: chatTools,
   agents: {
     ownership: "explicit",
     defaults: {

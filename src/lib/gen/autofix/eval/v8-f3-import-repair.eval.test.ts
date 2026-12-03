@@ -217,7 +217,7 @@ const V8_DIAGNOSTICS: DeterministicImportRepairDiagnostic[] = [
 describe("v8-eval: prod cc10e7de missing-import class through deterministic repair", () => {
   it("F3 (fidelity3): resolves ALL five known findings with zero residual", () => {
     const result = runDeterministicImportRepair(V8_PROJECT, V8_DIAGNOSTICS, {
-      previewPolicy: "fidelity3",
+      stage: "integrations",
     });
 
     expect(result.fixed).toBe(true);
@@ -263,7 +263,7 @@ describe("v8-eval: prod cc10e7de missing-import class through deterministic repa
 
   it("F2 (fidelity2): tier-3 gate keeps Stripe/Resend residual (reason: tier3_gated), rest resolves", () => {
     const result = runDeterministicImportRepair(V8_PROJECT, V8_DIAGNOSTICS, {
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
 
     expect(result.fixed).toBe(true);
@@ -293,7 +293,7 @@ describe("v8-eval: prod cc10e7de missing-import class through deterministic repa
     expect(result.cannotFindSummary.residual).toHaveLength(2);
   });
 
-  it("default (no previewPolicy): F2-safe — Stripe/Resend stay residual", () => {
+  it("default (no stage): F2-safe — Stripe/Resend stay residual", () => {
     const result = runDeterministicImportRepair(V8_PROJECT, V8_DIAGNOSTICS);
 
     expect(result.content).not.toContain('from "stripe"');
@@ -310,7 +310,7 @@ describe("v8-eval: prod cc10e7de missing-import class through deterministic repa
     const result = runDeterministicImportRepair(
       V8_PROJECT,
       [...V8_DIAGNOSTICS, { file: "app/page.tsx", message: "Cannot find name 'ArrowRight'." }],
-      { previewPolicy: "fidelity3" },
+      { stage: "integrations" },
     );
 
     expect(result.fixed).toBe(true);

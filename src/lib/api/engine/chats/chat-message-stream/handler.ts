@@ -12,8 +12,10 @@ import {
  */
 import { runWithGenerationWork } from "@/lib/gen/stream/generation-work";
 import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
+import { registryReferenceCustomerOrder } from "@/lib/openclaw/component-proposal";
 import { registryChoiceCustomerOrder } from "@/lib/openclaw/registry-choice";
 import { hasVerifiedRegistryChoice, readRegistryChoiceBase, readRegistryChoicePreviousSourceParts, registryBlockInstructions, resolveAcceptedRegistryBlock, wasRegistryChoiceSubmitted } from "@/lib/openclaw/registry-choice.server";
+import { readRegistryReferenceInstructions } from "@/lib/openclaw/registry-reference.server";
 import { OPENCLAW } from "@/lib/config";
 import { NextResponse } from "next/server";
 import { ensureSessionIdFromRequest } from "@/lib/auth/session";
@@ -318,6 +320,28 @@ export async function handleMessageStreamRequest(
             !hasVerifiedRegistryChoice(chatId, registryOrder, OPENCLAW.gatewayToken))) {
           return attachSessionCookie(NextResponse.json({
             error: "invalid_registry_choice", message: "Blockvalet kunde inte bindas till byggordern.",
+          }, { status: 409 }));
+        }
+        // Referensvägen: ett valt block utan verifierad installation. Ordern
+        // är den text kunden godkände i förslagsytan; källan läses här, före
+        // lås och krediter, så ett oläsbart block aldrig startar ett bygge.
+        const acceptedRegistryReference = registryOrder?.registryReference;
+        if (meta?.buildOrder?.registryReference && (!acceptedRegistryReference ||
+            requestedProjectChange || metaPlanMode || metaPromptSourceKind === "autofix" ||
+            parsedMeta.buildIntent !== "website" ||
+            message !== registryReferenceCustomerOrder(acceptedRegistryReference) ||
+            parsedMeta.originalCustomerPrompt !== message)) {
+          return attachSessionCookie(NextResponse.json({
+            error: "invalid_registry_reference", message: "Blockvalet kunde inte bindas till byggordern.",
+          }, { status: 409 }));
+        }
+        const registryReferenceInstructions = acceptedRegistryReference
+          ? await readRegistryReferenceInstructions(acceptedRegistryReference, { signal: req.signal })
+          : null;
+        if (acceptedRegistryReference && !registryReferenceInstructions) {
+          return attachSessionCookie(NextResponse.json({
+            error: "registry_reference_unavailable",
+            message: "Blockets källa gick inte att läsa från registret just nu. Välj ett annat alternativ eller försök igen om en stund.",
           }, { status: 409 }));
         }
         const heroCorrectionRevision = meta?.heroCorrectionFilesRevision;
@@ -662,14 +686,14 @@ export async function handleMessageStreamRequest(
         // clear-redesign keeps its delta-brief/scaffold-unlock semantics on
         // turn 2.
         const followUpIntentMessage =
-          acceptedRegistryBlock ? message :
+          acceptedRegistryBlock || registryReferenceInstructions ? message :
             followUpClarificationAnswer?.sourceUserMessage ?? readOriginalCustomerPrompt(parsedMeta, message);
         // Backoffice 2.0 fas 6: strategy-aware classification. Default
         // manifest config is "keyword", so this resolves to the exact same
         // deterministic result as before; only an explicit `small-llm` opt-in
         // takes the LLM path (with fail-safe fallback to the same keyword
         // classifier). See follow-up-intent-router.ts.
-        const followUpIntent = acceptedRegistryBlock ? "clear-refine" :
+        const followUpIntent = acceptedRegistryBlock || registryReferenceInstructions ? "clear-refine" :
           hasFollowUpBase && !skipIntentClassification
             ? followUpClarificationAnswer
               ? // The chosen quick-reply carries the intent the original prompt
@@ -886,6 +910,7 @@ export async function handleMessageStreamRequest(
         const originalCustomerPrompt = explicitOriginal || followUpIntentMessage;
         const isPlanContinuation = !hasFollowUpBase && !metaPlanMode && Boolean(persistedScaffoldId);
         const customerIntent = metaPromptSourceTechnical || confirmedHeroOrder || acceptedRegistryBlock ||
+          registryReferenceInstructions ||
           (!explicitOriginal && (metaPromptSourcePreservePayload || isPlanContinuation))
           ? null
           : readCustomerIntentForPrompt(
@@ -993,7 +1018,9 @@ export async function handleMessageStreamRequest(
           system,
           optimizedMessage: acceptedRegistryBlock
             ? [optimizedMessage, registryBlockInstructions(acceptedRegistryBlock)].join("\n\n")
-            : appendAgentBuildReferences(optimizedMessage, parsedMeta.buildOrder ?? null),
+            : registryReferenceInstructions
+              ? [optimizedMessage, registryReferenceInstructions].join("\n\n")
+              : appendAgentBuildReferences(optimizedMessage, parsedMeta.buildOrder ?? null),
           followUpIntentMessage,
           originalCustomerPrompt,
           customerIntent,

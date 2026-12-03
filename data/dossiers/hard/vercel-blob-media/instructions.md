@@ -8,7 +8,7 @@ Mount `<MediaGallery />`; keep server, config, and API core plus the seed fallba
 
 # Mock/demo mode
 
-`mock: seed`. No real `BLOB_READ_WRITE_TOKEN` (missing, or a stub such as `blob_read_write_token_placeholder_preview_not_real`, or anything not starting with `vercel_blob_rw_`) → `listMedia()` never touches the storage API, `/api/media` answers `200 { ok: true, demo: true, items: seedMedia }`, and the gallery shows sample media plus the discreet notice. A real token → the actual store listing, newest first, `demo: false`, no notice.
+No real `BLOB_READ_WRITE_TOKEN` (missing, or a stub such as `blob_read_write_token_placeholder_preview_not_real`, or anything not starting with `vercel_blob_rw_`) → `listMedia()` never touches the storage API, `/api/media` answers `200 { ok: true, demo: true, items: seedMedia }`, and the gallery shows sample media plus the discreet notice. A real token → the actual store listing, newest first, `demo: false`, no notice.
 
 # UX rules
 

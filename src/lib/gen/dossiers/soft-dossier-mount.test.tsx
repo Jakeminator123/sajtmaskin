@@ -33,6 +33,8 @@ import { ContentComparison } from "../../../../data/dossiers/soft/content-compar
 import { PlayablePiano } from "../../../../data/dossiers/soft/playable-piano/components/playable-piano";
 import { ReadingProgress } from "../../../../data/dossiers/soft/reading-progress/components/reading-progress";
 import { ChartCard } from "../../../../data/dossiers/soft/dashboard-charts/components/chart-card";
+import { DataLineChart } from "../../../../data/dossiers/soft/dashboard-charts/components/line-chart";
+import { sampleSalesSeries } from "../../../../data/dossiers/soft/dashboard-charts/components/lib/chart-sample-data";
 import { Carousel } from "../../../../data/dossiers/soft/embla-carousel/components/carousel";
 import { GalleryLightbox } from "../../../../data/dossiers/soft/gallery-lightbox/components/gallery-lightbox";
 
@@ -55,6 +57,7 @@ const MOUNTED: Record<string, string> = {
   "maplibre-map/components/map-display.tsx": "map-display.test.tsx",
   "embla-carousel/components/carousel.tsx": "denna fil",
   "dashboard-charts/components/chart-card.tsx": "denna fil",
+  "dashboard-charts/components/line-chart.tsx": "denna fil",
   "content-comparison/components/content-comparison.tsx": "denna fil",
   "playable-piano/components/playable-piano.tsx": "denna fil",
   "reading-progress/components/reading-progress.tsx": "denna fil",
@@ -62,6 +65,13 @@ const MOUNTED: Record<string, string> = {
   "password-requirements/components/password-requirements.tsx": "denna fil",
   "product-comparison/components/product-comparison.tsx": "denna fil",
   "record-csv-export/components/record-csv-export.tsx": "denna fil",
+  "before-after-slider/components/before-after-slider.tsx": "before-after-slider-dossier.test.tsx",
+  "qr-code/components/qr-code.tsx": "qr-code-dossier.test.tsx",
+  "data-table/components/data-table.tsx": "data-table-dossier.test.tsx",
+  "motion-reveal/components/motion-primitives.tsx":
+    "motion-reveal-dossier.test.tsx + motion-reveal-reduced-motion.test.tsx",
+  "theme-toggle/components/theme-provider.tsx": "theme-toggle-dossier.test.tsx",
+  "theme-toggle/components/theme-toggle.tsx": "theme-toggle-dossier.test.tsx",
   "scroll-story-orchestrator/components/scroll-story.tsx":
     "scroll-story-dossier.test.tsx",
   "scroll-story-orchestrator/components/scroll-story-progress.tsx":
@@ -81,10 +91,10 @@ const MOUNTED: Record<string, string> = {
  * testas, hör den i `MOUNTED`.
  */
 const UNMOUNTABLE: Record<string, string> = {
-  "dashboard-charts/components/visactor-chart.tsx":
-    "`@visactor/react-vchart` är ett genererad-sajtsberoende som inte är installerat i det här repot och saknar stub; en montering skulle inte ens resolva.",
   "local-site-search/components/site-search.tsx":
     "`minisearch` är inte installerat i det här repot och saknar stub; comboboxen kan inte importeras utan paketet.",
+  "markdown-content/components/markdown-content.tsx":
+    "`react-markdown` är inte installerat i det här repot och saknar stub; en stub som tolkar Markdown skulle bara testa sig själv, så komponenten kan inte monteras ärligt.",
   "three-fiber-canvas/components/three-canvas-shell.tsx":
     "R3F `<Canvas>` kräver en WebGL-kontext som jsdom inte kan ge, även om `three` och `@react-three/fiber` finns i repot.",
 };
@@ -425,6 +435,13 @@ describe("ChartCard — diagramkort (dashboard-charts)", () => {
     expect(screen.getByRole("heading", { level: 3, name: "Försäljning" })).toBeTruthy();
     expect(screen.getByText("Per månad")).toBeTruthy();
     expect(screen.getByText("Diagramyta")).toBeTruthy();
+  });
+
+  it("monterar Recharts-linjediagrammet som en namngiven bild med stabil höjd", () => {
+    render(<DataLineChart data={sampleSalesSeries} xKey="date" yKey="value" label="Försäljning per dag" height={200} />);
+
+    const chart = screen.getByRole("img", { name: "Försäljning per dag" });
+    expect(chart.style.height).toBe("200px");
   });
 });
 

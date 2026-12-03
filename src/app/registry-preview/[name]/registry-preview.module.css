@@ -1,0 +1,29 @@
+/*
+ * Ljust tema för live-previewn av @sajtmaskin-block. Appens :root är mörkt
+ * (globals.css), medan blocken är skrivna för kundsajtens ljusa standardtema.
+ * Tokens skrivs om lokalt så att bg-background, text-muted-foreground osv.
+ * renderar som i en genererad sajt utan att röra resten av appen.
+ */
+.surface {
+  --background: 0 0% 100%;
+  --foreground: 222 47% 11%;
+  --card: 0 0% 100%;
+  --card-foreground: 222 47% 11%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 222 47% 11%;
+  --primary: 221 83% 45%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 210 40% 96%;
+  --secondary-foreground: 222 47% 11%;
+  --muted: 210 40% 96%;
+  --muted-foreground: 215 16% 40%;
+  --accent: 210 40% 94%;
+  --accent-foreground: 222 47% 11%;
+  --border: 214 32% 89%;
+  --input: 214 32% 89%;
+  --ring: 221 83% 45%;
+  color-scheme: light;
+  min-height: 100vh;
+  background-color: hsl(var(--background));
+  color: hsl(var(--foreground));
+}

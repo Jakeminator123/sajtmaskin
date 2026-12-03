@@ -134,7 +134,7 @@ describe("POST preview-session (engine)", () => {
       project_id: "proj_1",
       orchestration_snapshot: {
         buildSpec: {
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "standard",
         },
       },
@@ -362,7 +362,7 @@ describe("POST preview-session (engine)", () => {
       expect.objectContaining({
         chatId: "chat_1",
         appProjectId: "proj_1",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         versionIdForSession: "ver_1",
         skipRepair: true,
@@ -398,6 +398,27 @@ describe("POST preview-session (engine)", () => {
       previewSessionId: "ps_1",
       startOutcome: "recreated",
     });
+  });
+
+  it("reads a legacy fidelity3/strict snapshot as the integrations stage", async () => {
+    getEngineChatByIdForRequest.mockResolvedValueOnce({
+      id: "chat_1",
+      project_id: "proj_1",
+      orchestration_snapshot: { buildSpec: { previewPolicy: "fidelity3", verificationPolicy: "strict" } },
+    });
+    const res = await POST(
+      new Request("http://localhost/api/engine/chats/chat_1/preview-session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ versionId: "ver_1" }),
+      }),
+      { params: Promise.resolve({ chatId: "chat_1" }) },
+    );
+    expect(res.status).toBe(200);
+    expect(startPreviewSession).toHaveBeenCalledWith(
+      expect.any(Array),
+      expect.objectContaining({ stage: "integrations", verificationPolicy: "standard" }),
+    );
   });
 
   // Bug-swarm 2026-08-01 (dossier-env rehydrering): a force restart rebuilds

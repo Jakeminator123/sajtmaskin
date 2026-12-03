@@ -17,7 +17,6 @@ interface OrchestrationInputLike {
   scaffoldMode?: "auto" | "manual" | "off";
   customInstructions?: string;
   themeColors?: unknown;
-  componentPalette?: unknown;
   designReferences?: unknown;
   importedRepoMode?: boolean;
   importedRepoContractContext?: ImportedRepoContractContext;
@@ -56,7 +55,6 @@ export function buildGenerationInputPackage(
     capabilityHints: base.capabilityHints,
     customInstructions: input.customInstructions ?? null,
     themeColors: input.themeColors ?? null,
-    componentPalette: input.componentPalette ?? null,
     designReferences: input.designReferences ?? null,
     variantId: finalized.variantId,
     variantTemplateId: finalized.variantTemplateId,
@@ -122,7 +120,7 @@ export function writeOrchestrationDynamicDump(pkg: GenerationInputPackage): void
     scaffoldId: pkg.resolvedScaffold?.id ?? null,
     buildSpecChangeScope: pkg.buildSpec.changeScope,
     buildSpecContextPolicy: pkg.buildSpec.contextPolicy,
-    buildSpecPreviewPolicy: pkg.buildSpec.previewPolicy,
+    buildSpecStage: pkg.buildSpec.stage,
     promptLength: pkg.userPrompt.length,
     engineSystemPromptLength: pkg.promptSize.total.chars,
     engineSystemPromptEstimatedTokens: pkg.promptSize.total.estimatedTokens,

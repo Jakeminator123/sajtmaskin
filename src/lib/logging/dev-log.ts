@@ -351,7 +351,11 @@ function buildConsoleSummary(entry: DevLogEntry, target: DevLogTarget): string |
       break;
     case "preview_start_outcome":
       if (readString(entry, "outcome")) details.push(`outcome=${readString(entry, "outcome")}`);
-      if (readString(entry, "previewPolicy")) details.push(`policy=${readString(entry, "previewPolicy")}`);
+      {
+        // `previewPolicy` (fidelity2/3) är legacy-namnet i gamla loggrader.
+        const lifecycleStage = readString(entry, "lifecycleStage") ?? readString(entry, "previewPolicy");
+        if (lifecycleStage) details.push(`stage=${lifecycleStage}`);
+      }
       if (readString(entry, "tier2Provider")) details.push(`provider=${readString(entry, "tier2Provider")}`);
       break;
     case "preview_ready":

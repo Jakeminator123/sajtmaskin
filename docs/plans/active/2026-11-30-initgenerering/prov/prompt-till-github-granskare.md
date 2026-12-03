@@ -31,7 +31,7 @@ Operatören gjorde en skrivskyddad mätning i den DEV-databas som används av ut
 - Kontexten: `src/lib/gen/build-spec/token-budgets.ts`, `src/lib/gen/tokens.ts`, `src/lib/gen/system-prompt/`, `src/lib/own-engine/session/own-engine-build-session.ts`.
 - Valen: `src/lib/gen/orchestrate/resolve-base.ts`, `src/lib/gen/orchestrate/finalize-prompts.ts`, `src/lib/gen/scaffolds/serialize.ts`, `src/lib/gen/scaffold-variants/`.
 - Källorna: `config/scaffold-variants/`, `config/variant-template-addenda.json`, `src/lib/templates/template-blob-manifest.json`, `src/lib/gen/request-metadata.ts`, `src/lib/gen/orchestrate/source-receipt.ts`.
-- Funktion och leverans: `data/dossiers/`, `src/lib/gen/dossiers/`, `src/lib/builder/palette.ts`, `src/lib/gen/system-prompt/sections/scaffold-stack.ts`, `preview-host/guest/`, `src/lib/gen/verify/product-postcheck.ts`.
+- Funktion och leverans: `data/dossiers/`, `src/lib/gen/dossiers/`, `src/lib/gen/system-prompt/sections/scaffold-stack.ts`, `preview-host/guest/`, `src/lib/gen/verify/product-postcheck.ts`.
 - Agent och loggar: `src/lib/openclaw/`, `src/app/api/openclaw/`, `src/lib/gen/stream/finalize-version/`, `scripts/db/dump-logs.mjs`. Sök efter faktiska anropare och namngivna tester för varje påstående.
 
 ## Leverans

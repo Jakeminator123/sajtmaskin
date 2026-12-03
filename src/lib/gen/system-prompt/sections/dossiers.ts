@@ -105,25 +105,15 @@ function shouldUseFullInstructions(
 }
 
 /**
- * One-line demo/mock-mode hint for a hard dossier, threaded from the manifest
- * `mock` field (Våg 2). Tells the codegen LLM how the dossier's own code keeps
- * the visual surface working in F2/preview without a real key, so it relies on
- * that built-in fallback instead of inventing a throwaway mock. Omitted `mock`
- * = `none` (discreet demo/config banner).
+ * One-line key-less hint for a hard dossier, from the manifest's Swedish
+ * `demoDescription`. Tells the model what the dossier's own code already does
+ * without keys, so it keeps that behaviour instead of inventing a throwaway
+ * mock. Keyless dossiers have no description and get no line.
  */
-function describeMockMode(mock: DossierEntry["mock"]): string {
-  switch (mock) {
-    case "canned":
-      return "mock: canned — the dossier's server route returns a believable fabricated response in demo mode (canned chat reply / placeholder image) when the key is missing or a stub, so the UI works in F2 without a real key.";
-    case "seed":
-      return "mock: seed — the data layer falls back to shipped `seedData` + a discreet notice when the connection is missing/placeholder, so DB views render in F2 without a real database.";
-    case "success":
-      return "mock: success — mutation endpoints return a fake success + a demo notice (`demo: true`) when no real key is set, so forms complete in F2 without wiring the provider.";
-    case "visual":
-      return "mock: visual — render the full interactive surface (button/controls/widget); when unconfigured the ACTION opens the dossier's honest demo notice instead of performing the real operation. Never fabricate sessions, charges or live transport; the real backend activates once provider values are set.";
-    default:
-      return "mock: none — no meaningful demo surface; render a discreet demo/configuration banner (IntegrationConfigNotice) when unconfigured, or self-disable.";
-  }
+function describeKeylessBehaviour(entry: DossierEntry): string | null {
+  const text = entry.demoDescription?.trim();
+  if (!text) return null;
+  return `Without keys the dossier's own code already does this (keep it, do not add another mock): ${text}`;
 }
 
 function renderCompactDossierInstructions(
@@ -145,8 +135,8 @@ function renderCompactDossierInstructions(
   const configuredLine =
     sel.entry.class === "hard"
       ? sel.configured
-        ? "- Configured hard dossier: real provider values may be used only in F3/integration context."
-        : "- Unconfigured hard dossier: render placeholder-safe UI; do not require real env values in F2."
+        ? "- Configured hard dossier: real provider values may be used only in the Integrations build."
+        : "- Unconfigured hard dossier: render placeholder-safe UI; never require real env values — the dossier's own key-less behaviour runs until keys are saved."
       : "- Soft dossier: use the pattern only where it directly supports the requested capability.";
 
   const lines = [
@@ -154,8 +144,10 @@ function renderCompactDossierInstructions(
     "",
     `- ${sel.entry.summary}`,
     configuredLine,
-    ...(sel.entry.class === "hard" ? [`- ${describeMockMode(sel.entry.mock)}`] : []),
-    `- Capability: \`${sel.entry.capability}\`; class: ${sel.entry.class}; requires F3: ${projectDossierIntegration(sel.entry).requiresF3 ? "yes" : "no"}; code fidelity: ${sel.entry.codeFidelity}.`,
+    ...(sel.entry.class === "hard" && describeKeylessBehaviour(sel.entry)
+      ? [`- ${describeKeylessBehaviour(sel.entry)}`]
+      : []),
+    `- Capability: \`${sel.entry.capability}\`; class: ${sel.entry.class}; built in: ${projectDossierIntegration(sel.entry).requiresF3 ? "Integrations step" : "Design (directly)"}; code fidelity: ${sel.entry.codeFidelity}.`,
     dependencies
       ? `- Dependencies if used: ${dependencies}.`
       : "- Dependencies: none beyond the scaffold baseline.",
@@ -362,7 +354,7 @@ function renderCapabilitySurfaceOwnership(
     "## Capability Surface Ownership — one owner per capability",
     "",
     anyAlreadyMaterialized
-      ? "The dossier(s) below OWN this capability's surface. Their UI file may already exist from an earlier round (including an F2 local demo). Exactly ONE live implementation is allowed, and that UI MUST call the dossier's server contract — not a local useState/toast mock and not a hand-rolled endpoint."
+      ? "The dossier(s) below OWN this capability's surface. Their UI file may already exist from an earlier round (including a local demo from Design). Exactly ONE live implementation is allowed, and that UI MUST call the dossier's server contract — not a local useState/toast mock and not a hand-rolled endpoint."
       : "The dossier(s) below are being added to a project that does not yet contain their UI. From this round on the dossier OWNS that capability's surface. If you built your own version of it in an earlier round, exactly ONE implementation may be live when you are done.",
     "",
   ];
@@ -384,7 +376,7 @@ function renderCapabilitySurfaceOwnership(
     "- **Adapt** — keep the existing UI the user already saw, but point it at the dossier's server contract (the route path above) and stop calling the endpoint you wrote yourself (or any local demo submit handler). Re-emit the changed component in this round.",
     "- **Replace** — emit the dossier's component as the owner and re-emit the page/layout so the earlier component is no longer imported or rendered anywhere.",
     "",
-    "Never leave both live. Two components rendering the same capability, or a component calling your own endpoint / local demo while the dossier's route also exists, is a defect: the user sees one surface but the other one carries its own bugs into the F3 verification.",
+    "Never leave both live. Two components rendering the same capability, or a component calling your own endpoint / local demo while the dossier's route also exists, is a defect: the user sees one surface but the other one carries its own bugs into the Integrations verification.",
     "",
     "Two hard rules for either choice:",
     "",

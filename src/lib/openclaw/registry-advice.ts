@@ -1,3 +1,9 @@
+/**
+ * Läsvakt för blockförslag. Sajtagenten avgör själv när den lägger ett
+ * `propose_components`; reglerna här ser bara till att en jämförelse eller ett
+ * avböjande aldrig bär byggmedgivande, och att "visa menyblock på startsidan"
+ * fortfarande räknas som en beställning.
+ */
 import { uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
 
 const ASK_POLITELY = String.raw`^(?:(?:kan|skulle|vill) du\s+|(?:could|can|would) you\s+)?`;
@@ -10,7 +16,6 @@ const DISCOVERY_OPENER = new RegExp(
 const REGISTRY_SUBJECT = uWordRegex("shadcn|register(?:post(?:er)?|block)?|registry|menyblock|menu blocks?|hero[- ]?block|pris[- ]?block|faq[- ]?block|blockförslag|blockforslag|blockalternativ");
 const COMPARISON_SUBJECT = uWordRegex("meny(?:n|er|erna)?|menus?|komponent(?:er|alternativ)?|components?|hero(?:n|sektion(?:en)?)?|pris(?:del(?:en)?|sektion(?:en)?)|pricing|faq|vanliga frågor");
 const OPTIONS = uWordRegex("alternativ|förslag|forslag|sätt|satt|options?|alternatives?|suggestions?|ways");
-const TYPOGRAPHY = uWordRegex("typsnitt|typografi|fonts?|typefaces?|typography");
 const COUNTED_BLOCKS = uWordRegex(
   "(?:två|tva|tre|flera|two|three|several|[2-9])\\s+(?:(?:olika|different)\\s+)?(?:menyblock|menu blocks?|registerposter|registry items?)",
 );
@@ -89,26 +94,6 @@ export function registryAdviceKind(text: string): "compare" | "decline" | null {
   return null;
 }
 
-export function requestsRegistryTypography(question: string): boolean {
-  return TYPOGRAPHY.test(question);
-}
-
-export function registryAdvicePrompt(kind: "compare" | "decline", includeTypography = false): string {
-  if (kind === "decline") {
-    return "Kunden avstår från förslagen. Bekräfta kort och lämna sajten orörd. Svara endast med text, utan åtgärdsblock.";
-  }
-  return [
-    "Det här är en rådgivningstur. Svara endast med text och använd inga åtgärdsblock.",
-    "Anropa shadcn__search_registry direkt om verktyget visas. Om det är uppskjutet, anropa tool_search med query exakt \"shadcn__search_registry\". Vid behov, använd \"shadcn\" som query. Använd tool_describe vid behov och anropa det returnerade verktygs-ID:t med dispatch_action.",
-    "Skicka kundens ämne som query till shadcn__search_registry. Ange kundens valda registry, exempelvis @shadcn för det officiella registret.",
-    "För matmeny, sök 'restaurant food menu' i @sajtmaskin. Jämför hur rätter och priser visas på mobil och dator.",
-    "När kunden vill kunna välja en hero, prisdel eller FAQ utan att ha beställt ett särskilt register, sök också efter 'saas hero', 'pricing section' respektive 'faq accordion' i @sajtmaskin. Ett verifierat alternativ räcker när bara ett matchar uppdraget.",
-    "Läs varje föreslagen post med shadcn__read_registry_item innan du jämför den. Om läsverktyget är uppskjutet, anropa tool_search med query exakt \"shadcn__read_registry_item\" och anropa dess returnerade verktygs-ID med dispatch_action och { id } för varje post.",
-    "Skriv varje registeralternativ på en egen numrerad rad med exakt ett ID från läsningen. Sajtagenten visar titel, beskrivning och förhandsbild utifrån den lästa posten.",
-    "En tom träff från tool_search gäller verktygskatalogen. Säg att en passande post saknas först efter ett riktigt svar från shadcn__search_registry med tom items-lista för ett tillgängligt register.",
-    "Om verktyget anger det efterfrågade registret i unavailableRegistries, börja med 'Registret gick inte att nå'. Om registret faktiskt saknar träffar, börja med 'Registret gav inga träffar'. Följ med ett konkret eget råd i vanlig text utan register-ID eller bilder.",
-    ...(includeTypography ? [
-      "Kunden frågar även om typsnitt. Lägg sist en egen rad på formen 'TYPSNITT: <familjenamn>' med bara ett konkret typsnitt som passar uppdraget. Valet hålls skilt från registret och sajtens sparade typsnitt prioriteras.",
-    ] : []),
-  ].join("\n");
-}
+/** Kunden avstår från ett visat förslag: bekräfta, bygg inget. */
+export const REGISTRY_DECLINE_PROMPT =
+  "Kunden avstår från förslagen. Bekräfta kort och lämna sajten orörd. Svara endast med text, utan åtgärdsblock.";

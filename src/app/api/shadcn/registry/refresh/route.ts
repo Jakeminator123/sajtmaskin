@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDefaultRegistryScopes, refreshRegistryCache } from "@/lib/shadcn/registry-cache";
 import { getRegistryBaseUrl } from "@/lib/shadcn/registry-url";
-import { isCronRefreshAuthorized } from "./cron-auth";
+import { isCronRefreshAuthorized } from "@/lib/cron-auth";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -13,12 +13,8 @@ export async function GET(req: Request) {
 
   const { searchParams } = new URL(req.url);
   const style = searchParams.get("style")?.trim() || undefined;
-  const sourceParam = searchParams.get("source")?.trim() || undefined;
   const baseUrl = getRegistryBaseUrl();
-
-  const scopes = getDefaultRegistryScopes().filter((scope) =>
-    sourceParam ? scope.source === sourceParam : true,
-  );
+  const scopes = getDefaultRegistryScopes();
 
   const refreshed = await Promise.all(
     scopes.map((scope) =>

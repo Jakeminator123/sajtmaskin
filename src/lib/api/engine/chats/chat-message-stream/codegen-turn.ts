@@ -4,6 +4,7 @@
  * pipeline/generation stream. Extracted verbatim from
  * `chat-message-stream-post.ts`.
  */
+import { normalizeStoredBuildSpec } from "@/lib/gen/build-spec/normalize-stored";
 import type { FollowUpCapabilityDetection } from "@/lib/builder/follow-up-capability-detection";
 import { getAiModelsManifest } from "@/lib/ai-models/load-manifest";
 import { ENGINE_ROUTE_MAX_DURATION_SECONDS } from "@/lib/gen/defaults";
@@ -197,11 +198,8 @@ export async function runCodegenTurn(params: {
   // P22b: ärv qualityTarget från senaste accepterad versions buildSpec
   // (lagrad i orchestration_snapshot). `inheritQualityTargetFromPriorVersion`
   // i orchestrate.ts är no-op om värdet saknas eller redan matchar baseSpec.
-  const snapshotBuildSpec =
-    snapshotRecord && snapshotRecord.buildSpec && typeof snapshotRecord.buildSpec === "object"
-      ? (snapshotRecord.buildSpec as Record<string, unknown>)
-      : null;
-  const PRIOR_QUALITY_TARGETS = ["standard", "premium", "release-candidate"] as const;
+  const snapshotBuildSpec = normalizeStoredBuildSpec(snapshotRecord?.buildSpec);
+  const PRIOR_QUALITY_TARGETS = ["standard", "premium"] as const;
   const rawPriorQualityTarget =
     snapshotBuildSpec && typeof snapshotBuildSpec.qualityTarget === "string"
       ? snapshotBuildSpec.qualityTarget
@@ -548,13 +546,12 @@ export async function runCodegenTurn(params: {
   // + self-gating (flag / tier-2 / dedup). `hasFollowUpBase` is the
   // authoritative file-backed guard; even an inconsistent empty version
   // list must not prewarm an established follow-up workspace. Pass the
-  // scaffold orchestration already resolved above so the skeleton's
-  // `package.json` mirrors that scaffold's own dependencies instead of the
-  // generic baseline (higher fingerprint-hit rate at finalize).
+  // dossiers orchestration already selected so the skeleton's `package.json`
+  // is the baseline plus their manifest dependencies.
   if (!hasFollowUpBase && versionsQuerySucceeded && existingVersionsForChat.length === 0) {
     void prewarmPreviewSession(chatId, {
       leaseKey: prewarmLeaseKey,
-      scaffoldId: resolvedScaffold?.id ?? null,
+      selectedDossierIds: orchestrationBase.dossierSelection?.selected.map((selected) => selected.entry.id) ?? [],
     });
   }
   const engineStream = createOwnEnginePipelineAndGenerationStream({

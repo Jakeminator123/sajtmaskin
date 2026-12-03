@@ -63,8 +63,8 @@ type CanvasData = {
 const DATA: CanvasData = {
   "meta": {
     "repo": "Jakeminator123/sajtmaskin",
-    "commit": "69043b4d4",
-    "commitDate": "2026-11-30",
+    "commit": "4780237e9",
+    "commitDate": "2026-12-03",
     "sinceDays": 14
   },
   "totals": {
@@ -91,9 +91,9 @@ const DATA: CanvasData = {
         "P3": 0,
         "other": 0
       },
-      "churn": 5,
+      "churn": 19,
       "summary": "Överblick: manifestets buildProfiles + phaseRouting, resolverade fixer/verifier per tier, inläst DEFAULT_MODEL_ID från catalog.ts, fas-readme under logs/llm-segmentts-and-index/rea",
-      "note": "Aktiv: 5 commits / 14d"
+      "note": "Aktiv: 19 commits / 14d"
     },
     {
       "name": "Codegen core",
@@ -108,7 +108,7 @@ const DATA: CanvasData = {
         "P3": 1,
         "other": 0
       },
-      "churn": 3,
+      "churn": 13,
       "summary": "Ordning och lista över Core Rules-fragment (= statisk systemprompt) för own-engine. Själva texterna ligger som filer under prompt-core/. Sidan husar också tre kringliggande config-",
       "note": "4 oppna backlog-rader (P0:0 P1:0 P2:3 P3:1)"
     },
@@ -125,7 +125,7 @@ const DATA: CanvasData = {
         "P3": 1,
         "other": 0
       },
-      "churn": 3,
+      "churn": 8,
       "summary": "Markdown-fragment (= Core Rules) som concateneras till statisk systemprompt (se codegen-core-manifest.json). Sätter stack, output-format, behavior, komponentkontrakt. Aldrig per-re",
       "note": "3 oppna backlog-rader (P0:0 P1:0 P2:2 P3:1)"
     },
@@ -142,7 +142,7 @@ const DATA: CanvasData = {
         "P3": 4,
         "other": 0
       },
-      "churn": 8,
+      "churn": 25,
       "summary": "Modellregister och LLM-kedja: byggprofiler, prompt assist, brief/defaults, phase-routing för planner/fixer/verifier, repair-passgränser, tokenbudgetar, route-timeouts och placehold",
       "note": "5 oppna backlog-rader (P0:0 P1:0 P2:1 P3:4)"
     },
@@ -159,7 +159,7 @@ const DATA: CanvasData = {
         "P3": 3,
         "other": 0
       },
-      "churn": 3,
+      "churn": 11,
       "summary": "Samlad scaffold-vy (konsoliderad 2026-07-21 från Runtime scaffolds + Scaffolds + Mental modell): dynamiska filträd direkt från respektive scaffold-rot, kopiering till webbläsarens ",
       "note": "3 oppna backlog-rader (P0:0 P1:0 P2:0 P3:3)"
     },
@@ -176,7 +176,7 @@ const DATA: CanvasData = {
         "P3": 1,
         "other": 0
       },
-      "churn": 6,
+      "churn": 23,
       "summary": "Backoffice-yta för runtime-scaffolds och deras scaffold-variants: tradvy scaffold -> varianter, create scaffold-shell via kloning av befintlig scaffold, CRUD för variant-JSON, bero",
       "note": "1 oppna backlog-rader (P0:0 P1:0 P2:0 P3:1)"
     },
@@ -193,7 +193,7 @@ const DATA: CanvasData = {
         "P3": 15,
         "other": 0
       },
-      "churn": 6,
+      "churn": 16,
       "summary": "Tier-2 VM-preview, F2/F3-livscykel (`engine_versions.lifecycle_stage`), repair/promotion, prompt-dumps och logg/telemetri för buildern. `done` kan bära `previewPending` och `previe",
       "note": "BLOCKER: `SM-073` Inspector-bridgen stämplar bara meddelanden när `previewSessionId` finns; utan d…"
     },
@@ -210,7 +210,7 @@ const DATA: CanvasData = {
         "P3": 2,
         "other": 0
       },
-      "churn": 1,
+      "churn": 7,
       "summary": "Backoffice-yta för den canonicala evalen (`npm run eval`). Ett läge (gratis / smoke / full), en knapp. Scaffold-lanen läser senaste lokala JSON-rapport. Codegen-lanen läser data/ev",
       "note": "3 oppna backlog-rader (P0:0 P1:0 P2:1 P3:2)"
     }
@@ -235,16 +235,16 @@ const DATA: CanvasData = {
       "reason": "4 oppna backlog-rader (P0:0 P1:0 P2:3 P3:1)"
     },
     {
-      "name": "prompt-core",
-      "statusLabel": "Skakigt",
-      "tone": "warning",
-      "reason": "3 oppna backlog-rader (P0:0 P1:0 P2:2 P3:1)"
-    },
-    {
       "name": "Scaffolds: titta & justera",
       "statusLabel": "Skakigt",
       "tone": "warning",
       "reason": "3 oppna backlog-rader (P0:0 P1:0 P2:0 P3:3)"
+    },
+    {
+      "name": "prompt-core",
+      "statusLabel": "Skakigt",
+      "tone": "warning",
+      "reason": "3 oppna backlog-rader (P0:0 P1:0 P2:2 P3:1)"
     }
   ],
   "topOpenRisks": [

@@ -162,7 +162,7 @@ export async function runOwnEngineStreamPostFinalize(params: {
   // `integration`-SSE direkt till chatten utan lifecycle-gate. I F2
   // (design) hör de hemma i `env.example`-filen tyst, inte i chatten.
   // I F3 (integrations) får de fram som vanligt.
-  const isIntegrationsStage = buildSpec.previewPolicy === "fidelity3";
+  const isIntegrationsStage = buildSpec.stage === "integrations";
   const newDetected = getUnsignaledDetectedIntegrations(accumulatedContent, toolSignaledProviders);
   if (newDetected.length > 0) {
     if (isIntegrationsStage) {
@@ -415,7 +415,7 @@ export async function runOwnEngineStreamPostFinalize(params: {
           previewMode: receipt.previewMode, fidelityTier: receipt.fidelityTier,
           prodBuildVerified: receipt.prodBuildVerified,
           startOutcome: receipt.startOutcome,
-          previewPolicy: buildSpec.previewPolicy, verificationPolicy: buildSpec.verificationPolicy,
+          lifecycleStage: buildSpec.stage, verificationPolicy: buildSpec.verificationPolicy,
           msSinceEngineStart: Math.max(0, Date.now() - engineStartedAt),
         });
         }

@@ -27,8 +27,6 @@ export type CreateChatKeyJobFields = Pick<InitBuildChoicesMeta, "heroChoice" | "
   planMode?: boolean;
   promptAssistModel?: string | null;
   promptAssistDeep?: boolean;
-  /** Serialized palette / theme snapshot (caller passes stable JSON-able value). */
-  paletteState?: unknown;
   /** Byggval: structured page-count hint — distinct hints are distinct jobs. */
   pageCountHint?: number | null;
   /** Byggval: structured style keywords — distinct hints are distinct jobs. */
@@ -40,15 +38,6 @@ export type CreateChatKeyJobFields = Pick<InitBuildChoicesMeta, "heroChoice" | "
   /** Byggval: ljust/mörkt — selects a different color palette, so a different job. */
   colorModeHint?: string | null;
 };
-
-function stablePaletteFingerprint(paletteState: unknown): string {
-  if (paletteState === undefined || paletteState === null) return "";
-  try {
-    return JSON.stringify(paletteState);
-  } catch {
-    return String(paletteState);
-  }
-}
 
 export function buildCreateChatKey(
   message: string,
@@ -86,7 +75,6 @@ export function buildCreateChatKey(
     `planMode:${planMode ? "1" : "0"}`,
     `promptAssistModel:${job?.promptAssistModel ?? ""}`,
     `promptAssistDeep:${job?.promptAssistDeep ? "1" : "0"}`,
-    `palette:${stablePaletteFingerprint(job?.paletteState)}`,
     `pageCountHint:${job?.pageCountHint ?? ""}`,
     `styleKeywordsHint:${(job?.styleKeywordsHint ?? []).join("|")}`,
     `styleChoiceHint:${job?.styleChoiceHint ?? ""}`,

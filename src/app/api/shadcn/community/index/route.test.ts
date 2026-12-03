@@ -8,15 +8,10 @@ vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (_req: Request, _bucket: string, handler: () => Promise<Response>) => handler(),
 }));
 vi.mock("@/lib/shadcn/community-registry-index", () => ({
-  capCommunityIndexNames: (names?: string[]) => names,
   queryCommunityRegistryIndex,
   SHADCNBLOCKS_NAMESPACE: "@shadcnblocks",
 }));
 
-vi.mock("@/lib/shadcn/community-registry-fetch", () => ({
-  buildCommunityRegistryRequest: (url: string) => ({ url, init: {} }),
-}));
-vi.mock("@/lib/shadcn/registry-service", () => ({ isUsableRegistryItem: () => true }));
 
 const { GET: getIndex } = await import("./route");
 const { GET: getItem } = await import("../item/route");
@@ -53,15 +48,42 @@ describe("GET /api/shadcn/community/item", () => {
   });
 
   it("does not expose fetch failures", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("connect ECONNREFUSED 10.0.0.5"));
 
     const res = await getItem(
       new Request("http://localhost/api/shadcn/community/item?name=hero1"),
     );
 
-    expect(res.status).toBe(502);
-    await expect(res.json()).resolves.toEqual({ error: "Community registry fetch failed" });
+    expect(res.status).toBe(404);
+    await expect(res.json()).resolves.toEqual({ error: "Community registry item is unavailable" });
+  });
+
+  it("hydrates every descriptor registry that allows insert", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ name: "mist-pricing-1", files: [{ path: "p.tsx", content: "export const P = 1;" }] }));
+
+    const tailark = await getItem(new Request(
+      "http://localhost/api/shadcn/community/item?registry=@tailark-oss&name=mist-pricing-1",
+    ));
+    expect(tailark.status).toBe(200);
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toBe("https://oss.tailark.com/r/radix/mist-pricing-1.json");
+
+    fetchSpy.mockClear();
+    const own = await getItem(new Request(
+      "http://localhost/api/shadcn/community/item?registry=@sajtmaskin&name=saas-hero",
+    ));
+    expect(own.status).toBe(200);
+    await expect(own.json()).resolves.toMatchObject({ name: "saas-hero" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("rejects registries without a descriptor", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const res = await getItem(new Request(
+      "http://localhost/api/shadcn/community/item?registry=@magicui&name=marquee",
+    ));
+    expect(res.status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("rejects an oversized item name before fetching", async () => {

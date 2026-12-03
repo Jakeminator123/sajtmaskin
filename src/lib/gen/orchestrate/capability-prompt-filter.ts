@@ -3,6 +3,7 @@
  * gates, dependency dedup) — moved verbatim from `src/lib/gen/orchestrate.ts`
  * (structural split, no behavior change).
  */
+import { CAPABILITY_VOCABULARY } from "@/lib/builder/follow-up-capability-vocabulary";
 import { explicitlyRequests3D } from "../capability-inference";
 import {
   normalizeDossierCapabilityIds,
@@ -11,8 +12,11 @@ import {
 } from "../dossiers";
 import type { BuildSpec } from "../build-spec";
 
+const CAROUSEL_PATTERNS = CAPABILITY_VOCABULARY.find(({ capability }) => capability === "carousel")?.patterns ?? [];
+
+/** Same Unicode-safe word source as the vocabulary, so the gate cannot drift. */
 function explicitlyRequestsCarousel(prompt: string): boolean {
-  return /\b(carousel|slider|slideshow|swipe|embla|karusell|bildkarusell|bildspel|hero[-\s]?slider|produktkarusell)\b/i.test(prompt);
+  return CAROUSEL_PATTERNS.some((pattern) => pattern.test(prompt));
 }
 
 export interface DossierCapabilityPromptFilterResult {
@@ -34,7 +38,7 @@ export interface DossierCapabilityPromptFilterResult {
 export function filterDossierCapabilitiesForPrompt(params: {
   capabilities: string[];
   prompt: string;
-  previewPolicy: BuildSpec["previewPolicy"];
+  stage: BuildSpec["stage"];
 }): string[] {
   return filterDossierCapabilitiesForPromptWithMutes(params).capabilities;
 }
@@ -44,7 +48,7 @@ export function filterDossierCapabilitiesForPromptWithMutes(params: {
   /** The user selected these registry-backed capabilities directly. */
   explicitCapabilities?: string[];
   prompt: string;
-  previewPolicy: BuildSpec["previewPolicy"];
+  stage: BuildSpec["stage"];
 }): DossierCapabilityPromptFilterResult {
   const f2MutedIntegrationCapabilities = getF2MutedIntegrationCapabilities();
   const mutedCapabilities: string[] = [];
@@ -72,7 +76,7 @@ export function filterDossierCapabilitiesForPromptWithMutes(params: {
     // now strictly F3; F2 renders the form as a visual mockup (see the F2
     // contract's Forms guidance in `session-contracts.ts`).
     if (
-      params.previewPolicy !== "fidelity3" &&
+      params.stage !== "integrations" &&
       f2MutedIntegrationCapabilities.has(capability)
     ) {
       mutedCapabilities.push(capability);

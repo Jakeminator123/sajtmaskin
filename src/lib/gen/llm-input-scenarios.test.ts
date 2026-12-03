@@ -15,7 +15,7 @@ function baseSpec(overrides: Partial<BuildSpec> = {}): BuildSpec {
     routePlanSummary: "prompt:one-page:/",
     stylePack: "brand-led",
     qualityTarget: "standard",
-    previewPolicy: "fidelity2",
+    stage: "design",
     verificationPolicy: "standard",
     contextPolicy: "normal",
     referenceCategories: ["marketing-sites"],

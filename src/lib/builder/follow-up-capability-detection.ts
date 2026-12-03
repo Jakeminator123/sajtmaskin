@@ -141,6 +141,10 @@ const STRONG_ADD_VERB_PATTERNS: RegExp[] = [
     String.raw`(?<![\p{L}\p{N}_])(?:boka|book|schedule)\s+${BOOKING_APPOINTMENT_OBJECT_SOURCE}(?![\p{L}\p{N}_])`,
     "iu",
   ),
+  // A desire with an indefinite object names something new ("Vi vill ha en
+  // karusell … och byt färg på knappen", "Kan vi få en karta …"). A refine
+  // elsewhere in the message is then a second wish, not the main act.
+  /(?<![\p{L}\p{N}_])(?:vill\s+ha|behöver|önskar|kan\s+(?:vi|ni|jag|man)\s+få|går\s+det\s+att\s+få)\s+(?:också\s+|även\s+)?(?:en|ett|några)(?![\p{L}\p{N}_])/iu,
 ];
 
 /**
@@ -156,11 +160,11 @@ const STRONG_ADD_VERB_PATTERNS: RegExp[] = [
  * direction, since the user then asks for a capability and silently gets none.
  */
 const WEAK_ADD_VERB_PATTERNS: RegExp[] = [
-  /(?<![\p{L}\p{N}_])(?:vi\s+)?(?:vill\s+ha|behöver|önskar|ska\s+(?:ha|kunna)|borde\s+ha|måste\s+ha)(?![\p{L}\p{N}_])/iu,
+  /(?<![\p{L}\p{N}_])(?:vi\s+)?(?:vill\s+ha|behöver|önskar|ska\s+(?:ha|kunna)|(?:borde|bör|måste)\s+(?:ha|kunna)|kan\s+(?:vi|ni|jag|man)\s+få|går\s+det\s+att\s+få)(?![\p{L}\p{N}_])/iu,
   // V2 word order (prod 2026-07-31, "springa"-sajten): "Denna ska jag kunna
   // klicka på…" — subjektet hamnar MELLAN "ska" och "kunna", så
   // `ska\s+(?:ha|kunna)` ovan missar den vanligaste talspråksformen.
-  /(?<![\p{L}\p{N}_])ska(?:ll)?\s+(?:jag|vi|man|du|ni|hen|hon|han|den|det|de|besökar(?:e|na)|användar(?:e|na)|kunder(?:na)?)\s+(?:ha|kunna|få)(?![\p{L}\p{N}_])/iu,
+  /(?<![\p{L}\p{N}_])(?:ska(?:ll)?|borde|bör)\s+(?:jag|vi|man|du|ni|hen|hon|han|den|det|de|besökar(?:e|na)|användar(?:e|na)|kunder(?:na)?)\s+(?:ha|kunna|få)(?![\p{L}\p{N}_])/iu,
   /(?<![\p{L}\p{N}_])skulle\s+vilja\s+(?:ha|kunna|testa|prova)(?![\p{L}\p{N}_])/iu,
   /(?<![\p{L}\p{N}_])(?:ha\s+(?:en|ett|några))(?![\p{L}\p{N}_])/iu,
   /(?<![\p{L}\p{N}_])(?:i\s+want|we\s+want|i\s+need|we\s+need|should\s+have|need\s+to\s+have|needs?\s+a)(?![\p{L}\p{N}_])/iu,

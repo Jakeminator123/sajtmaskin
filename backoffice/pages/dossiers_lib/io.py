@@ -81,50 +81,17 @@ from .constants import (
     VALIDATE_MANIFEST_TS_PATH,
     _KEBAB_RE,
     _COMPLEXITY_FALLBACK,
-    _MOCK_FALLBACK,
     _ALLOWED_ENFORCEMENT,
     _INSTRUCTIONS_STUB,
 )
 
 from .labels import (
     class_label,
-    mock_label,
     requires_f3,
     is_default_for_capability,
 )
 
 from . import capability_projection as _capability_projection
-
-
-def _load_mockless_capability_exceptions(
-    projection: dict[str, Any] | None = None,
-) -> frozenset[str]:
-    """Capabilities där `mock: none` är legitimt för en Kopplad (hard) dossier.
-
-    Läses ur projektionens ``policy.mocklessCapabilityExceptions`` (genererad
-    från ``MOCKLESS_CAPABILITY_EXCEPTIONS`` i validate-manifest.ts). Python
-    parsar inte TS-källan.
-
-    Saknas ``policy``-noden försöker vi synka projektionen en gång (äldre map
-    utan plan-02-fält). Misslyckas det → tom mängd (fail-closed: strängare än
-    CI, aldrig mer tillåtande / aldrig krasch).
-    """
-    data = projection
-    if data is None:
-        data = _load_json(_facade().CAPABILITY_MAP_PATH) or {}
-    policy = data.get("policy") if isinstance(data, dict) else None
-    if not isinstance(policy, dict) and projection is None:
-        # Explicit fixture/test projections stay untouched; live disk maps refresh.
-        refreshed, _warning = _facade()._ensure_capability_map_current()
-        data = refreshed
-        policy = data.get("policy") if isinstance(data, dict) else None
-    raw = (
-        policy.get("mocklessCapabilityExceptions") if isinstance(policy, dict) else None
-    )
-    if not isinstance(raw, list):
-        return frozenset()
-    found = frozenset(str(item).strip() for item in raw if str(item).strip())
-    return found
 
 
 def _schema_enum(field: str, fallback: tuple[str, ...]) -> tuple[str, ...]:
@@ -147,8 +114,6 @@ def _schema_enum(field: str, fallback: tuple[str, ...]) -> tuple[str, ...]:
 
 _COMPLEXITY_OPTIONS = _schema_enum("complexity", _COMPLEXITY_FALLBACK)
 
-
-_MOCK_OPTIONS = _schema_enum("mock", _MOCK_FALLBACK)
 
 
 def _existing_default_for_capability(capability: str, *, exclude: Path) -> str | None:
@@ -678,31 +643,28 @@ def _files_and_exposes_errors(data: dict[str, Any]) -> list[str]:
     return errors
 
 
-def _hard_mock_error(
+def _hard_demo_description_error(
     manifest: dict[str, Any],
     dossier_class: str,
-    *,
-    exceptions: frozenset[str] | None = None,
 ) -> str | None:
-    """`findMissingMockFallbacks` for one manifest, shared by every writer.
+    """`findMissingDemoDescriptions` for one manifest, shared by every writer.
 
-    A Kopplad (hard) dossier needs `mock` ≠ `none` unless its capability is on
-    ``MOCKLESS_CAPABILITY_EXCEPTIONS`` (read from the projection). Returns the
-    error text without a trailing "nothing saved" clause; callers add theirs.
+    A Kopplad (hard) dossier that declares at least one `envVars` entry needs a
+    non-blank `demoDescription` (vad blockets egen kod gör utan nycklar).
+    Keyless hard dossiers and soft dossiers need none. Returns the error text
+    without a trailing "nothing saved" clause; callers add theirs.
     """
     if dossier_class != "hard":
         return None
-    mock_value = str(manifest.get("mock") or "").strip() or None
-    if mock_value not in (None, "none"):
+    env_vars = manifest.get("envVars")
+    if not isinstance(env_vars, list) or not env_vars:
         return None
-    capability = str(manifest.get("capability") or "").strip()
-    allowed = _load_mockless_capability_exceptions() if exceptions is None else exceptions
-    if capability in allowed:
+    description = manifest.get("demoDescription")
+    if isinstance(description, str) and description.strip():
         return None
     return (
-        "En Kopplad (hard) dossier måste ha ett demoläge (`mock` ≠ `none`) "
-        f"— funktionen `{capability}` står inte på undantagslistan "
-        f"({', '.join(sorted(allowed))})."
+        "En Kopplad (hard) dossier med `envVars` måste ha `demoDescription` "
+        "(vad blocket gör utan nycklar, 20-400 tecken)."
     )
 
 
@@ -1086,9 +1048,9 @@ def _save_raw_manifest(
             "Strict-schema (samma regler som runtime/CI) misslyckades — sparade inte:\n"
             + "\n".join(f"- {error}" for error in schema_errors)
         )
-    mock_error = _hard_mock_error(manifest, dossier_class)
-    if mock_error:
-        return False, f"{mock_error} Sparade inte."
+    demo_error = _hard_demo_description_error(manifest, dossier_class)
+    if demo_error:
+        return False, f"{demo_error} Sparade inte."
     default_errors = _default_invariant_errors_after_change(
         manifest_path, manifest, dossier_class=dossier_class
     )
@@ -1226,18 +1188,18 @@ def _apply_manifest_field_edits(
     Streamlit) så skrivvägen är enhetstestbar. Samma fail-closed-kedja som
     rå-JSON-editorn: ``_validate_manifest`` → strict-schema → ``_save_json``
     (backup + skriv). ``None`` som värde tar bort ett valfritt fält
-    (`summarySv`, `mock`, `defaultForCapability`). Inget skrivs om någon av
+    (`summarySv`, `demoDescription`, `defaultForCapability`). Inget skrivs om någon av
     valideringarna faller.
 
     ``dossier_class`` är obligatorisk och keyword-only därför att den sista
     grinden behöver den: en Kopplad (hard) dossier får inte sparas utan
-    demoläge om capabilityn inte står på ``MOCKLESS_CAPABILITY_EXCEPTIONS``.
+    `demoDescription` om den deklarerar `envVars`.
     Samma regel som :func:`_create_dossier_skeleton` — utan den kunde
     skapa-vägen vägra ett tillstånd som redigera-vägen sedan skrev, och
     resultatet fällde ``npm run dossiers:validate-all`` i stället. Varken
-    strict-schemat eller ``_validate_manifest`` fångar det, eftersom ``mock``
-    är valfritt för båda. Ett redan trasigt manifest kan alltså inte sparas
-    vidare utan att demoläget sätts i samma formulär. Rå-JSON-editorn ger
+    strict-schemat eller ``_validate_manifest`` fångar det, eftersom
+    ``demoDescription`` är valfritt för båda. Ett redan trasigt manifest kan alltså inte sparas
+    vidare utan att beskrivningen sätts i samma formulär. Rå-JSON-editorn ger
     fortfarande full kontroll över schemafälten men kör alltid klassregeln och
     strict-schemat före skrivning."""
     original, snapshot_error = _required_file_snapshot(manifest_path)
@@ -1274,9 +1236,9 @@ def _apply_manifest_field_edits(
             + "\n".join(f"- {e}" for e in schema_errors)
         )
     capability = str(manifest.get("capability") or "").strip()
-    mock_error = _hard_mock_error(manifest, dossier_class)
-    if mock_error:
-        return False, f"{mock_error} Sparade inte."
+    demo_error = _hard_demo_description_error(manifest, dossier_class)
+    if demo_error:
+        return False, f"{demo_error} Sparade inte."
     if is_default_for_capability(manifest):
         taken = _existing_default_for_capability(capability, exclude=manifest_path)
         if taken:
@@ -2896,12 +2858,12 @@ def _commit_curated_dossier_stage(
         )
     except Exception as exc:  # noqa: BLE001 - fail closed at the live boundary
         schema_errors = [f"Strict-schemavalidering kunde inte köras: {exc}"]
-    mock_error = _hard_mock_error(manifest, target_class)
-    if errors or schema_errors or mock_error:
+    demo_error = _hard_demo_description_error(manifest, target_class)
+    if errors or schema_errors or demo_error:
         _cleanup_tree(staged_dir)
         return False, "Kurations-stage är ogiltig:\n" + "\n".join(
             f"- {error}"
-            for error in [*errors, *schema_errors, *([mock_error] if mock_error else [])]
+            for error in [*errors, *schema_errors, *([demo_error] if demo_error else [])]
         )
     target_dir, target_error = _verified_live_target(target_class, target_id)
     if target_error or target_dir is None:
@@ -3071,9 +3033,9 @@ def _apply_capability_override(
             "capability-bytet — sparar inte:\n"
             + "\n".join(f"- {e}" for e in schema_errors)
         )
-    mock_error = _hard_mock_error(manifest, target_class)
-    if mock_error:
-        return False, f"{mock_error} Sparar inte capability-bytet."
+    demo_error = _hard_demo_description_error(manifest, target_class)
+    if demo_error:
+        return False, f"{demo_error} Sparar inte capability-bytet."
     if replacement_default_path is not None:
         return _save_manifest_with_default_handoff(
             manifest_path,
@@ -3122,7 +3084,7 @@ def _create_dossier_skeleton(
     providers: list[str] | None = None,
     complexity: str = "medium",
     code_fidelity: str = "rewritable",
-    mock: str | None = None,
+    demo_description: str | None = None,
     summary_sv: str = "",
     default_for_capability: bool = False,
 ) -> tuple[bool, str]:
@@ -3133,8 +3095,7 @@ def _create_dossier_skeleton(
     Fail-closed i strikt ordning:
     1. id + capability valideras (kebab-case, 2-60 tecken) INNAN något skrivs;
     2. en Kopplad (hard) dossier måste deklarera minst ett explicit provider-id;
-    3. en Kopplad (hard) dossier måste ha `mock` ≠ `none` om inte capabilityn
-       står på `MOCKLESS_CAPABILITY_EXCEPTIONS` (läst ur validate-manifest.ts);
+    3. `demoDescription` skrivs bara när den är ifylld (utelämnas annars);
     4. manifestet måste passera `_validate_manifest` OCH strict-schemat
        (`docs/schemas/strict/dossier.schema.json`) INNAN skrivning;
     5. en befintlig katalog skrivs ALDRIG över — `mkdir(exist_ok=False)` är
@@ -3170,12 +3131,7 @@ def _create_dossier_skeleton(
                 "Ogiltigt provider-id (kebab-case, t.ex. `vercel-analytics`): "
                 f"{provider!r} — inget skapades."
             )
-    mock_value = (mock or "").strip() or None
-    mock_error = _hard_mock_error(
-        {"capability": capability, "mock": mock_value}, target_class
-    )
-    if mock_error:
-        return False, f"{mock_error} Inget skapades."
+    demo_value = (demo_description or "").strip() or None
 
     manifest: dict[str, Any] = {
         "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
@@ -3194,8 +3150,8 @@ def _create_dossier_skeleton(
         manifest["defaultForCapability"] = True
     if target_class == "hard":
         manifest["providers"] = provider_values
-    if mock_value and mock_value != "none":
-        manifest["mock"] = mock_value
+    if demo_value:
+        manifest["demoDescription"] = demo_value
 
     errors = _validate_manifest(manifest, target_class)
     if errors:

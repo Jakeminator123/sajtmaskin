@@ -334,3 +334,54 @@ describe("grounded customer intentions", () => {
     expect(snapshot.customerIntentVersionId).toBe("version-2");
   });
 });
+
+describe("keyword hits beside a grounded interpretation", () => {
+  const emptyIntent = (patch: Partial<CustomerIntent> = {}): CustomerIntent => ({
+    subject: null, requested: [], excluded: [], preserve: [], references: [], ...patch,
+  });
+  const order = (prompt: string, customerIntent: CustomerIntent = emptyIntent()) =>
+    resolve({ prompt, originalCustomerPrompt: prompt, customerIntent, generationMode: "init" });
+
+  it.each([
+    ["CSV export", "Bygg en sajt för föreningen där styrelsen kan exportera medlemslistan som CSV.", "record-csv-export"],
+    ["comparison", "Visa en jämförelsetabell mellan våra två paket.", "content-comparison"],
+    ["reading progress", "En blogg där artiklarna visar läsförloppet medan man läser.", "reading-progress"],
+    ["piano", "En musikskola med ett spelbart piano på sajten.", "playable-piano"],
+    ["map", "Visa vår adress på en karta på kontaktsidan.", "map-display"],
+    ["search", "Besökarna ska kunna söka bland artiklarna.", "site-search"],
+    ["carousel", "Besökarna ska kunna bläddra mellan bilderna från våra projekt.", "carousel"],
+    ["mixed design and feature order", "Gör sajten mörk och elegant med stora rubriker, och lägg till ett bildspel med våra kundcase.", "carousel"],
+  ])("adds %s the interpretation missed", async (_name, prompt, id) => {
+    const result = await order(prompt);
+    expect(result.dossierRequestedCapabilities).toContain(id);
+  });
+
+  it("lets an explicit exclusion beat a keyword hit and keeps the other request", async () => {
+    const prompt = "Visa butikerna på en karta, fast strunta i det. Lägg till en sökfunktion.";
+    const result = await order(prompt, emptyIntent({
+      excluded: [{ capability: "map-display", description: "No map after all", evidence: "Visa butikerna på en karta, fast strunta i det" }],
+    }));
+    expect(result.dossierRequestedCapabilities).not.toContain("map-display");
+    expect(result.dossierRequestedCapabilities).toContain("site-search");
+  });
+
+  it("does not turn the subject word spel or a subject quote into a feature", async () => {
+    const game = await order("En studio som gör ljud till film och spel.", emptyIntent({
+      subject: { description: "Audio studio for film and games", evidence: "En studio som gör ljud till film och spel" },
+    }));
+    expect(game.dossierRequestedCapabilities).not.toContain("interactive-game");
+    expect(game.capabilities.needsGame).toBe(false);
+
+    const maps = await order("Vi säljer kartor och sjökort till seglare.", emptyIntent({
+      subject: { description: "A shop selling maps and charts", evidence: "Vi säljer kartor och sjökort till seglare" },
+    }));
+    expect(maps.dossierRequestedCapabilities).not.toContain("map-display");
+  });
+
+  it("keeps a plain design edit free of capabilities", async () => {
+    const prompt = "Gör rubrikerna större och byt färg på knapparna.";
+    const result = await resolve({ prompt, originalCustomerPrompt: prompt, customerIntent: emptyIntent(),
+      generationMode: "followUp", previousFilesCount: 3 });
+    expect(result.dossierRequestedCapabilities).toEqual([]);
+  });
+});

@@ -160,7 +160,7 @@ describe("tryServerRepairLoop threads verifyDeadlineEpochMs (C4)", () => {
       firstFailureCheck: "typecheck",
       jobStartedAt: null,
       jobFinishedAt: null,
-      previewPolicy: "fidelity2",
+      stage: "design",
       repairDeadlineEpochMs: verifyDeadlineEpochMs + 5_000,
       repairAuthority: "manual",
     });
@@ -200,7 +200,7 @@ describe("tryServerRepairLoop threads verifyDeadlineEpochMs (C4)", () => {
       const result = await tryServerRepairLoop({ chatId: "chat-c4", versionId: "ver-c4", runId: "held",
         codeFiles: projectFiles, baseFilesJson: JSON.stringify(projectFiles), failedOutputs: [],
         verifyLaneDurationMs: 0, firstFailureCheck: null, jobStartedAt: null, jobFinishedAt: null,
-        previewPolicy: "fidelity2", repairAuthority: "manual", repairDeadlineEpochMs: deadline });
+        stage: "design", repairAuthority: "manual", repairDeadlineEpochMs: deadline });
       expect(result).toMatchObject({ stop: { reason: "time_budget_exceeded", retryable: true } });
       expect(paidStep).not.toHaveBeenCalled();
       expect(saveRepairedFiles).not.toHaveBeenCalled();
@@ -254,7 +254,7 @@ describe("tryServerRepairLoop threads verifyDeadlineEpochMs (C4)", () => {
           chatId: "chat-c4", versionId: "ver-c4", runId: "held", codeFiles: projectFiles,
           baseFilesJson: JSON.stringify(projectFiles), baseFilesRevision: "actual",
           failedOutputs: [], verifyLaneDurationMs: 0, firstFailureCheck: null,
-          jobStartedAt: null, jobFinishedAt: null, previewPolicy: "fidelity2", repairAuthority: "manual",
+          jobStartedAt: null, jobFinishedAt: null, stage: "design", repairAuthority: "manual",
         });
         expect(outcome).toMatchObject({ stop: { reason: "lease_lost", retryable: true }, reverifyCurrent: false });
         expect(paidStep).not.toHaveBeenCalled();

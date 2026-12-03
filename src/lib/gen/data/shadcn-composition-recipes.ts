@@ -127,6 +127,7 @@ const TASK_PATTERNS: ReadonlyArray<readonly [string, RegExp]> = [
   ["disclosure", /(?<!\p{L})(?:accordion|expandable|fäll ut|utfällbar\p{L}*|desplegable\p{L}*)(?!\p{L})/iu],
   ["range-control", /(?<!\p{L})(?:range sliders?|(?:adjustable|adjust) (?:the )?volume|volume (?:slider|control)|volymreglage|intervallreglage|control de volumen)(?!\p{L})/iu],
   ["page-navigation", /(?<!\p{L})(?:pagination|paginering|sidnumrering|paginación)(?!\p{L})/iu],
+  ["dialog", /(?<!\p{L})(?:modal\p{L}*|popup|pop-up|dialog|dialogruta|betalningsmodal)(?!\p{L})/iu],
 ];
 
 function matchRoles(text: string, patterns: ReadonlyArray<readonly [string, RegExp]>): string[] {
@@ -178,29 +179,52 @@ export function deriveCompositionRecipeNeeds(input: {
     }
   }
 
-  const intents = buildRecipeSearchIntents(capabilities, prompt);
-  const specificUi = [...matchingSections(prompt), ...intents
-    .filter(({ kind }) => kind !== "effect")
-    .flatMap(({ query }) => query === "form" && capabilities.needsForms ? ["form"] : matchingSections(query))];
-  for (const group of specificUi) {
-    if (!needs.has(group)) needs.set(group, {
-      section: group, route: "/", query: group === "form" ? "validated form" : group,
-      visitorTask: input.composition.primaryAction,
-    });
+  for (const need of deriveFeatureRecipeNeeds(capabilities, prompt, composition.primaryAction)) {
+    if (!needs.has(need.section)) needs.set(need.section, need);
   }
   return [...needs.values()].slice(0, 4);
+}
+
+/**
+ * Needs from capability signals and prompt keywords alone: the follow-up
+ * ("lägg till …") path and the tail of a composition without named sections.
+ */
+export function deriveFeatureRecipeNeeds(
+  capabilities: InferredCapabilities,
+  prompt: string,
+  visitorTask?: string,
+): SectionNeed[] {
+  const intents = buildRecipeSearchIntents(capabilities, prompt);
+  const groups = [
+    ...matchingSections(prompt),
+    ...matchRoles(prompt, TASK_PATTERNS),
+    ...intents.flatMap(({ query }) => query === "form" && capabilities.needsForms ? ["form"] : matchingSections(query)),
+  ];
+  return [...new Set(groups)].slice(0, 4).map((group) => ({
+    section: group, route: "/", query: group === "form" ? "validated form" : group,
+    visitorTask: visitorTask ?? group,
+  }));
 }
 
 function fit<T extends string>(need: T | null | undefined, actual: T | undefined, weight: number): number {
   return need && actual ? (need === actual ? weight : -weight) : 0;
 }
 
-/** Compact model shortlist. The hash orders only candidates with identical evidence. */
+function registryOf(name: string): string | null {
+  return name.startsWith("@") ? name.slice(0, name.indexOf("/")) : null;
+}
+
+/**
+ * Compact model shortlist. The hash orders only candidates with identical
+ * evidence. `maxPerRegistry` caps recipes per namespace (descriptor
+ * `maxPerGeneration`); unprefixed official/toolkit items are uncapped.
+ */
 export function shortlistCompositionRecipes(
   catalog: readonly CompositionRecipeItem[],
   request: RecipeSectionRequest,
   prompt: string,
   limit: number,
+  options: { maxPerRegistry?: Readonly<Record<string, number>> } = {},
 ): ShadcnUiRecipe[] {
   if (limit <= 0) return [];
   const available = catalog.flatMap((item) => {
@@ -261,13 +285,21 @@ export function shortlistCompositionRecipes(
   // Cover distinct needs first, then offer a second material where there is
   // room. An unsupported need stays open for an original component.
   const byName = new Map<string, ShadcnUiRecipe>();
+  const perRegistry = new Map<string, number>();
+  const allowed = (name: string) => {
+    const registry = registryOf(name);
+    const cap = registry ? options.maxPerRegistry?.[registry] : undefined;
+    return cap === undefined || (perRegistry.get(registry!) ?? 0) < cap;
+  };
   for (let rank = 0; rank < limit; rank++) {
     for (const ranking of rankedBySection) {
       const match = rank === 0
-        ? ranking.find(({ recipe }) => !byName.has(recipe.name))
+        ? ranking.find(({ recipe }) => !byName.has(recipe.name) && allowed(recipe.name))
         : ranking[rank];
-      if (!match || byName.has(match.recipe.name)) continue;
+      if (!match || byName.has(match.recipe.name) || !allowed(match.recipe.name)) continue;
       byName.set(match.recipe.name, match.recipe);
+      const registry = registryOf(match.recipe.name);
+      if (registry) perRegistry.set(registry, (perRegistry.get(registry) ?? 0) + 1);
       if (byName.size === limit) return [...byName.values()];
     }
   }

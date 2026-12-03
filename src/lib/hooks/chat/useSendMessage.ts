@@ -77,7 +77,6 @@ export function useSendMessage(
     scaffoldMode,
     scaffoldId,
     themeColors,
-    paletteState,
     pendingBriefRef: _pendingBriefRef,
     mutateVersions,
     setCurrentPreviewUrl,
@@ -318,7 +317,6 @@ export function useSendMessage(
         if (appProjectId) promptMeta.appProjectId = appProjectId;
         if (designThemePreset && designThemePreset !== "off") promptMeta.designTheme = designThemePreset;
         if (themeColors) promptMeta.themeColors = themeColors;
-        if (paletteState?.selections?.length) promptMeta.palette = paletteState;
         if (initChoicesMeta?.pageCountHint) {
           promptMeta.pageCountHint = initChoicesMeta.pageCountHint;
         }
@@ -811,7 +809,6 @@ export function useSendMessage(
       scaffoldMode,
       scaffoldId,
       themeColors,
-      paletteState,
       promptAssistModel,
       promptAssistDeep,
       mutateVersions,

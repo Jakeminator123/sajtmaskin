@@ -1,7 +1,7 @@
 {
   "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
   "id": "openai-chat",
-  "mock": "canned",
+  "demoDescription": "Chatten strömmar ett förberett demosvar tills OpenAI-nyckeln är sparad. Inget anrop görs till OpenAI.",
   "label": "AI-chatt — OpenAI",
   "capability": "ai-chat",
   "providers": ["openai"],
@@ -16,7 +16,7 @@
       "required": true,
       "enforcement": "feature-runtime",
       "setupUrl": "https://platform.openai.com/api-keys",
-      "purpose": "Server-side OpenAI API authentication. Find it at platform.openai.com/api-keys. Tagged 'feature-runtime': the chat route now degrades gracefully (mock: canned) — when the key is missing or a preview stub it streams a canned demo reply over the same UI-message-stream protocol instead of calling OpenAI, so F3 reports a warning rather than blocking the build."
+      "purpose": "Server-side OpenAI API authentication. Find it at platform.openai.com/api-keys. Tagged 'feature-runtime': the chat route now degrades gracefully — when the key is missing or a preview stub it streams a canned demo reply over the same UI-message-stream protocol instead of calling OpenAI, so F3 reports a warning rather than blocking the build."
     }
   ],
   "dependencies": ["ai", "@ai-sdk/openai", "@ai-sdk/react"],

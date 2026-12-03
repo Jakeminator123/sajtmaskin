@@ -42,20 +42,10 @@ import {
   type OpenClawStartBugHuntAction,
   type OpenClawStartBuildAction,
 } from "@/lib/openclaw/text-field-actions";
-import { getBuilderBridge, waitForBuilderSend } from "@/lib/openclaw/builder-bridge";
-import { resolveOpenClawPreparedPromptSource } from "@/lib/openclaw/prepared-prompt";
+import { getBuilderBridge } from "@/lib/openclaw/builder-bridge";
 import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
 import { resolveAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
-import { registryAdviceKind } from "@/lib/openclaw/registry-advice";
-import {
-  acceptedRegistryChoiceSchema, filterRegistryChoices, registryChoiceBaseSchema,
-  registryChoiceCustomerOrder, REGISTRY_CHOICES, resolveRegistryChoiceRoutes,
-  type RegistryChoiceBase, type RegistryChoiceId,
-} from "@/lib/openclaw/registry-choice";
-import type { VerifiedRegistryChoices } from "@/lib/openclaw/registry-advice-receipt";
-import { OPENCLAW_CHAT_MAX_CONTENT_CHARS } from "@/lib/openclaw/message-validation";
 import { READ_FILES_TURN_PREFIX } from "@/lib/openclaw/read-files";
-import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 import {
   describeOpenClawQuickEditOp,
   type OpenClawApplyQuickEditAction,
@@ -72,6 +62,8 @@ import {
 import { createArmedContinuationWatch } from "@/lib/openclaw/debug/armed-continuation";
 import { dispatchAutoFixEvent } from "@/lib/hooks/chat/auto-fix-events";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
+import { describeRejectedOutcome, sendViaBuilderBridge } from "./builder-send";
+import { ComponentProposalCard, resetComponentProposalCardsForTests } from "./ComponentProposalCard";
 import { sortEngineVersionsNewestFirst } from "@/lib/db/engine-version-lifecycle";
 import { OPENCLAW_BUILDER_CHAT_TARGET } from "@/lib/openclaw/prepared-prompt";
 import {
@@ -151,8 +143,6 @@ function trackStartBuildRun(messageId: string, result: Promise<AgentActionResult
   );
   startBuildRuns.set(messageId, run);
 }
-const registryChoiceInFlight = new Set<string>();
-const resolvedRegistryChoices = new Map<string, "sent" | "declined">();
 
 type AgentActionResult = { ok: true; versionId?: string } | { ok: false; error: string };
 
@@ -246,13 +236,12 @@ export function resetOpenClawActionLedgersForTests(): void {
   armedSendAttempts.clear();
   consumedStartBuilds.clear();
   startBuildRuns.clear();
-  registryChoiceInFlight.clear();
-  resolvedRegistryChoices.clear();
   missionAutoRuns.clear();
   autoRunDecisions.clear();
   quickEditReceipts.clear();
   quickEditRetryableActions.clear();
   quickEditTargets.clear();
+  resetComponentProposalCardsForTests();
   resetAgentMissionLedgerForTests();
 }
 
@@ -271,27 +260,6 @@ function armedReplyAllowsBuild(messages: readonly Msg[], messageId: string): boo
       composerAllowsAgentBuild({ mode: "auto", text: candidate.content, proposalInstruction: candidate.proposalInstruction });
   }
   return true;
-}
-
-/**
- * Swedish status for a builder send that did not run (`SendMessageOutcome`).
- * `accepted` = the builder had already taken the turn (`onTurnAccepted`), so an
- * abort or failure happened DURING the build, not before it.
- */
-function describeRejectedOutcome(outcome: SendMessageOutcome, accepted = false): string | null {
-  switch (outcome.status) {
-    case "started":
-    case "settled":
-      return null;
-    case "rejected":
-      return `Buildern tog inte emot bygget (${outcome.reason}).`;
-    case "aborted":
-      return accepted ? "Bygget avbröts." : "Bygget avbröts innan det startade.";
-    case "failed":
-      return accepted
-        ? `Bygget misslyckades: ${outcome.message}`
-        : `Bygget kunde inte startas: ${outcome.message}`;
-  }
 }
 
 /**
@@ -592,8 +560,19 @@ export function OpenClawMessage({
           />
         ) : null}
 
-        {interactive && !action && msg.builderTarget && isBuilderAppearance && msg.verifiedRegistryChoices ? (
-          <RegistryChoiceCard key={msg.id} messageId={msg.id} target={msg.builderTarget} receipt={msg.verifiedRegistryChoices} />
+        {interactive && action?.type === "propose_components" && msg.builderTarget && isBuilderAppearance ? (
+          <ComponentProposalCard
+            key={`propose_components:${msg.id}`}
+            action={action}
+            messageId={msg.id}
+            target={msg.builderTarget}
+          />
+        ) : null}
+
+        {!isUser && msg.hydrated && action?.type === "propose_components" ? (
+          <p className="text-muted-foreground text-xs" role="status">
+            Blockförslag visades här. Be om ett nytt förslag om du vill välja.
+          </p>
         ) : null}
 
         {interactive && action?.type === "start_build" ? (
@@ -1011,95 +990,6 @@ function OpenClawRejectedActionCard({ reason }: { reason: string }) {
   );
 }
 
-/**
- * Send `text` to the builder through the bridge: wait for a free builder,
- * tag the send as OpenClaw-prepared when the text passes the structure
- * check, and drop the fill marker once the send has been consumed. Shared by
- * the direct-build card and the manual «Skicka till buildern» button.
- */
-async function sendViaBuilderBridge(
-  text: string,
-  options: {
-    isCancelled?: () => boolean;
-    buildOrder?: AgentBuildOrder | null;
-    expectedTarget?: OpenClawBuilderTarget | null;
-    onDispatch?: () => void;
-    /**
-     * The builder has accepted the turn and started building. The promise
-     * below resolves only when the whole build is over, so a card that says
-     * «startat» must not wait for it.
-     */
-    onAccepted?: () => void;
-  } = {},
-): Promise<{ ok: true; outcome: SendMessageOutcome } | { ok: false; error: string }> {
-  const wait = await waitForBuilderSend({
-    isCancelled: options.isCancelled,
-    expectedChatId: options.expectedTarget?.chatId,
-    expectedVersionId: options.expectedTarget?.versionId,
-  });
-  if (!wait.ok) {
-    return {
-      ok: false,
-      error:
-        wait.reason === "busy"
-          ? "Buildern är upptagen just nu — försök igen när bygget är klart."
-          : wait.reason === "cancelled"
-            ? "Sändningen avbröts."
-            : wait.reason === "chat_changed"
-              ? "Builderchatten har bytts. Gå tillbaka till chatten där förslaget skapades och försök igen."
-              : wait.reason === "version_changed"
-                ? "Builderversionen har bytts. Öppna versionen där förslaget skapades och försök igen."
-                : "Hittar ingen builder att skicka till.",
-    };
-  }
-  if (options.isCancelled?.()) return { ok: false, error: "Sändningen avbröts." };
-  const liveBridge = getBuilderBridge();
-  if (liveBridge !== wait.bridge) {
-    return { ok: false, error: "Builderchatten har bytts. Förslaget skickades inte." };
-  }
-  if (options.expectedTarget && liveBridge.getChatId() !== options.expectedTarget.chatId) {
-    return {
-      ok: false,
-      error:
-        "Builderchatten har bytts. Gå tillbaka till chatten där förslaget skapades och försök igen.",
-    };
-  }
-  if (
-    options.expectedTarget &&
-    liveBridge.getActiveVersionId() !== options.expectedTarget.versionId
-  ) {
-    return {
-      ok: false,
-      error: "Builderversionen har bytts. Öppna versionen där förslaget skapades och försök igen.",
-    };
-  }
-  const promptSource = resolveOpenClawPreparedPromptSource({
-    editEnabled: readOpenClawPowers().any,
-    preparedFill: { target: OPENCLAW_BUILDER_CHAT_TARGET, value: text },
-    message: text,
-    hasAttachments: false,
-  });
-  try {
-    // Den registrerade buildern är redan verifierad mot förslagets version.
-    // Låt den vanliga sendMessage-vägen sätta bas + latest-known så dess
-    // befintliga stale-base-grind fortsätter gälla.
-    options.onDispatch?.();
-    const outcome = await liveBridge.sendMessage(text, promptSource || options.buildOrder || options.onAccepted ? {
-      ...(promptSource && { promptSource }),
-      ...(options.buildOrder && { buildOrder: options.buildOrder }),
-      ...(options.onAccepted && { onTurnAccepted: options.onAccepted }),
-    } : undefined);
-    return { ok: true, outcome };
-  } catch {
-    return {
-      ok: false,
-      error: "Utskicket till buildern misslyckades. Förslaget har inte markerats som startat.",
-    };
-  } finally {
-    const live = useOpenClawStore.getState();
-    if (live.preparedFill?.value === text) live.setPreparedFill(null);
-  }
-}
 
 function OpenClawFillTextFieldCard({
   action,
@@ -1611,148 +1501,6 @@ function OpenClawArmedSendCard({
  * watch — the post-build digest (SajtagentProvider) wakes the agent when the
  * turn is done, and carries the mission on when this card started the build.
  */
-function RegistryChoiceCard({ messageId, target, receipt }: {
-  messageId: string;
-  target: OpenClawBuilderTarget;
-  receipt: VerifiedRegistryChoices;
-}) {
-  const messages = useOpenClawStore((state) => state.messages);
-  const scopeKey = useOpenClawStore((state) => state.scopeKey);
-  const order = resolveAgentBuildOrder(messages, messageId);
-  const lastCustomer = messages.findLast((message) =>
-    message.role === "user" && classifyAgentMessage(message) === "chat");
-  const isLive = Boolean(receipt.versionId === target.versionId && receipt.filesRevision &&
-    (!target.filesRevision || receipt.filesRevision === target.filesRevision) &&
-    order && order.agentCustomerTurnId === lastCustomer?.id &&
-    registryAdviceKind(order.originalCustomerPrompt) === "compare");
-  const revisions = receipt.installation?.sourceRevisions;
-  const candidates = filterRegistryChoices(receipt.itemIds, revisions);
-  const menuOnly = candidates.every((itemId) => REGISTRY_CHOICES[itemId].section === "Meny");
-  const key = `${scopeKey}:${order?.agentCustomerTurnId ?? messageId}`;
-  const [disposition, setDisposition] = useState(() => resolvedRegistryChoices.get(key));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [revision, setRevision] = useState<(RegistryChoiceBase & { routes: string[] }) | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
-  const [route, setRoute] = useState("/");
-  const enabled = isLive && candidates.length > 0 && !disposition;
-
-  useEffect(() => {
-    if (!enabled) return;
-    const controller = new AbortController();
-    const versionUrl = `${engineChatBaseUrl(target.chatId)}/versions?agentRegistryVersionId=${encodeURIComponent(target.versionId)}`;
-    void fetch(versionUrl, { signal: controller.signal }).then(async (response) => {
-      if (!response.ok) throw new Error("Missing registry choice base");
-      const { agentRegistryBase } = await response.json();
-      const base = registryChoiceBaseSchema.safeParse(agentRegistryBase);
-      const routes = Array.isArray(agentRegistryBase?.routes) && agentRegistryBase.routes.every((route: unknown) => typeof route === "string")
-        ? resolveRegistryChoiceRoutes(agentRegistryBase.routes, menuOnly) : [];
-      if (controller.signal.aborted) return;
-      if (!base.success || base.data.versionId !== target.versionId ||
-          base.data.filesRevision !== receipt.filesRevision || !routes.length) {
-        setUnavailable(true);
-        return;
-      }
-      setUnavailable(false);
-      setRevision({ ...base.data, routes });
-      setRoute(routes[0]);
-    }).catch(() => {
-      if (!controller.signal.aborted) setUnavailable(true);
-    });
-    return () => controller.abort();
-  }, [enabled, target.chatId, target.versionId, receipt.filesRevision, menuOnly]);
-
-  if (!isLive || candidates.length === 0) return null;
-  if (disposition) {
-    return <p role="status" className="text-muted-foreground text-xs">
-      {disposition === "sent"
-        ? (menuOnly ? "Menyvalet skickades till byggmotorn." : "Blockvalet skickades till byggmotorn.")
-        : (menuOnly ? "Menyförslagen avböjdes." : "Blockförslagen avböjdes.")}
-    </p>;
-  }
-  if (unavailable) {
-    return <p role="status" className="text-muted-foreground text-xs">
-      Blockvalet är inte tillgängligt för den här versionen. Be om ett nytt förslag från den senaste designversionen.
-    </p>;
-  }
-  if (!revision || revision.versionId !== target.versionId) return null;
-
-  const accept = async (itemId: RegistryChoiceId) => {
-    if (!order || registryChoiceInFlight.has(key) || resolvedRegistryChoices.has(key)) return;
-    const sourceRevision = revisions?.[itemId];
-    const parsed = acceptedRegistryChoiceSchema.safeParse({
-      versionId: revision.versionId,
-      filesRevision: revision.filesRevision,
-      planRevision: revision.planRevision,
-      itemId, route, section: REGISTRY_CHOICES[itemId].section,
-      ...(sourceRevision && { sourceRevision }),
-    });
-    if (!parsed.success) return;
-    const registryChoice = parsed.data;
-    const prompt = registryChoiceCustomerOrder(registryChoice);
-    registryChoiceInFlight.add(key);
-    setBusy(true);
-    setError(null);
-    const cancelled = () => {
-      const current = useOpenClawStore.getState();
-      return current.scopeKey !== scopeKey ||
-        current.messages.findLast((message) =>
-          message.role === "user" && classifyAgentMessage(message) === "chat")?.id !== order.agentCustomerTurnId;
-    };
-    try {
-      const result = await sendViaBuilderBridge(prompt, {
-        expectedTarget: target,
-        buildOrder: {
-          ...order, originalCustomerPrompt: prompt, registryChoice, registryAdviceReceipt: receipt,
-          ...(receipt.installation && { registryCustomerRequest: order.originalCustomerPrompt.slice(0, OPENCLAW_CHAT_MAX_CONTENT_CHARS) }),
-        },
-        isCancelled: cancelled,
-      });
-      const rejection = result.ok ? describeRejectedOutcome(result.outcome) : result.error;
-      if (rejection) {
-        setError(rejection);
-      } else {
-        resolvedRegistryChoices.set(key, "sent");
-        setDisposition("sent");
-      }
-    } finally {
-      registryChoiceInFlight.delete(key);
-      setBusy(false);
-    }
-  };
-
-  return (
-    <ActionCard panelClassName="min-w-0 space-y-2 rounded-2xl border p-3">
-      <ActionCardTitle>{menuOnly ? "Välj menysektion" : "Välj registerblock"}</ActionCardTitle>
-      {revision.routes.length > 1 ? (
-        <label className="flex items-center gap-2 text-xs">
-          Sida
-          <select className="rounded border bg-background px-2 py-1" value={route} disabled={busy}
-            onChange={(event) => {
-              const next = revision.routes.find((option) => option === event.target.value);
-              if (next) setRoute(next);
-            }}>
-            {revision.routes.map((option) => <option key={option}>{option}</option>)}
-          </select>
-        </label>
-      ) : <p className="text-muted-foreground text-xs">Sida {route}</p>}
-      <div className="flex flex-wrap gap-2">
-        {candidates.map((itemId) => (
-          <Button key={itemId} type="button" size="sm" disabled={busy} onClick={() => void accept(itemId)}>
-            {REGISTRY_CHOICES[itemId].title}
-          </Button>
-        ))}
-        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => {
-          if (registryChoiceInFlight.has(key) || resolvedRegistryChoices.has(key)) return;
-          resolvedRegistryChoices.set(key, "declined");
-          setDisposition("declined");
-        }}>Avstå från förslagen</Button>
-      </div>
-      {error && <p role="alert" className="text-destructive text-xs">{error}</p>}
-    </ActionCard>
-  );
-}
-
 function OpenClawStartBuildCard({
   action,
   messageId,

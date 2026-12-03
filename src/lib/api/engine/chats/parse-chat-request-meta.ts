@@ -5,7 +5,6 @@ import {
   extractComplexityHintFromMeta,
   extractDesignThemePresetFromMeta,
   extractPageCountHintFromMeta,
-  extractPaletteStateFromMeta,
   extractScaffoldSettingsFromMeta,
   extractStyleChoiceHintFromMeta,
   extractStyleKeywordsHintFromMeta,
@@ -13,7 +12,6 @@ import {
   extractToneKeywordsHintFromMeta,
 } from "@/lib/gen/request-metadata";
 import type { ScaffoldMode } from "@/lib/gen/scaffolds/types";
-import type { PaletteState } from "@/lib/builder/palette";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
 import { parseAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import {
@@ -82,14 +80,13 @@ export interface ParsedChatRequestMeta {
   /** Set internally by the redesign brief phase after it offers design options. */
   variantBriefCandidateIds?: string[];
   designThemePreset: string | null;
-  palette: PaletteState | null;
   promptAssistModel: string | null;
   promptAssistDeep: boolean | null;
   engineBaseVersionId: string | null;
   /**
    * F2/F3 lifecycle stage. `"integrations"` is set by the
    * `/finalize-design` route after Tier-3 readiness has passed; the
-   * stream pipeline propagates it to `BuildSpec.previewPolicyOverride`
+   * stream pipeline propagates it to `BuildSpec.stageOverride`
    * and to `engine_versions.lifecycle_stage`. Defaults to `"design"`.
    */
   lifecycleStage: "design" | "integrations";
@@ -143,7 +140,6 @@ export function parseChatRequestMeta(meta: unknown): ParsedChatRequestMeta {
     themeColors: extractThemeColorsFromMeta(meta),
     brief: extractBriefFromMeta(meta),
     designThemePreset: extractDesignThemePresetFromMeta(meta),
-    palette: extractPaletteStateFromMeta(meta),
     promptAssistModel: metaString(meta, "promptAssistModel")?.trim() || null,
     promptAssistDeep: metaBoolOrNull(meta, "promptAssistDeep"),
     engineBaseVersionId: metaString(meta, "engineBaseVersionId")?.trim() || null,

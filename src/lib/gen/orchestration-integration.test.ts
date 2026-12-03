@@ -74,7 +74,7 @@ function assertBuildSpecFromChain(
   expect(spec.stylePack.trim().length).toBeGreaterThan(0);
   expect(spec.tokenBudgets.scaffoldChars).toBeGreaterThan(0);
   expect(spec.tokenBudgets.refsChars).toBeGreaterThan(0);
-  expect(spec.previewPolicy).toBe("fidelity2");
+  expect(spec.stage).toBe("design");
 }
 
 describe("orchestration integration (matchScaffold → deriveBuildSpec)", () => {
@@ -94,7 +94,7 @@ describe("orchestration integration (matchScaffold → deriveBuildSpec)", () => 
     const result = filterDossierCapabilitiesForPrompt({
       capabilities: ["payments", "auth", "ai-chat", "carousel", "visual-3d"],
       prompt: "Bygg en e-handel med bildkarusell och en snygg 3D-produkt.",
-      previewPolicy: "fidelity2",
+      stage: "design",
     });
 
     expect(result).not.toContain("payments");
@@ -108,7 +108,7 @@ describe("orchestration integration (matchScaffold → deriveBuildSpec)", () => 
     const result = filterDossierCapabilitiesForPrompt({
       capabilities: ["payments", "auth", "ai-chat", "carousel"],
       prompt: "Bygg integrationer för betalning, inloggning och chat.",
-      previewPolicy: "fidelity3",
+      stage: "integrations",
     });
 
     expect(result).toEqual(["payments", "auth", "ai-chat"]);
@@ -134,7 +134,7 @@ describe("orchestration integration (matchScaffold → deriveBuildSpec)", () => 
     });
     expect(spec.generationMode).toBe("init");
     expect(spec.scaffoldId).toBe("saas-landing");
-    expect(spec.previewPolicy).toBe("fidelity2");
+    expect(spec.stage).toBe("design");
   });
 
   it("SaaS landing prompt → saas-landing + BuildSpec invariants", () => {
@@ -216,7 +216,7 @@ describe("orchestration integration (matchScaffold → deriveBuildSpec)", () => 
 
     expect(spec.contextPolicy).toBe("normal");
     expect(spec.verificationPolicy).toBe("standard");
-    expect(spec.previewPolicy).toBe("fidelity2");
+    expect(spec.stage).toBe("design");
   });
 
   it("preserves rawPrompt separately from optimized userPrompt", () => {

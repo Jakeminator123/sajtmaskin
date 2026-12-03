@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DOSSIER_CUSTOMER_LEVEL,
   describeDossierStatus,
   describeEnvKeyValueState,
   labelForDossierOverviewStatus,
@@ -84,7 +85,8 @@ describe("describeDossierStatus", () => {
     expect(demo.tone).toBe("warning");
 
     const configured = describeDossierStatus("built-live", "integrations");
-    expect(configured.label).toBe("Konfigurerad");
+    expect(configured.label).toBe("Live");
+    expect(configured.hint).toContain("Konfigurerad");
     expect(configured.hint).toContain("inte liveverifierat");
     expect(configured.tone).toBe("success");
 
@@ -103,15 +105,40 @@ describe("describeDossierStatus", () => {
   });
 
   it("labels planned per stage", () => {
-    expect(describeDossierStatus("planned", "design").label).toBe("Inte byggd än");
-    expect(describeDossierStatus("planned", "integrations").label).toBe("Inte byggd än");
+    expect(describeDossierStatus("planned", "design").label).toBe("Planerad");
+    expect(describeDossierStatus("planned", "integrations").label).toBe("Planerad");
+  });
+});
+
+describe("DOSSIER_CUSTOMER_LEVEL", () => {
+  it("maps the six internal outcomes to Ingår direkt / Planerad / Demo / Live + an explicit blocked level", () => {
+    expect(DOSSIER_CUSTOMER_LEVEL).toEqual({
+      "instruction-selected": "included",
+      "self-contained": "included",
+      planned: "planned",
+      "blocked-build": "blocked",
+      "built-demo": "demo",
+      "built-live": "live",
+    });
+    const labelByLevel = new Map<string, Set<string>>();
+    for (const [status, level] of Object.entries(DOSSIER_CUSTOMER_LEVEL)) {
+      const label = describeDossierStatus(status as keyof typeof DOSSIER_CUSTOMER_LEVEL, "design", "soft").label;
+      labelByLevel.set(level, (labelByLevel.get(level) ?? new Set()).add(label));
+    }
+    expect(Object.fromEntries([...labelByLevel].map(([level, labels]) => [level, [...labels]]))).toEqual({
+      included: ["Ingår direkt"],
+      planned: ["Planerad"],
+      blocked: ["Nyckel krävs"],
+      demo: ["Demo"],
+      live: ["Live"],
+    });
   });
 });
 
 describe("labelForDossierOverviewStatus", () => {
   it("reuses describeDossierStatus words for each overview status", () => {
     expect(describeDossierStatus("instruction-selected", "design")).toMatchObject({
-      label: "Vald instruktion",
+      label: "Ingår direkt",
       tone: "neutral",
     });
     const statuses = [

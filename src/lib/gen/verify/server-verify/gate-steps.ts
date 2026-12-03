@@ -102,7 +102,7 @@ export async function evaluateVersionGateSnapshot(params: {
   beforeVerify?: () => Promise<void>;
 }) {
   checkVerificationDeadline(params.verifyDeadlineEpochMs);
-  const previewPolicy = params.snapshot.lifecycleStage === "integrations" ? "fidelity3" : "fidelity2";
+  const stage = params.snapshot.lifecycleStage === "integrations" ? "integrations" : "design";
   const exportable = await buildExportableProject(params.snapshot.files, {
     verbatimRepo: await chatUsesVerbatimRepo(params.chatId),
   });
@@ -110,14 +110,14 @@ export async function evaluateVersionGateSnapshot(params: {
   checkVerificationDeadline(params.verifyDeadlineEpochMs);
   const gateResult = await runQualityGateOnExportable({
     chatId: params.chatId, versionId: params.versionId, exportable,
-    checks: resolvePostRepairGateChecks(params.forceBuildCheck === true, previewPolicy),
+    checks: resolvePostRepairGateChecks(params.forceBuildCheck === true, stage),
     verifyDeadlineEpochMs: params.verifyDeadlineEpochMs,
   });
   checkVerificationDeadline(params.verifyDeadlineEpochMs);
   if (!gateResult) return null;
   const passed = qualityGateAllPassed(gateResult.results);
   const advisory = isTypecheckOnlyAdvisory({
-    isDesignPreview: previewPolicy === "fidelity2", gatePassed: passed,
+    isDesignPreview: stage === "design", gatePassed: passed,
     buildOriginated: params.forceBuildCheck === true, results: gateResult.results,
   });
   const visualQA = maybeAnalyzeVisualQAForPassedExportable({ exportable, results: gateResult.results });

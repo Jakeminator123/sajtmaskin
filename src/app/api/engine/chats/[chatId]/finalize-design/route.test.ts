@@ -28,7 +28,7 @@ vi.mock("@/lib/gen/version-manager", () => ({
   getVersionFiles,
 }));
 
-vi.mock("@/lib/integrations/tier3-readiness-gate", () => ({
+vi.mock("@/lib/gen/verify/tier3-readiness", () => ({
   checkTier3ReadinessForVersion,
 }));
 

@@ -133,7 +133,7 @@ function bootstrap(): ServerFinalizeBootstrap {
     source: "trusted_new_finalize", scopeId: "original:root", finalize: [],
     buildSpec: { buildIntent: "website", generationMode: "init", changeScope: "redesign",
       scaffoldId: null, routePlanSummary: "", stylePack: "clean", qualityTarget: "standard",
-      previewPolicy: "fidelity2", verificationPolicy: "standard", contextPolicy: "normal",
+      stage: "design", verificationPolicy: "standard", contextPolicy: "normal",
       referenceCategories: [], forbiddenPatterns: [],
       tokenBudgets: { scaffoldChars: 0, refsChars: 0, systemContextChars: 0 } },
     verifierGatesVerification: false, previewHasBuildBreakingFindings: false,
@@ -150,8 +150,8 @@ function bootstrap(): ServerFinalizeBootstrap {
 }
 const create = (input = bootstrap(), editKind?: string) => addAssistantMessageAndCreateDraftVersion(
   "chat", "assistant", "[]", { finalizeBootstrap: input, editKind,
-    lifecycleStage: input.buildSpec.previewPolicy === "fidelity3" ? "integrations" : "design",
-    parentVersionId: input.buildSpec.previewPolicy === "fidelity3" ? "parent-f2" : null },
+    lifecycleStage: input.buildSpec.stage === "integrations" ? "integrations" : "design",
+    parentVersionId: input.buildSpec.stage === "integrations" ? "parent-f2" : null },
 );
 const metadata = () => state.receipts[0].meta as Record<string, unknown>;
 
@@ -462,7 +462,7 @@ describe("atomic trusted new finalize bootstrap", () => {
 
   it("keeps normal F2 post-check and preview intent despite server-verify skip", async () => {
     await create();
-    expect(metadata().startPolicy).toMatchObject({ previewPolicy: "fidelity2",
+    expect(metadata().startPolicy).toMatchObject({ stage: "design",
       serverVerify: { run: false, reason: "design_preview_skip_verify" },
       postChecks: { willRunQualityGate: true, qualityGatePlanned: true },
       preview: { canStartPreview: true, hasBuildBreakingFindings: false } });
@@ -470,7 +470,7 @@ describe("atomic trusted new finalize bootstrap", () => {
 
   it.each(["f3", "fast", "blocked", "diagnostic", "not_eligible"])("reuses existing policy for %s with actual version id", async (mode) => {
     const input = bootstrap();
-    if (mode === "f3") input.buildSpec.previewPolicy = "fidelity3";
+    if (mode === "f3") input.buildSpec.stage = "integrations";
     if (mode === "fast") input.buildSpec.verificationPolicy = "fast";
     if (mode === "diagnostic") input.verifierGatesVerification = true;
     if (mode === "not_eligible") eligible.mockReturnValue(false);

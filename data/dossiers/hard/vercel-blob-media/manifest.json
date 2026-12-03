@@ -1,14 +1,14 @@
 {
   "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
   "id": "vercel-blob-media",
-  "mock": "seed",
+  "demoDescription": "Galleriet visar medskickade exempelbilder och en diskret notis tills lagringsnyckeln är sparad.",
   "label": "Mediabibliotek — Vercel Blob",
   "capability": "media-storage",
   "providers": ["vercel-blob"],
   "codeFidelity": "verbatim",
   "complexity": "medium",
   "defaultForCapability": true,
-  "summary": "Hosted storage for the site's own heavy media (MP4 video, large photo sets) on Vercel Blob, served from the storage CDN instead of the repo. Ships a server helper (listMedia/uploadMedia), a read-only /api/media route and a <MediaGallery /> grid. Demo mode (mock: seed): without a real BLOB_READ_WRITE_TOKEN the gallery renders the shipped seedMedia with a discreet <MediaConfigNotice /> — no crash, no storage call. uploadMedia is server-only and must never be exposed without owner authentication.",
+  "summary": "Hosted storage for the site's own heavy media (MP4 video, large photo sets) on Vercel Blob, served from the storage CDN instead of the repo. Ships a server helper (listMedia/uploadMedia), a read-only /api/media route and a <MediaGallery /> grid. Demo mode: without a real BLOB_READ_WRITE_TOKEN the gallery renders the shipped seedMedia with a discreet <MediaConfigNotice /> — no crash, no storage call. uploadMedia is server-only and must never be exposed without owner authentication.",
   "summarySv": "Plats för sajtens egna filmer och tyngre bilder — till exempel referensbilder, produktfoton eller en presentationsfilm — så att de laddar snabbt utan att ligga i själva sajtkoden. Ett galleri visar filerna automatiskt. Tills lagringen är kopplad visas exempelbilder och en exempelfilm i demoläge, med en tydlig notis; inga filer kan läggas upp förrän kopplingen är klar.",
   "envVars": [
     {

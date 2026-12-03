@@ -136,7 +136,6 @@ export function computeLineageHash(pkg: {
   buildSpec?: BuildSpec | null;
   customInstructions?: string | null;
   themeColors?: unknown;
-  componentPalette?: unknown;
   designReferences?: unknown;
   variantId?: string | null;
   variantTemplateId?: string | null;
@@ -156,7 +155,6 @@ export function computeLineageHash(pkg: {
   h.update(JSON.stringify(pkg.buildSpec ?? null));
   h.update(pkg.customInstructions ?? "");
   h.update(JSON.stringify(pkg.themeColors ?? null));
-  h.update(JSON.stringify(pkg.componentPalette ?? null));
   h.update(JSON.stringify(pkg.designReferences ?? null));
   h.update(pkg.variantId ?? "");
   h.update(pkg.variantTemplateId ?? "");

@@ -18,10 +18,7 @@ import type { FinalizePathPolicy } from "./types";
 
 export function resolveImageMaterializationLimit(buildSpec?: BuildSpec | null): number {
   if (!buildSpec) return 6;
-  if (
-    buildSpec.previewPolicy === "fidelity3" ||
-    buildSpec.qualityTarget === "release-candidate"
-  ) {
+  if (buildSpec.stage === "integrations") {
     return 8;
   }
   if (
@@ -54,8 +51,8 @@ export function resolveVerifierPassPolicy(params: {
   if (!buildSpec) {
     return { run: true, reason: "missing_build_spec" };
   }
-  if (buildSpec.verificationPolicy === "strict") {
-    return { run: true, reason: "strict_policy" };
+  if (buildSpec.stage === "integrations") {
+    return { run: true, reason: "integrations_stage" };
   }
   if (finalizePath.reason === "high_quality_profile") {
     return { run: true, reason: finalizePath.reason };

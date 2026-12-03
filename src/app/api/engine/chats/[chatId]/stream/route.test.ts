@@ -238,6 +238,8 @@ vi.mock("@/lib/builder/site-brief-generation", async (importOriginal) => ({
 // kept as-is so unrelated consumers behave exactly like production.
 const openClawEditEnabled = vi.hoisted(() => ({ value: false }));
 const registryReceiptTestKey = vi.hoisted(() => "local-menu-receipt-test");
+const readRegistryReferenceInstructions = vi.hoisted(() => vi.fn(async () => null as string | null));
+vi.mock("@/lib/openclaw/registry-reference.server", () => ({ readRegistryReferenceInstructions }));
 
 vi.mock("@/lib/config", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/config")>();
@@ -277,7 +279,7 @@ vi.mock("@/lib/gen/version-manager", () => ({
   resolveChatPreferredVersionId,
 }));
 
-vi.mock("@/lib/integrations/tier3-readiness-gate", () => ({
+vi.mock("@/lib/gen/verify/tier3-readiness", () => ({
   checkTier3ReadinessForVersion,
 }));
 
@@ -593,7 +595,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
           routePlanSummary: "prompt:one-page:/",
           stylePack: "brand-led",
           qualityTarget: "standard",
-          previewPolicy: "fidelity2",
+          stage: "design",
           verificationPolicy: "fast",
           contextPolicy: "light",
           referenceCategories: ["marketing-sites"],
@@ -706,7 +708,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "fast",
         contextPolicy: "light",
         referenceCategories: ["marketing-sites"],
@@ -765,7 +767,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
         routePlanSummary: "prompt:one-page:/",
         stylePack: "brand-led",
         qualityTarget: "standard",
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "fast",
         contextPolicy: "light",
         referenceCategories: ["marketing-sites"],
@@ -1381,6 +1383,73 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     });
   });
 
+  describe("valt referensblock i ordinarie byggstream", () => {
+    const reference = {
+      itemId: "@shadcnblocks/pricing4",
+      title: "Tre priskort",
+      section: "Priser",
+      route: "/priser",
+    } as const;
+    const instructions = "REGISTERKÄLLA: @shadcnblocks/pricing4 som förlaga.";
+
+    async function postReference({ message }: { message?: string } = {}) {
+      const { registryReferenceCustomerOrder } = await import("@/lib/openclaw/component-proposal");
+      const text = message ?? registryReferenceCustomerOrder(reference);
+      const order = {
+        originalCustomerPrompt: text, agentCustomerTurnId: "u", agentActionId: "a", registryReference: reference,
+      };
+      getEngineChatByIdForRequest.mockResolvedValue({
+        id: "chat_1", project_id: "app_proj_1", scaffold_id: "landing-page", messages: [],
+      });
+      const baseVersion = {
+        id: "ref-base", chat_id: "chat_1", message_id: null, files_revision: "a".repeat(32), lifecycle_stage: "design",
+      };
+      getVersionsByChat.mockResolvedValueOnce([baseVersion]);
+      resolveFollowUpPreviousBase.mockResolvedValue({
+        versionId: "ref-base", filesRevision: "a".repeat(32), selectedDossierEnvKeys: [], files: [{
+          path: "app/priser/page.tsx", content: "export default function Page(){return <main/>}", language: "tsx",
+        }],
+      });
+      const { sendMessageSchema } = await vi.importActual<typeof import("@/lib/validations/chat-schemas")>("@/lib/validations/chat-schemas");
+      sendMessageSchemaSafeParse.mockImplementationOnce((body) => sendMessageSchema.safeParse(body));
+      createGenerationPipeline.mockReturnValue(buildPipelineStream([{ event: "done", data: {} }]));
+      return POST(new Request("https://example.test/api/engine/chats/chat_1/stream", {
+        method: "POST",
+        body: JSON.stringify({ message: text, meta: { buildIntent: "website", engineBaseVersionId: "ref-base", buildOrder: order } }),
+      }), { params: Promise.resolve({ chatId: "chat_1" }) });
+    }
+
+    it("avvisar en ordertext som inte är serverns exakta text före källhämtning och krediter", async () => {
+      const response = await postReference({ message: "Lägg in tre priskort någonstans." });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: "invalid_registry_reference" });
+      expect(readRegistryReferenceInstructions).not.toHaveBeenCalled();
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("startar ingen generation när blockets källa inte går att läsa", async () => {
+      readRegistryReferenceInstructions.mockResolvedValueOnce(null);
+      const response = await postReference();
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: "registry_reference_unavailable" });
+      expect(readRegistryReferenceInstructions).toHaveBeenCalledWith(reference, expect.anything());
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(addMessage).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("skickar ordern med källans instruktioner sist till ordinarie generation", async () => {
+      readRegistryReferenceInstructions.mockResolvedValueOnce(instructions);
+      const response = await postReference();
+      expect(response.status).toBe(200);
+      await readSseEvents(response);
+      expect(createGenerationPipeline).toHaveBeenCalledTimes(1);
+      const prompt = String(createGenerationPipeline.mock.calls[0][0].prompt);
+      expect(prompt.endsWith(instructions)).toBe(true);
+    });
+  });
+
   describe("agent repair of a failed build", () => {
     const revision = "12".repeat(16);
     const files = [{ path: "src/app/page.tsx", content: "export default function Page() {return <main/>}" }];
@@ -1777,14 +1846,13 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
 
     expect(response.status).toBe(200);
     expect(createGenerationPipeline).toHaveBeenCalled();
-    // The resolved scaffold id is threaded through so the prewarm skeleton's
-    // package.json can mirror that scaffold's own dependencies instead of the
-    // generic baseline.
+    // The selected dossiers are threaded through so the prewarm skeleton's
+    // package.json can carry their manifest dependencies.
     expect(prewarmPreviewSession).toHaveBeenCalledWith(
       "chat_1",
       expect.objectContaining({
         leaseKey: expect.stringMatching(/^[a-f0-9]{64}$/),
-        scaffoldId: "scaffold_1",
+        selectedDossierIds: expect.any(Array),
       }),
     );
   });
@@ -3060,9 +3128,9 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(checkTier3ReadinessForVersion).toHaveBeenCalledWith(
         expect.objectContaining({ versionId: "ver_f2_parent" }),
       );
-      // Orchestrate sees the inherited stage → previewPolicyOverride "fidelity3"
+      // Orchestrate sees the inherited stage → stageOverride "integrations"
       // downstream (build-spec.test.ts locks that mapping), so tier3-sdk-guard-fixer
-      // (active only when previewPolicy !== "fidelity3") does NOT strip SDK imports.
+      // (active only when stage !== "integrations") does NOT strip SDK imports.
       expect(resolveOrchestrationBase).toHaveBeenCalledWith(
         expect.objectContaining({ lifecycleStage: "integrations" }),
       );

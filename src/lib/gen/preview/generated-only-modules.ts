@@ -16,13 +16,18 @@
  * before the repair loop instead of being guessed at, and the VM build
  * (`ReleaseGate`) stays authoritative for whether a dependency really resolves.
  *
- * Why dropping is safe: `dep-completer.ts` pins every dossier-declared package
- * into the generated `package.json` whenever the code imports it (import scan
- * on the export path, plus the capability backstop), resolving the version from
- * the curated allowlist or the manifest entry's own pin
- * (`resolveExportableVersion`). `dep-completer.test.ts` asserts that coverage
- * through the same resolver, so a dropped `TS2307` can never mean "nobody will
- * install this".
+ * Why dropping is safe: a dropped package is one the export/dependency layer
+ * can pin (`resolveExportableVersion` — the curated allowlist incl. individual
+ * Radix primitives, then a dossier manifest's own pin). `dep-completer.ts`
+ * writes that pin into the generated `package.json` whenever the code imports
+ * the package, so a dropped `TS2307` can never mean "nobody will install
+ * this". Exempting only dossier-declared SDKs left ~45 allowlisted packages
+ * (e.g. `@tanstack/react-query`, which the prompt advertises) as false errors
+ * that the repair loop could "fix" away.
+ *
+ * A package nothing can pin (a typo, an invented name) stays a real error, and
+ * its message says why, so the repair round fixes the import instead of
+ * guessing.
  *
  * Chosen over the alternatives on the 2026-07-25 bug-swarm row: installing the
  * SDKs into the cache means a heavy cache plus version drift against the
@@ -38,34 +43,14 @@ import { join } from "node:path";
 import {
   isBuiltinPackage,
   normalizePackageName,
-  parseManifestDependencySpec,
+  resolveExportableVersion,
 } from "@/lib/gen/autofix/dep-completer";
-import { getAllDossiers } from "@/lib/gen/dossiers/registry";
 
 /** tsc's unresolved-module diagnostic under `moduleResolution: bundler`. */
 const UNRESOLVED_MODULE_CODE = "TS2307";
 
 /** Both TS2307 message forms start with `Cannot find module '<specifier>'`. */
 const UNRESOLVED_MODULE_SPECIFIER_RE = /Cannot find module '([^']+)'/;
-
-/**
- * Packages supplied by the GENERATED project rather than this repo, derived
- * from the dossier manifests (the canonical owner of dossier dependencies) so
- * a new dossier needs no bookkeeping here. Entries go through the manifest spec
- * parser because the schema allows a semver-pinned form (`stripe@^14.0.0`) that
- * would otherwise never match a diagnostic's module specifier.
- */
-export function getGeneratedOnlyPackages(): ReadonlySet<string> {
-  const packages = new Set<string>();
-  for (const dossier of getAllDossiers()) {
-    for (const dep of dossier.dependencies ?? []) {
-      const { pkg } = parseManifestDependencySpec(dep);
-      if (!pkg || isBuiltinPackage(pkg)) continue;
-      packages.add(pkg);
-    }
-  }
-  return packages;
-}
 
 export interface UndecidableModuleDiagnostic {
   code: string;
@@ -80,10 +65,20 @@ export interface PartitionedModuleDiagnostics<T> {
 }
 
 /**
+ * True when the generated project will receive `pkg` from its own
+ * `package.json`: the export path can pin a version for it and the preview
+ * runtime does not already ship it.
+ */
+export function isGeneratedProjectPackage(pkg: string): boolean {
+  return !isBuiltinPackage(pkg) && resolveExportableVersion(pkg) !== undefined;
+}
+
+/**
  * Split diagnostics into the ones the warm cache can decide and the ones it
- * cannot. A `TS2307` is dropped only when the specifier's package is
- * dossier-declared AND absent from the cache's `node_modules` — a bad SUBPATH
- * of an installed package (`"stripe/nope"`) is a real error and stays.
+ * cannot. A `TS2307` is dropped only when the specifier's package is one the
+ * export layer pins AND absent from the cache's `node_modules` — a bad SUBPATH
+ * of an installed package (`"stripe/nope"`) is a real error and stays. An
+ * unresolvable package that nothing can pin is kept with an explanation.
  */
 export function partitionUndecidableModuleDiagnostics<T extends UndecidableModuleDiagnostic>(
   diagnostics: readonly T[],
@@ -91,7 +86,6 @@ export function partitionUndecidableModuleDiagnostics<T extends UndecidableModul
 ): PartitionedModuleDiagnostics<T> {
   const kept: T[] = [];
   const suppressed = new Set<string>();
-  let generatedOnly: ReadonlySet<string> | null = null;
 
   for (const diagnostic of diagnostics) {
     if (diagnostic.code !== UNRESOLVED_MODULE_CODE) {
@@ -99,17 +93,23 @@ export function partitionUndecidableModuleDiagnostics<T extends UndecidableModul
       continue;
     }
     const specifier = diagnostic.message.match(UNRESOLVED_MODULE_SPECIFIER_RE)?.[1];
-    if (!specifier) {
+    if (!specifier || /^(?:\.|\/|@\/|~\/)/.test(specifier)) {
       kept.push(diagnostic);
       continue;
     }
     const pkg = normalizePackageName(specifier);
-    generatedOnly ??= getGeneratedOnlyPackages();
-    if (!generatedOnly.has(pkg) || isPackageInstalled(cacheDir, pkg)) {
+    if (isPackageInstalled(cacheDir, pkg)) {
       kept.push(diagnostic);
       continue;
     }
-    suppressed.add(pkg);
+    if (isGeneratedProjectPackage(pkg)) {
+      suppressed.add(pkg);
+      continue;
+    }
+    kept.push({
+      ...diagnostic,
+      message: `${diagnostic.message} Package "${pkg}" is not installed and Sajtmaskin cannot pin a version for it: check the spelling or import an available package instead.`,
+    });
   }
 
   return { kept, suppressedModules: [...suppressed].sort() };

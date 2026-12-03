@@ -46,7 +46,10 @@ export type Capability = string;
  * - `"build"` (default when omitted): the F3 build needs either a real value
  *   or a catalog-approved placeholder. Missing both blocks before codegen.
  *   Use only where an unconfigured value would break the build/runtime
- *   contract (currently Clerk's required auth configuration).
+ *   contract. No shipped manifest declares it today (every key is explicitly
+ *   `feature-runtime` or `warn-only`); the value stays because integration
+ *   detection uses it for env keys WITHOUT a backing dossier, which keeps the
+ *   deploy/readiness missing-key 409 live (`project-env-resolver.ts`).
  * - `"feature-runtime"`: the SDK is imported but the dossier's UI mounts a
  *   configuration banner / popup at runtime when the value is missing or
  *   placeholder. F3 reports this as a warning, not a blocker. The
@@ -58,38 +61,6 @@ export type Capability = string;
  * blocking vs informational buckets.
  */
 export type DossierEnvVarEnforcement = "build" | "feature-runtime" | "warn-only";
-
-/**
- * Declares how a dossier makes its VISUAL surface work in F2/preview WITHOUT a
- * real key (env var missing OR a preview stub value). Drives the demo/mock
- * behavior baked into the dossier's own component code (the emitted user-site
- * code) plus the codegen prompt hint (`renderCompactDossierInstructions`).
- *
- * - `"canned"`: server route returns a believable fabricated response in demo
- *   mode — the chatbot streams a canned reply, image generation returns a
- *   deterministic placeholder image. Real path resumes once a real key is set.
- * - `"seed"`: the data layer falls back to shipped seed data when the
- *   connection string is missing/placeholder (DB dossiers render `seedData` +
- *   a discreet `<DbConfigNotice />`). Deliberately chosen OVER an in-preview
- *   SQLite: `better-sqlite3` needs a native build on the preview VM (fragile),
- *   whereas in-memory seed data gives the same visual result with zero native
- *   deps.
- * - `"success"`: mutation endpoints return a fake success + a demo notice
- *   (contact form, newsletter subscribe).
- * - `"visual"`: the interactive surface renders fully (checkout button, login
- *   controls, live widget) and the ACTION opens an honest demo notice/modal
- *   instead of performing the real operation — no fake sessions, no fake
- *   charges, no fake transport. The real backend activates when provider
- *   values are set (payments, auth).
- * - `"none"`: no meaningful demo surface at all → the UI shows a discreet
- *   demo/configuration banner (the `IntegrationConfigNotice` pattern) or
- *   self-disables (analytics/error-tracking).
- *
- * Omitted `mock` = `"none"` behavior (backwards compatible). Mock values are
- * F2/preview-only — never persisted to `projectEnvVars` and never shipped to a
- * real deploy.
- */
-export type DossierMockMode = "canned" | "seed" | "success" | "visual" | "none";
 
 export interface DossierEnvVar {
   key: string;
@@ -200,10 +171,14 @@ export interface DossierEntry {
   /** How much of instructions.md reaches the prompt. Default "compact". */
   promptInstructionMode?: PromptInstructionMode;
   /**
-   * How the dossier renders its visual surface in F2/preview without a real
-   * key. Omitted = `"none"` (discreet demo banner). See {@link DossierMockMode}.
+   * Swedish free text: what the dossier's own code does WITHOUT its keys
+   * (missing value or a preview stub) — e.g. "Chatten strömmar ett förberett
+   * svar". Shown to the customer and given to the model; it drives no runtime
+   * logic. Required for a hard dossier that declares env keys
+   * (`findMissingDemoDescriptions`). Simulation values are preview-only and
+   * never persisted or deployed.
    */
-  mock?: DossierMockMode;
+  demoDescription?: string;
   /** Lazy-loaded from `instructions.md` by the registry on selection. */
   instructions?: string;
 }
@@ -256,7 +231,7 @@ export function defaultInjectionMode(file: DossierFile, entry: DossierEntry): Co
  *    ships backend wiring (API route, middleware, server config) is real
  *    integration glue that F2 must not emit — F2 is the visual-mockup stage,
  *    and those server files typically import tier-3 SDKs that the F2 deny-list
- *    (`config/integrations/tier3-sdk-deny.json`) strips, which would break the
+ *    (`src/lib/integrations/tier3-sdk-deny.ts`) strips, which would break the
  *    verbatim route. Example: `resend-contact-form`'s `/api/contact` route —
  *    all its env keys are `feature-runtime` (rule 1 is false), yet the
  *    integration itself belongs in F3; F2 renders the form as a mockup.

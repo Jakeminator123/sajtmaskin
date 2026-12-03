@@ -24,10 +24,7 @@ import type { CanvasRequest, CanvasResult } from "./session-types";
 import { PlanDetail, type PageSketch } from "./plan-detail";
 import { choiceStops, stages, tour, type StageId } from "./stages";
 
-type BuildChoice = Pick<
-  CanvasRequest,
-  "scaffoldId" | "variantId" | "dossierIds" | "paletteModules"
->;
+type BuildChoice = Pick<CanvasRequest, "scaffoldId" | "variantId" | "dossierIds">;
 
 function unpackBrief(text: string): unknown {
   if (!text.trim()) return null;
@@ -213,7 +210,6 @@ export function InitCanvas({
         scaffoldId,
         variantId,
         dossierIds: previous?.dossierIds,
-        paletteModules: previous?.paletteModules,
         ...choice,
       },
       destination,
@@ -395,9 +391,6 @@ export function InitCanvas({
                           scaffoldId: applied?.scaffoldId || null,
                           variantId: applied?.variantId || null,
                           dossierIds: applied?.dossierIds ?? [],
-                          ...(applied?.paletteModules && {
-                            paletteModules: applied.paletteModules,
-                          }),
                         },
                         pageSketch: sketch,
                       },
@@ -471,7 +464,6 @@ export function InitCanvas({
                           start(destination, { scaffoldId, variantId });
                         }}
                         onDossiers={(dossierIds) => start("dossiers", { dossierIds })}
-                        onPalette={(paletteModules) => start("package", { paletteModules })}
                         onNavigate={select}
                         sketch={sketch}
                         onSketch={(key, change) =>

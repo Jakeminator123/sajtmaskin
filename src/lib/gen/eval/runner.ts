@@ -891,7 +891,7 @@ async function evaluatePrompt(
       ),
     ),
     lifecycleStage:
-      generationInput.buildSpec.previewPolicy === "fidelity3"
+      generationInput.buildSpec.stage === "integrations"
         ? ("integrations" as const)
         : ("design" as const),
   };

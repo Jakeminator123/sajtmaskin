@@ -14,6 +14,7 @@ import {
   filterRecipesForCustomerExclusions,
   resolveCustomerCapabilityId,
   resolveCustomerIntentSignals,
+  resolveKeywordCapabilityCandidates,
   resolveScopedStructuralCapabilities,
   suppressCustomerCapabilityFlags,
 } from "./customer-intent";
@@ -238,10 +239,26 @@ export async function resolveOrchestrationBase(
   const scopedStructuralCapabilities = resolveScopedStructuralCapabilities(
     resolvedMode === "followUp" ? customerIntent : null,
   );
+  // Owner decision 2026-12-03: an unambiguous vocabulary hit in the customer's
+  // own words adds a capability the interpretation missed; the interpretation
+  // keeps owning exclusions. Speculative, 3D and demo filters still apply below.
+  const keywordCapabilityCandidates = customerIntent
+    ? resolveKeywordCapabilityCandidates(customerIntent, rawCustomerDetection, intentSourcePrompt)
+        .filter((id) => !literalCustomerExclusions.includes(id) &&
+          (id !== "interactive-game" || orderedGame) && (!followUp3D || !isThreeDCapability(id)))
+    : [];
   const semantic = customerIntent ? resolveCustomerIntentSignals({ ...customerIntent,
     excluded: customerIntent.excluded.filter(({ capability }) =>
       !scopedStructuralCapabilities.has(resolveCustomerCapabilityId(capability) ?? "")),
-  }) : null;
+  }, keywordCapabilityCandidates) : null;
+  console.info("[orchestrate] capability_intent", {
+    intent: semantic ? "llm" : "fallback",
+    keywordAdded: semantic?.keywordAddedIds.size ?? 0,
+    capabilitySources: semantic ? {
+      llm: [...semantic.requestedIds],
+      keyword: [...semantic.keywordAddedIds],
+    } : { keyword: rawCustomerDetection.capabilityIds },
+  });
   const featurePrompt = semantic?.searchPrompt ?? intentSourcePrompt;
   const inferredCapabilities = semantic?.capabilities ??
     ((!input.originalCustomerPrompt && providedCapabilities) || inferCapabilities(intentSourcePrompt));
@@ -287,8 +304,9 @@ export async function resolveOrchestrationBase(
   const fileEvidenceCapabilities = resolveCapabilitiesPresentInVersion(input.previousFilePaths ?? []);
   const mapRequested = initBuildChoices?.dossierIds?.includes("maplibre-map") ||
     explicitDossierIds.includes("maplibre-map") ||
-    semantic?.requestedIds.has("map-display") ||
-    rawCustomerDetection.capabilityIds.includes("map-display");
+    (semantic
+      ? semantic.requestedIds.has("map-display") || semantic.keywordAddedIds.has("map-display")
+      : rawCustomerDetection.capabilityIds.includes("map-display"));
   const hasSavedMap = resolvedMode === "followUp" && fileEvidenceCapabilities.includes("map-display");
   const supportedCustomerCapabilities = new Set([
     ...rawCustomerDetection.capabilityIds,
@@ -337,7 +355,8 @@ export async function resolveOrchestrationBase(
   const speculativeCapabilityIds = semantic && Array.isArray(inputBrief?.requestedCapabilities)
     ? inputBrief.requestedCapabilities
         .flatMap((value: unknown) => typeof value === "string" ? resolveCustomerCapabilityId(value) ?? [] : [])
-        .filter((id: string) => !semantic.requestedIds.has(id) && !input.followUpContract?.capabilities.includes(id))
+        .filter((id: string) => !semantic.requestedIds.has(id) && !semantic.keywordAddedIds.has(id) &&
+          !input.followUpContract?.capabilities.includes(id))
     : [];
   const excludedFeatures = [
     ...excluded.capabilities,
@@ -366,7 +385,8 @@ export async function resolveOrchestrationBase(
     delete scopedBrief.customerIntent;
     if (semantic && Array.isArray(scopedBrief.requestedCapabilities)) {
       scopedBrief.requestedCapabilities = scopedBrief.requestedCapabilities
-        .filter((value) => typeof value === "string" && semantic.requestedIds.has(normalizeCapabilityId(value)));
+        .filter((value) => typeof value === "string" && (semantic.requestedIds.has(normalizeCapabilityId(value)) ||
+          semantic.keywordAddedIds.has(normalizeCapabilityId(value))));
     }
   }
   const { brief: routeScopedBrief, excludedRoutePaths: excludedFeatureRoutePaths } = scopeExcludedFeaturePages(
@@ -667,7 +687,7 @@ export async function resolveOrchestrationBase(
   // Gate integration-heavy capability hints (payments/database) on the
   // lifecycle stage so F2 (design) stays mock-first and never instructs real
   // env keys / API routes — those belong to F3. `lifecycleStage` is the same
-  // signal that drives `previewPolicy: "fidelity3"` below (F3 is opt-in via
+  // signal that drives `stage: "integrations"` below (F3 is opt-in via
   // the "Bygg integrationer" override only). See `.cursor/rules/env-flow-f2-mute.mdc`.
   const capabilityHints = [
     buildCapabilityHints(capabilities, {
@@ -874,8 +894,8 @@ export async function resolveOrchestrationBase(
         isFirstCodeGeneration: input.isFirstCodeGeneration,
         existingShellRoutePaths,
         scaffoldUnlockedForMatch: ignorePersistedScaffoldForMatch,
-        previewPolicyOverride:
-          input.lifecycleStage === "integrations" ? "fidelity3" : undefined,
+        stageOverride:
+          input.lifecycleStage === "integrations" ? "integrations" : undefined,
         // Q5a (2026-04-21): scale token budgets based on the resolved
         // model's input context window. Was implemented in build-spec but
         // never wired — 1M-window models silently used 200k-baseline budgets.
@@ -939,7 +959,9 @@ export async function resolveOrchestrationBase(
       const directDetection = rawDossierPrompt === intentSourcePrompt
         ? rawCustomerDetection
         : detectFollowUpCapabilities(rawDossierPrompt, { mode: resolvedMode });
-      const explicitCapabilityIds = semantic ? [...semantic.requestedIds] : directDetection.capabilityIds;
+      const explicitCapabilityIds = semantic
+        ? [...semantic.requestedIds, ...semantic.keywordAddedIds]
+        : directDetection.capabilityIds;
       const inferredCapabilityIds = resolveDossierCapabilitiesFromInferredCapabilities(capabilities, {
         formsAreAuthOnly: !explicitCapabilityIds.includes("contact-form") && hasOnlyAuthenticationForms(rawDossierPrompt),
       });
@@ -1006,9 +1028,11 @@ export async function resolveOrchestrationBase(
             (resolvedMode === "init" || !instructionOnlyCapabilities.has(capability) ||
               explicitInstructionCapabilities.has(capability));
         }),
-        explicitCapabilities: [...pickedCapabilities, ...(semantic?.requestedIds ?? []), ...requestedFollowUp3D],
+        explicitCapabilities: [
+          ...pickedCapabilities, ...(semantic?.requestedIds ?? []), ...(semantic?.keywordAddedIds ?? []), ...requestedFollowUp3D,
+        ],
         prompt: rawDossierPrompt,
-        previewPolicy: buildSpec.previewPolicy,
+        stage: buildSpec.stage,
       });
       const mergedCaps = promptFilter.capabilities;
       mutedCapabilities = promptFilter.mutedCapabilities;
@@ -1047,7 +1071,7 @@ export async function resolveOrchestrationBase(
         contractCapabilities: input.followUpContract?.capabilities ?? [],
         // F2-mute: keep F3-only integrations parked (don't restore them into
         // the F2 dossier selection); they return when the project is in F3.
-        previewPolicy: buildSpec.previewPolicy,
+        stage: buildSpec.stage,
         removedCapabilities: [...activeRemovals, ...speculativeDossiers],
       });
       if (capabilityFloor.floorApplied) {

@@ -30,7 +30,7 @@ vi.mock("@/lib/db/services/live-review-runs", () => ({
 vi.mock("@/lib/gen/preview/session-store", () => ({ getActivePreviewSessionAsync: mocks.session }));
 vi.mock("@/lib/gen/preview/tier2-config", () => ({ getPreviewHostBaseUrl: () => null }));
 vi.mock("@/lib/logging/event-bus", () => ({ emit: vi.fn() }));
-vi.mock("@/lib/integrations/tier3-readiness-gate", () => ({ readProductPostcheckVerdictForVersion: mocks.verdict }));
+vi.mock("@/lib/gen/verify/tier3-readiness", () => ({ readProductPostcheckVerdictForVersion: mocks.verdict }));
 vi.mock("@/lib/openclaw/live-review-access", () => ({ isLiveReviewEnabled: () => true }));
 vi.mock("./product-postcheck", () => ({ runProductPostcheck: mocks.crawl }));
 vi.mock("./live-review-session", () => ({ beginLiveReviewSession: mocks.begin, finishLiveReviewSession: mocks.finish }));

@@ -76,7 +76,7 @@ vi.mock("./use-version-followup", () => ({
   useShellVersionFollowup: () => ({
     isBusy: false, isInteractionLocked: false, isPreviewLoading: false,
     activeVersionStatusIdentity: null, activeVersionStatus: null, preferredVersionStatus: null,
-    sendMessage: vi.fn(), handleComposerAiFallback: vi.fn(),
+    sendMessage: vi.fn(),
   }),
 }));
 vi.mock("./use-deploy-domain", () => ({ useShellDeployDomain: () => ({ canDeploy: false, hasPublication: false, authUser: null }) }));

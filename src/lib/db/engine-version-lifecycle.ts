@@ -20,7 +20,7 @@ export type EngineVersionVerificationState = (typeof ENGINE_VERSION_VERIFICATION
 /**
  * Lifecycle stage of an engine version row. Stored in
  * `engine_versions.lifecycle_stage` and derived from
- * `BuildSpec.previewPolicy` at row-insert time.
+ * `BuildSpec.stage` at row-insert time.
  */
 export const ENGINE_VERSION_LIFECYCLE_STAGES = ["design", "integrations"] as const;
 export type EngineVersionLifecycleStage = (typeof ENGINE_VERSION_LIFECYCLE_STAGES)[number];

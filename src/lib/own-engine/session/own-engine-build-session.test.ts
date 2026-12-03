@@ -28,7 +28,7 @@ const buildSpec: BuildSpec = {
   routePlanSummary: "prompt:one-page:/",
   stylePack: "brand-led",
   qualityTarget: "standard",
-  previewPolicy: "fidelity2",
+  stage: "design",
   verificationPolicy: "standard",
   contextPolicy: "normal",
   referenceCategories: ["marketing-sites"],
@@ -53,7 +53,7 @@ function minimalOrchestrationBase(): OrchestrationBase {
       generationToValidate: {
         requiredRoutePaths: [],
         requiredFiles: ["app/layout.tsx", "app/page.tsx"],
-        previewPolicy: "fidelity2",
+        stage: "design",
         verificationPolicy: "standard",
         qualityTarget: "standard",
       },

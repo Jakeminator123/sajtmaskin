@@ -54,8 +54,12 @@ describe("useOpenClawChat — turn ownership", () => {
   ])(
     "keeps registry advice and rejection read-only even when the gateway emits a build action (%s)",
     async (prompt) => {
+      // Svaret behåller sitt action-block (ett propose_components måste
+      // överleva), men turen saknar byggmedgivande: ett start_build blir
+      // högst ett kort som kunden själv måste klicka på.
+      const action = '<openclaw-action>{"type":"start_build","prompt":"Bygg menyn"}</openclaw-action>';
       const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
-        reply('Här är ett svar. <openclaw-action>{"type":"start_build","prompt":"Bygg menyn"}</openclaw-action>'),
+        reply("Här är ett svar. " + action),
       );
       vi.stubGlobal("fetch", fetchMock);
       useOpenClawStore.setState({
@@ -69,7 +73,7 @@ describe("useOpenClawChat — turn ownership", () => {
       expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).buildConsent).toBe(false);
       expect(useOpenClawStore.getState().messages).toEqual([
         expect.objectContaining({ role: "user", allowBuild: false }),
-        expect.objectContaining({ role: "assistant", content: "Här är ett svar.", consentAtSend: false }),
+        expect.objectContaining({ role: "assistant", content: "Här är ett svar. " + action, consentAtSend: false }),
       ]);
     },
   );
@@ -127,7 +131,7 @@ describe("useOpenClawChat — turn ownership", () => {
     expect(state.armedContinuation).toBeNull();
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).buildConsent).toBe(false);
-    expect(state.messages.at(-1)).toMatchObject({ content: "Jag förstår.", consentAtSend: false });
+    expect(state.messages.at(-1)).toMatchObject({ content: expect.stringContaining("Jag förstår."), consentAtSend: false });
   });
 
   it("internal README examples cannot revoke a real user's grants or bounded continuation", async () => {

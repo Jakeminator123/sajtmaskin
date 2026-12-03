@@ -83,8 +83,6 @@ class ModelPolicyContractTests(unittest.TestCase):
             "backoffice_dossier_curation": ("gpt-6.2-sol", "medium"),
             "live_review": ("gpt-6.2-astra", "high"),
             "qa_short_circuit": ("gpt-6.2-sol", "medium"),
-            "shadcn_describe_queries": ("openai/gpt-6.2-sol", "low"),
-            "shadcn_describe_ranking": ("openai/gpt-6.2-sol", "medium"),
         }
         for workload_id, (model, effort) in expected.items():
             entry = workloads[workload_id]
@@ -115,19 +113,6 @@ class ModelPolicyContractTests(unittest.TestCase):
         )
         self.assertEqual(workloads["qa_short_circuit"]["authEnv"], ["OPENAI_API_KEY"])
         self.assertEqual(workloads["qa_short_circuit"]["invocation"], "ai_sdk_generateText")
-        self.assertEqual(
-            workloads["shadcn_describe_queries"]["codeEntry"],
-            ["src/lib/shadcn/describe.ts"],
-        )
-        self.assertEqual(
-            workloads["shadcn_describe_ranking"]["codeEntry"],
-            ["src/lib/shadcn/describe.ts"],
-        )
-        self.assertEqual(
-            workloads["shadcn_describe_queries"]["authEnv"],
-            ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"],
-        )
-        self.assertEqual(workloads["shadcn_describe_queries"]["invocation"], "ai_generateObject")
 
     def test_openai_verifiers_and_low_deploy_assistant_are_medium(self) -> None:
         manifest = _manifest()

@@ -50,7 +50,7 @@ export interface F3ContinuationDecision {
  * parks in awaiting-input (tool-only, `tool_only_empty_generation`),
  * the user's reply arrives as a plain follow-up without
  * `meta.lifecycleStage` and used to default to design/F2 — so the
- * actual SDK codegen ran with `previewPolicy: fidelity2` and the F2
+ * actual SDK codegen ran with `stage: fidelity2` and the F2
  * guards stripped the integration imports (prod chat cc10e7de v8).
  * Derivation is server-authoritative: the generation stream persisted
  * an assistant F3-continuation marker (`f3-continuation.ts`).

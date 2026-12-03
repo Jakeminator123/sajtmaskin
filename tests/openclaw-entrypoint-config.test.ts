@@ -296,35 +296,6 @@ describe.skipIf(!shell)("docker-entrypoint.sh config generation", { timeout: 30_
     expect(alina.model).toEqual(config.agents.defaults.model);
   });
 
-  it("allows only read-only registry tools for the Sajtagenten MCP pilot", () => {
-    const config = bootAndReadConfig({
-      SAJTAGENT_SHADCN_MCP_URL: "https://preview.sajtmaskin.se/api/openclaw/registry-mcp",
-      SAJTAGENT_SHADCN_MCP_TOKEN: "test-registry-token",
-    });
-    expect(config.mcp?.servers).toEqual({
-      shadcn: {
-        transport: "streamable-http",
-        url: "https://preview.sajtmaskin.se/api/openclaw/registry-mcp",
-        headers: { Authorization: "Bearer test-registry-token" },
-        connectionTimeoutMs: 4000,
-        requestTimeoutMs: 6000,
-        toolFilter: { include: ["search_registry", "read_registry_item"] },
-      },
-    });
-    expect(config.tools.allow).toEqual([
-      "session_status",
-      "shadcn__search_registry",
-      "shadcn__read_registry_item",
-    ]);
-    expect(config.agents.entries["alina-init"].tools.allow).toEqual(["session_status"]);
-    for (const id of ["sajtagenten", "sajtagenten-balanced", "sajtagenten-fast"]) {
-      expect(config.agents.entries[id].tools.alsoAllow).toEqual([
-        "shadcn__search_registry",
-        "shadcn__read_registry_item",
-      ]);
-    }
-  });
-
   it("enforces bounded session retention on the persistent disk", () => {
     expect(bootAndReadConfig({}).session.maintenance).toEqual({
       mode: "enforce",

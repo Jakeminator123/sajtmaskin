@@ -378,22 +378,22 @@ describe("classifyVerifierFindingSeverity", () => {
   };
 
   it("treats empty findings as advisory", () => {
-    expect(classifyVerifierFindingSeverity([], "fidelity2")).toBe("advisory");
-    expect(classifyVerifierFindingSeverity([], "fidelity3")).toBe("advisory");
+    expect(classifyVerifierFindingSeverity([], "design")).toBe("advisory");
+    expect(classifyVerifierFindingSeverity([], "integrations")).toBe("advisory");
   });
 
   it("keeps F2 non-build-breaking findings advisory", () => {
-    expect(classifyVerifierFindingSeverity([advisory], "fidelity2")).toBe("advisory");
+    expect(classifyVerifierFindingSeverity([advisory], "design")).toBe("advisory");
     expect(classifyVerifierFindingSeverity([advisory], undefined)).toBe("advisory");
   });
 
   it("marks F2 build-breaking findings blocking", () => {
-    expect(classifyVerifierFindingSeverity([advisory, buildBreaking], "fidelity2")).toBe(
+    expect(classifyVerifierFindingSeverity([advisory, buildBreaking], "design")).toBe(
       "blocking",
     );
   });
 
   it("marks any remaining F3 finding blocking", () => {
-    expect(classifyVerifierFindingSeverity([advisory], "fidelity3")).toBe("blocking");
+    expect(classifyVerifierFindingSeverity([advisory], "integrations")).toBe("blocking");
   });
 });

@@ -891,40 +891,6 @@
 .pk-sources {
   color: var(--init-muted);
 }
-.pk-palette-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  list-style: none;
-  padding: 0;
-}
-.pk-palette-list li {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.2rem;
-  border: 1px solid var(--init-line);
-  border-radius: 0.4rem;
-  padding: 0.18rem 0.45rem;
-}
-.pk-palette-list button {
-  font: inherit;
-  color: var(--init-rose);
-  background: transparent;
-  border: 0;
-  padding: 0.1rem 0.3rem;
-  cursor: pointer;
-}
-.sf-components[data-component-palette] pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font:
-    0.77rem/1.4 ui-monospace,
-    monospace;
-  color: var(--init-muted);
-}
-.sf-components[data-component-palette] select {
-  width: 100%;
-}
 .init-shell .init-transport > div:first-child {
   align-items: flex-start;
   flex-direction: column;

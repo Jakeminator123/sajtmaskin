@@ -54,6 +54,7 @@ import { isVersionSnapshotRevision } from "@/lib/gen/context/version-snapshot-so
 import { assessFocusedIllustration, readFocusedIllustration } from "@/lib/gen/context/focused-illustration";
 import { parseStoredCodeFilesJson } from "@/lib/gen/stored-code-files";
 import { findUnclosedCodeProjectFile, parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { verifyAcceptedRegistrySource } from "@/lib/gen/orchestrate/source-receipt";
 import { withOpeningImageSelection } from "@/lib/gen/build-spec/design-plan";
 import { materializedOpeningImage } from "@/lib/gen/post-process/stock-photo-sources";
@@ -491,6 +492,7 @@ export async function finalizeAndSaveVersion(
         resolvedScaffold,
         resolvedTier,
         variantId: orchestrationVariantId,
+        builtSdkModules: collectBuiltTier3SdkModules(previousFiles ?? []),
         onProgress,
         stepTelemetry: finalizeStepTelemetry,
       }),
@@ -599,7 +601,7 @@ export async function finalizeAndSaveVersion(
   ];
   const verifierBlocked = effectiveVerifierBlockingFindings.length > 0;
   const previewHasBuildBreakingFindings = hasBuildBreakingVerifierFindings(effectiveVerifierBlockingFindings);
-  const verifierGatesVerification = buildSpec?.previewPolicy === "fidelity3"
+  const verifierGatesVerification = buildSpec?.stage === "integrations"
     ? verifierBlocked : previewHasBuildBreakingFindings;
   const scaffoldSelection =
     orchestrationStreamMeta?.scaffoldSelection &&
@@ -721,7 +723,7 @@ export async function finalizeAndSaveVersion(
         },
       )
     : await chatRepo.addAssistantMessageAndCreateDraftVersion(chatId, contentForMessage, filesJson, {
-        lifecycleStage: buildSpec?.previewPolicy === "fidelity3" ? "integrations" : "design",
+        lifecycleStage: buildSpec?.stage === "integrations" ? "integrations" : "design",
         parentVersionId: lifecycleParentVersionId ?? null,
         ...(previousVersionId ? { sourceVersionId: previousVersionId } : {}),
         ...(params.previousFilesRevision ? { sourceFilesRevision: params.previousFilesRevision } : {}),
@@ -1139,7 +1141,7 @@ export async function finalizeAndSaveVersion(
     ...buildWarmPassTelemetry({
       tsc: syntaxResult.tsc,
       scaffoldId: resolvedScaffold?.id ?? null,
-      isFidelity3: buildSpec?.previewPolicy === "fidelity3",
+      isFidelity3: buildSpec?.stage === "integrations",
     }),
     ...(requestedCapabilities.length > 0 ? { requestedCapabilities } : {}),
     // Våg 2: the selected dossiers' declared env keys, so the F2 preview

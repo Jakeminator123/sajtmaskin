@@ -196,7 +196,7 @@ export async function persistTelemetryRecord(params: {
         generationMode: buildSpec.generationMode,
         changeScope: buildSpec.changeScope,
         qualityTarget: buildSpec.qualityTarget,
-        previewPolicy: buildSpec.previewPolicy,
+        stage: buildSpec.stage,
         verificationPolicy: buildSpec.verificationPolicy,
         contextPolicy: buildSpec.contextPolicy,
         scaffoldId: buildSpec.scaffoldId,

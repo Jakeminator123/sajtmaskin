@@ -1,7 +1,7 @@
 import type { ShadcnRegistryItem } from "@/lib/shadcn/registry-types";
 import { fetchRegistryItem, isUsableRegistryItem } from "@/lib/shadcn/registry-service";
 import { fetchCommunityRegistryItem } from "@/lib/shadcn/community-registry-client";
-import { SHADCNBLOCKS_NAMESPACE } from "@/lib/shadcn/community-registry-catalog";
+import { canHydrateRegistrySource } from "@/lib/shadcn/registry-descriptors";
 import {
   buildPromptSourceMessage,
   type PromptBuildResult,
@@ -44,10 +44,10 @@ export type ShadcnInsertSelection = {
   description?: string;
   dependencies?: string[];
   registryDependencies?: string[];
-  /** `shadcn add`-kommando från describe-kandidaten (referens, körs aldrig). */
+  /** `shadcn add`-kommando för valt block (referens, körs aldrig). */
   addCommand?: string;
   /** Var valet gjordes. Styr inte prompt-innehållet — bara telemetri/copy. */
-  origin: "browse" | "describe";
+  origin: "browse";
   /**
    * Placeringsankare från drag-and-drop eller klick-placeringsläge mot previewn
    * (`nearestInsertionPoint` / `handlePlacementClick`): t.ex. `top`, `bottom`,
@@ -108,8 +108,7 @@ export type ShadcnInsertHandler = (
 
 /**
  * DataTransfer-MIME för registry-kort som dras till Composer-overlayn.
- * Skiljer sig från `PAGE_BLOCK_DND_TYPE` (Composer-blockens id-payload) —
- * payloaden här är en JSON-serialiserad {@link ShadcnInsertSelection} utan
+ * Payloaden är en JSON-serialiserad {@link ShadcnInsertSelection} utan
  * placeringsfält (placering räknas ut vid drop).
  */
 export const SHADCN_ITEM_DND_TYPE = "application/x-sajtmaskin-shadcn-item";
@@ -130,7 +129,7 @@ export function parseShadcnDragPayload(raw: string): ShadcnInsertSelection | nul
     if (!parsed || typeof parsed !== "object") return null;
     if (typeof parsed.name !== "string" || !parsed.name.trim()) return null;
     if (typeof parsed.registry !== "string" || !parsed.registry.trim()) return null;
-    if (parsed.origin !== "browse" && parsed.origin !== "describe") return null;
+    if (parsed.origin !== "browse") return null;
     return parsed as ShadcnInsertSelection;
   } catch {
     return null;
@@ -170,10 +169,11 @@ async function hydrateWithTimeout(
  * Bygg prompt-meddelande + promptSourceMeta för ett valt registry-kort.
  *
  * Officiella items hydreras best-effort med full källkod via den befintliga
- * `fetchRegistryItem` (proxy-routen i klienten). `@shadcnblocks` hydreras via
- * community-item-proxyn (Bearer server-side). Misslyckad/oanvändbar hämtning
- * eller övriga community-items degraderar till en metadata-prompt — aldrig ett
- * kast som stoppar insättningen.
+ * `fetchRegistryItem` (proxy-routen i klienten). Varje register vars deskriptor
+ * tillåter `insert` hydreras via community-item-proxyn (nyckel server-side,
+ * `@sajtmaskin` i processen). Misslyckad/oanvändbar hämtning eller okända
+ * register degraderar till en metadata-prompt — aldrig ett kast som stoppar
+ * insättningen.
  */
 export async function buildShadcnInsertMessage(
   selection: ShadcnInsertSelection,
@@ -186,7 +186,7 @@ export async function buildShadcnInsertMessage(
     // att avvisa) får inte hålla kvar kortet i "Skickar…" och det globala
     // in-flight-låset — degradera till metadata-prompt efter timeouten.
     registryItem = await hydrateWithTimeout(fetchItem(selection.name));
-  } else if (selection.registry === SHADCNBLOCKS_NAMESPACE) {
+  } else if (canHydrateRegistrySource(selection.registry)) {
     const fetchCommunity = deps.fetchCommunityItem ?? fetchCommunityRegistryItem;
     registryItem = await hydrateWithTimeout(
       fetchCommunity(selection.registry, selection.name),

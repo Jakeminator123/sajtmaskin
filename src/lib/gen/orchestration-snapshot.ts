@@ -3,6 +3,7 @@
  * successful version save so follow-up prompts can recover tier/contract/strategy
  * signals without duplicating the full optimized prompt.
  */
+import { normalizeStoredBuildSpec } from "@/lib/gen/build-spec/normalize-stored";
 import type { BuildSpecQualityTarget } from "./build-spec";
 import { customerIntentSchema } from "@/lib/builder/customer-intent";
 import type { BuildIntent } from "@/lib/builder/build-intent";
@@ -738,7 +739,6 @@ export function buildFollowUpBriefFromSnapshot(
 const FOLLOW_UP_QUALITY_TARGETS = [
   "standard",
   "premium",
-  "release-candidate",
 ] as const satisfies readonly BuildSpecQualityTarget[];
 
 /**
@@ -827,11 +827,7 @@ function resolveContractQualityTarget(
   snapshot: Record<string, unknown> | null | undefined,
 ): BuildSpecQualityTarget | null {
   if (priorQualityTarget) return priorQualityTarget;
-  const buildSpec =
-    snapshot && typeof snapshot.buildSpec === "object" && snapshot.buildSpec !== null
-      ? (snapshot.buildSpec as Record<string, unknown>)
-      : null;
-  const raw = buildSpec?.qualityTarget;
+  const raw = normalizeStoredBuildSpec(snapshot?.buildSpec)?.qualityTarget;
   if (typeof raw === "string" && (FOLLOW_UP_QUALITY_TARGETS as readonly string[]).includes(raw)) {
     return raw as BuildSpecQualityTarget;
   }
@@ -958,10 +954,7 @@ export function prependOrchestrationContinuityToFollowUp(
   const scid = typeof snapshot.scaffoldId === "string" ? snapshot.scaffoldId : null;
   const lastV = typeof snapshot.lastVersionId === "string" ? snapshot.lastVersionId : null;
   const buildIntent = typeof snapshot.buildIntent === "string" ? snapshot.buildIntent : null;
-  const buildSpec =
-    snapshot.buildSpec && typeof snapshot.buildSpec === "object"
-      ? (snapshot.buildSpec as Record<string, unknown>)
-      : null;
+  const buildSpec = normalizeStoredBuildSpec(snapshot.buildSpec);
   const lines: string[] = [];
   if (tier) lines.push(`- Previous model tier: ${tier}`);
   if (strat) lines.push(`- Previous prompt strategy: ${strat}`);
@@ -974,8 +967,8 @@ export function prependOrchestrationContinuityToFollowUp(
   if (typeof buildSpec?.contextPolicy === "string") {
     lines.push(`- Previous context policy: ${buildSpec.contextPolicy}`);
   }
-  if (typeof buildSpec?.previewPolicy === "string") {
-    lines.push(`- Previous preview policy: ${buildSpec.previewPolicy}`);
+  if (typeof buildSpec?.stage === "string") {
+    lines.push(`- Previous lifecycle stage: ${buildSpec.stage}`);
   }
   if (typeof buildSpec?.stylePack === "string") {
     lines.push(`- Previous style pack: ${buildSpec.stylePack}`);

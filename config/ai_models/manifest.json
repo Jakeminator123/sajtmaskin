@@ -1319,30 +1319,6 @@
       "notes": "Read-only answer workload for follow-ups classified as qa-or-score, separate from code generation."
     },
     {
-      "id": "shadcn_describe_queries",
-      "title": "shadcn describe — search queries",
-      "description": "generateObject that turns a UI description into 1–3 registry search queries.",
-      "invocation": "ai_generateObject",
-      "provider": "openai_anthropic_direct",
-      "codeEntry": ["src/lib/shadcn/describe.ts"],
-      "authEnv": ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"],
-      "defaultModel": "openai/gpt-6.2-sol",
-      "reasoningEffort": "low",
-      "notes": "Explicit AUTO_BRIEF overrides and existing Anthropic failover share the original query deadline. No automatic Luna reserve."
-    },
-    {
-      "id": "shadcn_describe_ranking",
-      "title": "shadcn describe — candidate ranking",
-      "description": "generateObject that ranks real shadcn registry candidates against the description.",
-      "invocation": "ai_generateObject",
-      "provider": "openai_anthropic_direct",
-      "codeEntry": ["src/lib/shadcn/describe.ts"],
-      "authEnv": ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"],
-      "defaultModel": "openai/gpt-6.2-sol",
-      "reasoningEffort": "medium",
-      "notes": "Ranks candidate components for the requested UI with Sol medium. Query expansion has its own low-effort workload."
-    },
-    {
       "id": "openclaw_source_answer",
       "title": "Sajtagentens källfrågor",
       "description": "Answers ordinary explicit web, attachment and source-page questions in chat and voice.",

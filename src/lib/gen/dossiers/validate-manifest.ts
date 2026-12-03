@@ -30,7 +30,6 @@ import type {
   DossierEntry,
   DossierExposes,
   DossierFile,
-  DossierMockMode,
 } from "./types";
 
 const ajv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false });
@@ -625,47 +624,20 @@ export function findDuplicateDefaults(
   return errors;
 }
 
-/**
- * Hard capabilities that are allowed to ship `mock: "none"` — the documented
- * exception list for the fallback-invariant ({@link findMissingMockFallbacks}).
- * Each of these surfaces has NO user-visible demo surface at all, so `none`
- * (self-disable) is the correct degradation rather than a bug. Every OTHER
- * hard capability must declare a real demo `mock` mode
- * (`canned` / `seed` / `success` / `visual`).
- *
- * Owner decision 2026-07-12 (plan: dossier-grupper-och-fallback-kontrakt, akt
- * 4.1); tightened 2026-07-22 (owner directive: EVERY user-visible category
- * needs a demo fallback): payments / auth (and the since-parked subscriptions
- * / realtime) moved OFF this list — they declare `mock: "visual"` (the
- * interactive surface renders and the action opens an honest demo notice
- * instead of performing the real operation; never fake
- * sessions/charges/transport).
- *
- * Adding a capability here is a contract choice, not a shortcut: a demo-able
- * capability (DB, CMS, e-post, AI, betalning, inloggning, …) must gain a
- * `mock` mode instead of an entry. The value is the per-capability rationale
- * (kept next to the key so the "why" cannot drift from the list).
- */
-export const MOCKLESS_CAPABILITY_EXCEPTIONS: Readonly<Record<string, string>> = {
-  analytics:
-    "Fire-and-forget beacons have no visual surface to mock; the dossier has `envVars: []` and the component self-disables when the hosting token is absent.",
-  // `error-tracking` left the list 2026-08-06: its sole dossier
-  // (sentry-error-tracking) was parked 2026-08-06 (träd borttaget 2026-08-10),
-  // so there is no hard dossier under the capability for the invariant to except.
-} as const;
-
-export interface DossierMockFallbackEntry {
+export interface DossierDemoFallbackEntry {
   id: string;
   capability: string;
   class: DossierClass;
   defaultForCapability: boolean;
-  mock?: DossierMockMode;
+  /** Number of declared env keys; keyless dossiers need no demo description. */
+  envVarCount: number;
+  demoDescription?: string;
 }
 
 function groupHardDossiersByCapability(
-  entries: DossierMockFallbackEntry[],
-): Map<string, DossierMockFallbackEntry[]> {
-  const hardByCap = new Map<string, DossierMockFallbackEntry[]>();
+  entries: DossierDemoFallbackEntry[],
+): Map<string, DossierDemoFallbackEntry[]> {
+  const hardByCap = new Map<string, DossierDemoFallbackEntry[]>();
   for (const entry of entries) {
     if (entry.class !== "hard") continue;
     const list = hardByCap.get(entry.capability) ?? [];
@@ -684,7 +656,7 @@ function groupHardDossiersByCapability(
  * owned by {@link findDuplicateDefaults}.
  */
 export function findUnresolvableHardCapabilityDefaults(
-  entries: DossierMockFallbackEntry[],
+  entries: DossierDemoFallbackEntry[],
 ): string[] {
   const errors: string[] = [];
   for (const [capability, dossiers] of groupHardDossiersByCapability(entries)) {
@@ -702,59 +674,37 @@ export function findUnresolvableHardCapabilityDefaults(
 }
 
 /**
- * Fallback-invariant (plan: dossier-grupper-och-fallback-kontrakt, etapp 4;
- * skärpt till PER-DOSSIER på ägarbeslut 2026-07-12).
- *
- * EVERY hard dossier in a non-exempt capability must declare a real `mock`
- * mode (`canned`/`seed`/`success`) — not only the capability default. Owner
- * directive 2026-07-12: "allt ska vara lika för alla hard dossiers", so a
- * keyword-selected non-default provider (e.g. "logga in med supabase" →
- * `supabase-auth`) carries the same keyless F2 demo guarantee as the
- * default. `mock` omitted counts as `none` (per {@link DossierMockMode}).
- * Exceptions stay capability-wide ({@link MOCKLESS_CAPABILITY_EXCEPTIONS}).
+ * Key-less fallback invariant. Every hard dossier that declares env keys must
+ * describe, in `demoDescription`, what its own code does without them — the
+ * customer sees that sentence and the model keeps that behaviour. A keyless
+ * hard dossier (e.g. `vercel-analytics`, `envVars: []`) has nothing to
+ * describe. Replaces the former `mock` enum + capability exception list
+ * (Fable del 4, 2026-12-03): the enum drove no runtime logic.
  *
  * Each hard capability must ALSO have exactly one resolvable default dossier
- * (including exempt capabilities — the exception only waives the mock
- * requirement). Default resolution is DELIBERATELY STRICTER than runtime
- * selection: CI accepts the single dossier flagged
- * `defaultForCapability: true`, or — when none is flagged — the sole dossier
- * for that capability. "Several dossiers, none flagged" is an error here,
- * whereas `select.ts` silently falls back to the first dossier by id-sort.
- * Several flagged defaults are left to {@link findDuplicateDefaults} (already
- * a build failure) and skipped to avoid double-reporting.
+ * ({@link findUnresolvableHardCapabilityDefaults}); that is deliberately
+ * stricter than runtime selection, which silently falls back to id-sort.
+ * Several flagged defaults are left to {@link findDuplicateDefaults} and
+ * skipped here to avoid double-reporting.
  *
- * NOTE: this is a METADATA invariant. The behavioral guarantee (mounts
+ * NOTE: this is a METADATA invariant. The behavioural guarantee (mounts
  * without crash, recognizes placeholders, no real provider calls, honest
- * config-notice) is etapp 7 acceptance-criteria territory — see the plan.
+ * notice) is the dossier's acceptance tests.
  *
- * Pure over the entry list (like {@link findDuplicateDefaults}) — no disk access.
- * Called by `scripts/dossiers/validate-all.ts`.
+ * Pure over the entry list — no disk access. Called by
+ * `scripts/dossiers/validate-all.ts`.
  */
-export function findMissingMockFallbacks(entries: DossierMockFallbackEntry[]): string[] {
+export function findMissingDemoDescriptions(entries: DossierDemoFallbackEntry[]): string[] {
   const hardByCap = groupHardDossiersByCapability(entries);
   const errors = findUnresolvableHardCapabilityDefaults(entries);
   for (const [cap, dossiers] of hardByCap) {
-    // Default resolution runs for EVERY hard capability — including exempt
-    // ones. The exception only waives the mock requirement below; an exempt
-    // capability with several dossiers and no flagged default is still a
-    // missing-default error (Codex P2 on #499: checking the exception first
-    // let e.g. `analytics` lose its default silently while select.ts fell
-    // back to id-sort — exactly the false-green this invariant exists for).
     const flaggedDefaults = dossiers.filter((d) => d.defaultForCapability);
-    // Missing or duplicate explicit default on a multi-dossier family is
-    // already owned by the projected-default/duplicate checks. Skip the mock
-    // pass to avoid double-reporting on an already-failing pool.
     if (dossiers.length > 1 && flaggedDefaults.length !== 1) continue;
-
-    if (Object.prototype.hasOwnProperty.call(MOCKLESS_CAPABILITY_EXCEPTIONS, cap)) continue;
-
-    // Per-dossier check: every provider under the capability needs a real
-    // mock mode, not just the default (owner directive 2026-07-12).
     for (const dossier of [...dossiers].sort((a, b) => a.id.localeCompare(b.id))) {
-      if ((dossier.mock ?? "none") === "none") {
-        const role = dossier.defaultForCapability ? "default dossier" : "dossier";
+      if (dossier.envVarCount === 0) continue;
+      if ((dossier.demoDescription ?? "").trim().length === 0) {
         errors.push(
-          `hard capability "${cap}" ${role} "${dossier.id}" has mock="none" — needs a demo fallback (canned/seed/success/visual) or the capability must be added to MOCKLESS_CAPABILITY_EXCEPTIONS with a rationale`,
+          `hard capability "${cap}" dossier "${dossier.id}" declares env keys but no demoDescription — describe in Swedish what the block does without its keys`,
         );
       }
     }

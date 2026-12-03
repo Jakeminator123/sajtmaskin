@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { buildComponentPaletteProbe, isKnownPaletteModule } from "@/lib/atlas/component-palette";
 import { getVariantPromptPreview } from "@/lib/atlas/init-decision-examples";
 import { previewPendingDossiers } from "@/lib/atlas/pending-dossier-preview";
 import { buildScaffoldModeComparison } from "@/lib/atlas/scaffold-mode-comparison";
@@ -31,7 +30,6 @@ const requestSchema = z.object({
   example: z.boolean().optional(),
   scaffoldId: z.string().max(80).nullish(),
   variantId: z.string().max(160).nullish(),
-  paletteModules: z.array(z.string().min(1).max(100)).max(128).optional(),
   dossierIds: z.array(z.string().min(1).max(128)).max(64).optional(),
   excludedDossierIds: z.array(z.string().min(1).max(128)).max(64).optional(),
 });
@@ -58,8 +56,6 @@ export async function inspectInit(input: unknown, options: { confirmedBuildChoic
   const brief = imported ? readBrief(parsed.data.brief) : example ? readBrief(EXAMPLE_BRIEF) : null;
   if (scaffoldId && !getScaffoldById(scaffoldId)) throw new CanvasInputError("Okänd scaffold.");
 
-  if (parsed.data.paletteModules?.some((id) => !isKnownPaletteModule(id)))
-    throw new CanvasInputError("Okänd UI-modul i provpaletten.");
   const requestedIds = Array.from(new Set(parsed.data.dossierIds));
   const excludedIds = parsed.data.excludedDossierIds ?? [];
   if (excludedIds.some((id) => !getDossierById(id) || requestedIds.includes(id)))
@@ -201,7 +197,6 @@ export async function inspectInit(input: unknown, options: { confirmedBuildChoic
       : null,
     routes: base.routePlan,
     routeFiles: projectRouteFiles(base.routePlan.routes, scaffold?.files ?? []),
-    componentPalette: buildComponentPaletteProbe(parsed.data.paletteModules),
     uiRecipeIntents: buildRecipeSearchIntents(base.capabilities, requestText),
     dossiers: {
       requestedIds,
@@ -233,7 +228,7 @@ export async function inspectInit(input: unknown, options: { confirmedBuildChoic
       buildIntent: base.buildSpec.buildIntent,
       changeScope: base.buildSpec.changeScope,
       stylePack: base.buildSpec.stylePack,
-      previewPolicy: base.buildSpec.previewPolicy,
+      stage: base.buildSpec.stage,
       verificationPolicy: base.buildSpec.verificationPolicy,
       contextPolicy: base.buildSpec.contextPolicy,
     },

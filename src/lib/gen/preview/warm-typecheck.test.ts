@@ -254,9 +254,10 @@ describe("runPreVmTypecheck against a real provisioned warm cache", () => {
     ]);
   }, 120_000);
 
-  it("keeps the unresolved-module error for a parked dossier's SDK (ably)", async () => {
-    // ably-realtime parkerades 2026-08-06 → `ably` är inte längre en kuraterad
-    // dossier-dependency, så pre-VM-passet får inte längre svälja dess TS2307.
+  it("drops the unresolved-module error for an allowlisted SDK outside any dossier (ably)", async () => {
+    // ably-realtime parkerades 2026-08-06, men `ably` har kvar sin pin i
+    // KNOWN_PACKAGES: exporten skriver in den i package.json och VM:en
+    // installerar den, så TS2307 här beskriver cachen, inte koden.
     const result = await runPreVmTypecheck({
       scaffoldId: SCAFFOLD_ID,
       force: true,
@@ -264,15 +265,12 @@ describe("runPreVmTypecheck against a real provisioned warm cache", () => {
       files: [file("lib/ably/client.ts", 'import * as Ably from "ably";\nexport default Ably;\n')],
     });
 
-    expect(result.ok).toBe(false);
-    expect(result.diagnostics.map((d) => d.code)).toEqual(["TS2307"]);
-    expect(result.suppressedModules ?? []).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.suppressedModules).toEqual(["ably"]);
   }, 120_000);
 
-  it("keeps the unresolved-module error for a parked database SDK (mongodb)", async () => {
-    // mongodb-atlas parkerades 2026-08-06 → `mongodb` är inte längre en
-    // kuraterad dossier-dependency, så pre-VM-passet får inte längre svälja
-    // dess TS2307 (samma mönster som ably ovan).
+  it("keeps a misspelled package as an explained unresolved-module error", async () => {
     const result = await runPreVmTypecheck({
       scaffoldId: SCAFFOLD_ID,
       force: true,
@@ -280,13 +278,14 @@ describe("runPreVmTypecheck against a real provisioned warm cache", () => {
       files: [
         file(
           "lib/db/mongo.ts",
-          'import { MongoClient } from "mongodb";\nexport const client = new MongoClient("mongodb://demo");\n',
+          'import { MongoClient } from "mongodbb";\nexport const client = new MongoClient("mongodb://demo");\n',
         ),
       ],
     });
 
     expect(result.ok).toBe(false);
     expect(result.diagnostics.map((d) => d.code)).toEqual(["TS2307"]);
+    expect(result.diagnostics[0]!.message).toContain('Package "mongodbb" is not installed');
     expect(result.suppressedModules ?? []).toEqual([]);
   }, 120_000);
 

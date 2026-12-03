@@ -67,7 +67,7 @@ const billingOrderBuildSpec: BuildSpec = {
   routePlanSummary: "prompt:one-page:/",
   stylePack: "brand-led",
   qualityTarget: "standard",
-  previewPolicy: "fidelity2",
+  stage: "design",
   verificationPolicy: "fast",
   contextPolicy: "light",
   referenceCategories: [],
@@ -158,10 +158,10 @@ describe("one post-finalize server handoff (legacy dispatchers removed)", () => 
     await runOwnEngineStreamPostFinalize(base());
     expect(run).toHaveBeenCalledTimes(1);
   });
-  it.each(["fidelity2", "fidelity3"] as const)("keeps integration SSE policy for %s", async previewPolicy => {
+  it.each(["design", "integrations"] as const)("keeps integration SSE policy for %s", async stage => {
     integrations.mockReturnValue([{ key: "stripe", envVars: ["STRIPE_SECRET_KEY"] }]);
-    await runOwnEngineStreamPostFinalize({ ...base(), buildSpec: { ...billingOrderBuildSpec, previewPolicy } });
-    expect(formatSSEEventMock.mock.calls.some(([event]) => event === "integration")).toBe(previewPolicy === "fidelity3");
+    await runOwnEngineStreamPostFinalize({ ...base(), buildSpec: { ...billingOrderBuildSpec, stage } });
+    expect(formatSSEEventMock.mock.calls.some(([event]) => event === "integration")).toBe(stage === "integrations");
   });
   it("keeps ordinary cross-file diagnostics distinct from server-owned product authority", async () => {
     await runOwnEngineStreamPostFinalize({ ...base(), finalized: { ...finalized, crossFileStubs: [

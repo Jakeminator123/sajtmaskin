@@ -77,9 +77,9 @@ def render(ctx: BackofficeContext) -> None:
     render_static_reference(source="docs/architecture/quality-gate-flow.md")
     st.markdown(
         """
-- **F2 (`previewPolicy: fidelity2`)** — design-loopen. RenderGate (kod: `designPreview` quality gate) kör endast `["typecheck"]` med render-first Advisory-semantik. Tier-3 SDK-imports
+- **F2 (`stage: design`)** — design-loopen. RenderGate (kod: `designPreview` quality gate) kör endast `["typecheck"]` med render-first Advisory-semantik. Tier-3 SDK-imports
   (Stripe, Supabase, Clerk, Auth.js, Redis, OpenAI, …) strippas mekaniskt av `tier3-sdk-guard-fixer`.
-- **F3 (`previewPolicy: fidelity3`)** — bygg integrationer. ReleaseGate är en auktoritativ VM-gate (kod: `integrationsBuild`, `["typecheck", "lint", "build"]`). Projektlokal ESLint används; errors blockerar och warnings är Advisory.
+- **F3 (`stage: integrations`)** — bygg integrationer. ReleaseGate är en auktoritativ VM-gate (kod: `integrationsBuild`, `["typecheck", "lint", "build"]`). Projektlokal ESLint används; errors blockerar och warnings är Advisory.
   Triggas ENBART explicit via `POST /api/engine/chats/[chatId]/finalize-design`. Validerar tier-3 ReleaseGate-krav mot
   projektets stored env-vars; returnerar `412` med `missingByIntegration` om någon `requiredRealEnvKeys` saknas.
   Om alla `requiredRealEnvKeys` är tomma skapas i stället en ny `integrations`-version med exakt samma filer som

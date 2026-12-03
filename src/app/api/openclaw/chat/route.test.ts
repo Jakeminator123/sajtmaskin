@@ -15,6 +15,14 @@ const mocks = vi.hoisted(() => ({
   routingIntent: vi.fn(() => "general"),
   admin: vi.fn(),
   studio: vi.fn(),
+  config: {
+    gatewayUrl: "https://gateway.example",
+    gatewayToken: "secret",
+    debugEnabled: false,
+    editEnabled: false,
+    modelRoutingEnabled: false,
+  },
+  resolvePowers: vi.fn(),
   powers: { any: false, armedAutonomy: false } as {
     any: boolean;
     armedAutonomy: boolean;
@@ -26,15 +34,7 @@ vi.mock("@/lib/openclaw/read-task", () => ({ answerOpenClawReadTask: mocks.answe
 
 vi.mock("@/lib/auth/admin", () => ({ requireAdminAccess: mocks.admin }));
 vi.mock("@/lib/avatar/alina-hosted", () => ({ hostedAlina: mocks.studio }));
-vi.mock("@/lib/config", () => ({
-  OPENCLAW: {
-    gatewayUrl: "https://gateway.example",
-    gatewayToken: "secret",
-    debugEnabled: false,
-    editEnabled: false,
-    modelRoutingEnabled: false,
-  },
-}));
+vi.mock("@/lib/config", () => ({ OPENCLAW: mocks.config }));
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (...args: unknown[]) => mocks.withRateLimit(...args),
 }));
@@ -42,7 +42,10 @@ vi.mock("@/lib/openclaw/status", () => ({
   getOpenClawSurfaceStatus: () => mocks.surfaceStatus,
 }));
 vi.mock("@/lib/openclaw/powers", () => ({
-  resolveOpenClawPowersFromRequest: () => mocks.powers,
+  resolveOpenClawPowersFromRequest: (input: { editEnabled: boolean }) => {
+    mocks.resolvePowers(input);
+    return mocks.powers;
+  },
 }));
 vi.mock("@/lib/openclaw/live-review-access", () => ({
   isLiveReviewAutoGrantEnabled: () => false,
@@ -98,13 +101,11 @@ import {
   OPENCLAW_DISPATCH_HEADER,
   OPENCLAW_DISPATCH_NOT_STARTED,
   OPENCLAW_DISPATCH_STARTED,
-  describeGatewayError,
 } from "@/lib/openclaw/gateway-response";
 import { getEngineVersionForChatByIdForRequest } from "@/lib/tenant";
 import { POST } from "./route";
-import { readRegistryAdviceHeader } from "@/lib/openclaw/registry-advice-receipt";
-import { verifyRegistryAdviceReceipt } from "@/lib/openclaw/registry-advice-receipt.server";
-import * as registryService from "@/lib/shadcn/registry-service";
+import { buildComponentProposalSystemPrompt } from "@/lib/openclaw/component-proposal-prompt";
+import { REGISTRY_DECLINE_PROMPT } from "@/lib/openclaw/registry-advice";
 
 it("answers a read-only attachment turn in chat without dispatching the gateway", async () => {
   mocks.answerReadTask.mockResolvedValue(Response.json({ answer: "En stol.", sources: [] }));
@@ -164,199 +165,72 @@ it("sends the gateway an accurate Auto role and movable builder views", async ()
   expect(systemPrompt).not.toContain("Builder-vyn har tre kolumner");
 });
 
-it.each([
-  ["Visa två menyblock för en kvällskrog", "shadcn__read_registry_item"],
-  ["Visa två menyblock och använd tydlig svenska i ditt svar.", "shadcn__read_registry_item"],
-  ["Visa hur man kan använda det första av två menyblock på startsidan.", "shadcn__read_registry_item"],
-  ["Visa två menyblock och använd det första på startsidan, om vi väljer det.", "shadcn__read_registry_item"],
-  ["Visa två menyblock. Om vi väljer det första, använd det på startsidan.", "shadcn__read_registry_item"],
-  ["Nej tack, jag avstår båda", "Kunden avstår från förslagen"],
-  ["Nej tack, jag vill inte ha något av förslagen.", "Kunden avstår från förslagen"],
-])("dispatches registry advice or refusal to the real agent route as read-only (%s)", async (content, marker) => {
-  const messages = marker.startsWith("Kunden avstår") ? [
-    { role: "user", content: "Visa två sätt att presentera menyn." },
-    { role: "assistant", content: "1. @sajtmaskin/restaurant-menu-list\n2. @sajtmaskin/restaurant-menu-tabs" },
-    { role: "user", content },
-  ] : [{ role: "user", content }];
-  mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
-  const response = await POST(request(JSON.stringify({
-    messages,
-    context: { chatId: "my-chat", page: "builder" },
-    buildConsent: true,
-  })));
-  expect(response.status).toBe(200);
+function gatewaySystem(): string[] {
   const call = mocks.gateway.mock.calls[0]?.[0] as {
     body: { messages: { role: string; content: string }[] };
   };
-  const advice = call.body.messages.find((message) => message.role === "system" && message.content.includes(marker));
-  expect(advice?.content).toContain("åtgärdsblock");
-  expect(call.body.messages.at(-1)).toEqual({ role: "user", content });
-});
-
-it("passes literal deferred registry discovery and direct-tool instructions to the real agent route", async () => {
-  const content = "Sök i det officiella @shadcn-registret efter ett accordion för vanliga frågor. Ge ett konkret förslag på en egen lösning om registret inte kan nås. Jag vill bara ha råd.";
-  const messages = [{ role: "user", content }];
-  mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
-  const response = await POST(request(JSON.stringify({
-    messages, context: { chatId: "my-chat", page: "builder" },
-  })));
-  expect(response.status).toBe(200);
-  const call = mocks.gateway.mock.calls[0]?.[0] as {
-    body: { messages: { role: string; content: string }[] };
-  };
-  const advice = call.body.messages.find((message) => message.role === "system" && message.content.includes("rådgivningstur"));
-  expect(advice?.content).toContain("Anropa shadcn__search_registry direkt om verktyget visas.");
-  expect(advice?.content).toContain('tool_search med query exakt "shadcn__search_registry"');
-  expect(advice?.content).toContain("Skicka kundens ämne som query till shadcn__search_registry.");
-  expect(advice?.content).toContain("En tom träff från tool_search gäller verktygskatalogen.");
-  expect(advice?.content).toContain("först efter ett riktigt svar från shadcn__search_registry");
-  expect(advice?.content).toContain("unavailableRegistries");
-  expect(call.body.messages.at(-1)).toEqual({ role: "user", content });
-});
-
-const menuQuestion = "Visa två sätt att presentera menyn.";
-const menuIds = ["@sajtmaskin/restaurant-menu-list", "@sajtmaskin/restaurant-menu-tabs"];
-const adviceVersion = { id: "v1", files_revision: "a".repeat(32) };
-
-function adviceRequest(
-  deltas: string[],
-  terminal = true,
-  options: { question?: string; typography?: { headings: string; body: string } } = {},
-) {
-  const messages = [{ role: "user", content: options.question ?? menuQuestion }];
-  mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
-  mocks.latestVersion.mockResolvedValueOnce({
-    chat: { id: "my-chat", orchestration_snapshot: { briefSummary: { typography: options.typography } } },
-    version: adviceVersion,
-  });
-  const data = deltas.map((content) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
-  mocks.gateway.mockResolvedValueOnce({
-    response: new Response(data.join("") + (terminal ? "data: [DONE]\n\n" : "")),
-    route: { lane: "primary" },
-  });
-  return request(JSON.stringify({ messages, context: { chatId: "my-chat" }, assistantMessageId: "assistant-1" }));
+  return call.body.messages.filter((message) => message.role === "system").map(({ content }) => content);
 }
 
-it("reads both exact registry items over the real MCP tool before publishing a search-only native comparison", async () => {
-  const reads = vi.spyOn(console, "info").mockImplementation(() => undefined);
-  const answer = `1. **${menuIds[0]}** — Grupperad lista.\n2. **${menuIds[1]}** — Meny med flikar.`;
-  try {
-    const response = await POST(adviceRequest([answer.slice(0, 27), answer.slice(27)]));
-    for (const id of menuIds) {
-      expect(reads).toHaveBeenCalledWith("[shadcn/mcp] read_registry_item", { id, available: true });
-    }
-    const receipt = readRegistryAdviceHeader(response.headers);
-    expect(receipt).toMatchObject({ itemIds: menuIds, versionId: "v1", filesRevision: adviceVersion.files_revision });
-    const payload = (await response.text()).split("\n")[0].slice("data: ".length);
-    const { content } = JSON.parse(payload).choices[0].delta;
-    expect(verifyRegistryAdviceReceipt(receipt, {
-      chatId: "my-chat", assistantMessageId: "assistant-1", content,
-    }, "secret")).toBe(true);
-    expect(content).toContain("Restaurangmeny som lista");
-    expect(content).toContain("Restaurangmeny med flikar");
-    expect(content).toContain(menuIds[0]);
-    expect(content).toContain(menuIds[1]);
-    expect(content).not.toContain("Grupperad lista.");
-  } finally {
-    reads.mockRestore();
-  }
+const ownedVersion = { chat: { id: "my-chat" }, version: { id: "v1", files_revision: "a".repeat(32) } };
+
+function ownedRequest(content: string, extra: Record<string, unknown> = {}, history: { role: string; content: string }[] = []) {
+  const messages = [...history, { role: "user", content }];
+  mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+  mocks.latestVersion.mockResolvedValueOnce(ownedVersion);
+  return request(JSON.stringify({ messages, context: { chatId: "my-chat", page: "builder" }, ...extra }));
+}
+
+it.each([
+  [{ any: false, armedAutonomy: false }],
+  [{ any: true, armedAutonomy: true }],
+])("describes propose_components to an owner-verified chat regardless of powers (%o)", async (powers) => {
+  mocks.powers = powers;
+  await POST(ownedRequest("Kan du göra prisdelen tydligare?", { powers: ["armed_autonomy"] }));
+  const system = gatewaySystem();
+  expect(system).toContain(buildComponentProposalSystemPrompt());
+  expect(system.includes("EDIT-PROMPT")).toBe(powers.any);
+});
+
+it("leaves propose_components out of a chat that is not owner-verified", async () => {
+  await POST(request(JSON.stringify({
+    messages: [{ role: "user", content: "hej" }], context: { chatId: "foreign-chat", page: "builder" },
+  })));
+  expect(gatewaySystem()).not.toContain(buildComponentProposalSystemPrompt());
 });
 
 it.each([
-  ["@sajtmaskin/saas-hero", "Föreslå ett heroblock från registret för vår reseplattform."],
-  ["@sajtmaskin/pricing-section", "Föreslå en prisdel från registret för våra abonnemang."],
-  ["@sajtmaskin/faq-accordion", "Jämför FAQ-alternativ för våra leveransvillkor."],
-])("signs the source of %s after reading the actual registry entry", async (id, question) => {
-  const response = await POST(adviceRequest([`1. ${id}`], true, { question }));
-  const receipt = readRegistryAdviceHeader(response.headers);
-  expect(receipt).toMatchObject({
-    itemIds: [id],
-    installation: {
-      sourceRevisions: { [id]: expect.stringMatching(/^[a-f0-9]{64}$/) },
-      customerRequestDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
-    },
-  });
+  "Visa två menyblock för en kvällskrog",
+  "Jämför FAQ-alternativ för våra leveransvillkor.",
+  "Föreslå ett heroblock från registret för vår reseplattform.",
+])("runs a compare turn without edit powers and streams the gateway body through unchanged (%s)", async (content) => {
+  mocks.config.editEnabled = true;
+  const upstream = 'data: {"choices":[{"delta":{"content":"Här är förslag."}}]}\n\n' +
+    'data: {"choices":[{"delta":{"content":"<openclaw-action>{\\"type\\":\\"propose_components\\"}</openclaw-action>"}}]}\n\n';
+  mocks.gateway.mockResolvedValueOnce({ response: new Response(upstream), route: { lane: "primary" } });
+  const response = await POST(ownedRequest(content, { buildConsent: true, assistantMessageId: "assistant-1" }));
+  expect(response.status).toBe(200);
+  expect(mocks.resolvePowers).toHaveBeenCalledWith(expect.objectContaining({ editEnabled: false }));
+  expect(response.headers.has("x-sajtmaskin-registry-advice")).toBe(false);
+  // Inget [DONE] uppströms: ett buffrande lager skulle ha lagt till eller skrivit om ramar.
+  expect(await response.text()).toBe(upstream);
+  const system = gatewaySystem();
+  expect(system).toContain(buildComponentProposalSystemPrompt());
+  expect(system).not.toContain(REGISTRY_DECLINE_PROMPT);
 });
 
 it.each([
-  { deltas: [`1. ${menuIds[0]}\n2. @sajtmaskin/no-such-option`], terminal: true },
-  { deltas: [`1. ${menuIds[0]}\n2. ${menuIds[1]}`], terminal: false },
-  { deltas: [`1. ${menuIds[0]}\n2. @annat-register/imaginar-meny`], terminal: true },
-  { deltas: [`1. ${menuIds[0]}.json\n2. ${menuIds[1]}`], terminal: true },
-  { deltas: ["1. Imaginär meny A\n2. Imaginär meny B\n![Förhandsbild](https://example.test/uppfunnen.png)"], terminal: true },
-  { deltas: ["Jag rekommenderar två registerblock:\n1. Imaginär meny A\n2. Imaginär meny B\nOm du vill kan jag göra en egen."], terminal: true },
-])("never presents a failed or incomplete comparison as verified", async ({ deltas, terminal }) => {
-  const response = await POST(adviceRequest(deltas, terminal));
-  expect(readRegistryAdviceHeader(response.headers)).toBeUndefined();
-  const output = await response.text();
-  expect(output).toContain("Jag kunde inte kontrollera registerposterna");
-  expect(output).not.toContain("@sajtmaskin/");
-  expect(output).not.toContain("Imaginär meny");
-  expect(output).not.toContain("uppfunnen.png");
-  expect(output).toContain("[DONE]");
-});
-
-it("preserves honest local advice during a registry outage without issuing a choice receipt", async () => {
-  const answer = "Det officiella registret är otillgängligt. Ett eget FAQ-block kan ha:\n1. En rubrik\n2. Utfällbara svar.";
-  const response = await POST(adviceRequest([answer]));
-  expect(readRegistryAdviceHeader(response.headers)).toBeUndefined();
-  expect(await response.text()).toContain(JSON.stringify(answer));
-});
-
-const menuAndTypographyQuestion = "Visa två sätt att presentera menyn och föreslå ett typsnitt som passar kvällskrogen. Jag vill se alternativen först.";
-it.each([
-  { headings: "Georgia", body: "Arial" },
-  { headings: "Fraunces", body: "Inter" },
-])("combines two read menu options with the site's own typography ($headings)", async (typography) => {
-  const response = await POST(adviceRequest([
-    `1. ${menuIds[0]} — Autogenererat påstående\n2. ${menuIds[1]}\nTYPSNITT: Times New Roman`,
-  ], true, { question: menuAndTypographyQuestion, typography }));
-  const output = await response.text();
-  for (const id of menuIds) expect(output).toContain(id);
-  expect(output).toContain(`Behåll **${typography.headings}** i menyrubrikerna.`);
-  expect(output).toContain(`Använd sajtens **${typography.body}** för rätternas namn och priser.`);
-  expect(output).not.toContain("Times New Roman");
-  expect(output).not.toContain("Autogenererat påstående");
-  expect(readRegistryAdviceHeader(response.headers)?.itemIds).toEqual(menuIds);
-});
-
-it("offers the requested font as a separate suggestion when the saved brief has no choice", async () => {
-  const draft = `1. ${menuIds[0]}\n2. ${menuIds[1]}\nTYPSNITT: Newsreader`;
-  const response = await POST(adviceRequest([draft], true, { question: menuAndTypographyQuestion }));
-  expect(await response.text()).toContain("Prova **Newsreader** i menyrubrikerna.");
-  const unrelated = await POST(adviceRequest([draft]));
-  expect(await unrelated.text()).not.toContain("Newsreader");
-});
-
-it("keeps the gateway auth classification without forwarding provider detail in registry advice", async () => {
-  const advice = adviceRequest([]);
-  mocks.gateway.mockReset().mockResolvedValueOnce({
-    response: new Response('data: {"error":{"message":"401 unauthorized secret-provider"}}\n\ndata: [DONE]\n\n'),
-    route: { lane: "primary" },
-  });
-  const response = await POST(advice);
-  const body = await response.text();
-  expect(describeGatewayError(JSON.parse(body.split("\n")[0].slice("data: ".length)))?.kind).toBe("auth");
-  expect(body).not.toContain("secret-provider");
-});
-
-it.each([
-  "![resultat](https://example.test/guessed.png)",
-  "![Förhandsbild][bild]\n\n[bild]: https://example.test/guessed.png",
-])("attaches the official preview from the exact read instead of the model's image (%s)", async (modelImage) => {
-  const read = vi.spyOn(registryService, "fetchRegistryItemWithOptions").mockResolvedValueOnce({
-    name: "sidebar-01", type: "registry:block",
-  });
-  try {
-    const response = await POST(adviceRequest([`1. @shadcn/sidebar-01\n${modelImage}`]));
-    const output = await response.text();
-    expect(read).toHaveBeenCalledWith("sidebar-01", undefined, { signal: expect.any(AbortSignal) });
-    expect(output).toContain("https://ui.shadcn.com/r/styles/new-york/sidebar-01-light.png");
-    expect(output).not.toContain("guessed.png");
-    expect(readRegistryAdviceHeader(response.headers)?.itemIds).toEqual(["@shadcn/sidebar-01"]);
-  } finally {
-    read.mockRestore();
-  }
+  "Nej tack, jag avstår båda",
+  "Nej tack, jag vill inte ha något av förslagen.",
+])("answers a decline without edit powers and with the decline instruction (%s)", async (content) => {
+  mocks.config.editEnabled = true;
+  await POST(ownedRequest(content, { buildConsent: true }, [
+    { role: "user", content: "Visa två sätt att presentera menyn." },
+    { role: "assistant", content: "Här är två förslag." },
+  ]));
+  expect(mocks.resolvePowers).toHaveBeenCalledWith(expect.objectContaining({ editEnabled: false }));
+  expect(gatewaySystem()).toContain(REGISTRY_DECLINE_PROMPT);
+  expect(mocks.gateway.mock.calls[0]?.[0].body.messages.at(-1)).toEqual({ role: "user", content });
 });
 
 it.each([
@@ -365,30 +239,22 @@ it.each([
   "Hitta två menyblock och använd det första i menysektionen.",
   "Hitta två menyblock och använd det första på /meny.",
 ])("dispatches an explicit registry order to the gateway with build consent (%s)", async (content) => {
-  const messages = [{ role: "user", content }];
-  mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+  mocks.config.editEnabled = true;
   mocks.powers = { any: true, armedAutonomy: true };
-  const response = await POST(request(JSON.stringify({
-    messages,
-    context: { chatId: "my-chat", page: "builder" },
-    powers: ["armed_autonomy"],
-    buildConsent: true,
-  })));
+  const response = await POST(ownedRequest(content, { powers: ["armed_autonomy"], buildConsent: true }));
   expect(response.status).toBe(200);
   expect(mocks.gateway).toHaveBeenCalledOnce();
-  const call = mocks.gateway.mock.calls[0]?.[0] as {
-    body: { messages: { role: string; content: string }[] };
-  };
-  const system = call.body.messages.filter((message) => message.role === "system")
-    .map(({ content }) => content).join("\n");
+  expect(mocks.resolvePowers).toHaveBeenCalledWith(expect.objectContaining({ editEnabled: true }));
+  const system = gatewaySystem();
   expect(system).toContain("CONSENT-YES");
-  expect(system).not.toContain("Det här är en rådgivningstur");
-  expect(call.body.messages.at(-1)).toEqual({ role: "user", content });
+  expect(system).not.toContain(REGISTRY_DECLINE_PROMPT);
+  expect(mocks.gateway.mock.calls[0]?.[0].body.messages.at(-1)).toEqual({ role: "user", content });
 });
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.powers = { any: false, armedAutonomy: false };
+  mocks.config.editEnabled = false;
   mocks.lookupChat.mockResolvedValue(null);
   mocks.latestVersion.mockResolvedValue(null);
   mocks.buildContext.mockResolvedValue({ content: "Byggarkontext", codeContextMode: "none" });
