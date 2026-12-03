@@ -1,7 +1,7 @@
 import type { ShadcnRegistryItem } from "@/lib/shadcn/registry-types";
 import { fetchRegistryItem, isUsableRegistryItem } from "@/lib/shadcn/registry-service";
 import { fetchCommunityRegistryItem } from "@/lib/shadcn/community-registry-client";
-import { SHADCNBLOCKS_NAMESPACE } from "@/lib/shadcn/community-registry-catalog";
+import { canHydrateRegistrySource } from "@/lib/shadcn/registry-descriptors";
 import {
   buildPromptSourceMessage,
   type PromptBuildResult,
@@ -169,10 +169,11 @@ async function hydrateWithTimeout(
  * Bygg prompt-meddelande + promptSourceMeta för ett valt registry-kort.
  *
  * Officiella items hydreras best-effort med full källkod via den befintliga
- * `fetchRegistryItem` (proxy-routen i klienten). `@shadcnblocks` hydreras via
- * community-item-proxyn (Bearer server-side). Misslyckad/oanvändbar hämtning
- * eller övriga community-items degraderar till en metadata-prompt — aldrig ett
- * kast som stoppar insättningen.
+ * `fetchRegistryItem` (proxy-routen i klienten). Varje register vars deskriptor
+ * tillåter `insert` hydreras via community-item-proxyn (nyckel server-side,
+ * `@sajtmaskin` i processen). Misslyckad/oanvändbar hämtning eller okända
+ * register degraderar till en metadata-prompt — aldrig ett kast som stoppar
+ * insättningen.
  */
 export async function buildShadcnInsertMessage(
   selection: ShadcnInsertSelection,
@@ -185,7 +186,7 @@ export async function buildShadcnInsertMessage(
     // att avvisa) får inte hålla kvar kortet i "Skickar…" och det globala
     // in-flight-låset — degradera till metadata-prompt efter timeouten.
     registryItem = await hydrateWithTimeout(fetchItem(selection.name));
-  } else if (selection.registry === SHADCNBLOCKS_NAMESPACE) {
+  } else if (canHydrateRegistrySource(selection.registry)) {
     const fetchCommunity = deps.fetchCommunityItem ?? fetchCommunityRegistryItem;
     registryItem = await hydrateWithTimeout(
       fetchCommunity(selection.registry, selection.name),

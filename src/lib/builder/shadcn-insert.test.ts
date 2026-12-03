@@ -107,7 +107,24 @@ describe("buildShadcnInsertMessage", () => {
     expect(built.message).toContain("📍 Placering: Längst ner");
   });
 
-  it("hämtar inte kod för övriga community-namespaces", async () => {
+  it("hydrerar källkod för varje register som deskriptorn tillåter", async () => {
+    const fetchCommunityItem = vi.fn().mockResolvedValue({
+      name: "mist-pricing-1",
+      files: [{ path: "pricing.tsx", content: "export function Pricing() { return null }" }],
+    });
+    for (const registry of ["@tailark-oss", "@sajtmaskin"]) {
+      await buildShadcnInsertMessage(
+        { name: "mist-pricing-1", registry, title: "Pricing", origin: "browse" },
+        { fetchItem: vi.fn(), fetchCommunityItem },
+      );
+    }
+    expect(fetchCommunityItem.mock.calls).toEqual([
+      ["@tailark-oss", "mist-pricing-1"],
+      ["@sajtmaskin", "mist-pricing-1"],
+    ]);
+  });
+
+  it("hämtar inte kod för register utan deskriptor", async () => {
     const fetchItem = vi.fn();
     const fetchCommunityItem = vi.fn();
     const built = await buildShadcnInsertMessage(
