@@ -158,7 +158,7 @@ function buildRoutingSystemPrompt(intent: OpenClawRoutingIntent): string {
   if (intent === "review") {
     return `Internt läge: review.
 
-Publik yta och API ska förbli samma Sajtagenten-yta. Om frågan kräver djupare analys ska det ske som intern review/eskalering bakom Sajtagenten (${OPENCLAW_ROUTING_STRATEGY}), inte som en separat synlig agent för användaren.
+Publik yta och API ska förbli samma Alina-yta. Om frågan kräver djupare analys ska det ske som intern review/eskalering bakom Alina (${OPENCLAW_ROUTING_STRATEGY}), inte som en separat synlig agent för användaren.
 
 Prioritera de 1-3 viktigaste observationerna eller ändringsförslagen. Håll svaret kort även när du använder djupare builder- eller kodkontext.`;
   }
@@ -377,7 +377,7 @@ export async function POST(req: NextRequest) {
       if (expectedFilesRevision !== undefined &&
           (!reviewVersionId || !scopedVersion || expectedFilesRevision !== (scopedVersion.version.files_revision ?? null))) {
         return NextResponse.json({
-          error: "Filerna i versionen ändrades innan Sajtagenten hann läsa dem. Försök igen från aktuell version.",
+          error: "Filerna i versionen ändrades innan Alina hann läsa dem. Försök igen från aktuell version.",
           reason: "stale_base_revision",
         }, { status: 409 });
       }

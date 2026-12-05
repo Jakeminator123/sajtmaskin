@@ -16,6 +16,14 @@ Avstängningen **Aktivera Alina i chatten** stoppar automatiska taljobb och GPU-
 4. Sätt `ALINA_STUDIO_URL` till poddens HTTPS-origin i preview och sätt samma `ALINA_BRIDGE_TOKEN` där. Webbappen kontrollerar admininloggningen. Talservern exponerar bara `/healthz` utan bryggnyckeln. Volymen innehåller kö, inspelningar, budgetbok och uppgifter för att städa avbrutna GPU-jobb.
 5. Prova en egen replik i båda lägena och öppna chatten från mobilen medan utvecklingsdatorn är avstängd. Kontrollera privat medieåtkomst och att GPU-podden avslutas efter vila. Ändra produktionspekaren först efter godkänt nätprov.
 
+## Alina i buildern
+
+Alina är Sajtmaskins sajtagent. I `/builder` visar byggkubens sida **Alina** och knappen ovanför inmatningen samma scen (`public/video/alina/presenter-v2/SCEN/`) som läser upp hennes svar via den här talservern. `/api/alina/config` är enda brytaren: utan `ALINA_STUDIO_URL` och `ALINA_BRIDGE_TOKEN` i Vercel är buildern ren text. D-ID-avataren är borttagen. Demoytorna (`/demo`, `/demo/builder`) använder inte scenen.
+
+Webbappen släpper fortfarande bara fram administratörer till hostat tal: konfigurationen och talrutterna (`src/lib/avatar/alina-local.ts`), scenens privata filer (`src/proxy.ts`) och röstsammanfattningen i chattpanelen (`/api/openclaw/chat`). Att öppna scenen för alla inloggade kunder är ett eget beslut om kostnad och åtkomst.
+
+Scenmaterialet flyttades från `public/video/aida/` till `public/video/alina/` 2026-12-03. En talserverimage som byggts före flytten letar efter den gamla sökvägen: bygg om imagen enligt steg 2 ovan och byt poddens digest.
+
 ## Drift och krediter
 
 Nödbromsen är **200 USD per kalendermånad i UTC**. Ett nätprov kan ha ett lägre tak. Gränsen omfattar nya reservationer för ElevenLabs och RunPod-jobb, inklusive den lokala gatewayens RunPod-modellanrop. Vid en nekad reservation visar studion leverantören, begärt belopp och kvarvarande utrymme. `ALINA_MONTHLY_STOP_USD=0` pausar ny förbrukning.

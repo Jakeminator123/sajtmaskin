@@ -7,34 +7,13 @@ import {
   KOSTNADSFRI_HANDOFF_INTRO_ID,
 } from "@/lib/kostnadsfri/agent-campaign-script";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
+import { resetAlinaAvatarConfigForTests } from "@/lib/avatar/use-alina-config";
 import { OpenClawChat } from "./OpenClawChat";
 
 const navigation = vi.hoisted(() => ({ pathname: "/kostnadsfri/zax-2-0-ab" }));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => navigation.pathname,
-}));
-
-const avatarMock = vi.hoisted(() => ({
-  videoRef: vi.fn(),
-  connectionState: "idle" as "idle" | "connecting" | "connected" | "speaking" | "error",
-  avatarReady: false,
-  speak: vi.fn(),
-  reconnect: vi.fn(),
-  available: true,
-}));
-
-const useDidAvatarMock = vi.hoisted(() =>
-  vi.fn((options?: { enabled?: boolean }) => {
-    void options;
-    return { ...avatarMock };
-  }),
-);
-
-vi.mock("@/lib/openclaw/use-did-avatar", () => ({
-  DID_AVATAR_AVAILABLE: true,
-  useDidAvatar: (options?: { enabled?: boolean }) => useDidAvatarMock(options),
-  truncateForSpeech: (text: string) => text,
 }));
 
 vi.mock("./useOpenClawChat", () => ({
@@ -52,12 +31,7 @@ describe("OpenClawChat handoff avatar isolation", () => {
     navigation.pathname = "/kostnadsfri/zax-2-0-ab";
     delete window.__SITEMASKIN_CONTEXT;
     clearCampaignScriptStorageForTests();
-    useDidAvatarMock.mockClear();
-    avatarMock.videoRef = vi.fn();
-    avatarMock.connectionState = "idle";
-    avatarMock.avatarReady = false;
-    avatarMock.speak = vi.fn();
-    avatarMock.reconnect = vi.fn();
+    resetAlinaAvatarConfigForTests();
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => ({
@@ -78,7 +52,23 @@ describe("OpenClawChat handoff avatar isolation", () => {
     });
   });
 
-  it("handoff may connect D-ID, but FAB after close stays text-first", async () => {
+  it("opens in text mode when the visitor has voice access and starts the stage on request", async () => {
+    vi.mocked(fetch).mockImplementation(async (input) =>
+      new Response(JSON.stringify(
+        input === "/api/alina/config" ? { enabled: true } : {},
+      ), { headers: { "Content-Type": "application/json" } }),
+    );
+    await act(async () => { render(<OpenClawChat />); });
+    fireEvent.click(screen.getByRole("button", { name: "Fråga Alina — öppna chattrutan" }));
+    const toggle = await screen.findByRole("button", { name: "Aktivera avatar" });
+    expect(useOpenClawStore.getState().avatarMode).toBe(false);
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    fireEvent.click(toggle);
+    expect(useOpenClawStore.getState().avatarMode).toBe(true);
+    expect(await screen.findByTitle("Alina i studion")).toBeTruthy();
+  });
+
+  it("handoff turns the avatar on, stays plain text without a talserver, and the FAB after close is text-first", async () => {
     window.__SITEMASKIN_CONTEXT = {
       page: "kostnadsfri",
       kostnadsfriBrief: { stage: "wizard", companyName: "Zax Frisör" },
@@ -112,7 +102,9 @@ describe("OpenClawChat handoff avatar isolation", () => {
       );
     });
 
-    expect(useDidAvatarMock).toHaveBeenCalledWith({ enabled: true });
+    // `/api/alina/config` did not answer `enabled`: no stage, no broken frame.
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Aktivera avatar" })).toBeNull();
 
     act(() => {
       useOpenClawStore.getState().close();
@@ -126,13 +118,12 @@ describe("OpenClawChat handoff avatar isolation", () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole("button", { name: "Fråga Sajtagenten — öppna chattrutan" }),
+        screen.getByRole("button", { name: "Fråga Alina — öppna chattrutan" }),
       ).toBeTruthy();
     });
 
-    useDidAvatarMock.mockClear();
     fireEvent.click(
-      screen.getByRole("button", { name: "Fråga Sajtagenten — öppna chattrutan" }),
+      screen.getByRole("button", { name: "Fråga Alina — öppna chattrutan" }),
     );
 
     expect(useOpenClawStore.getState()).toMatchObject({
@@ -140,8 +131,6 @@ describe("OpenClawChat handoff avatar isolation", () => {
       avatarMode: false,
       panelPresentation: "bubble",
     });
-    expect(useDidAvatarMock).toHaveBeenCalled();
-    expect(useDidAvatarMock.mock.calls.every(([options]) => options?.enabled !== true)).toBe(true);
-    expect(useDidAvatarMock).toHaveBeenLastCalledWith({ enabled: false });
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
   });
 });

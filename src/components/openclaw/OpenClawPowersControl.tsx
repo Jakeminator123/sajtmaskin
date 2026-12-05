@@ -162,8 +162,8 @@ export function OpenClawPowersControl() {
         aria-label="Låt agenten ändra"
         title={
           powersOn
-            ? "Sajtagenten får göra ändringar åt dig — välj vilka i listan"
-            : "Sajtagenten ger bara råd och ändrar inget själv"
+            ? "Alina får göra ändringar åt dig — välj vilka i listan"
+            : "Alina ger bara råd och ändrar inget själv"
         }
       >
         {powersOn ? <ShieldCheck className={classes.icon} /> : <Shield className={classes.icon} />}
@@ -195,9 +195,9 @@ export function OpenClawPowersControl() {
           <p className={classes.menuNote}>
             {powersOn
               ? activeCount > 0
-                ? "Aktivt. Sajtagenten agerar alltid genom builderns vanliga flöde."
+                ? "Aktivt. Alina agerar alltid genom builderns vanliga flöde."
                 : "Knappen är intryckt, men inget är valt — agenten ändrar inget än."
-              : "Tryck in sköldknappen först. Utan den ger Sajtagenten bara råd, precis som vanligt."}
+              : "Tryck in sköldknappen först. Utan den ger Alina bara råd, precis som vanligt."}
           </p>
         </DropdownMenuContent>
       </DropdownMenu>

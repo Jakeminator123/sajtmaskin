@@ -842,7 +842,7 @@ export function KostnadsfriSection() {
                       <TableHead className="text-right">Rätt lösenord</TableHead>
                       <TableHead
                         className="text-right"
-                        title="Klientrapporterat när kunden nått Sajtagentens steg. Kan blåsas upp."
+                        title="Klientrapporterat när kunden nått Alinas steg. Kan blåsas upp."
                       >
                         Wizard klar
                       </TableHead>

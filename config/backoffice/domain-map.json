@@ -13,7 +13,7 @@
   "pages": {
     "Alinas studio": {
       "summary": "Välj Alinas miljö, bildformat, entré, röst och idle-rörelser. Ändringarna delas med den lokala adminpanelen.",
-      "canonicalPaths": ["scripts/alina/server.py", "public/video/aida/presenter-v2/SCEN/"],
+      "canonicalPaths": ["scripts/alina/server.py", "public/video/alina/presenter-v2/SCEN/"],
       "codeReaders": ["backoffice/pages/alina.py", "src/app/admin/alina/page.tsx"]
     },
     "Översikt": {

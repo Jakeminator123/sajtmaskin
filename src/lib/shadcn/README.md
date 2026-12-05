@@ -1,7 +1,7 @@
 # `src/lib/shadcn` — component registries for builder, search and resolver
 
 **Purpose:** describe every component registry once, read its catalog and item
-source, and serve the builder (Föreslå, Bläddra, insert), the Sajtagent and
+source, and serve the builder (Föreslå, Bläddra, insert), the Alina and
 the build model's UI Recipes from that one description. Active runtime code.
 
 ## Registries

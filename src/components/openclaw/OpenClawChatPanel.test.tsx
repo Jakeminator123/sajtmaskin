@@ -99,15 +99,15 @@ describe("OpenClawChatPanel", () => {
   it("starts as a clean text chat without canned question buttons", () => {
     render(<OpenClawChatPanel onClose={vi.fn()} />);
 
-    expect(screen.getByPlaceholderText("Fråga Sajtagenten...")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Fråga Alina...")).toBeTruthy();
     expect(
       screen.queryByRole("button", {
-        name: "Hur kan Sajtagenten hjälpa ett småföretag på sajten?",
+        name: "Hur kan Alina hjälpa ett småföretag på sajten?",
       }),
     ).toBeNull();
     expect(
       screen.queryByRole("button", {
-        name: "Hur fungerar Sajtagenten i buildern i dag?",
+        name: "Hur fungerar Alina i buildern i dag?",
       }),
     ).toBeNull();
   });

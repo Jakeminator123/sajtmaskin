@@ -86,7 +86,7 @@ export function customerFacingBuildOutcome(content: string): string | null {
   // Bara de meningar koden själv skriver (`describePostBuildOutcome`,
   // `describeRejectedPostBuildAction`). Ett svar från modellen som råkar börja
   // likadant är ett vanligt svar och behåller sin bubbla och sitt åtgärdskort.
-  const match = /^Byggresultat för (?:version \S+|kundturen)\. (Versionen är [^.\n]+\.|Sajtagenten avvisade den föreslagna åtgärden\.)(?: Bygget utgick från \S+\.)?$/u.exec(content.trim());
+  const match = /^Byggresultat för (?:version \S+|kundturen)\. (Versionen är [^.\n]+\.|(?:Alina|Sajtagenten) avvisade den föreslagna åtgärden\.)(?: Bygget utgick från \S+\.)?$/u.exec(content.trim());
   return match?.[1] ?? null;
 }
 
@@ -101,7 +101,7 @@ export function rejectPostBuildAction(
 
 export function describeRejectedPostBuildAction(versionId?: string | null): string {
   const subject = versionId ? `Byggresultat för version ${versionId}.` : "Byggresultat för kundturen.";
-  return `${subject} Sajtagenten avvisade den föreslagna åtgärden.`;
+  return `${subject} Alina avvisade den föreslagna åtgärden.`;
 }
 
 /** En byggsammanfattning kan bara föra vidare en verifierad reparation. */

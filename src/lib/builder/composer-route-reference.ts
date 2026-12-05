@@ -115,7 +115,7 @@ export function resolveAgentProposalReference(input: {
   const selections = [...input.text.replace(/\s+/gu, " ").matchAll(SELECTED_POINT)];
   const implicit = isImplicitProposalAcceptance(input.text) || isBareProposalConfirmation(input.text);
   if (!implicit && (!isSingleAgentProposalReference(input.text) || selections.length !== 1)) {
-    return clarify("Ange exakt en numrerad punkt från Sajtagentens senaste förslag.");
+    return clarify("Ange exakt en numrerad punkt från Alinas senaste förslag.");
   }
   const requestedNumber = implicit ? null : pointNumber(selections[0][1]);
   if (!implicit && !requestedNumber) return clarify("Ange ett giltigt punktnummer från förslaget.");
@@ -175,5 +175,5 @@ export function resolveAgentProposalReference(input: {
     };
   }
   return clarify(implicit ? "Vad vill du att jag ändrar på sajten?" :
-    "Jag hittar inget numrerat förslag. Be Sajtagenten om tydliga punkter först.");
+    "Jag hittar inget numrerat förslag. Be Alina om tydliga punkter först.");
 }

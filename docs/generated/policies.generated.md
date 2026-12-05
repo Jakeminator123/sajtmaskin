@@ -8,7 +8,7 @@
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
 <!-- source-fingerprint: config/ai_models/manifest.json#qualityGateTiers sha256:35ec9a07b2bbf971 -->
-<!-- source-fingerprint: config/env-policy.json sha256:2a74fbe8c63df96e -->
+<!-- source-fingerprint: config/env-policy.json sha256:8052fde1f463a93a -->
 <!-- source-fingerprint: data/dossiers/{hard,soft}/*/manifest.json#env-policy sha256:362037f9dbc3de92 -->
 <!-- source-fingerprint: config/control-plane/*-registry.json sha256:9e8f0f239ab04b7f -->
 
@@ -47,7 +47,6 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `DB_SSL_REJECT_UNAUTHORIZED`                         | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `DEBUG`                                              | `local_only`           | —                                      | Yes           | No           |
 | `DID_API_KEY`                                        | `local_only`           | —                                      | No            | No           |
-| `DID_CONVERSATION_WEBHOOK_SECRET`                    | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `DOMAIN_CONNECT_PRIVATE_KEY`                         | `optional_runtime`     | `preview`, `production`                | Yes           | No           |
 | `DOMAIN_CONNECT_TRUSTED_ORIGINS`                     | `optional_runtime`     | `preview`, `production`                | Yes           | No           |
 | `EMAIL_FROM`                                         | `optional_runtime`     | `development`, `preview`, `production` | No            | Yes          |
@@ -76,9 +75,6 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `MAX_GEN_LOGS`                                       | `local_only`           | —                                      | No            | No           |
 | `NEXT_PHASE`                                         | `vercel_managed`       | —                                      | No            | Yes          |
 | `NEXT_PUBLIC_APP_URL`                                | `environment_specific` | `preview`, `production`                | No            | No           |
-| `NEXT_PUBLIC_AVATAR_AGENT_ID`                        | `environment_specific` | `production`, `preview`                | No            | No           |
-| `NEXT_PUBLIC_AVATAR_CLIENT_KEY`                      | `environment_specific` | `production`, `preview`                | No            | No           |
-| `NEXT_PUBLIC_AVATAR_ENABLED`                         | `environment_specific` | `production`, `preview`                | No            | No           |
 | `NEXT_PUBLIC_BASE_URL`                               | `environment_specific` | `preview`, `production`                | No            | No           |
 | `NEXT_PUBLIC_GOOGLE_ADS_ACCOUNT_CREATED_LABEL`       | `optional_runtime`     | `production`                           | Yes           | No           |
 | `NEXT_PUBLIC_GOOGLE_ADS_BUILDER_START_LABEL`         | `optional_runtime`     | `production`                           | Yes           | No           |

@@ -12,7 +12,7 @@ om generationen. Deep Brief, Byggval och tidigare versionsunderlag matas till
 [orchestrate.ts](../../src/lib/gen/orchestrate.ts). Vanlig follow-up återanvänder
 Snapshot-Brief; `clear-redesign` kan begära ny brief.
 
-I Auto väljer Sajtagenten snabbändring eller byggkommando även för tydliga
+I Auto väljer Alina snabbändring eller byggkommando även för tydliga
 ändringsorder när agenten är tillgänglig och chatten har befogenhet att agera.
 Explicit Bygg, init, svar på byggmotorns motfrågor och bilagebundna ändringar
 följer byggmotorn. Ägare är
@@ -73,9 +73,9 @@ User prompt ska inte dupliceras som systemkontext. Typen
 de beslutade orkestrerings-/systemdelarna; hela modellrequesten ägs fortfarande
 av requestlagret.
 
-## Sajtagentens roll i ett bygge
+## Alinas roll i ett bygge
 
-Sajtagenten kan besvara en fråga, föreslå en snabbändring eller beställa en ny byggtur med `start_build`. En byggorder innehåller prompt, etikett och motivering. Byggmotorn använder valt byggläge, validerad brief, tidigare version och sparad variant för att välja scaffold, variant, dossier och tillägg i systemprompten. En order går genom samma orkestrering som ett manuellt bygge. Direkt snabbändring har en separat, avgränsad filväg med chattens medgivande.
+Alina kan besvara en fråga, föreslå en snabbändring eller beställa en ny byggtur med `start_build`. En byggorder innehåller prompt, etikett och motivering. Byggmotorn använder valt byggläge, validerad brief, tidigare version och sparad variant för att välja scaffold, variant, dossier och tillägg i systemprompten. En order går genom samma orkestrering som ett manuellt bygge. Direkt snabbändring har en separat, avgränsad filväg med chattens medgivande.
 
 Modellreglaget väljer resursnivå. **Extra hög** använder Astra i byggmotorn. En vanlig hälsning går till gatewayens snabba Sol när modellroutning är på. En granskning av fel går till Astra. En uttrycklig fråga om sajtens utseende kan i stället gå direkt till Responses med versionsägda skärmbilder. Kodgranskning, skärmbildsbedömning och verifierad interaktion är olika underlag. [Modellöversikt](../../config/ai_models/00-overview.md)
 

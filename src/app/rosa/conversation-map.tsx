@@ -30,21 +30,21 @@ const scenarios: Record<string, Scenario> = {
     label: "Alla vägar",
     active: ["toBuilder", "toAgent", "handoff", "generate", "quickEdit", "built", "edited", "answer", "receipt"],
     result: "En chatt för frågor, order och resultat",
-    note: "Sajtagenten svarar, kan föreslå en snabbändring eller lämna en godkänd order till byggmotorn. Svar och versionskvitton visas i samma chatt.",
+    note: "Alina svarar, kan föreslå en snabbändring eller lämna en godkänd order till byggmotorn. Svar och versionskvitton visas i samma chatt.",
   },
   ask: {
     label: "Fråga · diskutera rubrikbytet",
     example: "Byt rubriken till Sommar",
     active: ["toAgent", "answer"],
     result: "Samtal i samma chatt · ingen ny version",
-    note: "Sajtagenten kan diskutera rubriken. Fråga-läget ger inget ändringsmedgivande.",
+    note: "Alina kan diskutera rubriken. Fråga-läget ger inget ändringsmedgivande.",
   },
   auto: {
     label: "Auto · snabbändra rubriken",
     example: "Byt rubriken till Sommar",
     active: ["toAgent", "quickEdit", "edited"],
     result: "Ny version med ändrad rubrik",
-    note: "I det här fallet finns en sajt och Sajtagenten får göra avgränsade ändringar. En snabbändring utgår från den version agenten såg.",
+    note: "I det här fallet finns en sajt och Alina får göra avgränsade ändringar. En snabbändring utgår från den version agenten såg.",
   },
   build: {
     label: "Bygg · skicka rubrikbytet direkt",
@@ -79,13 +79,13 @@ const scenarios: Record<string, Scenario> = {
     example: "Läs koden",
     active: ["toAgent", "answer"],
     result: "Svar i samma chatt · ingen ny version",
-    note: "Sajtagenten får läsa den aktuella versionen. En ren lästur ger inget medgivande till ändringar.",
+    note: "Alina får läsa den aktuella versionen. En ren lästur ger inget medgivande till ändringar.",
   },
   after: {
-    label: "Sajtagenten kommenterar byggresultatet",
+    label: "Alina kommenterar byggresultatet",
     active: ["toBuilder", "generate", "built", "receipt", "answer"],
     result: "Kvitto för den sparade versionen",
-    note: "När kommentarer efter bygge är aktiverade kan Sajtagenten läsa kvittot, förklara vad som ändrades och ge ett nästa steg.",
+    note: "När kommentarer efter bygge är aktiverade kan Alina läsa kvittot, förklara vad som ändrades och ge ett nästa steg.",
   },
   lost: {
     label: "Anslutningen bryts efter sparandet",
@@ -123,7 +123,7 @@ const works = {
     </g>,
   },
   agent: {
-    title: "Sajtagenten", detail: "Läser och föreslår", tone: "agent",
+    title: "Alina", detail: "Läser och föreslår", tone: "agent",
     edges: ["toAgent", "receipt"],
     art: <g transform="matrix(.92 .06 -.13 .88 9 1)">
       <path className={styles.shade} d="M7 16h59l9 6v27H7z" />
@@ -189,7 +189,7 @@ export function ConversationMap() {
   return (
     <section className={styles.map} aria-labelledby={`${prefix}-heading`}>
       <div className={styles.header}>
-        <h2 id={`${prefix}-heading`}>Sajtagenten och byggmotorn</h2>
+        <h2 id={`${prefix}-heading`}>Alina och byggmotorn</h2>
         <label className={styles.control}>
           Situation i illustrationen
           <select value={selected} onChange={(event) => setSelected(event.currentTarget.value)}>

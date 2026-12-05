@@ -25,6 +25,7 @@ import type { FileNode } from "@/lib/builder/types";
 import { buildJsxElementRegistry, type RegistryMatch } from "@/lib/builder/jsx-element-registry";
 import { PreviewPanelEmptyState } from "./PreviewPanelEmptyState";
 import { PreviewPanelSurface } from "./runtime/PreviewPanelSurface";
+import { describeGenerationPill } from "./runtime/PreviewGenerationOverlay";
 import { describePreviewVersionIndicator } from "./runtime/preview-version-indicator";
 import type { PreviewDevice } from "./runtime/preview-device";
 import {
@@ -1123,6 +1124,15 @@ export function PreviewPanel({
       iframeRef={iframeRef}
       handleIframeLoad={handleFrameLoad}
       handleIframeError={handleIframeError}
+      isGenerating={isGenerating}
+      generationLabel={describeGenerationPill({
+        versionNumber: activeVersionNumber,
+        status: activeVersionStatus,
+        repairPassIndex: activeVersionRepairPassIndex,
+      })}
+      versionId={versionId}
+      // Samma bevis som versionsraden: "Visar version N" och inget annat.
+      versionOnScreen={versionIndicator?.tone === "live"}
       versionMismatchPayload={versionMismatchPayload}
       onForcePreviewResync={onForcePreviewResync}
       onPreviewSessionSuspect={onPreviewSessionSuspect}

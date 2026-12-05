@@ -121,20 +121,20 @@ describe("PreviewPanelProposeTab", () => {
     expect((await screen.findByRole("status")).textContent).toBe("Blockvalet skickades till byggmotorn.");
   });
 
-  it("fritext med Sajtagenten tillgänglig går till agenten utan POST", async () => {
+  it("fritext med Alina tillgänglig går till agenten utan POST", async () => {
     const fetchMock = stubProposalFetch();
     agent.current = { available: true, send: vi.fn(async () => undefined) };
     render(<PreviewPanelProposeTab />);
 
     fireEvent.change(screen.getByLabelText("Beskriv vad du behöver"), { target: { value: "En tidslinje över vår historia" } });
-    fireEvent.click(screen.getByRole("button", { name: "Fråga Sajtagenten" }));
+    fireEvent.click(screen.getByRole("button", { name: "Fråga Alina" }));
 
     expect(agent.current.send).toHaveBeenCalledWith("En tidslinje över vår historia");
     expect((await screen.findByRole("status")).textContent).toMatch(/svarar i chatten/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("fritext utan Sajtagenten går direkt till servern som Annat", async () => {
+  it("fritext utan Alina går direkt till servern som Annat", async () => {
     const fetchMock = stubProposalFetch("Annat");
     render(<PreviewPanelProposeTab />);
 
