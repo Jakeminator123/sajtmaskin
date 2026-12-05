@@ -52,6 +52,22 @@ describe("OpenClawChat handoff avatar isolation", () => {
     });
   });
 
+  it("opens in text mode when the visitor has voice access and starts the stage on request", async () => {
+    vi.mocked(fetch).mockImplementation(async (input) =>
+      new Response(JSON.stringify(
+        input === "/api/alina/config" ? { enabled: true } : {},
+      ), { headers: { "Content-Type": "application/json" } }),
+    );
+    await act(async () => { render(<OpenClawChat />); });
+    fireEvent.click(screen.getByRole("button", { name: "Fråga Alina — öppna chattrutan" }));
+    const toggle = await screen.findByRole("button", { name: "Aktivera avatar" });
+    expect(useOpenClawStore.getState().avatarMode).toBe(false);
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    fireEvent.click(toggle);
+    expect(useOpenClawStore.getState().avatarMode).toBe(true);
+    expect(await screen.findByTitle("Alina i studion")).toBeTruthy();
+  });
+
   it("handoff turns the avatar on, stays plain text without a talserver, and the FAB after close is text-first", async () => {
     window.__SITEMASKIN_CONTEXT = {
       page: "kostnadsfri",

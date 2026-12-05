@@ -307,7 +307,7 @@ export function OpenClawChat() {
 
   const handleOpen = () => {
     setShowTeaser(false);
-    setAvatarMode(localAlina);
+    setAvatarMode(false);
     open();
   };
 
