@@ -1,0 +1,76 @@
+import { createHash } from "node:crypto";
+import { and, eq, sql } from "drizzle-orm";
+import { engineChats, promptHandoffs } from "@/lib/db/schema";
+
+/** Private durable orders share the existing handoff store, never its public consume API. */
+export const BUILD_REQUEST_PREFIX = "build_request:";
+const SOURCE = "engine-build-request";
+export type BuildRequest = { id: string; userId: string; projectId: string; digest: string };
+export const validBuildRequestId = (id: string | null) => id === null || /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === "object") return Object.fromEntries(
+    Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonical(v)]),
+  );
+  return value;
+}
+
+export function identifyBuildRequest(req: Request, userId: string, projectId: string, body: unknown): BuildRequest | null {
+  const key = req.headers.get("x-build-request-id");
+  if (!key) return null; // Existing callers remain compatible; the builder always sends a key.
+  if (!validBuildRequestId(key)) {
+    throw new Error("Invalid build request id");
+  }
+  const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+  return { id: BUILD_REQUEST_PREFIX + hash(JSON.stringify([userId, projectId, key])), userId, projectId,
+    digest: hash(JSON.stringify(canonical({ path: new URL(req.url).pathname, body }))) };
+}
+
+function condition(order: BuildRequest) {
+  return and(eq(promptHandoffs.id, order.id), eq(promptHandoffs.user_id, order.userId),
+    eq(promptHandoffs.project_id, order.projectId), eq(promptHandoffs.source, SOURCE));
+}
+
+export async function replayBuildRequest(order: BuildRequest | null): Promise<Response | null> {
+  if (!order) return null;
+  const { db } = await import("@/lib/db/client");
+  const [row] = await db.select({ payload: promptHandoffs.payload }).from(promptHandoffs).where(condition(order)).limit(1);
+  if (!row) return null;
+  if (row.payload?.digest !== order.digest) return Response.json({ error: "build_request_conflict" }, { status: 409 });
+  const chatId = row.payload?.chatId;
+  if (typeof chatId === "string") {
+    // A project move/deletion must not turn an old receipt into chat access.
+    const [chat] = await db.select({ id: engineChats.id }).from(engineChats)
+      .where(and(eq(engineChats.id, chatId), eq(engineChats.projectId, order.projectId))).limit(1);
+    if (chat) return Response.json({ id: chat.id, reusedBuildRequest: true });
+  }
+  if (row.payload?.failed === true) return Response.json({ reason: "build_request_failed", message: "Det tidigare försöket avslutades utan en byggchatt. Skicka beställningen på nytt för ett nytt försök." }, { status: 409 });
+  return Response.json({ reason: "build_request_accepted", message: "Beställningen är mottagen. Återanslut om en stund; inget nytt bygge startades." }, { status: 409 });
+}
+
+/** INSERT's primary key is the cross-process arbiter; Redis leases are not the receipt. */
+export async function acceptBuildRequest(order: BuildRequest | null, chatId?: string): Promise<Response | null> {
+  if (!order) return null;
+  const { db } = await import("@/lib/db/client");
+  const inserted = await db.insert(promptHandoffs).values({ id: order.id, prompt: "", source: SOURCE,
+    user_id: order.userId, project_id: order.projectId, payload: { digest: order.digest, ...(chatId && { chatId }) },
+  }).onConflictDoNothing({ target: promptHandoffs.id }).returning({ id: promptHandoffs.id });
+  if (inserted.length) return null;
+  return await replayBuildRequest(order) ?? Response.json({ error: "build_request_unavailable" }, { status: 409 });
+}
+
+export async function bindBuildRequestChat(order: BuildRequest | null, chatId: string) {
+  if (!order) return;
+  const { db } = await import("@/lib/db/client");
+  const updated = await db.update(promptHandoffs).set({ payload: { digest: order.digest, chatId } })
+    .where(condition(order)).returning({ id: promptHandoffs.id });
+  if (updated.length !== 1) throw new Error("Build request could not be bound to chat");
+}
+
+/** Terminal pre-stream failures cannot leave an unbound order looking in progress forever. */
+export async function failBuildRequest(order: BuildRequest | null) {
+  if (!order) return;
+  const { db } = await import("@/lib/db/client");
+  await db.update(promptHandoffs).set({ payload: sql`${promptHandoffs.payload} || '{"failed": true}'::jsonb` }).where(condition(order));
+}

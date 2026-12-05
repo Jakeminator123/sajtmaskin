@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import { bindPendingBuildChat, buildRequestIntent, ConfirmedBuildFailure, finishBuildRequest, isDefiniteBuildRejection, pendingBuildRequest, readReplayedBuildChat } from "./build-request";
 import { toast } from "sonner";
 import {
   buildInitBuildChoicesInstructions,
@@ -239,8 +240,10 @@ export function useCreateChat(
       const assistantMessageId = `assistant-${now}`;
       const canonicalTier = canonicalizeModelId(selectedModelTier) ?? "max";
       let createdChatId: string | null = null;
+      let pendingOrder: ReturnType<typeof pendingBuildRequest> | undefined;
       const setCreatedChatId = (id: string | null) => {
         createdChatId = id;
+        if (id && pendingOrder) bindPendingBuildChat(pendingOrder.scope, pendingOrder.id, id);
         if (id) onChatCreated?.(id, { modelTier: canonicalTier, imageGenerations: enableImageGenerations });
         setChatId(id);
       };
@@ -603,10 +606,15 @@ export function useCreateChat(
         streamAbortRef.current = streamController;
         startStreamSafetyTimer(STREAM_SAFETY_TIMEOUT_DEFAULT_MS);
 
-        const response = await fetch(`${ENGINE_CHATS_API_PREFIX}/stream`, {
+        const orderScope = `${appProjectId ?? linkedProjectId ?? "new-chat"}:new`;
+        const intent = buildRequestIntent(initialMessage, { options, selectedModelTier, enableImageGenerations, enableImageMaterialization, enableThinking,
+          systemPrompt: baseSystemPrompt, designThemePreset, themeColors, scaffoldMode, scaffoldId, buildMethod, buildIntent: effectiveBuildIntent, promptHandoffId, promptAssistModel });
+        const order = pendingBuildRequest(orderScope, intent, `${ENGINE_CHATS_API_PREFIX}/stream`, requestBody);
+        pendingOrder = order;
+        const response = await fetch(order.url, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(requestBody),
+          headers: { "Content-Type": "application/json", "x-build-request-id": order.id },
+          body: JSON.stringify(order.body),
           signal: streamController.signal,
         });
         streamController.signal.throwIfAborted();
@@ -619,6 +627,9 @@ export function useCreateChat(
             // ignore
           }
           streamController.signal.throwIfAborted();
+          if (isDefiniteBuildRejection(response.status, errorData)) {
+            finishBuildRequest(orderScope, order.id);
+          }
           const recoveredChatId =
             typeof errorData?.chatId === "string" ? errorData.chatId.trim() : "";
           if (recoveredChatId) {
@@ -711,12 +722,14 @@ export function useCreateChat(
         } else {
           const data = await response.json();
           streamController.signal.throwIfAborted();
-          if (data.reusedGuidedChat === true && typeof data.id === "string" && data.id) {
-            setMessages([]);
+          if ((data.reusedGuidedChat === true || data.reusedBuildRequest === true) && typeof data.id === "string" && data.id) {
+            setMessages(data.reusedBuildRequest === true ? await readReplayedBuildChat(data.id, streamController.signal) : []);
             setChatId(data.id);
             const params = buildBuilderParams({ chatId: data.id, project: appProjectId ?? undefined, buildIntent: effectiveBuildIntent });
             router.replace(`/builder?${params.toString()}`);
             clearPendingBuilderDraft();
+            finishBuildRequest(orderScope, order.id);
+            mutateVersions();
             return true;
           }
           const nonStreamResult = await handleNonStreamingCreate(data);
@@ -725,6 +738,7 @@ export function useCreateChat(
           if (typeof data.versionId === "string" && !data.awaitingInput) savedVersionId = data.versionId;
         }
         // Brief consumed by server — clear only on success so retries can reuse it.
+        finishBuildRequest(orderScope, order.id);
         if (pendingBriefRef?.current) {
           pendingBriefRef.current = null;
         }
@@ -743,6 +757,7 @@ export function useCreateChat(
         }
         clearPendingBuilderDraft();
       } catch (error) {
+        if (error instanceof ConfirmedBuildFailure && pendingOrder) finishBuildRequest(pendingOrder.scope, pendingOrder.id);
         if (isClientInitiatedAbort(error, streamController)) {
           debugLog("AI", "Create chat stream aborted by client");
           return true;

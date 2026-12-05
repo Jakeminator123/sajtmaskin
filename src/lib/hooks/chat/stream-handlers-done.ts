@@ -6,6 +6,7 @@ import {
 } from "@/lib/gen/stream/f3-continuation";
 import { resolveCanonicalLivePreviewUrlFromDonePayload } from "@/lib/api/preview-url-contract";
 import { toast } from "sonner";
+import { ConfirmedBuildFailure } from "./build-request";
 import {
   appendToolPartToMessage,
   mergeUiParts,
@@ -115,7 +116,7 @@ export function handleDoneEvent(
     throw new Error("No chat ID returned from stream");
   }
   if (state.pendingStreamErrorMessage && !hasRecoveredArtifact) {
-    throw new Error(state.pendingStreamErrorMessage);
+    throw new ConfirmedBuildFailure(state.pendingStreamErrorMessage);
   }
   // P2 F3-loop: deliberate no-version close-outs (calm F3 reject,
   // loop-breaker terminal close). The server already streamed the

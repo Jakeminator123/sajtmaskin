@@ -27,6 +27,7 @@ import { mergeDossierIdCapabilities } from "@/lib/builder/dossier-id-request";
 import { MAX_PROMPT_HANDOFF_CHARS } from "@/lib/builder/prompt-limits";
 import { orchestratePromptMessage } from "@/lib/builder/prompt-orchestration";
 import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
+import { acceptBuildRequest, failBuildRequest, identifyBuildRequest, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { getGuidedChoicesForFirstChat } from "@/lib/db/services/guided-chat-order";
 import { getConfirmedHeroSource } from "@/lib/db/services/version-hero-orders";
@@ -122,6 +123,7 @@ export async function handleMessageStreamRequest(
   const runHandler = () => runWithGenerationWork(async (generationComplete) => {
     let acquiredGenerationLock: ChatGenerationLock | null = null;
     let acquiredUserGenerationLock: ChatGenerationLock | null = null;
+    let acceptedBuildRequest: BuildRequest | null = null;
     try {
       const response = await runWithLlmUsageContext({ sessionId }, async () => {
         const promptStartedAt = Date.now();
@@ -151,6 +153,7 @@ export async function handleMessageStreamRequest(
           promptSource,
         } = validationResult.data;
         const requestAttachments = normalizeRequestAttachments(attachments);
+        if (!validBuildRequestId(req.headers.get("x-build-request-id"))) return attachSessionCookie(NextResponse.json({ error: "invalid_build_request_id" }, { status: 400 }));
         let message = requestedMessage;
         let system = requestSystem;
         let parsedMeta = parseChatRequestMeta(meta);
@@ -195,6 +198,10 @@ export async function handleMessageStreamRequest(
           );
         }
 
+        const buildRequest = engineChat.project_id
+          ? identifyBuildRequest(req, usageOwnerId, engineChat.project_id, validationResult.data) : null;
+        const replay = await replayBuildRequest(buildRequest);
+        if (replay) return attachSessionCookie(replay);
         const generationLockResult = await acquireChatGenerationLock(engineChat.id);
         if (generationLockResult.status !== "acquired") {
           return attachSessionCookie(
@@ -654,6 +661,9 @@ export async function handleMessageStreamRequest(
           return attachSessionCookie(creditCheck.response);
         }
         acquiredUserGenerationLock = creditCheck.generationLock;
+        const accepted = await acceptBuildRequest(buildRequest, engineChat.id);
+        if (accepted) return attachSessionCookie(accepted);
+        acceptedBuildRequest = buildRequest;
         const { fileDerivedTier3BuildSpec, f3ResolvedBaseVersionId } = f3GateResult;
         // OMTAG Fas 2·A / E2: unified follow-up predicate. `isOrchestrationFollowUp`
         // drives routing + orchestration decisions in this function;
@@ -1081,6 +1091,7 @@ export async function handleMessageStreamRequest(
         });
       }
     });
+      if (!response.ok) await failBuildRequest(acceptedBuildRequest).catch(() => {});
       return bindUserGenerationLockToResponse(
         bindChatGenerationLockToResponse(response, acquiredGenerationLock),
         acquiredUserGenerationLock,

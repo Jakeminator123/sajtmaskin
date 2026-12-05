@@ -74,6 +74,7 @@ import { normalizeRequestAttachments, summarizeDesignReferences } from "@/lib/ge
 import { parseChatRequestMeta } from "./parse-chat-request-meta";
 import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { getCurrentUser } from "@/lib/auth/auth";
+import { acceptBuildRequest, bindBuildRequestChat, failBuildRequest, identifyBuildRequest, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
 import {
   buildAuditBriefContext,
   buildAuditCodegenPrompt,
@@ -221,6 +222,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         attachSessionCookie(NextResponse.json({ id: chatId, reusedGuidedChat: true }));
       let acquiredGenerationLock: ChatGenerationLock | null = null;
       let acquiredUserGenerationLock: ChatGenerationLock | null = null;
+      let acceptedBuildRequest: BuildRequest | null = null;
       const runGeneration = async () => {
       try {
         const botError = requireNotBot(req);
@@ -239,6 +241,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
         }
 
         const { message: submittedMessage, ...submittedOptions } = validationResult.data;
+        if (!validBuildRequestId(req.headers.get("x-build-request-id"))) return attachSessionCookie(NextResponse.json({ error: "invalid_build_request_id" }, { status: 400 }));
         const submittedMeta = parseChatRequestMeta(submittedOptions.meta);
         if (submittedOptions.meta?.buildOrder?.registryChoice) {
           return attachSessionCookie(NextResponse.json({
@@ -262,6 +265,9 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           );
         }
         const ownerUser = await getCurrentUser(req).catch(() => null);
+        let buildRequest = ownerUser ? identifyBuildRequest(req, ownerUser.id, projectIdForChat, validationResult.data) : null;
+        const replay = await replayBuildRequest(buildRequest);
+        if (replay) return attachSessionCookie(replay);
         let guidedOrder = await readGuidedChatStart(projectIdForChat, ownerUser?.id ?? null, submittedMeta.promptHandoffId);
         if (guidedOrder?.chatId && !guidedOrder.pendingMessage) return reopenGuidedChat(guidedOrder.chatId);
         const pendingMessage = guidedOrder?.pendingMessage;
@@ -402,6 +408,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           return attachSessionCookie(creditCheck.response);
         }
         acquiredUserGenerationLock = creditCheck.generationLock;
+        buildRequest ??= identifyBuildRequest(req, creditCheck.user.id, projectIdForChat, validationResult.data);
         if (guidedOrder || !ownerUser) {
           guidedOrder = await readGuidedChatStart(projectIdForChat, creditCheck.user.id, guidedOrder?.id ?? parsedMeta.promptHandoffId);
           if (guidedOrder?.chatId && !guidedOrder.pendingMessage) return reopenGuidedChat(guidedOrder.chatId);
@@ -411,6 +418,10 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
             return attachSessionCookie(NextResponse.json({ error: "Beställningen har sparats. Försök bygga igen." }, { status: 409 }));
           }
         }
+        // Once paid preparation can start, a lost response must only reopen this order.
+        const accepted = await acceptBuildRequest(buildRequest);
+        if (accepted) return attachSessionCookie(accepted);
+        acceptedBuildRequest = buildRequest;
         // `prepareGenerationCredits` holds account admission through the response.
         // Pricing is still only an eligibility check. Prewarm is deliberately
         // lease-bound by the canonical rate-limit subject (verified user, else
@@ -829,6 +840,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           }
           acquiredGenerationLock = plannerBoot.lock;
           const plannerChat = plannerBoot.chat;
+          await bindBuildRequestChat(buildRequest, plannerChat.id);
           await attachCreateChatPromptLogChatId(createChatPromptLogId, plannerChat.id);
           if (!guidedOrder) await chatRepo.addMessage(plannerChat.id, "user", message, undefined,
             parsedMeta.buildOrder ? [agentBuildOrderPart(parsedMeta.buildOrder)] : undefined);
@@ -1086,6 +1098,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           }
           acquiredGenerationLock = initBoot.lock;
           const engineChat = initBoot.chat;
+          await bindBuildRequestChat(buildRequest, engineChat.id);
           if (creditCheck.campaignBenefit?.phase === "initial") {
             const campaignChatBound = await bindKostnadsfriCampaignInitialChat({
               entitlementId: creditCheck.campaignBenefit.entitlementId,
@@ -1269,6 +1282,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
       }
       };
       const response = await runGeneration();
+      if (!response.ok) await failBuildRequest(acceptedBuildRequest).catch(() => {});
       return bindUserGenerationLockToResponse(
         response, acquiredUserGenerationLock, req.signal, generationComplete(),
       );

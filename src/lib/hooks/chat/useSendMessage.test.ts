@@ -38,6 +38,7 @@ vi.mock("@/lib/utils/debug", () => ({
 
 import { DEFAULT_INIT_BUILD_CHOICES, resetInitBuildChoices, setCurrentInitBuildChoices } from "@/lib/builder/init-build-choices";
 import { useSendMessage } from "./useSendMessage";
+import { ConfirmedBuildFailure } from "./build-request";
 
 let capturedBody: Record<string, unknown> | null = null;
 const fetchMock = vi.fn();
@@ -811,6 +812,42 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
  * Every exit path of `sendMessage` is pinned here.
  */
 describe("useSendMessage outcome contract", () => {
+  it("gives a deliberate identical full follow-up a new UUID after confirmed error→done", async () => {
+    const { result } = createHarness({ appProjectId: crypto.randomUUID() });
+    fetchMock.mockResolvedValue(sseResponse());
+    handleSseStream.mockRejectedValueOnce(new ConfirmedBuildFailure("Generation failed"));
+    await send(result, "Bygg sidan");
+    const first = fetchMock.mock.calls[0][1] as RequestInit;
+    handleSseStream.mockResolvedValueOnce({});
+    await send(result, "Bygg sidan");
+    expect((fetchMock.mock.calls[1][1] as RequestInit).headers).not.toEqual(first.headers);
+  });
+  it("reuses the order and original payload after a full-build stream drops, then reloads saved messages", async () => {
+    const scope = `project_${crypto.randomUUID()}`;
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockRejectedValueOnce(new TypeError("network error"));
+    const { result, messagesBox } = createHarness({ appProjectId: scope });
+    await send(result, "Bygg en ny sida");
+    const first = fetchMock.mock.calls[0][1] as RequestInit;
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", reusedBuildRequest: true }));
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", messages: [{ id: "saved-user", role: "user", content: "Bygg en ny sida" }, { id: "saved-answer", role: "assistant", content: "Klar" }] }));
+    expect(await send(result, "Bygg en ny sida")).toMatchObject({ status: "started" });
+    const retry = fetchMock.mock.calls[1][1] as RequestInit;
+    expect(retry.headers).toEqual(first.headers);
+    expect(retry.body).toEqual(first.body);
+    expect(messagesBox.current.map(message => message.id)).toEqual(["saved-user", "saved-answer"]);
+    expect(handleSseStream).toHaveBeenCalledTimes(1);
+  });
+  it("keeps the identity when a concurrent retry hits the generation lock before claim", async () => {
+    const { result } = createHarness({ appProjectId: crypto.randomUUID() });
+    fetchMock.mockResolvedValueOnce(jsonResponse(409, { reason: "generation_in_progress" }));
+    await send(result, "Bygg samma order");
+    const first = fetchMock.mock.calls[0][1] as RequestInit;
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockResolvedValueOnce({});
+    await send(result, "Bygg samma order");
+    expect((fetchMock.mock.calls[1][1] as RequestInit).headers).toEqual(first.headers);
+  });
   it("reports started/stream when the SSE turn runs", async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
     handleSseStream.mockResolvedValue(undefined);

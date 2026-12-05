@@ -1,4 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+const buildOrders = vi.hoisted(() => ({ replay: vi.fn(async () => null as Response | null), accept: vi.fn(async () => null as Response | null), fail: vi.fn(async () => {}) }));
+vi.mock("@/lib/db/services/build-request", async (original) => ({
+  ...await original<typeof import("@/lib/db/services/build-request")>(),
+  replayBuildRequest: buildOrders.replay, acceptBuildRequest: buildOrders.accept, failBuildRequest: buildOrders.fail,
+}));
 import type { AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import type { PostBuildRepairExecution } from "@/lib/openclaw/post-build-repair";
 import { registryAdviceContentDigest, signRegistryAdviceReceipt } from "@/lib/openclaw/registry-advice-receipt.server";
@@ -831,6 +836,30 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       typeof import("@/lib/api/engine/chats/chat-message-stream-post")
     >("@/lib/api/engine/chats/chat-message-stream-post");
     delegatedPost.mockImplementation(realModule.POST);
+  });
+
+  it("replays a saved ordinary full follow-up before credit admission, user message and paid generation", async () => {
+    buildOrders.replay.mockResolvedValueOnce(Response.json({ id: "chat_1", reusedBuildRequest: true }));
+    const response = await POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
+      method: "POST", headers: { "content-type": "application/json", "x-build-request-id": "11111111-1111-4111-8111-111111111111" },
+      body: JSON.stringify({ message: "Bygg om startsidan" }),
+    }), { params: Promise.resolve({ chatId: "chat_1" }) });
+    expect(await response.json()).toMatchObject({ id: "chat_1", reusedBuildRequest: true });
+    expect(prepareCredits).not.toHaveBeenCalled();
+    expect(addMessage).not.toHaveBeenCalled();
+    expect(createGenerationPipeline).not.toHaveBeenCalled();
+    expect(buildOrders.accept).not.toHaveBeenCalled();
+  });
+
+  it("does not read or claim receipts before chat ownership is verified", async () => {
+    getEngineChatByIdForRequest.mockResolvedValueOnce(null);
+    const response = await POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
+      method: "POST", headers: { "content-type": "application/json", "x-build-request-id": "11111111-1111-4111-8111-111111111111" },
+      body: JSON.stringify({ message: "Bygg om startsidan" }),
+    }), { params: Promise.resolve({ chatId: "chat_1" }) });
+    expect(response.status).toBe(404);
+    expect(buildOrders.replay).not.toHaveBeenCalled();
+    expect(buildOrders.accept).not.toHaveBeenCalled();
   });
 
   // 2026-09-05: the canned scope-clarification card was removed. Vague or

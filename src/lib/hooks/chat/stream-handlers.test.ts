@@ -37,6 +37,7 @@ vi.mock("@/lib/utils/debug", () => ({
 }));
 
 import { handleSseStream, type StreamContext } from "./stream-handlers";
+import { ConfirmedBuildFailure } from "./build-request";
 
 function createMessageStore() {
   let messages: ChatMessage[] = [
@@ -197,7 +198,7 @@ describe("handleSseStream", () => {
     expect(toast.message).toHaveBeenCalledWith("Serverreparation tillgänglig", expect.anything());
   });
 
-  it("throws when an SSE error is followed by done without a recovered artifact", async () => {
+  it.each(["create", "send"] as const)("marks error→done as a confirmed terminal failure for %s", async (streamType) => {
     consumeSseResponse.mockImplementation(
       async (
         _response: Response,
@@ -211,10 +212,12 @@ describe("handleSseStream", () => {
 
     const store = createMessageStore();
     const { ctx } = createContext(store.setMessages);
+    ctx.streamType = streamType;
+    if (streamType === "send") ctx.chatId = "chat_1";
 
     await expect(
       handleSseStream(new Response(null), ctx, new AbortController().signal),
-    ).rejects.toThrow("Stream kaputt");
+    ).rejects.toBeInstanceOf(ConfirmedBuildFailure);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(toast.warning).not.toHaveBeenCalled();
   });

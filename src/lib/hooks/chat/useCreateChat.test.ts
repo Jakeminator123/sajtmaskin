@@ -37,6 +37,7 @@ vi.mock("@/lib/utils/debug", () => ({
 }));
 
 import { useCreateChat } from "./useCreateChat";
+import { ConfirmedBuildFailure } from "./build-request";
 
 const fetchMock = vi.fn();
 
@@ -230,6 +231,28 @@ describe("creation cancellation during explicit URL navigation", () => {
 });
 
 describe("useCreateChat broken-stream handling", () => {
+  it("gives a deliberate new init attempt a new UUID after confirmed error→done", async () => {
+    const { result } = createHarness({ appProjectId: crypto.randomUUID() });
+    fetchMock.mockResolvedValue(sseResponse());
+    handleSseStream.mockRejectedValueOnce(new ConfirmedBuildFailure("Generation failed"));
+    await create(result);
+    const first = fetchMock.mock.calls[0][1] as RequestInit;
+    handleSseStream.mockResolvedValueOnce({});
+    await create(result);
+    expect((fetchMock.mock.calls[1][1] as RequestInit).headers).not.toEqual(first.headers);
+  });
+  it("reuses init's UUID and original body on retry after a broken stream", async () => {
+    const { result } = createHarness({ appProjectId: crypto.randomUUID() });
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockRejectedValueOnce(new TypeError("network error"));
+    await create(result);
+    const first = fetchMock.mock.calls[0][1] as RequestInit;
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockResolvedValueOnce({});
+    await create(result);
+    expect((fetchMock.mock.calls[1][1] as RequestInit).headers).toEqual(first.headers);
+    expect((fetchMock.mock.calls[1][1] as RequestInit).body).toEqual(first.body);
+  });
   it("forwards the hydrated order on manual freeform send and opens its actual chat on replay", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, { id: "canonical", reusedGuidedChat: true }));
     const finished = vi.fn();
