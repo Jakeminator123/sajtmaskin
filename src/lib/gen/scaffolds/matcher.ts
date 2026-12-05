@@ -18,7 +18,7 @@ import {
   SCAFFOLD_HOSPITALITY_KEYWORDS,
   STRONG_ECOMMERCE_INTENT,
 } from "@/lib/builder/domain-keywords";
-import { explicitlyRequestsStorefront } from "@/lib/builder/domain-inference";
+import { explicitlyRequestsStorefront, withoutStorefrontDepictions } from "@/lib/builder/domain-inference";
 import { outsidePageSubject } from "@/lib/builder/page-subject";
 import { explicitlyRequestsPlayableGame } from "@/lib/builder/playable-game-intent";
 import { negatedWindowRanges } from "@/lib/builder/prompt-negation";
@@ -158,7 +158,8 @@ function buildKeywordScores(
 ): Array<{ id: string; score: number }> {
   const authScore = countKeywordMatches(promptLower, AUTH_KEYWORDS);
   const positivePrompt = maskNegatedWindows(promptLower);
-  let ecommerceScore = countKeywordMatches(positivePrompt, ECOMMERCE_KEYWORDS);
+  const commerceText = withoutStorefrontDepictions(positivePrompt);
+  let ecommerceScore = countKeywordMatches(commerceText, ECOMMERCE_KEYWORDS);
   const dashboardScore = countKeywordMatches(promptLower, DASHBOARD_KEYWORDS);
   const appScore = countKeywordMatches(promptLower, APP_KEYWORDS);
   const saasScore = countKeywordMatches(promptLower, SAAS_KEYWORDS);
@@ -169,7 +170,7 @@ function buildKeywordScores(
   // Domain evidence includes the page's subject. Positive feature scores use
   // the structural prompt passed separately above.
   const hospitalityScore = countKeywordMatches(domainPromptLower, SCAFFOLD_HOSPITALITY_KEYWORDS);
-  const strongEcommerceScore = countKeywordMatches(positivePrompt, STRONG_ECOMMERCE_INTENT);
+  const strongEcommerceScore = countKeywordMatches(commerceText, STRONG_ECOMMERCE_INTENT);
   if (explicitlyRequestsStorefront(positivePrompt)) {
     ecommerceScore = Math.max(ecommerceScore, MIN_SCORE);
   } else if (hospitalityScore > 0 && strongEcommerceScore === 0) {
@@ -785,7 +786,10 @@ export async function matchScaffoldAuto(
   const appScore = countKeywordMatches(lowerScaffold, APP_KEYWORDS);
   const dashboardScore = countKeywordMatches(lowerScaffold, DASHBOARD_KEYWORDS);
   const hospitalityScore = countKeywordMatches(lowerDomainPrompt, SCAFFOLD_HOSPITALITY_KEYWORDS);
-  const strongEcommerceScore = countKeywordMatches(lowerScaffold, STRONG_ECOMMERCE_INTENT);
+  const commerceText = withoutStorefrontDepictions(lowerScaffold);
+  const strongEcommerceScore = countKeywordMatches(commerceText, STRONG_ECOMMERCE_INTENT);
+  const onlyDepictedStore = commerceText !== lowerScaffold &&
+    countKeywordMatches(commerceText, ECOMMERCE_KEYWORDS) === 0;
   const embedBias = readEmbedVsKeywordBias();
 
   const provisionalWebsiteAppEvidence = appScore + dashboardScore;
@@ -794,6 +798,7 @@ export async function matchScaffoldAuto(
     (result) => result.scaffold.id !== SCAFFOLD_OFF_BASELINE_ID,
   );
   const top = autoResults.find(({ scaffold }) => {
+    if (scaffold.id === "ecommerce" && onlyDepictedStore) return false;
     // A generic semantic resemblance cannot supply a workspace, store or
     // portfolio for a subject-only request. Base Next.js is also not a new
     // semantic fallback for operational apps just because it now allows App.

@@ -7,6 +7,7 @@ vi.mock("./scaffold-search", () => ({
 import { searchScaffoldsWithDiagnostics } from "./scaffold-search";
 import { getScaffoldById, getScaffoldIds } from "./registry";
 import { inferCapabilities } from "../capability-inference";
+import { inferDomain, permitsStorefrontGuidance } from "@/lib/builder/domain-inference";
 import { matchScaffold, matchScaffoldAuto } from "./matcher";
 
 const mockedSearchScaffoldsWithDiagnostics = vi.mocked(searchScaffoldsWithDiagnostics);
@@ -68,6 +69,36 @@ describe("matchScaffold", () => {
       useEmbeddings: false, capabilities: inferCapabilities(prompt),
     });
     expect(selection.scaffold?.id).not.toBe("ecommerce");
+  });
+
+  it.each([
+    "Create a landing page for our bakery. Show a storefront photo in the hero.",
+    "Create a photo gallery. Show a visual storefront in the hero image.",
+    "Skapa en hemsida för vårt bageri. Visa en storefront-bild på startsidan.",
+    "Create an editorial gallery of photos of our online store.",
+  ])("keeps a depicted storefront out of the store flow for %s", async (prompt) => {
+    const capabilities = inferCapabilities(prompt);
+    expect(inferDomain(prompt)).not.toBe("ecommerce");
+    expect(permitsStorefrontGuidance(prompt, false, undefined)).toBe(false);
+    expect(capabilities.needsEcommerce).toBe(false);
+    expect(matchScaffold(prompt, "website")?.id).not.toBe("ecommerce");
+    const keyword = await matchScaffoldAuto(prompt, "website", { capabilities, useEmbeddings: false });
+    expect(keyword.scaffold?.id).not.toBe("ecommerce");
+    mockedSearchScaffoldsWithDiagnostics.mockResolvedValue({
+      results: [{ scaffold: getScaffoldById("ecommerce")!, score: 0.9 }],
+      diagnostics: { attempted: true, available: true, failed: false, unavailableReason: null, errorMessage: null, durationMs: 1 },
+    });
+    const semantic = await matchScaffoldAuto(prompt, "website", { capabilities });
+    expect(semantic.scaffold?.id).not.toBe("ecommerce");
+  });
+
+  it.each([
+    "Create a storefront for photo prints. Show a storefront photo on the contact page.",
+    "Skapa en nätbutik för foton. Visa en bild av vår nätbutik.",
+  ])("keeps separately requested sales alongside a storefront photo for %s", (prompt) => {
+    expect(permitsStorefrontGuidance(prompt, false, undefined)).toBe(true);
+    expect(inferCapabilities(prompt).needsEcommerce).toBe(true);
+    expect(matchScaffold(prompt, "website")?.id).toBe("ecommerce");
   });
 
   it("prefers portfolio for photography gallery prompts with strong visual direction", () => {

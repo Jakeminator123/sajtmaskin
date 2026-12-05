@@ -57,7 +57,9 @@ function findDomainRule(prompt: string, accepts?: (domain: DomainProfile) => boo
   for (const { start, end } of negatedWindowRanges(prompt).reverse()) {
     positive = positive.slice(0, start) + " ".repeat(end - start) + positive.slice(end);
   }
-  return DOMAIN_RULES.find(({ domain, pattern }) => (!accepts || accepts(domain)) && pattern.test(positive));
+  const commerceText = withoutStorefrontDepictions(positive);
+  return DOMAIN_RULES.find(({ domain, pattern }) =>
+    (!accepts || accepts(domain)) && pattern.test(domain === "ecommerce" ? commerceText : positive));
 }
 
 export function inferDomain(prompt: string, accepts?: (domain: DomainProfile) => boolean): DomainProfile {
@@ -70,6 +72,18 @@ export function inferSiteTypeHintFromDomain(prompt: string): string | null {
 
 const STOREFRONT = String.raw`(?:webb?shop|webbutik|nätbutik|näthandel|e-?handel|e-?commerce(?:\s+(?:site|store|website))?|storefront|online\s+(?:store|shop))`;
 const PURCHASE_SURFACE = String.raw`(?:${STOREFRONT}|cart|varukorg(?:en)?|kundvagn(?:en)?|checkout|kassa(?:n)?)`;
+const IMAGE = String.raw`(?:(?:hero|header|cover|stock)[\s-]+)?(?:photos?|photographs?|pictures?|images?|screenshots?|illustrations?|(?:hero|bakgrunds|omslags)?bild(?:en|er|erna)?|foto(?:t|n|na)?|fotografi(?:et|er|erna)?)`;
+const ARTICLE = String.raw`(?:(?:an?|the|our|my|en|ett|den|det|vår[at]?|min|mitt)\s+)?`;
+const STOREFRONT_DEPICTION = uWordRegex(
+  String.raw`${PURCHASE_SURFACE}(?:[\s-]+${IMAGE}|\s+(?:in|on|as|i|på|som)\s+${ARTICLE}${IMAGE})|${IMAGE}\s+(?:of|with|depicting|showing|av|med|på|som visar)\s+${ARTICLE}${PURCHASE_SURFACE}`,
+  "giu",
+);
+
+/** Ignore a depicted shop when looking for sales functionality elsewhere in the order. */
+export function withoutStorefrontDepictions(prompt: string): string {
+  return prompt.replace(STOREFRONT_DEPICTION, " ");
+}
+
 const STOREFRONT_ORDERS = [
   uWordRegex(String.raw`(?:bygg(?:a)?|skapa|starta|gör|lägg(?:\s+nu)?\s+till|behöver|vill ha|build|create|start|make|add|need|want|show|visa)\s+(?:(?:en|ett|a|an|the|my|our|vår|min|ny|new|enkel|simple|visuell|visual|fungerande|working)\s+){0,4}${PURCHASE_SURFACE}`),
   uWordRegex(String.raw`(?:inklusive|including|med|with)\s+(?:(?:en|a|the|fungerande|working)\s+){0,3}(?:${STOREFRONT}|varukorg|shopping\s+cart|checkout)`),
@@ -78,7 +92,7 @@ const STOREFRONT_ORDERS = [
 
 /** Industry mentions can suggest a visual direction without authorizing sales flows. */
 export function explicitlyRequestsStorefront(prompt: string): boolean {
-  const order = outsidePageSubject(prompt) ?? prompt;
+  const order = withoutStorefrontDepictions(outsidePageSubject(prompt) ?? prompt);
   return STOREFRONT_ORDERS.some((pattern) => pattern.test(order) && !isTermFullyNegated(order, pattern));
 }
 
