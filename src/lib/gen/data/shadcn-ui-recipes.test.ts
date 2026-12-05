@@ -163,6 +163,20 @@ describe("small-business sections (P0-1) on the committed catalog", () => {
     expect(groupsOf("@shadcnblocks/services1")).toEqual(["features"]);
     expect(groupsOf("@shadcnblocks/reviews1")).toEqual(["testimonials"]);
     expect(groupsOf("@shadcnblocks/timeline1")).toEqual(["timeline"]);
+    expect(groupsOf("@shadcnblocks/compare1")).toEqual(["compare"]);
+    expect(groupsOf("@shadcnblocks/compare11")).toEqual(["compare", "before-after"]);
+  });
+
+  it("keeps verified section seeds available offline subject to registry access", async () => {
+    vi.stubEnv("SHADCNBLOCKS_API_KEY", "sk_test_fake");
+    _setRecipeCatalogSourcesForTests(offline);
+    const catalog = await loadRecipeCatalog();
+    const groupsOf = (name: string) => catalog.items.find((item) => item.name === name)?.groups;
+    expect(catalog.origins["@shadcnblocks"]).toBe("seed");
+    expect(groupsOf("@shadcnblocks/timeline1")).toContain("timeline");
+    expect(groupsOf("@shadcnblocks/cookie-banner1")).toContain("cookie-banner");
+    expect(groupsOf("@shadcnblocks/shopping-cart1")).toContain("cart");
+    expect(groupsOf("@shadcnblocks/compare-products4")).toContain("before-after");
   });
 
   it.each([

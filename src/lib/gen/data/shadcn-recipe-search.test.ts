@@ -129,6 +129,10 @@ describe("detectSectionTypes", () => {
     expect(sectionKeys.length).toBeGreaterThan(0);
     const promptBySection: Record<string, string> = {
       hero: "hero",
+      "before-after": "före och efter",
+      timeline: "tidslinje",
+      "cookie-banner": "cookie-banner",
+      cart: "varukorg",
       features: "feature",
       pricing: "pricing",
       testimonials: "testimonial",

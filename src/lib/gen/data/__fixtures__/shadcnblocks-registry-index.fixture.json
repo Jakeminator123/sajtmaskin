@@ -226,6 +226,18 @@
    "description": "Short pitch beside a scheduling panel."
   },
   {
+   "name": "compare1",
+   "type": "registry:block",
+   "title": "Feature comparison table",
+   "description": "Compare two competitors across a set of features."
+  },
+  {
+   "name": "compare11",
+   "type": "registry:block",
+   "title": "Photo comparison",
+   "description": "Drag a handle to reveal the edited photo."
+  },
+  {
    "name": "hero-utils",
    "type": "registry:lib",
    "title": "Hero utilities",

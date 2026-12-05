@@ -47,8 +47,6 @@ const CATEGORY_TO_SECTION: Readonly<Record<string, string>> = {
   "shopping-cart": "cart",
   "book-a-call": "book-a-call",
   product: "products",
-  compare: "before-after",
-  comparison: "before-after",
 };
 
 function sectionGroupFor(name: string, category: string): string {

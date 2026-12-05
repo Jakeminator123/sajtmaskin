@@ -16,6 +16,8 @@ describe("requestedSourcePageUrl", () => {
     ["Öppna blogg.exempel.se/inlagg?id=2, tack", "https://blogg.exempel.se/inlagg?id=2"],
     ["hämta räksmörgås.se", "https://xn--rksmrgs-5wao1o.se/"],
     ["läs t.ex. aftonbladet.se", "https://aftonbladet.se/"],
+    ["Kolla på bokadirekt.se, tack!", "https://bokadirekt.se/"],
+    ["Läs artikeln på https://exempel.se/nytt", "https://exempel.se/nytt"],
     ["besök http://exempel.se/om-oss", "http://exempel.se/om-oss"],
     // The port belongs to the address; dropping it would read another origin.
     ["läs exempel.se:8443/priser", "https://exempel.se:8443/priser"],
@@ -26,6 +28,9 @@ describe("requestedSourcePageUrl", () => {
   it.each([
     // No read verb first: prose that mentions a domain is not a command.
     "vi heter sajtmaskin.se",
+    "Läs mer-knappen ska länka till bokadirekt.se",
+    "Kolla att footern visar mittforetag.se",
+    "Kolla exempel.se och bygg en startsida",
     "Vår sajt aftonbladet.se ska läsas av fler",
     "sajtmaskin.se",
     // Dotted words that are not addresses.

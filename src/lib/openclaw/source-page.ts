@@ -55,13 +55,22 @@ export interface SelectedSourcePage {
 /** Recognize a direct page request without treating arbitrary prose or links as commands. */
 export function requestedSourcePageUrl(text: string): string | undefined {
   const question = text.trim();
-  if (isExplicitOpenClawWebSearch(question) ||
-      !/^(?:(?:kan (?:du|ni)|skulle du kunna|vänligen)\s+)?(?:gå till|läs|hämta|öppna|besök|titta på|kolla)(?:\s|$)/iu.test(question)) {
-    return undefined;
-  }
-  const addresses = requestedWebAddresses(question);
+  const command = /^(?:(?:kan (?:du|ni)|skulle du kunna|vänligen)\s+)?(?:gå till|läs|hämta|öppna|besök|titta på|kolla)\s+/iu.exec(question);
+  if (!command || isExplicitOpenClawWebSearch(question)) return undefined;
+  const argument = question.slice(command[0].length);
+  const addresses = requestedWebAddresses(argument);
   if (addresses.length !== 1) return undefined;
-  const url = parseWebsiteInputUrl(addresses[0].replace(/[),.!?;:]+$/u, ""));
+  const trailingPunctuation = /[),.!?;:]+$/u;
+  const address = addresses[0].replace(trailingPunctuation, "");
+  if (!/^(?:https?:\/\/|www\.)/iu.test(address)) {
+    const target = argument
+      .replace(/^(?:t\.ex\.|till exempel|på)\s+/iu, "")
+      .replace(/[,\s]+tack[.!?]*$/iu, "")
+      .trimEnd()
+      .replace(trailingPunctuation, "");
+    if (target !== address) return undefined;
+  }
+  const url = parseWebsiteInputUrl(address);
   return url?.hostname.includes(".") ? url.href : undefined;
 }
 
