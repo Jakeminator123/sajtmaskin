@@ -18,6 +18,7 @@ import {
   SCAFFOLD_HOSPITALITY_KEYWORDS,
   STRONG_ECOMMERCE_INTENT,
 } from "@/lib/builder/domain-keywords";
+import { explicitlyRequestsStorefront, withoutStorefrontDepictions } from "@/lib/builder/domain-inference";
 import { outsidePageSubject } from "@/lib/builder/page-subject";
 import { explicitlyRequestsPlayableGame } from "@/lib/builder/playable-game-intent";
 import { negatedWindowRanges } from "@/lib/builder/prompt-negation";
@@ -33,6 +34,7 @@ import {
   SAAS_KEYWORDS,
   PORTFOLIO_KEYWORDS,
   PORTFOLIO_MEDIA_KEYWORDS,
+  PORTFOLIO_GALLERY_KEYWORDS,
   PORTFOLIO_ART_DIRECTION_KEYWORDS,
   BLOG_KEYWORDS,
   DASHBOARD_KEYWORDS,
@@ -54,20 +56,30 @@ function countKeywordMatches(text: string, keywords: readonly string[]): number 
   }, 0);
 }
 
-function countPortfolioSignalBoost(text: string): number {
+function maskNegatedWindows(text: string, exclusions = negatedWindowRanges(text)): string {
+  for (const { start, end } of exclusions) {
+    text = text.slice(0, start) + " ".repeat(end - start) + text.slice(end);
+  }
+  return text;
+}
+
+function portfolioKeywordScore(text: string): number {
   const creatorScore = countKeywordMatches(text, PORTFOLIO_KEYWORDS);
   const mediaScore = countKeywordMatches(text, PORTFOLIO_MEDIA_KEYWORDS);
+  const galleryScore = countKeywordMatches(text, PORTFOLIO_GALLERY_KEYWORDS);
   const artDirectionScore = countKeywordMatches(text, PORTFOLIO_ART_DIRECTION_KEYWORDS);
 
   // Personality and art direction support a creator/profile request. On
   // their own they describe how any subject should look or sound.
-  let boost = creatorScore > 0
-    ? countKeywordMatches(text, ["personal", "creative", "personlig", "kreativ"])
-    : 0;
-  if (creatorScore > 0 && mediaScore > 0) boost += 2;
-  if (creatorScore > 0 && artDirectionScore > 0) boost += 1;
-  if (mediaScore > 0 && artDirectionScore > 0) boost += 1;
-  return boost;
+  let score = creatorScore;
+  if (creatorScore > 0) {
+    score += countKeywordMatches(text, ["personal", "creative", "personlig", "kreativ"]);
+    if (mediaScore > 0) score += 2;
+    if (galleryScore > 0 || artDirectionScore > 0) score += 1;
+  }
+  if (mediaScore > 0 && galleryScore > 0) score += 1;
+  if (mediaScore > 0 && artDirectionScore > 0) score += 1;
+  return score;
 }
 
 /** Minimum score to prefer a specific scaffold over fallbacks */
@@ -145,20 +157,23 @@ function buildKeywordScores(
   domainPromptLower: string = promptLower,
 ): Array<{ id: string; score: number }> {
   const authScore = countKeywordMatches(promptLower, AUTH_KEYWORDS);
-  let ecommerceScore = countKeywordMatches(promptLower, ECOMMERCE_KEYWORDS);
+  const positivePrompt = maskNegatedWindows(promptLower);
+  const commerceText = withoutStorefrontDepictions(positivePrompt);
+  let ecommerceScore = countKeywordMatches(commerceText, ECOMMERCE_KEYWORDS);
   const dashboardScore = countKeywordMatches(promptLower, DASHBOARD_KEYWORDS);
   const appScore = countKeywordMatches(promptLower, APP_KEYWORDS);
   const saasScore = countKeywordMatches(promptLower, SAAS_KEYWORDS);
-  const portfolioScore =
-    countKeywordMatches(promptLower, PORTFOLIO_KEYWORDS) + countPortfolioSignalBoost(promptLower);
+  const portfolioScore = portfolioKeywordScore(positivePrompt);
   const landingScore = countKeywordMatches(promptLower, LANDING_KEYWORDS);
   const blogScore = countKeywordMatches(promptLower, BLOG_KEYWORDS);
 
   // Domain evidence includes the page's subject. Positive feature scores use
   // the structural prompt passed separately above.
   const hospitalityScore = countKeywordMatches(domainPromptLower, SCAFFOLD_HOSPITALITY_KEYWORDS);
-  const strongEcommerceScore = countKeywordMatches(promptLower, STRONG_ECOMMERCE_INTENT);
-  if (hospitalityScore > 0 && strongEcommerceScore === 0) {
+  const strongEcommerceScore = countKeywordMatches(commerceText, STRONG_ECOMMERCE_INTENT);
+  if (explicitlyRequestsStorefront(positivePrompt)) {
+    ecommerceScore = Math.max(ecommerceScore, MIN_SCORE);
+  } else if (hospitalityScore > 0 && strongEcommerceScore === 0) {
     ecommerceScore = 0;
   }
 
@@ -418,11 +433,7 @@ function scaffoldStructure(prompt: string, context?: ScaffoldQueryContext) {
     return { prompt, context, subject: false, explicitPage: false };
   }
 
-  // Blank in reverse to preserve offsets, including overlapping windows.
-  let positive = featureText;
-  for (const { start, end } of exclusions.reverse()) {
-    positive = positive.slice(0, start) + " ".repeat(end - start) + positive.slice(end);
-  }
+  const positive = maskNegatedWindows(featureText, exclusions);
   // A root page's copy and domain hints can repeat the subject ("CRM").
   // Additional declared pages are independent evidence of site structure.
   const routeContext = { briefPages: pages.filter((page) => page.path && page.path !== "/") };
@@ -775,7 +786,11 @@ export async function matchScaffoldAuto(
   const appScore = countKeywordMatches(lowerScaffold, APP_KEYWORDS);
   const dashboardScore = countKeywordMatches(lowerScaffold, DASHBOARD_KEYWORDS);
   const hospitalityScore = countKeywordMatches(lowerDomainPrompt, SCAFFOLD_HOSPITALITY_KEYWORDS);
-  const strongEcommerceScore = countKeywordMatches(lowerScaffold, STRONG_ECOMMERCE_INTENT);
+  const positiveScaffold = maskNegatedWindows(lowerScaffold);
+  const commerceText = withoutStorefrontDepictions(positiveScaffold);
+  const strongEcommerceScore = countKeywordMatches(commerceText, STRONG_ECOMMERCE_INTENT);
+  const onlyDepictedStore = commerceText !== positiveScaffold &&
+    countKeywordMatches(commerceText, ECOMMERCE_KEYWORDS) === 0;
   const embedBias = readEmbedVsKeywordBias();
 
   const provisionalWebsiteAppEvidence = appScore + dashboardScore;
@@ -784,6 +799,7 @@ export async function matchScaffoldAuto(
     (result) => result.scaffold.id !== SCAFFOLD_OFF_BASELINE_ID,
   );
   const top = autoResults.find(({ scaffold }) => {
+    if (scaffold.id === "ecommerce" && onlyDepictedStore) return false;
     // A generic semantic resemblance cannot supply a workspace, store or
     // portfolio for a subject-only request. Base Next.js is also not a new
     // semantic fallback for operational apps just because it now allows App.
