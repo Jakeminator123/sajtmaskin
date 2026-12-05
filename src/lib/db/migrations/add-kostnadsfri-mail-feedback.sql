@@ -20,5 +20,14 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
     GRANT SELECT, INSERT, UPDATE ON public.kostnadsfri_mail_feedback, public.kostnadsfri_mailbox_checks TO service_role;
+    -- Table grants do not bypass RLS on vanilla Postgres. Keep the policies
+    -- in the upgrade migration, independent of db:init's general RLS pass.
+    -- DELETE stays denied by the table privileges above.
+    DROP POLICY IF EXISTS kostnadsfri_mail_feedback_backend_full_access ON public.kostnadsfri_mail_feedback;
+    CREATE POLICY kostnadsfri_mail_feedback_backend_full_access ON public.kostnadsfri_mail_feedback
+      FOR ALL TO service_role USING (true) WITH CHECK (true);
+    DROP POLICY IF EXISTS kostnadsfri_mailbox_checks_backend_full_access ON public.kostnadsfri_mailbox_checks;
+    CREATE POLICY kostnadsfri_mailbox_checks_backend_full_access ON public.kostnadsfri_mailbox_checks
+      FOR ALL TO service_role USING (true) WITH CHECK (true);
   END IF;
 END $$;
