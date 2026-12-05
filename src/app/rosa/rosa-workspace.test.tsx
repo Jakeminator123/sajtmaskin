@@ -9,7 +9,7 @@ describe("Rosa kartan och provchatten", () => {
   it("samlar flödet, Atlas och chatten på en sida och behåller skissen vid kartval", () => {
     render(<RosaWorkspace />);
     expect(screen.getAllByRole("main")).toHaveLength(1);
-    expect(screen.getByRole("heading", { name: "Sajtagenten och byggmotorn" })).toBeDefined();
+    expect(screen.getByRole("heading", { name: "Alina och byggmotorn" })).toBeDefined();
     const map = screen.getByRole("navigation", { name: "Genereringens nodträd" });
     const draft = screen.getByRole("textbox", { name: "Meddelande" });
     const send = screen.getByRole("button", { name: "Skicka" });

@@ -681,7 +681,7 @@ function dossierEnvPolicyProjection(dossiers) {
         key: envVar.key,
         required: envVar.required,
         enforcement: envVar.enforcement ?? "build",
-        mock: dossier.mock ?? "none",
+        hasDemoDescription: Boolean(dossier.demoDescription),
       })),
     )
     .sort(
@@ -722,7 +722,7 @@ function renderPolicies(entries, envPolicy, dossiers, manifest, strictSchemas) {
     (entry) =>
       `| ${code(entry.dossierId)} | ${code(entry.capability)} | ${code(entry.key)} | ${yesNo(
         entry.required,
-      )} | ${code(entry.enforcement)} | ${code(entry.mock)} |`,
+      )} | ${code(entry.enforcement)} | ${yesNo(entry.hasDemoDescription)} |`,
   );
   const previewSchema = strictSchemas.find(
     (entry) => entry.path === "docs/schemas/strict/preview-session-contract.schema.json",
@@ -768,7 +768,7 @@ function renderPolicies(entries, envPolicy, dossiers, manifest, strictSchemas) {
     "",
     "## Dossier environment enforcement",
     "",
-    "| Dossier | Capability | Key | Required | Enforcement | Demoläge |",
+    "| Dossier | Capability | Key | Required | Enforcement | Key-less description |",
     "|---|---|---|---|---|---|",
     ...dossierRows,
     "",

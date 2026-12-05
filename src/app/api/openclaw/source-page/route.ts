@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/auth/auth";
 import { withRateLimit } from "@/lib/rate-limit";
 import { validateSsrfTarget } from "@/lib/ssrf-guard";
 import { readPublicSourcePage } from "@/lib/webscraper";
+import { parseWebsiteInputUrl } from "@/lib/website-input-url";
 
 export const runtime = "nodejs";
 export const maxDuration = 25;
@@ -22,10 +23,14 @@ export async function POST(request: Request) {
         { status: body.reason === "too_large" ? 413 : 400 },
       );
     }
-    const rawUrl = body.value?.url;
-    const url = typeof rawUrl === "string" && rawUrl.length <= 2_048 ? URL.parse(rawUrl.trim()) : null;
-    if (!url || url.username || url.password || !validateSsrfTarget(url).ok) {
-      return NextResponse.json({ error: "Ange en publik http- eller https-länk." }, { status: 400 });
+    // Normalize first (adds https:// to `aftonbladet.se`), then SSRF-check
+    // the address that will actually be fetched.
+    const url = parseWebsiteInputUrl(body.value?.url);
+    if (!url || !validateSsrfTarget(url).ok) {
+      return NextResponse.json(
+        { error: "Ange en publik webbadress, till exempel aftonbladet.se." },
+        { status: 400 },
+      );
     }
     url.hash = "";
 

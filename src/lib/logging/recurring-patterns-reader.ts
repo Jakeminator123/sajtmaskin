@@ -1,22 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { RunFixPattern } from "./generation-log-writer/types";
 
 const SITE_OBSERVABILITY_DIR = path.join(process.cwd(), "logs", "site-observability");
 const SITE_LATEST_DIR = "latest";
 const FIX_PATTERNS_FILE = "fix-patterns.json";
 
-export type RunFixPattern = {
-  pattern: string;
-  occurrences: number;
-  sources: Record<string, number>;
-  files: Array<{ file: string; count: number }>;
-  latestTs: string | null;
-  example: string | null;
-};
-
 /**
- * Returns recurring failure patterns for a chat from site-observability.
- * Best-effort only: malformed/missing files return [].
+ * The only reader of `logs/site-observability/<chatId>/latest/fix-patterns.json`
+ * (written by `generation-log-writer/observability.ts`). Used by the fixer and
+ * the follow-up system prompt to avoid repeating fixes that already failed.
+ * Best-effort only: malformed/missing files or an empty chatId return [].
  */
 export function readRecurringPatternsForChat(
   chatId: string | null | undefined,

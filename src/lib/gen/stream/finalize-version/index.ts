@@ -7,6 +7,6 @@
  * to `index.ts`.
  */
 
-export type { FinalizeParams, FinalizeProgressCallback, FinalizeResult } from "./types";
+export type { FinalizeParams, FinalizeResult } from "./types";
 export { EmptyGenerationError, PartialFileOutputError } from "./errors";
 export { finalizeAndSaveVersion } from "./runner";

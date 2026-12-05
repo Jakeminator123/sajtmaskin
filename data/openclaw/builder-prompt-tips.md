@@ -1,6 +1,6 @@
-# Builder-prompt-tips (för Sajtagenten)
+# Builder-prompt-tips (för Alina)
 
-Detta är en kort guide som Sajtagenten kan citera när användaren frågar
+Detta är en kort guide som Alina kan citera när användaren frågar
 "hur ska jag prompta för X?" eller är frustrerad över att en generering
 inte gjorde rätt sak. Skriven i andra-person utan att avslöja interna
 namn på pipelines, dossier-systemet eller scaffold-matchningen.

@@ -254,7 +254,7 @@ describe("useOpenClawChat — turn ownership", () => {
       });
     });
     const answer = useOpenClawStore.getState().messages.at(-1);
-    expect(answer?.content).toBe("Byggresultat för version v3. Sajtagenten avvisade den föreslagna åtgärden.");
+    expect(answer?.content).toBe("Byggresultat för version v3. Alina avvisade den föreslagna åtgärden.");
     expect(settled).toHaveBeenLastCalledWith(expect.arrayContaining([answer]));
   });
 

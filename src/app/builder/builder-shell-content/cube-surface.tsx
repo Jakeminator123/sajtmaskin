@@ -10,7 +10,7 @@
  * | Svar | Den gemensamma tidslinjen | `MessageList` (utlopp) |
  * | Bygglogg | F3-ytorna, senaste byggets läge, filer och arbetslogg | F3-ytorna (utlopp), `CubeBuildLogFace` |
  * | Verktyg | Befogenheter, modellnivå och byggval | `CubeToolsFace` |
- * | Avatar | Sajtagenten med röst och bild | `SajtagentAvatar` (scen) |
+ * | Alina | Alina med röst och bild (id `avatar`) | `SajtagentAvatar` (scen) |
  * | Sajtkarta | Sajtens sidor; ett klick visar sidan | `CubeSitemapFace` |
  *
  * Komposern, tidslinjen och F3-ytorna är samma instanser som i chattpanelen:
@@ -84,7 +84,6 @@ export interface BuilderCubeSurfaceProps {
   conversationTogether?: boolean;
   /** Det omgivande skalets chattflik är synlig. */
   visible?: boolean;
-  onOpenAlina?: () => void;
   onShowPreview?: () => void;
   onExit: () => void;
 }
@@ -132,7 +131,6 @@ export function BuilderCubeSurface({
   conversationTogether = false,
   visible = true,
   onShowPreview,
-  onOpenAlina,
   onExit,
 }: BuilderCubeSurfaceProps) {
   const { layout, setLayout, resetLayout } = useCubeLayout();
@@ -355,9 +353,9 @@ export function BuilderCubeSurface({
         ),
       },
       avatar: {
-        label: "Avatar",
+        label: "Alina",
         icon: <Video />,
-        content: onOpenAlina ? <button type="button" className={FACE_BUTTON_CLASS} onClick={onOpenAlina}><Video /> Prata med Alina</button> : <SajtagentAvatar variant="stage" chatId={vm.chatId} />,
+        content: <SajtagentAvatar variant="stage" />,
       },
       sitemap: {
         label: "Sajtkarta",
@@ -385,7 +383,6 @@ export function BuilderCubeSurface({
       cardsMode,
       locked,
       noticesPending,
-      onOpenAlina,
       onShowPreview,
       selectedLogId,
       preview,

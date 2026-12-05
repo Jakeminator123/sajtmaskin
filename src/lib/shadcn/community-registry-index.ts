@@ -24,13 +24,9 @@ import {
 export {
   SHADCNBLOCKS_NAMESPACE,
   categoryFromCommunityName,
-  categoryLabelSv,
 } from "@/lib/shadcn/community-registry-catalog";
 export type {
   CommunityIndexItem,
-  CommunityIndexCategory,
-  CommunityIndexQuery,
-  CommunityIndexPage,
 } from "@/lib/shadcn/community-registry-catalog";
 
 const INDEX_TIMEOUT_MS = 12_000;

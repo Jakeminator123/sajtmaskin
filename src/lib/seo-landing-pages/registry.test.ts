@@ -29,9 +29,9 @@ const APP_DIR = join(process.cwd(), "src/app");
 /** Existing product first segments that landing slugs must never reuse. */
 const RESERVED_PRODUCT_FIRST_SEGMENTS = [
   "admin",
+  "alina",
   "api",
   "audits",
-  "avatar",
   "blogg",
   "builder",
   "buy-credits",
@@ -82,6 +82,8 @@ describe("SEO landing registry", () => {
       expect(existing).toContain(reserved);
       expect(SEO_LANDING_SLUGS).not.toContain(reserved);
     }
+    // Keep retired pilot URLs out of the landing-page registry too.
+    expect(SEO_LANDING_SLUGS).not.toContain("avatar");
   });
 
   it("includes only ready entries in the sitemap path helper", () => {

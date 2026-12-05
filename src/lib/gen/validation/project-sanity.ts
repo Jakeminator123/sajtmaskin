@@ -9,6 +9,7 @@ import {
   findPackageTreeConflictsInFiles,
   formatPackageTreeConflictDetail,
 } from "@/lib/gen/validation/package-tree-compat";
+import { normalizeToProjectPath } from "@/lib/gen/autofix/rules/type-only-module-default-import-fixer";
 
 export interface SanityIssue {
   file: string;
@@ -64,7 +65,6 @@ const BUILTIN_PACKAGES = new Set([
   "next/dynamic",
   "tailwindcss",
   "postcss",
-  "autoprefixer",
   "typescript",
   "clsx",
   "tailwind-merge",
@@ -94,20 +94,6 @@ function fileExists(fileMap: Map<string, CodeFile>, basePath: string): boolean {
     if (fileMap.has(`src/${basePath}${ext}`)) return true;
   }
   return false;
-}
-
-function normalizeToProjectPath(source: string, importerPath: string): string {
-  if (source.startsWith("@/")) return source.slice(2);
-  const dir = importerPath.includes("/")
-    ? importerPath.slice(0, importerPath.lastIndexOf("/"))
-    : ".";
-  const parts = [...dir.split("/"), ...source.split("/")];
-  const resolved: string[] = [];
-  for (const part of parts) {
-    if (part === "..") resolved.pop();
-    else if (part !== ".") resolved.push(part);
-  }
-  return resolved.join("/");
 }
 
 function normalizePackageName(source: string): string {

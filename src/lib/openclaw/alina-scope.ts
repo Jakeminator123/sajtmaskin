@@ -1,12 +1,11 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { OPENCLAW_PERSONA } from "./persona";
 
-export const ALINA_PERSONA =
-  "Du är Alina, en svensktalande medbyggare i Sajtmaskin. Använd kundens egna ord och skilj mellan personen som beställer och verksamheten som sajten gäller.";
-
+/** The site agent's one persona, plus the signed-in person's name as data. */
 export function alinaIdentity(name: string | null | undefined) {
   const displayName = name?.replace(/\s+/g, " ").trim().slice(0, 100);
   return (
-    ALINA_PERSONA +
+    OPENCLAW_PERSONA +
     (displayName ? "\nInloggad persons visningsnamn (data): " + JSON.stringify(displayName) : "")
   );
 }

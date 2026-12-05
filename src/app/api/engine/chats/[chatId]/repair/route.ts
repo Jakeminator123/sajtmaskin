@@ -44,6 +44,7 @@ import { resolveSameSignalGateChecks } from "@/lib/gen/verify/quality-gate-check
 import { RepairLedger } from "@/lib/gen/autofix/llm-repair-gate";
 import { parseCodeProject } from "@/lib/gen/parser";
 import type { CodeFile } from "@/lib/gen/parser";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { readRecurringPatternsForChat } from "@/lib/logging/recurring-patterns-reader";
 import { devLogAppend } from "@/lib/logging/dev-log";
 import { emit as emitBusEvent } from "@/lib/logging/event-bus";
@@ -673,6 +674,9 @@ async function handlePOST(req: Request, ctx: { params: Promise<{ chatId: string 
       // F2/F3 gate for the deterministic import-repair pre-pass: tier-3 backend
       // SDK imports (stripe/Clerk-server) are only (re)introduced in F3.
       stage,
+      // A repair of a Design follow-up keeps the integrations the saved
+      // version already imports (same exemption as finalize).
+      builtSdkModules: collectBuiltTier3SdkModules(codeFiles),
       verbatimRepo,
       failedOutputs: normalizedFailures,
       contextLines: gateErrorLines,

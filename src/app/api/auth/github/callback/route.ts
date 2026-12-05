@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/auth";
 import {
+  applyOAuthSecurityHeaders,
   clearOAuthFlowCookie,
   parseOAuthState,
   relayOAuthCallbackIfNeeded,
@@ -40,12 +41,6 @@ function redirectWithGitHubError(
   return NextResponse.redirect(errorUrl);
 }
 
-function withOAuthSecurityHeaders(response: NextResponse): NextResponse {
-  response.headers.set("Cache-Control", "no-store");
-  response.headers.set("Referrer-Policy", "no-referrer");
-  return response;
-}
-
 function finishOAuthResponse(
   response: NextResponse,
   request: NextRequest,
@@ -54,7 +49,7 @@ function finishOAuthResponse(
   if (consumeCookie) {
     clearOAuthFlowCookie(response, "github", request);
   }
-  return withOAuthSecurityHeaders(response);
+  return applyOAuthSecurityHeaders(response);
 }
 
 /**
@@ -74,7 +69,7 @@ export async function GET(request: NextRequest) {
   if (!parsed.ok) {
     console.warn("[GitHub OAuth] Rejected OAuth state:", parsed.reason);
     if (parsed.reason === "state_origin_not_allowed") {
-      return withOAuthSecurityHeaders(
+      return applyOAuthSecurityHeaders(
         NextResponse.json(
           { success: false, error: "Otillåten origin för OAuth" },
           { status: 400 },

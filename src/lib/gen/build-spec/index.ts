@@ -13,16 +13,11 @@
 export { isShellPageContent } from "./types";
 export type {
   BuildSpec,
-  BuildSpecCapabilityFlags,
-  BuildSpecChangeScope,
   BuildSpecComplexityHint,
   BuildSpecContextPolicy,
-  BuildSpecGenerationMode,
   PreviewLifecycleStage,
   BuildSpecQualityTarget,
-  BuildSpecTokenBudgets,
   BuildSpecVerificationPolicy,
-  RouteRealizationPolicy,
 } from "./types";
 
 export { deriveFollowUpContextPolicy } from "./policy-inference";

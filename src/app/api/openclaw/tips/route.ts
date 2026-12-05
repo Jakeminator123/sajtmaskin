@@ -32,7 +32,7 @@ const DEFAULT_UI_SURFACES = [
   "den genererade sidan/koden",
 ];
 
-const TIPS_SYSTEM_PROMPT = `Du är Sajtagenten i Sajtmaskin. Du ger KORTA, konkreta och handlingsbara tips i buildern.
+const TIPS_SYSTEM_PROMPT = `Du är Alina, sajtagenten i Sajtmaskin. Du ger KORTA, konkreta och handlingsbara tips i buildern.
 
 Regler:
 - Svara alltid på svenska.

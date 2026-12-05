@@ -5,6 +5,7 @@ import { ArrowRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { PublicAnalysReport } from "@/lib/audit/public-report";
+import { parseWebsiteInputUrl } from "@/lib/website-input-url";
 import { AnalysReport } from "./analys-report";
 
 type AnalysToolProps = {
@@ -37,13 +38,8 @@ const PROGRESS_STEPS = [
  */
 function localUrlProblem(value: string): string | null {
   if (/\s/.test(value)) return "Webbadressen får inte innehålla mellanslag.";
-  const withProtocol = /^https?:\/\//i.test(value) ? value : `https://${value}`;
-  let parsed: URL;
-  try {
-    parsed = new URL(withProtocol);
-  } catch {
-    return "Det där ser inte ut som en webbadress. Exempel: ertforetag.se";
-  }
+  const parsed = parseWebsiteInputUrl(value);
+  if (!parsed) return "Det där ser inte ut som en webbadress. Exempel: ertforetag.se";
   const host = parsed.hostname.toLowerCase();
   if (!host.includes(".") || host.endsWith(".")) {
     return "Ange en fullständig domän, till exempel ertforetag.se";

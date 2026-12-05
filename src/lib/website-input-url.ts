@@ -21,3 +21,21 @@ export function normalizeWebsiteInputUrl(value: string): string {
   }
   return parsed.toString();
 }
+
+/** Longest address a request handler parses. */
+export const WEBSITE_INPUT_URL_MAX_LENGTH = 2_048;
+
+/**
+ * Non-throwing form for request handlers and click handlers: the normalized
+ * URL, or null for anything `normalizeWebsiteInputUrl` rejects. Run it BEFORE
+ * the SSRF check so `aftonbladet.se` and `https://aftonbladet.se` are judged
+ * as the same destination.
+ */
+export function parseWebsiteInputUrl(value: unknown): URL | null {
+  if (typeof value !== "string" || value.length > WEBSITE_INPUT_URL_MAX_LENGTH) return null;
+  try {
+    return new URL(normalizeWebsiteInputUrl(value));
+  } catch {
+    return null;
+  }
+}

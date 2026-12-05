@@ -269,11 +269,6 @@ export type IntegrationSseSignal = {
   sourceEvent?: string | null;
 };
 
-export type DesignTokenSummary = {
-  source: string;
-  tokens: Array<{ name: string; value: string }>;
-};
-
 export type PreviewBuildErrorPayload = {
   stage: string;
   message: string;
