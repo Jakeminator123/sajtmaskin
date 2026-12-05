@@ -41,6 +41,35 @@ describe("matchScaffold", () => {
     mockedSearchScaffoldsWithDiagnostics.mockReset();
   });
 
+  it.each([
+    ["Create a visual storefront for handmade ceramics.", "ecommerce"],
+    ["Skapa en visuell nätbutik för handblåst glas.", "ecommerce"],
+    ["Build a webshop for spare bicycle parts.", "ecommerce"],
+    ["Create an editorial gallery of concert photos.", "portfolio"],
+    ["Bygg en kurerad utställning med foton från fjällen.", "portfolio"],
+    ["Create a portfolio for a photographer with photos of a storefront.", "portfolio"],
+    ["Show some photos, without a curated gallery.", "landing-page"],
+    ["Create a visual page with images for a news story.", "landing-page"],
+  ])("selects the requested site for %s", async (prompt, expected) => {
+    expect(matchScaffold(prompt, "website")?.id).toBe(expected);
+    const selection = await matchScaffoldAuto(prompt, "website", {
+      useEmbeddings: false, capabilities: inferCapabilities(prompt),
+    });
+    expect(selection.scaffold?.id).toBe(expected);
+  });
+
+  it.each([
+    "Build a website about an online store.",
+    "Create a simple site without an online store.",
+    "Do not create a visual storefront for ceramics.",
+  ])("keeps a subject or an excluded store out of the ecommerce scaffold for %s", async (prompt) => {
+    expect(matchScaffold(prompt, "website")?.id).not.toBe("ecommerce");
+    const selection = await matchScaffoldAuto(prompt, "website", {
+      useEmbeddings: false, capabilities: inferCapabilities(prompt),
+    });
+    expect(selection.scaffold?.id).not.toBe("ecommerce");
+  });
+
   it("prefers portfolio for photography gallery prompts with strong visual direction", () => {
     const prompt =
       "Skapa en vacker och harmonisk hemsida för en fotostudio med sex fotografier från Palma och en separat Gallery-sida.";

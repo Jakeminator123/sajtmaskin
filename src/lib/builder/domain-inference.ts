@@ -71,7 +71,7 @@ export function inferSiteTypeHintFromDomain(prompt: string): string | null {
 const STOREFRONT = String.raw`(?:webb?shop|webbutik|nätbutik|näthandel|e-?handel|e-?commerce(?:\s+(?:site|store|website))?|storefront|online\s+(?:store|shop))`;
 const PURCHASE_SURFACE = String.raw`(?:${STOREFRONT}|cart|varukorg(?:en)?|kundvagn(?:en)?|checkout|kassa(?:n)?)`;
 const STOREFRONT_ORDERS = [
-  uWordRegex(String.raw`(?:bygg(?:a)?|skapa|starta|gör|lägg(?:\s+nu)?\s+till|behöver|vill ha|build|create|start|make|add|need|want|show|visa)\s+(?:(?:en|ett|a|an|the|my|our|vår|min|ny|new|enkel|simple|fungerande|working)\s+){0,4}${PURCHASE_SURFACE}`),
+  uWordRegex(String.raw`(?:bygg(?:a)?|skapa|starta|gör|lägg(?:\s+nu)?\s+till|behöver|vill ha|build|create|start|make|add|need|want|show|visa)\s+(?:(?:en|ett|a|an|the|my|our|vår|min|ny|new|enkel|simple|visuell|visual|fungerande|working)\s+){0,4}${PURCHASE_SURFACE}`),
   uWordRegex(String.raw`(?:inklusive|including|med|with)\s+(?:(?:en|a|the|fungerande|working)\s+){0,3}(?:${STOREFRONT}|varukorg|shopping\s+cart|checkout)`),
   new RegExp(String.raw`^\s*(?:(?:en|a|an)\s+)?${STOREFRONT}(?:\s+(?:för|for)\s+[^.!?]+)?[.!?]?\s*$`, "iu"),
 ];
