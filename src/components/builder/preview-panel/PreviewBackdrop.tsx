@@ -181,7 +181,7 @@ export function PreviewBackdrop({ motion }: PreviewBackdropProps) {
       </div>
 
       {/*
-        Nederkant vänster, inte höger: Sajtagentens launcher ligger
+        Nederkant vänster, inte höger: Alinas launcher ligger
         `fixed … sm:right-6 sm:bottom-6 z-50` och skulle annars täcka den här
         kontrollen i buildern (observerat i preview-deployen för PR #1387).
       */}

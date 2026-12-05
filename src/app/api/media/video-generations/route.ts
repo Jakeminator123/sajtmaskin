@@ -26,7 +26,10 @@ export async function GET(request: NextRequest) {
     const project = projectIdSchema.safeParse(request.nextUrl.searchParams.get("projectId"));
     if (!project.success) return videoJson({ error: "Välj en giltig sajt." }, 400);
     await requireMediaUploadProject(userId, project.data);
-    const enabled = Boolean(getVideoGenerationCredentials());
+    const credentials = getVideoGenerationCredentials((missing) => {
+      console.warn("[VideoGeneration] disabled", { missing });
+    });
+    const enabled = Boolean(credentials);
     const [price, jobs] = await Promise.all([
       getVideoGenerationPrice(),
       enabled || await hasVideoGenerationStorage() ? listVideoGenerationJobs(userId, project.data) : [],

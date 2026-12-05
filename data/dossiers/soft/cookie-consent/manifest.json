@@ -1,0 +1,47 @@
+{
+  "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
+  "id": "cookie-consent",
+  "label": "Cookie-samtycke",
+  "capability": "cookie-consent",
+  "codeFidelity": "rewritable",
+  "complexity": "simple",
+  "defaultForCapability": true,
+  "summary": "Cookie consent banner with equal accept/reject buttons, per-category choices (statistics, marketing) and a footer control to change the answer. The answer is stored in the visitor's browser only. ConsentGate and useConsent() keep analytics, pixels and third-party embeds from loading until the visitor has said yes. No packages, no external service. Only for customers who explicitly ask for a cookie banner or consent handling.",
+  "summarySv": "Visar en cookie-ruta där besökaren kan godkänna, neka eller välja kategori, och en länk i sidfoten för att ändra sig. Statistik och inbäddat innehåll från andra tjänster laddas först efter ett ja. Svaret sparas bara i besökarens webbläsare. Välj det när sajten använder cookies som kräver samtycke.",
+  "envVars": [],
+  "dependencies": [],
+  "files": [
+    {
+      "path": "components/cookie-consent.tsx",
+      "role": "client"
+    },
+    {
+      "path": "components/cookie-consent-store.ts",
+      "role": "client",
+      "injectionMode": "verbatim"
+    }
+  ],
+  "exposes": [
+    {
+      "name": "CookieConsent",
+      "type": "component",
+      "import": "@/components/cookie-consent"
+    },
+    {
+      "name": "ConsentGate",
+      "type": "component",
+      "import": "@/components/cookie-consent"
+    },
+    {
+      "name": "CookieSettingsButton",
+      "type": "component",
+      "import": "@/components/cookie-consent"
+    },
+    {
+      "name": "useConsent",
+      "type": "hook",
+      "import": "@/components/cookie-consent-store"
+    }
+  ],
+  "lastVerified": "2026-12-03"
+}

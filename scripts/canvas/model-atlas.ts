@@ -37,7 +37,7 @@ const blueprintFile = "infra/openclaw/render.yaml";
 const phaseFile = "src/lib/models/phase-routing.ts";
 const readerFile = "src/lib/openclaw/read-task.ts";
 const layers = [
-  ["chat", "Sajtagenten"],
+  ["chat", "Alina"],
   ["build", "Byggmotorn"],
   ["quality", "Kvalitet"],
   ["research", "Analys"],
@@ -83,7 +83,7 @@ const descriptions: Record<string, Description> = {
   manual_repair_route_llm: [
     "quality",
     "Reparera på begäran",
-    "Försöker laga en version när du eller Sajtagenten begär reparation.",
+    "Försöker laga en version när du eller Alina begär reparation.",
   ],
   server_verify_repair_llm: [
     "quality",
@@ -474,7 +474,7 @@ function extraTasks(root: string, workloads: Workload[]): Task[] {
       "edit-file",
       "chat",
       "Verkställa en snabbändring",
-      "Sajtagenten kan föreslå att text ersätts, en tillåten fil skapas eller en fil tas bort. När du gett medgivande tillämpar Buildern ändringen på rätt version med vanlig kod.",
+      "Alina kan föreslå att text ersätts, en tillåten fil skapas eller en fil tas bort. När du gett medgivande tillämpar Buildern ändringen på rätt version med vanlig kod.",
       "src/lib/gen/quick-edit/apply.ts",
     ],
     [
@@ -494,15 +494,15 @@ function extraTasks(root: string, workloads: Workload[]): Task[] {
     [
       "avatar",
       "chat",
-      "Framföra svaret med D-ID",
-      "Avatarens röst och ansikte framför Sajtagentens befintliga svar.",
-      "src/components/avatar/did-openclaw-bridge.tsx",
+      "Framföra svaret med Alina",
+      "Alinas röst och ansikte framför hennes befintliga svar i buildern, på byggkubens Alina-sida eller ovanför inmatningen. Kräver Alinas talserver.",
+      "src/components/builder/chat/sajtagent/SajtagentAvatar.tsx",
     ],
     [
       "alina-call",
       "chat",
       "Chatta med Alina",
-      "På /alina/chatt visar Alina Sajtagentens svar. Bild och röst beror på Alinas rösttjänst. Samtalsknappen på /demo/builder öppnar ett simulerat samtal.",
+      "På /alina/chatt svarar Alina med bild och röst när Alinas rösttjänst finns. Samtalsknappen på /demo/builder öppnar ett simulerat samtal utan Alina.",
       "src/app/alina/chatt/page.tsx",
     ],
     [

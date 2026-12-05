@@ -28,6 +28,8 @@ Scaffoldets och variantens `optionalDossierIds` refererar till befintliga poster
 
 Per scaffold finns en eller flera variants med design-axes (label, description, keywords, fontPairings, signatureMotif, themeTokens, promptHints, colorMode, default).
 
+**Look som bas (`lookId`, valfritt, 2026-12-03):** en variant får peka på ett look ur `src/lib/builder/design-looks.ts`. Registret fyller då de theme tokens varianten saknar ur lookens palett för variantens `colorMode` (ljus för `either`) samt lookens radie; variantens egna tokens vinner alltid, och en textfärg som ärvs ovanpå en egen yta väljs om mot den ytan (`variant-look.ts`). Använd det för varianter som bara låser ett par signaturfärger. Typsnitt och stildirektiv ärvs inte, och ett look som användaren väljer i Byggval går före alltihop. `variant-integrity.test.ts` kräver komplett palett och WCAG AA för varje variant med `lookId`.
+
 **Sedan 2026-04-17 (Val A genomförd):** fälten `styleRules`, `sectionInventory`, `avoidPatterns`, `worldClassRubric` är borttagna ur `ScaffoldVariant`-typen och alla variant-JSON-filer. Variants levererar nu enbart **högsignal design-axes**. Generic regelmotor-genererat brus är borta från prompten.
 
 **Variant-kvalitet:** `corporate-grid` (landing-page) och `base-nextjs`-varianterna är handredigerade referenser.

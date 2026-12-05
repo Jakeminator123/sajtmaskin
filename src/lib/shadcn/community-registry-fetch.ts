@@ -18,7 +18,7 @@ import type { ShadcnRegistryItem } from "@/lib/shadcn/registry-types";
 import {
   REGISTRY_DESCRIPTORS,
   buildRegistryItemUrl,
-  getRegistryDescriptor,
+  getAvailableRegistryDescriptor,
   type RegistryDescriptor,
 } from "@/lib/shadcn/registry-descriptors";
 
@@ -127,7 +127,8 @@ export async function readRegistryItemSource(
   name: string,
   init: RequestInit = {},
 ): Promise<ShadcnRegistryItem | null> {
-  const descriptor = getRegistryDescriptor(namespace);
+  // Licence gate: a preview-only registry is an unknown registry in production.
+  const descriptor = getAvailableRegistryDescriptor(namespace);
   if (!descriptor || !ITEM_NAME.test(name)) return null;
   if (descriptor.source === "in-process") return buildRegistryItem(name);
   const request = buildCommunityRegistryRequest(buildRegistryItemUrl(descriptor, name), {

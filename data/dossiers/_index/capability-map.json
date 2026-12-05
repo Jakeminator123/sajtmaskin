@@ -1,6 +1,6 @@
 {
   "$comment": "Generated tooling projection from the validated runtime registry: dossier facts, capability → dossier ids, presentation groups from src/lib/builder/dossier-groups.ts, Swedish labels from src/lib/builder/dossier-axes.ts, the key-less description policy from validate-manifest.ts, and the F2 integration-mute from src/lib/gen/dossiers/f2-mute.ts#getF2MutedIntegrationCapabilities. Regenerated automatically by backoffice/pages/dossiers.py on source drift, explicitly with `npm run dossiers:capability-map:write`, and CI-gated by `npm run dossiers:capability-map:check`. Runtime walks data/dossiers/{hard,soft}/ directly; this file is not a runtime owner. Do not hand-edit.",
-  "generatedAt": "2026-12-03T03:06:01.987Z",
+  "generatedAt": "2026-12-03T07:18:23.744Z",
   "capabilities": {
     "ai-chat": [
       "openai-chat"
@@ -8,6 +8,11 @@
     "analytics": [
       "vercel-analytics",
       "visitor-counter"
+    ],
+    "animated-logo": [
+      "animated-logo-lottie",
+      "animated-logo-rive",
+      "animated-logo-svg"
     ],
     "auth": [
       "clerk-auth",
@@ -30,6 +35,9 @@
     ],
     "content-comparison": [
       "content-comparison"
+    ],
+    "cookie-consent": [
+      "cookie-consent"
     ],
     "dashboard-charts": [
       "dashboard-charts"
@@ -173,6 +181,7 @@
     "interactive": {
       "label": "Interaktivt & 3D",
       "capabilities": [
+        "animated-logo",
         "dashboard-charts",
         "interactive-game",
         "motion",
@@ -188,7 +197,8 @@
     "ops": {
       "label": "Drift & mätning",
       "capabilities": [
-        "analytics"
+        "analytics",
+        "cookie-consent"
       ]
     },
     "other": {
@@ -795,6 +805,111 @@
       }
     },
     {
+      "id": "animated-logo-lottie",
+      "label": "Animerad logotyp — Lottie",
+      "class": "soft",
+      "capability": "animated-logo",
+      "providers": [],
+      "defaultForCapability": false,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [
+        "@lottiefiles/dotlottie-react"
+      ],
+      "summarySv": "Spelar upp er egen Lottie-animation som logotyp. Visar den vanliga logotypen för besökare som har valt minskad rörelse och om animationen inte kan laddas. Välj det när ni har en färdig Lottie-fil.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-03",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "animated-logo-rive",
+      "label": "Animerad logotyp — Rive",
+      "class": "soft",
+      "capability": "animated-logo",
+      "providers": [],
+      "defaultForCapability": false,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [
+        "@rive-app/react-canvas"
+      ],
+      "summarySv": "Spelar upp er egen Rive-animation som logotyp, även interaktiva som reagerar på muspekaren. Visar den vanliga logotypen för besökare som har valt minskad rörelse och om animationen inte kan laddas. Välj det när ni har en färdig Rive-fil.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-03",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "animated-logo-svg",
+      "label": "Animerad logotyp — SVG",
+      "class": "soft",
+      "capability": "animated-logo",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 1
+      },
+      "dependencies": [
+        "framer-motion"
+      ],
+      "summarySv": "Gör logotypen levande när sidan laddas: linjerna ritas upp en i taget eller så tonar logotypen mjukt in. Spelas en gång och visas stilla för besökare som har valt minskad rörelse. Kräver inga extra paket. Välj det när du vill ha en animerad logotyp och inte har en färdig animationsfil.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-03",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
       "id": "before-after-slider",
       "label": "Före/efter-bildjämförelse",
       "class": "soft",
@@ -882,6 +997,39 @@
       "summarySv": "Jämför två erbjudanden, versioner, arbetsprover eller konfigureringar utan att dölja information på mobil.",
       "verificationStatus": "accepted",
       "lastVerified": "2026-12-02",
+      "f2Disposition": "available",
+      "f2Reason": "available",
+      "buildServerRequirement": false,
+      "buildServerReasons": [],
+      "labelsSv": {
+        "class": {
+          "label": "Fristående",
+          "hint": "Har ingen deklarerad extern provider eller hemlig nyckel. Kan använda npm-paket, lokala filer och publika nyckelfria resurser."
+        },
+        "requiresF3": {
+          "label": "Klar utan extra bygge",
+          "hint": "Fungerar färdigt redan i designläget — ingen \"Bygg integrationer\"-runda behövs."
+        }
+      }
+    },
+    {
+      "id": "cookie-consent",
+      "label": "Cookie-samtycke",
+      "class": "soft",
+      "capability": "cookie-consent",
+      "providers": [],
+      "defaultForCapability": true,
+      "demoDescription": null,
+      "envVars": [],
+      "configInputs": [],
+      "providerSetup": [],
+      "fileRoles": {
+        "client": 2
+      },
+      "dependencies": [],
+      "summarySv": "Visar en cookie-ruta där besökaren kan godkänna, neka eller välja kategori, och en länk i sidfoten för att ändra sig. Statistik och inbäddat innehåll från andra tjänster laddas först efter ett ja. Svaret sparas bara i besökarens webbläsare. Välj det när sajten använder cookies som kräver samtycke.",
+      "verificationStatus": "accepted",
+      "lastVerified": "2026-12-03",
       "f2Disposition": "available",
       "f2Reason": "available",
       "buildServerRequirement": false,
@@ -1741,9 +1889,13 @@
     "data/dossiers/hard/vercel-analytics/manifest.json": "f94eaa5d3dc8bdb9ea55d094b7dc97afa555efae9c5593c3f9b19532da45017c",
     "data/dossiers/hard/vercel-blob-media/manifest.json": "1b0a984ba76ac84442073a290c6f6650eb36874395786268efeb0528b70dc5f4",
     "data/dossiers/hard/visitor-counter/manifest.json": "3591e5a12a9189c77c0a87018dc082aa3971ff3eaa05cd62d517ef41ab15c736",
+    "data/dossiers/soft/animated-logo-lottie/manifest.json": "450f7669957e48b04dc4d5078aef3cdaf363ae3e080040089d0a15b9800538f8",
+    "data/dossiers/soft/animated-logo-rive/manifest.json": "472375d6e4d9db97530ad429ed419a65036291b4d6bcddb751e5c28db71dbcae",
+    "data/dossiers/soft/animated-logo-svg/manifest.json": "43c9da56d6e4e925d2ff3100683a12ca5277ef477f7ea53444f6a27aeeb3d833",
     "data/dossiers/soft/before-after-slider/manifest.json": "20e8fee6a000c799c352f0bedb193cfdf3c54f204976a67b74a70cc7c237add5",
     "data/dossiers/soft/cmdk-command-palette/manifest.json": "f199ee6dfacebc40193ee48324c77c488048b78a197d848394176e1cfbbd5f99",
     "data/dossiers/soft/content-comparison/manifest.json": "2f9bcda53b9f32ad6cd1337b25c002e943ee779628be89bf262bad9acd71ea1e",
+    "data/dossiers/soft/cookie-consent/manifest.json": "323805566fdb10fe75138571c37b11b48bf993ceee14468e67159e5f1af907b3",
     "data/dossiers/soft/dashboard-charts/manifest.json": "89d3fc24bae7a3b1afdeb13a74b88d25fac9ce6264341d9192167708d394663d",
     "data/dossiers/soft/data-table/manifest.json": "b4fd1744cf271142ba7593e3500109505c9014b5b25ea5c68c693b3c1ecfb628",
     "data/dossiers/soft/embla-carousel/manifest.json": "d016ba15b9f322656c283d37d48407a21c3308030416e485518874d8da0da520",
@@ -1770,7 +1922,7 @@
     "docs/schemas/strict/dossier.schema.json": "2d6ed35d935abaf0f39a1655793498709826d1f11dc8ccb8a951d98adacbb1b2",
     "scripts/dossiers/regenerate-capability-map.ts": "1578bb4b1b44676695c5a7d6182eac63ec7fd304046597a6e8ebacb2f78dd6e0",
     "src/lib/builder/dossier-axes.ts": "ad0b8292be89484f57b04391789ce3216062f1db74c8492496776513547f3146",
-    "src/lib/builder/dossier-groups.ts": "f9ebfc43db4cfa234f07c4474ebb7e9851966a82f34bb0fd7836ed40a50b9832",
+    "src/lib/builder/dossier-groups.ts": "65b5c83d5849fff7ab60f9eea1a3fea4cb3557f3c5f7c7cbe4a1b7a4ede0d1f1",
     "src/lib/gen/dossiers/f2-mute.ts": "24cd69cade2b3ef53c3c74abb55817e47adc8df06b59d99475b643645f00a903",
     "src/lib/gen/dossiers/output-path.ts": "b0f9a7107577b3fa083cda16e8f9d0d85277f38c6d95e4ba333dedbb90e62f9f",
     "src/lib/gen/dossiers/registry.ts": "135a894223aa5eadbf6f86cd9760e4038ff7c53395a92089e859d7d046ac24e4",

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeWebsiteInputUrl } from "./website-input-url";
+import { normalizeWebsiteInputUrl, parseWebsiteInputUrl } from "./website-input-url";
 
 describe("normalizeWebsiteInputUrl", () => {
   it.each([
@@ -37,4 +37,32 @@ describe("normalizeWebsiteInputUrl", () => {
       expect(() => normalizeWebsiteInputUrl(input)).toThrow();
     },
   );
+});
+
+describe("parseWebsiteInputUrl", () => {
+  it.each([
+    ["aftonbladet.se", "https://aftonbladet.se/"],
+    ["www.aftonbladet.se", "https://www.aftonbladet.se/"],
+    ["AFTONBLADET.SE/nyheter", "https://aftonbladet.se/nyheter"],
+    ["https://aftonbladet.se", "https://aftonbladet.se/"],
+  ])("returns %s as %s", (input, expected) => {
+    expect(parseWebsiteInputUrl(input)?.href).toBe(expected);
+  });
+
+  it.each([
+    "ftp://aftonbladet.se",
+    "javascript:alert(1)",
+    "user:pw@aftonbladet.se",
+    "https://user:pw@aftonbladet.se",
+    "",
+    "inte en adress",
+  ])("returns null instead of throwing for %s", (input) => {
+    expect(parseWebsiteInputUrl(input)).toBeNull();
+  });
+
+  it("returns null for non-strings and over-long input", () => {
+    expect(parseWebsiteInputUrl(undefined)).toBeNull();
+    expect(parseWebsiteInputUrl(42)).toBeNull();
+    expect(parseWebsiteInputUrl(`aftonbladet.se/${"a".repeat(2_048)}`)).toBeNull();
+  });
 });

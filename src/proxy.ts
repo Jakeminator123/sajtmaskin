@@ -21,9 +21,6 @@ import { PERMISSIONS_POLICY } from "@/lib/security/permissions-policy";
 
 const ADMIN_PREFIX = "/admin";
 
-/** Interna testytor utanför /admin som bara admin ska nå (D-ID-piloten). */
-const ADMIN_ONLY_PATHS = new Set(["/avatar"]);
-
 const AUTH_REQUIRED_PATHS = new Set(["/projects", "/buy-credits", "/konto"]);
 
 /**
@@ -45,7 +42,6 @@ function isApiRoute(pathname: string): boolean {
 }
 
 function needsAdminAuth(pathname: string): boolean {
-  if (ADMIN_ONLY_PATHS.has(pathname)) return true;
   return pathname === ADMIN_PREFIX || pathname.startsWith(`${ADMIN_PREFIX}/`);
 }
 
@@ -53,8 +49,6 @@ function needsUserAuth(pathname: string): boolean {
   if (AUTH_REQUIRED_PATHS.has(pathname)) return true;
   return AUTH_REQUIRED_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
-
-const DID_EMBED_HOSTS = ["https://agent.d-id.com", "https://d-id.com", "https://*.d-id.com", "https://studio.d-id.com"];
 
 // Vercel Toolbar / Vercel Live (preview overlays, comments, feedback) load assets
 // from vercel.live, Pusher (realtime channel) and Vercel's CDN. Without these on
@@ -117,10 +111,6 @@ const OPENAI_ADS_CONNECT_HOSTS = [
 ] as const;
 const OPENAI_ADS_IMG_HOSTS = ["https://bzr.openai.com"] as const;
 
-function isAvatarRoute(pathname: string): boolean {
-  return pathname === "/avatar";
-}
-
 function getTier2PreviewHostCspSources(): string[] {
   // M03: per-chat preview origins are framed regardless of the host's mode, so
   // flipping PREVIEW_HOST_ORIGIN_MODE never depends on a new app deploy.
@@ -155,7 +145,6 @@ function getTier2PreviewHostCspSources(): string[] {
 
 function buildCspPolicy(pathname: string, nonce: string): string {
   const isDev = process.env.NODE_ENV !== "production";
-  const allowDidEmbed = isAvatarRoute(pathname);
   const tier2PreviewHosts = getTier2PreviewHostCspSources();
 
   if (pathname.startsWith("/api/preview-render")) {
@@ -218,22 +207,11 @@ function buildCspPolicy(pathname: string, nonce: string): string {
   const mediaSrc = [`'self'`, "blob:", ...VERCEL_BLOB_MEDIA_HOSTS];
   const workerSrc = [`'self'`, "blob:"];
 
-  // D-ID SDK (bundled npm) needs connect-src for WebRTC signaling on any page
-  connectSrc.push("https://*.d-id.com", "https://d-id.com");
-
   // Mixpanel analytics egress (see THIRD_PARTY_HOSTS)
   connectSrc.push(...THIRD_PARTY_HOSTS.connect);
 
   // Google Maps JS bootstrap, runtime chunks and Places requests.
   connectSrc.push(...GOOGLE_MAPS_HOSTS);
-
-  if (allowDidEmbed) {
-    scriptSrc.push(...DID_EMBED_HOSTS);
-    frameSrc.push(...DID_EMBED_HOSTS);
-    connectSrc.push(...DID_EMBED_HOSTS);
-    mediaSrc.push("data:", ...DID_EMBED_HOSTS);
-    workerSrc.push(...DID_EMBED_HOSTS);
-  }
 
   if (isDev) {
     // Turbopack and Vercel's local analytics debug script trip CSP in dev.
@@ -275,7 +253,7 @@ function addSecurityHeaders(
   }
 
   // Keep CSP report-only unless CSP_ENFORCE=true. Enforcing needs a clean
-  // report window: nonce + GTM/Ads/Mixpanel/Maps/D-ID/Vercel Live still
+  // report window: nonce + GTM/Ads/Mixpanel/Maps/Vercel Live still
   // show inspector issues. Do not flip this in a perf PR.
   const policy = buildCspPolicy(pathname, nonce);
   if (enforceCsp) {
@@ -366,7 +344,7 @@ export async function proxy(request: NextRequest) {
   }
 
   // ---- Page auth redirects ----
-  const privateAlinaAsset = pathname.startsWith("/video/aida/presenter-v2/") &&
+  const privateAlinaAsset = pathname.startsWith("/video/alina/presenter-v2/") &&
     !(process.env.NODE_ENV === "development" && ["127.0.0.1", "localhost", "[::1]"].includes(hostname));
   if (privateAlinaAsset || needsAdminAuth(pathname) || needsUserAuth(pathname)) {
     const token = getTokenFromRequestEdge(request);
@@ -429,7 +407,7 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/video/aida/presenter-v2/:path*",
+    "/video/alina/presenter-v2/:path*",
     "/((?!_next/static|_next/image|favicon\\.ico|icons|images|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };

@@ -6,7 +6,7 @@ import ts from "typescript";
 import { expect, it, vi } from "vitest";
 
 function sceneFunctions(...names: string[]) {
-  const source = readFileSync(path.join(process.cwd(), "public/video/aida/presenter-v2/SCEN/studio.js"), "utf8");
+  const source = readFileSync(path.join(process.cwd(), "public/video/alina/presenter-v2/SCEN/studio.js"), "utf8");
   const parsed = ts.createSourceFile("studio.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   // Execute the shipped request and queue functions, with only scene/media effects stubbed.
   return names.map(name => {

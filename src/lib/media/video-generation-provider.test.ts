@@ -53,6 +53,11 @@ describe("Runway video provider", () => {
     );
   });
 
+  it.each(["CANCELLED", "CANCELED"])("normalizes the provider status %s for the worker", async (status) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ status })));
+    await expect(getRunwayVideoTask("test-secret", taskId)).resolves.toEqual({ status: "CANCELED" });
+  });
+
   it("reads a successful result by its persisted provider ID", async () => {
     const request = vi.fn().mockResolvedValue(Response.json({ status: "SUCCEEDED", output: [assetUrl] }));
     vi.stubGlobal("fetch", request);

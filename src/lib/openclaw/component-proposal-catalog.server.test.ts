@@ -13,6 +13,17 @@ describe("createComponentCatalog", () => {
     expect([...declared, OFFICIAL_REGISTRY].sort()).toEqual([...COMPONENT_PROPOSAL_NAMESPACES].sort());
   });
 
+  it.each(["preview", "production"] as const)("reads preview-only examples according to %s", async (environment) => {
+    vi.stubEnv("VERCEL_ENV", environment);
+    const catalog = createComponentCatalog();
+    for (const id of [
+      "@klarhimmel/contact-booking",
+      "@weinc/chalkboard-cafe-menu-where-a-felt-eraser-wipes-the-prices-and-chalk-writes-new-ones",
+    ]) {
+      expect((await catalog.read(id))?.id ?? null).toBe(environment === "preview" ? id : null);
+    }
+  });
+
   it("searches the whole published index when the registry key is set", async () => {
     vi.stubEnv("SHADCNBLOCKS_API_KEY", "test-key");
     const hits = await createComponentCatalog().search("pricing", { limit: 8 });

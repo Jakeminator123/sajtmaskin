@@ -6,6 +6,7 @@
 import { describeInitDossierExclusions } from "@/lib/gen/dossiers/init-exclusions";
 import { describeInitHero, describeInitPrimaryAction } from "./init-build-choices";
 import { getVariantById } from "@/lib/gen/scaffold-variants/registry";
+import { namesReplacedTypeface } from "@/lib/gen/scaffold-variants/variant-look";
 import { getScaffoldById } from "@/lib/gen/scaffolds/registry";
 import {
   buildVariantHintsForBrief,
@@ -13,6 +14,7 @@ import {
 } from "@/lib/gen/scaffold-variants/variant-hints";
 import { resolveVariantForStyleChoice } from "@/lib/gen/scaffold-variants/style-choice-variants";
 import type { BriefBuildChoicesInput } from "@/lib/builder/brief-build-choices";
+import { SHADCN_STYLES, getDesignLook } from "./design-looks";
 import { getThemeColors, normalizeDesignTheme, resolveThemePalette } from "./theme-presets";
 import type { VariantHints } from "@/lib/gen/scaffold-variants/variant-hints";
 
@@ -72,6 +74,13 @@ export function formatBriefBuildChoicesForPrompt(
       lines.push(`- Surface colors: background ${palette.background}, text ${palette.foreground}`);
     }
   }
+  const look = getDesignLook(theme);
+  if (look) {
+    const style = SHADCN_STYLES[look.style];
+    lines.push(`- Look: ${look.label} (shadcn style ${style.label}, base color ${look.baseColor})`);
+    lines.push(`- Typography: headings ${look.fonts.heading}, body ${look.fonts.body} — record exactly this pair in visualDirection.typography unless the user names another typeface`);
+    lines.push(`- Corner radius: ${look.radius}. ${style.density}`);
+  }
   if (input.designThemePreset !== undefined && !input.colorModeHint) {
     lines.push("- Color mode: auto. Decide light or dark from the subject, content and chosen style, then record coherent background and text colors in visualDirection.colorPalette.");
   }
@@ -97,6 +106,21 @@ export function formatBriefBuildChoicesForPrompt(
         radius: hints.themeTokens.radius,
         bodyBackgroundImage: hints.themeTokens.bodyBackgroundImage,
       } : null,
+    };
+  }
+  // A look outranks the variant's own font pairings and radius in the hints too,
+  // so the brief LLM never sees two competing pairs.
+  if (hints && look) {
+    const variantPairings = hints.fontPairings;
+    const keep = (line: string) => !namesReplacedTypeface(line, variantPairings, look.fonts);
+    hints = {
+      ...hints,
+      promptHints: hints.promptHints.filter(keep),
+      signatureLayouts: hints.signatureLayouts.filter(keep),
+      signatureMotifs: hints.signatureMotifs.filter(keep),
+      fontPairing: `${look.fonts.heading} + ${look.fonts.body}`,
+      fontPairings: [look.fonts],
+      themeTokens: hints.themeTokens ? { ...hints.themeTokens, radius: look.radius } : null,
     };
   }
   const variantBlock = hints ? formatVariantHintsForPrompt(hints) : undefined;

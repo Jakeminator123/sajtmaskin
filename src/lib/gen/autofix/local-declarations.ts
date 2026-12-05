@@ -55,7 +55,7 @@ type DeclKind = "function" | "var" | "let-const-class";
  * Replace comments and string/template literals with same-length spaces so
  * regex/brace scans never match inside them. Newlines are preserved.
  */
-function blankCommentsAndStrings(source: string): string {
+export function blankCommentsAndStrings(source: string): string {
   const out = source.split("");
   let i = 0;
   const n = source.length;

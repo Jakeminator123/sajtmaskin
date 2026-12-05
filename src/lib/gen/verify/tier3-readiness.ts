@@ -108,16 +108,6 @@ export async function deriveTier3BuildSpecForVersion(
   return deriveTier3BuildSpec(contracts);
 }
 
-export type Tier3ReadinessReason =
-  | "missing_env"
-  | "version_files_unavailable"
-  | "f3_parent_version_missing"
-  | "integration_migration_required"
-  | "market_data_demo_only"
-  | ProductPostcheckF3GateReason
-  | "preview_not_ready"
-  | "readiness_unavailable";
-
 export type Tier3ProductPostcheckHold = {
   ready: false;
   ok: false;
@@ -143,9 +133,6 @@ export type Tier3ReadinessResult =
       spec: Tier3BuildSpec;
       readiness: Tier3ReadinessReport;
     };
-
-/** @deprecated Use {@link Tier3ReadinessResult}. Kept as the historical alias. */
-export type Tier3GateResult = Tier3ReadinessResult;
 
 export type ProductPostcheckVerdictRead = {
   verdict: ProductPostcheckVerdict;
@@ -224,12 +211,6 @@ export async function readProductPostcheckVerdictForVersion(
     );
     return { verdict: "indeterminate", retryable: true };
   }
-}
-
-/** @deprecated L2 — use {@link readProductPostcheckVerdictForVersion}. */
-export async function isProductPostcheckBlocked(versionId: string): Promise<boolean> {
-  const read = await readProductPostcheckVerdictForVersion(versionId);
-  return read.verdict === "blocked";
 }
 
 function dedupeApprovedProviderKeys(providerKeys: readonly string[]): string[] {

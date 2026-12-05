@@ -110,6 +110,12 @@ describe("detectSectionTypes", () => {
     }
   });
 
+  it("does not read a cookie or campaign banner as a hero", () => {
+    expect(detectSectionTypes("Lägg till en cookie-banner")).not.toContain("hero");
+    expect(detectSectionTypes("En kampanjbanner högst upp")).not.toContain("hero");
+    expect(detectSectionTypes("hero banner")).toContain("hero");
+  });
+
   it("detects an about section from phrases, not from the bare word", () => {
     expect(detectSectionTypes("En sida med Om oss och kontakt")).toContain("about");
     expect(detectSectionTypes("Add an About us page")).toContain("about");
@@ -123,6 +129,10 @@ describe("detectSectionTypes", () => {
     expect(sectionKeys.length).toBeGreaterThan(0);
     const promptBySection: Record<string, string> = {
       hero: "hero",
+      "before-after": "före och efter",
+      timeline: "tidslinje",
+      "cookie-banner": "cookie-banner",
+      cart: "varukorg",
       features: "feature",
       pricing: "pricing",
       testimonials: "testimonial",

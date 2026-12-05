@@ -42,6 +42,9 @@ vi.mock("@/components/openclaw/OpenClawPowersControl", () => ({
 }));
 
 const sajtagent = vi.hoisted(() => ({ value: null as SajtagentContextValue | null }));
+// Alinas scen frågar `/api/alina/config` vid montering; testerna här räknar
+// sina egna fetch-anrop och gäller inte scenen (`SajtagentAvatar.test.tsx`).
+vi.mock("@/lib/avatar/use-alina-config", () => ({ useAlinaAvatarEnabled: () => false }));
 vi.mock("./sajtagent/SajtagentProvider", () => ({
   useSajtagent: () => sajtagent.value,
 }));
@@ -290,7 +293,7 @@ const SCREENSHOT_QUESTION = "Granska designen på sajten. Utgå från skärmbild
   "Vad ser du i sidans topp på respektive bild? Beskriv rubriken, färgerna och vad som syns i bildytan. " +
   "Nämn ett konkret problem om du ser något, och säg om något underlag saknas.";
 
-describe("ChatInterface — Sajtagenten i samma input", () => {
+describe("ChatInterface — Alina i samma input", () => {
   it("svarar före en första sajt utan att skapa ett bygge", async () => {
     useOpenClawStore.setState({ scopeKey: "/builder::builder" });
     const agent = makeAgent();
@@ -690,7 +693,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     await act(async () => {
       fireEvent.change(textarea, { target: { value: "Vad tycker du om startsidan?" } });
     });
-    expect(screen.getByTestId("composer-route-hint").textContent).toContain("Sajtagenten svarar inte just nu");
+    expect(screen.getByTestId("composer-route-hint").textContent).toContain("Alina svarar inte just nu");
 
     fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
     expect(recheckHealth).toHaveBeenCalledTimes(1);
@@ -884,7 +887,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(agent.send).not.toHaveBeenCalled();
   });
 
-  it("skickar en fråga till Sajtagenten och lämnar byggmotorn orörd", async () => {
+  it("skickar en fråga till Alina och lämnar byggmotorn orörd", async () => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const onSendMessage = vi.fn(async (_m: string, _o?: MessageOptions) => ({
@@ -912,7 +915,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     "Jag vill ha en rosa knapp i headern",
     "Byt rubriken till Välkommen",
     "Gör om hela sajten till en mörk portfolio",
-  ])("skickar en artig begäran till Sajtagenten med handlingsmedgivande: %s", async (text) => {
+  ])("skickar en artig begäran till Alina med handlingsmedgivande: %s", async (text) => {
     act(() => {
       useOpenClawStore.setState({ editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"] });
     });
@@ -927,7 +930,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(onSendMessage).not.toHaveBeenCalled();
   });
 
-  it("säger före klicket om Sajtagenten kan ändra sajten på den här texten", () => {
+  it("säger före klicket om Alina kan ändra sajten på den här texten", () => {
     sajtagent.value = makeAgent();
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
     const hint = () => screen.getByTestId("composer-route-hint");
@@ -941,7 +944,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     act(() => {
       useOpenClawStore.setState({ editEnabled: true, powersOn: true, grantedPowers: ["armed_autonomy"] });
     });
-    expect(hint().textContent).toContain("Till Sajtagenten – kan ändra sajten");
+    expect(hint().textContent).toContain("Till Alina – kan ändra sajten");
     expect(hint().textContent).not.toContain("ändrar inget");
 
     fireEvent.change(textarea, { target: { value: "Sök efter https://example.org/produkt?id=42&typ=1#bild på webben." } });
@@ -1067,8 +1070,8 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     sajtagent.value = agent;
 
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
-    expect(screen.getByTestId("composer-agent-streaming").textContent).toContain("Sajtagenten svarar");
-    fireEvent.click(screen.getByRole("button", { name: "Stoppa Sajtagenten" }));
+    expect(screen.getByTestId("composer-agent-streaming").textContent).toContain("Alina svarar");
+    fireEvent.click(screen.getByRole("button", { name: "Stoppa Alina" }));
     expect(agent.stop).toHaveBeenCalledTimes(1);
   });
 
@@ -1239,7 +1242,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
   // Ändrat 2026-11-11 (UX-06): förut gick även en fråga till byggmotorn när
   // Sajtagenten saknades, och kostade en generation. Nu blockeras frågan och
   // Bygg-läget finns kvar som uttryckligt val.
-  it("utan Sajtagent: ändringar byggs, en fråga blockeras, Bygg skickar uttryckligen", async () => {
+  it("utan Alina: ändringar byggs, en fråga blockeras, Bygg skickar uttryckligen", async () => {
     const onSendMessage = vi.fn(async (_m: string, _o?: MessageOptions) => ({
       status: "started" as const,
       via: "stream" as const,
@@ -1249,7 +1252,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(screen.getByRole("radio", { name: "Fråga" }).hasAttribute("disabled")).toBe(true);
     await typeAndSend("Vad tycker du om startsidan?");
     expect(onSendMessage).not.toHaveBeenCalled();
-    expect(screen.getByTestId("composer-route-hint").textContent).toContain("Sajtagenten finns inte här");
+    expect(screen.getByTestId("composer-route-hint").textContent).toContain("Alina finns inte här");
 
     await typeAndSend("Byt rubriken till Välkommen");
     expect(onSendMessage).toHaveBeenCalledTimes(1);
@@ -1259,7 +1262,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
     expect(onSendMessage).toHaveBeenCalledTimes(2);
   });
 
-  it("utan Sajtagent och utan chatt: första bygget går som förut", async () => {
+  it("utan Alina och utan chatt: första bygget går som förut", async () => {
     const onCreateChat = vi.fn(async () => true);
     render(<ComposerUnderTest chatId={null} onCreateChat={onCreateChat} />);
     expect(screen.queryByRole("radiogroup")).toBeNull();
@@ -1313,7 +1316,7 @@ describe("ChatInterface — Sajtagenten i samma input", () => {
 });
 
 describe("ChatInterface — kvitto när ett utskick gått iväg (byggkuben)", () => {
-  it("says so once per sent turn, to Sajtagenten and to the build engine", async () => {
+  it("says so once per sent turn, to Alina and to the build engine", async () => {
     const agent = makeAgent();
     sajtagent.value = agent;
     const onTurnSent = vi.fn();

@@ -1,3 +1,5 @@
+import { isPageFile, replaceRanges } from "./shared";
+
 export type CategoryItemDraft = {
   name: string;
 };
@@ -6,16 +8,6 @@ type CategoryItemMatch = {
   name: string;
   nameRange: { start: number; end: number };
 };
-
-function isPageFile(fileName: string): boolean {
-  const normalized = fileName.replace(/\\/g, "/");
-  return (
-    normalized === "page.tsx" ||
-    normalized.endsWith("/page.tsx") ||
-    normalized === "pages/index.tsx" ||
-    normalized.endsWith("/index.tsx")
-  );
-}
 
 // Bounded captures ((?:(?!\N)[\s\S])*?): may not cross the closing quote, so a
 // sibling object that has `name:` but no `slug:` cannot leak into the match.
@@ -42,19 +34,6 @@ function findCategoryItemMatches(content: string): CategoryItemMatch[] {
   }
 
   return matches;
-}
-
-function replaceRanges(
-  content: string,
-  replacements: Array<{ start: number; end: number; value: string }>,
-): string {
-  return replacements
-    .sort((a, b) => b.start - a.start)
-    .reduce(
-      (next, replacement) =>
-        `${next.slice(0, replacement.start)}${replacement.value}${next.slice(replacement.end)}`,
-      content,
-    );
 }
 
 export function readCategoryItemsDraft(

@@ -817,7 +817,7 @@ const MessageListComponent = ({
                 ) : isAgentBuildOrder ? (
                   <HandoffPromptMessageRow
                     content={textContent}
-                    label="Sajtagentens byggorder"
+                    label="Alinas byggorder"
                     icon={Bot}
                   />
                 ) : (
@@ -869,7 +869,7 @@ const MessageListComponent = ({
               >
                 <Bot className="text-foreground mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <p>
-                  <span className="text-foreground font-medium">Hej, jag är Sajtagenten.</span>{" "}
+                  <span className="text-foreground font-medium">Hej, jag är Alina.</span>{" "}
                   Fråga om sajten, be mig granska den eller beskriv en ändring. Jag kan läsa
                   koden, förklara vad som hänt och starta byggen åt dig.
                 </p>

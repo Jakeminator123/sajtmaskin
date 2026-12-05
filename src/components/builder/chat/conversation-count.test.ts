@@ -57,7 +57,7 @@ describe("countVisibleConversationMessages", () => {
     ).toBe(4);
   });
 
-  it("räknar Sajtagentens fråga och svar i samma konversation", () => {
+  it("räknar Alinas fråga och svar i samma konversation", () => {
     const builder = [user("u1", "Bygg en sajt"), reply("a1", "Klart.")];
     const agentRows = [
       agent("q1", "user", "Vad borde jag förbättra?", { anchorBuilderMessageId: "a1" }),

@@ -37,6 +37,32 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 `;
 
 describe("fixFontImport — variant font materialization", () => {
+  const editorialVariant = { scaffoldId: "landing-page", variantId: "editorial-lux" };
+
+  it("uses the chosen look on a scaffold baseline and preserves it on a later pass", () => {
+    const result = fixFontImport(BASELINE_LAYOUT, "app/layout.tsx", {
+      ...editorialVariant, lookFontPair: { heading: "Playfair Display", body: "Inter" },
+    });
+    expect(result.code).toContain('import { Playfair_Display, Inter } from "next/font/google"');
+    expect(fixFontImport(result.code, "app/layout.tsx", editorialVariant).code).toBe(result.code);
+  });
+
+  it("preserves an explicitly chosen all-Inter look across later variant passes", () => {
+    const result = fixFontImport(BASELINE_LAYOUT, "app/layout.tsx", {
+      lookFontPair: { heading: "Inter", body: "Inter" },
+    });
+    expect(result.code).toContain("const fontSans = Inter(");
+    expect(fixFontImport(result.code, "app/layout.tsx", editorialVariant).code).toBe(result.code);
+  });
+
+  it("leaves customer-directed typography and layouts with custom font uses intact", () => {
+    expect(fixFontImport(BASELINE_LAYOUT, "app/layout.tsx", {
+      ...editorialVariant, lookFontPair: null,
+    }).code).toBe(BASELINE_LAYOUT);
+    const customLayout = BASELINE_LAYOUT.replace("inter.variable", "inter.className");
+    expect(fixFontImport(customLayout, "app/layout.tsx", editorialVariant).code).toBe(customLayout);
+  });
+
   it("materializes editorial-lux pair (Cormorant_Garamond + Raleway) into baseline layout", () => {
     const result = fixFontImport(BASELINE_LAYOUT, "app/layout.tsx", {
       scaffoldId: "landing-page",

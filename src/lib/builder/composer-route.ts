@@ -34,8 +34,8 @@ export type ComposerIntent = "agent" | "build" | "unsure";
 export const COMPOSER_MODES: readonly ComposerMode[] = ["auto", "agent", "build"];
 
 export const COMPOSER_MODE_META: Record<ComposerMode, { label: string; title: string }> = {
-  auto: { label: "Auto", title: "Frågor besvaras av Sajtagenten, ändringar skapar en ny version" },
-  agent: { label: "Fråga", title: "Sajtagenten svarar, granskar och föreslår. Sajten ändras inte." },
+  auto: { label: "Auto", title: "Frågor besvaras av Alina, ändringar skapar en ny version" },
+  agent: { label: "Fråga", title: "Alina svarar, granskar och föreslår. Sajten ändras inte." },
   build: { label: "Bygg", title: "Byggmotorn ändrar sajten och sparar en ny version" },
 };
 
@@ -840,24 +840,24 @@ export interface ComposerRouteDescription {
 
 const BLOCKED_DESCRIPTIONS: Record<ComposerBlockReason, { label: string; hint: string }> = {
   "agent-message-too-long": {
-    label: "Sajtagenten tar emot högst 8 000 tecken",
-    hint: "Sajtagenten tar emot högst 8 000 tecken. Korta texten eller välj Bygg om du vill ändra sajten.",
+    label: "Alina tar emot högst 8 000 tecken",
+    hint: "Alina tar emot högst 8 000 tecken. Korta texten eller välj Bygg om du vill ändra sajten.",
   },
   "no-chat": {
     label: "Fråga – går först när sajten finns",
-    hint: "Sajtagenten kan svara efter första bygget. Beskriv först vad du vill bygga.",
+    hint: "Alina kan svara efter första bygget. Beskriv först vad du vill bygga.",
   },
   "agent-not-configured": {
-    label: "Fråga – Sajtagenten finns inte här",
+    label: "Fråga – Alina finns inte här",
     hint: "Frågor kan inte besvaras i den här miljön. Välj Bygg om texten är en ändring.",
   },
   "agent-unavailable": {
-    label: "Fråga – Sajtagenten svarar inte just nu",
+    label: "Fråga – Alina svarar inte just nu",
     hint: "Försök igen om en stund, eller välj Bygg om texten är en ändring.",
   },
   attachments: {
     label: "Fråga – kan inte skickas med bilaga",
-    hint: "Sajtagenten kan inte ta emot bilaga. Ta bort bilagan för att fråga, eller välj Bygg för att använda den i en ändring.",
+    hint: "Alina kan inte ta emot bilaga. Ta bort bilagan för att fråga, eller välj Bygg för att använda den i en ändring.",
   },
 };
 
@@ -876,7 +876,7 @@ function describeAttachmentBlock(kinds: ReadonlyArray<ComposerAttachmentKind> | 
   const words = ATTACHMENT_WORDS[unique.length > 1 ? "mixed" : (unique[0] ?? "file")];
   return {
     label: `Fråga – kan inte skickas med ${words.noun}`,
-    hint: `Sajtagenten kan inte ta emot ${words.noun}. Ta bort ${words.definite} för att fråga, eller välj Bygg för att använda ${words.pronoun} i en ändring.`,
+    hint: `Alina kan inte ta emot ${words.noun}. Ta bort ${words.definite} för att fråga, eller välj Bygg för att använda ${words.pronoun} i en ändring.`,
   };
 }
 
@@ -915,7 +915,7 @@ export function describeComposerDecision(
       return {
         tone: "blocked",
         label: blocked.label,
-        hint: "Texten ber om svar utan ändring och kan bara gå till Sajtagenten.",
+        hint: "Texten ber om svar utan ändring och kan bara gå till Alina.",
       };
     }
     return { tone: "blocked", label: blocked.label, hint: blocked.hint };
@@ -924,22 +924,22 @@ export function describeComposerDecision(
     return {
       tone: "neutral",
       label: "Auto – frågor besvaras, ändringar byggs",
-      hint: "Frågor besvaras av Sajtagenten. Ber du om en ändring skapas en ny version.",
+      hint: "Frågor besvaras av Alina. Ber du om en ändring skapas en ny version.",
     };
   }
   if (decision.route === "agent" && context.agentCanAct && context.mode !== "agent") {
     // Samma beslut som kortet läser: texten når agenten, som får agera direkt.
     return {
       tone: "agent",
-      label: "Till Sajtagenten – kan ändra sajten",
-      hint: "Sajtagenten svarar. Ber du om en ändring gör den ändringen direkt, och den kan skapa en ny version.",
+      label: "Till Alina – kan ändra sajten",
+      hint: "Alina svarar. Ber du om en ändring gör hon ändringen direkt, och den kan skapa en ny version.",
     };
   }
   if (decision.route === "agent") {
     return {
       tone: "agent",
       label: "Fråga – ändrar inget",
-      hint: "Sajtagenten svarar. Sajten ändras inte.",
+      hint: "Alina svarar. Sajten ändras inte.",
     };
   }
   if (!context.hasChat) {

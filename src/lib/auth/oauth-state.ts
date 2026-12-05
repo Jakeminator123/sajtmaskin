@@ -469,7 +469,7 @@ export function shouldConsumeOAuthCookie(result: VerifiedOAuthFlow): boolean {
   return result.ok || result.reason === "state_session_mismatch";
 }
 
-function applyOAuthSecurityHeaders(response: NextResponse): NextResponse {
+export function applyOAuthSecurityHeaders(response: NextResponse): NextResponse {
   response.headers.set("Cache-Control", "no-store");
   response.headers.set("Referrer-Policy", "no-referrer");
   return response;

@@ -151,8 +151,11 @@ describe("customerFacingBuildOutcome", () => {
     expect(customerFacingBuildOutcome(describePostBuildOutcome("ver_9f2c", "failed")))
       .toBe("Versionen är misslyckad.");
     expect(customerFacingBuildOutcome(describeRejectedPostBuildAction("ver_9f2c")))
-      .toBe("Sajtagenten avvisade den föreslagna åtgärden.");
+      .toBe("Alina avvisade den föreslagna åtgärden.");
     expect(customerFacingBuildOutcome(describeRejectedPostBuildAction(null)))
+      .toBe("Alina avvisade den föreslagna åtgärden.");
+    // Historik som sparades före namnbytet till Alina känns fortfarande igen.
+    expect(customerFacingBuildOutcome("Byggresultat för version ver_9f2c. Sajtagenten avvisade den föreslagna åtgärden."))
       .toBe("Sajtagenten avvisade den föreslagna åtgärden.");
   });
 

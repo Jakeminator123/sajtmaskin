@@ -65,28 +65,75 @@ export const MAX_OFFICIAL_MATCHES = 12;
 export const MAX_COMMUNITY_MATCHES = 8;
 
 /**
+ * Section groups for common small-business sections, shared by this search
+ * and the build ranker (`SECTION_TERMS` in `shadcn-composition-recipes.ts`),
+ * so a new group is added once. Phrases, not loose words: the build ranker
+ * also runs them over the whole prompt, where "cookies" is a pastry, "butik"
+ * a kind of company, "betyg" a school grade and "process" any routine. Each
+ * key is one of its own terms: a need derived from a prompt carries the key
+ * as its section name. No word may also sit in an older group: a prompt keeps
+ * four needs, and one word must not take two of them. Services and reviews
+ * therefore stay in `features` and `testimonials`.
+ */
+export const SMALL_BUSINESS_SECTION_TERMS: Readonly<Record<string, readonly string[]>> = {
+  timeline: [
+    "timeline", "tidslinje", "tidslinjen", "milstolpar", "processteg", "process steps",
+    "vår process", "our process", "arbetsprocess", "how it works", "så funkar det",
+    "så fungerar det", "så går det till", "steg för steg", "step by step",
+  ],
+  "cookie-banner": [
+    "cookie banner", "cookie-banner", "cookiebanner", "cookie consent", "cookie notice",
+    "cookie-samtycke", "cookiesamtycke", "kakbanner",
+  ],
+  banner: [
+    "banner", "bannern", "announcement bar", "announcement banner", "promo banner",
+    "kampanj", "kampanjen", "kampanjer", "kampanjbanner",
+  ],
+  blog: ["blog", "blogg", "bloggen", "blogginlägg", "nyheter", "nyhetssida", "news", "articles", "artiklar", "aktuellt"],
+  newsletter: ["newsletter", "newsletter signup", "nyhetsbrev", "nyhetsbrevet"],
+  products: [
+    "products", "product grid", "product list", "product card", "produkter", "produkterna",
+    "produktlista", "produktkort", "sortiment", "webshop", "webbutik", "nätbutik",
+  ],
+  cart: ["shopping cart", "cart", "varukorg", "varukorgen", "kundvagn", "kundvagnen"],
+  "book-a-call": [
+    "book-a-call", "book a call", "book a demo", "book a meeting", "boka samtal", "boka ett samtal",
+    "boka möte", "boka ett möte", "boka demo", "boka en demo", "boka konsultation",
+  ],
+  "before-after": ["before-after", "before and after", "before/after", "före och efter", "före/efter", "före-efter"],
+};
+
+/**
  * Swedish and English words per section group. An item's groups bring these
  * words into ITS search text only, so "prislista" ranks pricing blocks and
  * never lifts the rest of the registry.
  */
 export const SECTION_SEARCH_TERMS: Readonly<Record<string, readonly string[]>> = {
+  ...SMALL_BUSINESS_SECTION_TERMS,
   hero: ["hero", "banner", "opening", "intro", "inledning", "introduktion", "toppsektion"],
-  features: ["features", "feature", "funktioner", "funktion", "tjänster", "services", "förmågor"],
+  features: ["features", "feature", "funktioner", "funktion", "tjänster", "tjänsterna", "services", "förmågor"],
   pricing: ["pricing", "prices", "plans", "prislista", "priser", "prissättning", "pris", "paket", "abonnemang"],
-  testimonials: ["testimonials", "testimonial", "reviews", "omdömen", "omdöme", "recensioner", "recension", "kundröster"],
+  testimonials: [
+    "testimonials", "testimonial", "reviews", "omdömen", "omdöme", "recensioner", "recension",
+    "kundrecensioner", "kundomdömen", "kundröster",
+  ],
   cta: ["cta", "call to action", "uppmaning"],
   faq: ["faq", "questions", "answers", "vanliga frågor", "frågor", "svar"],
   footer: ["footer", "sidfot"],
   navbar: ["navbar", "navigation", "header", "sidhuvud", "navigering"],
-  contact: ["contact", "kontakt", "kontaktformulär", "kontakta oss"],
+  contact: [
+    "contact", "kontakt", "kontaktformulär", "kontakta oss",
+    "hitta hit", "hitta till oss", "öppettider", "opening hours", "karta", "map",
+  ],
   about: ["about", "about us", "om oss", "om företaget"],
   stats: ["stats", "statistics", "metrics", "statistik", "siffror", "nyckeltal"],
   team: ["team", "teamet", "medarbetare", "personal"],
-  "logo-cloud": ["logos", "logo cloud", "kundloggor", "partners", "trusted by"],
+  "logo-cloud": ["logos", "logo cloud", "logotyper", "kundlogotyper", "kundloggor", "partners", "trusted by"],
   integrations: ["integrations", "integrationer", "kopplingar", "connectors"],
   content: ["content", "innehåll", "textblock"],
   menu: ["menu", "meny", "matmeny", "restaurangmeny", "rätter", "dishes"],
   gallery: ["gallery", "galleri", "portfolio", "bildgalleri"],
+  booking: ["booking", "bokning", "boka", "boka tid", "tidsbokning", "appointment", "reservation"],
 };
 
 // ============================================================================

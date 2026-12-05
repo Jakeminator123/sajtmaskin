@@ -23,6 +23,7 @@ const { timingSafeEqual } = require("node:crypto");
 const httpProxy = require("http-proxy");
 
 const {
+  clearDependencyState,
   copyDirectory,
   isSafeRelativePath,
   isValidWorkspaceName,
@@ -30,11 +31,13 @@ const {
   readDependencyState,
   readWorkspaceFile,
   removeWorkspace,
+  seedDirectory,
   workspaceDirFor,
   writeDependencyState,
   writeWorkspaceSnapshot,
 } = require("./lib/workspace.js");
 const { childEnv, createDevProcessManager, runCommand } = require("./lib/process.js");
+const { resolveWarmBaseDeltaFromDisk } = require("./lib/warm-base.js");
 
 const AGENT_NAME = "sajtmaskin-preview-guest";
 const AGENT_VERSION = "1";
@@ -42,6 +45,7 @@ const FILE_READ_MAX_BYTES = 4 * 1024 * 1024;
 const BODY_MAX_BYTES = 48 * 1024 * 1024;
 const EXEC_TIMEOUT_MAX_MS = 30 * 60 * 1000;
 const WARM_STATE_NAME = ".sajtmaskin-warm.json";
+const WARM_CACHE_STATE_NAME = ".sajtmaskin-warm-cache.json";
 
 function readIntEnv(name, fallback) {
   const parsed = Number.parseInt(process.env[name] ?? "", 10);
@@ -67,6 +71,8 @@ function loadConfig(env = process.env) {
     root: path.resolve(env.SAJTMASKIN_GUEST_ROOT?.trim() || "/workspace"),
     devPort: readIntEnv("SAJTMASKIN_GUEST_DEV_PORT", 3000),
     warmDir: path.resolve(env.SAJTMASKIN_GUEST_WARM_DIR?.trim() || "/opt/sajtmaskin-warm"),
+    // Kill switch for hard-linked warm seeds (set in the image, never per machine).
+    seedLinks: env.SAJTMASKIN_GUEST_SEED_LINKS?.trim() !== "0",
   };
 }
 
@@ -152,6 +158,24 @@ function createAgent(config) {
     }
   }
 
+  /** What the image build put in the npm cache on top of the baseline, or null (older image). */
+  function warmCacheState() {
+    try {
+      const parsed = JSON.parse(
+        require("node:fs").readFileSync(path.join(config.warmDir, WARM_CACHE_STATE_NAME), "utf8"),
+      );
+      return parsed && typeof parsed === "object"
+        ? {
+            mode: typeof parsed.mode === "string" ? parsed.mode : null,
+            packages: Number.isFinite(parsed.packages) ? parsed.packages : null,
+            failed: Array.isArray(parsed.failed) ? parsed.failed.length : null,
+          }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
   function workspaceDir(name) {
     if (!isValidWorkspaceName(name)) {
       const error = new Error(`Invalid workspace name: "${name}"`);
@@ -199,7 +223,7 @@ function createAgent(config) {
         agentVersion: AGENT_VERSION,
         chatId: config.chatId,
         devPort: config.devPort,
-        warm: warmState() ? { fingerprint: warmState().fingerprint } : null,
+        warm: warmState() ? { fingerprint: warmState().fingerprint, cache: warmCacheState() } : null,
         dev: devProcess.status(),
         platform: process.platform,
         node: process.version,
@@ -262,11 +286,30 @@ function createAgent(config) {
         const from = body.from === "live" ? "live" : "warm";
         if (!fingerprint) return json(res, 200, { ok: true, seeded: false, reason: "missing_fingerprint" });
         const fs = require("node:fs");
+        const startedAtMs = Date.now();
         let sourceDir = null;
+        // "exact": the source tree IS the project's tree (fingerprint equal).
+        // "base": the warm baseline is a subset; the caller installs the delta.
+        let mode = "exact";
+        let deltaPackages = [];
         if (from === "warm") {
           const warm = warmState();
-          if (!warm || warm.fingerprint.toLowerCase() !== fingerprint) {
-            return json(res, 200, { ok: true, seeded: false, reason: "fingerprint_mismatch" });
+          if (!warm) return json(res, 200, { ok: true, seeded: false, reason: "fingerprint_mismatch" });
+          if (warm.fingerprint.toLowerCase() !== fingerprint) {
+            // Only a caller that asks for it gets a partial tree: an older
+            // control plane would stamp it as complete.
+            if (body.mode !== "base") {
+              return json(res, 200, { ok: true, seeded: false, reason: "fingerprint_mismatch" });
+            }
+            const delta = resolveWarmBaseDeltaFromDisk({
+              warmProjectDir: path.join(config.warmDir, "project"),
+              workspaceDir: dir,
+            });
+            if (!delta.ok) {
+              return json(res, 200, { ok: true, seeded: false, reason: `base_mismatch:${delta.reason}` });
+            }
+            mode = "base";
+            deltaPackages = delta.deltaPackages;
           }
           sourceDir = path.join(config.warmDir, "project", "node_modules");
         } else {
@@ -280,8 +323,19 @@ function createAgent(config) {
         if (!fs.existsSync(sourceDir)) {
           return json(res, 200, { ok: true, seeded: false, reason: "source_node_modules_missing" });
         }
+        let method = "copy";
         try {
-          copyDirectory(sourceDir, path.join(dir, "node_modules"));
+          // The tree is about to be replaced: an older stamp must not survive a
+          // failed or partial seed and later read as "fingerprint unchanged".
+          clearDependencyState(dir);
+          if (from === "warm") {
+            method = seedDirectory(sourceDir, path.join(dir, "node_modules"), {
+              preferLinks: config.seedLinks,
+            }).method;
+          } else {
+            // live → verify stays a full copy: the two workspaces must not share files.
+            copyDirectory(sourceDir, path.join(dir, "node_modules"));
+          }
         } catch (error) {
           return json(res, 200, {
             ok: true,
@@ -289,8 +343,18 @@ function createAgent(config) {
             reason: `share_failed:${error instanceof Error ? error.message : "unknown"}`,
           });
         }
-        writeDependencyState(dir, fingerprint);
-        return json(res, 200, { ok: true, seeded: true, method: "copy", from });
+        // A base seed is incomplete until the caller has installed the delta and
+        // checked it; the caller stamps the fingerprint then (`deps-state`).
+        if (mode === "exact") writeDependencyState(dir, fingerprint);
+        return json(res, 200, {
+          ok: true,
+          seeded: true,
+          method,
+          from,
+          mode,
+          durationMs: Date.now() - startedAtMs,
+          ...(mode === "base" ? { deltaPackages } : {}),
+        });
       }
       if (sub === "exec" && method === "POST") {
         const body = await readJsonBody(req);
@@ -412,6 +476,7 @@ if (require.main === module) {
 module.exports = {
   AGENT_NAME,
   AGENT_VERSION,
+  WARM_CACHE_STATE_NAME,
   WARM_STATE_NAME,
   createAgent,
   loadConfig,

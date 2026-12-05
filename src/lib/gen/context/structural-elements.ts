@@ -1,8 +1,7 @@
 import type { CodeFile } from "../parser";
 import { extractMarkup, isAutofixStubContent, type StructuralElement } from "./structural-markup";
 
-export { detectDroppedElements, type DroppedElementWarning } from "./structural-edits";
-export { isAutofixStubContent, type StructuralElement } from "./structural-markup";
+export { detectDroppedElements } from "./structural-edits";
 
 /** Structural inventory used to summarize previous files in follow-up prompts. */
 export interface FileStructuralInventory {

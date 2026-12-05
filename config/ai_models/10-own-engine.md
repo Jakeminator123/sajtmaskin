@@ -51,7 +51,7 @@ Env-nycklar finns i **`buildProfiles.envKeys`** (samma som tidigare `SAJTMASKIN_
 ## Anthropic: `x.y` i kod → `x-y` mot API
 
 - Intern ID är `claude-opus-4.8` (Sonnet 4.6 pensionerad 2026-06-28 → aliasas till Opus via `aliasRetiredModelId` i `catalog.ts`).
-- [`getOpenAIModel`](../../src/lib/gen/models.ts) och [`createDirectModel`](../../src/lib/builder/direct-model.ts) ersätter **sista** `x.y` med `x-y` innan anrop till Anthropic SDK.
+- [`createProviderLanguageModel`](../../src/lib/gen/models.ts) ersätter **sista** `x.y` med `x-y` innan anrop till Anthropic SDK. Både `getOpenAIModel` och [`createDirectModel`](../../src/lib/builder/direct-model.ts) går via den.
 
 För **officiella Claude API-modell-ID** (direkt API, inte gateway), se [Models overview](https://platform.claude.com/docs/en/about-claude/models/overview) — t.ex. `claude-opus-4-8`, `claude-sonnet-4-6`. Själva anropet beskrivs i [Messages API](https://docs.anthropic.com/en/api/messages).
 

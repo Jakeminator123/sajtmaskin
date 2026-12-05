@@ -29,7 +29,7 @@ import { getRegistryIndexItems, type CommunityIndexItem } from "@/lib/shadcn/com
 import { readRegistryItemSource } from "@/lib/shadcn/community-registry-fetch";
 import { loadRegistryCatalog, type RegistryCatalog } from "@/lib/shadcn/registry-catalog";
 import {
-  getRegistryDescriptor,
+  getAvailableRegistryDescriptor,
   registryDescriptorsFor,
   seededItemNames,
 } from "@/lib/shadcn/registry-descriptors";
@@ -293,7 +293,7 @@ async function fetchCompositionRecipeSource(
     (!data.name || data.name === itemName) && data.files?.some(({ content }) => typeof content === "string" && content.length)
       ? data : null, init);
 
-  const descriptor = getRegistryDescriptor(namespace);
+  const descriptor = getAvailableRegistryDescriptor(namespace);
   if (!descriptor?.surfaces.includes("resolver")) return null;
   // Seed-only registries publish no index: only seeded names are known items.
   if (!descriptor.index && descriptor.source === "http" && !seededItemNames(descriptor).includes(itemName)) {

@@ -156,9 +156,14 @@ class ModelPolicyContractTests(unittest.TestCase):
             sorted(set(re.findall(r'\bmodel: "([^"]+)"', transcribe))),
             [ROUTE_LOCAL_WORKLOAD_MODELS["transcribe"][0]],
         )
+        # template-search.ts läser modellen från indexets kodägare
+        # (manifestets embeddingModels.templateIndex.codeEntry) i stället för en egen literal.
         search = (REPO_ROOT / "src/lib/templates/template-search.ts").read_text(encoding="utf-8")
-        match = re.search(r'const EMBEDDING_MODEL = "([^"]+)"', search)
-        self.assertIsNotNone(match, "EMBEDDING_MODEL not found in template-search.ts")
+        self.assertIn("TEMPLATE_EMBEDDING_MODEL", search)
+        self.assertNotIn("text-embedding-", search)
+        core = (REPO_ROOT / "src/lib/templates/template-embeddings-core.ts").read_text(encoding="utf-8")
+        match = re.search(r'export const TEMPLATE_EMBEDDING_MODEL = "([^"]+)"', core)
+        self.assertIsNotNone(match, "TEMPLATE_EMBEDDING_MODEL not found in template-embeddings-core.ts")
         self.assertEqual(match.group(1), ROUTE_LOCAL_WORKLOAD_MODELS["runtime_embeddings_query"][0])
 
 

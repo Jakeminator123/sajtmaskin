@@ -234,7 +234,7 @@ export function VideoGenerationPanel({ projectId, chatId, intent, onClose, onSav
       </div>
       {error && <p role="alert">{error}</p>}
       {!context && !error && <p role="status">Hämtar pris och startbilder…</p>}
-      {context && !context.enabled && <p role="status">Videogenerering är inte tillgänglig för sajten just nu.</p>}
+      {context && !context.enabled && <p role="status">Videogenerering är inte aktiverad i den här miljön.</p>}
       {context && (context.enabled || job) && <p>{context.quote.durationSeconds} sekunders video · {job?.credits ?? context.quote.credits} krediter</p>}
       {context?.enabled && approvedCredits !== undefined && (!job || context.quote.credits <= approvedCredits) && (
         <p>{context.quote.credits <= approvedCredits

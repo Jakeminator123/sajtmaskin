@@ -7,7 +7,11 @@ import { VideoGenerationPanel } from "./video-generation-panel";
 const media = { id: "9223372036854775807", filename: "film.mp4", mimeType: "video/mp4", url: "https://files.public.blob.vercel-storage.com/owner/film.mp4" };
 const ready = { id: "job-a", projectId: "site-a", status: "succeeded", credits: 18, media };
 
-function quoteFetch({ outcome = ready, jobs = [] }: { outcome?: object; jobs?: object[] } = {}) {
+function quoteFetch({
+  outcome = ready,
+  jobs = [],
+  enabled = true,
+}: { outcome?: object; jobs?: object[]; enabled?: boolean } = {}) {
   return vi.fn(async (input: string, init?: RequestInit) => {
     if (input.startsWith("/api/media/upload?")) {
       return Response.json({
@@ -24,7 +28,7 @@ function quoteFetch({ outcome = ready, jobs = [] }: { outcome?: object; jobs?: o
       });
     }
     if (init?.method === "POST") return Response.json({ job: outcome });
-    return Response.json({ enabled: true, quote: { model: "gen4_turbo", durationSeconds: 5, credits: 18 }, jobs });
+    return Response.json({ enabled, quote: { model: "gen4_turbo", durationSeconds: 5, credits: 18 }, jobs });
   });
 }
 
@@ -32,6 +36,15 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   resetBuilderBridgeForTests();
+});
+
+it("explains disabled video generation without presenting an order", async () => {
+  const fetchMock = quoteFetch({ enabled: false });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<VideoGenerationPanel projectId="site-a" onClose={vi.fn()} />);
+  expect(await screen.findByText("Videogenerering är inte aktiverad i den här miljön.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Beställ video/ })).toBeNull();
+  expect(fetchMock.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
 });
 
 it.each(["21", "12", "9007199254740993"])("quotes and orders using exact media-bank image id %s", async (imageId) => {

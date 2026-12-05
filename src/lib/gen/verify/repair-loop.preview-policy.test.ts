@@ -38,6 +38,8 @@ vi.mock("@/lib/gen/retry/validate-syntax", () => ({
   validateGeneratedCode,
 }));
 
+import { parseCodeProject } from "@/lib/gen/parser";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import { runRepairLoop, type RepairMethod } from "./repair-loop";
 
 function file(path: string, content: string): string {
@@ -83,6 +85,7 @@ const unrelatedGateFailure = {
 async function runLoopCapturingPromotedContent(opts: {
   initialContent: string;
   stage: PreviewLifecycleStage;
+  builtSdkModules?: readonly string[];
   failedOutputs: Array<{ check: string; exitCode: number; output: string }>;
   maxLlmPasses: number;
   promoteOn: RepairMethod;
@@ -91,6 +94,7 @@ async function runLoopCapturingPromotedContent(opts: {
   const result = await runRepairLoop<{ captured: true }>({
     initialContent: opts.initialContent,
     stage: opts.stage,
+    builtSdkModules: opts.builtSdkModules,
     failedOutputs: opts.failedOutputs,
     contextLines: [],
     maxLlmPasses: opts.maxLlmPasses,
@@ -148,6 +152,85 @@ describe("runRepairLoop — F2/F3 SDK-guard policy (Codex P1)", () => {
       expect(promotedContent).not.toBeNull();
       expect(promotedContent).not.toContain('import Stripe from "stripe"');
       expect(promotedContent).not.toContain('from "@clerk/nextjs/server"');
+    });
+  });
+
+  describe("Design follow-up on an integration version (built SDK exemption)", () => {
+    // What the saved Design version imports is what its Integrations base
+    // built: finalize's guard already removed everything else.
+    const builtSdkModules = collectBuiltTier3SdkModules(
+      parseCodeProject(integrationsProject).files,
+    );
+
+    it("reads Stripe and Clerk as built from the saved version", () => {
+      expect(builtSdkModules).toEqual(["@clerk/nextjs", "stripe"]);
+    });
+
+    it("keeps the built integrations through the initial autofix", async () => {
+      const { promotedContent, method } = await runLoopCapturingPromotedContent({
+        initialContent: integrationsProject,
+        stage: "design",
+        builtSdkModules,
+        failedOutputs: [unrelatedGateFailure],
+        maxLlmPasses: 2,
+        promoteOn: "deterministic",
+      });
+
+      expect(method).toBe("deterministic");
+      expect(promotedContent).toContain('import Stripe from "stripe"');
+      expect(promotedContent).toContain('from "@clerk/nextjs/server"');
+      expect(runLlmFixer).not.toHaveBeenCalled();
+    });
+
+    it("keeps a built integration and strips an unbuilt one after the LLM pass", async () => {
+      const broken = file(
+        "app/checkout.tsx",
+        `import Stripe from "stripe";
+
+export default function Checkout( {
+  return <div>pay</div>;
+}`,
+      );
+      // The fixer repairs the syntax, keeps Stripe and sneaks in an SDK the
+      // project never built.
+      runLlmFixer.mockResolvedValue({
+        fixedContent: file(
+          "app/checkout.tsx",
+          `import Stripe from "stripe";
+import { Resend } from "resend";
+
+export default function Checkout() {
+  return <div>pay</div>;
+}`,
+        ),
+        fixedFiles: ["app/checkout.tsx"],
+        missingFiles: [],
+        incompleteFiles: [],
+        partial: false,
+        success: true,
+        aborted: false,
+        durationMs: 1,
+      });
+
+      const { promotedContent, method } = await runLoopCapturingPromotedContent({
+        initialContent: broken,
+        stage: "design",
+        builtSdkModules: ["stripe"],
+        failedOutputs: [
+          {
+            check: "syntax",
+            exitCode: 1,
+            output: "app/checkout.tsx(3,33): error TS1005: ')' expected.",
+          },
+        ],
+        maxLlmPasses: 1,
+        promoteOn: "llm",
+      });
+
+      expect(runLlmFixer).toHaveBeenCalledTimes(1);
+      expect(method).toBe("llm");
+      expect(promotedContent).toContain('import Stripe from "stripe"');
+      expect(promotedContent).not.toContain('from "resend"');
     });
   });
 

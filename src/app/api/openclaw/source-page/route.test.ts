@@ -52,6 +52,41 @@ describe("source page intake", () => {
     },
   );
 
+  it.each([
+    ["aftonbladet.se", "https://aftonbladet.se/"],
+    ["www.aftonbladet.se", "https://www.aftonbladet.se/"],
+    ["AFTONBLADET.SE/nyheter", "https://aftonbladet.se/nyheter"],
+    ["https://aftonbladet.se", "https://aftonbladet.se/"],
+  ])("reads %s as %s", async (input, expected) => {
+    getCurrentUser.mockResolvedValue({ id: "owner" });
+    safeFetch.mockResolvedValue(new Response("<main><p>Nyheter</p></main>", {
+      headers: { "content-type": "text/html" },
+    }));
+
+    const response = await requestPage(input);
+
+    expect(response.status).toBe(200);
+    expect(String(safeFetch.mock.calls[0]?.[0])).toBe(expected);
+  });
+
+  it.each([
+    "ftp://aftonbladet.se",
+    "javascript:alert(1)",
+    "user:pw@aftonbladet.se",
+    "https://user:pw@aftonbladet.se",
+    "localhost",
+    "localhost:3000",
+    "10.0.0.1",
+    "http://10.0.0.1/admin",
+  ])("refuses %s before any fetch", async (input) => {
+    getCurrentUser.mockResolvedValue({ id: "owner" });
+
+    const response = await requestPage(input);
+
+    expect(response.status).toBe(400);
+    expect(safeFetch).not.toHaveBeenCalled();
+  });
+
   it("requires login and returns a bounded error for blocked redirects", async () => {
     expect((await requestPage("https://example.com/")).status).toBe(401);
     expect(safeFetch).not.toHaveBeenCalled();

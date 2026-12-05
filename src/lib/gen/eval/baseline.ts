@@ -42,26 +42,6 @@ export function baselineTracksBlockingChecks(baseline: EvalBaseline): boolean {
   return baseline.results.some((result) => Array.isArray(result.blockingChecks));
 }
 
-export async function saveBaseline(report: EvalReport): Promise<void> {
-  const fs = await import("fs/promises");
-  const path = await import("path");
-  const baseline: EvalBaseline = {
-    timestamp: report.timestamp,
-    model: report.model,
-    results: report.results.map((r) => ({
-      promptId: r.promptId,
-      totalScore: r.totalScore,
-      passed: r.passed,
-      blockingChecks: r.blockingChecks,
-      fileCount: r.fileCount,
-      generationTimeMs: r.generationTimeMs,
-    })),
-    summary: report.summary,
-  };
-  const filePath = path.join(process.cwd(), "src/lib/gen/eval/eval-baseline.json");
-  await fs.writeFile(filePath, JSON.stringify(baseline, null, 2), "utf-8");
-}
-
 export async function loadBaseline(): Promise<EvalBaseline | null> {
   const fs = await import("fs/promises");
   const path = await import("path");

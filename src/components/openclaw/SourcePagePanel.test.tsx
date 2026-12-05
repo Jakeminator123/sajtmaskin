@@ -40,3 +40,44 @@ it("keeps reading separate from a rights-approved image import and returns the c
     chatId: "chat-owner", projectId: "site-owner", mediaScope: "media-library", sourcePageUrl: "https://example.com/atelier", url: "https://images.example/chair.png",
   });
 });
+
+it("reads an address typed without https:// and remembers the normalized address", async () => {
+  const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({
+    url: "https://www.aftonbladet.se/", title: "Aftonbladet", passages: ["Senaste nytt"], images: [],
+  }));
+  vi.stubGlobal("fetch", fetchMock);
+  const onUse = vi.fn();
+  render(<SourcePagePanel onUse={onUse} />);
+  fireEvent.click(screen.getByText("Läs en webbsida"));
+  const input = screen.getByLabelText("Publik URL") as HTMLInputElement;
+  // type="url" makes a browser refuse `aftonbladet.se` inside a form and marks it invalid.
+  expect(input.type).toBe("text");
+  expect(input.inputMode).toBe("url");
+  fireEvent.change(input, { target: { value: " AFTONBLADET.SE " } });
+  fireEvent.click(screen.getByRole("button", { name: "Läs sidan" }));
+  await screen.findByText("Aftonbladet");
+
+  expect(JSON.parse(fetchMock.mock.calls[0]?.[1].body)).toEqual({ url: "https://aftonbladet.se/" });
+  expect(input.value).toBe("https://aftonbladet.se/");
+  fireEvent.change(screen.getByLabelText("Textstycke"), { target: { value: "Senaste nytt" } });
+  fireEvent.click(screen.getByRole("button", { name: "Använd i utkastet" }));
+  expect(onUse).toHaveBeenCalledWith(
+    expect.objectContaining({ url: "https://www.aftonbladet.se/", requestedUrl: "https://aftonbladet.se/" }),
+    undefined,
+  );
+});
+
+it.each(["javascript:alert(1)", "ftp://aftonbladet.se", "user:pw@aftonbladet.se"])(
+  "explains instead of calling the server for %s",
+  async (address) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SourcePagePanel onUse={vi.fn()} />);
+    fireEvent.click(screen.getByText("Läs en webbsida"));
+    fireEvent.change(screen.getByLabelText("Publik URL"), { target: { value: address } });
+    fireEvent.click(screen.getByRole("button", { name: "Läs sidan" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("aftonbladet.se");
+    expect(fetchMock).not.toHaveBeenCalled();
+  },
+);

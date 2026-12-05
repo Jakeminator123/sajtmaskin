@@ -14,8 +14,6 @@ import { InsufficientCreditsError } from "./transactions";
 
 export const WIZARD_RUN_TTL_MS = 2 * 60 * 60 * 1000;
 export const WIZARD_RUN_ACTION = "wizard.enrich" as const;
-
-export type WizardRunStatus = "active" | "completed" | "expired";
 export type WizardRun = typeof wizardRuns.$inferSelect;
 
 export type StartedWizardRun = {

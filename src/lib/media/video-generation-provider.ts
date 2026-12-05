@@ -15,7 +15,8 @@ const REQUEST_TIMEOUT_MS = 12_000;
 const taskIdSchema = z.object({ id: z.uuid() });
 const taskSchema = z.discriminatedUnion("status", [
   z.object({ status: z.enum(["PENDING", "THROTTLED", "RUNNING"]) }),
-  z.object({ status: z.enum(["FAILED", "CANCELED"]) }),
+  z.object({ status: z.literal("FAILED") }),
+  z.object({ status: z.enum(["CANCELLED", "CANCELED"]).transform(() => "CANCELED" as const) }),
   z.object({ status: z.literal("SUCCEEDED"), output: z.array(z.string()).nonempty() }),
 ]);
 
