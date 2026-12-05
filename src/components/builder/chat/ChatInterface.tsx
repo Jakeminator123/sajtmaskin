@@ -1045,7 +1045,7 @@ export function ChatInterface({
       agentAvailable,
       agentConfigured,
       agentCanBuild,
-      builderAwaitingReply: pendingBuilderQuestion,
+      builderAwaitingReply: pendingBuilderQuestion && !sourceSelection,
       hasCompetingProposal: proposal?.kind === "resolved" || proposal?.hasActionableAlternatives,
     });
     if (builderLocked && canQueueUserBuild && decision.route === "agent" &&
