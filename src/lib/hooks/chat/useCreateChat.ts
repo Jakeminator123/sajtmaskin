@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { bindPendingBuildChat, buildRequestIntent, ConfirmedBuildFailure, finishBuildRequest, isDefiniteBuildRejection, pendingBuildRequest, readReplayedBuildChat } from "./build-request";
+import { bindPendingBuildChat, buildRequestIntent, ConfirmedBuildFailure, finishBuildRequest, isDefiniteBuildRejection, pendingBuildRequest, readReplayedBuildChat, restorePendingBuildChoices } from "./build-request";
 import { toast } from "sonner";
 import {
   buildInitBuildChoicesInstructions,
@@ -134,6 +134,10 @@ export function useCreateChat(
       const baseSystemPrompt = systemPromptOverride ?? systemPrompt;
       const baseScaffoldMode = options.scaffoldModeOverride ?? scaffoldMode;
       const baseScaffoldId = options.scaffoldIdOverride ?? scaffoldId;
+      const orderScope = `${appProjectId ?? linkedProjectId ?? "new-chat"}:new`;
+      const orderControls = { selectedModelTier, enableImageGenerations, enableImageMaterialization, enableThinking,
+        systemPrompt: baseSystemPrompt, designThemePreset, themeColors, scaffoldMode, scaffoldId, buildMethod, promptHandoffId, promptAssistModel };
+      restorePendingBuildChoices(orderScope, initialMessage, options, orderControls);
 
       // Byggval (init controls): strukturerade signaler för denna skapning,
       // lästa från den delade storen (samma källa som panelens UI-state).
@@ -606,9 +610,7 @@ export function useCreateChat(
         streamAbortRef.current = streamController;
         startStreamSafetyTimer(STREAM_SAFETY_TIMEOUT_DEFAULT_MS);
 
-        const orderScope = `${appProjectId ?? linkedProjectId ?? "new-chat"}:new`;
-        const intent = buildRequestIntent(initialMessage, { options, selectedModelTier, enableImageGenerations, enableImageMaterialization, enableThinking,
-          systemPrompt: baseSystemPrompt, designThemePreset, themeColors, scaffoldMode, scaffoldId, buildMethod, buildIntent: effectiveBuildIntent, promptHandoffId, promptAssistModel });
+        const intent = buildRequestIntent(initialMessage, { options, ...orderControls, buildIntent: effectiveBuildIntent });
         const order = pendingBuildRequest(orderScope, intent, `${ENGINE_CHATS_API_PREFIX}/stream`, requestBody);
         pendingOrder = order;
         const response = await fetch(order.url, {

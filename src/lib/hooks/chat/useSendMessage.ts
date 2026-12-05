@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { buildRequestIntent, ConfirmedBuildFailure, finishBuildRequest, isDefiniteBuildRejection, pendingBuildRequest, readReplayedBuildChat } from "./build-request";
+import { buildRequestIntent, ConfirmedBuildFailure, finishBuildRequest, isDefiniteBuildRejection, pendingBuildRequest, readReplayedBuildChat, restorePendingBuildChoices } from "./build-request";
 import { toast } from "sonner";
 import { MODEL_LABELS, canonicalizeModelId, canonicalModelIdToOwnModelId, getBuildProfileId } from "@/lib/models/catalog";
 import { debugLog, errorLog } from "@/lib/utils/debug";
@@ -131,6 +131,12 @@ export function useSendMessage(
         clearPendingBuilderDraft();
         return { status: "started", via: "new_chat", ...(versionId && { versionId }) };
       }
+
+      const orderScope = `${appProjectId ?? "project"}:${chatId}`;
+      const orderControls = { selectedModelTier, enableImageGenerations, enableImageMaterialization, enableThinking,
+        systemPrompt, designThemePreset, themeColors, scaffoldMode, scaffoldId, buildMethod, promptHandoffId, promptAssistModel };
+      restorePendingBuildChoices(orderScope, messageText, options, orderControls,
+        appProjectId ? { scope: `${appProjectId}:new`, chatId } : undefined);
 
       const now = Date.now();
       const createdAt = new Date(now).toISOString();
@@ -437,9 +443,7 @@ export function useSendMessage(
         startStreamSafetyTimer(STREAM_SAFETY_TIMEOUT_DEFAULT_MS);
 
         const streamRequestStartedAt = Date.now();
-        const orderScope = `${appProjectId ?? "project"}:${chatId}`;
-        const intent = buildRequestIntent(messageText, { options, selectedModelTier, enableImageGenerations, enableImageMaterialization, enableThinking,
-          systemPrompt, designThemePreset, themeColors, scaffoldMode, scaffoldId, buildMethod, buildIntent: effectiveBuildIntent, promptHandoffId, promptAssistModel });
+        const intent = buildRequestIntent(messageText, { options, ...orderControls, buildIntent: effectiveBuildIntent });
         let order = pendingBuildRequest(orderScope, intent, `${engineChatBaseUrl(chatId)}/stream`, requestBody,
           appProjectId ? { scope: `${appProjectId}:new`, chatId } : undefined);
         pendingOrder = order;

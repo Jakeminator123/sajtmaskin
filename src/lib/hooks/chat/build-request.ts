@@ -1,8 +1,9 @@
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import type { ChatMessage } from "@/lib/builder/types";
-import { getCurrentInitBuildChoices } from "@/lib/builder/init-build-choices";
+import { getCurrentInitBuildChoices, restoreSubmittedInitBuildChoices } from "@/lib/builder/init-build-choices";
 
-type PendingBuildRequest = { id: string; scope: string; intent: string; url: string; body: Record<string, unknown>; chatId?: string };
+type PendingBuildRequest = { id: string; scope: string; intent: string; url: string; body: Record<string, unknown>; chatId?: string; pageInstance?: string };
+const pageInstance = crypto.randomUUID();
 const memory = new Map<string, PendingBuildRequest>();
 const prefix = "sajtmaskin:pending-build:";
 /** A server `done` frame confirmed failure; unlike a transport error, this attempt has ended. */
@@ -35,7 +36,7 @@ export function pendingBuildRequest(scope: string, intent: string, url: string, 
   }
   const saved = read(scope);
   if (saved?.intent === intent) return saved;
-  const next = { id: crypto.randomUUID(), scope, intent, url, body };
+  const next = { id: crypto.randomUUID(), scope, intent, url, body, pageInstance };
   write(next);
   return next;
 }
@@ -64,16 +65,33 @@ export function buildRequestIntent(message: string, options: unknown) {
   return normalizedJson([message.trim(), options, getCurrentInitBuildChoices()]);
 }
 
+function matchesSubmittedInputs(saved: PendingBuildRequest, message: string, options: unknown, controls: Record<string, unknown>) {
+  const [text, input] = JSON.parse(saved.intent);
+  if (text !== message.trim() || normalizedJson(input.options ?? {}) !== normalizedJson(options ?? {})) return false;
+  const normalize = (value: unknown) => value === "" || value == null ? null : value;
+  return !Object.entries(controls).some(([key, value]) => normalizedJson(normalize(input[key])) !== normalizedJson(normalize(value)));
+}
+
+/** Recover lost in-memory choices before brief preparation or construction of a retry body. */
+export function restorePendingBuildChoices(scope: string, message: string, options: unknown, controls: Record<string, unknown>, resumeInit?: { scope: string; chatId: string }) {
+  const initial = resumeInit ? read(resumeInit.scope) : undefined;
+  const saved = initial?.chatId === resumeInit?.chatId && initial ? initial : read(scope);
+  if (!saved || saved.pageInstance === pageInstance) return;
+  try {
+    if (!matchesSubmittedInputs(saved, message, options, controls)) return;
+    const choices = JSON.parse(saved.intent)[2];
+    if (restoreSubmittedInitBuildChoices(choices)) write({ ...saved, pageInstance });
+  } catch { /* Malformed local snapshots are not applied to current controls. */ }
+}
+
 /** Read-only check before the separate paid initial-brief endpoint is called. */
 export function pendingInitialBuild(scope: string, message: string, options: unknown, controls: Record<string, unknown>) {
+  restorePendingBuildChoices(scope, message, options, controls);
   const saved = read(scope);
   if (!saved) return null;
   try {
-    const [text, input, choices] = JSON.parse(saved.intent);
-    if (text !== message.trim() || normalizedJson(input.options ?? {}) !== normalizedJson(options ?? {}) ||
-        normalizedJson(choices) !== normalizedJson(getCurrentInitBuildChoices())) return null;
-    const normalize = (value: unknown) => value === "" || value == null ? null : value;
-    if (Object.entries(controls).some(([key, value]) => normalizedJson(normalize(input[key])) !== normalizedJson(normalize(value)))) return null;
+    const choices = JSON.parse(saved.intent)[2];
+    if (!matchesSubmittedInputs(saved, message, options, controls) || normalizedJson(choices) !== normalizedJson(getCurrentInitBuildChoices())) return null;
     return saved;
   } catch { return null; }
 }
