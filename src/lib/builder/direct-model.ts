@@ -28,7 +28,8 @@ function parseModelString(model: string): { provider: string; modelId: string } 
  */
 export function createDirectModel(model: string): LanguageModel {
   const { provider, modelId } = parseModelString(aliasRetiredModelId(model));
-  return createProviderLanguageModel(provider === "anthropic" ? "anthropic" : "openai", modelId);
+  const isAnthropic = provider === "anthropic" || provider === "anthropic-direct";
+  return createProviderLanguageModel(isAnthropic ? "anthropic" : "openai", modelId);
 }
 
 function isReasoningModel(model: string): boolean {
