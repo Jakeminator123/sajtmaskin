@@ -25,6 +25,8 @@ export const INSPECT_BRIDGE_MESSAGE = {
   pick: "sajtmaskin:inspect:pick",
   /** child → parent: scriptet är laddat och redo */
   ready: "sajtmaskin:inspect:ready",
+  /** parent → child: be den redan laddade previewn bekräfta att den är redo. */
+  requestReady: "sajtmaskin:inspect:request-ready",
   /**
    * child → parent: ny rect för det senast valda elementet (scroll/resize i
    * previewen). Utan den skulle menyn och redigeringsrutan bli kvar på
