@@ -67,6 +67,7 @@ export const INSPECT_BRIDGE_SCRIPT = String.raw`(function () {
     hover: "sajtmaskin:inspect:hover",
     pick: "sajtmaskin:inspect:pick",
     ready: "sajtmaskin:inspect:ready",
+    requestReady: "sajtmaskin:inspect:request-ready",
     rect: "sajtmaskin:inspect:rect",
     region: "sajtmaskin:inspect:region",
     requestSections: "sajtmaskin:inspect:request-sections",
@@ -501,6 +502,10 @@ export const INSPECT_BRIDGE_SCRIPT = String.raw`(function () {
     if (!e || e.source !== window.parent) return;
     if (!e.data || typeof e.data.type !== "string") return;
     if (!originOk(e.origin)) return;
+    if (e.data.type === T.requestReady) {
+      post(T.ready, { href: location.href });
+      return;
+    }
     if (e.data.type === T.setMode) {
       setEnabled(!!e.data.enabled);
       return;

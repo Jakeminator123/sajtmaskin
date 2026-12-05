@@ -236,6 +236,20 @@ describe("INSPECT_BRIDGE_SCRIPT parent allowlist", () => {
     harness.window.close();
   });
 
+  it("bekräftar redo på nytt när den tillåtna föräldern har fått versionsuppgifterna", () => {
+    const identity = { versionId: "ver_1", previewSessionId: "ps_1", lifecycleToken: "life_1" };
+    const harness = loadInspectScript({ scriptSrc: inspectScriptSrc(PROD_PARENTS, identity) });
+    const startup = readyPosts(harness.posts);
+    const before = harness.posts.length;
+    harness.dispatch({
+      source: harness.parentWindow,
+      origin: PROD_PARENTS[0],
+      data: { type: INSPECT_BRIDGE_MESSAGE.requestReady },
+    });
+    expect(readyPosts(harness.posts.slice(before))).toEqual(startup);
+    expect(startup.length).toBe(PROD_PARENTS.length);
+  });
+
   it("accepterar request-sections från rätt parent och postar till hela allowlistan", () => {
     const harness = loadInspectScript({ scriptSrc: inspectScriptSrc(PROD_PARENTS) });
     const before = harness.posts.length;

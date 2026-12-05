@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PreviewPanel } from "./PreviewPanel";
 import { usePreviewSurfaceMode } from "./usePreviewSurfaceMode";
 import { INSPECT_BRIDGE_MESSAGE } from "@/lib/builder/inspect-bridge-feature";
+import { usePreviewInspectBridge } from "./inspect/usePreviewInspectBridge";
 
 vi.mock("@/lib/hooks/useIntegrationStatus", () => ({
   useIntegrationStatus: () => ({
@@ -124,6 +125,45 @@ describe("PreviewPanel inspect bridge recovery", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
+  });
+
+  it("ber den redan laddade previewn bekräfta redo när versionen blir aktuell", () => {
+    const iframe = document.createElement("iframe");
+    document.body.append(iframe);
+    const child = iframe.contentWindow!;
+    const post = vi.spyOn(child, "postMessage").mockImplementation(() => {});
+    const ready = vi.fn();
+    const iframeRef = { current: iframe };
+    const identity = { versionId: "ver_1", previewSessionId: "ps_1", lifecycleToken: "life_1" };
+    const options = {
+      ...identity,
+      enabled: true,
+      inspectMode: true,
+      previewUrl: PREVIEW_A,
+      iframeRef,
+      elementRegistryRef: { current: [] },
+      fetchFilesForRegistry: vi.fn(),
+      setInspectStatus: vi.fn(),
+      setLastCodeMatch: vi.fn(),
+      onBridgeReady: ready,
+    };
+    const view = renderHook(
+      ({ current }) => usePreviewInspectBridge({ ...options, active: current, identityCurrent: current }),
+      { initialProps: { current: false } },
+    );
+    try {
+      act(() => postBridgeMessage(child, INSPECT_BRIDGE_MESSAGE.ready, undefined, identity));
+      expect(ready).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+      view.rerender({ current: true });
+      expect(post).toHaveBeenCalledWith({ type: INSPECT_BRIDGE_MESSAGE.requestReady }, new URL(PREVIEW_A).origin);
+      act(() => postBridgeMessage(child, INSPECT_BRIDGE_MESSAGE.ready, undefined, identity));
+      expect(ready).toHaveBeenCalledOnce();
+    } finally {
+      view.unmount();
+      post.mockRestore();
+      iframe.remove();
+    }
   });
 
   it("sen ready återupptar bridge", async () => {
