@@ -161,10 +161,10 @@
     "previewImages": false,
     "maxPerGeneration": 2,
     "sectionMappings": {
-      "menu": ["chalkboard-cafe-menu"]
+      "menu": ["chalkboard-cafe-menu-where-a-felt-eraser-wipes-the-prices-and-chalk-writes-new-ones"]
     },
     "items": {
-      "chalkboard-cafe-menu": {
+      "chalkboard-cafe-menu-where-a-felt-eraser-wipes-the-prices-and-chalk-writes-new-ones": {
         "description": "Café menu styled as a chalkboard. Suits a bakery or café (bageri, kafé, fika, konditori).",
         "material": { "media": "none", "density": "compact", "mobile": "single-column" }
       }

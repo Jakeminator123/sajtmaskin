@@ -115,7 +115,7 @@ describe("readRegistryItemSource — preview-only registries", () => {
     vi.stubEnv("VERCEL_ENV", "production");
     const fetchMock = stubFetch();
     expect(await readRegistryItemSource("@klarhimmel", "contact-booking")).toBeNull();
-    expect(await readRegistryItemSource("@weinc", "chalkboard-cafe-menu")).toBeNull();
+    expect(await readRegistryItemSource("@weinc", "chalkboard-cafe-menu-where-a-felt-eraser-wipes-the-prices-and-chalk-writes-new-ones")).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -141,7 +141,7 @@ describe("readRegistryItemSource — preview-only registries", () => {
 
   it("maps the new hosts only to their own descriptors", () => {
     expect(registryDescriptorForUrl("https://ui.klarhimmel.com/r/registry.json")?.namespace).toBe("@klarhimmel");
-    expect(registryDescriptorForUrl("https://we.inc/r/chalkboard-cafe-menu.json")?.namespace).toBe("@weinc");
+    expect(registryDescriptorForUrl("https://we.inc/r/chalkboard-cafe-menu-where-a-felt-eraser-wipes-the-prices-and-chalk-writes-new-ones.json")?.namespace).toBe("@weinc");
     expect(registryDescriptorForUrl("https://klarhimmel.com/r/x.json")).toBeUndefined();
     expect(registryDescriptorForUrl("https://evil.we.inc.example/r/x.json")).toBeUndefined();
   });

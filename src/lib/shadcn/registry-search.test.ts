@@ -57,7 +57,7 @@ describe("matchCommunityItems on the real seed", () => {
   /** Plan acceptance for the two small-business registries (B4-T2). */
   it("ranks a @weinc block first for a bakery menu", () => {
     const hits = matchCommunityItems(registries, ["bageri meny"], 8);
-    expect(hits[0]).toMatchObject({ registry: "@weinc", name: "chalkboard-cafe-menu" });
+    expect(hits[0]).toMatchObject({ registry: "@weinc", name: "chalkboard-cafe-menu-where-a-felt-eraser-wipes-the-prices-and-chalk-writes-new-ones" });
     // The other menu blocks still rank; the bakery wording only breaks the tie.
     expect(hits.map(({ name }) => name)).toEqual(expect.arrayContaining(["restaurant-menu-list"]));
   });
