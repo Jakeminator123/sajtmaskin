@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { bindPendingBuildChat, buildRequestIntent, finishBuildRequest, isDefiniteBuildRejection, pendingBuildRequest } from "./build-request";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { bindPendingBuildChat, buildRequestIntent, finishBuildRequest, isDefiniteBuildRejection, pendingBuildRequest, recoverableBuildRequestId } from "./build-request";
 
 describe("build order identity across interrupted streams", () => {
   beforeEach(() => sessionStorage.clear());
@@ -39,5 +39,22 @@ describe("build order identity across interrupted streams", () => {
   });
   it("changed attachments produce a new intent", () => {
     expect(buildRequestIntent("same", { attachments: ["a"] })).not.toBe(buildRequestIntent("same", { attachments: ["b"] }));
+  });
+  it("keeps the in-memory order when storage reads null and writes fail, until that order closes", () => {
+    const projectId = crypto.randomUUID();
+    const scope = `${projectId}:quota-chat`;
+    const get = vi.spyOn(Storage.prototype, "getItem").mockReturnValue(null);
+    const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+    try {
+      const intent = buildRequestIntent("same", { options: {} });
+      const url = "/api/engine/chats/quota-chat/stream";
+      const original = pendingBuildRequest(scope, intent, url, { message: "same" });
+      const row = { role: "user", content: "same", pendingBuildRequestId: original.id };
+      expect(pendingBuildRequest(scope, intent, url, { message: "same" }).id).toBe(original.id);
+      expect(recoverableBuildRequestId(projectId, "quota-chat", row)).toBe(original.id);
+      finishBuildRequest(scope, original.id);
+      expect(recoverableBuildRequestId(projectId, "quota-chat", row)).toBeUndefined();
+      expect(pendingBuildRequest(scope, intent, url, { message: "same" }).id).not.toBe(original.id);
+    } finally { get.mockRestore(); set.mockRestore(); }
   });
 });

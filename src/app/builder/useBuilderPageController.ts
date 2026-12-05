@@ -672,6 +672,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
   // ── Persisted messages ───────────────────────────────────────────────
   usePersistedChatMessages({
     chatId: state.chatId,
+    appProjectId: state.appProjectId,
     chatIdParam: state.chatIdParam,
     cancelActiveGeneration,
     isCreatingChat,

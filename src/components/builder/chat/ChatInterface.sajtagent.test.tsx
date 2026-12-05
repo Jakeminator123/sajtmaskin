@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useSendMessage } from "@/lib/hooks/chat/useSendMessage";
 import { DEFAULT_MODEL_TIER } from "@/lib/builder/defaults";
 import type { ChatMessage } from "@/lib/builder/types";
+import { usePersistedChatMessages } from "@/lib/hooks/usePersistedChatMessages";
 import type { MessageOptions } from "@/lib/hooks/chat/types";
 import type { UploadedFile } from "@/components/media/file-upload-zone";
 import type { SajtagentContextValue } from "./sajtagent/SajtagentProvider";
@@ -73,10 +74,15 @@ function ComposerUnderTest(props: ComponentProps<typeof ChatInterface>) {
 }
 
 function BuildReceiptComposer({ chatId, projectId }: { chatId: string; projectId: string }) {
-  const [messages, setMessages] = useState<ChatMessage[]>(() => chatId === "chat_1" ? [{
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const serverMessages: ChatMessage[] = chatId === "chat_1" ? [{
     id: "awaiting-builder", role: "assistant", content: "Vill du fortsätta?",
     uiParts: [{ type: "tool:awaiting-input", state: "input-available", output: { question: "Vill du fortsätta?" } }],
-  }] : []);
+  }] : [];
+  usePersistedChatMessages({
+    chatId, chatIdParam: chatId, appProjectId: projectId, messages, setMessages, serverMessages, serverMessagesChatId: chatId,
+    cancelActiveGeneration: () => {}, isCreatingChat: false, isAnyStreaming: messages.some((message) => message.isStreaming),
+  });
   const streamAbortRef = useRef<AbortController | null>(null);
   const lastSentSystemPromptRef = useRef<string | null>(null);
   const { sendMessage } = useSendMessage({
@@ -1395,6 +1401,7 @@ describe("ChatInterface — kvitto när ett utskick gått iväg (byggkuben)", ()
 });
 
 it("återhämtar byggfrågans kvitto via vanligt Skicka efter transportfel och bevarar nya frågor och chattbyte", async () => {
+  localStorage.clear();
   const projectId = crypto.randomUUID();
   const reply = "Ja";
   const agent = makeAgent();
@@ -1403,7 +1410,7 @@ it("återhämtar byggfrågans kvitto via vanligt Skicka efter transportfel och b
     pull(controller) { controller.error(new TypeError("network error")); },
   }), { headers: { "content-type": "text/event-stream" } }));
   vi.stubGlobal("fetch", fetchMock);
-  const view = render(<BuildReceiptComposer key="chat_1" chatId="chat_1" projectId={projectId} />);
+  let view = render(<BuildReceiptComposer key="chat_1" chatId="chat_1" projectId={projectId} />);
 
   await typeAndSend(reply);
   expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -1421,6 +1428,11 @@ it("återhämtar byggfrågans kvitto via vanligt Skicka efter transportfel och b
   const interruptedRetry = fetchMock.mock.calls[1][1] as RequestInit;
   expect(interruptedRetry.headers).toEqual(first.headers);
   expect(interruptedRetry.body).toEqual(first.body);
+  expect(JSON.parse(localStorage.getItem("sajtmaskin:messages:chat_1")!).find((message: ChatMessage) => message.role === "user")
+    .pendingBuildRequestId).toBe((first.headers as Record<string, string>)["x-build-request-id"]);
+  // A fresh mount starts empty and restores the real cache + session receipt.
+  view.unmount();
+  view = render(<BuildReceiptComposer key="chat_1" chatId="chat_1" projectId={projectId} />);
 
   view.rerender(<BuildReceiptComposer key="chat_2" chatId="chat_2" projectId={projectId} />);
   await typeAndSend(reply);
@@ -1430,6 +1442,9 @@ it("återhämtar byggfrågans kvitto via vanligt Skicka efter transportfel och b
   view.rerender(<BuildReceiptComposer key="chat_1" chatId="chat_1" projectId={projectId} />);
   fetchMock.mockResolvedValueOnce(Response.json({ id: "chat_1", reusedBuildRequest: true }));
   fetchMock.mockResolvedValueOnce(Response.json({ id: "chat_1", messages: [
+    { id: "awaiting-builder", role: "assistant", content: "Vill du fortsätta?",
+      uiParts: [{ type: "tool:awaiting-input", state: "input-available", output: { question: "Vill du fortsätta?" } }],
+    },
     { id: "saved-user", role: "user", content: reply },
     { id: "saved-answer", role: "assistant", content: "Klar" },
   ] }));

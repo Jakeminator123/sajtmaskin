@@ -1,10 +1,11 @@
-import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
+import { ENGINE_CHATS_API_PREFIX, engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import type { ChatMessage } from "@/lib/builder/types";
-import { getCurrentInitBuildChoices, restoreSubmittedInitBuildChoices } from "@/lib/builder/init-build-choices";
+import { getCurrentInitBuildChoices, restoreSubmittedInitBuildChoices, storedInitBuildChoicesSchema } from "@/lib/builder/init-build-choices";
 
 type PendingBuildRequest = { id: string; scope: string; intent: string; url: string; body: Record<string, unknown>; chatId?: string; pageInstance?: string };
 const pageInstance = crypto.randomUUID();
 const memory = new Map<string, PendingBuildRequest>();
+const memoryOnly = new Set<string>();
 const prefix = "sajtmaskin:pending-build:";
 /** A server `done` frame confirmed failure; unlike a transport error, this attempt has ended. */
 export class ConfirmedBuildFailure extends Error {}
@@ -21,13 +22,24 @@ function normalizedJson(value: unknown): string {
 
 /** Preserve the original endpoint and payload too: init retries may already have a chat id. */
 function read(scope: string) {
+  if (memoryOnly.has(scope)) return memory.get(scope);
   let saved = memory.get(scope);
   try { saved = JSON.parse(sessionStorage.getItem(prefix + scope) || "null") ?? saved; } catch { /* storage unavailable */ }
   return saved;
 }
+function readForRecovery(scope: string) {
+  if (memoryOnly.has(scope)) return memory.get(scope);
+  let raw: string | null;
+  try { raw = sessionStorage.getItem(prefix + scope); } catch { return memory.get(scope); }
+  if (!raw) return undefined;
+  try { return JSON.parse(raw) ?? undefined; } catch { return undefined; }
+}
 function write(order: PendingBuildRequest) {
   memory.set(order.scope, order);
-  try { sessionStorage.setItem(prefix + order.scope, JSON.stringify(order)); } catch { /* memory fallback */ }
+  try {
+    sessionStorage.setItem(prefix + order.scope, JSON.stringify(order));
+    memoryOnly.delete(order.scope);
+  } catch { memoryOnly.add(order.scope); }
 }
 export function pendingBuildRequest(scope: string, intent: string, url: string, body: Record<string, unknown>, resumeInit?: { scope: string; chatId: string }): PendingBuildRequest {
   if (resumeInit) {
@@ -55,6 +67,7 @@ export function finishBuildRequest(scope: string, id: string) {
   const saved = memory.get(scope);
   if (saved && saved.id !== id) return;
   memory.delete(scope);
+  memoryOnly.delete(scope);
   try {
     const stored = JSON.parse(sessionStorage.getItem(prefix + scope) || "null");
     if (stored?.id === id) sessionStorage.removeItem(prefix + scope);
@@ -64,6 +77,34 @@ export function finishBuildRequest(scope: string, id: string) {
 /** Read the receipt owner without creating or replacing an order. */
 export function isBuildRequestPending(scope: string, id: string): boolean {
   return read(scope)?.id === id;
+}
+
+/** Local history may reopen a question only for this exact recoverable order. */
+export function recoverableBuildRequestId(projectId: string | null | undefined, chatId: string, message: {
+  role: string; content: string; pendingBuildRequestId?: unknown;
+}): string | undefined {
+  const id = message.pendingBuildRequestId;
+  if (message.role !== "user" || typeof id !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(id)) return;
+  const scopes = [`${projectId ?? "project"}:${chatId}`, ...(projectId ? [`${projectId}:new`] : [])];
+  for (const scope of scopes) {
+    const saved = readForRecovery(scope);
+    try {
+      const initial = scope === `${projectId}:new`;
+      if (!saved || saved.id !== id || saved.scope !== scope ||
+          (initial && saved.chatId !== chatId) ||
+          saved.url !== (initial ? `${ENGINE_CHATS_API_PREFIX}/stream` : `${engineChatBaseUrl(chatId)}/stream`) ||
+          !saved.body || typeof saved.body.message !== "string" || !saved.body.message.trim()) continue;
+      const intent = JSON.parse(saved.intent);
+      const original = typeof saved.body.meta?.promptOriginal === "string" ? saved.body.meta.promptOriginal : saved.body.message;
+      if (Array.isArray(intent) && intent[0] === message.content.trim() &&
+          original.trim() === intent[0] &&
+          intent.length === 3 && intent[1] && typeof intent[1] === "object" && !Array.isArray(intent[1])) {
+        const choices = storedInitBuildChoicesSchema.safeParse(intent[2]);
+        if (choices.success && normalizedJson(choices.data) === normalizedJson(intent[2])) return id;
+      }
+    } catch { /* An invalid local receipt cannot confer question ownership. */ }
+  }
 }
 
 export function buildRequestIntent(message: string, options: unknown) {

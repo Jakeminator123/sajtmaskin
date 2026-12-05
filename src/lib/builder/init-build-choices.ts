@@ -387,7 +387,7 @@ export function buildInitBuildChoicesInstructions(choices: InitBuildChoices): st
 let currentInitBuildChoices: InitBuildChoices = DEFAULT_INIT_BUILD_CHOICES;
 let customerChangedInitBuildChoices = false;
 
-const storedInitBuildChoicesSchema = z.object({
+export const storedInitBuildChoicesSchema = z.object({
   buildTarget: z.enum(["auto", "website", "app"]),
   siteType: z.enum(["auto", "starter", "landing", "saas", "portfolio", "blog", "shop", "dashboard", "appshell", "auth"]),
   pageCount: z.number().int().min(0).max(20),
