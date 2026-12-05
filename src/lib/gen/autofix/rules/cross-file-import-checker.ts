@@ -9,6 +9,7 @@ import {
 } from "./import-binding-ast";
 import { getDossierExposesByImportPath } from "@/lib/gen/dossiers/registry";
 import { FEATURES } from "@/lib/config";
+import { normalizeToProjectPath } from "./type-only-module-default-import-fixer";
 
 interface CrossFileImportFix {
   sourceFile: string;
@@ -57,21 +58,6 @@ const REWIRE_SUFFIX_VARIANTS = [
 
 function isLocalImport(source: string): boolean {
   return LOCAL_PREFIXES.some((p) => source.startsWith(p));
-}
-
-function normalizeToProjectPath(source: string, importerPath: string): string {
-  if (source.startsWith("@/")) return source.slice(2);
-
-  const dir = importerPath.includes("/")
-    ? importerPath.slice(0, importerPath.lastIndexOf("/"))
-    : ".";
-  const parts = [...dir.split("/"), ...source.split("/")];
-  const resolved: string[] = [];
-  for (const part of parts) {
-    if (part === "..") resolved.pop();
-    else if (part !== ".") resolved.push(part);
-  }
-  return resolved.join("/");
 }
 
 function fileExists(files: Map<string, CodeFile>, basePath: string): boolean {

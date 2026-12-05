@@ -152,9 +152,6 @@ export const PATHS = {
  * accidental exposure in logs/errors. Never log secret values!
  */
 export const SECRETS = {
-  get didConversationWebhookSecret() {
-    return env.DID_CONVERSATION_WEBHOOK_SECRET || "";
-  },
   get jwtSecret() {
     if (env.JWT_SECRET) return env.JWT_SECRET;
     if (IS_PRODUCTION || env.VERCEL_ENV === "production") {

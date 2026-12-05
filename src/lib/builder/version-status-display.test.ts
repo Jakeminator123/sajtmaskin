@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  describeVersionWorkStep,
   formatRepairPassProgress,
   mapVersionStatusToDisplay,
   MAX_REPAIR_PASSES_DISPLAY,
@@ -302,6 +303,21 @@ describe("repair pass progress", () => {
     expect(formatRepairPassProgress(0)).toBeNull();
     expect(formatRepairPassProgress(-1)).toBeNull();
     expect(formatRepairPassProgress(Number.NaN)).toBeNull();
+  });
+
+  it("names the work step only for statuses that have one", () => {
+    expect(describeVersionWorkStep("autofixing")).toBe("Kör mekanisk autofix");
+    expect(describeVersionWorkStep("validating")).toBe("Validerar kod");
+    expect(describeVersionWorkStep("preflighting")).toBe("Sparar version");
+    expect(describeVersionWorkStep("verifying")).toBe("Verifierar version");
+    expect(describeVersionWorkStep("repairing")).toBe("Reparerar version");
+    expect(describeVersionWorkStep("repairing", 1)).toBe("Reparerar version (1/2)");
+    expect(describeVersionWorkStep("repairing", 9)).toBe("Reparerar version (2/2)");
+    for (const quiet of ["idle", "generating", "retrying", "ready", "promoted", "failed"] as const) {
+      expect(describeVersionWorkStep(quiet, 1)).toBeNull();
+    }
+    expect(describeVersionWorkStep(null)).toBeNull();
+    expect(describeVersionWorkStep(undefined)).toBeNull();
   });
 
   it("keeps the client display denominator in sync with the server max (drift guard)", () => {

@@ -8,8 +8,6 @@ import { db, dbConfigured } from "@/lib/db/client";
  */
 export const TEMPLATE_INIT_CLAIM_LEASE_MS = 6 * 60 * 1000;
 
-export type TemplateInitClaimStatus = "pending" | "completed" | "failed";
-
 export type TemplateInitTablePresence = "exists" | "missing" | "unavailable";
 
 export type ClaimedTemplateInit =
@@ -130,10 +128,6 @@ export function buildTemplateInitClaimKey(input: {
   const sessionId = trimId(input.sessionId);
   if (sessionId) return `owner:session:${sessionId}:${templateId}`;
   return null;
-}
-
-export function templateInitClaimExpiresAt(from: Date = new Date()): Date {
-  return new Date(from.getTime() + TEMPLATE_INIT_CLAIM_LEASE_MS);
 }
 
 export async function templateInitOperationsTablePresence(): Promise<TemplateInitTablePresence> {

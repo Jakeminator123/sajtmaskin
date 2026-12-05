@@ -28,6 +28,7 @@ import { writeMetadataString } from "./metadata-literal";
 import type { ProjectTextFile } from "@/lib/gen/scaffolds/seo-defaults";
 import type { SeoBrand } from "@/lib/projects/preferences-schema";
 import type { SeoAuditResult, SeoImprovement } from "./types";
+import { getOpenAIApiKey } from "@/lib/openai/client";
 
 const SeoCopySchema = z.object({
   title: z.string(),
@@ -113,7 +114,7 @@ export async function improveSeoCopyWithLlm(
   const copyFindings = audit.findings.filter((f) => COPY_FINDING_IDS.has(f.id));
   if (copyFindings.length === 0) return unchanged;
 
-  if (!process.env.OPENAI_API_KEY?.trim()) {
+  if (!getOpenAIApiKey()) {
     return { ...unchanged, skippedReason: "no_api_key" };
   }
 

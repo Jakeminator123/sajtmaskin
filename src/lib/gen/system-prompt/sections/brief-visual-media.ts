@@ -8,6 +8,7 @@
  */
 
 import type { BuildIntent } from "@/lib/builder/build-intent";
+import { SHADCN_STYLES, type DesignLook } from "@/lib/builder/design-looks";
 import type { ThemeColors, ThemePalette } from "@/lib/builder/theme-presets";
 import { hasNegatedPaymentIntent, isTermFullyNegated } from "@/lib/builder/prompt-negation";
 import { detectLiteralCustomerExclusions } from "../../orchestrate/customer-intent";
@@ -16,6 +17,7 @@ import { proposesBooking } from "../../build-spec/design-exclusions";
 import type { Brief, DesignReferenceAsset, MediaCatalogItem } from "../types";
 import type { ShadcnUiRecipe } from "../../data/shadcn-ui-recipes";
 import { UI_RECIPE_EXCERPT_LIMITS } from "../../data/shadcn-ui-recipe-limits";
+import { resolveGoogleFontImportName } from "../../data/google-font-registry";
 
 function str(v: unknown): string {
   return typeof v === "string" ? v.trim() : "";
@@ -198,6 +200,7 @@ export function renderBriefLockedDesignValuesBlock(params: {
 export function renderLockedColorPaletteBlock(
   palette: ThemePalette | null | undefined,
   clusterLabel: string | null | undefined,
+  options?: { hasLook?: boolean },
 ): string[] {
   if (!palette) return [];
 
@@ -232,10 +235,56 @@ export function renderLockedColorPaletteBlock(
     "",
     "- Keep the `--color-` prefix exactly as written: that is the Tailwind v4 form the scaffold uses, and it is what makes `bg-background`, `text-foreground` and `border-border` resolve.",
     "- Derive any additional shade from these values (e.g. `color-mix(in oklab, var(--color-primary) 12%, transparent)`) instead of introducing an unrelated hue.",
-    "- Keep the variant's radius, typography, spacing rhythm and signature motifs — this block governs color only.",
+    options?.hasLook
+      ? "- This block governs color only. Radius, typography and spacing come from the Locked Look block below; the variant keeps its layout and signature motifs."
+      : "- Keep the variant's radius, typography, spacing rhythm and signature motifs — this block governs color only.",
     "- Do not fall back to a neutral grey surface: `--color-background` and `--color-card` above are the surface.",
     "",
   ];
+}
+
+/**
+ * Byggval look (`look-*`) — the geometry and typography half of the choice whose
+ * colors `renderLockedColorPaletteBlock` locks.
+ *
+ * A look is a shadcn style translated to tokens and directives. It never swaps
+ * the component source: the project keeps its installed `components/ui/*`, so
+ * the block says so explicitly rather than letting the model "apply Sera" by
+ * rewriting primitives.
+ *
+ * `fonts` is `null` when the customer named a typeface in the prompt — their
+ * wording outranks the look's pair, while radius and style still apply.
+ */
+export function renderLockedLookBlock(
+  look: DesignLook | null | undefined,
+  fonts: DesignLook["fonts"] | null,
+): string[] {
+  if (!look) return [];
+  const style = SHADCN_STYLES[look.style];
+  const lines: string[] = [
+    "## Locked Look",
+    "",
+    `The user picked the look "${look.label}" explicitly: shadcn style **${style.label}** on the **${look.baseColor}** base color. It **supersedes the Scaffold Variant's radius and font pairings**. The variant still owns layout, section order and signature motifs; where a motif names a radius or typeface, this block wins.`,
+    "",
+    `- **Radius:** emit \`--radius: ${look.radius}\` in \`app/globals.css\` and derive every corner from it (\`rounded-lg\`, \`rounded-md\`, \`rounded-sm\`), not from hardcoded pixel radii.`,
+  ];
+  if (fonts) {
+    const heading = resolveGoogleFontImportName(fonts.heading) ?? fonts.heading;
+    const body = resolveGoogleFontImportName(fonts.body) ?? fonts.body;
+    lines.push(
+      heading === body
+        ? `- **Typography:** ${fonts.body} for headings and body — \`import { ${body} } from "next/font/google"\` in \`app/layout.tsx\`, exposed as \`--font-sans\`.`
+        : `- **Typography:** headings ${fonts.heading}, body ${fonts.body} — \`import { ${heading}, ${body} } from "next/font/google"\` in \`app/layout.tsx\`, heading on \`--font-display\`, body on \`--font-sans\`. Use the heading face for h1–h3 only.`,
+    );
+  }
+  lines.push(
+    `- **Density:** ${style.density}`,
+    `- **Surfaces:** ${style.surfaces}`,
+    `- **Type scale:** ${style.typeScale}`,
+    "- Express the style through these tokens and utility classes. Keep the installed `components/ui/*` primitives as they are — do not rewrite or re-install them to match the style name.",
+    "",
+  );
+  return lines;
 }
 
 export function renderVisualIdentityBlock(params: {

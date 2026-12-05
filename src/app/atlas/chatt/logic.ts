@@ -19,7 +19,7 @@ import { sketchOrder } from "@/app/demo/_lib/studio-order";
 
 export type Outcome = "agent" | "quick" | "build" | "builderReply" | "clarify" | "blocked";
 export const outcomes: Record<Outcome, string> = {
-  agent: "Sajtagenten",
+  agent: "Alina",
   quick: "Snabborder",
   build: "Full byggorder",
   builderReply: "Svar till byggmotorn",
@@ -91,7 +91,7 @@ export function simulateTurn(input: TurnInput, replyToBuilder = false): TurnResu
   }
 
   if (routing.clarifyBuilderOrProposal) {
-    return { kind: "clarify", routing, reply: "Menar du frågan från byggmotorn eller Sajtagentens förslag? Välj Svara på byggfrågan eller skriv vilken punkt du vill genomföra." };
+    return { kind: "clarify", routing, reply: "Menar du frågan från byggmotorn eller Alinas förslag? Välj Svara på byggfrågan eller skriv vilken punkt du vill genomföra." };
   }
   if (routing.answersBuilder && site) {
     return {

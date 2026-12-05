@@ -14,12 +14,14 @@ import { withRateLimit } from "@/lib/rate-limit";
 import { quickScrapeWebsite } from "@/lib/webscraper";
 import { debugLog } from "@/lib/utils/debug";
 import { readRequestJsonWithLimit } from "@/lib/api/read-limited-body";
+import { validateSsrfTarget } from "@/lib/ssrf-guard";
+import { parseWebsiteInputUrl, WEBSITE_INPUT_URL_MAX_LENGTH } from "@/lib/website-input-url";
 
 export const runtime = "nodejs";
 export const maxDuration = 10;
 
 const requestSchema = z.object({
-  url: z.string().min(4).max(2048),
+  url: z.string().min(4).max(WEBSITE_INPUT_URL_MAX_LENGTH),
 });
 const MAX_QUICK_SCRAPE_BODY_BYTES = 4_096;
 
@@ -41,7 +43,13 @@ async function handlePOST(req: Request) {
       return NextResponse.json({ success: false, error: "Invalid URL" }, { status: 400 });
     }
 
-    const { url } = parsed.data;
+    // Normalize first (`aftonbladet.se` → `https://aftonbladet.se/`), then
+    // SSRF-check: a refused address is the caller's 400, not a scrape 502.
+    const target = parseWebsiteInputUrl(parsed.data.url);
+    if (!target || !validateSsrfTarget(target).ok) {
+      return NextResponse.json({ success: false, error: "Invalid URL" }, { status: 400 });
+    }
+    const url = target.href;
     const startTime = Date.now();
 
     const data = await quickScrapeWebsite(url);

@@ -5,6 +5,7 @@ import { Globe } from "lucide-react";
 import type { UploadedFile } from "@/components/media/file-upload-zone";
 import { PROJECT_MEDIA_LIBRARY_CATEGORY } from "@/lib/media/project-media-library";
 import type { PublicSourcePage, SelectedSourcePage } from "@/lib/openclaw/source-page";
+import { parseWebsiteInputUrl, WEBSITE_INPUT_URL_MAX_LENGTH } from "@/lib/website-input-url";
 
 export interface ImportedSourceImage {
   id: string;
@@ -77,8 +78,16 @@ export function SourcePagePanel({
     }
   }
 
-  function readPage(url: string) {
+  function readPage(input: string) {
     readUrl.current = undefined;
+    // Same owner as the server and the chat pattern, so a typed
+    // `aftonbladet.se` is remembered as the address the chat asks for.
+    const url = parseWebsiteInputUrl(input)?.href;
+    if (!url) {
+      setLink(input);
+      setError("Ange en publik webbadress, till exempel aftonbladet.se.");
+      return;
+    }
     setLink(url);
     void run(async (signal) => {
       setPage(undefined);
@@ -162,11 +171,12 @@ export function SourcePagePanel({
         {composer ? <Globe className="size-3" aria-hidden="true" /> : null}
         Läs en webbsida
       </summary>
-      <div className={composer ? "border-border/60 bg-background/60 mt-1.5 grid gap-2 rounded-lg border p-2.5 [&_button]:border-border/70 [&_button]:bg-background [&_button]:h-8 [&_button]:rounded-lg [&_button]:px-2.5 [&_button]:font-medium [&_button:disabled]:opacity-40 [&_input[type=url]]:border-border/70 [&_input[type=url]]:bg-background [&_input[type=url]]:h-8 [&_input[type=url]]:rounded-lg [&_select]:border-border/70 [&_select]:bg-background [&_select]:rounded-lg" : "mt-2 grid gap-2"}>
+      <div className={composer ? "border-border/60 bg-background/60 mt-1.5 grid gap-2 rounded-lg border p-2.5 [&_button]:border-border/70 [&_button]:bg-background [&_button]:h-8 [&_button]:rounded-lg [&_button]:px-2.5 [&_button]:font-medium [&_button:disabled]:opacity-40 [&_input[type=text]]:border-border/70 [&_input[type=text]]:bg-background [&_input[type=text]]:h-8 [&_input[type=text]]:rounded-lg [&_select]:border-border/70 [&_select]:bg-background [&_select]:rounded-lg" : "mt-2 grid gap-2"}>
         <p className={composer ? "text-muted-foreground" : undefined}>Skriv ”Sök på webben …” i chatten när du vill söka bredare.</p>
         <label htmlFor={id}>Publik URL</label>
-        <input id={id} type="url" className="rounded border p-2" value={link}
-          maxLength={2048} onChange={(event) => { setLink(event.target.value); setPage(undefined); readUrl.current = undefined; }}
+        <input id={id} type="text" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+          placeholder="aftonbladet.se" className="rounded border p-2" value={link}
+          maxLength={WEBSITE_INPUT_URL_MAX_LENGTH} onChange={(event) => { setLink(event.target.value); setPage(undefined); readUrl.current = undefined; }}
           disabled={pending || disabled} />
         <button type="button" className="rounded border px-2 py-1"
           disabled={!link.trim() || pending || disabled} onClick={() => readPage(link)}>

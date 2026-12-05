@@ -3,8 +3,6 @@ import {
   LANYARD_FRONT_TEXTURE_CROP,
   type LanyardTextureCrop,
 } from "@/components/landing-v2/lanyard-texture-css";
-
-export type { LanyardTextureCrop, LanyardTextureCss } from "@/components/landing-v2/lanyard-texture-css";
 export { lanyardTextureToCss } from "@/components/landing-v2/lanyard-texture-css";
 
 /**

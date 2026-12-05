@@ -5,8 +5,6 @@ import { useAuthStore } from "@/lib/auth/auth-store";
 import { GUIDED_BUILD_SOURCE, prepareGuidedChoices, type GuidedBuildInput } from "./guided-build-choices";
 import type { InitBuildChoices } from "./init-build-choices";
 
-export type { GuidedBuildInput } from "./guided-build-choices";
-
 export class GuidedBuildLoginRequired extends Error {
   readonly status = 401;
   constructor() {

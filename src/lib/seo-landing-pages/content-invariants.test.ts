@@ -23,18 +23,25 @@ function pageSource(slug: string, file: `${string}.tsx`) {
   return readFileSync(join(APP_DIR, slug, file), "utf8");
 }
 
+function withSharedLinks(content: string) {
+  // CtaButton/RelatedLink live in landing-links.tsx; include it when the page uses it.
+  return /["/]landing-links"/.test(content)
+    ? `${content}\n${readFileSync(join(LIB_DIR, "landing-links.tsx"), "utf8")}`
+    : content;
+}
+
 function resolvedContent(slug: string) {
   const content = pageSource(slug, `${slug}-content.tsx`);
   if (content.includes("IndustryLandingContent")) {
-    return `${content}\n${readFileSync(join(LIB_DIR, "industry-landing.tsx"), "utf8")}`;
+    return withSharedLinks(`${content}\n${readFileSync(join(LIB_DIR, "industry-landing.tsx"), "utf8")}`);
   }
   if (content.includes("ComparisonLandingContent")) {
-    return `${content}\n${readFileSync(join(LIB_DIR, "comparison-landing.tsx"), "utf8")}`;
+    return withSharedLinks(`${content}\n${readFileSync(join(LIB_DIR, "comparison-landing.tsx"), "utf8")}`);
   }
   if (content.includes("ToolComparisonTable")) {
-    return `${content}\n${readFileSync(join(LIB_DIR, "tool-comparison-table.tsx"), "utf8")}\n${readFileSync(join(LIB_DIR, "tool-comparison.ts"), "utf8")}`;
+    return withSharedLinks(`${content}\n${readFileSync(join(LIB_DIR, "tool-comparison-table.tsx"), "utf8")}\n${readFileSync(join(LIB_DIR, "tool-comparison.ts"), "utf8")}`);
   }
-  return content;
+  return withSharedLinks(content);
 }
 
 describe("SEO landing content invariants", () => {

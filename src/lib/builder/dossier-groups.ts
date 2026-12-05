@@ -120,6 +120,10 @@ const CAPABILITY_TO_GROUP_ID: Record<string, DossierGroupId> = {
   "markdown-content": "data-content",
   "before-after-slider": "media",
   "qr-code": "contact",
+  // B5 (2026-12-03): the animated logo has one capability with three sibling
+  // dossiers (SVG default, Lottie, Rive); consent gates what `ops` measures.
+  "animated-logo": "interactive",
+  "cookie-consent": "ops",
   analytics: "ops",
 };
 

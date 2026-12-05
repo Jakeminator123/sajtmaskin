@@ -492,6 +492,7 @@ export async function finalizeAndSaveVersion(
         resolvedScaffold,
         resolvedTier,
         variantId: orchestrationVariantId,
+        lookFontPair: generationInput?.lookFontPair,
         builtSdkModules: collectBuiltTier3SdkModules(previousFiles ?? []),
         onProgress,
         stepTelemetry: finalizeStepTelemetry,

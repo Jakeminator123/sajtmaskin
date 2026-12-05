@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { handleGoogleCallback, setAuthCookie } from "@/lib/auth/auth";
 import {
+  applyOAuthSecurityHeaders,
   clearOAuthFlowCookie,
   shouldConsumeOAuthCookie,
   verifyOAuthFlow,
@@ -25,12 +26,6 @@ function buildRedirectUrl(
   return url;
 }
 
-function withOAuthSecurityHeaders(response: NextResponse): NextResponse {
-  response.headers.set("Cache-Control", "no-store");
-  response.headers.set("Referrer-Policy", "no-referrer");
-  return response;
-}
-
 function finishOAuthResponse(
   response: NextResponse,
   req: NextRequest,
@@ -39,7 +34,7 @@ function finishOAuthResponse(
   if (consumeCookie) {
     clearOAuthFlowCookie(response, "google", req);
   }
-  return withOAuthSecurityHeaders(response);
+  return applyOAuthSecurityHeaders(response);
 }
 
 export async function GET(req: NextRequest) {

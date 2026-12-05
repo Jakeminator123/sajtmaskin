@@ -39,7 +39,6 @@ import path from "node:path";
 import type {
   EngineEvent,
   EngineEventInput,
-  EngineEventType,
   EventBusSubscriber,
   RunIndexEntry,
 } from "./event-bus-types";
@@ -556,14 +555,4 @@ function fanOutToSubscribers(event: EngineEvent): void {
       );
     }
   }
-}
-
-// Public-typed helpers for callers that want to check event.t without
-// re-importing types. Not exhaustive by design — callers should lean on
-// the discriminated union from event-bus-types.ts.
-export function isEventOfType<T extends EngineEventType>(
-  event: EngineEvent,
-  type: T,
-): event is Extract<EngineEvent, { t: T }> {
-  return event.t === type;
 }

@@ -40,26 +40,18 @@ import { assessProtectedTypography } from "./live-review-pilot";
 export const LIVE_REVIEW_WORKLOAD_ID = "live_review";
 
 export { pickUserRequest, resolveUserRequestForVersion } from "./version-customer-order";
-export type { LiveReviewUserMessage, ResolvedUserRequest } from "./version-customer-order";
 
 export { isLiveReviewEnabled } from "@/lib/openclaw/live-review-access";
 
 export {
-  ReviewVerdictSchema,
-  ReviewIssueSchema,
-  ReviewDecisionSchema,
   parseReviewDecision,
   SAFE_FALLBACK_DECISION,
 } from "./live-review-types";
 export type {
-  ReviewVerdict,
-  ReviewIssue,
-  ReviewDecision,
   LiveReviewScreenshotSet,
   ProductDomSummary,
   ReviewFinding,
   ReviewBundle,
-  LiveReviewSkipReason,
   LiveReviewResult,
   UserRequestPinSource,
 } from "./live-review-types";

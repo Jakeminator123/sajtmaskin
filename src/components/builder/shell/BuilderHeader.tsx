@@ -390,7 +390,7 @@ export function BuilderHeader(props: {
                     onCheckedChange={(checked) => sajtagent.fastMode?.setEnabled(checked === true)}
                   >
                     <span>
-                      Snabbare svar från Sajtagenten
+                      Snabbare svar från Alina
                       <span className="block text-xs text-muted-foreground">
                         OpenAI Fast · dubbelt tokenpris hos OpenAI
                       </span>
@@ -399,7 +399,7 @@ export function BuilderHeader(props: {
                 ) : null}
                 {showAgentPowers ? (
                   <DropdownMenuSub>
-                    <DropdownMenuSubTrigger>Sajtagentens befogenheter</DropdownMenuSubTrigger>
+                    <DropdownMenuSubTrigger>Alinas befogenheter</DropdownMenuSubTrigger>
                     <DropdownMenuSubContent className="w-72">
                       <DropdownMenuCheckboxItem
                         checked={powerControls.powersOn}
@@ -634,7 +634,7 @@ export function BuilderHeader(props: {
 
                 <DropdownMenuSeparator />
                 <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
-                  Sajtagenten
+                  Alina
                 </DropdownMenuLabel>
                 <DropdownMenuCheckboxItem
                   checked={tipsEnabled}

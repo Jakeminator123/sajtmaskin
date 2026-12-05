@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alinas klippbibliotek</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.45 Inter, system-ui, sans-serif; color: #edf0ef; background: #141817; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { max-width: 65rem; margin: auto; padding: clamp(1rem, 3vw, 2.5rem); }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: clamp(1.65rem, 3.4vw, 2.6rem); font-weight: 640; letter-spacing: -.045em; margin-bottom: 1.25rem; }
+  h2 { font-size: 1.2rem; font-weight: 620; }
+  .layout { display: grid; grid-template-columns: minmax(0, .91fr) minmax(0, 1.09fr); gap: clamp(1rem, 3.2vw, 2.5rem); align-items: start; }
+  .preview,.panel { min-width: 0; }
+  .stage { position: relative; background: #252b28; border-radius: .75rem; overflow: hidden; }
+  canvas { display: block; width: 100%; height: auto; }
+  .stage video { position: absolute; inset: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .tools { display: grid; gap: .6rem; margin-top: 1.1rem; }
+  .tools button, .tools select, dialog button { padding: .45rem .7rem; font: inherit; color: inherit; background: #2b342e; border: 1px solid #56635b; border-radius: .4rem; }
+  .tools audio { width: 100%; }
+  dialog { width: min(95vw, calc(54vh + 1.6rem), 35rem); border: 1px solid #56635b; border-radius: .6rem; padding: .8rem; background: #171e19; color: inherit; }
+  dialog::backdrop { background: #000b; }
+  .clip-view { position: relative; width: min(54vh, 100%, 33rem); margin: .65rem auto 0; }
+  .clip-view video { display: block; width: 100%; height: auto; object-fit: contain; }
+  #speech-mask { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; mix-blend-mode: screen; opacity: .6; }
+  button { font: inherit; cursor: pointer; }
+  button:focus-visible,input:focus-visible { outline: 2px solid #b7edbd; outline-offset: 3px; }
+  .transport, .line, .title { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+  .transport { margin-top: .8rem; }
+  #loop { border: 0; padding: .55rem 1rem; border-radius: .45rem; color: #122718; background: #c1edc6; font-weight: 620; }
+  #status, .hint, .detail { color: #b4c0b8; }
+  #status,.detail,.hint { font-size: .85rem; }
+  .panel { background: #1d2320; border: 1px solid #39443d; border-radius: .8rem; padding: clamp(1rem, 2.2vw, 1.5rem); }
+  .global { padding: 1rem 0 .8rem; }
+  .global label, .name { font-weight: 600; }
+  .hint { margin: .1rem 0 .8rem; }
+  input[type=range] { width: 100%; margin: .55rem 0 0; accent-color: #aee5b8; cursor: pointer; }
+  .card { display: grid; grid-template-columns: 4rem minmax(0,1fr); gap: .9rem; padding: .7rem 0; border-top: 1px solid #364039; align-items: center; }
+  .card:last-child { padding-bottom: 0; }
+  .sample { position: relative; width: 4rem; height: 4.4rem; padding: 0; border: 1px solid #56635b; border-radius: .45rem; background: #454f47 url("rorelser.webp?v=5") no-repeat; background-size: 500% 100%; background-position: var(--pos) center; }
+  .sample::after { content: '▶'; position: absolute; right: 3px; bottom: 3px; border-radius: 50%; width: 1.3rem; height: 1.3rem; line-height: 1.3rem; font-size: .68rem; color: #fff; background: #17221be8; }
+  .sample:hover { border-color: #d1f7d6; }
+  .rate, #chance-value { color: #c2ebc9; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .detail { font-size: .8rem; }
+  @media (max-width: 700px) { .layout { grid-template-columns: 1fr; } .stage { max-width: min(100%, 39vh); margin-inline: auto; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Alinas klippbibliotek</h1>
+  <div class="layout">
+    <section class="preview" aria-label="Spelare">
+      <div class="stage">
+        <canvas width="1296" height="1080" role="img" aria-label="Alina framför grön bakgrund"></canvas>
+        <video data-id="breath" data-label="Andetag" src="01-andetag.mp4?v=3" muted playsinline preload="auto"></video>
+        <video data-id="blink" data-label="Blinkning" src="02-blinkning.mp4?v=2" muted playsinline preload="auto"></video>
+        <video data-id="glance" data-label="Sidoblick" src="03-sidoblick.mp4?v=4" muted playsinline preload="auto"></video>
+        <video data-id="nod" data-label="Nick" src="04-nick.mp4?v=2" muted playsinline preload="auto"></video>
+        <video data-id="hair" data-label="Kliar sig i håret" src="05-harkli.mp4?v=4" muted playsinline preload="auto"></video>
+        <video data-id="coffee" data-label="Kaffepaus" data-thumbnail="VARIANTER/kaffepaus.webp" src="VARIANTER/kaffepaus.mp4" muted playsinline preload="auto"></video>
+        <video data-id="listening" data-label="Sidoblick och armgest" data-thumbnail="VARIANTER/sidoblick-armgest.webp" src="VARIANTER/sidoblick-armgest.mp4" muted playsinline preload="none"></video>
+        <video data-id="turn" data-label="Liten sidovändning" data-thumbnail="VARIANTER/liten-sidovandning.webp" src="VARIANTER/liten-sidovandning.mp4" muted playsinline preload="none"></video>
+        <video data-id="focus" data-label="Samlade bryn" data-thumbnail="VARIANTER/samlade-bryn.webp" src="VARIANTER/samlade-bryn.mp4" muted playsinline preload="none"></video>
+        <video data-id="hand" data-label="Liten handgest" data-thumbnail="VARIANTER/liten-handgest.webp" src="VARIANTER/liten-handgest.mp4" muted playsinline preload="none"></video>
+        <video data-id="collar" data-label="Hand vid nyckelbenet" data-thumbnail="VARIANTER/hand-vid-nyckelbenet.webp" src="VARIANTER/hand-vid-nyckelbenet.mp4" muted playsinline preload="none"></video>
+      </div>
+      <div class="transport"><button id="loop" type="button">Pausa loop</button><span id="status">Andetag</span></div>
+      <div class="tools">
+        <a href="../SCEN/index.html?edit=1" style="color:#c2ebc9">Tillbaka till scenen</a>
+        <button type="button" id="open-sequence" data-sequence="../A-DATOR/v2/A-DATOR-v2.mp4?v=3" data-title="A-DATOR · webbkameran">Spela webbkamerasekvensen · A-DATOR</button>
+        <button type="button" id="open-speech-base" data-sequence="../TAL/alina-a1-talbas.mp4" data-title="A1 · tyst talbas">Granska talbas och munmask · A1</button>
+        <button type="button" id="open-speech-trial" data-sequence="../TAL/alina-sanna-musetalk-1_25x.mp4" data-title="Alinas läppsynk · Sanna i 1,25×">Spela läppsynkprovet · Sanna i 1,25×</button>
+        <label for="voice">Provlyssna på Alinas röst</label>
+        <select id="voice">
+          <option value="aSLKtNoVBZlxQEMsnGL2" data-sample="sanna">Sanna Hartfield · Calm and Soothing</option>
+          <option value="HqmZnnvy6tCQd8EGWKRT" data-sample="eva">Eva · lugn och resonant</option>
+          <option value="QLfvbukvQvrPOx9HXQ3x" data-sample="vera">Vera</option>
+        </select>
+        <div class="line"><label for="voice-speed">Tempo för röstprov</label><output for="voice-speed" id="speed-label"></output></div>
+        <input type="range" id="voice-speed" min="0.7" max="1.25" step="0.05" value="1.25">
+        <audio id="voice-sample" controls preload="metadata" aria-label="Svenskt röstprov"></audio>
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="mix-title">
+      <h2 id="mix-title">Rörelsemix</h2>
+      <div class="global">
+        <div class="line"><label for="chance">Chans till infall efter andetag</label><output id="chance-value" for="chance"></output></div>
+        <input type="range" id="chance" min="0" max="100" step="1" value="50">
+      </div>
+      <p class="hint">Tryck på en bild för att provspela. Vikterna fördelar infallen. Procenten visar chansen efter varje andetag.</p>
+      <div id="cards"></div>
+      <h2 style="margin-top: 1.25rem">VARIANTER</h2>
+      <div id="variants"></div>
+      <a href="../SCEN/index.html?edit=1#uttryck">Prova Alinas känslouttryck</a>
+    </section>
+  </div>
+</main>
+<dialog id="sequence-dialog" aria-labelledby="sequence-title">
+  <div class="line"><h2 id="sequence-title">A-DATOR · webbkameran</h2><button type="button" id="close-sequence">Stäng</button></div>
+  <label id="mask-controls" hidden><input type="checkbox" id="show-mask" checked> Markera området för läppsynk</label>
+  <div class="clip-view">
+    <video id="sequence" controls playsinline preload="none"></video>
+    <img id="speech-mask" src="../TAL/alina-a1-mun-kake.png" alt="" hidden>
+  </div>
+</dialog>
+<script>
+  const clips = [...document.querySelectorAll(".stage video")];
+  const [breath, ...extras] = clips;
+  const spriteCount = clips.filter(clip => !clip.dataset.thumbnail).length;
+  const chance = document.querySelector("#chance");
+  const loop = document.querySelector("#loop");
+  const status = document.querySelector("#status");
+  const surface = document.querySelector("canvas").getContext("2d", { alpha: false });
+  function paintClip(clip) {
+    const { width, height } = surface.canvas;
+    const scale = Math.min(width / clip.videoWidth, height / clip.videoHeight);
+    const w = clip.videoWidth * scale, h = clip.videoHeight * scale;
+    surface.fillStyle = "#00fe00";
+    surface.fillRect(0, 0, width, height);
+    surface.drawImage(clip, (width - w) / 2, height - h, w, h);
+  }
+  const cards = new Map();
+  const key = "alina.idle.mix.v1";
+  const percent = new Intl.NumberFormat("sv-SE", { maximumFractionDigits: 1, style: "percent" });
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(key)) || {}; } catch {}
+  function setting(value, fallback) {
+    return Number.isInteger(value) && value >= 0 && value <= 100 ? value : fallback;
+  }
+  chance.value = setting(saved.chance, 50);
+  let current = breath;
+  let mode = "loop";
+  let playback = 0;
+  const voice = document.querySelector("#voice");
+  const sample = document.querySelector("#voice-sample");
+  const speed = document.querySelector("#voice-speed");
+  try {
+    const last = localStorage.getItem("alina.voice");
+    const opt = [...voice.options].find(o => o.value === last || o.dataset.sample === last);
+    if (opt) voice.value = opt.value;
+    if (last !== voice.value) localStorage.setItem("alina.voice", voice.value);
+    const storedSpeed = Number(localStorage.getItem("alina.voice.speed"));
+    if (storedSpeed >= Number(speed.min) && storedSpeed <= Number(speed.max)) speed.value = storedSpeed;
+  } catch {}
+  // This link explicitly recalls Alina's Sanna preset without resetting other visits.
+  if (new URLSearchParams(location.search).get("rost") === "sanna") {
+    voice.selectedIndex = 0;
+    speed.value = "1.25";
+    try {
+      localStorage.setItem("alina.voice", voice.value);
+      localStorage.setItem("alina.voice.speed", speed.value);
+    } catch {}
+  }
+  function updateSpeed() {
+    const rate = Number(speed.value);
+    sample.defaultPlaybackRate = rate;
+    sample.playbackRate = rate;
+    sample.preservesPitch = true;
+    document.querySelector("#speed-label").textContent = rate.toLocaleString("sv-SE") + "×";
+  }
+  function loadVoice() {
+    sample.src = "roster/" + voice.selectedOptions[0].dataset.sample + ".mp3";
+    updateSpeed();
+  }
+  loadVoice();
+  speed.oninput = () => {
+    updateSpeed();
+    try { localStorage.setItem("alina.voice.speed", speed.value); } catch {}
+  };
+  voice.onchange = () => {
+    loadVoice();
+    try { localStorage.setItem("alina.voice", voice.value); } catch {}
+    sample.play().catch(() => {});
+  };
+  const dialog = document.querySelector("#sequence-dialog");
+  const sequence = document.querySelector("#sequence");
+  const showMask = document.querySelector("#show-mask");
+  const mask = document.querySelector("#speech-mask");
+  showMask.onchange = () => { mask.hidden = !showMask.checked; };
+  function openSequence(button) {
+    sample.pause();
+    current.pause();
+    playback++;
+    const isBase = button.id === "open-speech-base";
+    document.querySelector("#sequence-title").textContent = button.dataset.title;
+    document.querySelector("#mask-controls").hidden = !isBase;
+    mask.hidden = !isBase || !showMask.checked;
+    sequence.loop = isBase;
+    sequence.src = button.dataset.sequence;
+    sequence.poster = "vilobild.png";
+    dialog.showModal();
+    sequence.play().catch(() => {});
+  }
+  for (const button of document.querySelectorAll("button[data-sequence]")) {
+    button.onclick = () => openSequence(button);
+  }
+  document.querySelector("#close-sequence").onclick = () => dialog.close();
+  dialog.onclose = () => {
+    sequence.pause();
+    if (mode === "loop" || mode === "preview") playClip(current, mode, false);
+  };
+
+  function playClip(clip, nextMode, restart = true) {
+    const id = ++playback;
+    current.pause();
+    current = clip;
+    mode = nextMode;
+    loop.textContent = mode === "loop" ? "Pausa loop" : "Starta loop";
+    status.textContent = (mode === "preview" ? "Provspelar · " : "") + clip.dataset.label;
+    if (restart) clip.currentTime = 0;
+    function paint() {
+      if (id !== playback || clip.ended) return;
+      if (clip.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !clip.seeking) {
+        paintClip(clip);
+      }
+      if (clip.requestVideoFrameCallback) clip.requestVideoFrameCallback(paint);
+      else requestAnimationFrame(paint);
+    }
+    clip.play().then(() => { if (id === playback) paint(); }).catch(error => {
+      if (id !== playback) return;
+      mode = "ready";
+      loop.textContent = "Starta loop";
+      status.textContent = error.name === "NotAllowedError" ? "Redo" : "Kunde inte spela klippet";
+    });
+  }
+
+  for (const [index, clip] of clips.entries()) {
+    const { id, label } = clip.dataset;
+    const card = document.createElement("div");
+    card.className = "card";
+    const preview = document.createElement("button");
+    preview.type = "button";
+    preview.className = "sample";
+    preview.setAttribute("aria-label", "Provspela " + label);
+    preview.title = "Provspela " + label;
+    if (clip.dataset.thumbnail) {
+      preview.style.backgroundImage = 'url("' + clip.dataset.thumbnail + '")';
+      preview.style.backgroundSize = "cover";
+    } else {
+      preview.style.setProperty("--pos", (100 * index / (spriteCount - 1)) + "%");
+    }
+    preview.onclick = () => playClip(clip, "preview");
+    const body = document.createElement("div");
+    const title = document.createElement("div");
+    title.className = "title";
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = label;
+    const rate = document.createElement("span");
+    rate.className = "rate";
+    const detail = document.createElement("div");
+    detail.className = "detail";
+    title.append(name, rate);
+    body.append(title, detail);
+    let slider;
+    if (clip === breath) {
+      detail.textContent = "Nytt andetag direkt";
+    } else {
+      slider = document.createElement("input");
+      slider.type = "range";
+      slider.min = 0;
+      slider.max = 100;
+      slider.value = setting(saved.weights?.[id], clip.dataset.thumbnail ? 0 : 25);
+      slider.setAttribute("aria-label", "Vikt för " + label);
+      slider.oninput = () => updateMix(true);
+      body.append(slider);
+    }
+    card.append(preview, body);
+    document.querySelector(clip.dataset.thumbnail ? "#variants" : "#cards").append(card);
+    cards.set(clip, { slider, rate, detail });
+  }
+
+  const weight = clip => Number(cards.get(clip).slider.value);
+  const totalWeight = () => extras.reduce((sum, clip) => sum + weight(clip), 0);
+  function updateMix(persist) {
+    const total = totalWeight();
+    const fraction = total ? Number(chance.value) / 100 : 0;
+    document.querySelector("#chance-value").textContent = chance.value + " %";
+    cards.get(breath).rate.textContent = percent.format(1 - fraction);
+    for (const clip of extras) {
+      const { rate, detail } = cards.get(clip);
+      rate.textContent = percent.format(total ? fraction * weight(clip) / total : 0);
+      detail.textContent = "Vikt " + weight(clip);
+    }
+    if (persist) {
+      const weights = Object.fromEntries(extras.map(clip => [clip.dataset.id, weight(clip)]));
+      try { localStorage.setItem(key, JSON.stringify({ chance: Number(chance.value), weights })); } catch {}
+    }
+  }
+  function afterBreath() {
+    const total = totalWeight();
+    if (!total || Math.random() >= Number(chance.value) / 100) return breath;
+    let pick = Math.random() * total;
+    for (const clip of extras) {
+      pick -= weight(clip);
+      if (pick < 0) return clip;
+    }
+    return breath;
+  }
+  chance.oninput = () => updateMix(true);
+  updateMix(false);
+
+  for (const clip of clips) {
+    clip.addEventListener("ended", () => {
+      if (clip !== current || !clip.ended) return;
+      if (mode === "loop") playClip(clip === breath ? afterBreath() : breath, "loop");
+      else if (mode === "preview") {
+        if (clip.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) paintClip(clip);
+        mode = "ready";
+        status.textContent = "Viloläge";
+      }
+    });
+  }
+  loop.onclick = () => {
+    if (mode === "loop") {
+      playback++;
+      current.pause();
+      mode = "paused";
+      loop.textContent = "Fortsätt loop";
+      status.textContent = "Pausad";
+    } else if (mode === "paused") {
+      playClip(current, "loop", false);
+    } else {
+      playClip(breath, "loop");
+    }
+  };
+  breath.addEventListener("loadeddata", () => {
+    if (current === breath) paintClip(breath);
+  }, { once: true });
+  playClip(breath, "loop");
+</script>
+</body>
+</html>

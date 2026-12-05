@@ -75,5 +75,3 @@ export function buildInitCatalog() {
     })),
   };
 }
-
-export type InitCatalog = ReturnType<typeof buildInitCatalog>;

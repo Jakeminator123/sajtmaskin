@@ -97,8 +97,6 @@ export type ImportInitFailure = {
   details?: unknown;
 };
 
-export type ImportInitResponse = ImportInitSuccess | ImportInitFailure;
-
 export function isImportInitSuccess(value: unknown): value is ImportInitSuccess {
   if (!value || typeof value !== "object") return false;
   const record = value as Record<string, unknown>;

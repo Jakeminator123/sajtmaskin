@@ -18,6 +18,7 @@ import {
 } from "@/lib/gen/export/build-exportable-project";
 import type { PreviewLifecycleStage } from "@/lib/gen/build-spec";
 import { parseCodeProject, serializeCodeProject, type CodeFile } from "@/lib/gen/parser";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import {
   customerFormReplacementDrift,
   isExclusiveHomepageContactFormOrder,
@@ -719,6 +720,9 @@ export async function tryServerRepairLoop(params: {
     initialContent,
     chatId,
     stage,
+    // The saved version's own files (not the scaffold-merged export): what
+    // finalize let through is the integration wiring that is already built.
+    builtSdkModules: collectBuiltTier3SdkModules(codeFiles),
     verbatimRepo: repairVerbatimRepo,
     failedOutputs,
     contextLines: repairLogContext.contextLines,

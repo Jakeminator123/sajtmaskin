@@ -151,7 +151,7 @@ export function describeQuickEditHardError(result: { error: string; reason?: str
     return "Den här versionen har integrationer. Be om ändringen i byggchatten så att den verifieras före publicering.";
   }
   if (result.reason === "stale_base_revision" || result.error === "stale_base_revision") {
-    return "Filerna i basversionen ändrades. Be Sajtagenten om ett nytt förslag för den aktuella versionen.";
+    return "Filerna i basversionen ändrades. Be Alina om ett nytt förslag för den aktuella versionen.";
   }
   if (result.error === "stale_base_version") {
     return "En nyare version finns redan. Ladda om för att fortsätta från den senaste versionen.";

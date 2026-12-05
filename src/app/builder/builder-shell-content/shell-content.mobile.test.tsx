@@ -20,7 +20,7 @@ vi.mock("@/components/builder/chat/ChatInterface", async () => {
         return () => lifecycle.unmount();
       }, []);
       return <>
-        <textarea aria-label="Skriv till Sajtagenten" data-openclaw-text-target="builder.chat.primary" />
+        <textarea aria-label="Skriv till Alina" data-openclaw-text-target="builder.chat.primary" />
         <button onClick={onTurnSent}>Skicka provmeddelande</button>
       </>;
     },
@@ -161,10 +161,10 @@ describe("BuilderShellContent mobile cube entry", () => {
     render(<BuilderShellContent {...viewModel()} />);
     const views = () => within(screen.getByRole("tablist", { name: "Sidor" }));
     expect(views().getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
-      "Chatt", "Svar", "Bygglogg", "Verktyg", "Avatar", "Sajtkarta",
+      "Chatt", "Svar", "Bygglogg", "Verktyg", "Alina", "Sajtkarta",
     ]);
     expect(document.querySelector('[data-cube-mode="tabs"]')).toBeTruthy();
-    const composer = screen.getByLabelText("Skriv till Sajtagenten") as HTMLTextAreaElement;
+    const composer = screen.getByLabelText("Skriv till Alina") as HTMLTextAreaElement;
     const timeline = screen.getByTestId("shell-timeline");
     fireEvent.change(composer, { target: { value: "Mitt mobilutkast" } });
     fireEvent.click(screen.getByRole("button", { name: "Skicka provmeddelande" }));
@@ -181,16 +181,16 @@ describe("BuilderShellContent mobile cube entry", () => {
     fireEvent.click(outerTabs.getByRole("tab", { name: "Byggvyer" }));
     expect(screen.getByTestId("shell-sitemap").dataset.visible).toBe("true");
     fireEvent.click(views().getByRole("tab", { name: "Chatt" }));
-    expect(screen.getByLabelText("Skriv till Sajtagenten")).toBe(composer);
+    expect(screen.getByLabelText("Skriv till Alina")).toBe(composer);
     expect(composer.value).toBe("Mitt mobilutkast");
     expect(document.querySelectorAll("textarea")).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Vanlig chatt" }));
     expect(screen.queryByRole("region", { name: "Byggkuben" })).toBeNull();
-    expect(screen.getByLabelText("Skriv till Sajtagenten")).toBe(composer);
+    expect(screen.getByLabelText("Skriv till Alina")).toBe(composer);
     fireEvent.click(screen.getByRole("button", { name: "Öppna byggkuben" }));
     expect(screen.getByRole("region", { name: "Byggkuben" })).toBeTruthy();
-    expect(screen.getByLabelText("Skriv till Sajtagenten")).toBe(composer);
+    expect(screen.getByLabelText("Skriv till Alina")).toBe(composer);
     expect(screen.getByTestId("shell-timeline")).toBe(timeline);
     expect(lifecycle.mount).toHaveBeenCalledTimes(1);
     expect(lifecycle.unmount).not.toHaveBeenCalled();
@@ -200,7 +200,7 @@ describe("BuilderShellContent mobile cube entry", () => {
     mobileViewport(360);
     setBuilderCubeEnabled(cubeEnabled);
     render(<BuilderShellContent {...viewModel(null)} />);
-    expect(screen.getAllByLabelText("Skriv till Sajtagenten")).toHaveLength(1);
+    expect(screen.getAllByLabelText("Skriv till Alina")).toHaveLength(1);
     expect(screen.queryByRole("region", { name: "Byggkuben" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Öppna byggkuben" })).toBeNull();
   });
@@ -209,7 +209,7 @@ describe("BuilderShellContent mobile cube entry", () => {
     mobileViewport(360);
     render(<BuilderShellContent {...viewModel()} />);
     expect(screen.queryByRole("region", { name: "Byggkuben" })).toBeNull();
-    expect(screen.getAllByLabelText("Skriv till Sajtagenten")).toHaveLength(1);
+    expect(screen.getAllByLabelText("Skriv till Alina")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Öppna byggkuben" })).toBeTruthy();
   });
 
@@ -219,7 +219,7 @@ describe("BuilderShellContent mobile cube entry", () => {
     const vm = { ...viewModel(), previewLifecycle: "live" as const };
     const { rerender } = render(<BuilderShellContent {...vm} />);
     const views = () => within(screen.getByRole("tablist", { name: "Sidor" }));
-    const composer = screen.getByLabelText("Skriv till Sajtagenten") as HTMLTextAreaElement;
+    const composer = screen.getByLabelText("Skriv till Alina") as HTMLTextAreaElement;
     fireEvent.change(composer, { target: { value: "Nästa ändring" } });
     fireEvent.click(views().getByRole("tab", { name: "Svar" }));
     fireEvent.click(screen.getByRole("button", { name: "Visa tidigare bygglogg" }));
@@ -235,7 +235,7 @@ describe("BuilderShellContent mobile cube entry", () => {
     rerender(<BuilderShellContent {...vm} activeVersionId="v2" />);
     expect(screen.getByTestId("shell-buildlog").dataset).toMatchObject({ selected: "old-build", previewVersion: "v2" });
     fireEvent.click(views().getByRole("tab", { name: "Chatt" }));
-    expect(screen.getByLabelText("Skriv till Sajtagenten")).toBe(composer);
+    expect(screen.getByLabelText("Skriv till Alina")).toBe(composer);
     expect(composer.value).toBe("Nästa ändring");
     expect(lifecycle.mount).toHaveBeenCalledTimes(1);
   });
