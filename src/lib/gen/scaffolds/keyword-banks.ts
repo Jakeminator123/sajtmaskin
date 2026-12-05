@@ -120,12 +120,15 @@ export const PORTFOLIO_MEDIA_KEYWORDS = [
   "photography",
 ];
 
-export const PORTFOLIO_ART_DIRECTION_KEYWORDS = [
+export const PORTFOLIO_GALLERY_KEYWORDS = [
   "gallery",
   "galleri",
-  "editorial",
   "utställning",
   "exhibition",
+];
+
+export const PORTFOLIO_ART_DIRECTION_KEYWORDS = [
+  "editorial",
   "visuell",
   "visual",
   "estetisk",
