@@ -723,7 +723,7 @@ describe("OpenClawMessage — direktbygg via bryggan", () => {
       });
     });
     const { rerender } = render(<OpenClawMessage msg={reply} />);
-    const rejected = "Byggresultat för version v3. Sajtagenten avvisade den föreslagna åtgärden.";
+    const rejected = "Byggresultat för version v3. Alina avvisade den föreslagna åtgärden.";
     expect(screen.getByText(rejected)).toBeTruthy();
     expect(screen.queryByText("Jag startar bygget.")).toBeNull();
     expect(screen.queryByRole("button", { name: "Starta bygget" })).toBeNull();
@@ -1293,7 +1293,7 @@ describe("OpenClawMessage — armerad auto-send via bryggan", () => {
   });
 });
 
-describe("komponentförslag från Sajtagenten (propose_components)", () => {
+describe("komponentförslag från Alina (propose_components)", () => {
   const filesRevision = "a".repeat(32);
   const planRevision = "b".repeat(64);
   const sourceRevision = "e".repeat(64);

@@ -54,6 +54,7 @@
   },
   "default": false,
   "description": "Perfekt för tech-startups eller investeringsföretag som vill kommunicera innovation. Det visuella är distinkt med mörk palett och 3D-effekter.",
+  "lookId": "look-lyra",
   "themeTokens": {
     "background": "oklch(0.145 0 0)",
     "foreground": "oklch(0.985 0 0)",

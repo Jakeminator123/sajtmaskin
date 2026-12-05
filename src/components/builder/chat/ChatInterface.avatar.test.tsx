@@ -1,7 +1,7 @@
 /**
- * Avataren har EN yta åt gången: knappen vid komposern, eller byggkubens
- * Avatar-sida. Två ytor som var för sig kan starta en ström vore två betalda
- * D-ID-anslutningar för samma samtal. Samma mock-harness som
+ * Alinas scen har EN yta åt gången: knappen vid komposern, eller byggkubens
+ * Alina-sida. Två scener som var för sig läser upp samma svar vore två betalda
+ * tal-jobb för samma samtal. Samma mock-harness som
  * ChatInterface.sajtagent.test.tsx.
  */
 import { render, screen } from "@testing-library/react";
@@ -53,7 +53,7 @@ afterEach(() => {
 });
 
 describe("ChatInterface — avatarens yta", () => {
-  it("visar avatarknappen vid komposern när Sajtagenten finns i chatten", () => {
+  it("visar avatarknappen vid komposern när Alina finns i chatten", () => {
     sajtagent.value = makeAgent();
     render(<ChatInterface chatId="chat_1" onSendMessage={vi.fn()} />);
     expect(screen.getByTestId("inline-avatar")).toBeTruthy();

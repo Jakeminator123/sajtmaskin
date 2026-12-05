@@ -20,8 +20,6 @@ export type {
   Chat,
   Message,
   Version,
-  VersionRepairStatus,
-  GenerationLog,
   ChatWithMessages,
 } from "./chat-repository/types";
 
@@ -47,7 +45,6 @@ export {
   addAssistantMessageAndCreateDraftVersion,
   addAssistantMessageAndUpdateExistingVersion,
   createDraftVersion,
-  createAndPromoteDraftVersion,
   getLatestVersion,
   getServerPostcheckTarget,
   listServerPostcheckCandidates,
@@ -60,11 +57,8 @@ export {
 export type { ServerPostcheckTarget } from "./chat-repository/versions";
 
 export { updateVersionFiles } from "./chat-repository/version-files";
-
-export type { SaveRepairedFilesResult, AcceptRepairResult } from "./chat-repository/repair";
 export {
   saveRepairedFiles,
-  getRepairStatus,
   acceptRepair,
   maybeAutoAcceptTimedOutRepair,
 } from "./chat-repository/repair";
@@ -73,11 +67,8 @@ export { updateVersionPreviewUrl } from "./chat-repository/preview-url";
 
 export type {
   VersionJobKind,
-  LeaseTablePresence,
-  VersionLeaseSnapshot,
 } from "./chat-repository/leases";
 export {
-  VERSION_LEASE_TTL_SECONDS,
   acquireVersionLease,
   renewVersionLease,
   releaseVersionLease,
@@ -87,7 +78,6 @@ export {
 } from "./chat-repository/leases";
 
 export type {
-  UnleasedWriteResult,
   WatchdogCasExpected,
 } from "./chat-repository/version-lifecycle";
 export {

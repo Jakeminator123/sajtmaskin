@@ -320,7 +320,7 @@ export function getCreditDescription(action: CreditAction, context: PricingConte
     case "audit.advanced":
       return "Audit (advanced)";
     case "openclaw.tip":
-      return "AI-tip (Sajtagenten)";
+      return "AI-tip (Alina)";
     default:
       return "Kreditdrag";
   }

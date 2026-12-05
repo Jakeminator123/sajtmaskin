@@ -30,7 +30,7 @@ from trial_api import recover
 from voice import recording
 
 REPO = Path(__file__).resolve().parents[2]
-PUBLIC = REPO / "public/video/aida/presenter-v2"
+PUBLIC = REPO / "public/video/alina/presenter-v2"
 HOSTED = os.environ.get("ALINA_HOSTED") == "1"
 CACHE = Path(os.environ["ALINA_DATA_DIR"]) if HOSTED else REPO / ".cache/alina-local"
 DB = CACHE / "studio.sqlite3"

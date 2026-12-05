@@ -134,6 +134,34 @@ export function formatRepairPassProgress(repairPassIndex: number): string | null
   return `${current}/${MAX_REPAIR_PASSES_DISPLAY}`;
 }
 
+/**
+ * Kort svensk rubrik för det arbetssteg en version står i, eller `null` när
+ * versionen inte har något eget arbetssteg att visa (t.ex. `generating`,
+ * `ready`, `failed`). En ägare för previewytans texter: tomläget visar den som
+ * rubrik och genereringspillret över iframen som stegtext.
+ */
+export function describeVersionWorkStep(
+  status: VersionDisplayStatus | null | undefined,
+  repairPassIndex = 0,
+): string | null {
+  switch (status) {
+    case "autofixing":
+      return "Kör mekanisk autofix";
+    case "validating":
+      return "Validerar kod";
+    case "preflighting":
+      return "Sparar version";
+    case "verifying":
+      return "Verifierar version";
+    case "repairing": {
+      const progress = formatRepairPassProgress(repairPassIndex);
+      return `Reparerar version${progress ? ` (${progress})` : ""}`;
+    }
+    default:
+      return null;
+  }
+}
+
 function makeDisplay(
   status: VersionDisplayStatus,
   degraded: boolean,

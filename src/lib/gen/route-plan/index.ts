@@ -1,11 +1,7 @@
 export {
   ROUTE_PLAN_SITE_TYPES,
-  isRoutePlanSiteType,
-  isRoutePlanSource,
   type PlannedRoute,
   type RoutePlan,
-  type RoutePlanProvenance,
-  type RoutePlanSiteType,
   type RoutePlanSource,
 } from "./route-plan-types";
 export { getRoutePlanPrimarySource, parseRoutePlanFromUnknown } from "./route-plan-parse";

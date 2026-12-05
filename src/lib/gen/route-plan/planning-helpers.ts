@@ -1044,14 +1044,6 @@ export function scopeExcludedFeaturePages(
   return { brief: { ...brief, pages }, excludedRoutePaths };
 }
 
-export function filterExcludedFeaturePages(
-  brief: Record<string, unknown> | null,
-  paths: ReadonlySet<string>,
-  excludedCapabilities: readonly string[],
-) {
-  return scopeExcludedFeaturePages(brief, paths, excludedCapabilities).brief;
-}
-
 export function buildRoutesFromBrief(
   brief: Record<string, unknown> | null | undefined,
 ): RouteLike[] {

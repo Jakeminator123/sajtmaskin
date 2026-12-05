@@ -12,7 +12,7 @@ const newer = { id: "turn-2", role: "user", content: "Vad kostar det?" } as cons
 const read = { id: "read", role: "user", content: "[Filinnehåll] header", originatingTurnId: customer.id } as const;
 const action = { id: "action", role: "assistant", content: "Jag förbereder ändringen.", turnId: read.id } as const;
 
-describe("Sajtagentens byggorder", () => {
+describe("Alinas byggorder", () => {
   it("binds the plan to the actual customer across file reads and overlapping turns", () => {
     const references = { files: ["components/header.tsx"], packages: ["framer-motion"] };
     const parsed = parseOpenClawMessage(`<openclaw-action>${JSON.stringify({

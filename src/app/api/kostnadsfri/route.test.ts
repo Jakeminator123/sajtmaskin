@@ -795,14 +795,14 @@ describe("POST /api/kostnadsfri — bolagsprofil", () => {
     await POST(
       postRequest({
         companyName: "Acme AB",
-        openclaw: { roleLabel: "Sajtagenten" },
+        openclaw: { roleLabel: "Alina" },
         profile: { city: "Kista" },
       }),
     );
 
     expect(createKostnadsfriPage).toHaveBeenCalledWith(
       expect.objectContaining({
-        extraData: { openclaw: { roleLabel: "Sajtagenten" }, profile: { city: "Kista" } },
+        extraData: { openclaw: { roleLabel: "Alina" }, profile: { city: "Kista" } },
       }),
     );
   });

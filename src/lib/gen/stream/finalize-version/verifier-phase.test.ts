@@ -1494,3 +1494,109 @@ describe("runVerifierPhase keeps the full blocker list for gating (C2)", () => {
     ).toBe("advisory");
   });
 });
+
+describe("runVerifierPhase keeps built integrations in a Design follow-up", () => {
+  beforeEach(() => {
+    runVerifierPass.mockReset().mockResolvedValue({ blocking: [], quality: [] });
+    runLlmRepairGate.mockReset();
+    appendErrorLogEvent.mockReset();
+    devLogAppend.mockReset();
+  });
+
+  // The phase has no autofix of its own: the post-repair pass is the closure
+  // finalize hands in (`fast-path.ts`), which carries the stage and the base
+  // version's built SDK modules. This runs the real autofix through that
+  // closure shape, so a module-level `runAutoFix(content)` without the
+  // exemption inside the phase would strip the imports and fail here.
+  it("runs the LLM repair through the caller's autofix, so Stripe and Clerk survive", async () => {
+    const { runAutoFix } = await import("@/lib/gen/autofix/pipeline-steps/run-auto-fix");
+    const { collectBuiltTier3SdkModules } = await import("@/lib/integrations/tier3-sdk-deny");
+    const baseVersion = [
+      fencedFile(
+        "app/api/checkout/route.ts",
+        `import Stripe from "stripe";
+
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY ?? "");
+
+export async function POST() {
+  const session = await stripe.checkout.sessions.create({ mode: "payment" });
+  return Response.json({ url: session.url });
+}`,
+      ),
+      fencedFile(
+        "app/konto/page.tsx",
+        `import { auth } from "@clerk/nextjs/server";
+
+export default async function Konto() {
+  const { userId } = await auth();
+  return <main>{userId ? "Inloggad" : "Utloggad"}</main>;
+}`,
+      ),
+    ].join("\n\n");
+    const builtSdkModules = collectBuiltTier3SdkModules(parseCodeProject(baseVersion).files);
+    expect(builtSdkModules).toEqual(["@clerk/nextjs", "stripe"]);
+
+    const blocker = {
+      id: "navigation-placeholder-actions",
+      detail: "app/konto/page.tsx: rubriken saknas",
+    };
+    runVerifierPass
+      .mockResolvedValueOnce({ blocking: [blocker], quality: [], llmAvailability: "completed" })
+      .mockResolvedValueOnce({ blocking: [], quality: [], llmAvailability: "completed" });
+    // The fixer keeps the built wiring and adds an SDK the project never built.
+    const repaired = [
+      fencedFile(
+        "app/api/checkout/route.ts",
+        `import Stripe from "stripe";
+import { Resend } from "resend";
+
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY ?? "");
+
+export async function POST() {
+  const session = await stripe.checkout.sessions.create({ mode: "payment" });
+  return Response.json({ url: session.url });
+}`,
+      ),
+      fencedFile(
+        "app/konto/page.tsx",
+        `import { auth } from "@clerk/nextjs/server";
+
+export default async function Konto() {
+  const { userId } = await auth();
+  return <main><h1>Konto</h1>{userId ? "Inloggad" : "Utloggad"}</main>;
+}`,
+      ),
+    ].join("\n\n");
+    runLlmRepairGate.mockResolvedValueOnce({
+      result: {
+        fixedContent: repaired,
+        fixedFiles: ["app/api/checkout/route.ts", "app/konto/page.tsx"],
+        missingFiles: [],
+        incompleteFiles: [],
+        partial: false,
+        success: true,
+        aborted: false,
+        durationMs: 5,
+      },
+      fixerModel: "gpt-5.5",
+      deduped: false,
+    });
+
+    const prepared: string[] = [];
+    await runVerifierPhase({
+      ...baseParams(baseVersion),
+      buildSpec: { stage: "design" } as never,
+      runAutoFix: (content) => runAutoFix(content, { stage: "design", builtSdkModules }),
+      prepareCandidate: async (content) => {
+        prepared.push(content);
+        return { content, preflightRegressed: false, accept: () => content };
+      },
+    });
+
+    const candidate = prepared.at(-1) ?? "";
+    expect(candidate).toContain('import Stripe from "stripe"');
+    expect(candidate).toContain('from "@clerk/nextjs/server"');
+    expect(candidate).toContain("<h1>Konto</h1>");
+    expect(candidate).not.toContain('from "resend"');
+  });
+});

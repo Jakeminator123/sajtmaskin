@@ -19,15 +19,15 @@ vi.mock("next/navigation", () => ({
 vi.mock("./OpenClawChatPanel", () => ({
   DEFAULT_OPENCLAW_CHAT_PANEL_CONTENT: {
     badgeLabel: "AI-assistent",
-    assistantLabel: "Sajtagenten",
+    assistantLabel: "Alina",
     idleStatus: "Redo",
     emptyTitle: "Hej!",
     emptyBody: "Fråga mig.",
-    inputPlaceholder: "Fråga Sajtagenten...",
+    inputPlaceholder: "Fråga Alina...",
   },
   OpenClawChatPanel: ({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) =>
     isOpen ? (
-      <div role="dialog" aria-label="Sajtagenten chatt">
+      <div role="dialog" aria-label="Alina chatt">
         <button type="button" onClick={onClose}>
           Stäng panel
         </button>
@@ -57,20 +57,20 @@ describe("OpenClawChat launcher", () => {
     render(<OpenClawChat />);
 
     const launcher = screen.getByRole("button", {
-      name: "Fråga Sajtagenten — öppna chattrutan",
+      name: "Fråga Alina — öppna chattrutan",
     });
     fireEvent.click(launcher);
 
-    expect(await screen.findByRole("dialog", { name: "Sajtagenten chatt" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Alina chatt" })).toBeTruthy();
     expect(useOpenClawStore.getState().avatarMode).toBe(false);
     expect(
-      screen.queryByRole("button", { name: "Fråga Sajtagenten — öppna chattrutan" }),
+      screen.queryByRole("button", { name: "Fråga Alina — öppna chattrutan" }),
     ).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Stäng panel" }));
     await waitFor(() => {
       expect(
-        screen.getByRole("button", { name: "Fråga Sajtagenten — öppna chattrutan" }),
+        screen.getByRole("button", { name: "Fråga Alina — öppna chattrutan" }),
       ).toBeTruthy();
     });
   });
@@ -83,7 +83,7 @@ describe("OpenClawChat launcher", () => {
     const { container } = render(<OpenClawChat />);
     expect(container.firstElementChild).toBeNull();
     expect(
-      screen.queryByRole("button", { name: "Fråga Sajtagenten — öppna chattrutan" }),
+      screen.queryByRole("button", { name: "Fråga Alina — öppna chattrutan" }),
     ).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     // The scope sync still runs so the store resets per builder chat.
@@ -95,13 +95,13 @@ describe("OpenClawChat launcher", () => {
     render(<OpenClawChat />);
 
     expect(screen.queryByText(/Visa Zax 2 0 AB med/i)).toBeNull();
-    expect(screen.queryByText(/Prova Sajtagenten för/i)).toBeNull();
+    expect(screen.queryByText(/Prova Alina för/i)).toBeNull();
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Fråga Sajtagenten — öppna chattrutan" }),
+      screen.getByRole("button", { name: "Fråga Alina — öppna chattrutan" }),
     );
 
-    expect(await screen.findByRole("dialog", { name: "Sajtagenten chatt" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Alina chatt" })).toBeTruthy();
     expect(useOpenClawStore.getState().isOpen).toBe(true);
     expect(useOpenClawStore.getState().avatarMode).toBe(false);
   });
@@ -225,7 +225,7 @@ describe("OpenClawChat launcher", () => {
     expect(useOpenClawStore.getState().avatarMode).toBe(false);
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Fråga Sajtagenten — öppna chattrutan" }),
+      screen.getByRole("button", { name: "Fråga Alina — öppna chattrutan" }),
     );
 
     expect(useOpenClawStore.getState()).toMatchObject({

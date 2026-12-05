@@ -113,10 +113,12 @@ export function StepAbout({
           <input
             data-openclaw-text-target="wizard.about.existing_website"
             data-openclaw-text-label="Wizard: befintlig hemsida"
-            type="url"
+            type="text"
+            inputMode="url"
+            autoCapitalize="none"
             value={existingWebsite}
             onChange={(e) => setExistingWebsite(e.target.value)}
-            placeholder="https://dinhemsida.se"
+            placeholder="dinhemsida.se"
             className={INPUT_CLASS + " flex-1"}
           />
           {existingWebsite && (

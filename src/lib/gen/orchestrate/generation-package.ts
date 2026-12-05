@@ -29,6 +29,7 @@ interface FinalizedOrchestrationContextLike {
   dynamicContextPruning: GenerationInputPackage["dynamicContextPruning"];
   dynamicContextBlocks: GenerationInputPackage["dynamicContextBlocks"];
   variantId: string | null;
+  lookFontPair?: GenerationInputPackage["lookFontPair"];
   variantSelection: GenerationInputPackage["variantSelection"];
   variantTemplateId: string | null;
   variantTemplateReferenceAttachments: GenerationInputPackage["variantTemplateReferenceAttachments"];
@@ -57,6 +58,7 @@ export function buildGenerationInputPackage(
     themeColors: input.themeColors ?? null,
     designReferences: input.designReferences ?? null,
     variantId: finalized.variantId,
+    lookFontPair: finalized.lookFontPair,
     variantTemplateId: finalized.variantTemplateId,
     uiRecipeCandidates: uiRecipeCandidates?.length ? uiRecipeCandidates : undefined,
     importedRepoMode: input.importedRepoMode === true,
@@ -88,6 +90,7 @@ export function buildGenerationInputPackage(
     dynamicContextBlocks: finalized.dynamicContextBlocks,
     promptSize,
     variantId: finalized.variantId,
+    lookFontPair: finalized.lookFontPair,
     variantSelection: finalized.variantSelection,
     variantTemplateId: finalized.variantTemplateId,
     variantTemplateReferenceAttachments: finalized.variantTemplateReferenceAttachments,
