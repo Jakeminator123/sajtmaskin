@@ -1,8 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useAuthStore, type AuthUser } from "@/lib/auth/auth-store";
 
-let pending: Promise<boolean> | null = null;
+function visitorKey(auth: { user: AuthUser | null; isInitialized: boolean }): string {
+  return JSON.stringify([auth.isInitialized, auth.user?.id, auth.user?.isAdmin === true]);
+}
+
+let pending: { visitor: string; request: Promise<boolean> } | null = null;
 
 /**
  * Whether Alina's talserver serves this visitor. `/api/alina/config` is the
@@ -11,34 +16,41 @@ let pending: Promise<boolean> | null = null;
  * caller passes its access check, or when the local studio runs in dev.
  * Everything else (404, 401/403, network error) means plain text.
  *
- * One request per page load; a failed request is retried on the next mount.
+ * Share a successful response for the current visitor. A failed request can
+ * be retried on the next mount, and an account change always checks again.
  */
-export function readAlinaAvatarEnabled(): Promise<boolean> {
-  pending ??= fetch("/api/alina/config", { cache: "no-store" })
+export function readAlinaAvatarEnabled(visitor = visitorKey(useAuthStore.getState())): Promise<boolean> {
+  if (pending?.visitor === visitor) return pending.request;
+  const request = fetch("/api/alina/config", { cache: "no-store" })
     .then(async (response) => {
-      if (!response.ok) return false;
+      if (!response.ok) {
+        if (pending?.request === request) pending = null;
+        return false;
+      }
       const data = (await response.json()) as { enabled?: unknown } | null;
       return data?.enabled === true;
     })
     .catch(() => {
-      pending = null;
+      if (pending?.request === request) pending = null;
       return false;
     });
-  return pending;
+  pending = { visitor, request };
+  return request;
 }
 
 export function useAlinaAvatarEnabled(): boolean {
-  const [enabled, setEnabled] = useState(false);
+  const visitor = useAuthStore(visitorKey);
+  const [config, setConfig] = useState<{ visitor: string; enabled: boolean } | null>(null);
   useEffect(() => {
     let active = true;
-    void readAlinaAvatarEnabled().then((value) => {
-      if (active) setEnabled(value);
+    void readAlinaAvatarEnabled(visitor).then((enabled) => {
+      if (active) setConfig({ visitor, enabled });
     });
     return () => {
       active = false;
     };
-  }, []);
-  return enabled;
+  }, [visitor]);
+  return config?.visitor === visitor && config.enabled;
 }
 
 export function resetAlinaAvatarConfigForTests(): void {
