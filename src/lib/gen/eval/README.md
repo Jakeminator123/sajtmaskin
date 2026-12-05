@@ -34,6 +34,8 @@ Varje körning returnerar **separata** delresultat. Slå inte ihop tre procentta
 
 Topputfall: `PASS` / `FAIL` / `PROVIDER_ERROR` / `INFRA_ERROR`. Exit 0 / 1 / 2 följer `resolveEvalRunOutcome` + `evalExitCode` i `outcome.ts` för codegen, och `resolveCanonicalOutcome` i `canonical.ts` för hela körningen. Ett provider-/infra-fel i codegen vinner över en kvalitetsmiss.
 
+Ett godtagbart förstaval är den förväntade mallen eller ett uttryckligen godkänt alternativ för beställningen. En exakt träff kräver den förväntade mallen. Den avgiftsfria körningen mäter mallval och kontext för följdändringar. Visuell kvalitet kräver granskning av ett faktiskt bygge.
+
 Scaffold-lanens utfall härleds ur `keywordTop1Accuracy` mot
 `SCAFFOLD_LANE_MIN_KEYWORD_TOP1_PERCENT` i `canonical.ts` (ägbar policy,
 inte en naturlag). Semantisk ranking (`semanticTop1Accuracy`) rapporteras

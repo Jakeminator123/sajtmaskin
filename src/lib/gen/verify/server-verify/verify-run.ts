@@ -30,6 +30,7 @@ import { lookupProductPostcheckRun, normalizeProductPostcheckMutationRevision } 
 import { repairBuildErrorUnderLease } from "./build-error-trigger";
 import { holdVersionForIntegrationMigration } from "@/lib/db/chat-repository/version-lifecycle";
 import { parseCodeProject, serializeCodeProject } from "@/lib/gen/parser";
+import { collectBuiltTier3SdkModules } from "@/lib/integrations/tier3-sdk-deny";
 import type { PreviewLifecycleStage } from "@/lib/gen/build-spec";
 import {
   fullProjectProtectedDroppedPaths,
@@ -1058,6 +1059,7 @@ export async function verifyVersionUnderLease(params: HeldVersionVerificationInp
             initialContent,
             failedOutputs,
             stage,
+            builtSdkModules: collectBuiltTier3SdkModules(codeFiles),
             chatId,
             verbatimRepo: repairVerbatimRepo,
           });

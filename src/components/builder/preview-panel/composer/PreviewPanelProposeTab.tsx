@@ -144,7 +144,7 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
     if (agentAvailable && agent) {
       void agent.send(need);
       setText("");
-      setStatus("Sajtagenten tar fram förslag och svarar i chatten.");
+      setStatus("Alina tar fram förslag och svarar i chatten.");
       return;
     }
     void requestProposal("Annat", need.slice(0, 240), "text");
@@ -241,7 +241,7 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
           disabled={busy || text.trim().length < 3}
           className="self-end rounded-md border border-violet-800/60 bg-violet-950/30 px-3 py-1.5 text-[11px] font-medium text-violet-200 transition hover:bg-violet-900/40 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {agentAvailable ? "Fråga Sajtagenten" : "Föreslå"}
+          {agentAvailable ? "Fråga Alina" : "Föreslå"}
         </button>
       </form>
 

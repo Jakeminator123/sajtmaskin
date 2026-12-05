@@ -62,21 +62,6 @@ export type ModelTraceRouteInfo = {
 };
 
 /**
- * Reasoning-token usage for a single generation pass. `outputTokens` is the
- * visible-text token count (matches `tokenUsage.completionTokens`);
- * `reasoningTokens` is the hidden chain-of-thought token count surfaced by
- * thinking models (OpenAI Responses API: `usage.reasoning_tokens`,
- * AI-SDK wrappers: `tokenUsage.reasoningTokens`). Surfacing both prevents
- * a thinking model that emits 38 files from a 600-token visible response
- * from looking suspiciously cheap in the observability summary.
- */
-export type ReasoningTokenSummary = {
-  promptTokens: number | null;
-  outputTokens: number | null;
-  reasoningTokens: number | null;
-};
-
-/**
  * One cell in the per-tier × per-phase routing matrix rendered by the
  * ModelTraceOverlay debug panel. The matrix is a static projection of
  * `manifest.phaseRouting.defaultByTier` × `phaseRouting.thinkingByTier`,

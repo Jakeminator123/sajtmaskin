@@ -1,249 +1,163 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawMessage } from "@/lib/openclaw/openclaw-store";
-import type { DidConnectionState } from "@/lib/openclaw/use-did-avatar";
 import { SajtagentAvatar } from "./SajtagentAvatar";
 
+type StageProps = {
+  reply: { id: string; text: string; summary: boolean } | null;
+  userTurn?: string;
+  interrupted?: boolean;
+  maxHeight?: string;
+};
+
 const state = vi.hoisted(() => ({
-  enabled: true,
-  isAdmin: false,
+  configEnabled: true,
   agent: {
     available: true,
     isStreaming: false,
     messages: [] as OpenClawMessage[],
   },
-  avatar: {
-    connectionState: "connected" as DidConnectionState,
-    avatarReady: true,
-    releaseBlocked: false,
-    videoRef: vi.fn(),
-    speak: vi.fn(async () => undefined),
-    reconnect: vi.fn(),
-  },
-  connect: vi.fn(),
-  disconnect: vi.fn(),
-}));
-vi.mock("@/lib/auth/auth-store", () => ({
-  useAuthStore: (selector: (value: { user: { isAdmin: boolean } }) => unknown) => selector({ user: { isAdmin: state.isAdmin } }),
+  stage: null as StageProps | null,
+  mounts: 0,
+  unmounts: 0,
 }));
 vi.mock("./SajtagentProvider", () => ({ useSajtagent: () => state.agent }));
-vi.mock("@/lib/openclaw/use-did-avatar", async (importOriginal) => {
-  const original =
-    await importOriginal<typeof import("@/lib/openclaw/use-did-avatar")>();
-  return {
-    ...original,
-    get DID_AVATAR_AVAILABLE() {
-      return state.enabled;
-    },
-    useDidAvatar() {
-      useEffect(() => {
-        state.connect();
-        return () => {
-          state.disconnect();
-        };
-      }, []);
-      return state.avatar;
-    },
-  };
-});
+vi.mock("@/lib/avatar/use-alina-config", () => ({
+  useAlinaAvatarEnabled: () => state.configEnabled,
+}));
+vi.mock("@/components/avatar/alina-stage", () => ({
+  AlinaStage: (props: StageProps) => {
+    state.stage = props;
+    useEffect(() => {
+      state.mounts++;
+      return () => {
+        state.unmounts++;
+      };
+    }, []);
+    return <iframe title="Alina i studion" />;
+  },
+}));
 
-const reply = (
+const message = (
   id: string,
-  content = "Här är mitt svar.",
+  role: OpenClawMessage["role"],
+  content: string,
   extra: Partial<OpenClawMessage> = {},
-): OpenClawMessage => ({
-  id,
-  role: "assistant",
-  content,
-  timestamp: 1,
-  kind: "chat",
-  delivery: "complete",
-  ...extra,
-});
+): OpenClawMessage => ({ id, role, content, timestamp: 1, kind: "chat", delivery: "complete", ...extra });
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  state.enabled = true;
-  state.isAdmin = false;
+  state.configEnabled = true;
   state.agent = {
     available: true,
     isStreaming: false,
-    messages: [reply("old")],
+    messages: [message("u-old", "user", "Hej"), message("old", "assistant", "Hej på dig.")],
   };
-  Object.assign(state.avatar, {
-    connectionState: "connected",
-    avatarReady: true,
-    releaseBlocked: false,
-  });
-});
-afterEach(() => {
-  vi.clearAllMocks();
+  state.stage = null;
+  state.mounts = 0;
+  state.unmounts = 0;
 });
 
-describe("SajtagentAvatar — voice output in the shared conversation", () => {
-  it("passes the active chat to the admin pilot without exposing it as an ordinary user action", () => {
-    const { rerender } = render(<SajtagentAvatar variant="stage" chatId="active-chat" />);
-    expect(screen.queryByRole("link", { name: "Öppna avatarpiloten" })).toBeNull();
-    state.isAdmin = true;
-    rerender(<SajtagentAvatar variant="stage" chatId="active-chat" />);
-    expect(screen.getByRole("link", { name: "Öppna avatarpiloten" }).getAttribute("href"))
-      .toBe("/avatar?mode=bridge&chatId=active-chat");
+describe("SajtagentAvatar — Alina vid komposern (inline)", () => {
+  it("visar ingen knapp och ingen scen när /api/alina/config inte svarar enabled", () => {
+    state.configEnabled = false;
+    const { container } = render(<SajtagentAvatar />);
+    expect(container.firstChild).toBeNull();
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
   });
 
-  it("connects only after opt-in and never replays existing history", () => {
-    const { rerender } = render(<SajtagentAvatar />);
-    expect(state.connect).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Aktivera avatar" }));
-    expect(state.connect).toHaveBeenCalledTimes(1);
-    expect(state.avatar.speak).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Stäng av avatar" }));
-    expect(state.disconnect).toHaveBeenCalledTimes(1);
-    state.enabled = false;
-    rerender(<SajtagentAvatar />);
-    expect(
-      screen.queryByRole("button", { name: "Aktivera avatar" }),
-    ).toBeNull();
+  it("visar ingen knapp när sajtagenten saknas i den här buildern", () => {
+    state.agent.available = false;
+    const { container } = render(<SajtagentAvatar />);
+    expect(container.firstChild).toBeNull();
   });
 
-  it("speaks only the visible completed answer, once, without action JSON", () => {
+  it("startar scenen först efter klick och tar bort den med «Endast text»", () => {
+    render(<SajtagentAvatar />);
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Visa Alina" }));
+    expect(screen.getByTitle("Alina i studion")).toBeTruthy();
+    expect(state.mounts).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: "Dölj Alina" }));
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    expect(state.unmounts).toBe(1);
+  });
+
+  it("ger scenen bara det synliga, färdiga svaret och kundens senaste tur", () => {
     const { rerender } = render(<SajtagentAvatar />);
-    fireEvent.click(screen.getByRole("button", { name: "Aktivera avatar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Visa Alina" }));
+    // Svaret som fanns vid start skickas med; `AlinaStage` läser aldrig upp det.
+    expect(state.stage?.reply?.id).toBe("old");
+
     const text =
       'Jag föreslår en tydligare rubrik.\n<openclaw-action>{"type":"start_build","prompt":"Byt rubrik"}</openclaw-action>';
     state.agent.isStreaming = true;
-    state.agent.messages.push(reply("new", text, { delivery: "streaming" }));
+    state.agent.messages = [
+      ...state.agent.messages,
+      message("u-new", "user", "Kan du se glad ut?"),
+      message("new", "assistant", text, { delivery: "streaming" }),
+    ];
     rerender(<SajtagentAvatar />);
-    expect(state.avatar.speak).not.toHaveBeenCalled();
+    expect(state.stage?.reply).toBeNull();
+    expect(state.stage?.userTurn).toBe("u-new");
+
     state.agent.isStreaming = false;
-    state.agent.messages = [reply("old"), reply("new", text)];
+    state.agent.messages = [...state.agent.messages.slice(0, -1), message("new", "assistant", text)];
     rerender(<SajtagentAvatar />);
-    expect(state.avatar.speak).toHaveBeenCalledWith(
-      "Jag föreslår en tydligare rubrik.",
-    );
-    state.avatar.connectionState = "speaking";
-    rerender(<SajtagentAvatar />);
-    state.avatar.connectionState = "connected";
-    rerender(<SajtagentAvatar />);
-    expect(state.avatar.speak).toHaveBeenCalledTimes(1);
+    expect(state.stage?.reply).toEqual({
+      id: "new",
+      text: "Jag föreslår en tydligare rubrik.",
+      summary: false,
+    });
   });
 
-  it("waits for the video connection and skips interrupted, internal and hydrated messages", () => {
-    state.avatar.connectionState = "connecting";
-    state.avatar.avatarReady = false;
+  it("läser inte upp avbrutna, interna eller hämtade svar", () => {
     const { rerender } = render(<SajtagentAvatar />);
-    fireEvent.click(screen.getByRole("button", { name: "Aktivera avatar" }));
-    state.agent.messages.push(reply("new"));
-    rerender(<SajtagentAvatar />);
-    expect(state.avatar.speak).not.toHaveBeenCalled();
-    state.avatar.connectionState = "connected";
-    state.avatar.avatarReady = true;
-    rerender(<SajtagentAvatar />);
-    expect(state.avatar.speak).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Visa Alina" }));
     for (const extra of [
+      { delivery: "interrupted" },
+      { kind: "internal" },
       { hydrated: true },
-      { delivery: "interrupted" as const },
-      { kind: "internal" as const },
-    ]) {
-      state.agent.messages.push(
-        reply(`skip-${state.agent.messages.length}`, "Läs inte detta.", extra),
-      );
+    ] as Partial<OpenClawMessage>[]) {
+      state.agent.messages = [message("u", "user", "Fråga"), message("a", "assistant", "Svar.", extra)];
       rerender(<SajtagentAvatar />);
+      expect(state.stage?.reply).toBeNull();
     }
-    expect(state.avatar.speak).toHaveBeenCalledTimes(1);
-  });
-
-  it("disconnects on chat changes and preserves text as fallback after connection errors", () => {
-    const { rerender } = render(<SajtagentAvatar key="chat_a" />);
-    fireEvent.click(screen.getByRole("button", { name: "Aktivera avatar" }));
-    state.avatar.connectionState = "error";
-    state.avatar.avatarReady = false;
-    rerender(<SajtagentAvatar key="chat_a" />);
-    expect(screen.getByRole("status").textContent).toContain(
-      "fortsätta skriva",
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Försök ansluta igen" }),
-    );
-    expect(state.avatar.reconnect).toHaveBeenCalledTimes(1);
-    state.avatar.releaseBlocked = true;
-    rerender(<SajtagentAvatar key="chat_a" />);
-    expect(
-      screen.queryByRole("button", { name: "Försök ansluta igen" }),
-    ).toBeNull();
-    rerender(<SajtagentAvatar key="chat_b" />);
-    expect(state.disconnect).toHaveBeenCalledTimes(1);
-    expect(
-      screen.getByRole("button", { name: "Aktivera avatar" }),
-    ).toBeTruthy();
-    expect(state.connect).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("SajtagentAvatar — scenen", () => {
-  it("visar en stående scen som går att förstora, i stället för en miniatyr", () => {
-    const { rerender } = render(<SajtagentAvatar />);
-    fireEvent.click(screen.getByRole("button", { name: "Aktivera avatar" }));
-    const stage = screen.getByTestId("sajtagent-avatar-stage");
-    expect(stage.className).toContain("aspect-4/5");
-    expect(stage.className).toContain("h-36");
-    expect(screen.getByLabelText("Sajtagentens avatar").tagName).toBe("VIDEO");
-
-    fireEvent.click(screen.getByRole("button", { name: "Förstora avatar" }));
-    expect(screen.getByTestId("sajtagent-avatar-stage").className).toContain("h-64");
-    fireEvent.click(screen.getByRole("button", { name: "Förminska avatar" }));
-    expect(screen.getByTestId("sajtagent-avatar-stage").className).toContain("h-36");
-
-    state.avatar.connectionState = "speaking";
+    expect(state.stage?.interrupted).toBe(false);
+    state.agent.messages = [message("u", "user", "Fråga"), message("a", "assistant", "Sv", { delivery: "interrupted" })];
     rerender(<SajtagentAvatar />);
-    expect(screen.getByTestId("sajtagent-avatar-stage").getAttribute("data-avatar-speaking")).toBe("true");
-    expect(screen.getByRole("status").textContent).toContain("Sajtagenten talar");
+    expect(state.stage?.interrupted).toBe(true);
   });
 
-  it("håller scenens plats medan avataren ansluter, utan video och utan förstoringsknapp", () => {
-    state.avatar.connectionState = "connecting";
-    state.avatar.avatarReady = false;
+  it("är en kompakt remsa som går att förstora", () => {
     render(<SajtagentAvatar />);
-    fireEvent.click(screen.getByRole("button", { name: "Aktivera avatar" }));
-    expect(screen.getByTestId("sajtagent-avatar-stage")).toBeTruthy();
-    expect(screen.queryByLabelText("Sajtagentens avatar")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Förstora avatar" })).toBeNull();
-    expect(screen.getByRole("status").textContent).toContain("Ansluter avatar");
+    fireEvent.click(screen.getByRole("button", { name: "Visa Alina" }));
+    expect(state.stage?.maxHeight).toBe("9rem");
+    fireEvent.click(screen.getByRole("button", { name: "Förstora Alina" }));
+    expect(state.stage?.maxHeight).toBe("16rem");
+    fireEvent.click(screen.getByRole("button", { name: "Förminska Alina" }));
+    expect(state.stage?.maxHeight).toBe("9rem");
   });
 });
 
-describe("SajtagentAvatar — som egen yta (variant stage)", () => {
-  it("ansluter först efter start och kopplar ner med «Endast text»", () => {
+describe("SajtagentAvatar — byggkubens Alina-sida (variant stage)", () => {
+  it("startar först efter klick, fyller ytan och stängs med «Endast text»", () => {
     render(<SajtagentAvatar variant="stage" />);
-    expect(screen.getByText("Prata med Sajtagenten")).toBeTruthy();
-    expect(state.connect).not.toHaveBeenCalled();
-
-    // Knapparna heter som de ser ut, så röststyrning hittar dem.
-    fireEvent.click(screen.getByRole("button", { name: "Starta avataren" }));
-    expect(state.connect).toHaveBeenCalledTimes(1);
-    expect(screen.getByLabelText("Sajtagentens avatar").tagName).toBe("VIDEO");
-    expect(screen.getByRole("status").textContent).toContain("Avataren är redo");
-    // Scenen fyller ytan; ingen förstoringsknapp behövs där.
-    expect(screen.queryByRole("button", { name: "Förstora avatar" })).toBeNull();
-
+    expect(screen.getByText("Prata med Alina")).toBeTruthy();
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Visa Alina" }));
+    expect(screen.getByTitle("Alina i studion")).toBeTruthy();
+    expect(state.stage?.maxHeight).toBe("100cqh");
     fireEvent.click(screen.getByRole("button", { name: "Endast text" }));
-    expect(state.disconnect).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("Prata med Sajtagenten")).toBeTruthy();
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    expect(screen.getByText("Prata med Alina")).toBeTruthy();
   });
 
-  it("läser upp nya svar även som egen yta", () => {
-    const { rerender } = render(<SajtagentAvatar variant="stage" />);
-    fireEvent.click(screen.getByRole("button", { name: "Starta avataren" }));
-    state.agent.messages = [reply("old"), reply("new", "Jag har gjort rubriken större.")];
-    rerender(<SajtagentAvatar variant="stage" />);
-    expect(state.avatar.speak).toHaveBeenCalledWith("Jag har gjort rubriken större.");
-  });
-
-  it("säger varför ytan är tom när avataren inte finns i miljön", () => {
-    state.enabled = false;
+  it("säger att hon svarar i text när talservern saknas", () => {
+    state.configEnabled = false;
     render(<SajtagentAvatar variant="stage" />);
-    expect(screen.getByRole("status").textContent).toContain("Avataren är inte tillgänglig här");
-    expect(screen.queryByRole("button", { name: "Starta avataren" })).toBeNull();
-    expect(state.connect).not.toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toContain("Hon svarar som vanligt i text");
+    expect(screen.queryByRole("button", { name: "Visa Alina" })).toBeNull();
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
   });
 });

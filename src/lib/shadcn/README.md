@@ -1,7 +1,7 @@
 # `src/lib/shadcn` — component registries for builder, search and resolver
 
 **Purpose:** describe every component registry once, read its catalog and item
-source, and serve the builder (Föreslå, Bläddra, insert), the Sajtagent and
+source, and serve the builder (Föreslå, Bläddra, insert), the Alina and
 the build model's UI Recipes from that one description. Active runtime code.
 
 ## Registries
@@ -43,7 +43,7 @@ CLI/MCP; `registry-descriptors.test.ts` locks the two together.
 | `community-registry-index.ts` | Server: cached (2 h) published index per descriptor, strip `files`, search/category/cursor. |
 | `community-registry-catalog.ts` | Client-safe browse types and category labels. |
 | `community-registry-client.ts` | Browser helpers for the community proxy routes. |
-| `registry-search.ts` | Pure ranking for component proposals and the build-model recipes: official index + community items scored per item (name, title, description, section groups and their Swedish/English synonyms). |
+| `registry-search.ts` | Pure ranking for component proposals and the build-model recipes: official index + community items scored per item (name, title, description, section groups and their Swedish/English synonyms). Owns `SMALL_BUSINESS_SECTION_TERMS`, the section groups shared with the build ranker (`SECTION_TERMS` in `src/lib/gen/data/shadcn-composition-recipes.ts`): add a new group there, with its key among its terms, and map its index family in `registry-catalog.ts`. |
 | `registry-service.ts` / `registry-cache.ts` / `registry-memory-cache.ts` | Official registry index/items, DB-backed index cache (official only), shared memory cache. |
 | `registry-url.ts` | Base URL and style resolution (`new-york-v4` canonical). |
 | `registry-utils.ts` | Import rewrites and insert prompt text (`buildShadcnBlockPrompt`, …). |

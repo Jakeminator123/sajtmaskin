@@ -1,15 +1,13 @@
-import type { ReactNode } from "react";
 import Link from "next/link";
-import { ArrowRight, Check } from "lucide-react";
+import { Check } from "lucide-react";
 import { LandingFooter } from "@/components/landing-v2/landing-footer";
 import { SiteBackground } from "@/components/layout/site-background";
 import { Button } from "@/components/ui/button";
 import {
   getReadyRelatedSeoLandingSlugs,
   getSeoLandingEntry,
-  SEO_LANDING_CTA_HREF,
-  type SeoLandingSlug,
 } from "@/lib/seo-landing-pages/registry";
+import { CtaButton, RelatedLink } from "@/lib/seo-landing-pages/landing-links";
 
 const SLUG = "skapa-hemsida" as const;
 
@@ -99,21 +97,6 @@ export const FAQS = [
   },
 ] as const;
 
-function CtaButton({ children }: { children: ReactNode }) {
-  return (
-    <Button
-      asChild
-      size="lg"
-      className="btn-3d btn-glow bg-primary px-8 text-base font-medium text-primary-foreground shadow-lg shadow-primary/25 hover:bg-primary-hover"
-    >
-      <Link href={SEO_LANDING_CTA_HREF}>
-        {children}
-        <ArrowRight className="ml-1 h-4 w-4" />
-      </Link>
-    </Button>
-  );
-}
-
 function BriefToSectionsPreview() {
   return (
     <figure className="overflow-hidden rounded-[28px] border border-border/25 bg-card/60 shadow-[0_28px_80px_rgba(6,10,20,0.35)]">
@@ -152,18 +135,6 @@ function BriefToSectionsPreview() {
         resultatlöfte.
       </figcaption>
     </figure>
-  );
-}
-
-function RelatedLink({ slug }: { slug: SeoLandingSlug }) {
-  const related = getSeoLandingEntry(slug);
-  return (
-    <Link
-      href={`/${slug}`}
-      className="text-sm text-foreground/90 underline-offset-4 hover:text-foreground hover:underline"
-    >
-      {related.title}
-    </Link>
   );
 }
 

@@ -1,5 +1,6 @@
 import type { CodeFile } from "@/lib/gen/parser";
 import type { PreflightIssueCategory } from "@/lib/gen/stream/preflight-contract";
+import { blankCommentsAndStrings } from "@/lib/gen/autofix/local-declarations";
 
 /**
  * Non-deterministic-render (hydration-risk) preflight.
@@ -76,61 +77,6 @@ const SAFE_WRAPPER_RES: RegExp[] = [
  * icke-determinism där ÄR en mismatch-risk och får inte tystas (bugbot #457).
  */
 const JSX_EVENT_HANDLER_RE = /(?<![\w-])on[A-Z]\w*\s*=\s*\{/g;
-
-/**
- * Replace comments and string/template literals with same-length whitespace so
- * token/brace scanning never matches inside them. Newlines are preserved so
- * line numbers stay accurate.
- */
-function blankStringsAndComments(source: string): string {
-  const out = source.split("");
-  let i = 0;
-  const n = source.length;
-  const blank = (from: number, to: number) => {
-    for (let k = from; k < to && k < n; k++) {
-      if (out[k] !== "\n") out[k] = " ";
-    }
-  };
-  while (i < n) {
-    const ch = source[i];
-    const next = source[i + 1];
-    if (ch === "/" && next === "/") {
-      let j = i + 2;
-      while (j < n && source[j] !== "\n") j++;
-      blank(i, j);
-      i = j;
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      let j = i + 2;
-      while (j < n && !(source[j] === "*" && source[j + 1] === "/")) j++;
-      j = Math.min(n, j + 2);
-      blank(i, j);
-      i = j;
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const quote = ch;
-      let j = i + 1;
-      while (j < n) {
-        if (source[j] === "\\") {
-          j += 2;
-          continue;
-        }
-        if (source[j] === quote) {
-          j++;
-          break;
-        }
-        j++;
-      }
-      blank(i, j);
-      i = j;
-      continue;
-    }
-    i++;
-  }
-  return out.join("");
-}
 
 /**
  * Given the index of an opening delimiter's owning call (a `(` at or after
@@ -253,7 +199,7 @@ export function detectNonDeterministicRenderInSource(
   path: string,
   source: string,
 ): HydrationPreflightIssue[] {
-  const blanked = blankStringsAndComments(source);
+  const blanked = blankCommentsAndStrings(source);
   const safeRanges = collectSafeRanges(blanked);
   const issues: HydrationPreflightIssue[] = [];
   const seenPatterns = new Set<string>();

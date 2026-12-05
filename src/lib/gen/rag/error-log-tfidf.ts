@@ -120,6 +120,3 @@ export function queryTfIdfIndex<T>(
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, topK);
 }
-
-// Re-export tokenize for tests / debug use.
-export const __internal = { tokenize };

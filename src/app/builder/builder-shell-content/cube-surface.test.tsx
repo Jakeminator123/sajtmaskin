@@ -186,7 +186,7 @@ describe("BuilderCubeSurface", () => {
       "Svar",
       "Bygglogg",
       "Verktyg",
-      "Avatar",
+      "Alina",
       "Sajtkarta",
     ]);
     // A build is running, so the cube opens where it shows.
@@ -247,7 +247,7 @@ describe("BuilderCubeSurface", () => {
     expect(selected("Verktyg")).toBe(true);
   });
 
-  it("does not turn when Sajtagenten sends to the build engine itself", () => {
+  it("does not turn when Alina sends to the build engine itself", () => {
     const { rerender } = render(<Harness />);
     const composer = screen.getByLabelText("Skriv en uppdatering");
     composer.focus();

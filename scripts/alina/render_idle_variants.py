@@ -13,7 +13,7 @@ import imageio_ffmpeg
 from PIL import Image
 
 
-ROOT = Path(__file__).resolve().parents[2] / "public/video/aida/presenter-v2/IDLE"
+ROOT = Path(__file__).resolve().parents[2] / "public/video/alina/presenter-v2/IDLE"
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 FPS = 25
 

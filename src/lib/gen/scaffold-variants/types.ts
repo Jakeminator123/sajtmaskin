@@ -72,6 +72,19 @@ export interface ScaffoldVariant {
   signaturePatterns?: ScaffoldVariantSignaturePatterns;
   themeTokens?: ScaffoldVariantThemeTokens;
   /**
+   * Optional base look (`look-*`, `src/lib/builder/design-looks.ts`). The
+   * registry fills every theme token the variant does not define from the
+   * look's palette for the variant's `colorMode` (light for `either`), plus the
+   * look's radius; the variant's own tokens always win. `themeTokens` on a
+   * loaded variant is therefore already the merged, complete set.
+   *
+   * Use it for a variant that only pins a few signature colors. A variant
+   * with a full hand-tuned palette gains nothing from one. It does NOT make
+   * the look's fonts or style directives apply — those are the user's choice
+   * in Byggval — and a look the user picks still outranks all of this.
+   */
+  lookId?: string;
+  /**
    * Ordered inspiration candidates: v0-mall Blob ids resolved against
    * `src/lib/templates/template-blob-manifest.json` (written by the
    * backoffice Scaffold Wizard/Lifecycle). Since 2026-07-22 every id must

@@ -25,6 +25,7 @@ import type { FileNode } from "@/lib/builder/types";
 import { buildJsxElementRegistry, type RegistryMatch } from "@/lib/builder/jsx-element-registry";
 import { PreviewPanelEmptyState } from "./PreviewPanelEmptyState";
 import { PreviewPanelSurface } from "./runtime/PreviewPanelSurface";
+import { describeGenerationPill } from "./runtime/PreviewGenerationOverlay";
 import { describePreviewVersionIndicator } from "./runtime/preview-version-indicator";
 import type { PreviewDevice } from "./runtime/preview-device";
 import {
@@ -456,7 +457,7 @@ export function PreviewPanel({
   const effectivePlacementMode = Boolean(placementMode || shadcnPlacementPickItem);
   const effectivePendingPlacementItem = pendingPlacementItem ?? shadcnPlacementPickItem;
 
-  // Startsida för kodbaserad sektionszon-fallback (drag/placement utan bridge-zoner).
+  // Startsida för kodbaserad sektionszon-fallback (placering utan bridge-zoner).
   const homePageCode = useMemo(() => {
     const flat: Array<{ name: string; content: string }> = [];
     const walk = (nodes: FileNode[]) => {
@@ -714,24 +715,7 @@ export function PreviewPanel({
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [viewMode]);
 
-  const {
-    isComposerDragging,
-    setIsComposerDragging,
-    lastComposerActionLabel,
-    composerBaseVersionRef,
-    handleComposerDragOver,
-    handleComposerDrop,
-  } = usePreviewPanelComposerActions({
-    chatId,
-    versionId,
-    composerMode,
-    sectionZones,
-    iframeLoading,
-    externalLoading,
-    handlePlacementMouseMove,
-    setHoveredPlacement,
-    onShadcnItemInsert,
-  });
+  const { composerBaseVersionRef } = usePreviewPanelComposerActions({ versionId });
 
   const elementRegistry = useMemo(() => buildJsxElementRegistry(files), [files]);
   // Sync ref to latest registry without mutating during render — async inspect callbacks read this.
@@ -1040,8 +1024,6 @@ export function PreviewPanel({
   const previewCanHostInspector = previewIdentityCurrent;
   const showPlacementOverlay =
     inspectorEnabled && effectivePlacementMode && previewCanHostInspector;
-  const showComposerOverlay =
-    composerMode && previewCanHostInspector && !effectivePlacementMode && !isCodeView;
   // Bridge-engine renderar INTE den täckande overlayn — preview-iframen måste
   // få mus-eventen själv (det injicerade scriptet ritar highlight + postar pick).
   const showInspectOverlay =
@@ -1131,7 +1113,6 @@ export function PreviewPanel({
       selectedRegistryLine={selectedRegistryLine}
       composerMode={composerMode}
       placementMode={effectivePlacementMode}
-      setIsComposerDragging={setIsComposerDragging}
       onShadcnItemInsert={onShadcnItemInsert}
       onPickPlacement={onShadcnItemInsert ? handlePickShadcnPlacement : undefined}
       isLoading={isLoading}
@@ -1143,19 +1124,23 @@ export function PreviewPanel({
       iframeRef={iframeRef}
       handleIframeLoad={handleFrameLoad}
       handleIframeError={handleIframeError}
+      isGenerating={isGenerating}
+      generationLabel={describeGenerationPill({
+        versionNumber: activeVersionNumber,
+        status: activeVersionStatus,
+        repairPassIndex: activeVersionRepairPassIndex,
+      })}
+      versionId={versionId}
+      // Samma bevis som versionsraden: "Visar version N" och inget annat.
+      versionOnScreen={versionIndicator?.tone === "live"}
       versionMismatchPayload={versionMismatchPayload}
       onForcePreviewResync={onForcePreviewResync}
       onPreviewSessionSuspect={onPreviewSessionSuspect}
-      showComposerOverlay={showComposerOverlay}
       iframeLoading={iframeLoading}
       externalLoading={externalLoading}
-      isComposerDragging={isComposerDragging}
       hoveredPlacement={hoveredPlacement}
-      handleComposerDragOver={handleComposerDragOver}
       setHoveredPlacement={setHoveredPlacement}
-      handleComposerDrop={handleComposerDrop}
       handlePlacementMouseMove={handlePlacementMouseMove}
-      lastComposerActionLabel={lastComposerActionLabel}
       shouldRenderInspectorDev={shouldRenderInspectorDev}
       showPlacementOverlay={showPlacementOverlay}
       showInspectOverlay={showInspectOverlay}

@@ -1,6 +1,6 @@
 # OpenClaw-gateway på Render
 
-Den här runbooken är snabbvägen för Sajtagentens separata OpenClaw-gateway.
+Den här runbooken är snabbvägen för Alinas separata OpenClaw-gateway.
 Detaljerad konfiguration och felkatalog finns i
 [`../../infra/openclaw/DEPLOY_INFO.txt`](../../infra/openclaw/DEPLOY_INFO.txt).
 
@@ -24,7 +24,7 @@ använder `wss://`.
 
 ## Modellrouting och säker utrullning
 
-Gatewayen har tre agentmål för Sajtagenten och en avgränsad Alina-profil.
+Gatewayen har tre agentmål för Alina som sajtagent och en avgränsad profil för Alinas röstsamtal (`alina-init`). Agent-id:na behåller namnet `sajtagenten`; bara persona och visningsnamn heter Alina.
 
 | Spår | Agent-id | Render-modell | Thinking | Användning |
 | --- | --- | --- | --- | --- |
@@ -40,10 +40,10 @@ fel retryas inte.
 
 ### Alinas samtal och råd
 
-- Servern skickar `openclaw:alina-init` för Alinas byggarsamtal och admin-demot. En saknad profil ger fel i den ytan. Den vanliga Sajtagenten behåller sin modellrouting. Betald Fast använder sin separata endpoint och kräver gatewayens kvittens.
+- Servern skickar `openclaw:alina-init` för röstsamtal i chattpanelen (`alinaVoice`, kräver admin vid hostad talserver) och admin-demot. En saknad profil ger fel i den ytan. Alina som vanlig sajtagent, i text och via builderns scen, behåller sin modellrouting; builderns scen skickar aldrig `alinaVoice`. Betald Fast använder sin separata endpoint och kräver gatewayens kvittens.
 - `infra/openclaw/config/alina-init/` äger identitet och byggvägledning. Starten lägger vägledningen i profilens egen workspace. Kundminnet lagras i OpenClaws samtalstranskript på gatewaydisken enligt den befintliga sessionsretentionen.
 - Byggarsessionen använder gatewayens OpenAI-fält `user` med en hash av verifierat användar-ID, projekt och byggarchatt. Utan verifierat projekt och inloggad användare skickas ingen beständig nyckel. Endast visningsnamnet förs in som personuppgift i identitetstexten. Kundens varumärke hämtas ur sparad brief och projektets namn ur den ägarverifierade projektposten. [OpenClaws HTTP-API](https://docs.openclaw.ai/gateway/openai-http-api)
-- I byggaren använder Alina samma tenantkontroller för versioner och `read_files` som Sajtagenten. Arbetsytan kan även skicka märkt pågående kod. Bilagor och webbsökning använder byggarens källverktyg. Text eller alt-text räcker inte för att bedöma ett fotos faktiska motiv.
+- I byggaren använder `alina-init` samma tenantkontroller för versioner och `read_files` som de vanliga sajtagentspåren. Arbetsytan kan även skicka märkt pågående kod. Bilagor och webbsökning använder byggarens källverktyg. Text eller alt-text räcker inte för att bedöma ett fotos faktiska motiv.
 - Demot skickar uppdraget och den lokala versionens siddata. Ett serversignerat körnings-ID är bundet till adminanvändaren. En ny körning eller återställning börjar ett nytt minne. Frivilliga katalogfrågor har egna deltrådar i denna körning. Den lilla ändringen i samtalskortet går via demons befintliga förslag, byggknapp och versionshistorik.
 - Init-canvasen erbjuder råd i de befintliga stegen för struktur, funktion och stil när preview och adminåtkomst är aktiva. Servern räknar om sidplanen, kontrollerar modellens två olika katalog-ID:n och visar motiveringar. Ett klick provar valet i den lokala planen. Externa funktioner får status från katalogens F3-krav. Kunden kan välja manuellt även vid ett gatewayfel.
 - Verifiera `/health` och autentiserat `/v1/models`. Modellkatalogen använder `openclaw/alina-init`. För ett minnesprov, ge session A ett slumpord, fråga en ny session B om ordet och kontrollera sedan A. Kör seriellt på befintlig Standard-instans om 2 GiB. Bevara tjänstens branch, autosättning och övriga tre agentprofiler vid separat pinning.
@@ -80,7 +80,7 @@ versionshanterade byggkommandon och chattens befogenheter.
 
 Control UI är publikt nåbar. Inloggning är **token + engångsgodkännande av
 webbläsaren**. Lösenordsfältet i rutan används inte — lämna det tomt.
-Sajtagenten-chatten i appen påverkas inte; den går server-till-server med
+Alina-chatten i appen påverkas inte; den går server-till-server med
 samma token.
 
 | Fält | Värde |
@@ -170,6 +170,22 @@ OpenClaw-version som repot har verifierat. Ändra pinnen i en egen PR, kontrolle
 release notes och kör minst det riktade entrypoint-testet samt checklistan ovan.
 Använd inte `openclaw@latest` i produktion: en rebuild av oförändrad kod ska
 inte kunna ändra auth- eller configsemantik.
+
+## Identitet efter ändring av persona
+
+Appen skickar Alinas persona (`src/lib/openclaw/persona.ts`) i varje tur, så
+svaren följer en Vercel-deploy direkt. Gatewayens egen identitet kommer från
+`infra/openclaw/config/agents/sajtagenten/agent/IDENTITY.md` och kopieras från
+imagens seed vid varje start (`docker-entrypoint.sh`). Därför räcker en
+**Restart** inte efter en ändring av IDENTITY.md, SOUL.md eller BOOTSTRAP.md:
+
+1. Render → `openclaw-sajtagenten` → **Manual Deploy → Deploy latest commit**
+   (om auto-deployen från `master` inte redan körts för committen).
+2. Vänta på Events → *Deploy live*. Bootloggen ska visa
+   `IDENTITY.md (Alina) refreshed for all sajtagenten model lanes`.
+3. `GET <app>/api/openclaw/health` ska ge `readiness=ready` med alla tre
+   agent-id.
+4. Fråga «Vad heter du?» i buildern. Svaret ska vara Alina.
 
 ## Secrets
 

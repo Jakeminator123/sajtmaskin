@@ -35,7 +35,7 @@ afterEach(() => {
   sajtagentContext.value = null;
 });
 
-describe("MessageList — Sajtagenten i samma tidslinje", () => {
+describe("MessageList — Alina i samma tidslinje", () => {
   it("renderar agentens rader efter sitt ankare, med etikett", () => {
     render(
       <MessageList
@@ -54,8 +54,8 @@ describe("MessageList — Sajtagenten i samma tidslinje", () => {
     const rows = screen.getAllByTestId("sajtagent-row");
     expect(rows).toHaveLength(2);
     expect(rows[0].getAttribute("data-agent-role")).toBe("user");
-    expect(screen.getByText("Till Sajtagenten")).toBeTruthy();
-    expect(screen.getByText("Sajtagenten")).toBeTruthy();
+    expect(screen.getByText("Till Alina")).toBeTruthy();
+    expect(screen.getByText("Alina")).toBeTruthy();
     expect(screen.getByText("Startsidan är tydlig.")).toBeTruthy();
 
     // Ordning i DOM: builder u1, builder a1, agent q1, agent r1.
@@ -83,7 +83,7 @@ describe("MessageList — Sajtagenten i samma tidslinje", () => {
     );
 
     expect(screen.getByTestId("sajtagent-status-row").textContent).toContain(
-      "Sajtagenten tittar på den nya versionen",
+      "Alina tittar på den nya versionen",
     );
     expect(screen.queryByText(/\[Byggresultat\]/)).toBeNull();
     expect(screen.getAllByTestId("sajtagent-row")).toHaveLength(1);
@@ -107,7 +107,7 @@ describe("MessageList — Sajtagenten i samma tidslinje", () => {
 
   // Prompten agenten skrev till byggmotorn visades som en blå användarbubbla,
   // som om kunden skrivit den direkt efter sin egen fråga.
-  it("visar Sajtagentens byggorder som en hopfälld systemrad, inte som kundens bubbla", () => {
+  it("visar Alinas byggorder som en hopfälld systemrad, inte som kundens bubbla", () => {
     render(
       <MessageList
         chatId="chat_1"
@@ -126,7 +126,7 @@ describe("MessageList — Sajtagenten i samma tidslinje", () => {
         ]}
       />,
     );
-    expect(screen.getByText("Sajtagentens byggorder")).toBeTruthy();
+    expect(screen.getByText("Alinas byggorder")).toBeTruthy();
     // Underlaget finns ett klick bort men ligger inte som en bubbla i flödet.
     expect(screen.queryByText("Lägg till en inbäddad karta under kontaktuppgifterna.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Visa underlaget/ }));

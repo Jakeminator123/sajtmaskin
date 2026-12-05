@@ -59,7 +59,7 @@ describe("CubeToolsFace", () => {
 
   it("leaves the agent section out where the agent is not configured", () => {
     setup({ agentConfigured: false });
-    expect(screen.queryByText(/Vad Sajtagenten får göra/)).toBeNull();
+    expect(screen.queryByText(/Vad Alina får göra/)).toBeNull();
     expect(screen.queryByRole("switch", { name: "Kommenterar efter varje bygge" })).toBeNull();
     expect(screen.getByRole("switch", { name: "Visa resonemang" })).toBeTruthy();
   });

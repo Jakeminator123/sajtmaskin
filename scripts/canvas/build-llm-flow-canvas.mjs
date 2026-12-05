@@ -399,7 +399,7 @@ export function selectTopOpenRisks(backlogRows, cap = 12) {
   };
 }
 
-function evalSignal(summary) {
+export function evalSignal(summary) {
   if (!summary || typeof summary !== "object") return null;
   const s = summary.summary || {};
   // Stöd båda rapport-scheman: nuvarande scaffold-selection-rapport
@@ -407,27 +407,32 @@ function evalSignal(summary) {
   // semanticConfidence) och äldre baseline (exactHitRatePercent / match /
   // selectionMethod / selectionConfidence). Okänt schema -> null/tomt, så
   // sektionen döljs i st.f. att felrapportera tomma "miss"-rader.
-  const rawAcc =
-    typeof s.semanticTop1Accuracy === "number"
-      ? s.semanticTop1Accuracy
-      : typeof s.exactHitRatePercent === "number"
-        ? s.exactHitRatePercent
-        : null;
-  // semanticTop1Accuracy kan vara fraktion (0–1) eller procent; normalisera till procent.
-  const exactHitPct = rawAcc == null ? null : rawAcc <= 1 ? Math.round(rawAcc * 1000) / 10 : rawAcc;
-  const rows = Array.isArray(summary.results)
-    ? summary.results.map((r) => ({
-        id: String(r.id ?? "?"),
-        ok: r.semanticTop1Correct === true || r.match === true,
-        method: String(r.semanticMethod ?? r.selectionMethod ?? ""),
-        confidence: String(r.semanticConfidence ?? r.selectionConfidence ?? ""),
-      }))
-    : [];
+  const currentReport = typeof s.semanticTop1Accuracy === "number";
+  const cases = Array.isArray(summary.results) ? summary.results : [];
+  let exactHitPct = typeof s.exactHitRatePercent === "number" ? s.exactHitRatePercent : null;
+  let acceptableHitPct = typeof s.acceptableHitRatePercent === "number" ? s.acceptableHitRatePercent : null;
+  if (currentReport) {
+    // semanticTop1Accuracy counts both the expected scaffold and accepted alternatives.
+    const complete = cases.length > 0 && (s.total == null || cases.length === s.total) &&
+      cases.every((r) => typeof r.expected === "string" &&
+        (typeof r.semanticTop1 === "string" || r.semanticTop1 === null));
+    exactHitPct = complete
+      ? Math.round(10000 * cases.filter((r) => r.semanticTop1 === r.expected).length / cases.length) / 100
+      : null;
+    acceptableHitPct = s.semanticTop1Accuracy;
+  } else if (exactHitPct !== null && exactHitPct <= 1) {
+    exactHitPct = Math.round(exactHitPct * 1000) / 10;
+  }
+  const rows = cases.map((r) => ({
+    id: String(r.id ?? "?"),
+    ok: r.semanticTop1Correct === true || r.match === true,
+    method: String(r.semanticMethod ?? r.selectionMethod ?? ""),
+    confidence: String(r.semanticConfidence ?? r.selectionConfidence ?? ""),
+  }));
   return {
     exactHitPct,
-    acceptableHitPct:
-      typeof s.acceptableHitRatePercent === "number" ? s.acceptableHitRatePercent : null,
-    total: typeof summary.total === "number" ? summary.total : rows.length || null,
+    acceptableHitPct,
+    total: s.total ?? summary.total ?? (rows.length || null),
     errors: typeof s.errors === "number" ? s.errors : null,
     rows,
   };

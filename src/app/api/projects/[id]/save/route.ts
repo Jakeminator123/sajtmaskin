@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/auth/auth";
 import { getSessionIdFromRequest } from "@/lib/auth/session";
 import { resolveInboundPreviewUrl } from "@/lib/api/preview-url-contract";
 import { resolveEngineChatOwnershipForRequest } from "@/lib/tenant";
+import { projectListOwnerSegments } from "@/lib/projects/project-list-cache";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -12,22 +13,6 @@ interface RouteParams {
 
 const MAX_PROJECT_ID_CHARS = 200;
 const MAX_CHAT_ID_CHARS = 200;
-
-function getOwnerCacheSegment(userId: string | null, sessionId: string | null): string {
-  if (userId && sessionId) return `user:${userId}:session:${sessionId}`;
-  if (userId) return `user:${userId}`;
-  if (sessionId) return `session:${sessionId}`;
-  return "anonymous";
-}
-
-function getOwnerCacheSegments(userId: string | null, sessionId: string | null): string[] {
-  return Array.from(
-    new Set(
-      [getOwnerCacheSegment(userId, sessionId), userId ? `user:${userId}` : null, sessionId ? `session:${sessionId}` : null]
-        .filter((value): value is string => Boolean(value)),
-    ),
-  );
-}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -56,7 +41,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     }
     const user = await getCurrentUser(request);
     const sessionId = getSessionIdFromRequest(request);
-    const ownerKeys = getOwnerCacheSegments(user?.id ?? null, sessionId);
+    const ownerKeys = projectListOwnerSegments(user?.id ?? null, sessionId);
 
     const project = await getProjectByIdForOwner(id, {
       userId: user?.id ?? null,

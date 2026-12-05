@@ -47,7 +47,7 @@ export function FollowupStep({
         Följdfrågor
       </p>
       <h1 className="mb-3 text-2xl font-semibold tracking-tight">
-        {question ?? "Sajtagenten är redo att bygga"}
+        {question ?? "Alina är redo att bygga"}
       </h1>
       <p className="mb-6 text-sm text-muted-foreground">
         {question
@@ -72,7 +72,7 @@ export function FollowupStep({
           }}
           rows={3}
           className="mb-4 w-full resize-none rounded-2xl border border-border bg-background px-4 py-3 text-sm outline-none focus:border-brand-teal"
-          placeholder="Skriv svaret, eller prata med Sajtagenten…"
+          placeholder="Skriv svaret, eller prata med Alina…"
         />
       ) : null}
 

@@ -19,7 +19,6 @@
  * backoffice och skript läser — ändra dem inte utan att uppdatera dem också.
  */
 export { isGenerationLogEnabled } from "./generation-log-writer/flags";
-export { readRecurringPatternsForChat } from "./generation-log-writer/observability";
 export { resolveRunDirFromContext } from "./generation-log-writer/run-routing";
 export { readRunStatusForChat } from "./generation-log-writer/status";
 export { writeGenerationLogEntry } from "./generation-log-writer/writer";
