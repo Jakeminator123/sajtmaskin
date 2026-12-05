@@ -30,7 +30,7 @@ import {
   STRONG_ECOMMERCE_INTENT,
 } from "@/lib/builder/domain-keywords";
 import { outsidePageSubject } from "@/lib/builder/page-subject";
-import { permitsStorefrontGuidance } from "@/lib/builder/domain-inference";
+import { permitsStorefrontGuidance, withoutStorefrontDepictions } from "@/lib/builder/domain-inference";
 import { PLAYABLE_GAME_ORDER_PATTERNS } from "@/lib/builder/playable-game-intent";
 import { uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import {
@@ -416,6 +416,7 @@ const RULES: CapabilityRule[] = [
 
 export function inferCapabilities(message: string): InferredCapabilities {
   const prompt = outsidePageSubject(message) ?? message;
+  const commerceText = withoutStorefrontDepictions(prompt);
   const result: InferredCapabilities = {
     needsMotion: false,
     needs3D: false,
@@ -440,10 +441,11 @@ export function inferCapabilities(message: string): InferredCapabilities {
 
   for (const rule of RULES) {
     const ignoreFullyNegated = NEGATED_OCCURRENCE_KEYS.has(rule.key);
+    const text = rule.key === "needsEcommerce" ? commerceText : prompt;
     for (const pattern of rule.patterns) {
       const matched = ignoreFullyNegated
-        ? hasUnnegatedPatternMatch(prompt, pattern)
-        : pattern.test(prompt);
+        ? hasUnnegatedPatternMatch(text, pattern)
+        : pattern.test(text);
       if (matched) {
         result[rule.key] = true;
         break;
@@ -513,7 +515,7 @@ export function inferCapabilities(message: string): InferredCapabilities {
   if (
     result.needsEcommerce &&
     HOSPITALITY_VETO.test(message) &&
-    !STRONG_ECOMMERCE_PATTERN.test(prompt)
+    !STRONG_ECOMMERCE_PATTERN.test(commerceText)
   ) {
     result.needsEcommerce = false;
   }

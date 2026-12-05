@@ -7,6 +7,7 @@ vi.mock("./scaffold-search", () => ({
 import { searchScaffoldsWithDiagnostics } from "./scaffold-search";
 import { getScaffoldById, getScaffoldIds } from "./registry";
 import { inferCapabilities } from "../capability-inference";
+import { inferDomain, permitsStorefrontGuidance } from "@/lib/builder/domain-inference";
 import { matchScaffold, matchScaffoldAuto } from "./matcher";
 
 const mockedSearchScaffoldsWithDiagnostics = vi.mocked(searchScaffoldsWithDiagnostics);
@@ -39,6 +40,67 @@ describe("matchScaffold", () => {
 
   beforeEach(() => {
     mockedSearchScaffoldsWithDiagnostics.mockReset();
+  });
+
+  it.each([
+    ["Create a visual storefront for handmade ceramics.", "ecommerce"],
+    ["Skapa en visuell nätbutik för handblåst glas.", "ecommerce"],
+    ["Build a webshop for spare bicycle parts.", "ecommerce"],
+    ["Create an editorial gallery of concert photos.", "portfolio"],
+    ["Bygg en kurerad utställning med foton från fjällen.", "portfolio"],
+    ["Create a portfolio for a photographer with photos of a storefront.", "portfolio"],
+    ["Show some photos, without a curated gallery.", "landing-page"],
+    ["Create a visual page with images for a news story.", "landing-page"],
+  ])("selects the requested site for %s", async (prompt, expected) => {
+    expect(matchScaffold(prompt, "website")?.id).toBe(expected);
+    const selection = await matchScaffoldAuto(prompt, "website", {
+      useEmbeddings: false, capabilities: inferCapabilities(prompt),
+    });
+    expect(selection.scaffold?.id).toBe(expected);
+  });
+
+  it.each([
+    "Build a website about an online store.",
+    "Create a simple site without an online store.",
+    "Do not create a visual storefront for ceramics.",
+  ])("keeps a subject or an excluded store out of the ecommerce scaffold for %s", async (prompt) => {
+    expect(matchScaffold(prompt, "website")?.id).not.toBe("ecommerce");
+    const selection = await matchScaffoldAuto(prompt, "website", {
+      useEmbeddings: false, capabilities: inferCapabilities(prompt),
+    });
+    expect(selection.scaffold?.id).not.toBe("ecommerce");
+  });
+
+  it.each([
+    "Create a landing page for our bakery. Show a storefront photo in the hero.",
+    "Create a photo gallery. Show a visual storefront in the hero image.",
+    "Skapa en hemsida för vårt bageri. Visa en storefront-bild på startsidan.",
+    "Create an editorial gallery of photos of our online store.",
+    "Create an editorial gallery with photos of our online store. No webshop or checkout.",
+    "Skapa en bild av vår nätbutik, utan varukorg.",
+  ])("keeps a depicted storefront out of the store flow for %s", async (prompt) => {
+    const capabilities = inferCapabilities(prompt);
+    expect(inferDomain(prompt)).not.toBe("ecommerce");
+    expect(permitsStorefrontGuidance(prompt, false, undefined)).toBe(false);
+    expect(capabilities.needsEcommerce).toBe(false);
+    expect(matchScaffold(prompt, "website")?.id).not.toBe("ecommerce");
+    const keyword = await matchScaffoldAuto(prompt, "website", { capabilities, useEmbeddings: false });
+    expect(keyword.scaffold?.id).not.toBe("ecommerce");
+    mockedSearchScaffoldsWithDiagnostics.mockResolvedValue({
+      results: [{ scaffold: getScaffoldById("ecommerce")!, score: 0.9 }],
+      diagnostics: { attempted: true, available: true, failed: false, unavailableReason: null, errorMessage: null, durationMs: 1 },
+    });
+    const semantic = await matchScaffoldAuto(prompt, "website", { capabilities });
+    expect(semantic.scaffold?.id).not.toBe("ecommerce");
+  });
+
+  it.each([
+    "Create a storefront for photo prints. Show a storefront photo on the contact page.",
+    "Skapa en nätbutik för foton. Visa en bild av vår nätbutik.",
+  ])("keeps separately requested sales alongside a storefront photo for %s", (prompt) => {
+    expect(permitsStorefrontGuidance(prompt, false, undefined)).toBe(true);
+    expect(inferCapabilities(prompt).needsEcommerce).toBe(true);
+    expect(matchScaffold(prompt, "website")?.id).toBe("ecommerce");
   });
 
   it("prefers portfolio for photography gallery prompts with strong visual direction", () => {
