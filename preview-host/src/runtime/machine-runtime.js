@@ -77,10 +77,6 @@ function prepareGuestFiles(filesJson) {
   return out;
 }
 
-// Portable `rm -rf node_modules` (the guest shell differs between Alpine and the test hosts).
-const REMOVE_NODE_MODULES_COMMAND =
-  "node -e \"require('node:fs').rmSync('node_modules',{recursive:true,force:true})\"";
-
 function installEnvOverrides() {
   return {
     NODE_ENV: "development",
@@ -268,9 +264,7 @@ async function installInGuest({ guest, workspace, filesJson, previewSessionId, l
     await emit(
       `Install on the warm baseline did not hold (${installResult.passed ? `missing ${postcondition.missing.join(", ")}` : (installResult.failureReason ?? "install failed")}); removing node_modules and running a full install.`,
     );
-    await guest
-      .exec(workspace, { command: REMOVE_NODE_MODULES_COMMAND, timeoutMs: 120_000, env: {} })
-      .catch(() => null);
+    await guest.patchWorkspace(workspace, {}, ["node_modules"]);
     baseSeed = null;
     installResult = await runInstallAttemptsInGuest(guest, workspace, install);
     postcondition = installResult.passed ? await checkPostcondition() : null;

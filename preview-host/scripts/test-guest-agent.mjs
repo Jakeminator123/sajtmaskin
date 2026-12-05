@@ -402,6 +402,10 @@ try {
           calls.seeds.push(options.mode ?? "exact");
           return realGuest.seedNodeModules(name, options);
         },
+        patchWorkspace: (name, files, removedPaths) => {
+          if (removedPaths.includes("node_modules")) calls.removals += 1;
+          return realGuest.patchWorkspace(name, files, removedPaths);
+        },
         exec: async (name, { command, timeoutMs, env }) => {
           if (command.startsWith("npm install")) {
             calls.installs += 1;
@@ -428,7 +432,6 @@ try {
               output: JSON.stringify({ dependencies: Object.fromEntries(present.map((dep) => [dep, { version: "x" }])) }),
             };
           }
-          if (command.includes("rmSync('node_modules'")) calls.removals += 1;
           return realGuest.exec(name, { command, timeoutMs, env });
         },
       };
@@ -475,6 +478,16 @@ try {
       failRun.outcome.installType === "cold-install" && failRun.outcome.seededFrom === null && failRun.calls.installs === 2 && failRun.calls.removals === 1 &&
         readFileSync(join(modulesOf("verify-flow-fallback"), "next", "package.json"), "utf8").includes("0.0.0-installed"),
     );
+
+    const cleanupWorkspace = "verify-flow-cleanup-error";
+    await putPackageJson(cleanupWorkspace, withThree);
+    const cleanupRun = makeGuest({ failInstalls: 1 });
+    cleanupRun.guest.patchWorkspace = async () => { throw new Error("seed cleanup failed"); };
+    const blockedOnCleanup = await installInGuest({
+      guest: cleanupRun.guest, workspace: cleanupWorkspace,
+      filesJson: { "package.json": withThree }, log: async () => {},
+    }).then(() => false, (err) => err.message === "seed cleanup failed");
+    check("a failed seed cleanup stops before the cold install", blockedOnCleanup && cleanupRun.calls.installs === 1);
 
     const lockedFiles = { "package.json": withThree, "package-lock.json": "{}" };
     await call("PUT", "/workspaces/verify-flow-lock", {
