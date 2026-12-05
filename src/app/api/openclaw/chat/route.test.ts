@@ -123,9 +123,93 @@ it("answers a read-only attachment turn in chat without dispatching the gateway"
   expect(mocks.gateway).not.toHaveBeenCalled();
 });
 
-function request(body = JSON.stringify({ messages: [{ role: "user", content: "hej" }] })) {
-  return new NextRequest("http://localhost/api/openclaw/chat", { method: "POST", body });
+function request(body = JSON.stringify({ messages: [{ role: "user", content: "hej" }] }), signal?: AbortSignal) {
+  return new NextRequest("http://localhost/api/openclaw/chat", { method: "POST", body, signal });
 }
+
+describe("interactive answer cancellation", () => {
+  it("does not dispatch an answer stopped before the gateway call", async () => {
+    const stop = new AbortController();
+    stop.abort();
+    const response = await POST(request(undefined, stop.signal));
+    expect(response.status).toBe(499);
+    expect(response.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_NOT_STARTED);
+    expect(mocks.gateway).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("cancels the provider waiting for headers (Alina voice=%s)", async (alinaVoice) => {
+    const { postOpenClawChatCompletion } = await vi.importActual<typeof import("@/lib/openclaw/gateway-client")>("@/lib/openclaw/gateway-client");
+    mocks.gateway.mockImplementationOnce(postOpenClawChatCompletion);
+    mocks.studio.mockReturnValue(true);
+    mocks.admin.mockResolvedValue({ ok: true });
+    let providerSignal: AbortSignal | undefined;
+    const provider = vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) =>
+      new Promise((_resolve, reject) => {
+        providerSignal = init?.signal ?? undefined;
+        providerSignal!.addEventListener("abort", () => reject(providerSignal!.reason), { once: true });
+      }));
+    try {
+      const stop = new AbortController();
+      const pending = POST(request(JSON.stringify({ messages: [{ role: "user", content: "hej" }], alinaVoice }), stop.signal));
+      await vi.waitFor(() => expect(providerSignal).toBeDefined());
+      stop.abort();
+      const response = await pending;
+      expect(providerSignal!.aborted).toBe(true);
+      expect(response.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_STARTED);
+      if (alinaVoice) expect(await response.text()).not.toContain("Gateway error");
+      else expect(response.status).toBe(499);
+      expect(provider).toHaveBeenCalledTimes(1);
+    } finally { provider.mockRestore(); }
+  });
+
+  it("cancels Alina's provider when the response is cancelled before gateway headers", async () => {
+    const { postOpenClawChatCompletion } = await vi.importActual<typeof import("@/lib/openclaw/gateway-client")>("@/lib/openclaw/gateway-client");
+    mocks.gateway.mockImplementationOnce(postOpenClawChatCompletion);
+    mocks.studio.mockReturnValue(true);
+    mocks.admin.mockResolvedValue({ ok: true });
+    let providerSignal: AbortSignal | undefined;
+    const provider = vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) =>
+      new Promise((_resolve, reject) => {
+        providerSignal = init?.signal ?? undefined;
+        providerSignal!.addEventListener("abort", () => reject(providerSignal!.reason), { once: true });
+      }));
+    try {
+      const response = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "hej" }], alinaVoice: true })));
+      await response.body!.cancel("user stopped");
+      expect(providerSignal!.aborted).toBe(true);
+      expect(provider).toHaveBeenCalledTimes(1);
+    } finally { provider.mockRestore(); }
+  });
+
+  it("cancels an already streaming Alina provider without turning stop into a gateway error", async () => {
+    const { postOpenClawChatCompletion } = await vi.importActual<typeof import("@/lib/openclaw/gateway-client")>("@/lib/openclaw/gateway-client");
+    mocks.gateway.mockImplementationOnce(postOpenClawChatCompletion);
+    mocks.studio.mockReturnValue(true);
+    mocks.admin.mockResolvedValue({ ok: true });
+    const stop = new AbortController();
+    let providerSignal: AbortSignal | undefined;
+    const provider = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      providerSignal = init?.signal ?? undefined;
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"Hej"}}]}\n\n'));
+          providerSignal!.addEventListener("abort", () => controller.error(providerSignal!.reason), { once: true });
+        },
+      }));
+    });
+    try {
+      const response = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "hej" }], alinaVoice: true }), stop.signal));
+      const reader = response.body!.getReader();
+      await reader.read(); // Alina's initial heartbeat precedes provider bytes.
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain("Hej");
+      stop.abort();
+      expect(await reader.read()).toEqual({ value: undefined, done: true });
+      expect(providerSignal!.aborted).toBe(true);
+      expect(provider).toHaveBeenCalledTimes(1);
+      reader.releaseLock();
+    } finally { provider.mockRestore(); }
+  });
+});
 
 it("returns simple arithmetic through Alina's normal stream without a gateway call", async () => {
   const messages = [{role: "user", content: "Vad är 2+2?"}];

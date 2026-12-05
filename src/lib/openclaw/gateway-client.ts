@@ -29,6 +29,7 @@ function isUnknownAgentResponse(text: string, route: OpenClawModelRoute): boolea
 }
 
 async function send(params: GatewayChatRequest): Promise<Response> {
+  params.signal?.throwIfAborted();
   const endpoint = params.fastMode ? "/v1/chat/completions/fast" : "/v1/chat/completions";
   const timeout = AbortSignal.timeout(params.timeoutMs);
   const response = await fetch(`${params.gatewayUrl}${endpoint}`, {
