@@ -3,14 +3,13 @@ import { requireNotBot } from "@/lib/bot-protection";
 import { withRateLimit } from "@/lib/rate-limit";
 import { getRequestUserId } from "@/lib/tenant";
 import { readRegistryItemSource } from "@/lib/shadcn/community-registry-fetch";
-import { getAvailableRegistryDescriptor } from "@/lib/shadcn/registry-descriptors";
+import { getAvailableRegistryDescriptor, MAX_REGISTRY_ITEM_NAME_CHARS } from "@/lib/shadcn/registry-descriptors";
 import { SHADCNBLOCKS_NAMESPACE } from "@/lib/shadcn/community-registry-catalog";
 
 export const runtime = "nodejs";
 
 const ITEM_TIMEOUT_MS = 8_000;
 const MAX_REGISTRY_PARAM_CHARS = 128;
-const MAX_ITEM_NAME_CHARS = 200;
 
 /**
  * GET /api/shadcn/community/item?registry=@shadcnblocks&name=hero1
@@ -51,7 +50,7 @@ export async function GET(req: Request) {
       }
       if (
         registry.length > MAX_REGISTRY_PARAM_CHARS ||
-        name.length > MAX_ITEM_NAME_CHARS
+        name.length > MAX_REGISTRY_ITEM_NAME_CHARS
       ) {
         return NextResponse.json({ error: "Invalid registry item query" }, { status: 400 });
       }

@@ -1,19 +1,18 @@
 import { z } from "zod";
+import type shadcnConfig from "../../../components.json";
+import { MAX_REGISTRY_ITEM_NAME_CHARS, OFFICIAL_REGISTRY, registryDescriptorsFor } from "@/lib/shadcn/registry-descriptors";
 
-/**
- * Register vars poster får förekomma i Sajtagentens förslag och i en signerad
- * kvittens. Låst mot registerdeskriptorn i `component-proposal.test.ts`.
- */
-export const COMPONENT_PROPOSAL_NAMESPACES = [
-  "@sajtmaskin",
-  "@shadcn",
-  "@shadcnblocks",
-  "@tailark-oss",
-] as const;
+export type ComponentProposalNamespace = typeof OFFICIAL_REGISTRY | keyof typeof shadcnConfig.registries;
 
-export type ComponentProposalNamespace = (typeof COMPONENT_PROPOSAL_NAMESPACES)[number];
+/** Förslag och signerade kvittenser använder samma register och miljö som katalogen. */
+export const COMPONENT_PROPOSAL_NAMESPACES: readonly ComponentProposalNamespace[] = [
+  OFFICIAL_REGISTRY,
+  ...registryDescriptorsFor("propose").map(({ namespace }) => namespace as ComponentProposalNamespace),
+].sort();
 
-const COMPONENT_ID = new RegExp(`^(?:${COMPONENT_PROPOSAL_NAMESPACES.join("|")})/[a-z0-9][a-z0-9-]{0,80}$`);
+const COMPONENT_ID = new RegExp(
+  `^(?:${COMPONENT_PROPOSAL_NAMESPACES.join("|")})/[a-z0-9][a-z0-9-]{0,${MAX_REGISTRY_ITEM_NAME_CHARS - 1}}$`,
+);
 
 /** `@register/namn` för en post i ett tillåtet register. */
 export const componentIdSchema = z.string().regex(COMPONENT_ID);

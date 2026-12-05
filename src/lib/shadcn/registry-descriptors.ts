@@ -29,6 +29,9 @@ import rawDescriptors from "../../../config/community-registries.json";
 /** Built-in official registry namespace. Never declared in components.json. */
 export const OFFICIAL_REGISTRY = "@shadcn";
 
+/** Maximum item-name length accepted by the registry item route and proposal IDs. */
+export const MAX_REGISTRY_ITEM_NAME_CHARS = 200;
+
 /** shadcn CLI version used in add commands and the pinned dev MCP wrapper. */
 export const SHADCN_CLI_VERSION = "4.23.1";
 
