@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAdminResource } from "../../lib/use-admin-resource";
 import type { KostnadsfriAdminPayload } from "../types";
@@ -78,20 +78,59 @@ beforeEach(() => {
     reload: vi.fn(),
   }));
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("KostnadsfriSection data-quality regressions", () => {
-  it("only shows a zero reply count after a recent completed inbox scan", () => {
+  it("expires the evidence while the same admin response is still on screen", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(checkedAt));
     const view = render(<KostnadsfriSection />);
     const replyCard = () => screen.getByText("Matchade svar").closest("[data-slot='card']");
     expect(replyCard()?.textContent).toContain("—");
-    data.mailboxFeedback = { mailboxes: [{ mailbox: "mikael@sajtmaskin.se", checked_at: checkedAt }], counts: {}, recent: [] };
+    data.mailboxFeedback = {
+      mailboxes: [{ mailbox: "mikael@sajtmaskin.se", hasAcceptedMail: true, checked_at: checkedAt }],
+      counts: {}, recent: [],
+    };
     view.rerender(<KostnadsfriSection />);
     expect(replyCard()?.textContent).toContain("0");
-    data.mailboxFeedback.mailboxes[0].checked_at = "2026-10-01T00:00:00Z";
-    view.rerender(<KostnadsfriSection />);
+    act(() => vi.advanceTimersByTime(15 * 60_000 - 1));
+    expect(replyCard()?.textContent).toContain("0");
+    act(() => vi.advanceTimersByTime(1));
     expect(replyCard()?.textContent).toContain("—");
     expect(screen.getByText(/Inkorgskontrollen är försenad/)).toBeTruthy();
+    data.mailboxFeedback.mailboxes[0].checked_at = new Date(Date.now()).toISOString();
+    view.rerender(<KostnadsfriSection />);
+    expect(replyCard()?.textContent).toContain("0");
+    expect(screen.queryByText(/Inkorgskontrollen är försenad/)).toBeNull();
+  });
+
+  it("keeps global zeros unknown until every historical sender is covered", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(checkedAt));
+    data.mailStats.accepted = 2;
+    data.mailStats.replied = 1;
+    const formerSender = { mailbox: "tidigare@example.test", hasAcceptedMail: true, checked_at: null as string | null };
+    data.mailboxFeedback = {
+      mailboxes: [
+        formerSender,
+        { mailbox: "nuvarande@example.test", hasAcceptedMail: true, checked_at: checkedAt },
+        { mailbox: "oanvand@example.test", hasAcceptedMail: false, checked_at: "2020-01-01T00:00:00Z" },
+      ],
+      counts: {}, recent: [],
+    };
+    const view = render(<KostnadsfriSection />);
+    const card = (label: string) => screen.getByText(label).closest("[data-slot='card']")?.textContent;
+    expect(card("Accepterade av SMTP")).toContain("2");
+    expect(card("Matchade svar")).toContain("1");
+    expect(card("Autosvar")).toContain("—");
+    expect(screen.getByText(/tidigare@example\.test · Ingen slutförd kontroll/)).toBeTruthy();
+    formerSender.checked_at = checkedAt;
+    view.rerender(<KostnadsfriSection />);
+    expect(card("Autosvar")).toContain("0");
+    expect(screen.queryByText(/Kontroll saknas/)).toBeNull();
   });
   it("does not present historical generations as a ratio of mail-event companies", () => {
     render(<KostnadsfriSection />);

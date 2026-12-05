@@ -54,8 +54,18 @@ export async function registerMailboxReport(report: z.infer<typeof mailboxReport
 }
 
 export async function getMailboxFeedback() {
+  const senders = db
+    .selectDistinct({ address: sql<string>`lower(${events.sender})`.as("accepted_sender_address") })
+    .from(events)
+    .where(eq(events.outcome, "accepted"))
+    .as("accepted_senders");
+  const mailbox = sql<string>`coalesce(${senders.address}, ${checks.mailbox})`;
   const [mailboxes, counts, recent] = await Promise.all([
-    db.select().from(checks).orderBy(checks.mailbox),
+    db.select({
+      mailbox,
+      checked_at: checks.checked_at,
+      hasAcceptedMail: sql<boolean>`${senders.address} is not null`,
+    }).from(senders).fullJoin(checks, eq(senders.address, checks.mailbox)).orderBy(mailbox),
     db.select({ kind: feedback.kind, count: sql<number>`count(*)::int` }).from(feedback).groupBy(feedback.kind),
     db.select({ messageId: feedback.message_id, kind: feedback.kind, at: feedback.observed_at,
       slug: events.slug, recipient: events.recipient }).from(feedback)

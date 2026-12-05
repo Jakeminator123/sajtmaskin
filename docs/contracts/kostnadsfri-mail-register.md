@@ -104,10 +104,18 @@ enligt DB-runbooken och publicera API och admin. Publicera sedan den matchande
 JakobScrape-versionen och sätt `MAIL_INBOX_SYNC=true` på utskickstjänsten i Render.
 Den använder samma one.com-konto som SMTP. Inkorgen och mappar som IMAP markerar som
 skräppost ingår. Ytterligare mappar kan anges med `MAIL_IMAP_EXTRA_FOLDERS`.
-Första kontrollen söker igenom befintliga mejl. En daglig omläsning fångar även
-kvitton som kom före registerposten. Äldre mejl utan matchande id får ingen
+Första kontrollen söker igenom befintliga mejl. En daglig omläsning kan matcha
+kvitton som kom före registerposten och finns kvar i en läst mapp. Äldre mejl utan matchande id får ingen
 automatisk tillskrivning. Vissa mottagarservrar skickar aldrig leveranskvitton.
-Kontrollera tidpunkten och de matchade beskeden i `/admin/kostnadsfri`.
+IMAP-inloggningen, utskickets avsändaradress och en eventuell `Reply-To` måste
+avse samma brevlådeadress. Ett annat visningsnamn går bra. Kontrollera tidpunkten
+och de matchade beskeden i `/admin/kostnadsfri`.
+
+Adminens räknare gäller hela utskickshistoriken. För att visa ett bekräftat
+nollvärde krävs en slutförd kontroll inom 15 minuter för varje adress som sänt
+ett accepterat mejl. En äldre avsändare ingår även efter kontobyte. Saknad eller
+för gammal kontroll ger ett streck för nollor, medan redan observerade besked
+fortsätter att visas. En öppen adminvy uppdaterar status när tiden löper ut.
 
 `GET /api/kostnadsfri` behåller de credential-fria företagsfälten och lägger
 till `generation`, `registry`, `analytics` och `generation.available`.

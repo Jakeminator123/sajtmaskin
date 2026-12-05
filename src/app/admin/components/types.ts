@@ -48,7 +48,7 @@ export interface KostnadsfriAdminPayload {
   analytics: { available: boolean; complete: boolean; windowDays: number; checkedAt: string };
   generationStatus: { available: boolean; checkedAt: string };
   mailboxFeedback?: {
-    mailboxes: { mailbox: string; checked_at: string }[];
+    mailboxes: { mailbox: string; checked_at: string | null; hasAcceptedMail: boolean }[];
     counts: Record<string, number>;
     recent: { messageId: string; kind: string; at: string; recipient: string; slug: string }[];
   } | null;

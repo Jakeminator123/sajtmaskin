@@ -1,4 +1,5 @@
 import { Mail } from "lucide-react";
+import { useCallback, useSyncExternalStore } from "react";
 import type { KostnadsfriAdminPayload } from "../types";
 import { SectionCard, StatCard } from "../ui-bits";
 
@@ -11,12 +12,33 @@ function stockholm(time: string) {
   return new Date(time).toLocaleString("sv-SE", { timeZone: "Europe/Stockholm" });
 }
 
+const CHECK_MAX_AGE = 15 * 60_000;
+
+function useFreshUntil(deadline: number) {
+  const subscribe = useCallback((notify: () => void) => {
+    const remaining = deadline - Date.now();
+    if (!(remaining > 0)) return () => {};
+    const timer = window.setTimeout(notify, remaining);
+    document.addEventListener("visibilitychange", notify);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", notify);
+    };
+  }, [deadline]);
+  return useSyncExternalStore(subscribe, () => Date.now() < deadline, () => false);
+}
+
 export function KostnadsfriMailFeedback({ data }: { data: KostnadsfriAdminPayload }) {
   const inbox = data.mailboxFeedback;
   const stats = data.mailStats;
-  const checked = Boolean(inbox?.mailboxes.length);
-  const fresh = checked && inbox!.mailboxes.every(row =>
-    Date.parse(data.registry.checkedAt) - Date.parse(row.checked_at) <= 15 * 60_000);
+  const mailboxes = inbox?.mailboxes ?? [];
+  const senders = mailboxes.filter(row => row.hasAcceptedMail);
+  const required = senders.length ? senders : mailboxes;
+  const missing = required.some(row => !row.checked_at || typeof row.hasAcceptedMail !== "boolean");
+  const deadline = required.length && !missing
+    ? Math.min(...required.map(row => Date.parse(row.checked_at!))) + CHECK_MAX_AGE
+    : 0;
+  const fresh = useFreshUntil(deadline);
   const count = (value: number | null | undefined) => value === 0 && !fresh ? "—" : value ?? "—";
   return (
     <SectionCard title="Svar och leveransbesked" icon={Mail}
@@ -30,10 +52,13 @@ export function KostnadsfriMailFeedback({ data }: { data: KostnadsfriAdminPayloa
         <StatCard label="Förseningsbesked" value={count(inbox && (inbox.counts.delayed ?? 0))} />
       </div>
       <div className="mt-3 text-sm text-muted-foreground">
-        {checked ? inbox?.mailboxes.map(row => (
-          <p key={row.mailbox}>{row.mailbox} · Senast kontrollerad {stockholm(row.checked_at)} (svensk tid)</p>
+        {mailboxes.length ? mailboxes.map(row => (
+          <p key={row.mailbox}>{row.mailbox} · {row.checked_at
+            ? `Senast kontrollerad ${stockholm(row.checked_at)} (svensk tid)`
+            : "Ingen slutförd kontroll"}</p>
         )) : <p>Inkorgens senaste kontroll är okänd.</p>}
-        {checked && !fresh && <p>Inkorgskontrollen är försenad. Nyare besked kan saknas.</p>}
+        {missing && <p>Kontroll saknas för en eller flera avsändare. Antalen visar hittills matchade besked.</p>}
+        {!!mailboxes.length && !missing && !fresh && <p>Inkorgskontrollen är försenad. Nyare besked kan saknas.</p>}
         <a className="underline" href="https://mail.one.com/" target="_blank" rel="noreferrer">Öppna webbmailen och läs hela svaret</a>
       </div>
       {!!inbox?.recent.length && <ul className="mt-4 space-y-1 text-sm" aria-label="Senaste matchade mejlbesked">
