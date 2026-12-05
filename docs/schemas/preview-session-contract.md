@@ -33,7 +33,7 @@ Machine-oriented companion:
 | `versionId` / `engine_versions.id` | version state | canonical | The specific saved version within a chat |
 | `previewSessionId` | active preview session | canonical | The active preview-session ID used by app state and preview-host session control |
 | `previewUrl` | public API/client | canonical | The public preview/live URL field |
-| `preview_url` | DB column (`engine_versions`) | canonical | Persisted F2 (`fidelity2`) preview URL in Postgres |
+| `preview_url` | DB column (`engine_versions`) | canonical | Persisted F2 (`design`) preview URL in Postgres |
 | `runId` | observability/logs | canonical | Per-run log/telemetry correlation ID |
 | `VERCEL_PROJECT_ID` | Vercel auth/config | canonical in Vercel scope | Vercel project ID, not a Sajtmaskin project identifier |
 
@@ -528,7 +528,7 @@ categories unless a dedicated migration removes them:
 | Provider copy | Resend/email “sandbox mode” | Third-party terminology. |
 | Tests / mocks | fixtures using legacy field names | Must mirror production shapes. |
 
-Prefer **preview-** / **F2** (`fidelity2`) / **VM** in new human-facing comments and docs.
+Prefer **preview-** / **F2** (`design`) / **VM** in new human-facing comments and docs.
 Code identifiers may still say `tier2` / `tier-2` (legacy) — map in prose, do not mass-rename.
 
 ## Local handoff note

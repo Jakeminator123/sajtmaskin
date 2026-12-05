@@ -11,7 +11,7 @@
 
 import { escapeRegexLiteral } from "@/lib/utils/unicode-word-boundary";
 import { isTermFullyNegated } from "@/lib/builder/prompt-negation";
-import { withTimeout } from "@/lib/shadcn/registry-search";
+import { SMALL_BUSINESS_SECTION_TERMS, withTimeout } from "@/lib/shadcn/registry-search";
 import {
   fetchRegistryIndex,
   type RegistryIndex,
@@ -45,8 +45,9 @@ export function requestsPricingUi(prompt: string): boolean {
 
 /** Section vocabulary → community section types (Swedish + English). */
 export function detectSectionTypes(prompt: string): string[] {
-  const sectionPatterns: Array<{ terms: string[]; sectionType: string }> = [
-    { terms: ["hero", "hjälte", "banner", "splash"], sectionType: "hero" },
+  const sectionPatterns: Array<{ terms: readonly string[]; sectionType: string }> = [
+    // No bare "banner": a cookie banner or a campaign banner is not an opening.
+    { terms: ["hero", "hjälte", "splash"], sectionType: "hero" },
     { terms: ["feature", "funktion", "förmåga"], sectionType: "features" },
     { terms: ["pricing", "pris", "kostnad", "paket"], sectionType: "pricing" },
     { terms: ["testimonial", "omdöme", "recension", "review"], sectionType: "testimonials" },
@@ -71,6 +72,10 @@ export function detectSectionTypes(prompt: string): string[] {
       terms: ["content section", "innehållssektion", "content block", "textblock"],
       sectionType: "content",
     },
+    { terms: SMALL_BUSINESS_SECTION_TERMS["before-after"], sectionType: "before-after" },
+    { terms: SMALL_BUSINESS_SECTION_TERMS.timeline, sectionType: "timeline" },
+    { terms: SMALL_BUSINESS_SECTION_TERMS["cookie-banner"], sectionType: "cookie-banner" },
+    { terms: SMALL_BUSINESS_SECTION_TERMS.cart, sectionType: "cart" },
   ];
   return sectionPatterns
     .filter(({ terms, sectionType }) => promptIncludes(sectionType === "pricing" ? pricingContext(prompt) : prompt, terms))

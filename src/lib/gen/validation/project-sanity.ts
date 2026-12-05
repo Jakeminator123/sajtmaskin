@@ -65,7 +65,6 @@ const BUILTIN_PACKAGES = new Set([
   "next/dynamic",
   "tailwindcss",
   "postcss",
-  "autoprefixer",
   "typescript",
   "clsx",
   "tailwind-merge",

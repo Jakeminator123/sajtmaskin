@@ -48,7 +48,7 @@ if (!npxPath) {
   process.exit(1);
 }
 
-const npxArgs = ["-y", "shadcn@4.13.1", "mcp"];
+const npxArgs = ["-y", "shadcn@4.23.1", "mcp"];
 // On Windows, .cmd/.bat must go through a shell. Do not wrap the path in
 // extra quotes inside a cmd /c arg list — Node escapes those to \"…\" and
 // cmd then treats the quotes as part of the filename.

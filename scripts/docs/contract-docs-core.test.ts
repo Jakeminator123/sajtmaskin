@@ -76,6 +76,31 @@ describe("contract docs source coverage", () => {
     expect(calcomRow).toMatch(/\|\s*`unverified`\s*\|\s*`2026-08-24`\s*\|/u);
   });
 
+  // The env table read a manifest field that no longer exists and printed
+  // `none` for every dossier, while the drift check stayed green.
+  it("projects demoDescription into the dossier env policy table", async () => {
+    const envRows = (docs: GeneratedDocs) =>
+      (docs.get(GENERATED_DOC_FAMILIES.policies.output) ?? "")
+        .split("## Dossier environment enforcement")[1]
+        ?.split("\n")
+        .filter((line: string) => /^\| `/u.test(line)) ?? [];
+    type DossierInput = { id: string; demoDescription?: string; envVars?: unknown[] };
+    const described = (inputs.dossiers as DossierInput[]).find(
+      (dossier) => dossier.demoDescription && dossier.envVars?.length,
+    );
+    if (!described) throw new Error("expected a dossier with env keys and demoDescription");
+    const rowsFor = (docs: GeneratedDocs) =>
+      envRows(docs).filter((line: string) => line.startsWith(`| \`${described.id}\` `));
+
+    expect(rowsFor(baselineDocs).length).toBeGreaterThan(0);
+    for (const row of rowsFor(baselineDocs)) expect(row).toMatch(/\|\s*Yes\s*\|$/u);
+
+    const dossiers = structuredClone(inputs.dossiers) as DossierInput[];
+    delete dossiers.find((dossier) => dossier.id === described.id)!.demoDescription;
+    const changed = await buildGeneratedDocs({ dossiers });
+    for (const row of rowsFor(changed)) expect(row).toMatch(/\|\s*No\s*\|$/u);
+  });
+
   it("changes scaffold output when a scaffold manifest field changes", async () => {
     const scaffolds = structuredClone(inputs.scaffolds);
     const scaffold = scaffolds[0];
