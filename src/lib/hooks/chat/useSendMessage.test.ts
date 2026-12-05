@@ -39,6 +39,9 @@ vi.mock("@/lib/utils/debug", () => ({
 import { DEFAULT_INIT_BUILD_CHOICES, resetInitBuildChoices, setCurrentInitBuildChoices } from "@/lib/builder/init-build-choices";
 import { useSendMessage } from "./useSendMessage";
 import { ConfirmedBuildFailure } from "./build-request";
+import { getLatestPendingReply } from "@/components/builder/chat/tooling/pending-replies";
+import { toAIElementsFormat } from "@/lib/builder/message-adapter";
+import { resolveComposerDecision } from "@/lib/builder/composer-route";
 
 let capturedBody: Record<string, unknown> | null = null;
 const fetchMock = vi.fn();
@@ -812,6 +815,66 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
  * Every exit path of `sendMessage` is pinned here.
  */
 describe("useSendMessage outcome contract", () => {
+  it.each(["fetch", "stream", "unknown-done", "server-abort"] as const)(
+    "keeps the builder question routable after an uncertain %s and replays its receipt",
+    async (boundary) => {
+      const question: ChatMessage = { id: "builder-question", role: "assistant", content: "Vill du fortsätta?",
+        uiParts: [{ type: "tool:awaiting-input", state: "input-available", output: { question: "Vill du fortsätta?" } }],
+      };
+      const reply = "Ja";
+      const { result, messagesBox } = createHarness({ appProjectId: crypto.randomUUID() });
+      messagesBox.current = [question];
+      if (boundary === "fetch") fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      else {
+        const realStream = await vi.importActual<typeof import("./stream-handlers")>("./stream-handlers");
+        handleSseStream.mockImplementationOnce(realStream.handleSseStream);
+        const body = boundary === "unknown-done"
+          ? 'event: error\ndata: {"message":"Provider failed"}\n\nevent: done\ndata: {"buildRequestOutcome":"unknown"}\n\n'
+          : new ReadableStream({ pull(controller) {
+            controller.error(boundary === "server-abort" ? new DOMException("stream aborted", "AbortError") : new TypeError("network error"));
+          } });
+        fetchMock.mockResolvedValueOnce(new Response(body, { headers: { "content-type": "text/event-stream" } }));
+      }
+      expect((await send(result, reply)).status).not.toBe("started");
+      const original = fetchMock.mock.calls[0][1] as RequestInit;
+      const pending = getLatestPendingReply(messagesBox.current.map(toAIElementsFormat));
+      expect(pending?.messageId).toBe(question.id);
+      expect(messagesBox.current.find((message) => message.role === "user")).toMatchObject({
+        content: reply, pendingBuildRequestId: (original.headers as Record<string, string>)["x-build-request-id"],
+      });
+      const routing = { mode: "auto" as const, text: reply, hasChat: true, hasAttachments: false,
+        agentAvailable: true, builderAwaitingReply: Boolean(pending) };
+      expect(resolveComposerDecision(routing)).toEqual({ route: "build", answersBuilder: true });
+      expect(resolveComposerDecision({ ...routing, text: "Vad tycker du om färgerna?" })).toEqual({ route: "agent" });
+      // Changing chat supplies that chat's messages, never the old pending question.
+      expect(resolveComposerDecision({ ...routing, builderAwaitingReply: Boolean(getLatestPendingReply([])) })).toEqual({ route: "agent" });
+
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", reusedBuildRequest: true }));
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", messages: [question,
+        { id: "saved-user", role: "user", content: reply }, { id: "saved-answer", role: "assistant", content: "Klar" },
+      ] }));
+      expect(await send(result, reply)).toMatchObject({ status: "started" });
+      const recovered = fetchMock.mock.calls[1][1] as RequestInit;
+      expect(recovered.headers).toEqual(original.headers);
+      expect(recovered.body).toEqual(original.body);
+      expect(messagesBox.current.map((message) => message.id)).toEqual([question.id, "saved-user", "saved-answer"]);
+      expect(messagesBox.current.some((message) => message.pendingBuildRequestId)).toBe(false);
+      expect(getLatestPendingReply(messagesBox.current.map(toAIElementsFormat))).toBeNull();
+    },
+  );
+
+  it("a confirmed failed attempt still consumes the question instead of reviving an old one", async () => {
+    const { result, messagesBox } = createHarness({ appProjectId: crypto.randomUUID() });
+    messagesBox.current = [{ id: "question", role: "assistant", content: "Vill du bygga?",
+      uiParts: [{ type: "tool:awaiting-input", output: { question: "Vill du bygga?" } }],
+    }];
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockRejectedValueOnce(new ConfirmedBuildFailure("Generation failed"));
+    expect(await send(result, "Ja")).toMatchObject({ status: "failed" });
+    expect(messagesBox.current.find((message) => message.role === "user")?.pendingBuildRequestId).toBeUndefined();
+    expect(getLatestPendingReply(messagesBox.current.map(toAIElementsFormat))).toBeNull();
+  });
+
   it.each(["failed", "unknown"] as const)("uses the real SSE reader and preserves only an uncertain full-follow-up attempt (%s)", async (outcome) => {
     const realStream = await vi.importActual<typeof import("./stream-handlers")>("./stream-handlers");
     handleSseStream.mockImplementationOnce(realStream.handleSseStream);

@@ -1,5 +1,14 @@
 import { useCallback } from "react";
-import { buildRequestIntent, ConfirmedBuildFailure, finishBuildRequest, isDefiniteBuildRejection, pendingBuildRequest, readReplayedBuildChat, restorePendingBuildChoices } from "./build-request";
+import {
+  buildRequestIntent,
+  ConfirmedBuildFailure,
+  finishBuildRequest,
+  isBuildRequestPending,
+  isDefiniteBuildRejection,
+  pendingBuildRequest,
+  readReplayedBuildChat,
+  restorePendingBuildChoices,
+} from "./build-request";
 import { toast } from "sonner";
 import { MODEL_LABELS, canonicalizeModelId, canonicalModelIdToOwnModelId, getBuildProfileId } from "@/lib/models/catalog";
 import { debugLog, errorLog } from "@/lib/utils/debug";
@@ -766,6 +775,10 @@ export function useSendMessage(
         return { status: "started", via: "stream", ...(versionId && { versionId }) };
       } catch (error) {
         if (error instanceof ConfirmedBuildFailure && pendingOrder) finishBuildRequest(pendingOrder.scope, pendingOrder.id);
+        if (pendingOrder && isBuildRequestPending(pendingOrder.scope, pendingOrder.id)) {
+          const pendingBuildRequestId = pendingOrder.id;
+          setMessages((prev) => prev.map((m) => m.id === userMessageId ? { ...m, pendingBuildRequestId } : m));
+        }
         if (isClientInitiatedAbort(error, streamController)) {
           debugLog("AI", "Streaming send aborted by client");
           return { status: "aborted", by: "client" };

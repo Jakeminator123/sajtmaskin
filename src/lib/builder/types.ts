@@ -12,6 +12,8 @@ export type ChatMessage = {
   thinking?: string | null;
   isStreaming?: boolean;
   uiParts?: UiMessagePart[];
+  /** Client-only optimistic turn whose build receipt is still unknown. */
+  pendingBuildRequestId?: string;
 };
 
 /**

@@ -61,6 +61,11 @@ export function finishBuildRequest(scope: string, id: string) {
   } catch { /* storage unavailable */ }
 }
 
+/** Read the receipt owner without creating or replacing an order. */
+export function isBuildRequestPending(scope: string, id: string): boolean {
+  return read(scope)?.id === id;
+}
+
 export function buildRequestIntent(message: string, options: unknown) {
   return normalizedJson([message.trim(), options, getCurrentInitBuildChoices()]);
 }

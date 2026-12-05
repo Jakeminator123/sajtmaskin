@@ -4,8 +4,11 @@
  * ChatInterface.draft-retention.test.tsx.
  */
 import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
-import { act, useLayoutEffect, type ComponentProps } from "react";
+import { act, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useSendMessage } from "@/lib/hooks/chat/useSendMessage";
+import { DEFAULT_MODEL_TIER } from "@/lib/builder/defaults";
+import type { ChatMessage } from "@/lib/builder/types";
 import type { MessageOptions } from "@/lib/hooks/chat/types";
 import type { UploadedFile } from "@/components/media/file-upload-zone";
 import type { SajtagentContextValue } from "./sajtagent/SajtagentProvider";
@@ -54,6 +57,8 @@ import { BUILDER_VIDEO_DRAFT_EVENT, prepareGeneratedVideoInBuilder, type Builder
 import { useComposerMode } from "@/lib/builder/use-composer-mode";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import { INSPECT_CAPTURE_EVENT } from "@/lib/builder/inspect-events";
+import { toAIElementsFormat } from "@/lib/builder/message-adapter";
+import { getLatestPendingReply } from "./tooling/pending-replies";
 import {
   hasMissionAwaitingResult,
   markMissionAwaitingResult,
@@ -65,6 +70,25 @@ function ComposerUnderTest(props: ComponentProps<typeof ChatInterface>) {
   const { composerMode, handleComposerModeChange } = useComposerMode(props.chatId);
   // Lägesväljaren bor i komposern intill Skicka; skalet äger bara läget.
   return <ChatInterface {...props} composerMode={composerMode} onComposerModeChange={handleComposerModeChange} />;
+}
+
+function BuildReceiptComposer({ chatId, projectId }: { chatId: string; projectId: string }) {
+  const [messages, setMessages] = useState<ChatMessage[]>(() => chatId === "chat_1" ? [{
+    id: "awaiting-builder", role: "assistant", content: "Vill du fortsätta?",
+    uiParts: [{ type: "tool:awaiting-input", state: "input-available", output: { question: "Vill du fortsätta?" } }],
+  }] : []);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const lastSentSystemPromptRef = useRef<string | null>(null);
+  const { sendMessage } = useSendMessage({
+    chatId, appProjectId: projectId, setChatId: () => {}, chatIdParam: null, router: { replace: () => {} },
+    selectedModelTier: DEFAULT_MODEL_TIER, enableImageGenerations: false, enableThinking: false,
+    mutateVersions: () => {}, setCurrentPreviewUrl: () => {}, setMessages, resetBeforeCreateChat: () => {},
+  }, {
+    createNewChat: async () => false, streamAbortRef, lastSentSystemPromptRef,
+    startStreamSafetyTimer: () => {}, touchStreamSafetyTimer: () => {}, clearStreamSafetyTimer: () => {},
+  });
+  return <ComposerUnderTest chatId={chatId} onSendMessage={sendMessage}
+    builderAwaitingReply={Boolean(getLatestPendingReply(messages.map(toAIElementsFormat)))} />;
 }
 
 function makeAgent(overrides: Partial<SajtagentContextValue> = {}): SajtagentContextValue {
@@ -1368,4 +1392,54 @@ describe("ChatInterface — kvitto när ett utskick gått iväg (byggkuben)", ()
     expect(build).not.toHaveBeenCalled();
     expect(onTurnSent).not.toHaveBeenCalled();
   });
+});
+
+it("återhämtar byggfrågans kvitto via vanligt Skicka efter transportfel och bevarar nya frågor och chattbyte", async () => {
+  const projectId = crypto.randomUUID();
+  const reply = "Ja";
+  const agent = makeAgent();
+  sajtagent.value = agent;
+  const fetchMock = vi.fn().mockResolvedValueOnce(new Response(new ReadableStream({
+    pull(controller) { controller.error(new TypeError("network error")); },
+  }), { headers: { "content-type": "text/event-stream" } }));
+  vi.stubGlobal("fetch", fetchMock);
+  const view = render(<BuildReceiptComposer key="chat_1" chatId="chat_1" projectId={projectId} />);
+
+  await typeAndSend(reply);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(agent.send).not.toHaveBeenCalled();
+  const first = fetchMock.mock.calls[0][1] as RequestInit;
+  await typeAndSend("Vad tycker du om färgerna?");
+  expect(agent.send).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  fetchMock.mockResolvedValueOnce(new Response('event: error\ndata: {"message":"Provider failed"}\n\nevent: done\ndata: {"buildRequestOutcome":"unknown"}\n\n', {
+    headers: { "content-type": "text/event-stream" },
+  }));
+  await typeAndSend(reply);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(agent.send).toHaveBeenCalledTimes(1);
+  const interruptedRetry = fetchMock.mock.calls[1][1] as RequestInit;
+  expect(interruptedRetry.headers).toEqual(first.headers);
+  expect(interruptedRetry.body).toEqual(first.body);
+
+  view.rerender(<BuildReceiptComposer key="chat_2" chatId="chat_2" projectId={projectId} />);
+  await typeAndSend(reply);
+  expect(agent.send).toHaveBeenCalledTimes(2);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+
+  view.rerender(<BuildReceiptComposer key="chat_1" chatId="chat_1" projectId={projectId} />);
+  fetchMock.mockResolvedValueOnce(Response.json({ id: "chat_1", reusedBuildRequest: true }));
+  fetchMock.mockResolvedValueOnce(Response.json({ id: "chat_1", messages: [
+    { id: "saved-user", role: "user", content: reply },
+    { id: "saved-answer", role: "assistant", content: "Klar" },
+  ] }));
+  await typeAndSend(reply);
+  expect(fetchMock).toHaveBeenCalledTimes(4);
+  expect(agent.send).toHaveBeenCalledTimes(2);
+  const recovered = fetchMock.mock.calls[2][1] as RequestInit;
+  expect(recovered.headers).toEqual(first.headers);
+  expect(recovered.body).toEqual(first.body);
+  await typeAndSend(reply);
+  expect(agent.send).toHaveBeenCalledTimes(3);
+  expect(fetchMock).toHaveBeenCalledTimes(4);
 });
