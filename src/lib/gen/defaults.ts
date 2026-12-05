@@ -112,13 +112,6 @@ export const ENGINE_ROUTE_MAX_DURATION_SECONDS = readIntEnv(
   rt.engineRouteMaxDurationSeconds.max,
 );
 
-export const ASSIST_ROUTE_MAX_DURATION_SECONDS = readIntEnv(
-  rt.assistRouteMaxDurationSeconds.envKey,
-  rt.assistRouteMaxDurationSeconds.default,
-  rt.assistRouteMaxDurationSeconds.min,
-  rt.assistRouteMaxDurationSeconds.max,
-);
-
 // Static committed budget for the lease-holding repair + quality-gate routes.
 // This MUST mirror the generated `export const maxDuration` literal, which
 // sync-route-timeouts.mjs writes from `routeTimeouts.*.default` (NOT the envKey:
@@ -238,9 +231,6 @@ export const ANALYZE_PRESENTATION_FALLBACK_MODELS =
 
 export const INSPECTOR_AI_MATCH_DEFAULT_MODEL =
   getWorkloadDefaultModelFromManifest("inspector_ai_match") ?? "gpt-6.2-sol";
-
-export const PROMPT_REWRITE_DEFAULT_MODEL =
-  getWorkloadDefaultModelFromManifest("prompt_rewrite") ?? "openai/gpt-6.2-sol";
 
 /** Re-export for callers that resolve env keys dynamically (e.g. catalog). */
 export function getBuildProfileEnvKey(profile: BuildProfileId): string {

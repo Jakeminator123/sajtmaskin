@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import OpenAI from "openai";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { getBuilderInspectorDisabledMessage, isBuilderInspectorEnabled } from "@/lib/builder/inspector-feature";
 import { workloadChatReasoningEffort } from "@/lib/ai-models/workload-reasoning";
@@ -8,6 +7,7 @@ import { INSPECTOR_AI_MATCH_DEFAULT_MODEL } from "@/lib/gen/defaults";
 import { aliasRetiredModelId } from "@/lib/models/catalog";
 import { isOpenAIReasoningModelId } from "@/lib/models/openai-capabilities";
 import { normalizeUsage } from "@/lib/observability/llm-usage";
+import { createOpenAIClient } from "@/lib/openai/client";
 import { withRateLimit } from "@/lib/rate-limit";
 import { z } from "zod";
 
@@ -22,27 +22,6 @@ const MAX_CODE_CHARS = 12_000;
 const MAX_FILES = 6;
 /** Total output ceiling, including Sol medium reasoning tokens. Not a measured cost. */
 const MAX_OUTPUT_TOKENS = 8_192;
-
-function getDirectApiKey(): string | null {
-  const key = process.env.OPENAI_API_KEY;
-  return key?.trim() || null;
-}
-
-type ClientConfig = {
-  client: OpenAI;
-  modelId: string;
-};
-
-function createClientConfig(): ClientConfig | null {
-  const directKey = getDirectApiKey();
-  if (directKey) {
-    return {
-      client: new OpenAI({ apiKey: directKey }),
-      modelId: MODEL,
-    };
-  }
-  return null;
-}
 
 const requestSchema = z.object({
   xPercent: z.number().finite().min(0).max(100),
@@ -96,8 +75,8 @@ async function handlePOST(req: Request) {
     );
   }
 
-  const clientConfig = createClientConfig();
-  if (!clientConfig) {
+  const openai = createOpenAIClient();
+  if (!openai) {
     return NextResponse.json(
       {
         success: false,
@@ -152,18 +131,18 @@ Källkod:
 ${codeBlock}`;
 
   try {
-    const completion = await clientConfig.client.chat.completions.create({
-      model: clientConfig.modelId,
+    const completion = await openai.chat.completions.create({
+      model: MODEL,
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
       ],
       // Reasoning models reject `max_tokens` and custom temperature. Sol has no
       // `none`; effort comes from the workload helper. Classic models keep temperature.
-      ...(isOpenAIReasoningModelId(clientConfig.modelId)
+      ...(isOpenAIReasoningModelId(MODEL)
         ? {
             max_completion_tokens: MAX_OUTPUT_TOKENS,
-            ...workloadChatReasoningEffort(INSPECTOR_AI_MATCH_WORKLOAD_ID, clientConfig.modelId),
+            ...workloadChatReasoningEffort(INSPECTOR_AI_MATCH_WORKLOAD_ID, MODEL),
           }
         : { max_tokens: 300, temperature: 0.1 }),
     }, { signal: req.signal, timeout: REQUEST_TIMEOUT_MS, maxRetries: 0 });
@@ -171,7 +150,7 @@ ${codeBlock}`;
     const usage = normalizeUsage(completion.usage);
     const inputTokens = usage.inputTokens ?? 0;
     const outputTokens = usage.outputTokens ?? 0;
-    const costUsd = calculateModelCost(clientConfig.modelId, usage)?.costUsd ?? null;
+    const costUsd = calculateModelCost(MODEL, usage)?.costUsd ?? null;
 
     const raw = completion.choices[0]?.message?.content?.trim() || "";
 

@@ -75,7 +75,7 @@ export function focusCodeProjectForFixer(
 }
 
 /**
- * En subset av `RunFixPattern` (i `@/lib/logging/generation-log-writer`)
+ * En subset av `RunFixPattern` (i `@/lib/logging/generation-log-writer/types`)
  * som fixer-prompten faktiskt bryr sig om. Vi håller typen lokal i
  * autofix-paketet så detta paket inte beror på loggning för typing.
  */

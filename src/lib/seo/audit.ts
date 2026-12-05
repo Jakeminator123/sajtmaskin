@@ -165,18 +165,6 @@ function finding(
 }
 
 /**
- * Pull a top-level metadata string value for `key:` out of source.
- *
- * `null` means "no literal to judge", which covers two different situations
- * the caller must keep apart — see {@link readMetadataString}. Length rules
- * can only apply to a literal; a computed title is none of our business.
- */
-export function extractMetadataString(source: string, key: string): string | null {
-  const read = readMetadataString(source, key);
-  return read.kind === "literal" ? read.value : null;
-}
-
-/**
  * `<img>`/`<Image>` occurrences with no `alt` attribute at all.
  *
  * An empty `alt=""` is deliberately NOT flagged: that is the correct markup

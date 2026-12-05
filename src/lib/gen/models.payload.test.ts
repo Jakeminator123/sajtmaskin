@@ -55,6 +55,24 @@ function captureOpenAIRequests(): CapturedRequest[] {
   return captured;
 }
 
+describe("Anthropic model selection", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it.each([
+    ["anthropic/claude-opus-4.8", "claude-opus-4-8"],
+    ["anthropic-direct/claude-opus-4-8", "claude-opus-4-8"],
+    ["anthropic-direct/claude-sonnet-4-6", "claude-opus-4-8"],
+    ["anthropic-direct/claude-haiku-4-5-20251001", "claude-haiku-4-5-20251001"],
+  ])("routes %s to Anthropic with its current model ID", (requested, expected) => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    vi.stubEnv("OPENAI_API_KEY", "");
+    expect(createDirectModel(requested)).toMatchObject({
+      provider: "anthropic.messages",
+      modelId: expected,
+    });
+  });
+});
+
 describe("OpenAI request payloads for the GPT-6 models", () => {
   beforeEach(() => {
     process.env.OPENAI_API_KEY = "test-key";

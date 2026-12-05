@@ -10,7 +10,6 @@ import { appProjects, engineChats, engineMessages, engineVersionErrorLogs, engin
 import { and, asc, eq, desc, gt, gte, inArray, isNull, like, lte, or, sql } from "drizzle-orm";
 import type { Message, Version } from "./types";
 import { uuid, toRow, loadVersionById } from "./internal";
-import { promoteVersion, type PromoteVersionResult } from "./version-lifecycle";
 import { isServerPostcheckResumeDue, writeServerFinalizeBootstrap, type ServerFinalizeBootstrap } from "../services/server-repair-budget";
 import { SERVER_REPAIR_BUDGET_LOG_CATEGORY } from "../services/version-errors";
 import { isCurrentIntegrationMigrationHold } from "@/lib/gen/verify/stale-verification";
@@ -529,17 +528,6 @@ export async function createDraftVersion(
     editKind: lifecycle?.editKind,
     selectedDossierEnvKeys: lifecycle?.selectedDossierEnvKeys,
   });
-}
-
-export async function createAndPromoteDraftVersion(
-  chatId: string,
-  messageId: string | null,
-  filesJson: string,
-  verificationSummary: string | null = "Automatic verification passed.",
-  previewUrl?: string,
-): Promise<PromoteVersionResult> {
-  const version = await createDraftVersion(chatId, messageId, filesJson, previewUrl);
-  return promoteVersion(version.id, verificationSummary);
 }
 
 export async function getLatestVersion(chatId: string): Promise<Version | null> {

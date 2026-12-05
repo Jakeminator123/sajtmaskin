@@ -1,3 +1,5 @@
+import { isPageFile, replaceRanges } from "./shared";
+
 export type TestimonialItemDraft = {
   name: string;
   role: string;
@@ -12,16 +14,6 @@ type TestimonialItemMatch = {
   roleRange: { start: number; end: number };
   quoteRange: { start: number; end: number };
 };
-
-function isPageFile(fileName: string): boolean {
-  const normalized = fileName.replace(/\\/g, "/");
-  return (
-    normalized === "page.tsx" ||
-    normalized.endsWith("/page.tsx") ||
-    normalized === "pages/index.tsx" ||
-    normalized.endsWith("/index.tsx")
-  );
-}
 
 // Matches { name: '...', role: '...', quote: '...' } with optional trailing fields (e.g. rating).
 // Each capture uses ((?:(?!\N)[\s\S])*?) so it can never backtrack past its own
@@ -66,19 +58,6 @@ function findTestimonialItemMatches(content: string): TestimonialItemMatch[] {
   }
 
   return matches;
-}
-
-function replaceRanges(
-  content: string,
-  replacements: Array<{ start: number; end: number; value: string }>,
-): string {
-  return replacements
-    .sort((a, b) => b.start - a.start)
-    .reduce(
-      (next, replacement) =>
-        `${next.slice(0, replacement.start)}${replacement.value}${next.slice(replacement.end)}`,
-      content,
-    );
 }
 
 export function readTestimonialItemsDraft(

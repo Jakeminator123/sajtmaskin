@@ -17,7 +17,7 @@ import {
   hashFilesJson,
   type RepairProvenance,
 } from "../repair-files-payload";
-import type { Version, VersionRepairStatus } from "./types";
+import type { Version } from "./types";
 import {
   toRow,
   getStoredVersion,
@@ -126,30 +126,6 @@ export async function saveRepairedFiles(
   );
   const version = await getStoredVersion(versionId);
   return { status: "saved", version };
-}
-
-export async function getRepairStatus(versionId: string): Promise<VersionRepairStatus | null> {
-  const rows = await db
-    .select({
-      id: engineVersions.id,
-      verificationState: engineVersions.verificationState,
-      repairedFilesJson: engineVersions.repairedFilesJson,
-      repairAvailableAt: engineVersions.repairAvailableAt,
-    })
-    .from(engineVersions)
-    .where(eq(engineVersions.id, versionId))
-    .limit(1);
-  const row = rows[0];
-  if (!row) return null;
-  return {
-    versionId: row.id,
-    verificationState:
-      (row.verificationState as EngineVersionVerificationState) ?? "pending",
-    hasPendingRepair:
-      typeof row.repairedFilesJson === "string" && row.repairedFilesJson.trim().length > 0,
-    repairAvailableAt:
-      row.repairAvailableAt instanceof Date ? row.repairAvailableAt.toISOString() : null,
-  };
 }
 
 /**

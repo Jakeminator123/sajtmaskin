@@ -54,5 +54,3 @@ export async function fetchCommunityRegistryItem(
     return null;
   }
 }
-
-export { SHADCNBLOCKS_NAMESPACE };

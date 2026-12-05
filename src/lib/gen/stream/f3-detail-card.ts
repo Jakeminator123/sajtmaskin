@@ -18,8 +18,6 @@ import {
   type FinalDossierFileEvidence,
 } from "./finalize-version/dossier-file-evidence";
 
-export type { FinalDossierFileEvidence };
-
 /** Overlay post-merge file evidence onto the stream meta after finalize. */
 export function applyPostMergeF3DetailCardEvidence<T extends Record<string, unknown>>(
   meta: T,

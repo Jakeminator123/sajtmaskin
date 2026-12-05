@@ -1,3 +1,5 @@
+import { isPageFile, replaceRanges } from "./shared";
+
 export type ProcessStepDraft = {
   text: string;
 };
@@ -7,16 +9,6 @@ type StringRange = {
   end: number;
   text: string;
 };
-
-function isPageFile(fileName: string): boolean {
-  const normalized = fileName.replace(/\\/g, "/");
-  return (
-    normalized === "page.tsx" ||
-    normalized.endsWith("/page.tsx") ||
-    normalized === "pages/index.tsx" ||
-    normalized.endsWith("/index.tsx")
-  );
-}
 
 const PROCESS_ARRAY_RE =
   /(?:const|let|var)\s+(process|steps)\s*=\s*\[([\s\S]*?)\]/;
@@ -49,19 +41,6 @@ function findProcessStepMatches(content: string): StringRange[] {
   }
 
   return matches;
-}
-
-function replaceRanges(
-  content: string,
-  replacements: Array<{ start: number; end: number; value: string }>,
-): string {
-  return replacements
-    .sort((a, b) => b.start - a.start)
-    .reduce(
-      (next, replacement) =>
-        `${next.slice(0, replacement.start)}${replacement.value}${next.slice(replacement.end)}`,
-      content,
-    );
 }
 
 export function readProcessStepsDraft(

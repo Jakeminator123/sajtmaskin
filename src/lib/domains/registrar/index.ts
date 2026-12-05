@@ -18,9 +18,7 @@ import { vercelRegistrar } from "./vercel-registrar";
 import type { DomainPricingSettings, DomainPriceQuote } from "@/lib/domains/pricing";
 import type { RegistrarId, RegistrarProvider } from "./types";
 
-export type { RegistrarId, RegistrarProvider, RegistrarQuote } from "./types";
-export { loopiaRegistrar } from "./loopia-registrar";
-export { vercelRegistrar } from "./vercel-registrar";
+export type { RegistrarId } from "./types";
 
 const SPECIALISTS: readonly RegistrarProvider[] = [loopiaRegistrar];
 const GENERALIST: RegistrarProvider = vercelRegistrar;

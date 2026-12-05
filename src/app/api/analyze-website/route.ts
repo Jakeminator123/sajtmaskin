@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateText } from "ai";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { createDirectModel, getTemperatureConfig } from "@/lib/builder/direct-model";
+import { getOpenAIApiKey } from "@/lib/openai/client";
 import { workloadOpenAIProviderOptions } from "@/lib/ai-models/workload-reasoning";
 import { quickScrapeWebsite } from "@/lib/webscraper";
 import { withRateLimit } from "@/lib/rate-limit";
@@ -102,10 +103,6 @@ function normalizeScrapedContent(value: unknown): ScrapedContent | undefined {
   };
 }
 
-function hasOpenAIApiKey(): boolean {
-  return Boolean(process.env.OPENAI_API_KEY?.trim());
-}
-
 export async function POST(req: NextRequest) {
   const user = await getCurrentUser(req);
   if (!user) {
@@ -145,7 +142,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Invalid URL format" }, { status: 400 });
     }
 
-    if (!hasOpenAIApiKey()) {
+    if (!getOpenAIApiKey()) {
       console.error("[API/analyze-website] OPENAI_API_KEY not configured");
       return NextResponse.json(
         { success: false, error: "OPENAI_API_KEY saknas" },
