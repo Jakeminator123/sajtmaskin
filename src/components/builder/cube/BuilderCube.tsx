@@ -266,6 +266,7 @@ export function BuilderCube({
   const faceEls = useRef<Partial<Record<CubeFaceId, HTMLDivElement | null>>>({});
   const shadeEls = useRef<Partial<Record<CubeFaceId, HTMLDivElement | null>>>({});
   const barButtons = useRef<Partial<Record<CubeFaceId, HTMLButtonElement | null>>>({});
+  const tabRefs = useRef<Partial<Record<CubeFaceId, HTMLButtonElement | null>>>({});
   const [stage, setStage] = useState<Size | null>(null);
 
   useLayoutEffect(() => {
@@ -350,7 +351,7 @@ export function BuilderCube({
   const [motion, setMotion] = useState<CubeFaceId[]>([]);
   const rafId = useRef<number | null>(null);
   const lastTs = useRef<number | null>(null);
-  const focusFollows = useRef(false);
+  const pendingPanelFocus = useRef<HTMLButtonElement | null>(null);
   const live = useRef({ body: frame.body, geometry });
   useLayoutEffect(() => {
     live.current = { body: frame.body, geometry };
@@ -427,10 +428,13 @@ export function BuilderCube({
   }, []);
 
   const settleFocus = useCallback(() => {
-    if (!focusFollows.current) return;
-    focusFollows.current = false;
-    const panel = faceEls.current[engine.current.settled.face];
-    panel?.focus({ preventScroll: true });
+    if (!isTurnIdle(engine.current)) return;
+    const tab = pendingPanelFocus.current;
+    pendingPanelFocus.current = null;
+    const face = engine.current.settled.face;
+    if (tab && document.activeElement === tab && tabRefs.current[face] === tab) {
+      faceEls.current[face]?.focus({ preventScroll: true });
+    }
   }, []);
 
   const tickRef = useRef<(ts: number) => void>(() => {});
@@ -507,6 +511,13 @@ export function BuilderCube({
       clearPoses();
       return;
     }
+    // Keep focus on the dock while both panels are inert. A visitor can tab
+    // away during the turn, in which case settleFocus leaves their focus alone.
+    if (hadFocus || (pendingPanelFocus.current && document.activeElement === pendingPanelFocus.current)) {
+      const tab = tabRefs.current[activeFace];
+      tab?.focus({ preventScroll: true });
+      pendingPanelFocus.current = tab ?? null;
+    }
     // Active face may have changed while cards were shown. Materialize the
     // ref-backed orientation once when the cube becomes visible again.
     const materializeActive =
@@ -517,22 +528,18 @@ export function BuilderCube({
       // Motorn bor i refs och rAF; att landa direkt måste ske här, inte under rendering.
       // eslint-disable-next-line react-hooks/set-state-in-effect -- synkar extern motor mot prop
       snapTo(activeFace);
-      if (hadFocus) {
-        // Sidan man stod på försvann: flytta fokus till nya flikpanelen.
-        requestAnimationFrame(() => faceEls.current[activeFace]?.focus({ preventScroll: true }));
-      }
+      if (pendingPanelFocus.current) requestAnimationFrame(settleFocus);
       const el = faceEls.current[activeFace];
       if (reduced && from !== activeFace && canAnimate(el)) {
         el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: "ease-out" });
       }
       return;
     }
-    if (hadFocus) focusFollows.current = true;
     engine.current = retargetTurn(engine.current, activeFace);
     if (rafId.current === null && !isTurnIdle(engine.current)) {
       rafId.current = requestAnimationFrame(tickRef.current);
     }
-  }, [activeFace, displayed, layoutMode, reduced, snapTo, clearPoses]);
+  }, [activeFace, displayed, layoutMode, reduced, snapTo, clearPoses, settleFocus]);
 
   // Byte av läge mitt i en vridning: landa direkt.
   useEffect(() => {
@@ -943,13 +950,12 @@ export function BuilderCube({
     const el = faceEls.current[face];
     const btn = barButtons.current[face];
     const root = rootRef.current;
-    const hadFocus = !!el && el.contains(document.activeElement);
     const commit = () => {
       foldingCards.current.delete(face);
+      if (el?.contains(document.activeElement)) btn?.focus({ preventScroll: true });
       setCards((prev) =>
         prev.folded.includes(face) ? prev : { ...prev, folded: [...prev.folded, face] },
       );
-      if (hadFocus) requestAnimationFrame(() => barButtons.current[face]?.focus());
       if (activeFace === face) {
         const open = cardsRef.current.order.filter(
           (f) => f !== face && !cardsRef.current.folded.includes(f),
@@ -1008,7 +1014,6 @@ export function BuilderCube({
   }, [activeFace, layoutMode, setCards]);
 
   // ---- Dockan (tablist) ----------------------------------------------------
-  const tabRefs = useRef<Partial<Record<CubeFaceId, HTMLButtonElement | null>>>({});
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, face: CubeFaceId) => {
     const i = CUBE_FACE_IDS.indexOf(face);
     let next: CubeFaceId | null = null;

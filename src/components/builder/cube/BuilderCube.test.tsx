@@ -155,6 +155,8 @@ describe("BuilderCube", () => {
       act(() => {
         screen.getByRole("tab", { name: /^Svar/ }).click();
       });
+      expect(document.activeElement).toBe(screen.getByRole("tab", { name: /^Svar/ }));
+      expect(face("chat").hasAttribute("inert")).toBe(true);
       act(() => {
         vi.runAllTicks();
         vi.advanceTimersToNextFrame();
@@ -165,12 +167,29 @@ describe("BuilderCube", () => {
     }
   });
 
+  it("preserves focus if the visitor leaves the dock before the new panel settles", () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame"] });
+    try {
+      render(<Harness />);
+      screen.getByLabelText("Meddelande").focus();
+      act(() => screen.getByRole("tab", { name: /^Svar/ }).click());
+      const outside = screen.getByRole("button", { name: /Uppdatera chatt/ });
+      outside.focus();
+      act(() => vi.advanceTimersToNextFrame());
+      expect(document.activeElement).toBe(outside);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("folds a card into the bar (still mounted) and reopens it on top", () => {
     render(<Harness initialMode="cards" />);
     const bar = screen.getByRole("toolbar", { name: "Kort" });
     const chatBtn = bar.querySelector(`[aria-controls="${face("chat").id}"]`) as HTMLButtonElement;
     expect(chatBtn.getAttribute("aria-expanded")).toBe("true");
+    screen.getByLabelText("Meddelande").focus();
     fireEvent.click(screen.getByRole("button", { name: "Fäll ned Chatt till fältet" }));
+    expect(document.activeElement).toBe(chatBtn);
     expect(chatBtn.getAttribute("aria-expanded")).toBe("false");
     expect(face("chat").hasAttribute("inert")).toBe(true);
     expect(screen.getByLabelText("Meddelande")).toBeTruthy();
