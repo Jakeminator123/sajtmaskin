@@ -360,6 +360,7 @@ test("real file edit + Save project survives reload; another guest cannot read o
     ).toEqual(expectedFiles);
     expect(savedBody).not.toHaveProperty("previewUrl");
     expect(savedBody).not.toHaveProperty("currentCode");
+    expect(savedBody).not.toHaveProperty("meta");
     await expect(page.getByText("Projekt sparat.", { exact: true })).toBeVisible();
     const stored = await data();
     expect(stored).toHaveLength(1);
@@ -369,8 +370,8 @@ test("real file edit + Save project survives reload; another guest cannot read o
       messages: savedBody.messages,
       demo_url: null,
       current_code: null,
+      meta: null,
     });
-    expect(stored[0].meta.palette).toEqual(savedBody.meta.palette);
     expect(await fileRows()).toEqual(
       expectedFiles.map((file) => ({ path: file.name, size_bytes: file.content.length })),
     );
