@@ -2,12 +2,11 @@
 
 import dynamic from "next/dynamic";
 import { Loader2 } from "lucide-react";
-import type { Dispatch, DragEvent, MouseEventHandler, RefObject, SetStateAction } from "react";
+import type { Dispatch, MouseEventHandler, RefObject, SetStateAction } from "react";
 import { Button } from "@/components/ui/button";
 import type { FileNode, ElementMapItem } from "@/lib/builder/types";
 import { buildJsxElementRegistry, type RegistryMatch } from "@/lib/builder/jsx-element-registry";
 import type { InsertionPoint } from "@/lib/builder/section-analyzer";
-import { PreviewPanelComposerOverlay } from "../composer/PreviewPanelComposer";
 import { PreviewPanelAddPanel } from "../composer/PreviewPanelAddPanel";
 import type { ShadcnPlacementPicker } from "@/lib/builder/shadcn-insert";
 import { PreviewPanelChrome } from "./PreviewPanelChrome";
@@ -91,7 +90,6 @@ type PreviewPanelSurfaceProps = {
   selectedRegistryLine: number | null;
   composerMode: boolean;
   placementMode: boolean;
-  setIsComposerDragging: Dispatch<SetStateAction<boolean>>;
   onShadcnItemInsert?: PreviewPanelProps["onShadcnItemInsert"];
   onPickPlacement?: ShadcnPlacementPicker;
   isLoading: boolean;
@@ -103,19 +101,19 @@ type PreviewPanelSurfaceProps = {
   iframeRef: RefObject<HTMLIFrameElement | null>;
   handleIframeLoad: () => void;
   handleIframeError: () => void;
+  /** Vidarebefordras till `PreviewPanelFrame`s rörelselager. */
+  isGenerating?: boolean;
+  generationLabel?: string;
+  versionId?: string | null;
+  versionOnScreen?: boolean;
   versionMismatchPayload: PreviewPanelProps["versionMismatchPayload"];
   onForcePreviewResync?: PreviewPanelProps["onForcePreviewResync"];
   onPreviewSessionSuspect?: PreviewPanelProps["onPreviewSessionSuspect"];
-  showComposerOverlay: boolean;
   iframeLoading: boolean;
   externalLoading: boolean;
-  isComposerDragging: boolean;
   hoveredPlacement: InsertionPoint | null;
-  handleComposerDragOver: (e: DragEvent<HTMLDivElement>) => void;
   setHoveredPlacement: Dispatch<SetStateAction<InsertionPoint | null>>;
-  handleComposerDrop: (e: DragEvent<HTMLDivElement>) => void | Promise<void>;
   handlePlacementMouseMove: MouseEventHandler<HTMLDivElement>;
-  lastComposerActionLabel: string | null;
   shouldRenderInspectorDev: boolean;
   showPlacementOverlay: boolean;
   showInspectOverlay: boolean;
@@ -215,19 +213,18 @@ export function PreviewPanelSurface(props: PreviewPanelSurfaceProps) {
     iframeRef,
     handleIframeLoad,
     handleIframeError,
+    isGenerating,
+    generationLabel,
+    versionId,
+    versionOnScreen,
     versionMismatchPayload,
     onForcePreviewResync,
     onPreviewSessionSuspect,
-    showComposerOverlay,
     iframeLoading,
     externalLoading,
-    isComposerDragging,
     hoveredPlacement,
-    handleComposerDragOver,
     setHoveredPlacement,
-    handleComposerDrop,
     handlePlacementMouseMove,
-    lastComposerActionLabel,
     shouldRenderInspectorDev,
     showPlacementOverlay,
     showInspectOverlay,
@@ -404,21 +401,11 @@ export function PreviewPanelSurface(props: PreviewPanelSurfaceProps) {
               bypassLoadingHardCap={isTier2LivePreview && iframeLoading && !externalLoading}
               versionMismatchPayload={versionMismatchPayload}
               onForceRestart={onForcePreviewResync ?? onPreviewSessionSuspect}
+              isGenerating={isGenerating}
+              generationLabel={generationLabel}
+              versionId={versionId}
+              versionOnScreen={versionOnScreen}
             >
-              {showComposerOverlay ? (
-                <PreviewPanelComposerOverlay
-                  show
-                  iframeLoading={iframeLoading}
-                  externalLoading={externalLoading}
-                  isDraggingBlock={isComposerDragging}
-                  hoveredPlacement={hoveredPlacement}
-                  onDragOver={handleComposerDragOver}
-                  onDragLeave={() => setHoveredPlacement(null)}
-                  onDrop={(ev) => void handleComposerDrop(ev)}
-                  onMouseMove={handlePlacementMouseMove}
-                  lastActionLabel={lastComposerActionLabel}
-                />
-              ) : null}
               {shouldRenderInspectorDev ? (
                 <PreviewPanelInspectorDev
                   showPlacementOverlay={showPlacementOverlay}

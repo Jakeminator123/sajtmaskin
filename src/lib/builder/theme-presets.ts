@@ -15,11 +15,23 @@
  *
  * The cluster deliberately owns COLOR only — no `radius`, no background image.
  * Those belong to the scaffold variant, and a color choice must not silently
- * restyle geometry. See `docs/architecture/glossary.md` § Färg och theme tokens
+ * restyle geometry. A user who wants geometry and typography too picks a look
+ * (`design-looks.ts`), which travels in the same `designTheme` field. See `docs/architecture/glossary.md` § Färg och theme tokens
  * for the Swedish 1:1 mapping of every token name below.
  */
 
-export type DesignTheme =
+import { DESIGN_LOOKS, getDesignLook, type DesignLookId } from "./design-looks";
+import {
+  buildThemePalette,
+  type ThemeColors,
+  type ThemePalette,
+  type ThemePaletteSeed,
+} from "./theme-palette";
+
+export type { ThemeColors, ThemePalette } from "./theme-palette";
+
+/** The 13 color-only clusters. Persisted in request meta — never rename one. */
+export type ThemeClusterId =
   | "blue"
   | "cyan"
   | "teal"
@@ -32,19 +44,18 @@ export type DesignTheme =
   | "fuchsia"
   | "violet"
   | "indigo"
-  | "slate"
-  | "custom"
-  | "off";
+  | "slate";
+
+/**
+ * Everything the "Sidans utseende" choice can hold: a color cluster (color
+ * only), a look (`look-*`: shadcn style + typsnitt + färg, owned by
+ * `design-looks.ts`), a custom palette, or `off` (Auto).
+ */
+export type DesignTheme = ThemeClusterId | DesignLookId | "custom" | "off";
 
 export const DEFAULT_DESIGN_THEME: DesignTheme = "off";
 
-export interface ThemeColors {
-  primary: string;
-  secondary: string;
-  accent: string;
-}
-
-export const THEME_PRESETS: Record<Exclude<DesignTheme, "custom" | "off">, ThemeColors> = {
+export const THEME_PRESETS: Record<ThemeClusterId, ThemeColors> = {
   blue: {
     primary: "oklch(0.45 0.15 240)",
     secondary: "oklch(0.68 0.12 200)",
@@ -118,7 +129,7 @@ export const THEME_PRESETS: Record<Exclude<DesignTheme, "custom" | "off">, Theme
 // "no preference" semantics every other Byggval row spells "Auto". See the
 // glossary § Färg och theme tokens for the Swedish 1:1 token mapping.
 export const DESIGN_THEME_OPTIONS: Array<{
-  value: DesignTheme;
+  value: ThemeClusterId | "off";
   label: string;
 }> = [
   { value: "blue", label: "Havsblå" },
@@ -136,8 +147,6 @@ export const DESIGN_THEME_OPTIONS: Array<{
   { value: "slate", label: "Skiffer" },
   { value: "off", label: "Auto" },
 ];
-
-export type ThemeClusterId = Exclude<DesignTheme, "custom" | "off">;
 
 /**
  * Stämningsnamn för palettkorten i "Sidans utseende". En småföretagare väljer
@@ -164,35 +173,8 @@ export const DESIGN_THEME_MOODS: Record<ThemeClusterId, string> = {
   slate: "Stilren & neutral",
 };
 
-/** Full surface palette for one cluster in one color mode. */
-export interface ThemePalette {
-  background: string;
-  foreground: string;
-  card: string;
-  cardForeground: string;
-  primary: string;
-  primaryForeground: string;
-  secondary: string;
-  secondaryForeground: string;
-  muted: string;
-  mutedForeground: string;
-  accent: string;
-  accentForeground: string;
-  border: string;
-  ring: string;
-}
-
-/**
- * Per-cluster brand colors plus the hue used to tint the neutrals.
- *
- * `onPrimary` / `onAccent` are explicit rather than derived: a near-white
- * foreground works on `blue` at lightness 0.45 but fails WCAG on `yellow` at
- * 0.70, and getting that wrong ships unreadable buttons.
- */
-const THEME_CLUSTER_SEEDS: Record<
-  ThemeClusterId,
-  { hue: number; colors: ThemeColors; onPrimary: "light" | "dark"; onAccent: "light" | "dark" }
-> = {
+/** Per-cluster brand colors plus the hue used to tint the neutrals. */
+const THEME_CLUSTER_SEEDS: Record<ThemeClusterId, ThemePaletteSeed> = {
   blue: { hue: 240, colors: THEME_PRESETS.blue, onPrimary: "light", onAccent: "dark" },
   cyan: { hue: 210, colors: THEME_PRESETS.cyan, onPrimary: "light", onAccent: "dark" },
   teal: { hue: 180, colors: THEME_PRESETS.teal, onPrimary: "light", onAccent: "dark" },
@@ -208,36 +190,6 @@ const THEME_CLUSTER_SEEDS: Record<
   slate: { hue: 260, colors: THEME_PRESETS.slate, onPrimary: "light", onAccent: "dark" },
 };
 
-function buildPalette(
-  seed: (typeof THEME_CLUSTER_SEEDS)[ThemeClusterId],
-  mode: "light" | "dark",
-): ThemePalette {
-  const { hue, colors } = seed;
-  const ink = mode === "light" ? `oklch(0.22 0.02 ${hue})` : `oklch(0.96 0.01 ${hue})`;
-  const paper = mode === "light" ? `oklch(0.99 0.004 ${hue})` : `oklch(0.17 0.02 ${hue})`;
-  const onPrimary =
-    seed.onPrimary === "light" ? `oklch(0.99 0.005 ${hue})` : `oklch(0.20 0.03 ${hue})`;
-  const onAccent =
-    seed.onAccent === "light" ? `oklch(0.99 0.005 ${hue})` : `oklch(0.20 0.03 ${hue})`;
-
-  return {
-    background: paper,
-    foreground: ink,
-    card: mode === "light" ? `oklch(1 0 0)` : `oklch(0.21 0.02 ${hue})`,
-    cardForeground: ink,
-    primary: colors.primary,
-    primaryForeground: onPrimary,
-    secondary: colors.secondary,
-    secondaryForeground: mode === "light" ? `oklch(0.22 0.02 ${hue})` : `oklch(0.20 0.03 ${hue})`,
-    muted: mode === "light" ? `oklch(0.96 0.008 ${hue})` : `oklch(0.25 0.02 ${hue})`,
-    mutedForeground: mode === "light" ? `oklch(0.52 0.02 ${hue})` : `oklch(0.72 0.02 ${hue})`,
-    accent: colors.accent,
-    accentForeground: onAccent,
-    border: mode === "light" ? `oklch(0.91 0.01 ${hue})` : `oklch(0.30 0.02 ${hue})`,
-    ring: colors.primary,
-  };
-}
-
 export const THEME_CLUSTERS: Record<
   ThemeClusterId,
   { label: string; light: ThemePalette; dark: ThemePalette }
@@ -248,8 +200,8 @@ export const THEME_CLUSTERS: Record<
       id,
       {
         label: DESIGN_THEME_OPTIONS.find((option) => option.value === id)?.label ?? id,
-        light: buildPalette(seed, "light"),
-        dark: buildPalette(seed, "dark"),
+        light: buildThemePalette(seed, "light"),
+        dark: buildThemePalette(seed, "dark"),
       },
     ];
   }),
@@ -269,7 +221,7 @@ export function resolveThemePalette(
   options?: { variantColorMode?: "light" | "dark" | "either" | null },
 ): ThemePalette | null {
   if (theme === "off" || theme === "custom") return null;
-  const cluster = THEME_CLUSTERS[theme];
+  const cluster = getDesignLook(theme) ?? THEME_CLUSTERS[theme as ThemeClusterId];
   if (!cluster) return null;
   const resolvedMode: "light" | "dark" =
     colorMode === "auto"
@@ -283,7 +235,13 @@ export function resolveThemePalette(
 /** Get the color palette for a theme, or null if off/custom */
 export function getThemeColors(theme: DesignTheme): ThemeColors | null {
   if (theme === "off" || theme === "custom") return null;
-  return THEME_PRESETS[theme] ?? null;
+  return getDesignLook(theme)?.colors ?? THEME_PRESETS[theme as ThemeClusterId] ?? null;
+}
+
+/** Swedish name of a cluster or look, for the prompt's locked-palette block. */
+export function getDesignThemeLabel(theme: DesignTheme): string | null {
+  if (theme === "off" || theme === "custom") return null;
+  return getDesignLook(theme)?.label ?? THEME_CLUSTERS[theme as ThemeClusterId]?.label ?? null;
 }
 
 export function normalizeDesignTheme(raw?: string | null): DesignTheme {
@@ -291,5 +249,6 @@ export function normalizeDesignTheme(raw?: string | null): DesignTheme {
   if (DESIGN_THEME_OPTIONS.some((opt) => opt.value === value)) {
     return value as DesignTheme;
   }
+  if (Object.hasOwn(DESIGN_LOOKS, value)) return value as DesignLookId;
   return DEFAULT_DESIGN_THEME;
 }

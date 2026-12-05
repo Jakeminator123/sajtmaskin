@@ -88,8 +88,6 @@ export const projectPreferencesPatchSchema = z.object({
   business: businessFactsInputSchema.nullable().optional(),
 });
 
-export type ProjectPreferencesPatch = z.infer<typeof projectPreferencesPatchSchema>;
-
 /**
  * Default values returned by `GET /api/projects/[id]/preferences` when
  * the project has not yet persisted any preferences.

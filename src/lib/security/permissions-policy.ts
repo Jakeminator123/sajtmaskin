@@ -1,20 +1,17 @@
-import { DID_AVATAR_MEDIA_ORIGINS } from "../avatar/did-embed-origin";
-
 /**
  * Permissions-Policy for HTML responses.
  *
  * Owner: `src/proxy.ts` (applied on every document response). `next.config.ts`
  * repeats the same value as a belt-and-suspenders header on `/:path*`.
  *
- * camera, microphone and autoplay allow this document and the D-ID agent
- * origins; an iframe `allow` attribute cannot widen this header. fullscreen
- * stays `(self)`. Every other declared feature stays off.
+ * camera, microphone, autoplay and fullscreen are allowed for this origin
+ * only: the composer's microphone and Alina's same-origin scene (autoplay)
+ * need them, and no third-party frame does. Every other declared feature
+ * stays off. An iframe `allow` attribute cannot widen this header.
  */
-const DID_AVATAR_ALLOWLIST = `(self ${DID_AVATAR_MEDIA_ORIGINS.map((origin) => `"${origin}"`).join(" ")})`;
-
 export const PERMISSIONS_POLICY = [
-  `camera=${DID_AVATAR_ALLOWLIST}`,
-  `microphone=${DID_AVATAR_ALLOWLIST}`,
+  "camera=(self)",
+  "microphone=(self)",
   "geolocation=()",
   "browsing-topics=()",
   "payment=()",
@@ -25,6 +22,6 @@ export const PERMISSIONS_POLICY = [
   "accelerometer=()",
   "gyroscope=()",
   "magnetometer=()",
-  `autoplay=${DID_AVATAR_ALLOWLIST}`,
+  "autoplay=(self)",
   "fullscreen=(self)",
 ].join(", ");

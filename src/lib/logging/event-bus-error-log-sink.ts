@@ -155,10 +155,6 @@ function extractPayloadFromEvent(
   };
 }
 
-export function __resetErrorLogSinkForTests(): void {
-  dbSubscriberInstalled = false;
-}
-
 // Auto-install when this module is imported server-side. Consumers
 // reach it via `emitVersionErrorLogs` so the subscriber is always in
 // place before the first emit.

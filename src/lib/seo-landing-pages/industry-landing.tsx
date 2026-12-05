@@ -1,6 +1,5 @@
-import type { ReactNode } from "react";
 import Link from "next/link";
-import { ArrowRight, Check } from "lucide-react";
+import { Check } from "lucide-react";
 import { LandingFooter } from "@/components/landing-v2/landing-footer";
 import { SiteBackground } from "@/components/layout/site-background";
 import { Button } from "@/components/ui/button";
@@ -11,37 +10,10 @@ import {
   getSeoLandingEntry,
   SEO_LANDING_CTA_HREF,
   type SeoIndustrySlug,
-  type SeoLandingSlug,
 } from "./registry";
+import { CtaButton, RelatedLink } from "@/lib/seo-landing-pages/landing-links";
 
 export const readyRelatedSeoLandingSlugs = getReadyRelatedSeoLandingSlugs;
-
-function CtaButton({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <Button
-      asChild
-      size="lg"
-      className="btn-3d btn-glow bg-primary px-8 text-base font-medium text-primary-foreground shadow-lg shadow-primary/25 hover:bg-primary-hover"
-    >
-      <Link href={href}>
-        {children}
-        <ArrowRight className="ml-1 h-4 w-4" />
-      </Link>
-    </Button>
-  );
-}
-
-function RelatedLink({ slug }: { slug: SeoLandingSlug }) {
-  const related = getSeoLandingEntry(slug);
-  return (
-    <Link
-      href={`/${slug}`}
-      className="text-sm text-foreground/90 underline-offset-4 hover:text-foreground hover:underline"
-    >
-      {related.title}
-    </Link>
-  );
-}
 
 function IndustryPreview({
   kicker,

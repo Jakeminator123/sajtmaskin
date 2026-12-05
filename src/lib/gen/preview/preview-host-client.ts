@@ -244,11 +244,12 @@ export type PreviewHostStatusResult = {
 
 /**
  * Install telemetry from the host (SM-035): `skip` = fingerprint unchanged,
- * `warm-seed` = copied from the guest image's warm layer, `workspace-reuse` =
- * verify copied the live workspace's node_modules, `cold-install` = the
- * package manager ran.
+ * `warm-seed` = taken whole from the guest image's warm layer, `base-seed` =
+ * warm baseline seeded and only the extra packages installed on top,
+ * `workspace-reuse` = verify copied the live workspace's node_modules,
+ * `cold-install` = the package manager built the whole tree.
  */
-export type PreviewHostInstallType = "skip" | "warm-seed" | "workspace-reuse" | "cold-install";
+export type PreviewHostInstallType = "skip" | "warm-seed" | "base-seed" | "workspace-reuse" | "cold-install";
 
 export type PreviewHostInstallMetrics = {
   installType: PreviewHostInstallType;
@@ -257,7 +258,11 @@ export type PreviewHostInstallMetrics = {
 };
 
 function readInstallType(raw: unknown): PreviewHostInstallType | null {
-  return raw === "skip" || raw === "warm-seed" || raw === "workspace-reuse" || raw === "cold-install"
+  return raw === "skip" ||
+    raw === "warm-seed" ||
+    raw === "base-seed" ||
+    raw === "workspace-reuse" ||
+    raw === "cold-install"
     ? raw
     : null;
 }

@@ -1085,7 +1085,8 @@
       "provider": "openai_direct",
       "codeEntry": [
         "src/app/api/wizard/enrich/route.ts",
-        "src/app/api/wizard/competitors/route.ts"
+        "src/app/api/wizard/competitors/route.ts",
+        "src/lib/wizard/structured-llm.ts"
       ],
       "authEnv": ["OPENAI_API_KEY"],
       "defaultModel": "openai/gpt-6.2-sol",

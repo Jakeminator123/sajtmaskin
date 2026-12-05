@@ -36,7 +36,23 @@ describe("public and private SEO metadata", () => {
     expect(priserMetadata.alternates).toEqual({
       canonical: `${PUBLIC_CANONICAL_ORIGIN}/priser`,
     });
-    expect(templatesMetadata.title).toBe("Hemsidemallar – färdiga mallar att anpassa med AI");
+    expect(templatesMetadata.title).toBe("Hemsidemallar 2026 – utan prenumeration");
+    expect(String(templatesMetadata.description).length).toBeGreaterThanOrEqual(140);
+    expect(String(templatesMetadata.description).length).toBeLessThanOrEqual(155);
+    expect(String(templatesMetadata.title).length + " | Sajtmaskin".length).toBeLessThanOrEqual(60);
+    expect(templatesMetadata.openGraph).toEqual(
+      expect.objectContaining({
+        title: templatesMetadata.title,
+        description: templatesMetadata.description,
+        url: `${PUBLIC_CANONICAL_ORIGIN}/templates`,
+      }),
+    );
+    expect(templatesMetadata.twitter).toEqual(
+      expect.objectContaining({
+        title: templatesMetadata.title,
+        description: templatesMetadata.description,
+      }),
+    );
     expect(templatesMetadata.alternates).toEqual({
       canonical: `${PUBLIC_CANONICAL_ORIGIN}/templates`,
     });

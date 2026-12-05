@@ -1,3 +1,5 @@
+import { isPageFile, replaceRanges } from "./shared";
+
 export type PricingCardDraft = {
   name: string;
   price: string;
@@ -12,16 +14,6 @@ type PricingCardMatch = {
   priceRange: { start: number; end: number };
   descriptionRange: { start: number; end: number };
 };
-
-function isPageFile(fileName: string): boolean {
-  const normalized = fileName.replace(/\\/g, "/");
-  return (
-    normalized === "page.tsx" ||
-    normalized.endsWith("/page.tsx") ||
-    normalized === "pages/index.tsx" ||
-    normalized.endsWith("/index.tsx")
-  );
-}
 
 // Quoted captures are bounded ((?:(?!\N)[\s\S])*?) and the gaps between
 // attributes may not cross a `/>` — otherwise a card missing one attribute
@@ -72,19 +64,6 @@ function findPricingCardMatches(content: string): PricingCardMatch[] {
   }
 
   return matches;
-}
-
-function replaceRanges(
-  content: string,
-  replacements: Array<{ start: number; end: number; value: string }>,
-): string {
-  return replacements
-    .sort((a, b) => b.start - a.start)
-    .reduce(
-      (next, replacement) =>
-        `${next.slice(0, replacement.start)}${replacement.value}${next.slice(replacement.end)}`,
-      content,
-    );
 }
 
 export function readPricingCardsDraft(

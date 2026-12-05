@@ -61,7 +61,7 @@ Det finns en **golv-tröskel** (`EMBEDDING_MIN_SCORE` = 0.35 i `matcher.ts`) und
 Capability-lagret används nu också som en follow-up-signal:
 
 - capability-heavy önskemål (t.ex. 3D, karusell, större visuella effekter) kan hindra att follow-upen degraderas till den allra lättaste context-/verification-banan
-- major-change-signaler (spel/canvas/physics/score/collision) kan släppa scaffold-låset via `shouldIgnorePersistedScaffoldForMatch`; `deriveBuildSpec` får samma unlock-signal och väljer minst normal context + standard verification, men F3 (`fidelity3`) kräver fortsatt explicit trigger
+- major-change-signaler (spel/canvas/physics/score/collision) kan släppa scaffold-låset via `shouldIgnorePersistedScaffoldForMatch`; `deriveBuildSpec` får samma unlock-signal och väljer minst normal context + standard verification, men F3 (`integrations`) kräver fortsatt explicit trigger
 - det gör inte capability inference till ett nytt primärt sanningslager, men minskar risken att ambitiösa visual/product-ändringar feltolkas som små lokala tweaks
 
 ### 4. Contract-lagret är flernivåigt

@@ -31,10 +31,10 @@ checkout ska inte oavsiktligt kräva secrets, server-wiring och en full release.
 
 ## Mocks och placeholders i designläget
 
-Ett valt Kopplat Byggblocks effektiva demoläge beskriver hur dess visuella yta
-fungerar i designläget. Det läses ur manifestets `mock`-policy; utelämnat fält
-betyder `none`. Preview kan också få pipeline-skapade, ofarliga
-placeholdervärden för valda dossiers.
+Ett valt Kopplat Byggblocks `demoDescription` beskriver i fritext vad dess egen
+kod gör i designläget när nycklar saknas. Fältet styr ingen logik; det visas i
+Byggblock-panelen och ges till modellen. Preview kan också få pipeline-skapade,
+ofarliga placeholdervärden för valda dossiers.
 
 Designlägets fallback ska:
 

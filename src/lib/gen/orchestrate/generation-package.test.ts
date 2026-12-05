@@ -107,6 +107,14 @@ describe("writeOrchestrationDynamicDump — prompt-dump gating", () => {
 });
 
 describe("buildGenerationInputPackage — source receipt", () => {
+  it("carries the font decision from prompt assembly to finalization", () => {
+    const base = makePkg();
+    const lookFontPair = { heading: "Playfair Display", body: "Inter" };
+    const finalized = { ...base, lookFontPair, variantTemplateReferenceAttachments: [] };
+    const pkg = buildGenerationInputPackage(base, { prompt: "prompt" }, finalized as never);
+    expect(pkg.lookFontPair).toBe(lookFontPair);
+  });
+
   it.each([true, false, undefined])("carries post-processing %s outside prompt/BuildSpec/hash inputs", (materializeImages) => {
     const base = makePkg();
     const finalized = { ...base, variantSelection: null, variantTemplateId: null, variantTemplateReferenceAttachments: [] };

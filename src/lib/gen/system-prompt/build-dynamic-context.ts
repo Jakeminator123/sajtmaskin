@@ -38,7 +38,12 @@
  * from `./index.ts` (barrel). No behavior change.
  */
 
-import { hasRawPaletteDirection, hasRawTypographyDirection, projectInitVariant } from "./init-variant";
+import {
+  customerDirectedTypography,
+  hasRawPaletteDirection,
+  hasRawTypographyDirection,
+  projectInitVariant,
+} from "./init-variant";
 import { permitsStorefrontGuidance } from "@/lib/builder/domain-inference";
 import { debugLog } from "@/lib/utils/debug";
 import { SCAFFOLD_PROTECTED_PATHS } from "../scaffolds/protected-paths";
@@ -84,6 +89,7 @@ import {
   renderGuidanceBlocks,
   renderImageryBlock,
   renderLockedColorPaletteBlock,
+  renderLockedLookBlock,
   renderMediaCatalogBlock,
   renderSeoBlock,
   renderUiRecipeGroups,
@@ -261,7 +267,15 @@ export function buildDynamicContext(options: DynamicContextOptions): BuildDynami
   // init-only (see `finalize-prompts.ts`), so an empty value here means "no
   // palette", not "compact mode dropped it".
   parts.push(
-    ...renderLockedColorPaletteBlock(options.lockedColorPalette, options.lockedColorPaletteLabel),
+    ...renderLockedColorPaletteBlock(options.lockedColorPalette, options.lockedColorPaletteLabel, {
+      hasLook: Boolean(options.designLook),
+    }),
+  );
+  parts.push(
+    ...renderLockedLookBlock(
+      options.designLook,
+      options.designLook && !customerDirectedTypography(options) ? options.designLook.fonts : null,
+    ),
   );
   parts.push(
     ...renderScaffoldVariantBlock(effectiveVariant, {

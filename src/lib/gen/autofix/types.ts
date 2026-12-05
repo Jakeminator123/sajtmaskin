@@ -39,13 +39,6 @@ export function toFixEntries(entries: FixEntryDraft[], fallbackLane: FixLane): F
   return entries.map((entry) => toFixEntry(entry, fallbackLane));
 }
 
-export interface ResidualError {
-  file: string;
-  line: number;
-  message: string;
-  normalizedPattern: string;
-}
-
 /**
  * Strip file-specific details (paths, line numbers, variable names) from an
  * error message so that structurally identical errors can be grouped across

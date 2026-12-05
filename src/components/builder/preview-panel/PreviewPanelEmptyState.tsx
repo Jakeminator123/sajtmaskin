@@ -12,7 +12,7 @@ import {
   Wand2,
 } from "lucide-react";
 import {
-  formatRepairPassProgress,
+  describeVersionWorkStep,
   type VersionDisplayStatus,
 } from "@/lib/builder/version-status-display";
 import {
@@ -155,22 +155,10 @@ export function PreviewPanelEmptyState({
     .map((option) => option.trim())
     .filter(Boolean)
     .slice(0, 6);
-  const activeStatusTitle =
-    activeVersionStatus === "autofixing"
-      ? "Kör mekanisk autofix"
-      : activeVersionStatus === "validating"
-        ? "Validerar kod"
-        : activeVersionStatus === "preflighting"
-          ? "Sparar version"
-          : activeVersionStatus === "verifying"
-            ? "Verifierar version"
-            : activeVersionStatus === "repairing"
-              ? `Reparerar version${
-                  formatRepairPassProgress(activeVersionRepairPassIndex)
-                    ? ` (${formatRepairPassProgress(activeVersionRepairPassIndex)})`
-                    : ""
-                }`
-              : null;
+  const activeStatusTitle = describeVersionWorkStep(
+    activeVersionStatus,
+    activeVersionRepairPassIndex,
+  );
   const activeStatusSubtitle =
     activeVersionStatus === "autofixing"
       ? activeVersionSummary ||

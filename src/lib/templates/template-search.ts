@@ -4,9 +4,11 @@ import {
   getTemplateCatalog,
   type TemplateCatalogItem,
 } from "@/lib/templates/template-catalog";
-import type {
-  EmbeddingEntry,
-  EmbeddingsFile,
+import {
+  TEMPLATE_EMBEDDING_DIMENSIONS,
+  TEMPLATE_EMBEDDING_MODEL,
+  type EmbeddingEntry,
+  type EmbeddingsFile,
 } from "@/lib/templates/template-embeddings-core";
 import { cosineSimilarity } from "@/lib/gen/embeddings/cosine";
 import {
@@ -14,7 +16,6 @@ import {
   loadEmbeddingsArtifact,
 } from "@/lib/gen/embeddings/embeddings-storage";
 
-const EMBEDDING_MODEL = "text-embedding-3-small";
 const DEFAULT_TOP_K = 5;
 const QUERY_HINTS: Array<{ match: RegExp; hint: string }> = [
   { match: /\b(hemsida|webbplats|sajt)\b/i, hint: "website" },
@@ -149,9 +150,9 @@ export async function searchTemplates(
   let queryEmbedding: number[];
   try {
     const response = await openai.embeddings.create({
-      model: EMBEDDING_MODEL,
+      model: TEMPLATE_EMBEDDING_MODEL,
       input: expandQueryForEmbeddings(query),
-      dimensions: 1536,
+      dimensions: TEMPLATE_EMBEDDING_DIMENSIONS,
     });
     queryEmbedding = response.data[0].embedding;
   } catch (err) {

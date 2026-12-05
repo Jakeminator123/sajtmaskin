@@ -113,9 +113,11 @@ function createGuestClient({ baseUrl, token, fetchImpl = globalThis.fetch }) {
     writeDepsState(name, fingerprint) {
       return request("POST", `${ws(name)}/deps-state`, { body: { fingerprint } });
     },
-    seedNodeModules(name, { fingerprint, from = "warm" }) {
+    // `mode: "base"` asks for the warm baseline even when the fingerprint
+    // differs; the guest answers `mode: "base"` and the caller installs the rest.
+    seedNodeModules(name, { fingerprint, from = "warm", mode }) {
       return request("POST", `${ws(name)}/seed-node-modules`, {
-        body: { fingerprint, from },
+        body: { fingerprint, from, ...(mode ? { mode } : {}) },
         timeoutMs: 180_000,
       });
     },

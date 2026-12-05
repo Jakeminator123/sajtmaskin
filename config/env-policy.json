@@ -6,7 +6,6 @@
     "CRON_SECRET",
     "DATA_DIR",
     "DEBUG",
-    "DID_CONVERSATION_WEBHOOK_SECRET",
     "GITHUB_APP_ID",
     "GITHUB_APP_INSTALLATION_ID",
     "GITHUB_APP_PRIVATE_KEY",
@@ -124,7 +123,6 @@
     "DB_SSL_CA_CERT",
     "DB_SSL_REJECT_UNAUTHORIZED",
     "DID_API_KEY",
-    "DID_CONVERSATION_WEBHOOK_SECRET",
     "ELASTICSEARCH_API_KEY",
     "ELASTICSEARCH_NODE_URL",
     "EMAIL_FROM",
@@ -162,9 +160,6 @@
     "MONGODB_URI",
     "NEXT_PUBLIC_ALGOLIA_APPLICATION_ID",
     "NEXT_PUBLIC_ALGOLIA_SEARCH_API_KEY",
-    "NEXT_PUBLIC_AVATAR_AGENT_ID",
-    "NEXT_PUBLIC_AVATAR_CLIENT_KEY",
-    "NEXT_PUBLIC_AVATAR_ENABLED",
     "NEXT_PUBLIC_ELASTICSEARCH_NODE_URL",
     "NEXT_PUBLIC_ELASTICSEARCH_SEARCH_API_KEY",
     "NEXT_PUBLIC_GOOGLE_ADS_ACCOUNT_CREATED_LABEL",
@@ -721,24 +716,6 @@
       "notes": "Optional. Domain of per-chat preview origins (p-<20 hex>.<domain>, SM-080/M03). Code default vm.sajtmaskin.com, so leave unset unless moving to another domain. Must equal the preview host's PREVIEW_HOST_PREVIEW_DOMAIN. Used for tier-2 URL classification (client, inlined at build), CSP frame-src/connect-src, capture allowlist and product postcheck. Read via getPreviewOriginDomain (src/lib/gen/preview/preview-origin.ts)."
     },
     {
-      "key": "NEXT_PUBLIC_AVATAR_AGENT_ID",
-      "classification": "environment_specific",
-      "recommendedVercelTargets": ["production", "preview"],
-      "notes": "Public D-ID agent ID for the isolated /avatar test route."
-    },
-    {
-      "key": "NEXT_PUBLIC_AVATAR_CLIENT_KEY",
-      "classification": "environment_specific",
-      "recommendedVercelTargets": ["production", "preview"],
-      "notes": "Public D-ID client key for the isolated /avatar test route."
-    },
-    {
-      "key": "NEXT_PUBLIC_AVATAR_ENABLED",
-      "classification": "environment_specific",
-      "recommendedVercelTargets": ["production", "preview"],
-      "notes": "Build-time enable-flag for the D-ID avatar. The avatar is active only when this equals \"1\" AND both NEXT_PUBLIC_AVATAR_AGENT_ID and NEXT_PUBLIC_AVATAR_CLIENT_KEY are present. Default (unset or != \"1\") = avatar off (text chat), even with the keys set."
-    },
-    {
       "key": "GOOGLE_REDIRECT_URI",
       "classification": "optional_runtime",
       "recommendedVercelTargets": [],
@@ -838,13 +815,7 @@
       "key": "DID_API_KEY",
       "classification": "local_only",
       "recommendedVercelTargets": [],
-      "notes": "D-ID server-API-nyckel (API_USER:API_PASSWORD) för credits-saldot i last-generated-usersite.py. Appens avatar använder de publika NEXT_PUBLIC_AVATAR_*-client-nycklarna, så den här hör bara lokalt."
-    },
-    {
-      "key": "DID_CONVERSATION_WEBHOOK_SECRET",
-      "classification": "optional_runtime",
-      "recommendedVercelTargets": ["development", "preview", "production"],
-      "notes": "Separat server-only Bearer-hemlighet för POST /api/did/conversation. Samma värde konfigureras hos D-ID:s anropande serververktyg/webhook. Saknas den svarar endast denna route 503 före mejl; ingen fallback till DID_API_KEY. Kräver samordnad konfiguration före leverans."
+      "notes": "D-ID server-API-nyckel (API_USER:API_PASSWORD) för credits-saldot i last-generated-usersite.py. Appen har ingen D-ID-avatar längre (ersatt av Alina 2026-12-03); nyckeln läser bara saldot och hör bara lokalt."
     },
     {
       "key": "PIPELINE_TEST_ACCOUNT_EMAIL",
@@ -874,7 +845,7 @@
       "key": "ALINA_STUDIO_URL",
       "classification": "optional_runtime",
       "recommendedVercelTargets": ["preview", "production"],
-      "notes": "HTTPS origin of the admin-only Alina studio worker. Configure together with ALINA_BRIDGE_TOKEN."
+      "notes": "HTTPS origin of Alina's talserver (RunPod CPU pod, infra/alina/README.md). Together with ALINA_BRIDGE_TOKEN this is the only switch for Alina's face and voice: /api/alina/config answers enabled only when both are valid, and the builder and chat panel stay plain text otherwise. The web app still requires an admin session for hosted speech (alina-local.ts forwardAlina, the private /video/alina/presenter-v2 gate in proxy.ts and labVoice in /api/openclaw/chat). Replaces the removed D-ID NEXT_PUBLIC_AVATAR_* keys (2026-12-03)."
     },
     {
       "key": "ALINA_BRIDGE_TOKEN",

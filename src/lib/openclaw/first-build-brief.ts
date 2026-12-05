@@ -11,6 +11,6 @@ export function prepareFirstBuildBrief(
     role === "user" && !isSocialMessage(content) && !isFirstBuildReference(content),
   );
   if (!hasIdea || !messages.some((message) => message.role === "assistant")) return null;
-  const conversation = messages.map((message) => (message.role === "user" ? "Användaren" : "Sajtagenten") + ": " + message.content).join("\n\n");
+  const conversation = messages.map((message) => (message.role === "user" ? "Användaren" : "Alina") + ": " + message.content).join("\n\n");
   return order + "\n\nSamtalet om den här sajten före första bygget:\n" + conversation;
 }

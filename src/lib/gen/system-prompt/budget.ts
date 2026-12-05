@@ -32,6 +32,10 @@ const CONTEXT_BLOCK_PRIORITY_RULES: Array<{
   // block is ~20 short lines, so the truncation risk that keeps other small
   // sections non-required does not apply here.
   { match: /^locked color palette$/i, priority: 94, required: true },
+  // Byggval look: the radius/typography/style half of the same explicit choice.
+  // Required for the same reason — dropping it would keep the look's colors but
+  // return geometry and fonts to the variant, a mix the user never picked.
+  { match: /^locked look$/i, priority: 94, required: true },
   { match: /^generation profile$/i, priority: 92, required: true },
   { match: /^file surface budget$/i, priority: 91, required: true },
   // The variant block carries the locked design direction (tokens, signature

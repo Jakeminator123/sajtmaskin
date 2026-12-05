@@ -26,14 +26,33 @@ import {
   type RegistrySurface,
 } from "@/lib/shadcn/registry-descriptors";
 
-/** Index categories (`categoryFromCommunityName`) → seed section keys. */
+/**
+ * Index categories (`categoryFromCommunityName`) → section groups of the
+ * rankers. A hyphenated item family (`cookie-banner3`) is looked up by its
+ * whole base name first: its letter prefix alone (`cookie`, `book`,
+ * `shopping`) says too little.
+ */
 const CATEGORY_TO_SECTION: Readonly<Record<string, string>> = {
   feature: "features",
   testimonial: "testimonials",
   logos: "logo-cloud",
   logo: "logo-cloud",
   integration: "integrations",
+  // Services and reviews are the same sections as features and testimonials.
+  service: "features",
+  services: "features",
+  review: "testimonials",
+  reviews: "testimonials",
+  "cookie-banner": "cookie-banner",
+  "shopping-cart": "cart",
+  "book-a-call": "book-a-call",
+  product: "products",
 };
+
+function sectionGroupFor(name: string, category: string): string {
+  const family = name.replace(/-?\d+$/u, "");
+  return CATEGORY_TO_SECTION[family] ?? CATEGORY_TO_SECTION[category] ?? category;
+}
 
 const ITEM_NAME = /^[a-z0-9][a-z0-9-]*$/u;
 
@@ -68,7 +87,7 @@ function fromIndex(descriptor: RegistryDescriptor, index: CommunityIndexItem[]):
   const eligible = eligibility(descriptor);
   return index.flatMap((entry) => {
     if (entry.type !== "registry:block" || !ITEM_NAME.test(entry.name) || !eligible(entry.name)) return [];
-    const category = CATEGORY_TO_SECTION[entry.category] ?? entry.category;
+    const category = sectionGroupFor(entry.name, entry.category);
     const groups = [...new Set([category, ...seededGroupsFor(descriptor, entry.name)])];
     return [withOverride(descriptor, {
       registry: descriptor.namespace,

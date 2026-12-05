@@ -143,16 +143,6 @@ export const SEO_INDUSTRY_SLUGS = [
 
 export type SeoIndustrySlug = (typeof SEO_INDUSTRY_SLUGS)[number];
 
-export const SEO_COMPARISON_SLUGS = [
-  "wix-alternativ",
-  "wordpress-alternativ",
-  "lovable-alternativ",
-  "squarespace-alternativ",
-  "one-com-alternativ",
-] as const satisfies readonly SeoLandingSlug[];
-
-export type SeoComparisonSlug = (typeof SEO_COMPARISON_SLUGS)[number];
-
 export const SEO_LANDING_FOOTER_INDUSTRY_LINKS = [
   { slug: "hemsida-frisor", label: "Frisör" },
   { slug: "hemsida-hantverkare", label: "Hantverkare" },
@@ -255,9 +245,9 @@ export const SEO_LANDING_PAGES: readonly SeoLandingPageEntry[] = [
   },
   {
     slug: "hemsideprogram",
-    title: "Hemsideprogram – jämför CMS, WordPress, Wix och AI",
+    title: "Bästa hemsideprogrammet 2026 – gratis start",
     description:
-      "Hemsideprogram: jämför CMS, WordPress, Wix, Squarespace och AI-builder. Ingen ranking av bästa hemsideprogrammet — välj efter tempo, kontroll, underhåll och exit.",
+      "Bästa hemsideprogrammet 2026: jämför WordPress, Wix och AI-builder. Första slutförda genereringen är gratis, och det finns ingen prenumeration.",
     plannedH1: "Hemsideprogram – jämför och välj rätt sätt att bygga",
     intent: "Jämför verktygstyper, inte ett enskilt varumärke",
     relatedSlugs: [
@@ -324,9 +314,9 @@ export const SEO_LANDING_PAGES: readonly SeoLandingPageEntry[] = [
   },
   {
     slug: "wordpress-alternativ",
-    title: "Alternativ till WordPress – jämför med Sajtmaskin",
+    title: "WordPress-alternativ 2026 – vs hemsideprogram",
     description:
-      "Alternativ till WordPress: när ett annat arbetssätt passar bättre än plugins och drift. Jämför Sajtmaskin, Wix och Squarespace — sakligt, skrivet av Sajtmaskin.",
+      "WordPress-alternativ 2026: jämför WordPress vs hemsideprogram och CMS-alternativ. Första slutförda genereringen är gratis. Ingen prenumeration.",
     plannedH1: "Alternativ till WordPress – när passar ett annat arbetssätt?",
     intent: "Saklig WordPress-jämförelse",
     relatedSlugs: [
@@ -369,9 +359,9 @@ export const SEO_LANDING_PAGES: readonly SeoLandingPageEntry[] = [
   },
   {
     slug: "one-com-alternativ",
-    title: "one.com-alternativ – jämför hemsideprogram och credits",
+    title: "one.com-alternativ 2026 – utan prenumeration",
     description:
-      "one.com-alternativ: domän och hosting i samma paket versus en AI-builder med credits. Jämför modell, inte hittepå-priser. Skriven av Sajtmaskin.",
+      "one.com-alternativ 2026: jämför domän och hosting i ett paket med en AI-builder. Första slutförda genereringen är gratis. Ingen prenumeration.",
     plannedH1: "one.com-alternativ – välj efter domän, hosting och byggflöde",
     intent: "Saklig one.com-jämförelse utifrån paket vs credits",
     relatedSlugs: [
@@ -559,10 +549,6 @@ export function getSeoLandingIndustryLinks(): ReadonlyArray<{
     href: `/${link.slug}` as const,
     label: link.label,
   }));
-}
-
-export function isSeoIndustrySlug(value: string): value is SeoIndustrySlug {
-  return (SEO_INDUSTRY_SLUGS as readonly string[]).includes(value);
 }
 
 /**

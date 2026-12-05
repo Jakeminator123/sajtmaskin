@@ -29,9 +29,9 @@ const APP_DIR = join(process.cwd(), "src/app");
 /** Existing product first segments that landing slugs must never reuse. */
 const RESERVED_PRODUCT_FIRST_SEGMENTS = [
   "admin",
+  "alina",
   "api",
   "audits",
-  "avatar",
   "blogg",
   "builder",
   "buy-credits",
@@ -82,6 +82,8 @@ describe("SEO landing registry", () => {
       expect(existing).toContain(reserved);
       expect(SEO_LANDING_SLUGS).not.toContain(reserved);
     }
+    // Keep retired pilot URLs out of the landing-page registry too.
+    expect(SEO_LANDING_SLUGS).not.toContain("avatar");
   });
 
   it("includes only ready entries in the sitemap path helper", () => {
@@ -297,6 +299,24 @@ describe("SEO landing registry", () => {
       for (const related of page.relatedSlugs) {
         expect(getSeoLandingEntry(related).status).toBe("ready");
       }
+    }
+  });
+
+  it("keeps Search Console snippet copy inside the title and description budgets", () => {
+    const renderedTitleSuffix = " | Sajtmaskin";
+    const pages = [
+      ["hemsideprogram", "Bästa hemsideprogrammet"],
+      ["wordpress-alternativ", "WordPress-alternativ"],
+      ["one-com-alternativ", "one.com-alternativ"],
+    ] as const;
+    for (const [slug, keyword] of pages) {
+      const page = getSeoLandingEntry(slug);
+      expect(page.title.slice(0, keyword.length), page.title).toBe(keyword);
+      expect(page.title).toContain("2026");
+      expect(page.title.length + renderedTitleSuffix.length, page.title).toBeLessThanOrEqual(60);
+      expect(page.description.length, page.description).toBeGreaterThanOrEqual(140);
+      expect(page.description.length, page.description).toBeLessThanOrEqual(155);
+      expect(page.description).toMatch(/ingen prenumeration/i);
     }
   });
 

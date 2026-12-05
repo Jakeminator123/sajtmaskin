@@ -19,8 +19,6 @@ import { IntegrationCard } from "@/components/landing-v2/landing-tech-integratio
 import { useHashScroll } from "@/components/landing-v2/landing-hooks"
 import { useLandingController, type ChatAreaProps } from "@/components/landing-v2/use-landing-controller"
 
-export type { ChatAreaProps }
-
 const LANDING_FREEFORM_PROMPT_TARGET =
   '[data-openclaw-text-target="landing.freeform.primary"]'
 

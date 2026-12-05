@@ -1,7 +1,6 @@
 import { createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { KOSTNADSFRI_HANDOFF_INTRO_ID } from "@/lib/kostnadsfri/agent-campaign-script";
 import { OpenClawChatPanel } from "./OpenClawChatPanel";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 
@@ -28,22 +27,6 @@ vi.mock("./useOpenClawChat", () => ({
   }),
 }));
 
-const avatarMock = vi.hoisted(() => ({
-  videoRef: vi.fn(),
-  connectionState: "error" as "idle" | "connecting" | "connected" | "speaking" | "error",
-  avatarReady: false,
-  releaseBlocked: false,
-  speak: vi.fn(),
-  reconnect: vi.fn(),
-  available: true,
-}));
-
-vi.mock("@/lib/openclaw/use-did-avatar", () => ({
-  DID_AVATAR_AVAILABLE: true,
-  useDidAvatar: () => ({ ...avatarMock }),
-  truncateForSpeech: (text: string) => text,
-}));
-
 beforeEach(() => {
   vi.stubGlobal(
     "fetch",
@@ -67,13 +50,7 @@ beforeEach(() => {
     },
   ];
   chatMock.isStreaming = false;
-  avatarMock.videoRef = vi.fn();
-  avatarMock.connectionState = "error";
-  avatarMock.avatarReady = false;
-  avatarMock.releaseBlocked = false;
-  avatarMock.speak = vi.fn();
-  avatarMock.reconnect = vi.fn();
-  avatarMock.available = true;
+  chatMock.send = vi.fn();
   act(() => {
     useOpenClawStore.setState({
       isOpen: true,
@@ -88,58 +65,38 @@ beforeEach(() => {
 });
 
 describe("OpenClawChatPanel takeover degradation", () => {
-  it("keeps the message list and chat input when the avatar is unavailable", () => {
-    render(<OpenClawChatPanel onClose={vi.fn()} />);
+  it("stays a plain text chat when avatar mode is on but no talserver answered", () => {
+    const { container } = render(<OpenClawChatPanel onClose={vi.fn()} />);
 
-    expect(screen.getByPlaceholderText("Fråga Sajtagenten...")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Fråga Alina...")).toBeTruthy();
     expect(screen.getByText("Hej från takeover-test")).toBeTruthy();
     expect(screen.getByText("Textsvaret syns utan avatar")).toBeTruthy();
-    expect(screen.getByText("Avataren kunde inte ansluta")).toBeTruthy();
-    expect(screen.getByText("Textchatten fungerar under tiden.")).toBeTruthy();
-    const stage = screen.getByTestId("openclaw-avatar-stage");
-    expect(stage.getAttribute("data-avatar-stage")).toBe("compact");
-    expect(stage.className).not.toContain("lg:flex-row");
-    expect(stage.className).not.toContain("46dvh");
-    expect(screen.queryByTestId("openclaw-avatar-video")).toBeNull();
+    expect(screen.getByText("Textläge")).toBeTruthy();
+    expect(screen.queryByTitle("Alina i studion")).toBeNull();
+    expect(container.querySelector("video, iframe")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Aktivera avatar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stäng av avatar" })).toBeNull();
     expect(screen.getByRole("button", { name: "Tillbaka till bubbla" })).toBeTruthy();
   });
 
-  it("offers retry and text-only after a failed connect, and text-only turns the avatar off", () => {
-    render(<OpenClawChatPanel onClose={vi.fn()} />);
+  it("asks for Alina's spoken summary only while her stage is on", () => {
+    const { rerender } = render(<OpenClawChatPanel onClose={vi.fn()} />);
+    const send = (text: string) => {
+      fireEvent.change(screen.getByPlaceholderText("Fråga Alina..."), { target: { value: text } });
+      fireEvent.keyDown(screen.getByPlaceholderText("Fråga Alina..."), { key: "Enter" });
+    };
+    send("Utan talserver");
+    expect(chatMock.send).toHaveBeenLastCalledWith("Utan talserver", undefined);
 
-    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
-    expect(avatarMock.reconnect).toHaveBeenCalledTimes(1);
+    rerender(<OpenClawChatPanel onClose={vi.fn()} localAlina />);
+    send("Med Alina");
+    expect(chatMock.send).toHaveBeenLastCalledWith("Med Alina", { alinaVoice: true });
 
-    fireEvent.click(screen.getByRole("button", { name: "Endast text" }));
-    expect(useOpenClawStore.getState().avatarMode).toBe(false);
-    expect(screen.getByPlaceholderText("Fråga Sajtagenten...")).toBeTruthy();
-    expect(screen.getByText("Textsvaret syns utan avatar")).toBeTruthy();
-  });
-
-  it("hides retry while an unreleased D-ID session blocks reconnect, and keeps text chat", () => {
-    avatarMock.releaseBlocked = true;
-    render(<OpenClawChatPanel onClose={vi.fn()} />);
-
-    expect(screen.getByText("Avataranslutningen pausades")).toBeTruthy();
-    expect(
-      screen.getByText("Använd textchatten. Ladda om sidan senare för ett nytt försök."),
-    ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Försök igen" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Endast text" })).toBeTruthy();
-    expect(screen.getByPlaceholderText("Fråga Sajtagenten...")).toBeTruthy();
-  });
-
-  it("keeps connecting status compact until the live portrait is ready", () => {
-    avatarMock.connectionState = "connecting";
-    avatarMock.avatarReady = false;
-    render(<OpenClawChatPanel onClose={vi.fn()} />);
-
-    const stage = screen.getByTestId("openclaw-avatar-stage");
-    expect(stage.getAttribute("data-avatar-stage")).toBe("compact");
-    expect(screen.getByText("Startar avataren...")).toBeTruthy();
-    expect(screen.queryByTestId("openclaw-avatar-video")).toBeNull();
-    expect(stage.innerHTML).not.toContain("46dvh");
-    expect(stage.className).not.toContain("h-[min(400px,46dvh)]");
+    act(() => {
+      useOpenClawStore.setState({ avatarMode: false });
+    });
+    send("Alina av");
+    expect(chatMock.send).toHaveBeenLastCalledWith("Alina av", undefined);
   });
 
   it("returns to bubble from the visible button and from Escape", () => {
@@ -200,7 +157,7 @@ describe("OpenClawChatPanel takeover degradation", () => {
     });
     const { container } = render(<OpenClawChatPanel onClose={vi.fn()} />);
 
-    expect(screen.getByPlaceholderText("Fråga Sajtagenten...")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Fråga Alina...")).toBeTruthy();
     expect(screen.getByText("Hej från takeover-test")).toBeTruthy();
     expect(screen.getByText("Textläge")).toBeTruthy();
     expect(container.querySelector("video")).toBeNull();
@@ -231,60 +188,14 @@ describe("OpenClawChatPanel takeover degradation", () => {
     expect(panel.style.transform).toBe("translate3d(0px, 0px, 0)");
   });
 
-  it("places a live portrait avatar above the transcript, not beside it", () => {
-    avatarMock.avatarReady = true;
-    avatarMock.connectionState = "connected";
-    const { container } = render(<OpenClawChatPanel onClose={vi.fn()} />);
+  it("places Alina's stage above the transcript, not beside it", () => {
+    const { container } = render(<OpenClawChatPanel onClose={vi.fn()} localAlina />);
 
-    const stage = screen.getByTestId("openclaw-avatar-stage");
-    const video = screen.getByTestId("openclaw-avatar-video");
-    const transcript = screen.getByText("Hej från takeover-test");
-    const body = container.firstElementChild?.children[1];
-
-    expect(stage.compareDocumentPosition(transcript) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    );
-    expect(stage.getAttribute("data-avatar-stage")).toBe("portrait");
-    expect(video.className).toContain("object-cover");
-    expect(video.className).toContain("object-top");
-    expect(video.className).toContain("opacity-100");
-    expect(stage.firstElementChild?.className).toContain("aspect-4/5");
-    expect(stage.firstElementChild?.className).toContain("h-[min(400px,46dvh)]");
-    expect(body?.className).toBe("flex min-h-0 flex-1 flex-col");
-    expect(body?.className).not.toContain("lg:flex-row");
-  });
-
-  it("speaks the seeded campaign greeting once, only when ready and connected", () => {
-    avatarMock.avatarReady = false;
-    avatarMock.connectionState = "connected";
-    chatMock.messages = [
-      {
-        id: KOSTNADSFRI_HANDOFF_INTRO_ID,
-        role: "assistant",
-        content: "Välkommen Cabanellas. Skriv i chatten under min skärmbild.",
-        timestamp: 1,
-      },
-    ];
-
-    const { rerender } = render(<OpenClawChatPanel onClose={vi.fn()} />);
-    expect(avatarMock.speak).not.toHaveBeenCalled();
-
-    avatarMock.avatarReady = true;
-    avatarMock.connectionState = "connecting";
-    rerender(<OpenClawChatPanel onClose={vi.fn()} />);
-    expect(avatarMock.speak).not.toHaveBeenCalled();
-
-    avatarMock.connectionState = "connected";
-    rerender(<OpenClawChatPanel onClose={vi.fn()} />);
-    expect(avatarMock.speak).toHaveBeenCalledTimes(1);
-    expect(avatarMock.speak).toHaveBeenCalledWith(
-      "Välkommen Cabanellas. Skriv i chatten under min skärmbild.",
-    );
-
-    avatarMock.connectionState = "speaking";
-    rerender(<OpenClawChatPanel onClose={vi.fn()} />);
-    avatarMock.connectionState = "connected";
-    rerender(<OpenClawChatPanel onClose={vi.fn()} />);
-    expect(avatarMock.speak).toHaveBeenCalledTimes(1);
+    const stage = screen.getByTitle("Alina i studion");
+    expect(stage.getAttribute("src")).toBe("/video/alina/presenter-v2/SCEN/index.html?embed=1");
+    const transcript = screen.getByText("Textsvaret syns utan avatar");
+    expect(stage.compareDocumentPosition(transcript) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(container.querySelector("video")).toBeNull();
+    expect(screen.getByRole("button", { name: "Stäng av avatar" })).toBeTruthy();
   });
 });

@@ -8,8 +8,8 @@
 > Generator: `scripts/docs/generate-contract-docs.mjs`
 
 <!-- source-fingerprint: config/ai_models/manifest.json#qualityGateTiers sha256:35ec9a07b2bbf971 -->
-<!-- source-fingerprint: config/env-policy.json sha256:2a74fbe8c63df96e -->
-<!-- source-fingerprint: data/dossiers/{hard,soft}/*/manifest.json#env-policy sha256:01d279201d14bf92 -->
+<!-- source-fingerprint: config/env-policy.json sha256:8052fde1f463a93a -->
+<!-- source-fingerprint: data/dossiers/{hard,soft}/*/manifest.json#env-policy sha256:362037f9dbc3de92 -->
 <!-- source-fingerprint: config/control-plane/*-registry.json sha256:9e8f0f239ab04b7f -->
 
 # Policies
@@ -47,7 +47,6 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `DB_SSL_REJECT_UNAUTHORIZED`                         | `optional_runtime`     | `development`, `preview`, `production` | No            | No           |
 | `DEBUG`                                              | `local_only`           | —                                      | Yes           | No           |
 | `DID_API_KEY`                                        | `local_only`           | —                                      | No            | No           |
-| `DID_CONVERSATION_WEBHOOK_SECRET`                    | `optional_runtime`     | `development`, `preview`, `production` | Yes           | No           |
 | `DOMAIN_CONNECT_PRIVATE_KEY`                         | `optional_runtime`     | `preview`, `production`                | Yes           | No           |
 | `DOMAIN_CONNECT_TRUSTED_ORIGINS`                     | `optional_runtime`     | `preview`, `production`                | Yes           | No           |
 | `EMAIL_FROM`                                         | `optional_runtime`     | `development`, `preview`, `production` | No            | Yes          |
@@ -76,9 +75,6 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 | `MAX_GEN_LOGS`                                       | `local_only`           | —                                      | No            | No           |
 | `NEXT_PHASE`                                         | `vercel_managed`       | —                                      | No            | Yes          |
 | `NEXT_PUBLIC_APP_URL`                                | `environment_specific` | `preview`, `production`                | No            | No           |
-| `NEXT_PUBLIC_AVATAR_AGENT_ID`                        | `environment_specific` | `production`, `preview`                | No            | No           |
-| `NEXT_PUBLIC_AVATAR_CLIENT_KEY`                      | `environment_specific` | `production`, `preview`                | No            | No           |
-| `NEXT_PUBLIC_AVATAR_ENABLED`                         | `environment_specific` | `production`, `preview`                | No            | No           |
 | `NEXT_PUBLIC_BASE_URL`                               | `environment_specific` | `preview`, `production`                | No            | No           |
 | `NEXT_PUBLIC_GOOGLE_ADS_ACCOUNT_CREATED_LABEL`       | `optional_runtime`     | `production`                           | Yes           | No           |
 | `NEXT_PUBLIC_GOOGLE_ADS_BUILDER_START_LABEL`         | `optional_runtime`     | `production`                           | Yes           | No           |
@@ -210,28 +206,28 @@ Only key names and policy metadata are emitted. Values and secret-like note text
 
 ## Dossier environment enforcement
 
-| Dossier                | Capability             | Key                                  | Required | Enforcement       | Demoläge |
-| ---------------------- | ---------------------- | ------------------------------------ | -------- | ----------------- | -------- |
-| `calcom-booking`       | `booking`              | `NEXT_PUBLIC_CALCOM_LINK`            | Yes      | `feature-runtime` | `none`   |
-| `clerk-auth`           | `auth`                 | `CLERK_SECRET_KEY`                   | Yes      | `feature-runtime` | `none`   |
-| `clerk-auth`           | `auth`                 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`  | Yes      | `feature-runtime` | `none`   |
-| `clerk-auth`           | `auth`                 | `NEXT_PUBLIC_CLERK_SIGN_IN_URL`      | No       | `warn-only`       | `none`   |
-| `clerk-auth`           | `auth`                 | `NEXT_PUBLIC_CLERK_SIGN_UP_URL`      | No       | `warn-only`       | `none`   |
-| `mailchimp-newsletter` | `newsletter-subscribe` | `MAILCHIMP_API_KEY`                  | Yes      | `feature-runtime` | `none`   |
-| `mailchimp-newsletter` | `newsletter-subscribe` | `MAILCHIMP_AUDIENCE_ID`              | Yes      | `feature-runtime` | `none`   |
-| `mailchimp-newsletter` | `newsletter-subscribe` | `MAILCHIMP_DC`                       | No       | `warn-only`       | `none`   |
-| `openai-chat`          | `ai-chat`              | `OPENAI_API_KEY`                     | Yes      | `feature-runtime` | `none`   |
-| `postgres-drizzle`     | `database`             | `DATABASE_URL`                       | Yes      | `feature-runtime` | `none`   |
-| `resend-contact-form`  | `contact-form`         | `CONTACT_EMAIL_TO`                   | Yes      | `feature-runtime` | `none`   |
-| `resend-contact-form`  | `contact-form`         | `EMAIL_FROM`                         | Yes      | `feature-runtime` | `none`   |
-| `resend-contact-form`  | `contact-form`         | `RESEND_API_KEY`                     | Yes      | `feature-runtime` | `none`   |
-| `stripe-checkout`      | `payments`             | `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | No       | `warn-only`       | `none`   |
-| `stripe-checkout`      | `payments`             | `STRIPE_SECRET_KEY`                  | Yes      | `feature-runtime` | `none`   |
-| `supabase-auth`        | `auth`                 | `NEXT_PUBLIC_SUPABASE_ANON_KEY`      | Yes      | `feature-runtime` | `none`   |
-| `supabase-auth`        | `auth`                 | `NEXT_PUBLIC_SUPABASE_URL`           | Yes      | `feature-runtime` | `none`   |
-| `vercel-blob-media`    | `media-storage`        | `BLOB_READ_WRITE_TOKEN`              | Yes      | `feature-runtime` | `none`   |
-| `visitor-counter`      | `analytics`            | `UPSTASH_REDIS_REST_TOKEN`           | Yes      | `feature-runtime` | `none`   |
-| `visitor-counter`      | `analytics`            | `UPSTASH_REDIS_REST_URL`             | Yes      | `feature-runtime` | `none`   |
+| Dossier                | Capability             | Key                                  | Required | Enforcement       | Key-less description |
+| ---------------------- | ---------------------- | ------------------------------------ | -------- | ----------------- | -------------------- |
+| `calcom-booking`       | `booking`              | `NEXT_PUBLIC_CALCOM_LINK`            | Yes      | `feature-runtime` | Yes                  |
+| `clerk-auth`           | `auth`                 | `CLERK_SECRET_KEY`                   | Yes      | `feature-runtime` | Yes                  |
+| `clerk-auth`           | `auth`                 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`  | Yes      | `feature-runtime` | Yes                  |
+| `clerk-auth`           | `auth`                 | `NEXT_PUBLIC_CLERK_SIGN_IN_URL`      | No       | `warn-only`       | Yes                  |
+| `clerk-auth`           | `auth`                 | `NEXT_PUBLIC_CLERK_SIGN_UP_URL`      | No       | `warn-only`       | Yes                  |
+| `mailchimp-newsletter` | `newsletter-subscribe` | `MAILCHIMP_API_KEY`                  | Yes      | `feature-runtime` | Yes                  |
+| `mailchimp-newsletter` | `newsletter-subscribe` | `MAILCHIMP_AUDIENCE_ID`              | Yes      | `feature-runtime` | Yes                  |
+| `mailchimp-newsletter` | `newsletter-subscribe` | `MAILCHIMP_DC`                       | No       | `warn-only`       | Yes                  |
+| `openai-chat`          | `ai-chat`              | `OPENAI_API_KEY`                     | Yes      | `feature-runtime` | Yes                  |
+| `postgres-drizzle`     | `database`             | `DATABASE_URL`                       | Yes      | `feature-runtime` | Yes                  |
+| `resend-contact-form`  | `contact-form`         | `CONTACT_EMAIL_TO`                   | Yes      | `feature-runtime` | Yes                  |
+| `resend-contact-form`  | `contact-form`         | `EMAIL_FROM`                         | Yes      | `feature-runtime` | Yes                  |
+| `resend-contact-form`  | `contact-form`         | `RESEND_API_KEY`                     | Yes      | `feature-runtime` | Yes                  |
+| `stripe-checkout`      | `payments`             | `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | No       | `warn-only`       | Yes                  |
+| `stripe-checkout`      | `payments`             | `STRIPE_SECRET_KEY`                  | Yes      | `feature-runtime` | Yes                  |
+| `supabase-auth`        | `auth`                 | `NEXT_PUBLIC_SUPABASE_ANON_KEY`      | Yes      | `feature-runtime` | Yes                  |
+| `supabase-auth`        | `auth`                 | `NEXT_PUBLIC_SUPABASE_URL`           | Yes      | `feature-runtime` | Yes                  |
+| `vercel-blob-media`    | `media-storage`        | `BLOB_READ_WRITE_TOKEN`              | Yes      | `feature-runtime` | Yes                  |
+| `visitor-counter`      | `analytics`            | `UPSTASH_REDIS_REST_TOKEN`           | Yes      | `feature-runtime` | Yes                  |
+| `visitor-counter`      | `analytics`            | `UPSTASH_REDIS_REST_URL`             | Yes      | `feature-runtime` | Yes                  |
 
 ## Control-plane registry
 

@@ -407,6 +407,30 @@ import { Button } from "@/components/ui/button"
     expect(subjectOf(one)).toBe("missing-dependency:recharts");
   });
 
+  // Baslinjen levererar ingen autoprefixer (Tailwind v4), så en import utan
+  // beroende är ett saknat paket precis som i dep-completern.
+  it("reports an autoprefixer import that package.json does not declare", () => {
+    const pkg = (dependencies: Record<string, string>) => ({
+      path: "package.json",
+      language: "json" as const,
+      content: JSON.stringify({ name: "site", dependencies }),
+    });
+    const config = {
+      path: "lib/css-pipeline.ts",
+      language: "ts" as const,
+      content: `import autoprefixer from "autoprefixer";\nexport const plugins = [autoprefixer];`,
+    };
+    const subjects = (result: { issues: Array<{ subject?: string }> }) =>
+      result.issues.map((issue) => issue.subject);
+
+    expect(subjects(runProjectSanityChecks([pkg({}), config]))).toContain(
+      "missing-dependency:autoprefixer",
+    );
+    expect(subjects(runProjectSanityChecks([pkg({ autoprefixer: "^10" }), config]))).not.toContain(
+      "missing-dependency:autoprefixer",
+    );
+  });
+
   describe("dangling internal API references", () => {
     const pkg: CodeFile = {
       path: "package.json",

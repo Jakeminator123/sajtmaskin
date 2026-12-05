@@ -1,0 +1,35 @@
+{
+  "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
+  "id": "animated-logo-svg",
+  "label": "Animerad logotyp — SVG",
+  "capability": "animated-logo",
+  "codeFidelity": "rewritable",
+  "complexity": "simple",
+  "defaultForCapability": true,
+  "summary": "Animated logo without extra packages: AnimatedLogoDraw draws an inline SVG logo stroke by stroke and then fills it, AnimatedLogoReveal lets an existing logo image fade and settle into place. Plays once, static under prefers-reduced-motion. Uses the baseline framer-motion package. Default for an explicit animated-logo request when the customer has not supplied a Lottie or Rive file.",
+  "summarySv": "Gör logotypen levande när sidan laddas: linjerna ritas upp en i taget eller så tonar logotypen mjukt in. Spelas en gång och visas stilla för besökare som har valt minskad rörelse. Kräver inga extra paket. Välj det när du vill ha en animerad logotyp och inte har en färdig animationsfil.",
+  "envVars": [],
+  "dependencies": [
+    "framer-motion"
+  ],
+  "files": [
+    {
+      "path": "components/animated-logo.tsx",
+      "role": "client"
+    }
+  ],
+  "exposes": [
+    {
+      "name": "AnimatedLogoDraw",
+      "type": "component",
+      "import": "@/components/animated-logo"
+    },
+    {
+      "name": "AnimatedLogoReveal",
+      "type": "component",
+      "import": "@/components/animated-logo"
+    }
+  ],
+  "lastVerified": "2026-12-03",
+  "sourceRepoUrl": "https://github.com/motiondivision/motion"
+}

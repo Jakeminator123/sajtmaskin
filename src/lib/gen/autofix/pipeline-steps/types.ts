@@ -1,4 +1,5 @@
 import type { PreviewLifecycleStage } from "@/lib/gen/build-spec";
+import type { LookFontPair } from "@/lib/builder/design-looks";
 import type { FixEntry, FixEntryDraft } from "../types";
 
 /** @deprecated Use `FixEntry` from `src/lib/gen/autofix/types` for new code. */
@@ -64,4 +65,5 @@ export interface AutoFixContext {
    * resolve the variant's first font pair.
    */
   variantId?: string | null;
+  lookFontPair?: LookFontPair | null;
 }

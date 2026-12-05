@@ -31,14 +31,14 @@ describe("classifyAgentMessage", () => {
 describe("describeInternalAgentTurn", () => {
   it("ger en svensk statusrad per prefix och en fallback", () => {
     expect(describeInternalAgentTurn("[Automatisk fortsättning] …")).toBe(
-      "Sajtagenten läser byggresultatet",
+      "Alina läser byggresultatet",
     );
     expect(describeInternalAgentTurn("[Automatisk väckning] …")).toBe(
-      "Sajtagenten förbereder nästa steg",
+      "Alina förbereder nästa steg",
     );
     expect(describeInternalAgentTurn("[Byggresultat] …")).toBe(
-      "Sajtagenten tittar på den nya versionen",
+      "Alina tittar på den nya versionen",
     );
-    expect(describeInternalAgentTurn("något annat")).toBe("Sajtagenten arbetar vidare");
+    expect(describeInternalAgentTurn("något annat")).toBe("Alina arbetar vidare");
   });
 });

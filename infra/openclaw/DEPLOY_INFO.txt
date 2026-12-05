@@ -1,14 +1,21 @@
-OpenClaw Setup Guide — Sajtagenten (infra/openclaw)
+OpenClaw Setup Guide — Alina, the site agent (infra/openclaw)
 ============================================================
 
 Purpose and architecture
 ------------------------
 - OpenClaw runs as a standalone Render Docker Web Service. It is not part of
   the Vercel/Next.js deployment.
-- The app proxies server-side requests from /api/openclaw/* and /api/did/chat
-  to the gateway over HTTPS with a shared Bearer token.
-- The public product remains Sajtagenten. Fast/balanced/strong are internal
-  OpenClaw agent targets selected by server-owned routing.
+- The app proxies server-side requests from /api/openclaw/* and
+  /api/demo/alina/* to the gateway over HTTPS with a shared Bearer token.
+- The public product is Alina, Sajtmaskin's site agent (renamed from
+  "Sajtagenten" 2026-12-03). The agent IDs stay sajtagenten,
+  sajtagenten-balanced and sajtagenten-fast: they carry tool policy, sessions,
+  routing and the health check. Fast/balanced/strong are internal OpenClaw
+  agent targets selected by server-owned routing. The app sends Alina's persona
+  (src/lib/openclaw/persona.ts) every turn; the seeded IDENTITY.md says the
+  same, so a deploy keeps the gateway's own identity in line.
+- The D-ID avatar and /api/did/* are removed. Alina's face and voice come from
+  her separate talserver (infra/alina/README.md, RunPod), never from Render.
 - Dockerfile pins OpenClaw 2026.10.34 and Node 24.22.1. The OpenClaw release
   adds GPT-6.2 Astra and Sol support on the OpenAI Responses route.
   https://github.com/openclaw/openclaw/releases/tag/v2026.10.34
@@ -104,7 +111,7 @@ per-agent thinkingDefault is the effective configuration.
 
 Vercel app env
 --------------
-Required for the Sajtagenten surface:
+Required for the Alina surface:
 - OPENCLAW_GATEWAY_URL=https://openclaw-sajtagenten.onrender.com
   (old sajtagenten.onrender.com is suspended; do not point here)
 - OPENCLAW_GATEWAY_TOKEN=<same token as Render>
@@ -117,7 +124,7 @@ Routing rollout flag:
 
 Set the flag for development, preview and production when those targets use
 OpenClaw. OPENCLAW_GATEWAY_URL must never point to the app itself; that creates
-a self-proxy loop. No D-ID Studio env changes are needed.
+a self-proxy loop.
 
 
 Rollout order from 2026.7.1-2
@@ -156,8 +163,8 @@ Rollout order from 2026.7.1-2
    listing openclaw/sajtagenten, openclaw/sajtagenten-balanced and
    openclaw/sajtagenten-fast. Confirm GET <app>/api/openclaw/health has
    readiness=ready and all three requiredAgentIds when routing is enabled.
-5. Verify one tips question, one normal Sajtagenten question, one review/debug
-   question and one D-ID/avatar question in the approved smoke test. Confirm
+5. Verify one tips question, one normal Alina question ("vad heter du?" must
+   answer Alina), and one review/debug question in the approved smoke test. Confirm
    actual provider model and auth route as well as the agent ID. If agent auth
    requires a saved OpenAI API-key profile, reuse the existing key via protected
    stdin with openclaw models auth paste-api-key --provider openai and verify
@@ -239,8 +246,7 @@ Security and incident handoff
   presence. The explicit allowlist preserves the pre-upgrade tool set even if
   upstream adds tools to its minimal profile. Builder actions are app-owned.
 - Client-supplied system roles are rejected. Tips file context is rebuilt only
-  after tenant ownership is verified. D-ID sends bounded explicit history and
-  does not also create a client-controlled persistent OpenClaw session.
+  after tenant ownership is verified.
 - The token visible in the incident screenshot must be treated as exposed.
   After merge: generate a new OPENCLAW_GATEWAY_TOKEN, set the identical new
   value in Render and Vercel, restart/redeploy both, then paste the new token in

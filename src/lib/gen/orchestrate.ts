@@ -11,28 +11,12 @@
 // exact public surface so existing importers keep working unchanged.
 
 export type {
-  FinalizedOrchestrationContext,
   OrchestrationBase,
   OrchestrationInput,
 } from "./orchestrate/types";
 export {
   filterDossierCapabilitiesForPrompt,
-  filterDossierCapabilitiesForPromptWithMutes,
 } from "./orchestrate/capability-prompt-filter";
-export type { DossierCapabilityPromptFilterResult } from "./orchestrate/capability-prompt-filter";
-export type {
-  FollowUpCapabilityFloorDecision,
-  FollowUpCapabilityFloorInput,
-  FollowUpFreezeSurface,
-  FollowUpRouteClampDecision,
-  FollowUpRouteClampInput,
-  FollowUpRouteFreezeDecision,
-  FollowUpRouteFreezeInput,
-  FollowUpScaffoldFreezeDecision,
-  FollowUpScaffoldFreezeInput,
-  FollowUpVariantFreezeDecision,
-  FollowUpVariantFreezeInput,
-} from "./orchestrate/follow-up-freeze";
 export {
   detectFollowUpRouteDrift,
   enforceFollowUpCapabilityFloor,
@@ -46,7 +30,6 @@ export { resolveOrchestrationBase } from "./orchestrate/resolve-base";
 export { finalizeOrchestrationPrompts } from "./orchestrate/finalize-prompts";
 export { prepareGenerationContext } from "./orchestrate/prepare-generation-context";
 export type {
-  BuildIntentPromotionDecision,
   BuildIntentPromotionInput,
 } from "./orchestrate/policy-helpers";
 export {

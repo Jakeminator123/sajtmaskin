@@ -9,6 +9,7 @@
 
 import { getWorkloadDefaultModelFromManifest } from "@/lib/ai-models/load-manifest";
 import type { SeoFinding, SeoPublishReport } from "@/lib/seo";
+import { getOpenAIApiKey } from "@/lib/openai/client";
 
 /** Manifest workload that owns the model for the title/description rewrite. */
 export const SEO_COPY_WORKLOAD_ID = "seo_publish_copy";
@@ -22,7 +23,7 @@ export const SEO_COPY_WORKLOAD_ID = "seo_publish_copy";
  * reads like a transient failure).
  */
 export function resolveSeoCopyModelId(): string | null {
-  if (!process.env.OPENAI_API_KEY?.trim()) return null;
+  if (!getOpenAIApiKey()) return null;
   return getWorkloadDefaultModelFromManifest(SEO_COPY_WORKLOAD_ID) ?? null;
 }
 
