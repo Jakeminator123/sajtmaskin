@@ -8,7 +8,13 @@ import {
   browsableRegistryNamespaces,
   buildShadcnAddCommand,
   canHydrateRegistrySource,
+  classifyRegistryEnvironment,
+  getAvailableRegistryDescriptor,
+  getRegistryDescriptor,
+  isRegistryAvailable,
   registryDescriptorsFor,
+  requiresPreviewOnly,
+  type RegistrySurface,
 } from "./registry-descriptors";
 
 const componentsJson = JSON.parse(
@@ -34,11 +40,11 @@ describe("registry descriptors", () => {
 
   it("describes the decided market sources and drops @magicui", () => {
     expect(REGISTRY_DESCRIPTORS.map(({ namespace }) => namespace)).toEqual([
-      "@shadcnblocks", "@tailark-oss", "@sajtmaskin",
+      "@shadcnblocks", "@tailark-oss", "@sajtmaskin", "@klarhimmel", "@weinc",
     ]);
     expect(browsableRegistryNamespaces()).toEqual(["@shadcnblocks"]);
-    expect(registryDescriptorsFor("propose").map(({ namespace }) => namespace)).toEqual([
-      "@shadcnblocks", "@tailark-oss", "@sajtmaskin",
+    expect(registryDescriptorsFor("propose", "preview").map(({ namespace }) => namespace)).toEqual([
+      "@shadcnblocks", "@tailark-oss", "@sajtmaskin", "@klarhimmel", "@weinc",
     ]);
     const own = REGISTRY_DESCRIPTORS.find(({ namespace }) => namespace === "@sajtmaskin");
     expect(own).toMatchObject({ source: "in-process", install: "verified" });
@@ -56,5 +62,78 @@ describe("registry descriptors", () => {
     const keyed = REGISTRY_DESCRIPTORS.filter(({ auth }) => auth);
     expect(keyed.map(({ namespace }) => namespace)).toEqual(["@shadcnblocks"]);
     expect(keyed[0]?.publicItems?.length).toBeGreaterThan(0);
+  });
+
+  describe("licence marking and the preview-only gate", () => {
+    const PREVIEW_ONLY = ["@klarhimmel", "@weinc"];
+    const SURFACES: RegistrySurface[] = ["browse", "propose", "resolver", "insert"];
+
+    it("marks the licence of both new registries and keeps them out of production", () => {
+      expect(getRegistryDescriptor("@klarhimmel")).toMatchObject({
+        license: { id: "unknown", status: "unverified" },
+        availability: "preview-only",
+        maxPerGeneration: 2,
+      });
+      expect(getRegistryDescriptor("@weinc")).toMatchObject({
+        license: { id: "MIT", status: "claimed" },
+        availability: "preview-only",
+        maxPerGeneration: 2,
+      });
+    });
+
+    it("exposes no preview-only registry on any surface in production", () => {
+      for (const surface of SURFACES) {
+        const production = registryDescriptorsFor(surface, "production").map(({ namespace }) => namespace);
+        for (const namespace of PREVIEW_ONLY) expect(production, surface).not.toContain(namespace);
+      }
+      expect(registryDescriptorsFor("resolver", "production").map(({ namespace }) => namespace)).toEqual([
+        "@shadcnblocks", "@tailark-oss", "@sajtmaskin",
+      ]);
+      for (const namespace of PREVIEW_ONLY) {
+        expect(getAvailableRegistryDescriptor(namespace, "production")).toBeUndefined();
+        expect(getAvailableRegistryDescriptor(namespace, "preview")?.namespace).toBe(namespace);
+        expect(getAvailableRegistryDescriptor(namespace, "development")?.namespace).toBe(namespace);
+      }
+      // Unrestricted registries are unaffected by the environment.
+      expect(getAvailableRegistryDescriptor("@sajtmaskin", "production")?.namespace).toBe("@sajtmaskin");
+    });
+
+    it("classifies the deployment and fails closed without a Vercel signal", () => {
+      expect(classifyRegistryEnvironment("production", "production")).toBe("production");
+      expect(classifyRegistryEnvironment("preview", "production")).toBe("preview");
+      expect(classifyRegistryEnvironment(" Preview ", "production")).toBe("preview");
+      expect(classifyRegistryEnvironment("development", "development")).toBe("development");
+      // `next start` outside Vercel, or the browser bundle: production.
+      expect(classifyRegistryEnvironment(undefined, "production")).toBe("production");
+      expect(classifyRegistryEnvironment("", "production")).toBe("production");
+      expect(classifyRegistryEnvironment("staging", "production")).toBe("production");
+      expect(classifyRegistryEnvironment(undefined, "development")).toBe("development");
+      expect(classifyRegistryEnvironment(undefined, "test")).toBe("development");
+    });
+
+    /** The invariant `validate` enforces at load: such a licence can never be `all`. */
+    it("requires preview-only for unverified and Commons Clause licences", () => {
+      expect(requiresPreviewOnly({ id: "unknown", status: "unverified" })).toBe(true);
+      expect(requiresPreviewOnly({ id: "MIT", status: "verified", restriction: "commons-clause" })).toBe(true);
+      expect(requiresPreviewOnly({ id: "MIT", status: "claimed" })).toBe(false);
+      expect(requiresPreviewOnly({ id: "MIT", status: "verified" })).toBe(false);
+      expect(requiresPreviewOnly(undefined)).toBe(false);
+      for (const descriptor of REGISTRY_DESCRIPTORS) {
+        if (requiresPreviewOnly(descriptor.license)) {
+          expect(descriptor.availability, descriptor.namespace).toBe("preview-only");
+          expect(isRegistryAvailable(descriptor, "production"), descriptor.namespace).toBe(false);
+        }
+      }
+    });
+
+    it("keeps new registries out of Bläddra and seeded for offline ranking", () => {
+      for (const namespace of PREVIEW_ONLY) {
+        const descriptor = getRegistryDescriptor(namespace)!;
+        expect(descriptor.surfaces).not.toContain("browse");
+        expect(Object.keys(descriptor.sectionMappings).length).toBeGreaterThan(0);
+        expect(descriptor.source).toBe("http");
+        expect(descriptor.auth).toBeUndefined();
+      }
+    });
   });
 });

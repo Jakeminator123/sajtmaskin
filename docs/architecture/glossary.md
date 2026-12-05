@@ -121,6 +121,8 @@ Högst först: användarkrav och låsta Byggval → Scaffold, befintliga filer, 
 
 Buildern visar UI-etiketterna. `src/lib/builder/theme-presets.ts` och variantens `themeTokens` äger paletter, kodfält och sparade id:n.
 
+**Look** är ett sparat `look-*`-val i **Sidans utseende**. Det anger palett, typsnittspar, radie och täthet enligt Sajtmaskins tolkning av en shadcn-stil. `src/lib/builder/design-looks.ts` äger valen. Look och färgkluster delar fältet `designTheme`.
+
 ## Aktuella runtime-kataloger — läs genererat
 
 Se [scaffolds](../generated/scaffolds.generated.md), [varianter](../generated/variants.generated.md), [modellprofiler](../generated/models.generated.md), [dossiers](../generated/dossiers.generated.md) och [capabilities](../generated/capabilities.generated.md). Dossierrelationerna visas i Backoffice **Systemkarta**.

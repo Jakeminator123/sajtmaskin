@@ -7,6 +7,7 @@
  */
 
 import type { BuildIntent } from "@/lib/builder/build-intent";
+import type { DesignLook } from "@/lib/builder/design-looks";
 import type { ThemeColors, ThemePalette } from "@/lib/builder/theme-presets";
 import type { BuildSpec } from "../build-spec";
 import type { PreGenerationContractContext } from "../contract/pre-generation-contracts";
@@ -131,6 +132,11 @@ export interface DynamicContextOptions {
   lockedColorPalette?: ThemePalette | null;
   /** Swedish label of the chosen cluster, for the prompt block's wording. */
   lockedColorPaletteLabel?: string | null;
+  /**
+   * Byggval look (`look-*`), init only: shadcn style + radius + font pair. The
+   * look's colors travel through `lockedColorPalette` like any other choice.
+   */
+  designLook?: DesignLook | null;
   colorModeHint?: "light" | "dark" | null;
   designReferences?: DesignReferenceAsset[];
   /** User-supplied custom instructions from the builder UI */

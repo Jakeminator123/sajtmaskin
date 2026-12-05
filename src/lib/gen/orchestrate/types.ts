@@ -8,6 +8,7 @@ import type { PromptStrategyMeta } from "@/lib/builder/prompt-orchestration";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
 import type { CapabilitySpecificityTier } from "@/lib/builder/follow-up-capability-detection";
 import type { Tier3BuildSpec } from "@/lib/integrations/tier3-build-spec";
+import type { LookFontPair } from "@/lib/builder/design-looks";
 import type { ScaffoldManifest } from "../scaffolds/types";
 import type { ScaffoldSelectionMeta } from "../scaffolds";
 import type {
@@ -468,6 +469,7 @@ export interface OrchestrationBase {
 }
 
 export interface FinalizedOrchestrationContext {
+  lookFontPair?: LookFontPair | null;
   customerIntent?: CustomerIntent | null;
   effectiveBrief: Record<string, unknown> | null;
   engineSystemPrompt: string;

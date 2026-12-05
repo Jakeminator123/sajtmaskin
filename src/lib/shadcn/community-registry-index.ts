@@ -10,7 +10,7 @@
  */
 
 import { buildCommunityRegistryRequest } from "@/lib/shadcn/community-registry-fetch";
-import { getRegistryDescriptor } from "@/lib/shadcn/registry-descriptors";
+import { getAvailableRegistryDescriptor } from "@/lib/shadcn/registry-descriptors";
 import {
   SHADCNBLOCKS_NAMESPACE,
   categoryFromCommunityName,
@@ -161,7 +161,7 @@ export function clearCommunityRegistryIndexCache(): void {
 }
 
 async function fetchRemoteIndex(namespace: string): Promise<CommunityIndexItem[]> {
-  const index = getRegistryDescriptor(namespace)?.index;
+  const index = getAvailableRegistryDescriptor(namespace)?.index;
   if (!index) throw new Error(`Registry ${namespace} publishes no index`);
   // The index is public; the descriptor's own key may still be attached
   // (same host), never another registry's.

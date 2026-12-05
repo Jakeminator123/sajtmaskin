@@ -133,6 +133,7 @@ export const SECTION_SEARCH_TERMS: Readonly<Record<string, readonly string[]>> =
   content: ["content", "innehåll", "textblock"],
   menu: ["menu", "meny", "matmeny", "restaurangmeny", "rätter", "dishes"],
   gallery: ["gallery", "galleri", "portfolio", "bildgalleri"],
+  booking: ["booking", "bokning", "boka", "boka tid", "tidsbokning", "appointment", "reservation"],
 };
 
 // ============================================================================
