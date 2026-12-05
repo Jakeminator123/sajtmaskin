@@ -48,6 +48,7 @@ import { GET, POST } from "./route";
 import { GET as reconcile } from "./reconcile/route";
 import { GET as readJob } from "./[id]/route";
 import { MediaUploadPolicyError } from "@/lib/media/upload-policy-error";
+import { getVideoGenerationCredentials as readCredentials } from "@/lib/media/video-generation-config";
 
 const id = "ed18f13e-422c-4e4d-9c56-76fe6f8a2550";
 const requestId = "17f20503-6c24-4c16-946b-35dbbce2af2f";
@@ -75,6 +76,31 @@ beforeEach(() => {
 });
 
 describe("video generation API", () => {
+  it.each([
+    [" ", "test-storage", { runway: true, blob: false }],
+    ["test-provider", "", { runway: false, blob: true }],
+    ["", "", { runway: true, blob: true }],
+    ["test-provider", "test-storage", null],
+  ] as const)("reports missing configuration to the server only (%#)", async (runway, blob, missing) => {
+    vi.stubEnv("RUNWAY_API_KEY", runway);
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", blob);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      mocks.getVideoGenerationCredentials.mockImplementation(readCredentials);
+      mocks.listVideoGenerationJobs.mockResolvedValue([]);
+      const response = await GET(new NextRequest(base + "?projectId=site"));
+      await expect(response.json()).resolves.toEqual({ enabled: missing === null, quote, jobs: [] });
+      if (missing) {
+        expect(warn).toHaveBeenCalledExactlyOnceWith("[VideoGeneration] disabled", { missing });
+      } else {
+        expect(warn).not.toHaveBeenCalled();
+      }
+    } finally {
+      warn.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("lists an owned site's jobs and stable quote even while generation is disabled", async () => {
     mocks.getVideoGenerationCredentials.mockReturnValue(null);
     mocks.hasVideoGenerationStorage.mockResolvedValue(true);
