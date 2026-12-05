@@ -124,6 +124,7 @@ export async function handleMessageStreamRequest(
     let acquiredGenerationLock: ChatGenerationLock | null = null;
     let acquiredUserGenerationLock: ChatGenerationLock | null = null;
     let acceptedBuildRequest: BuildRequest | null = null;
+    let generationStarted = false;
     try {
       const response = await runWithLlmUsageContext({ sessionId }, async () => {
         const promptStartedAt = Date.now();
@@ -934,6 +935,7 @@ export async function handleMessageStreamRequest(
             });
 
         if (metaPlanMode) {
+          generationStarted = true;
           return runPlanModeTurn({
             chatId,
             engineChat,
@@ -1017,6 +1019,8 @@ export async function handleMessageStreamRequest(
         const { f3ApprovedDossierCapabilities, f3EffectiveApprovedProviders } = f3ApprovalRound;
 
         return await runCodegenTurn({
+          onGenerationStarted: () => { generationStarted = true; },
+          onConfirmedNoArtifact: () => failBuildRequest(acceptedBuildRequest),
           acceptedRegistryBlock,
           confirmedHeroOrder,
           req,
@@ -1091,7 +1095,7 @@ export async function handleMessageStreamRequest(
         });
       }
     });
-      if (!response.ok) await failBuildRequest(acceptedBuildRequest).catch(() => {});
+      if (!response.ok && !generationStarted) await failBuildRequest(acceptedBuildRequest).catch(() => {});
       return bindUserGenerationLockToResponse(
         bindChatGenerationLockToResponse(response, acquiredGenerationLock),
         acquiredUserGenerationLock,

@@ -231,6 +231,37 @@ describe("creation cancellation during explicit URL navigation", () => {
 });
 
 describe("useCreateChat broken-stream handling", () => {
+  it.each(["failed", "unknown"] as const)("keeps the correct order identity after the real first read sees error→done before chatId (%s)", async (outcome) => {
+    const realStream = await vi.importActual<typeof import("./stream-handlers")>("./stream-handlers");
+    handleSseStream.mockImplementationOnce(realStream.handleSseStream);
+    let reads = 0;
+    fetchMock.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({ pull(controller) {
+      reads++;
+      controller.enqueue(new TextEncoder().encode(`event: error\ndata: {"message":"Provider failed"}\n\nevent: done\ndata: {"buildRequestOutcome":"${outcome}"}\n\n`));
+      controller.close();
+    } }), { headers: { "content-type": "text/event-stream" } }));
+    const { result } = createHarness({ appProjectId: crypto.randomUUID() });
+    await create(result);
+    expect(reads).toBe(1);
+    const first = fetchMock.mock.calls[0][1] as RequestInit;
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockResolvedValueOnce({});
+    await create(result);
+    const next = fetchMock.mock.calls[1][1] as RequestInit;
+    if (outcome === "failed") expect(next.headers).not.toEqual(first.headers);
+    else { expect(next.headers).toEqual(first.headers); expect(next.body).toEqual(first.body); }
+  });
+  it("does not reopen a terminally failed init as successful reuse and gives a new order its own UUID", async () => {
+    const { result } = createHarness({ appProjectId: crypto.randomUUID() });
+    fetchMock.mockResolvedValueOnce(jsonResponse(409, { reason: "build_request_failed", message: "Försöket misslyckades" }));
+    await create(result);
+    const first = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(handleSseStream).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockResolvedValueOnce({});
+    await create(result);
+    expect((fetchMock.mock.calls[1][1] as RequestInit).headers).not.toEqual(first.headers);
+  });
   it("gives a deliberate new init attempt a new UUID after confirmed error→done", async () => {
     const { result } = createHarness({ appProjectId: crypto.randomUUID() });
     fetchMock.mockResolvedValue(sseResponse());

@@ -63,6 +63,8 @@ export async function runCodegenTurn(params: {
   acceptedRegistryBlock?: AcceptedRegistryBlock | null;
   confirmedHeroOrder?: ConfirmedHeroOrder;
   req: Request;
+  onGenerationStarted?: () => void;
+  onConfirmedNoArtifact?: () => Promise<void>;
   chatId: string;
   promptStartedAt: number;
   attachSessionCookie: (response: Response) => Response;
@@ -555,6 +557,8 @@ export async function runCodegenTurn(params: {
     });
   }
   const engineStream = createOwnEnginePipelineAndGenerationStream({
+    onGenerationStarted: params.onGenerationStarted,
+    onConfirmedNoArtifact: params.onConfirmedNoArtifact,
     requestDeadlineEpochMs: promptStartedAt + Math.min(
       getAiModelsManifest().routeTimeouts.engineRouteMaxDurationSeconds.default,
       ENGINE_ROUTE_MAX_DURATION_SECONDS,

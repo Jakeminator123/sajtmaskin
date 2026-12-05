@@ -112,11 +112,18 @@ export function handleDoneEvent(
       ? doneData.reason.trim()
       : "no_version_or_preview";
   
+  if (!hasRecoveredArtifact && doneData.buildRequestOutcome === "unknown") {
+    throw new Error(state.pendingStreamErrorMessage || "Byggförsökets resultat är oklart. Försök återansluta till den sparade beställningen.");
+  }
+  if (!hasRecoveredArtifact && doneData.buildRequestOutcome === "failed") {
+    throw new ConfirmedBuildFailure(state.pendingStreamErrorMessage || "Byggförsöket avslutades utan en ny artefakt.");
+  }
   if (!resolvedChatId) {
     throw new Error("No chat ID returned from stream");
   }
   if (state.pendingStreamErrorMessage && !hasRecoveredArtifact) {
-    throw new ConfirmedBuildFailure(state.pendingStreamErrorMessage);
+    // Older/malformed done payloads cannot prove that nothing was persisted.
+    throw new Error(state.pendingStreamErrorMessage);
   }
   // P2 F3-loop: deliberate no-version close-outs (calm F3 reject,
   // loop-breaker terminal close). The server already streamed the

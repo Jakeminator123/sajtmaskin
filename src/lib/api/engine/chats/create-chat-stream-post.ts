@@ -223,6 +223,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
       let acquiredGenerationLock: ChatGenerationLock | null = null;
       let acquiredUserGenerationLock: ChatGenerationLock | null = null;
       let acceptedBuildRequest: BuildRequest | null = null;
+      let generationStarted = false;
       const runGeneration = async () => {
       try {
         const botError = requireNotBot(req);
@@ -862,6 +863,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           // Samma persist-kontrakt som follow-up-turen (plan-mode-turn.ts):
           // en icke-plan-utdata ska persistera sin egen text, inte en påhittad
           // plansummering. Entry/exit går via plan-mode-trace.ts.
+          generationStarted = true;
           const planModeResponse = await startTracedCreateChatPlanModeResponse({
             chatId: plannerChat.id,
             sessionId,
@@ -1185,6 +1187,8 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           const generatorThinking = resolvePhaseThinking(resolvedModelTier, "generator");
           const effectiveGeneratorThinking = resolvedThinking && generatorThinking.thinking;
           const engineStream = createOwnEnginePipelineAndGenerationStream({
+            onGenerationStarted: () => { generationStarted = true; },
+            onConfirmedNoArtifact: () => failBuildRequest(acceptedBuildRequest),
             requestDeadlineEpochMs: requestStartedAt + Math.min(
               getAiModelsManifest().routeTimeouts.engineRouteMaxDurationSeconds.default,
               ENGINE_ROUTE_MAX_DURATION_SECONDS,
@@ -1282,7 +1286,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
       }
       };
       const response = await runGeneration();
-      if (!response.ok) await failBuildRequest(acceptedBuildRequest).catch(() => {});
+      if (!response.ok && !generationStarted) await failBuildRequest(acceptedBuildRequest).catch(() => {});
       return bindUserGenerationLockToResponse(
         response, acquiredUserGenerationLock, req.signal, generationComplete(),
       );

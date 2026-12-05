@@ -378,11 +378,13 @@ vi.mock("@/lib/own-engine/session/own-engine-pipeline-generation", () => ({
     (input: {
       chatId: string;
       engineModel: string;
+      onGenerationStarted?: () => void;
       previousFiles?: Array<{ path: string; content?: string; language?: string }>;
       previousVersionId?: string | null;
       previousSelectedDossierEnvKeys?: string[];
       pipeline: { prompt: string; systemPrompt: string; model?: string; abortSignal?: AbortSignal };
     }) => {
+      input.onGenerationStarted?.();
       const pipelineStream = createGenerationPipeline({
         prompt: input.pipeline.prompt,
         systemPrompt: input.pipeline.systemPrompt,
@@ -860,6 +862,29 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     expect(response.status).toBe(404);
     expect(buildOrders.replay).not.toHaveBeenCalled();
     expect(buildOrders.accept).not.toHaveBeenCalled();
+  });
+
+  it("marks a bound follow-up's pre-stream orchestration failure as failed", async () => {
+    resolveOrchestrationBase.mockRejectedValueOnce(new Error("Local pre-stream orchestration failed"));
+    const response = await POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
+      method: "POST", headers: { "content-type": "application/json", "x-build-request-id": "11111111-1111-4111-8111-111111111111" },
+      body: JSON.stringify({ message: "Bygg om startsidan" }),
+    }), { params: Promise.resolve({ chatId: "chat_1" }) });
+    expect(response.ok).toBe(false);
+    expect(buildOrders.accept).toHaveBeenCalledWith(expect.objectContaining({ projectId: "app_proj_1" }), "chat_1");
+    expect(buildOrders.fail).toHaveBeenCalledOnce();
+    expect(createGenerationPipeline).not.toHaveBeenCalled();
+  });
+
+  it("keeps a construction error after generation starts uncertain instead of authorizing a second build", async () => {
+    createGenerationPipeline.mockImplementationOnce(() => { throw new Error("Pipeline construction acknowledgement unknown"); });
+    const response = await POST(new Request("https://example.com/api/engine/chats/chat_1/stream", {
+      method: "POST", headers: { "content-type": "application/json", "x-build-request-id": "11111111-1111-4111-8111-111111111111" },
+      body: JSON.stringify({ message: "Bygg om startsidan" }),
+    }), { params: Promise.resolve({ chatId: "chat_1" }) });
+    expect(response.ok).toBe(false);
+    expect(createGenerationPipeline).toHaveBeenCalledOnce();
+    expect(buildOrders.fail).not.toHaveBeenCalled();
   });
 
   // 2026-09-05: the canned scope-clarification card was removed. Vague or

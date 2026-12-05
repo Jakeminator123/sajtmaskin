@@ -32,6 +32,7 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
     service = await import("../../src/lib/db/services/build-request");
     await pool.query("insert into app_projects (id, user_id, name) values ($1, $2, 'receipt test'), ($3, $2, 'other')", [projectId, userId, otherProjectId]);
     await pool.query("insert into engine_chats (id, project_id) values ($1, $2)", [chatId, projectId]);
+    await pool.query("insert into engine_versions (id, chat_id, version_number, files_json) values ($1, $2, 1, '[]')", [randomUUID(), chatId]);
   });
   afterAll(async () => {
     if (!pool) return;
@@ -82,4 +83,40 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
     expect(await replay!.json()).toMatchObject({ reason: "build_request_failed" });
     expect(await service.acceptBuildRequest(order())).toBeNull();
   });
+  it.each(["initial", "follow-up"])("keeps a confirmed failed %s order failed even when it is bound to an existing chat", async (kind) => {
+    const request = order(randomUUID(), kind === "initial" ? "/api/engine/chats/stream" : `/api/engine/chats/${chatId}/stream`);
+    await service.acceptBuildRequest(request, kind === "follow-up" ? chatId : undefined);
+    if (kind === "initial") await service.bindBuildRequestChat(request, chatId);
+    await service.failBuildRequest(request);
+    expect(await (await service.replayBuildRequest(request))!.json()).toMatchObject({ reason: "build_request_failed" });
+    expect((await service.acceptBuildRequest(request, chatId))?.status).toBe(409);
+    // The failed order must not reuse an old version or erase that version.
+    expect((await pool.query("select count(*)::int as n from engine_versions where chat_id = $1", [chatId])).rows[0].n).toBe(1);
+    expect(await service.acceptBuildRequest(order(randomUUID(), `/api/engine/chats/${chatId}/stream`), chatId)).toBeNull();
+  });
+  it("persists the engine's no-artifact failure when the client never reads its error→done frames", async () => {
+    const { runWithGenerationWork } = await import("../../src/lib/gen/stream/generation-work");
+    const { createOwnEngineGenerationStream } = await import("../../src/lib/providers/own-engine/generation-stream");
+    const { formatSSEEvent } = await import("../../src/lib/streaming");
+    const request = order(randomUUID(), `/api/engine/chats/${chatId}/stream`);
+    await service.acceptBuildRequest(request, chatId);
+    await runWithGenerationWork(async completion => {
+      const stream = createOwnEngineGenerationStream({
+        requestDeadlineEpochMs: Date.now() + 60_000, chatId,
+        pipelineStream: new ReadableStream({ start(controller) {
+          controller.enqueue(new TextEncoder().encode(formatSSEEvent("error", { message: "Local provider refusal", code: "invalid_api_key", providerFault: true })));
+          controller.close();
+        } }),
+        meta: { modelId: "gpt-5.4", modelTier: "max", buildProfileId: "default", buildProfileLabel: "Default", enginePath: "own-engine", thinking: false },
+        engineModel: "gpt-5.4", optimizedMessage: "Local fixture", engineIntent: "website",
+        buildSpec: { stage: "design" } as never, routePlan: null, resolvedScaffold: null, urlMap: {}, commitCredits: vi.fn(async () => {}),
+        onConfirmedNoArtifact: () => service.failBuildRequest(request),
+      });
+      await completion();
+      await stream.cancel(); // No reader ever consumed `done`.
+    });
+    const replay = await service.replayBuildRequest(request);
+    expect(replay?.status).toBe(409);
+    expect(await replay!.json()).toMatchObject({ reason: "build_request_failed" });
+  }, 30_000);
 });

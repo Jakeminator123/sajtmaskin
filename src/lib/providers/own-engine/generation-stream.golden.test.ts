@@ -1021,6 +1021,46 @@ describe("createOwnEngineGenerationStream (golden SSE)", () => {
     };
   }
 
+  it.each([false, true])("confirms a no-artifact failure on the server when client cancellation is %s", async (cancelClient) => {
+    const onConfirmedNoArtifact = vi.fn(async () => {});
+    await runWithGenerationWork(async completion => {
+      const stream = createOwnEngineGenerationStream({
+        ...providerFaultParams("chat_receipt_failed", { message: "Provider failed", providerFault: true }),
+        onConfirmedNoArtifact,
+      });
+      if (cancelClient) await stream.cancel("connection dropped before done");
+      await completion();
+      if (!cancelClient) await stream.cancel();
+    });
+    expect(onConfirmedNoArtifact).toHaveBeenCalledOnce();
+  });
+
+  it("preserves unknown persistence outcomes instead of authorizing a second build", async () => {
+    const onConfirmedNoArtifact = vi.fn(async () => {});
+    finalizeAndSaveVersionMock.mockRejectedValue(new Error("Persistence acknowledgement lost after write"));
+    const stream = createOwnEngineGenerationStream({
+      ...providerFaultParams("chat_receipt_unknown", {}),
+      pipelineStream: pipelineStreamFromSsePayload(formatSSEEvent("content", { text: "generated output" }) + formatSSEEvent("done", {})),
+      onConfirmedNoArtifact,
+    });
+    const events = await collectSseEvents(stream);
+    expect(events.find(event => event.event === "done")?.data).toMatchObject({ buildRequestOutcome: "unknown" });
+    expect(onConfirmedNoArtifact).not.toHaveBeenCalled();
+  });
+
+  it("preserves a recovered saved version after an upstream error", async () => {
+    const onConfirmedNoArtifact = vi.fn(async () => {});
+    const stream = createOwnEngineGenerationStream({
+      ...providerFaultParams("chat_receipt_recovered", {}),
+      pipelineStream: pipelineStreamFromSsePayload(formatSSEEvent("error", { message: "Connection ended" }) + formatSSEEvent("content", { text: "generated output" }) + formatSSEEvent("done", {})),
+      onConfirmedNoArtifact,
+    });
+    const events = await collectSseEvents(stream);
+    expect(events.find(event => event.event === "done")?.data).toMatchObject({ versionId: "ver_golden_1" });
+    expect(events.find(event => event.event === "done")?.data).not.toHaveProperty("buildRequestOutcome", "failed");
+    expect(onConfirmedNoArtifact).not.toHaveBeenCalled();
+  });
+
   it("settles one persisted version after multiple tool steps and one final completion", async () => {
     const chatId = "chat_multi_step_billing";
     const params = providerFaultParams(chatId, {});

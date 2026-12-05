@@ -38,6 +38,7 @@ export async function replayBuildRequest(order: BuildRequest | null): Promise<Re
   const [row] = await db.select({ payload: promptHandoffs.payload }).from(promptHandoffs).where(condition(order)).limit(1);
   if (!row) return null;
   if (row.payload?.digest !== order.digest) return Response.json({ error: "build_request_conflict" }, { status: 409 });
+  if (row.payload?.failed === true) return Response.json({ reason: "build_request_failed", message: "Det tidigare byggförsöket avslutades utan en ny artefakt. Skicka beställningen på nytt för ett nytt försök." }, { status: 409 });
   const chatId = row.payload?.chatId;
   if (typeof chatId === "string") {
     // A project move/deletion must not turn an old receipt into chat access.
@@ -45,7 +46,6 @@ export async function replayBuildRequest(order: BuildRequest | null): Promise<Re
       .where(and(eq(engineChats.id, chatId), eq(engineChats.projectId, order.projectId))).limit(1);
     if (chat) return Response.json({ id: chat.id, reusedBuildRequest: true });
   }
-  if (row.payload?.failed === true) return Response.json({ reason: "build_request_failed", message: "Det tidigare försöket avslutades utan en byggchatt. Skicka beställningen på nytt för ett nytt försök." }, { status: 409 });
   return Response.json({ reason: "build_request_accepted", message: "Beställningen är mottagen. Återanslut om en stund; inget nytt bygge startades." }, { status: 409 });
 }
 
@@ -68,7 +68,7 @@ export async function bindBuildRequestChat(order: BuildRequest | null, chatId: s
   if (updated.length !== 1) throw new Error("Build request could not be bound to chat");
 }
 
-/** Terminal pre-stream failures cannot leave an unbound order looking in progress forever. */
+/** Only call before generation starts, or after the engine confirms no artefact was persisted. */
 export async function failBuildRequest(order: BuildRequest | null) {
   if (!order) return;
   const { db } = await import("@/lib/db/client");

@@ -41,6 +41,8 @@ export type OwnEnginePipelineAndGenerationInput = {
   generationInput: GenerationFinalizeInput & Pick<Partial<GenerationInputPackage>, "uiRecipes" | "sources">;
   urlMap: Record<string, string>;
   commitCredits: () => Promise<void>;
+  onGenerationStarted?: () => void;
+  onConfirmedNoArtifact?: () => Promise<void>;
   previousFiles?: CodeFile[];
   previousVersionId?: string | null;
   previousFilesRevision?: string | null;
@@ -72,6 +74,7 @@ export function createOwnEnginePipelineAndGenerationStream(
   const showReasoningSummary = input.pipeline.thinking === true && generatorThinking.thinking;
   // Finalization stores the summary the user opted to see.
   const accumulatedThinkingRef: { current: string | null } = { current: null };
+  input.onGenerationStarted?.();
   const pipelineStream = createGenerationPipeline({
     prompt: input.pipeline.prompt,
     systemPrompt: input.pipeline.systemPrompt,
@@ -96,6 +99,7 @@ export function createOwnEnginePipelineAndGenerationStream(
     },
   });
   return createOwnEngineGenerationStream({
+    onConfirmedNoArtifact: input.onConfirmedNoArtifact,
     requestDeadlineEpochMs: input.requestDeadlineEpochMs,
     chatId: input.chatId,
     pipelineStream,

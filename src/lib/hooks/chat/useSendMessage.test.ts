@@ -812,6 +812,30 @@ describe("useSendMessage 5-2 stale-base gate (client half)", () => {
  * Every exit path of `sendMessage` is pinned here.
  */
 describe("useSendMessage outcome contract", () => {
+  it.each(["failed", "unknown"] as const)("uses the real SSE reader and preserves only an uncertain full-follow-up attempt (%s)", async (outcome) => {
+    const realStream = await vi.importActual<typeof import("./stream-handlers")>("./stream-handlers");
+    handleSseStream.mockImplementationOnce(realStream.handleSseStream);
+    fetchMock.mockResolvedValueOnce(new Response(`event: error\ndata: {"message":"Provider failed"}\n\nevent: done\ndata: {"buildRequestOutcome":"${outcome}"}\n\n`, { headers: { "content-type": "text/event-stream" } }));
+    const { result } = createHarness({ appProjectId: crypto.randomUUID() });
+    expect(await send(result, "Bygg sidan")).toMatchObject({ status: "failed" });
+    const first = fetchMock.mock.calls[0][1] as RequestInit;
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockResolvedValueOnce({});
+    await send(result, "Bygg sidan");
+    const next = fetchMock.mock.calls[1][1] as RequestInit;
+    if (outcome === "failed") expect(next.headers).not.toEqual(first.headers);
+    else { expect(next.headers).toEqual(first.headers); expect(next.body).toEqual(first.body); }
+  });
+  it("does not report a replayed terminal pre-stream failure as started, and allows the next deliberate order", async () => {
+    const { result } = createHarness({ appProjectId: crypto.randomUUID() });
+    fetchMock.mockResolvedValueOnce(jsonResponse(409, { reason: "build_request_failed", message: "Försöket misslyckades" }));
+    expect(await send(result, "Bygg sidan")).toMatchObject({ status: "failed" });
+    const first = fetchMock.mock.calls[0][1] as RequestInit;
+    fetchMock.mockResolvedValueOnce(sseResponse());
+    handleSseStream.mockResolvedValueOnce({});
+    expect(await send(result, "Bygg sidan")).toMatchObject({ status: "started" });
+    expect((fetchMock.mock.calls[1][1] as RequestInit).headers).not.toEqual(first.headers);
+  });
   it("gives a deliberate identical full follow-up a new UUID after confirmed error→done", async () => {
     const { result } = createHarness({ appProjectId: crypto.randomUUID() });
     fetchMock.mockResolvedValue(sseResponse());

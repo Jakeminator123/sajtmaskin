@@ -192,6 +192,11 @@ describe("ordinary initial full-build receipt placement", () => {
     expect(buildOrders.replay).not.toHaveBeenCalled();
     expect(buildOrders.accept).not.toHaveBeenCalled();
   });
+  it("marks an accepted init's pre-stream failure without reporting its bound chat as a completed build", async () => {
+    await handleCreateChatStreamPost(request()); // Existing fixture fails at the initial brief boundary.
+    expect(buildOrders.accept).toHaveBeenCalledOnce();
+    expect(buildOrders.fail).toHaveBeenCalledOnce();
+  });
 });
 
 beforeEach(() => {
