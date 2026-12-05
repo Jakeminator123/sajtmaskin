@@ -786,9 +786,10 @@ export async function matchScaffoldAuto(
   const appScore = countKeywordMatches(lowerScaffold, APP_KEYWORDS);
   const dashboardScore = countKeywordMatches(lowerScaffold, DASHBOARD_KEYWORDS);
   const hospitalityScore = countKeywordMatches(lowerDomainPrompt, SCAFFOLD_HOSPITALITY_KEYWORDS);
-  const commerceText = withoutStorefrontDepictions(lowerScaffold);
+  const positiveScaffold = maskNegatedWindows(lowerScaffold);
+  const commerceText = withoutStorefrontDepictions(positiveScaffold);
   const strongEcommerceScore = countKeywordMatches(commerceText, STRONG_ECOMMERCE_INTENT);
-  const onlyDepictedStore = commerceText !== lowerScaffold &&
+  const onlyDepictedStore = commerceText !== positiveScaffold &&
     countKeywordMatches(commerceText, ECOMMERCE_KEYWORDS) === 0;
   const embedBias = readEmbedVsKeywordBias();
 

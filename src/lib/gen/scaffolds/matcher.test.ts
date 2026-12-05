@@ -76,6 +76,8 @@ describe("matchScaffold", () => {
     "Create a photo gallery. Show a visual storefront in the hero image.",
     "Skapa en hemsida för vårt bageri. Visa en storefront-bild på startsidan.",
     "Create an editorial gallery of photos of our online store.",
+    "Create an editorial gallery with photos of our online store. No webshop or checkout.",
+    "Skapa en bild av vår nätbutik, utan varukorg.",
   ])("keeps a depicted storefront out of the store flow for %s", async (prompt) => {
     const capabilities = inferCapabilities(prompt);
     expect(inferDomain(prompt)).not.toBe("ecommerce");
