@@ -8,8 +8,6 @@ import {
 const DEFAULT_HARMLESS_FRAGMENT = "40-harmless-placeholders.env.txt";
 const DEFAULT_TIER3_STUB_FRAGMENT = "41-tier3-stub-placeholders.env.txt";
 
-export type PlaceholderTier = "harmless" | "tier3-stub";
-
 function safeFragmentName(name: string): string {
   // Plain filename under config/ai_models/ (manifest-styrd, aldrig genererad
   // kod) — konservativ substring-avvisning kan inte tappa legitima filer.

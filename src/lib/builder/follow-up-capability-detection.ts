@@ -287,7 +287,7 @@ const SPECIFIC_BEHAVIOR_MARKERS: RegExp[] = [
 
 const GENERIC_TIER_WORD_BUDGET = 8;
 
-function uniquePreservingOrder<T>(values: Iterable<T>): T[] {
+export function uniquePreservingOrder<T>(values: Iterable<T>): T[] {
   const seen = new Set<T>();
   const out: T[] = [];
   for (const value of values) {

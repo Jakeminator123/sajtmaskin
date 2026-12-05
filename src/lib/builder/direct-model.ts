@@ -6,14 +6,10 @@
  * OpenAI or Anthropic.
  */
 
-import { createOpenAI } from "@ai-sdk/openai";
-import { createAnthropic } from "@ai-sdk/anthropic";
 import type { LanguageModel } from "ai";
+import { createProviderLanguageModel } from "@/lib/gen/models";
 import { aliasRetiredModelId } from "@/lib/models/catalog";
-import {
-  getOpenAIModelCapabilities,
-  isOpenAIReasoningModelId,
-} from "@/lib/models/openai-capabilities";
+import { isOpenAIReasoningModelId } from "@/lib/models/openai-capabilities";
 
 /**
  * Parse a "provider/model" string into provider and model ID.
@@ -27,26 +23,13 @@ function parseModelString(model: string): { provider: string; modelId: string } 
 
 /**
  * Create a LanguageModel from a "provider/model" string using direct API keys.
- * Replaces older gateway()-style routing with direct provider calls.
+ * Provider construction is shared with the engine via
+ * `createProviderLanguageModel` in `@/lib/gen/models`.
  */
 export function createDirectModel(model: string): LanguageModel {
   const { provider, modelId } = parseModelString(aliasRetiredModelId(model));
-
-  if (provider === "anthropic") {
-    const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
-    if (!apiKey) {
-      throw new Error("ANTHROPIC_API_KEY is required for Anthropic models.");
-    }
-    const normalizedModelId = modelId.replace(/(\d+)\.(\d+)$/g, "$1-$2");
-    return createAnthropic({ apiKey })(normalizedModelId);
-  }
-
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error("OPENAI_API_KEY is required for OpenAI models.");
-  }
-  const openai = createOpenAI({ apiKey });
-  return getOpenAIModelCapabilities(modelId) ? openai.responses(modelId) : openai(modelId);
+  const isAnthropic = provider === "anthropic" || provider === "anthropic-direct";
+  return createProviderLanguageModel(isAnthropic ? "anthropic" : "openai", modelId);
 }
 
 function isReasoningModel(model: string): boolean {

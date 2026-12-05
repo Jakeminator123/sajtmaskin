@@ -29,6 +29,8 @@
  * `å/ä/ö` boundary correctly — see `.cursor/rules/unicode-regex.mdc`.
  */
 
+import { uniquePreservingOrder } from "./follow-up-capability-detection";
+
 /**
  * Removal verbs, Swedish + English. Presence is REQUIRED before any match.
  * `drop` excludes the UI noun `drop-down`/`drop down` (Codex P2 on #447).
@@ -190,17 +192,6 @@ export interface CapabilityRemovalDetection {
   readdedCapabilities: string[];
   /** Concrete substrings that triggered each match (debug + telemetry). */
   matchedKeywords: string[];
-}
-
-function uniquePreservingOrder<T>(values: Iterable<T>): T[] {
-  const seen = new Set<T>();
-  const out: T[] = [];
-  for (const value of values) {
-    if (seen.has(value)) continue;
-    seen.add(value);
-    out.push(value);
-  }
-  return out;
 }
 
 function verbStartPositions(text: string, re: RegExp): number[] {

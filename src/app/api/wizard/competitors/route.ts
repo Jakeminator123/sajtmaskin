@@ -8,14 +8,7 @@
 
 import { resolveOwnEngineModelId } from "@/lib/models/catalog";
 import { NextResponse } from "next/server";
-import { generateText } from "ai";
-import { createDirectModel } from "@/lib/builder/direct-model";
 import { getWorkloadDefaultModelFromManifest } from "@/lib/ai-models/load-manifest";
-import {
-  workloadOpenAIProviderOptions,
-  workloadResponsesReasoning,
-} from "@/lib/ai-models/workload-reasoning";
-import OpenAI from "openai";
 import { z } from "zod";
 import { withRateLimit } from "@/lib/rate-limit";
 import { requireNotBot } from "@/lib/bot-protection";
@@ -26,6 +19,7 @@ import { braveWebSearch } from "@/lib/brave-search";
 import { withWizardRouteBudget } from "@/lib/wizard/route-budget";
 import { isWizardAbortError, raceWizardDeadline } from "@/lib/wizard/route-deadline";
 import { readRequestJsonWithLimit } from "@/lib/api/read-limited-body";
+import { runWizardJsonCall } from "@/lib/wizard/structured-llm";
 
 export const runtime = "nodejs";
 /** Keep as a numeric literal — Next bakes `maxDuration` at build time. Do not raise without p95/p99. */
@@ -202,65 +196,27 @@ Regler:
 - website ska vara verklig URL om möjlig (null om okänd)
 - Allt på svenska`;
 
-          let normalized: CompetitorsResponse;
           stages.mark("llm");
 
-          if (FEATURES.useResponsesApi) {
-            const openai = new OpenAI({ apiKey: SECRETS.openaiApiKey });
-
-            const response = await raceWizardDeadline(deadline.signal, () =>
-              openai.responses.create(
-                {
-                  model: RESPONSES_MODEL,
-                  max_output_tokens: 8_192,
-                  ...workloadResponsesReasoning(WIZARD_WORKLOAD_ID, RESPONSES_MODEL),
-                  instructions: competitorsPrompt,
-                  input: "Generera konkurrentanalys baserat på instruktionerna.",
-                  text: {
-                    format: {
-                      type: "json_schema",
-                      name: "competitor_analysis",
-                      schema: COMPETITORS_JSON_SCHEMA,
-                      strict: true,
-                    },
-                  },
-                  store: false,
-                },
-                { signal: deadline.signal },
-              ),
-            );
-
-            const rawParsed = JSON.parse(response.output_text);
-            normalized = normalizeResponse(rawParsed);
-            debugLog("WIZARD", "Responses API competitors completed", { model: RESPONSES_MODEL });
-          } else {
-            const result = await raceWizardDeadline(deadline.signal, () =>
-              generateText({
-                model: createDirectModel(COMPETITORS_MODEL),
-                prompt: `${competitorsPrompt}
+          const rawParsed = await runWizardJsonCall({
+            label: "competitors",
+            workloadId: WIZARD_WORKLOAD_ID,
+            signal: deadline.signal,
+            responses: {
+              model: RESPONSES_MODEL,
+              instructions: competitorsPrompt,
+              input: "Generera konkurrentanalys baserat på instruktionerna.",
+              schemaName: "competitor_analysis",
+              schema: COMPETITORS_JSON_SCHEMA,
+            },
+            fallback: { model: COMPETITORS_MODEL, prompt: `${competitorsPrompt}
 
 Returnera BARA JSON (inget annat):
 {"competitors":[{"name":"","description":"Kort beskrivning","website":"https://...","lat":59.33,"lng":18.07,"isInspiration":true}],"marketInsight":"Kort marknadsinblick"}
 
-- Bara JSON, inget annat`,
-                maxRetries: 1,
-                maxOutputTokens: 8_192,
-                abortSignal: deadline.signal,
-                ...workloadOpenAIProviderOptions(WIZARD_WORKLOAD_ID, COMPETITORS_MODEL),
-              }),
-            );
-
-            let parsedResponse: unknown = {};
-            try {
-              const text = result.text?.trim() || "";
-              const jsonMatch = text.match(/\{[\s\S]*\}/);
-              if (jsonMatch) parsedResponse = JSON.parse(jsonMatch[0]);
-            } catch {
-              debugLog("WIZARD", "Failed to parse competitors JSON");
-            }
-
-            normalized = normalizeResponse(parsedResponse);
-          }
+- Bara JSON, inget annat` },
+          });
+          const normalized: CompetitorsResponse = normalizeResponse(rawParsed);
 
           stages.mark("respond");
           debugLog("WIZARD", "Competitors response", {

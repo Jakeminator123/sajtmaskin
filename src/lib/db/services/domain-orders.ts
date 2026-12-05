@@ -23,9 +23,6 @@ import { hasPostgresErrorCode } from "../postgres-errors";
 
 export type DomainOrder = typeof domainOrders.$inferSelect;
 
-export { LIVE_DOMAIN_ORDER_STATUSES } from "@/lib/domains/order-status";
-export type { DomainOrderStatus } from "@/lib/domains/order-status";
-
 /** An unpaid order stops holding the name after this long. */
 export const PENDING_ORDER_TTL_MS = 45 * 60 * 1000;
 

@@ -78,4 +78,3 @@ export function registryMemoryCacheSize(): number {
 }
 
 export const REGISTRY_MEMORY_CACHE_MAX_ENTRIES = MAX_CACHE_ENTRIES;
-export const REGISTRY_MEMORY_CACHE_TTL_MS = CACHE_TTL_MS;
