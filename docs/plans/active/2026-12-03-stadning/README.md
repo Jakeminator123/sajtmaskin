@@ -52,7 +52,7 @@ filer 0 → 0. De kvarvarande posterna beskrivs under "Medvetet lämnat".
 
 | Steg | Före | Efter (enda vägen) | Beteende |
 | --- | --- | --- | --- |
-| AI SDK LanguageModel | Två fabriker med samma nyckelläsning, Anthropic-normalisering och Responses-pin: `getOpenAIModel` i [`gen/models.ts`](../../../../src/lib/gen/models.ts) och `createDirectModel` i [`builder/direct-model.ts`](../../../../src/lib/builder/direct-model.ts) | `createProviderLanguageModel(provider, modelId)` i `gen/models.ts`; `createDirectModel` tolkar bara `provider/model` | Samma routing. Felmeddelandet för saknad nyckel har samma text i båda vägarna. |
+| AI SDK LanguageModel | `getOpenAIModel` i [`gen/models.ts`](../../../../src/lib/gen/models.ts) och `createDirectModel` i [`builder/direct-model.ts`](../../../../src/lib/builder/direct-model.ts) använde samma nyckelläsning, Anthropic-normalisering och Responses-pin. | `createDirectModel` tolkar `provider/model` och anropar `createProviderLanguageModel(provider, modelId)` i `gen/models.ts`. | Prefixen `anthropic/` och `anthropic-direct/` väljer Anthropic. Rättningen av direktprefixet täcks av [modelltestet](../../../../src/lib/gen/models.payload.test.ts). Felmeddelandet för saknad nyckel har samma text i båda vägarna. |
 | Rå OpenAI SDK-klient | Egna `getDirectApiKey` + `ClientConfig` i `inspector-ai-match`, `projects/[id]/analyze`, `text/analyze`; två `await import("openai")` i `analyze-presentation` | `createOpenAIClient` i [`src/lib/openai/client.ts`](../../../../src/lib/openai/client.ts) | Ingen |
 | OpenAI-nyckelkontroll | Identiska `hasOpenAIApiKey()` i `domain-suggestions` och `analyze-website`, inline i `seo/llm-copy` och `deployments/seo-publish` | `getOpenAIApiKey` i samma modul | Ingen |
 | Wizard-JSON (Responses + kill switch) | Samma tvåvägsanrop i `wizard/competitors` och `wizard/enrich` | `runWizardJsonCall` i [`src/lib/wizard/structured-llm.ts`](../../../../src/lib/wizard/structured-llm.ts) | Samma modeller, effort, tak, schema och prompter. Debugtexten vid misslyckad parse i reservvägen är nu densamma för båda. |
@@ -147,10 +147,8 @@ angränsande filer fick bara kirurgiska borttag (noll referenser, rg + knip):
 
 ## Rekommendationer för uppföljning
 
-1. `createDirectModel` skickar `anthropic-direct/…` till OpenAI, eftersom bara
-   prefixet `anthropic/` routas till Anthropic. Beteendet är oförändrat här.
-   Kontrollera om manifestets `anthropicDirectModels` når den vägen
-   (prompt-assist, Fable-zon).
+1. Kontrollera vilka anrop från prompt-assist och Fable-zonen som använder
+   manifestets `anthropicDirectModels` vid körning.
 2. Prompt-assist (`api/ai/prompt-assist`, `builder/prompt-assist-pre-send.ts`)
    och Deep Brief (`builder/site-brief-generation.ts`) bygger egna modellval
    och temperaturregler. Samla dem bakom `createDirectModel` och
