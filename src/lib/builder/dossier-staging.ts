@@ -11,8 +11,6 @@
  * missing classification never blocks adding a new block.
  */
 
-export type DossierStagingKind = "placement" | "content" | "none";
-
 export type DossierStagingOption = {
   id: string;
   label: string;

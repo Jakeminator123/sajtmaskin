@@ -4,7 +4,7 @@ import { db } from "@/lib/db/client";
 import { FEATURES } from "@/lib/config";
 import { getScaffoldById } from "@/lib/gen/scaffolds";
 import { engineChats, engineVersionErrorLogs, engineVersionJobs, engineVersions, productPostcheckRuns } from "@/lib/db/schema";
-import { LEASE_LOCK_TIMEOUT_MS } from "@/lib/db/chat-repository/internal";
+import { isLockTimeoutError, LEASE_LOCK_TIMEOUT_MS } from "@/lib/db/chat-repository/internal";
 import { isLiveReviewHeldContext, type LiveReviewHeldContext } from "./live-review-runs";
 import { mapProductPostcheckResultToStatus, normalizeProductPostcheckClaimKey, type ProductPostcheckClaimKey } from "./product-postcheck-runs";
 import { buildProductPostcheckLogItems, isNonBlockingPreviewBootResult } from "@/lib/gen/verify/product-postcheck-verdict";
@@ -177,19 +177,6 @@ async function enrichEnginePayloads(
     ...payload,
     meta: mergeScaffoldContext(payload.meta, byChatId.get(payload.chatId) ?? null),
   }));
-}
-
-/**
- * Postgres `lock_not_available` (55P03) — raised when a transaction-local
- * `lock_timeout` expires while waiting for a row lock. Mirrors the helper in
- * `chat-repository-pg.ts`; duplicated here to avoid a cross-module import cycle.
- */
-function isLockTimeoutError(err: unknown): boolean {
-  if (err == null || typeof err !== "object") return false;
-  const code = (err as { code?: unknown }).code;
-  if (code === "55P03") return true;
-  const cause = (err as { cause?: unknown }).cause;
-  return cause != null && cause !== err && isLockTimeoutError(cause);
 }
 
 export async function createEngineVersionErrorLogs(

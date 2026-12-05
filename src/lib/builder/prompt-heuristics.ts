@@ -21,8 +21,6 @@ function asReadonly(arr: string[]): readonly string[] {
 export const DESIGN_TOKENS = asReadonly(tokensJson.design.tokens);
 export const SCOPE_MARKERS = asReadonly(tokensJson.scope.tokens);
 export const REQUIREMENT_MARKERS = asReadonly(tokensJson.requirements.tokens);
-export const SECTION_KEYWORDS = asReadonly(tokensJson.sections.tokens);
-export const STYLE_KEYWORDS = asReadonly(tokensJson.styles.tokens);
 
 export function countTokenHits(text: string, tokens: readonly string[]): number {
   const lower = text.toLowerCase();

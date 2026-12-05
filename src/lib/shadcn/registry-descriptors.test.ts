@@ -25,6 +25,8 @@ describe("registry descriptors", () => {
   it("pins the add-command CLI version to the dev MCP wrapper's version", () => {
     const wrapper = readFileSync(path.join(process.cwd(), "scripts", "cursor", "shadcn-mcp.cjs"), "utf8");
     expect(wrapper).toContain(`"shadcn@${SHADCN_CLI_VERSION}"`);
+    // The command is copied by customers: a bump is a decision, made here too.
+    expect(buildShadcnAddCommand("@shadcn", "login-03")).toBe("npx shadcn@4.23.1 add login-03");
     expect(buildShadcnAddCommand("@shadcn", "login-03")).toBe(`npx shadcn@${SHADCN_CLI_VERSION} add login-03`);
     expect(buildShadcnAddCommand("@tailark-oss", "mist-faqs-1"))
       .toBe(`npx shadcn@${SHADCN_CLI_VERSION} add @tailark-oss/mist-faqs-1`);

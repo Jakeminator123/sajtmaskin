@@ -14,6 +14,10 @@
     "maxPerGeneration": 3,
     "sectionMappings": {
       "hero": ["hero1", "hero3", "hero5", "hero6", "hero7", "hero8"],
+      "before-after": ["compare11", "compare-products4", "compare-products6"],
+      "timeline": ["timeline1", "timeline2"],
+      "cookie-banner": ["cookie-banner1"],
+      "cart": ["shopping-cart1"],
       "features": ["feature1", "feature3", "feature4", "feature5", "feature6", "feature7", "feature8"],
       "pricing": ["pricing1", "pricing2", "pricing3", "pricing4", "pricing5"],
       "testimonials": ["testimonial1", "testimonial2", "testimonial3", "testimonial4", "testimonial6"],

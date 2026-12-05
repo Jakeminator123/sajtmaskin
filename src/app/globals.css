@@ -67,6 +67,13 @@
     background-color: hsl(var(--background)) !important;
   }
 
+  /* Blockpreviewn (/registry-preview/[name]) visas i en sandlådad iframe utan
+     skript, där webbläsaren annars ritar rotlayoutens <noscript>-ruta ovanför
+     blocket. Sidan märker sin yta med data-registry-preview. */
+  body:has([data-registry-preview]) > noscript {
+    display: none;
+  }
+
   /* Rounded corners via --radius: 0.5rem variable above.
      Shadcn/ui components use var(--radius) automatically. */
 

@@ -108,6 +108,68 @@ describe("POST /api/analyze-website", () => {
     },
   );
 
+  const analyze = (url: string) =>
+    POST(
+      new NextRequest("http://localhost/api/analyze-website", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      }),
+    );
+
+  it.each([
+    ["aftonbladet.se", "https://aftonbladet.se/"],
+    ["www.aftonbladet.se", "https://www.aftonbladet.se/"],
+    ["AFTONBLADET.SE/nyheter", "https://aftonbladet.se/nyheter"],
+    ["https://aftonbladet.se", "https://aftonbladet.se/"],
+  ])("scrapes and analyzes %s as %s", async (input, expected) => {
+    const previousKey = process.env.OPENAI_API_KEY;
+    process.env.OPENAI_API_KEY = "test-key";
+    getCurrentUser.mockResolvedValue({ id: "user_1" });
+    quickScrapeWebsite.mockResolvedValue({
+      title: "Aftonbladet",
+      description: "",
+      headings: [],
+      wordCount: 30,
+      textSummary: "Nyheter från hela Sverige och världen, dygnet runt.",
+    });
+    generateText.mockResolvedValue({ text: "Kort analys." });
+
+    try {
+      const res = await analyze(input);
+
+      expect(res.status).toBe(200);
+      expect(quickScrapeWebsite).toHaveBeenCalledWith(expected);
+      const options = generateText.mock.calls[0][0] as {
+        messages: Array<{ role: string; content: string }>;
+      };
+      const prompt = options.messages.find((message) => message.role === "user")?.content ?? "";
+      expect(prompt).toContain(`URL: ${expected}`);
+    } finally {
+      if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = previousKey;
+    }
+  });
+
+  it.each([
+    "ftp://aftonbladet.se",
+    "javascript:alert(1)",
+    "user:pw@aftonbladet.se",
+    "https://user:pw@aftonbladet.se",
+    "localhost",
+    "localhost:3000",
+    "10.0.0.1",
+    "http://10.0.0.1/admin",
+  ])("refuses %s before scraping or spending an LLM call", async (input) => {
+    getCurrentUser.mockResolvedValue({ id: "user_1" });
+
+    const res = await analyze(input);
+
+    expect(res.status).toBe(400);
+    expect(quickScrapeWebsite).not.toHaveBeenCalled();
+    expect(generateText).not.toHaveBeenCalled();
+  });
+
   it("caps client-supplied scrape text to the server-owned 200-word budget", async () => {
     const previousKey = process.env.OPENAI_API_KEY;
     process.env.OPENAI_API_KEY = "test-key";

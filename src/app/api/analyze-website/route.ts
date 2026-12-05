@@ -10,11 +10,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateText } from "ai";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { createDirectModel, getTemperatureConfig } from "@/lib/builder/direct-model";
+import { getOpenAIApiKey } from "@/lib/openai/client";
 import { workloadOpenAIProviderOptions } from "@/lib/ai-models/workload-reasoning";
 import { quickScrapeWebsite } from "@/lib/webscraper";
 import { withRateLimit } from "@/lib/rate-limit";
 import { getWorkloadDefaultModelFromManifest } from "@/lib/ai-models/load-manifest";
+import { validateSsrfTarget } from "@/lib/ssrf-guard";
 import { urlForLog } from "@/lib/utils/url-for-log";
+import { parseWebsiteInputUrl, WEBSITE_INPUT_URL_MAX_LENGTH } from "@/lib/website-input-url";
 
 export const maxDuration = 60;
 
@@ -102,10 +105,6 @@ function normalizeScrapedContent(value: unknown): ScrapedContent | undefined {
   };
 }
 
-function hasOpenAIApiKey(): boolean {
-  return Boolean(process.env.OPENAI_API_KEY?.trim());
-}
-
 export async function POST(req: NextRequest) {
   const user = await getCurrentUser(req);
   if (!user) {
@@ -123,29 +122,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Invalid request" }, { status: 400 });
     }
     const payload = body as Record<string, unknown>;
-    const url = typeof payload.url === "string" ? payload.url.trim() : "";
+    const rawUrl = typeof payload.url === "string" ? payload.url.trim() : "";
     const deepAnalysis = typeof payload.deepAnalysis === "boolean" ? payload.deepAnalysis : true;
     const scrapedContent = normalizeScrapedContent(payload.scrapedContent);
 
-    if (!url || url.length > 2_048) {
+    if (!rawUrl || rawUrl.length > WEBSITE_INPUT_URL_MAX_LENGTH) {
       return NextResponse.json({ success: false, error: "URL is required" }, { status: 400 });
     }
 
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(url);
-    } catch {
+    // Normalize first (`aftonbladet.se` → `https://aftonbladet.se/`), then
+    // SSRF-check the address the scraper will fetch. A private host is refused
+    // here instead of falling through to a URL-only LLM analysis.
+    const parsedUrl = parseWebsiteInputUrl(rawUrl);
+    if (!parsedUrl || !validateSsrfTarget(parsedUrl).ok) {
       return NextResponse.json({ success: false, error: "Invalid URL format" }, { status: 400 });
     }
-    if (
-      !["http:", "https:"].includes(parsedUrl.protocol) ||
-      parsedUrl.username ||
-      parsedUrl.password
-    ) {
-      return NextResponse.json({ success: false, error: "Invalid URL format" }, { status: 400 });
-    }
+    const url = parsedUrl.href;
 
-    if (!hasOpenAIApiKey()) {
+    if (!getOpenAIApiKey()) {
       console.error("[API/analyze-website] OPENAI_API_KEY not configured");
       return NextResponse.json(
         { success: false, error: "OPENAI_API_KEY saknas" },

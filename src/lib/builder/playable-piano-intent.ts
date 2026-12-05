@@ -1,4 +1,4 @@
-import { UNICODE_WB_RIGHT, uWordRegex } from "@/lib/utils/unicode-word-boundary";
+import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 
 const PIANO_MODIFIER = String.raw`(?:acoustic|electric|electronic|grand|upright|concert|virtual|interactive|akustisk(?:t|a)?|digital(?:t|a)?|elektrisk(?:t|a)?|elektronisk(?:t|a)?|stående|konsert|virtuell(?:t|a)?|interaktiv(?:t|a)?)`;
 const PIANO_NAME = String.raw`(?:${PIANO_MODIFIER}[-\s]+){0,3}(?:piano(?:t|n|na|s)?|flygel(?:n|ar|arna)?)`;
@@ -16,6 +16,3 @@ const VISITOR_PLAYBACK = [
 export const PLAYABLE_PIANO_PATTERN = uWordRegex(
   String.raw`(?:playable|interactive|virtual|spelbar(?:t|a)?|interaktiv(?:t|a)?|virtuell(?:t|a)?)[-\s]+${PIANO_NAME}|(?:${VISITOR_PLAYBACK})${PLAY_PIANO}|${PLAY_PIANO}\s+(?:${WEBSITE_CONTEXT})`,
 );
-
-/** Apply after a generic playability word without suppressing a separate game match. */
-export const EXCLUDE_PIANO_AFTER_PLAYABILITY = String.raw`(?![-\s]+${PIANO_NAME}${UNICODE_WB_RIGHT})`;

@@ -379,7 +379,7 @@ export async function promoteVersion(
   // False-green invariant guard: refuse `promoted` while the finalize quality
   // gate (telemetry) says the verifier/preflight blocked this version. Every
   // promote path consults `assertPromoteAllowed`: this function (quality-gate
-  // route, server-verify, createAndPromoteDraftVersion) and `acceptRepair` (the
+  // route, server-verify) and `acceptRepair` (the
   // repair-accept/auto-accept path, which reads the repaired-pass signal
   // stamped by `saveRepairedFiles`). Fail-open when NO SIGNAL exists (legacy /
   // template-import / rollback rows without telemetry) — but a READ ERROR now

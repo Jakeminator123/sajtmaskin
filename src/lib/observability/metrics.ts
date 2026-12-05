@@ -22,8 +22,6 @@ export const OBSERVED_PHASES = [
   "quality_gate",
 ] as const;
 
-export type ObservedPhase = (typeof OBSERVED_PHASES)[number];
-
 const PHASE_DURATION_BUCKETS_MS = [
   10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000, 120000,
 ];
@@ -39,7 +37,6 @@ const PROMPT_TO_DONE_BUCKETS_MS = [
 
 export type PromptToDoneOutcome = "done" | "failed" | "aborted";
 export type PromptToDoneKind = "init" | "followup";
-export type LatencyBudgetKind = PromptToDoneKind | "unknown";
 export const LATENCY_BUDGET_PHASES = [
   "brief",
   "codegen",

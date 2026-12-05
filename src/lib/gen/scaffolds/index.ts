@@ -8,29 +8,23 @@
  */
 
 export type {
-  ScaffoldComplexity,
   ScaffoldFile,
   ScaffoldId,
   ScaffoldManifest,
   ScaffoldMode,
   ScaffoldRouteContract,
-  ScaffoldSiteKind,
 } from "./types";
 export { SCAFFOLD_OFF_BASELINE_ID } from "./types";
 export { getScaffoldById, getScaffoldIds } from "./registry";
 export {
-  defaultScaffoldForIntent,
   matchScaffold,
   matchScaffoldAuto,
   scaffoldForExplicitIntent,
   scaffoldForIntent,
 } from "./matcher";
 export type {
-  ScaffoldSelectionConfidence,
   ScaffoldQueryContext,
   ScaffoldSelectionMeta,
-  ScaffoldSelectionMethod,
-  ScaffoldSelectionResult,
 } from "./matcher";
 export { resolveScaffoldSerializeMode, serializeScaffoldForPrompt } from "./serialize";
 export type { ScaffoldSerializeMode } from "./serialize";

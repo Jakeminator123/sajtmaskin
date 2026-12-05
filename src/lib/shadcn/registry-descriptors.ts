@@ -23,7 +23,7 @@ import rawDescriptors from "../../../config/community-registries.json";
 export const OFFICIAL_REGISTRY = "@shadcn";
 
 /** shadcn CLI version used in add commands and the pinned dev MCP wrapper. */
-export const SHADCN_CLI_VERSION = "4.13.1";
+export const SHADCN_CLI_VERSION = "4.23.1";
 
 /**
  * Where a registry may appear:

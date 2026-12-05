@@ -15,6 +15,7 @@ const PRIVATE_SITEMAP_REL_PATHS = [
   "/admin",
   "/audits",
   "/buy-credits",
+  "/alina",
   "/avatar",
   "/analys",
   "/kostnadsfri",
