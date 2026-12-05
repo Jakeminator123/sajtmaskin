@@ -24,6 +24,24 @@ function topGroups(query: string, max = 8): string[][] {
 }
 
 describe("matchCommunityItems on the real seed", () => {
+  /** Plan acceptance for the two small-business registries (B4-T2). */
+  it("ranks a @weinc block first for a bakery menu", () => {
+    const hits = matchCommunityItems(registries, ["bageri meny"], 8);
+    expect(hits[0]).toMatchObject({ registry: "@weinc", name: "chalkboard-cafe-menu-where-a-felt-eraser-wipes-the-prices-and-chalk-writes-new-ones" });
+    // The other menu blocks still rank; the bakery wording only breaks the tie.
+    expect(hits.map(({ name }) => name)).toEqual(expect.arrayContaining(["restaurant-menu-list"]));
+  });
+
+  it("ranks a @klarhimmel block first for booking a hairdresser appointment", () => {
+    const hits = matchCommunityItems(registries, ["boka tid frisör"], 8);
+    expect(hits[0]).toMatchObject({ registry: "@klarhimmel", name: "contact-booking" });
+  });
+
+  it("ranks @klarhimmel galleries for a gallery query", () => {
+    const names = matchCommunityItems(registries, ["bildgalleri"], 8).map(({ registry, name }) => `${registry}/${name}`);
+    expect(names).toEqual(expect.arrayContaining(["@klarhimmel/gallery-grid", "@klarhimmel/gallery-masonry"]));
+  });
+
   it("loads the describe registries from the descriptors", () => {
     expect(registries.map(({ namespace }) => namespace)).toEqual([
       "@shadcnblocks", "@tailark-oss", "@sajtmaskin", "@klarhimmel", "@weinc",
@@ -52,24 +70,6 @@ describe("matchCommunityItems on the real seed", () => {
     expect(names).toEqual(expect.arrayContaining(["pricing1", "pricing5", "mist-pricing-1", "pricing-section"]));
     expect(names).not.toContain("about1");
     expect(names).not.toContain("contact1");
-  });
-
-  /** Plan acceptance for the two small-business registries (B4-T2). */
-  it("ranks a @weinc block first for a bakery menu", () => {
-    const hits = matchCommunityItems(registries, ["bageri meny"], 8);
-    expect(hits[0]).toMatchObject({ registry: "@weinc", name: "chalkboard-cafe-menu-where-a-felt-eraser-wipes-the-prices-and-chalk-writes-new-ones" });
-    // The other menu blocks still rank; the bakery wording only breaks the tie.
-    expect(hits.map(({ name }) => name)).toEqual(expect.arrayContaining(["restaurant-menu-list"]));
-  });
-
-  it("ranks a @klarhimmel block first for booking a hairdresser appointment", () => {
-    const hits = matchCommunityItems(registries, ["boka tid frisör"], 8);
-    expect(hits[0]).toMatchObject({ registry: "@klarhimmel", name: "contact-booking" });
-  });
-
-  it("ranks @klarhimmel galleries for a gallery query", () => {
-    const names = matchCommunityItems(registries, ["bildgalleri"], 8).map(({ registry, name }) => `${registry}/${name}`);
-    expect(names).toEqual(expect.arrayContaining(["@klarhimmel/gallery-grid", "@klarhimmel/gallery-masonry"]));
   });
 
   it("returns nothing for a query without a relevant item", () => {
