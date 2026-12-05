@@ -199,8 +199,18 @@ export async function handleMessageStreamRequest(
           );
         }
 
-        const buildRequest = engineChat.project_id
-          ? identifyBuildRequest(req, usageOwnerId, engineChat.project_id, validationResult.data) : null;
+        // The same order must keep its identity across the requested project
+        // move and a later refetch. Verify the destination before looking up
+        // its receipt, but leave the actual move behind the chat lock/gates.
+        const requestedProjectId = parsedMeta.appProjectId;
+        const ownedBuildTarget = requestedProjectId && requestedProjectId !== engineChat.project_id
+          ? await getAppProjectByIdForRequest(req, requestedProjectId, { sessionId }) : null;
+        if (requestedProjectId && requestedProjectId !== engineChat.project_id && !ownedBuildTarget) {
+          return attachSessionCookie(NextResponse.json({ error: "forbidden" }, { status: 403 }));
+        }
+        const buildRequestProjectId = ownedBuildTarget?.id ?? engineChat.project_id;
+        const buildRequest = buildRequestProjectId
+          ? identifyBuildRequest(req, usageOwnerId, buildRequestProjectId, validationResult.data) : null;
         const replay = await replayBuildRequest(buildRequest);
         if (replay) return attachSessionCookie(replay);
         const generationLockResult = await acquireChatGenerationLock(engineChat.id);
@@ -405,14 +415,14 @@ export async function handleMessageStreamRequest(
           // IDOR guard: the caller can request a re-mapping to any
           // project id, so we must independently verify they actually
           // own the target project before re-pointing the chat row.
-          const ownedTarget = await getAppProjectByIdForRequest(req, metaAppProjectId, {
-            sessionId,
-          });
+          const ownedTarget = ownedBuildTarget;
           if (!ownedTarget) {
             return attachSessionCookie(NextResponse.json({ error: "forbidden" }, { status: 403 }));
           }
           try {
-            await chatRepo.updateChatProjectId(engineChat.id, ownedTarget.id);
+            if (!await chatRepo.updateChatProjectId(engineChat.id, ownedTarget.id)) {
+              return attachSessionCookie(NextResponse.json({ error: "project_mapping_unavailable" }, { status: 503 }));
+            }
             engineChat.project_id = ownedTarget.id;
           } catch (error) {
             console.warn(
@@ -424,6 +434,7 @@ export async function handleMessageStreamRequest(
                 error: error instanceof Error ? error.message : String(error),
               },
             );
+            return attachSessionCookie(NextResponse.json({ error: "project_mapping_unavailable" }, { status: 503 }));
           }
         }
 

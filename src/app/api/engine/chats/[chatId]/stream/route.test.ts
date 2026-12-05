@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const buildOrders = vi.hoisted(() => ({ replay: vi.fn(async () => null as Response | null), accept: vi.fn(async () => null as Response | null), fail: vi.fn(async () => {}) }));
+import type { BuildRequest } from "@/lib/db/services/build-request";
+const buildOrders = vi.hoisted(() => ({
+  replay: vi.fn(async (_order: BuildRequest | null) => null as Response | null),
+  accept: vi.fn(async (_order: BuildRequest | null, _chatId?: string) => null as Response | null),
+  fail: vi.fn(async () => {}),
+}));
 vi.mock("@/lib/db/services/build-request", async (original) => ({
   ...await original<typeof import("@/lib/db/services/build-request")>(),
   replayBuildRequest: buildOrders.replay, acceptBuildRequest: buildOrders.accept, failBuildRequest: buildOrders.fail,
@@ -37,6 +42,7 @@ vi.mock("@/lib/api/engine/chats/chat-message-stream-post", () => ({
 // when `delegatedPost.mockImplementation(realImpl)` is wired up below. ---
 const sendMessageSchemaSafeParse = vi.hoisted(() => vi.fn());
 const getEngineChatByIdForRequest = vi.hoisted(() => vi.fn());
+const getAppProjectByIdForRequest = vi.hoisted(() => vi.fn(async (): Promise<{ id: string } | null> => null));
 const getGuidedChoicesForFirstChat = vi.hoisted(() => vi.fn());
 const getVersionHeroChoice = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db/services/version-hero-orders", () => ({ getConfirmedHeroSource: getVersionHeroChoice }));
@@ -124,7 +130,7 @@ vi.mock("@/lib/rate-limit", () => ({
 }));
 
 vi.mock("@/lib/tenant", () => ({
-  getAppProjectByIdForRequest: vi.fn(async () => null),
+  getAppProjectByIdForRequest,
   getChatByV0ChatIdForRequest,
   getEngineChatByIdForRequest,
   // Ägaren till tokenförbrukningen (llm_usage) slås upp här.
@@ -862,6 +868,102 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     expect(response.status).toBe(404);
     expect(buildOrders.replay).not.toHaveBeenCalled();
     expect(buildOrders.accept).not.toHaveBeenCalled();
+  });
+
+  describe("one build order while moving between the user's own projects", () => {
+    let projectId: string;
+    let receipts: Map<string, BuildRequest>;
+    const request = () => new Request("https://example.com/api/engine/chats/chat_1/stream", {
+      method: "POST", headers: { "content-type": "application/json", "x-build-request-id": "11111111-1111-4111-8111-111111111111" },
+      body: JSON.stringify({ message: "Bygg om startsidan", meta: { appProjectId: "app_proj_2" } }),
+    });
+    const post = () => POST(request(), { params: Promise.resolve({ chatId: "chat_1" }) });
+
+    beforeEach(async () => {
+      projectId = "app_proj_1";
+      receipts = new Map();
+      const { sendMessageSchema } = await vi.importActual<typeof import("@/lib/validations/chat-schemas")>("@/lib/validations/chat-schemas");
+      sendMessageSchemaSafeParse.mockImplementation(body => sendMessageSchema.safeParse(body));
+      getEngineChatByIdForRequest.mockImplementation(async () => ({ id: "chat_1", project_id: projectId, scaffold_id: null, messages: [] }));
+      getAppProjectByIdForRequest.mockResolvedValue({ id: "app_proj_2" });
+      updateChatProjectId.mockImplementation(async (_chatId: string, target: string) => { projectId = target; return true; });
+      // Exercise the real order identity with an in-memory receipt store, not a
+      // provider or database. A refetch returns a new chat snapshot each time.
+      buildOrders.replay.mockImplementation(async order => order && receipts.has(order.id)
+        ? Response.json({ id: "chat_1", reusedBuildRequest: true }) : null);
+      buildOrders.accept.mockImplementation(async order => {
+        if (!order) throw new Error("Expected a keyed build order");
+        if (receipts.has(order.id)) return Response.json({ id: "chat_1", reusedBuildRequest: true });
+        receipts.set(order.id, order);
+        return null;
+      });
+      createGenerationPipeline.mockImplementation(() => buildPipelineStream([{ event: "done", data: {} }]));
+    });
+    afterEach(() => {
+      getAppProjectByIdForRequest.mockReset().mockResolvedValue(null);
+      updateChatProjectId.mockReset();
+      buildOrders.replay.mockReset().mockResolvedValue(null);
+      buildOrders.accept.mockReset().mockResolvedValue(null);
+    });
+
+    it("replays the same destination-scoped order after the move and refetch", async () => {
+      const first = await post();
+      expect(first.status).toBe(200);
+      await readSseEvents(first);
+      expect(projectId).toBe("app_proj_2");
+      const accepted = buildOrders.accept.mock.calls[0][0]!;
+      expect(accepted.projectId).toBe("app_proj_2");
+      expect(await (await post()).json()).toMatchObject({ reusedBuildRequest: true });
+      expect(buildOrders.accept).toHaveBeenCalledOnce();
+      expect(buildOrders.replay.mock.calls.every(([order]) => order?.id === accepted.id)).toBe(true);
+      expect(updateChatProjectId).toHaveBeenCalledOnce();
+      expect(createGenerationPipeline).toHaveBeenCalledOnce();
+    });
+
+    it("keeps concurrent retries on one order while the owned project move is pending", async () => {
+      let releaseMove!: () => void;
+      let moveStarted!: () => void;
+      const moving = new Promise<void>(resolve => { moveStarted = resolve; });
+      const continueMove = new Promise<void>(resolve => { releaseMove = resolve; });
+      updateChatProjectId.mockImplementationOnce(async (_chatId: string, target: string) => {
+        moveStarted();
+        await continueMove;
+        projectId = target;
+        return true;
+      });
+      const firstRequest = post();
+      await moving;
+      const concurrent = await post();
+      expect(concurrent.status).toBe(409);
+      expect(buildOrders.accept).not.toHaveBeenCalled();
+      releaseMove();
+      await readSseEvents(await firstRequest);
+      expect(await (await post()).json()).toMatchObject({ reusedBuildRequest: true });
+      const accepted = buildOrders.accept.mock.calls[0][0]!;
+      expect(buildOrders.replay.mock.calls.every(([order]) => order?.id === accepted.id)).toBe(true);
+      expect(receipts.size).toBe(1);
+      expect(updateChatProjectId).toHaveBeenCalledOnce();
+      expect(createGenerationPipeline).toHaveBeenCalledOnce();
+    });
+
+    it("does not inspect receipts when the requested own project can no longer be resolved", async () => {
+      getAppProjectByIdForRequest.mockResolvedValueOnce(null);
+      expect((await post()).status).toBe(403);
+      expect(buildOrders.replay).not.toHaveBeenCalled();
+      expect(buildOrders.accept).not.toHaveBeenCalled();
+      expect(updateChatProjectId).not.toHaveBeenCalled();
+      expect(prepareCredits).not.toHaveBeenCalled();
+    });
+
+    it.each(["missing", "unavailable"])("does not build under an unsaved project mapping (%s)", async failure => {
+      if (failure === "missing") updateChatProjectId.mockResolvedValueOnce(false);
+      else updateChatProjectId.mockRejectedValueOnce(new Error("Local mapping unavailable"));
+      expect((await post()).status).toBe(503);
+      expect(projectId).toBe("app_proj_1");
+      expect(buildOrders.accept).not.toHaveBeenCalled();
+      expect(prepareCredits).not.toHaveBeenCalled();
+      expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
   });
 
   it("marks a bound follow-up's pre-stream orchestration failure as failed", async () => {
