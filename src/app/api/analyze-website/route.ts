@@ -10,12 +10,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateText } from "ai";
 import { getCurrentUser } from "@/lib/auth/auth";
 import { createDirectModel, getTemperatureConfig } from "@/lib/builder/direct-model";
+import { getOpenAIApiKey } from "@/lib/openai/client";
 import { workloadOpenAIProviderOptions } from "@/lib/ai-models/workload-reasoning";
 import { quickScrapeWebsite } from "@/lib/webscraper";
 import { withRateLimit } from "@/lib/rate-limit";
 import { getWorkloadDefaultModelFromManifest } from "@/lib/ai-models/load-manifest";
 import { urlForLog } from "@/lib/utils/url-for-log";
-import { getOpenAIApiKey } from "@/lib/openai/client";
 
 export const maxDuration = 60;
 
