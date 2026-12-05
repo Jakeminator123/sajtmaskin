@@ -155,7 +155,7 @@ describe("BuilderHeader", () => {
     render(<BuilderHeader {...props()} />);
     openMoreMenu();
     fireEvent.keyDown(screen.getByRole("menuitem", { name: "Inställningar" }), { key: "ArrowRight" });
-    const item = screen.getByRole("menuitemcheckbox", { name: /Snabbare svar från Sajtagenten.*dubbelt tokenpris/ });
+    const item = screen.getByRole("menuitemcheckbox", { name: /Snabbare svar från Alina.*dubbelt tokenpris/ });
     expect(item.getAttribute("aria-checked")).toBe("false");
     fireEvent.keyDown(item, { key: "Enter" });
     expect(setEnabled).toHaveBeenCalledWith(true);
@@ -167,7 +167,7 @@ describe("BuilderHeader", () => {
     render(<BuilderHeader {...props()} />);
     openMoreMenu();
     fireEvent.keyDown(screen.getByRole("menuitem", { name: "Inställningar" }), { key: "ArrowRight" });
-    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Sajtagentens befogenheter" }), { key: "ArrowRight" });
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Alinas befogenheter" }), { key: "ArrowRight" });
     expect(screen.getByRole("menuitemcheckbox", { name: /Snabbändringar/ }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("menuitemcheckbox", { name: /Agerar direkt/ })).toBeTruthy();
     expect(screen.getByRole("menuitemcheckbox", { name: /Granskar sajten live/ })).toBeTruthy();

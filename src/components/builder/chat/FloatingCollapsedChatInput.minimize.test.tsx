@@ -137,7 +137,7 @@ describe("FloatingCollapsedChatInput — räknaren", () => {
     expect(screen.queryByTestId("chat-output-collapse-bar")).toBeNull();
   });
 
-  it("räknar Sajtagentens rader tillsammans med byggmotorns", () => {
+  it("räknar Alinas rader tillsammans med byggmotorns", () => {
     sajtagent.value = agentWith([agentRow("q1", "user"), agentRow("r1", "assistant")]);
     render(renderInput("chat_1", [builder("u1", "user"), builder("a1", "assistant")]));
     expect(screen.getByRole("button", { name: "Visa chatten (4 meddelanden)" })).toBeTruthy();

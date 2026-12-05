@@ -814,6 +814,36 @@ describe("fetchPreviewHostStatus version pinning (BUG-SWARM rank 1)", () => {
     });
   });
 
+  it("keeps base-seed metrics (warm baseline + delta install) instead of dropping them", async () => {
+    process.env.SAJTMASKIN_PREVIEW_HOST_BASE_URL = "https://preview-host.example.com";
+    stubStatus({
+      ok: true,
+      running: true,
+      previewSessionId: "ps_1",
+      previewUrl: "https://live.example",
+      versionId: "v3",
+      installMetrics: { installType: "base-seed", durationMs: 9_800, seededFrom: "warm", seedMethod: "hardlink" },
+    });
+
+    const result = await fetchPreviewHostStatus("ps_1", { expectedVersionId: "v3" });
+    expect(result?.installMetrics).toEqual({ installType: "base-seed", durationMs: 9_800, seededFrom: "warm" });
+  });
+
+  it("drops install metrics with an install type it does not know", async () => {
+    process.env.SAJTMASKIN_PREVIEW_HOST_BASE_URL = "https://preview-host.example.com";
+    stubStatus({
+      ok: true,
+      running: true,
+      previewSessionId: "ps_1",
+      previewUrl: "https://live.example",
+      versionId: "v3",
+      installMetrics: { installType: "teleport", durationMs: 1, seededFrom: null },
+    });
+
+    const result = await fetchPreviewHostStatus("ps_1", { expectedVersionId: "v3" });
+    expect(result?.installMetrics).toBeNull();
+  });
+
   it("surfaces the host install dependencyFingerprint", async () => {
     process.env.SAJTMASKIN_PREVIEW_HOST_BASE_URL = "https://preview-host.example.com";
     const fingerprint = "a".repeat(64);

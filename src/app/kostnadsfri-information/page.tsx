@@ -100,7 +100,7 @@ export default function KostnadsfriInformationPage() {
                 <ol className="list-decimal space-y-3 pl-5">
                   <li>Öppna er personliga länk och ange koden från mejlet.</li>
                   <li>Kontrollera verksamhetsuppgifterna och beskriv hemsidan ni vill skapa.</li>
-                  <li>Svara på Sajtagentens frågor eller hoppa över.</li>
+                  <li>Svara på Alinas frågor eller hoppa över.</li>
                   <li>
                     Logga in eller skapa ett konto. Först därefter byggs hemsidan. Svaren sparas
                     även om ni fortsätter med Google eller e-postverifiering.

@@ -1,3 +1,5 @@
+import { replaceRanges } from "./shared";
+
 export type ButtonLabelDraft = {
   label: string;
 };
@@ -74,19 +76,6 @@ function findButtonLabelMatches(content: string): ButtonLabelMatch[] {
   }
 
   return matches;
-}
-
-function replaceRanges(
-  content: string,
-  replacements: Array<{ start: number; end: number; value: string }>,
-): string {
-  return replacements
-    .sort((a, b) => b.start - a.start)
-    .reduce(
-      (next, replacement) =>
-        `${next.slice(0, replacement.start)}${replacement.value}${next.slice(replacement.end)}`,
-      content,
-    );
 }
 
 export function readButtonLabelsDraft(

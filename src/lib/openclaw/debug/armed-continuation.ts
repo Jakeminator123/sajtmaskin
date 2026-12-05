@@ -303,7 +303,7 @@ export function decideArmedContinuation(
     // The next auto-send can only appear once the woken answer is complete, so
     // the follow-through clock must not run while it is still being written.
     if (openClawStreaming) {
-      return { kind: "wait", reason: "Sajtagenten skriver sitt nästa steg." };
+      return { kind: "wait", reason: "Alina skriver sitt nästa steg." };
     }
     if (now - watch.resumedAt > CONTINUATION_RESUME_FOLLOWTHROUGH_MS) {
       return {
@@ -313,7 +313,7 @@ export function decideArmedContinuation(
         disarm: true,
       };
     }
-    return { kind: "wait", reason: "Väntar på Sajtagentens nästa steg." };
+    return { kind: "wait", reason: "Väntar på Alinas nästa steg." };
   }
 
   if (now - watch.startedAt > CONTINUATION_MAX_WAIT_MS) {
@@ -411,7 +411,7 @@ export function decideArmedContinuation(
   }
 
   if (openClawStreaming) {
-    return { kind: "wait", reason: "Sajtagenten svarar redan." };
+    return { kind: "wait", reason: "Alina svarar redan." };
   }
 
   // Everything above says the turn is done, but the fields were published a

@@ -39,6 +39,28 @@ export function applyBriefColorPalette(
   };
 }
 
+/**
+ * Project a picked look's font pair into the Deep Brief schema, so the brief's
+ * typography line can never name a different pair than the Locked Look block.
+ */
+export function applyBriefTypography(
+  brief: Record<string, unknown> | null,
+  fonts: { heading: string; body: string } | null,
+): Record<string, unknown> | null {
+  if (!brief || !fonts) return brief;
+  const visual = brief.visualDirection;
+  const visualDirection = visual && typeof visual === "object" && !Array.isArray(visual)
+    ? visual as Record<string, unknown>
+    : {};
+  return {
+    ...brief,
+    visualDirection: {
+      ...visualDirection,
+      typography: { headings: fonts.heading, body: fonts.body },
+    },
+  };
+}
+
 export type BriefBuildChoicesInput = Pick<InitBuildChoicesMeta, "heroChoice" | "variantId" | "dossierIds" | "excludedDossierIds" | "primaryDossierId"> & {
   buildIntent?: "website" | "app";
   scaffoldId?: string;

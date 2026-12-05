@@ -806,6 +806,7 @@ export async function runAutoFixSinglePass(
           const fontResult2 = fixFontImport(currentCode, file.path, {
             scaffoldId: context?.scaffoldId ?? null,
             variantId: context?.variantId ?? null,
+            lookFontPair: context?.lookFontPair,
           });
           if (fontResult2.fixed) {
             currentCode = fontResult2.code;

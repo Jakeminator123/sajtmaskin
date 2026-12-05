@@ -164,7 +164,8 @@ describe("decided generation input → finalize", () => {
   it.each(["chosen-variant", null])(
     "threads variant %j, empty routes and scaffold-less input into the real runner",
     async (variantId) => {
-      const input = decidedInput({ variantId });
+      const lookFontPair = { heading: "Playfair Display", body: "Inter" };
+      const input = decidedInput({ variantId, lookFontPair });
       const stop = new Error("captured before project checks and persistence");
       const autofix = vi.spyOn(prePhases, "runAutofixPrePhase");
       const prepare = vi.spyOn(fastPath, "runFinalizeFastPath").mockRejectedValueOnce(stop);
@@ -181,7 +182,7 @@ describe("decided generation input → finalize", () => {
           routePlan: { ...input.routePlan, routes: [{ path: "/stale", name: "Old", intent: "old", required: true }] },
           orchestrationStreamMeta: { selectedDossierIds: ["stripe-checkout"], variantId: "stale-variant" },
         })).rejects.toBe(stop);
-        expect(autofix).toHaveBeenCalledWith(expect.objectContaining({ variantId, selectedDossierIds: [] }));
+        expect(autofix).toHaveBeenCalledWith(expect.objectContaining({ variantId, lookFontPair, selectedDossierIds: [] }));
         const call = prepare.mock.calls.at(-1)?.[0];
         expect(call?.routePlan).toBe(input.routePlan);
         expect(call?.orchestrationContract).toBe(input.orchestrationContract);

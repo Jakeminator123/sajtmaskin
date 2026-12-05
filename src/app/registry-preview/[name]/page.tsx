@@ -9,7 +9,9 @@ import styles from "./registry-preview.module.css";
  * (`sajtmaskinPreviewFrameUrl`, `src/lib/sajtmaskin-registry/preview-url.ts`)
  * i en sandlådad iframe utan skript; sidan är därför en ren serverkomponent.
  * Rotlayoutens klientchrome (cookie-banner, Sajtagent) monteras först efter
- * hydrering och syns alltså inte i iframen.
+ * hydrering och syns alltså inte i iframen. Rotlayoutens `<noscript>`-ruta
+ * skulle däremot synas utan skript; `data-registry-preview` gömmer den
+ * (`globals.css`).
  */
 
 type RegistryPreviewPageProps = {
@@ -26,7 +28,7 @@ export default async function RegistryPreviewPage({ params }: RegistryPreviewPag
   const block = renderSajtmaskinPreviewFixture(name);
   if (!block) notFound();
   return (
-    <main id="main-content" className={styles.surface}>
+    <main id="main-content" className={styles.surface} data-registry-preview>
       {block}
     </main>
   );

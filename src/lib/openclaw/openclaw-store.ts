@@ -232,8 +232,8 @@ export const useOpenClawStore = create<OpenClawState>()((set) => ({
   isStreaming: false,
   scopeKey: "global",
   scopeRevision: 0,
-  // Text first: opening the chat must not synchronously load the D-ID SDK or
-  // start a video connection. The user can opt into the avatar from the panel.
+  // Text first: opening the chat must not start Alina's stage (talserver jobs)
+  // by itself. The user can opt into the avatar from the panel.
   avatarMode: false,
   panelPresentation: "bubble",
   debugEnabled: false,

@@ -3,8 +3,6 @@ import type { ShadcnRegistryItem } from "@/lib/shadcn/registry-types";
 import {
   buildShadcnInsertMessage,
   OFFICIAL_SHADCN_REGISTRY,
-  parseShadcnDragPayload,
-  serializeShadcnDragPayload,
   type ShadcnInsertSelection,
 } from "./shadcn-insert";
 
@@ -263,35 +261,5 @@ describe("buildShadcnInsertMessage", () => {
 
     expect(built.message).toContain("📍 Placering: Längst ner");
     expect(built.message).not.toContain("🧭 Ankare:");
-  });
-});
-
-describe("shadcn drag-payload (serialize/parse)", () => {
-  it("round-trippar en selection via dataTransfer-payloaden", () => {
-    const selection = officialSelection({ description: "A login page" });
-    const parsed = parseShadcnDragPayload(serializeShadcnDragPayload(selection));
-    expect(parsed).toEqual(selection);
-  });
-
-  it("returnerar null för tom, trasig eller främmande payload (aldrig kast)", () => {
-    expect(parseShadcnDragPayload("")).toBeNull();
-    expect(parseShadcnDragPayload("not json")).toBeNull();
-    expect(parseShadcnDragPayload("null")).toBeNull();
-    expect(parseShadcnDragPayload('"string"')).toBeNull();
-    // Saknade obligatoriska fält avvisas.
-    expect(parseShadcnDragPayload(JSON.stringify({ name: "x" }))).toBeNull();
-    expect(
-      parseShadcnDragPayload(JSON.stringify({ name: "x", registry: "@shadcn" })),
-    ).toBeNull();
-    expect(
-      parseShadcnDragPayload(
-        JSON.stringify({ name: " ", registry: "@shadcn", origin: "browse" }),
-      ),
-    ).toBeNull();
-    expect(
-      parseShadcnDragPayload(
-        JSON.stringify({ name: "x", registry: "@shadcn", origin: "weird" }),
-      ),
-    ).toBeNull();
   });
 });

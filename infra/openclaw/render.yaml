@@ -1,4 +1,4 @@
-# Standalone OpenClaw gateway (Sajtagenten) — deploy as its OWN Render
+# Standalone OpenClaw gateway (Alina) — deploy as its OWN Render
 # Web Service, separate from the Next.js app. The consuming app (Vercel)
 # talks to this service over HTTPS via OPENCLAW_GATEWAY_URL +
 # OPENCLAW_GATEWAY_TOKEN; the gateway is never part of the app deployment.

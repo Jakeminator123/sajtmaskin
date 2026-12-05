@@ -99,6 +99,8 @@ describe("components.json canonical registries", () => {
     "@tailark-oss": "https://oss.tailark.com/r/radix/{name}.json",
     // Fas 6: internal registry served by the app itself (src/app/r/[name]/route.ts).
     "@sajtmaskin": "https://sajtmaskin.vercel.app/r/{name}.json",
+  "@klarhimmel": "https://ui.klarhimmel.com/r/{name}.json",
+  "@weinc": "https://we.inc/r/{name}.json",
   };
 
   it("declares a registries map", () => {

@@ -17,6 +17,7 @@ import { createDirectModel, getTemperatureConfig } from "@/lib/builder/direct-mo
 import { workloadOpenAIProviderOptions } from "@/lib/ai-models/workload-reasoning";
 import { getWorkloadDefaultModelFromManifest } from "@/lib/ai-models/load-manifest";
 import { withRateLimit } from "@/lib/rate-limit";
+import { getOpenAIApiKey } from "@/lib/openai/client";
 
 // Allow 30 seconds for domain checks
 export const maxDuration = 30;
@@ -33,17 +34,13 @@ interface DomainSuggestion {
   tld: string;
 }
 
-function hasOpenAIApiKey(): boolean {
-  return Boolean(process.env.OPENAI_API_KEY?.trim());
-}
-
 // Generate domain suggestions using direct OpenAI API
 async function generateDomainNames(
   companyName: string,
   industry?: string,
   keywords?: string[],
 ): Promise<string[]> {
-  if (!hasOpenAIApiKey()) {
+  if (!getOpenAIApiKey()) {
     // Fallback: generate simple suggestions without AI
     const base = companyName
       .toLowerCase()

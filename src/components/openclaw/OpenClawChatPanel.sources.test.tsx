@@ -36,7 +36,7 @@ it("keeps attachments, page selections and late callbacks within their widget co
   const source = { url: "https://example.org/bilar", passage: "Bilar" };
   const switchChat = (id: string) => act(() => useOpenClawStore.getState().setScope("/builder::builder::" + id));
   const ask = (text: string) => {
-    const input = screen.getByPlaceholderText("Fråga Sajtagenten...");
+    const input = screen.getByPlaceholderText("Fråga Alina...");
     fireEvent.change(input, { target: { value: text } });
     fireEvent.keyDown(input, { key: "Enter" });
   };

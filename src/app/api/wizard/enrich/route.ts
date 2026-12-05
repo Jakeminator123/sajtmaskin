@@ -12,14 +12,7 @@
 import { resolveOwnEngineModelId } from "@/lib/models/catalog";
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
-import { generateText } from "ai";
-import { createDirectModel } from "@/lib/builder/direct-model";
 import { getWorkloadDefaultModelFromManifest } from "@/lib/ai-models/load-manifest";
-import {
-  workloadOpenAIProviderOptions,
-  workloadResponsesReasoning,
-} from "@/lib/ai-models/workload-reasoning";
-import OpenAI from "openai";
 import { z } from "zod";
 import { requireNotBot } from "@/lib/bot-protection";
 import { withRateLimit } from "@/lib/rate-limit";
@@ -29,6 +22,7 @@ import { authorizeWizardRun } from "@/lib/wizard/authorize-wizard-run";
 import { FEATURES, SECRETS } from "@/lib/config";
 import { withWizardRouteBudget } from "@/lib/wizard/route-budget";
 import { isWizardAbortError, raceWizardDeadline } from "@/lib/wizard/route-deadline";
+import { runWizardJsonCall } from "@/lib/wizard/structured-llm";
 
 export const runtime = "nodejs";
 /** Keep as a numeric literal — Next bakes `maxDuration` at build time. Do not raise without p95/p99. */
@@ -467,63 +461,22 @@ ${suggestionRule}
 - Allt på svenska
 - Bara JSON, inget annat`;
 
-          let normalized: EnrichResponse;
           stages.mark("llm");
 
-          if (FEATURES.useResponsesApi) {
-            const openai = new OpenAI({ apiKey: SECRETS.openaiApiKey });
-
-            const response = await raceWizardDeadline(deadline.signal, () =>
-              openai.responses.create(
-                {
-                  model: RESPONSES_MODEL,
-                  max_output_tokens: 8_192,
-                  ...workloadResponsesReasoning(WIZARD_WORKLOAD_ID, RESPONSES_MODEL),
-                  instructions: prompt,
-                  input: "Generera svaret baserat på instruktionerna.",
-                  text: {
-                    format: {
-                      type: "json_schema",
-                      name: "wizard_enrich",
-                      schema: ENRICH_JSON_SCHEMA,
-                      strict: true,
-                    },
-                  },
-                  store: false,
-                },
-                { signal: deadline.signal },
-              ),
-            );
-
-            const rawParsed = JSON.parse(response.output_text);
-            normalized = normalizeResponse(rawParsed);
-            debugLog("WIZARD", "Responses API enrich completed", { model: RESPONSES_MODEL });
-          } else {
-            const result = await raceWizardDeadline(deadline.signal, () =>
-              generateText({
-                model: createDirectModel(ENRICH_MODEL),
-                prompt,
-                maxRetries: 1,
-                maxOutputTokens: 8_192,
-                abortSignal: deadline.signal,
-                ...workloadOpenAIProviderOptions(WIZARD_WORKLOAD_ID, ENRICH_MODEL),
-              }),
-            );
-
-            let parsedResponse: unknown = {};
-
-            try {
-              const text = result.text?.trim() || "";
-              const jsonMatch = text.match(/\{[\s\S]*\}/);
-              if (jsonMatch) {
-                parsedResponse = JSON.parse(jsonMatch[0]);
-              }
-            } catch {
-              debugLog("WIZARD", "Failed to parse enrich JSON, using empty response");
-            }
-
-            normalized = normalizeResponse(parsedResponse);
-          }
+          const rawParsed = await runWizardJsonCall({
+            label: "enrich",
+            workloadId: WIZARD_WORKLOAD_ID,
+            signal: deadline.signal,
+            responses: {
+              model: RESPONSES_MODEL,
+              instructions: prompt,
+              input: "Generera svaret baserat på instruktionerna.",
+              schemaName: "wizard_enrich",
+              schema: ENRICH_JSON_SCHEMA,
+            },
+            fallback: { model: ENRICH_MODEL, prompt: prompt },
+          });
+          const normalized: EnrichResponse = normalizeResponse(rawParsed);
           const responsePayload = {
             questions: normalized.questions || [],
             suggestions: normalized.suggestions || [],

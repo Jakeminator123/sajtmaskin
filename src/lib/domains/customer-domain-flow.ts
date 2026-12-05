@@ -47,8 +47,6 @@ import { getVercelToken } from "@/lib/vercel";
 const HTTPS_TIMEOUT_MS = 8_000;
 const HTTPS_MAX_REDIRECTS = 3;
 
-export type { CustomerDomainSnapshot, HostCheck };
-
 export type FlowFailure = {
   ok: false;
   status: number;

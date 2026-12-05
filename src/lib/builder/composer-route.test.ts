@@ -924,13 +924,13 @@ describe("describeComposerDecision", () => {
 
   // Oberoende granskning av #1760: när agenten får agera på turen får
   // etiketten inte lova «ändrar inget» strax innan ett bygge startar.
-  it("lovar inte «ändrar inget» när Sajtagenten får agera på turen", () => {
+  it("lovar inte «ändrar inget» när Alina får agera på turen", () => {
     const polite = "Kan du lägga till en karta på kontaktsidan?";
     const decision = resolveComposerDecision({ ...base, text: polite });
     expect(decision.route).toBe("agent");
     const acting = describeComposerDecision(decision, { mode: "auto", hasChat: true, agentCanAct: true });
-    expect(acting).toMatchObject({ tone: "agent", label: "Till Sajtagenten – kan ändra sajten" });
-    expect(acting.hint).toContain("gör den ändringen direkt");
+    expect(acting).toMatchObject({ tone: "agent", label: "Till Alina – kan ändra sajten" });
+    expect(acting.hint).toContain("gör hon ändringen direkt");
     expect(acting.label).not.toContain("ändrar inget");
 
     // Utan befogenhet eller medgivande är beskedet det gamla och sant.

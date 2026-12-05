@@ -49,7 +49,7 @@ export const categories = [
     label: "Analysera sajt",
     icon: FileSearch,
     description: "Utgå från er nuvarande sida",
-    placeholder: "Klistra in din webbadress här, t.ex. https://mittforetag.se",
+    placeholder: "Klistra in din webbadress här, t.ex. mittforetag.se",
   },
 ]
 

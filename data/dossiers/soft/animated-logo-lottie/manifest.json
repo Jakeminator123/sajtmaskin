@@ -1,0 +1,40 @@
+{
+  "$schema": "../../../../docs/schemas/strict/dossier.schema.json",
+  "id": "animated-logo-lottie",
+  "label": "Animerad logotyp — Lottie",
+  "capability": "animated-logo",
+  "codeFidelity": "rewritable",
+  "complexity": "simple",
+  "defaultForCapability": false,
+  "relevanceKeywords": [
+    "lottie",
+    "dotlottie",
+    "lottiefiles",
+    "lottie-animation",
+    "lottie-fil",
+    "lottie-logga",
+    "lottie-logotyp",
+    "lottieanimation"
+  ],
+  "summary": "Plays the customer's own Lottie logo (.lottie or Lottie .json) with @lottiefiles/dotlottie-react. Fixed size so the header never shifts, plays once by default, and falls back to the still logo for reduced motion and when the file or the WASM player cannot load. Only when the customer supplies a Lottie file or explicitly asks for Lottie.",
+  "summarySv": "Spelar upp er egen Lottie-animation som logotyp. Visar den vanliga logotypen för besökare som har valt minskad rörelse och om animationen inte kan laddas. Välj det när ni har en färdig Lottie-fil.",
+  "envVars": [],
+  "dependencies": [
+    "@lottiefiles/dotlottie-react"
+  ],
+  "files": [
+    {
+      "path": "components/animated-logo-lottie.tsx",
+      "role": "client"
+    }
+  ],
+  "exposes": [
+    {
+      "name": "AnimatedLogoLottie",
+      "type": "component",
+      "import": "@/components/animated-logo-lottie"
+    }
+  ],
+  "lastVerified": "2026-12-03",
+  "sourceRepoUrl": "https://github.com/LottieFiles/dotlottie-web"
+}

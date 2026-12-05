@@ -14,6 +14,10 @@
     "maxPerGeneration": 3,
     "sectionMappings": {
       "hero": ["hero1", "hero3", "hero5", "hero6", "hero7", "hero8"],
+      "before-after": ["compare11", "compare-products4", "compare-products6"],
+      "timeline": ["timeline1", "timeline2"],
+      "cookie-banner": ["cookie-banner1"],
+      "cart": ["shopping-cart1"],
       "features": ["feature1", "feature3", "feature4", "feature5", "feature6", "feature7", "feature8"],
       "pricing": ["pricing1", "pricing2", "pricing3", "pricing4", "pricing5"],
       "testimonials": ["testimonial1", "testimonial2", "testimonial3", "testimonial4", "testimonial6"],
@@ -108,6 +112,66 @@
       "pricing-section": { "material": { "media": "none", "mobile": "single-column" } },
       "faq-accordion": { "material": { "media": "none", "textSpace": "long", "mobile": "single-column" } },
       "restaurant-menu-list": { "material": { "media": "none", "density": "compact", "mobile": "single-column" } }
+    }
+  },
+  {
+    "namespace": "@klarhimmel",
+    "label": "Klarhimmel",
+    "description": "Small-business sections on one design system: booking, galleries, team, contact, price lists, FAQ (React 19, Tailwind 4). Preview only until the licence is read.",
+    "license": {
+      "id": "unknown",
+      "status": "unverified",
+      "note": "Registry description says free; no LICENSE read. shadcn registries.json 2026-12-03: healthy, 467 items."
+    },
+    "availability": "preview-only",
+    "url": "https://ui.klarhimmel.com/r/{name}.json",
+    "index": { "url": "https://ui.klarhimmel.com/r/registry.json", "format": "shadcn-registry" },
+    "source": "http",
+    "install": "reference",
+    "surfaces": ["propose", "resolver", "insert"],
+    "previewImages": false,
+    "maxPerGeneration": 2,
+    "sectionMappings": {
+      "booking": ["contact-booking"],
+      "contact": ["contact-booking"],
+      "gallery": ["gallery-grid", "gallery-masonry", "gallery-mosaic", "gallery-strip", "gallery-thumbs"],
+      "content": ["case-study-before-after"]
+    },
+    "items": {
+      "contact-booking": { "description": "Contact section with a booking request, for appointments (boka tid, tidsbokning)." },
+      "gallery-grid": { "description": "Image gallery in an even grid.", "material": { "media": "image" } },
+      "gallery-masonry": { "description": "Image gallery in a masonry layout with mixed heights.", "material": { "media": "image" } },
+      "gallery-mosaic": { "description": "Image gallery as a mosaic of large and small tiles.", "material": { "media": "image" } },
+      "gallery-strip": { "description": "Image gallery as a horizontal strip.", "material": { "media": "image", "mobile": "horizontal-scroll" } },
+      "gallery-thumbs": { "description": "Image gallery with a main image and thumbnails.", "material": { "media": "image" } },
+      "case-study-before-after": { "description": "Case study with a before and after comparison (före och efter).", "material": { "media": "image" } }
+    }
+  },
+  {
+    "namespace": "@weinc",
+    "label": "WeInc",
+    "description": "Sections and page blocks for landing pages and small business sites, including bakery and café menus, booking steps and captioned galleries. Preview only until the licence file and a dry-run are checked.",
+    "license": {
+      "id": "MIT",
+      "status": "claimed",
+      "note": "MIT per the registry's own description; LICENSE file not read. shadcn registries.json 2026-12-03: healthy, 746 items."
+    },
+    "availability": "preview-only",
+    "url": "https://we.inc/r/{name}.json",
+    "index": { "url": "https://we.inc/r/registry.json", "format": "shadcn-registry" },
+    "source": "http",
+    "install": "reference",
+    "surfaces": ["propose", "resolver", "insert"],
+    "previewImages": false,
+    "maxPerGeneration": 2,
+    "sectionMappings": {
+      "menu": ["chalkboard-cafe-menu-where-a-felt-eraser-wipes-the-prices-and-chalk-writes-new-ones"]
+    },
+    "items": {
+      "chalkboard-cafe-menu-where-a-felt-eraser-wipes-the-prices-and-chalk-writes-new-ones": {
+        "description": "Café menu styled as a chalkboard. Suits a bakery or café (bageri, kafé, fika, konditori).",
+        "material": { "media": "none", "density": "compact", "mobile": "single-column" }
+      }
     }
   }
 ]

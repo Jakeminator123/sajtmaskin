@@ -38,7 +38,7 @@ for agent_id in sajtagenten sajtagenten-balanced sajtagenten-fast; do
   mkdir -p "$agent_dir"
   cp "$SEED_DIR/IDENTITY.md" "$agent_dir/IDENTITY.md"
 done
-echo "[entrypoint] IDENTITY.md refreshed for all Sajtagenten model lanes"
+echo "[entrypoint] IDENTITY.md (Alina) refreshed for all sajtagenten model lanes"
 
 # Seeded workspace instructions are config-managed and refreshed on every boot.
 # Files created by the agent outside the seeded names remain on the persistent

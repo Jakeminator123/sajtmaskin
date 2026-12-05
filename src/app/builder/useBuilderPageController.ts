@@ -1059,7 +1059,6 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     handleGoHome: promptActions.handleGoHome,
 
     // Preview / version callbacks
-    handleClearPreview: builderCallbacks.handleClearPreview,
     handleFixPreview: builderCallbacks.handleFixPreview,
     handleRestartGeneration: builderCallbacks.handleRestartGeneration,
     handleVersionSelect: builderCallbacks.handleVersionSelect,

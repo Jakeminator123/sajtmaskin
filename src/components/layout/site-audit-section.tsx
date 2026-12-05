@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth/auth-store";
 import { AUDIT_TIER_COPY } from "@/lib/audit/audit-tier";
 import { usePublicPricing } from "@/lib/credits/use-public-pricing";
 import type { AuditMode, AuditResult } from "@/types/audit";
+import { parseWebsiteInputUrl } from "@/lib/website-input-url";
 import {
   Dialog,
   DialogContent,
@@ -108,16 +109,15 @@ export function SiteAuditSection({
       return;
     }
 
-    // Validate URL
-    let normalizedUrl = currentUrl.trim();
-    if (!normalizedUrl) {
+    if (!currentUrl.trim()) {
       setError("Ange en URL för att analysera.");
       return;
     }
-
-    // Auto-add https if missing
-    if (!normalizedUrl.match(/^https?:\/\//i)) {
-      normalizedUrl = `https://${normalizedUrl}`;
+    // Same normalization as the server (adds https://, refuses other schemes).
+    const normalizedUrl = parseWebsiteInputUrl(currentUrl)?.href;
+    if (!normalizedUrl) {
+      setError("Det där ser inte ut som en webbadress. Exempel: exempel.se");
+      return;
     }
 
     setIsLoading(true);
@@ -202,6 +202,8 @@ export function SiteAuditSection({
                 id="audit-url"
                 name="auditUrl"
                 type="text"
+                inputMode="url"
+                autoCapitalize="none"
                 value={currentUrl}
                 onChange={(e) => setUrlValue(e.target.value)}
                 placeholder="exempel.se eller https://exempel.se"

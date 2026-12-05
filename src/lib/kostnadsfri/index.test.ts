@@ -82,13 +82,13 @@ describe("extractCompanyData", () => {
   it("behåller de normaliserade projektionerna", () => {
     const data = extractCompanyData(
       page({
-        openclaw: { roleLabel: "Sajtagenten" },
+        openclaw: { roleLabel: "Alina" },
         profile: { city: "Kista", orgNumber: "559599-5639", shareCapital: "25.000 SEK" },
       }),
     );
 
     expect(data.profile).toEqual({ city: "Kista", orgNumber: "559599-5639" });
-    expect(data.openclawConfig?.roleLabel).toBe("Sajtagenten");
+    expect(data.openclawConfig?.roleLabel).toBe("Alina");
     expect(data.companyName).toBe("Zax 2.0 AB");
   });
 

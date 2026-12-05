@@ -78,10 +78,6 @@ export function useBuilderCallbacks({
   setSelectedVersionId,
   setIsVersionPanelCollapsed,
 }: UseBuilderCallbacksArgs) {
-  const handleClearPreview = useCallback(() => {
-    setCurrentPreviewUrl(null);
-  }, [setCurrentPreviewUrl]);
-
   const handleFixPreview = useCallback(async () => {
     if (!chatId) {
       toast.error("Ingen chat att reparera ännu.");
@@ -186,7 +182,6 @@ export function useBuilderCallbacks({
   }, [setIsVersionPanelCollapsed]);
 
   return {
-    handleClearPreview,
     handleFixPreview,
     handleRestartGeneration,
     handleVersionSelect,

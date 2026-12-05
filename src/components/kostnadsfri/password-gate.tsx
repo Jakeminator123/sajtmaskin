@@ -134,7 +134,7 @@ export function PasswordGate({ slug, companyName, onSuccess }: PasswordGateProps
 
         {/* ── Password card ─────────────────────────────────── */}
         {/* z-[60] + top alignment for the same reason MiniWizard carries it:
-            the Sajtagenten teaser (OpenClawChat) is fixed at z-50 in the
+            the Alina teaser (OpenClawChat) is fixed at z-50 in the
             bottom-right corner and swallowed the click on "Kom igång" on a
             1280x800 viewport. Aligning the card to the top keeps them apart
             geometrically; the z-index guarantees the click on short screens. */}

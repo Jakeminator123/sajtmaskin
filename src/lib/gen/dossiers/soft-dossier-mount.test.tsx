@@ -70,6 +70,10 @@ const MOUNTED: Record<string, string> = {
   "data-table/components/data-table.tsx": "data-table-dossier.test.tsx",
   "motion-reveal/components/motion-primitives.tsx":
     "motion-reveal-dossier.test.tsx + motion-reveal-reduced-motion.test.tsx",
+  "animated-logo-svg/components/animated-logo.tsx": "animated-logo-dossier.test.tsx",
+  "animated-logo-lottie/components/animated-logo-lottie.tsx": "animated-logo-dossier.test.tsx",
+  "animated-logo-rive/components/animated-logo-rive.tsx": "animated-logo-dossier.test.tsx",
+  "cookie-consent/components/cookie-consent.tsx": "cookie-consent-dossier.test.tsx",
   "theme-toggle/components/theme-provider.tsx": "theme-toggle-dossier.test.tsx",
   "theme-toggle/components/theme-toggle.tsx": "theme-toggle-dossier.test.tsx",
   "scroll-story-orchestrator/components/scroll-story.tsx":

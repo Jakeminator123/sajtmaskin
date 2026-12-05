@@ -9,8 +9,6 @@ import {
 } from "@/lib/capture/pinned-fetch";
 import { isResolvedAddressPrivate } from "@/lib/ssrf-address";
 
-export { isResolvedAddressPrivate } from "@/lib/ssrf-address";
-
 const PREVIEW_ALLOWED_HOST_SUFFIXES = [".vusercontent.net"];
 const FETCH_TIMEOUT_MS = 15_000;
 
