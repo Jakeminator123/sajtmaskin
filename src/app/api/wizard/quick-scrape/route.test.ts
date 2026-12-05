@@ -104,12 +104,12 @@ describe("POST /api/wizard/quick-scrape", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ success: true, data });
-    expect(quickScrapeWebsite).toHaveBeenCalledWith("https://sajtstudio.se");
+    expect(quickScrapeWebsite).toHaveBeenCalledWith("https://sajtstudio.se/");
     expect(debugLog).toHaveBeenCalledWith(
       "WIZARD",
       "Quick scrape completed",
       expect.objectContaining({
-        url: "https://sajtstudio.se",
+        url: "https://sajtstudio.se/",
         title: "Sajtstudio",
         wordCount: 42,
         durationMs: expect.any(Number),
@@ -117,10 +117,41 @@ describe("POST /api/wizard/quick-scrape", () => {
     );
   });
 
+  it.each([
+    ["aftonbladet.se", "https://aftonbladet.se/"],
+    ["www.aftonbladet.se", "https://www.aftonbladet.se/"],
+    ["AFTONBLADET.SE/nyheter", "https://aftonbladet.se/nyheter"],
+    ["https://aftonbladet.se", "https://aftonbladet.se/"],
+  ])("scrapes %s as %s", async (input, expected) => {
+    quickScrapeWebsite.mockResolvedValue({ title: "Aftonbladet", wordCount: 1 });
+
+    const response = await POST(makeRequest({ url: input }));
+
+    expect(response.status).toBe(200);
+    expect(quickScrapeWebsite).toHaveBeenCalledWith(expected);
+  });
+
+  it.each([
+    "ftp://aftonbladet.se",
+    "javascript:alert(1)",
+    "user:pw@aftonbladet.se",
+    "https://user:pw@aftonbladet.se",
+    "localhost",
+    "localhost:3000",
+    "10.0.0.1",
+    "http://10.0.0.1/admin",
+  ])("refuses %s before scraping", async (input) => {
+    const response = await POST(makeRequest({ url: input }));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ success: false, error: "Invalid URL" });
+    expect(quickScrapeWebsite).not.toHaveBeenCalled();
+  });
+
   it("returns a stable failure envelope without exposing scraper details", async () => {
     quickScrapeWebsite.mockRejectedValue(new Error("connect ECONNREFUSED 10.0.0.5:443"));
 
-    const response = await POST(makeRequest({ url: "http://localhost" }));
+    const response = await POST(makeRequest({ url: "https://sajtstudio.se" }));
 
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({ success: false, error: "Website scrape failed" });

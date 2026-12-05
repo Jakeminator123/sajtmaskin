@@ -15,12 +15,14 @@ export {
   logQualityGateFailuresBestEffort,
   partitionServerVerifyFailures,
 } from "./server-verify/failures";
-export { runVersionPostchecks, triggerServerVerification, verifyVersionUnderLease,
+export {
+  runVersionPostchecks,
+  triggerServerVerification,
+  verifyVersionUnderLease,
   type VersionPostchecksInput,
-  type HeldVersionVerificationInput, type VersionVerificationOutcome } from "./server-verify/verify-run";
+  type VersionVerificationOutcome,
+} from "./server-verify/verify-run";
 export { runVersionQualityGateUnderLease } from "./server-verify/quality-gate-run";
 export {
   triggerBuildErrorRepair,
-  repairBuildErrorUnderLease,
-  type BuildErrorRepairOutcome,
 } from "./server-verify/build-error-trigger";

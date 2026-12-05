@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { createKeyer } from "../../../public/video/aida/presenter-v2/SCEN/keyer.js";
+import { createKeyer } from "../../../public/video/alina/presenter-v2/SCEN/keyer.js";
 
 it("removes weak green spill without making blonde hair, skin or navy fabric transparent", () => {
   const pixels = [

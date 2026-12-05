@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/auth/auth";
 import { readRequestJsonWithLimit } from "@/lib/api/read-limited-body";
 import OpenAI from "openai";
 import { FEATURES, SECRETS } from "@/lib/config";
+import { createOpenAIClient } from "@/lib/openai/client";
 import { withRateLimit } from "@/lib/rate-limit";
 import { getWorkloadDefaultModelFromManifest } from "@/lib/ai-models/load-manifest";
 import { workloadResponsesReasoning } from "@/lib/ai-models/workload-reasoning";
@@ -68,25 +69,6 @@ const TEXT_ANALYZE_SCHEMA = {
   required: ["summary", "suggestions"] as const,
   additionalProperties: false,
 };
-
-function getDirectApiKey(): string | null {
-  const key = process.env.OPENAI_API_KEY;
-  return key?.trim() || null;
-}
-
-type FallbackClientConfig = {
-  client: OpenAI;
-  modelId: string;
-};
-
-function createFallbackClientConfig(): FallbackClientConfig | null {
-  const directApiKey = getDirectApiKey();
-  if (!directApiKey) return null;
-  return {
-    client: new OpenAI({ apiKey: directApiKey }),
-    modelId: ANALYSIS_MODEL,
-  };
-}
 
 export async function POST(request: NextRequest) {
   return withRateLimit(request, "text:analyze", async () => {
@@ -209,7 +191,7 @@ ${truncatedContent}`;
       }
 
       // ── Fallback path: direct OpenAI Responses call ───────────────
-      const fallbackClient = createFallbackClientConfig();
+      const fallbackClient = createOpenAIClient();
       if (!fallbackClient) {
         return NextResponse.json({
           success: true,
@@ -218,11 +200,11 @@ ${truncatedContent}`;
         });
       }
 
-      const response = await fallbackClient.client.responses.create(
+      const response = await fallbackClient.responses.create(
         {
-          model: fallbackClient.modelId,
+          model: ANALYSIS_MODEL,
           max_output_tokens: MAX_OUTPUT_TOKENS,
-          ...workloadResponsesReasoning(TEXT_ANALYZE_WORKLOAD_ID, fallbackClient.modelId),
+          ...workloadResponsesReasoning(TEXT_ANALYZE_WORKLOAD_ID, ANALYSIS_MODEL),
           instructions,
           input: `${inputText}
 

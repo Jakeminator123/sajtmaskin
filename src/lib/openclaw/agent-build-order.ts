@@ -138,6 +138,6 @@ export function hasAgentBuildOrderPart(
 /** Only the coding prompt sees these suggestions. They cannot select or approve a provider. */
 export function appendAgentBuildReferences(prompt: string, order: AgentBuildOrder | null): string {
   if (!order?.references) return prompt;
-  return [prompt, "", "Sajtagentens föreslagna kodreferenser (kontrollera mot vald variant, register och befintliga filer):",
+  return [prompt, "", "Alinas föreslagna kodreferenser (kontrollera mot vald variant, register och befintliga filer):",
     JSON.stringify(order.references)].join("\n");
 }

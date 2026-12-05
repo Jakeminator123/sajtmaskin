@@ -184,14 +184,6 @@ export function installDefaultSubscribers(): void {
   });
 }
 
-/**
- * Test helper — allow re-installing the defaults inside a vi.resetModules()
- * block.
- */
-export function __resetSubscribersForTests(): void {
-  defaultsInstalled = false;
-}
-
 // Auto-install during module load. Safe because:
 //   1. `installDefaultSubscribers` is idempotent.
 //   2. The only side-effect is `subscribe(fn)` which is a pure map-add.

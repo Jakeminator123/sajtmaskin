@@ -1175,7 +1175,7 @@ function OpenClawStartBugHuntCard({
   if (!armedAutonomyGranted) {
     return (
       <OpenClawPowerOffNotice>
-        Sajtagenten får inte agera direkt just nu. Tryck in sköldknappen i chattens topprad och
+        Alina får inte agera direkt just nu. Tryck in sköldknappen i chattens topprad och
         kryssa i &quot;Agerar direkt&quot; om du vill tillåta det.
       </OpenClawPowerOffNotice>
     );

@@ -13,7 +13,7 @@ import imageio_ffmpeg
 import numpy as np
 from PIL import Image, ImageChops, ImageFilter
 
-TAL = Path(__file__).resolve().parents[2] / "public/video/aida/presenter-v2/TAL"
+TAL = Path(__file__).resolve().parents[2] / "public/video/alina/presenter-v2/TAL"
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 FACE = (402, 186, 686, 550)
 FACE_SIZE = (FACE[2] - FACE[0], FACE[3] - FACE[1])

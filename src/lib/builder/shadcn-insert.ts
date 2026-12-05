@@ -49,7 +49,7 @@ export type ShadcnInsertSelection = {
   /** Var valet gjordes. Styr inte prompt-innehållet — bara telemetri/copy. */
   origin: "browse";
   /**
-   * Placeringsankare från drag-and-drop eller klick-placeringsläge mot previewn
+   * Placeringsankare från klick-placeringsläget mot previewn
    * (`nearestInsertionPoint` / `handlePlacementClick`): t.ex. `top`, `bottom`,
    * `after-hero`. Saknas → prompten får dagens default ("Längst ner").
    */
@@ -101,40 +101,6 @@ export type ShadcnPlacementPicker = (
 export type ShadcnInsertHandler = (
   selection: ShadcnInsertSelection,
 ) => Promise<SendMessageOutcome>;
-
-// ============================================================================
-// DRAG-AND-DROP (Bläddra-/Beskriv-kort → preview-overlay)
-// ============================================================================
-
-/**
- * DataTransfer-MIME för registry-kort som dras till Composer-overlayn.
- * Payloaden är en JSON-serialiserad {@link ShadcnInsertSelection} utan
- * placeringsfält (placering räknas ut vid drop).
- */
-export const SHADCN_ITEM_DND_TYPE = "application/x-sajtmaskin-shadcn-item";
-
-/** Serialisera kortets metadata för `dataTransfer.setData`. */
-export function serializeShadcnDragPayload(selection: ShadcnInsertSelection): string {
-  return JSON.stringify(selection);
-}
-
-/**
- * Parse:a drop-payloaden. Returnerar null för tom/trasig data (t.ex. en drag
- * från en annan källa) — droppen ska då ignoreras, aldrig kasta.
- */
-export function parseShadcnDragPayload(raw: string): ShadcnInsertSelection | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<ShadcnInsertSelection> | null;
-    if (!parsed || typeof parsed !== "object") return null;
-    if (typeof parsed.name !== "string" || !parsed.name.trim()) return null;
-    if (typeof parsed.registry !== "string" || !parsed.registry.trim()) return null;
-    if (parsed.origin !== "browse") return null;
-    return parsed as ShadcnInsertSelection;
-  } catch {
-    return null;
-  }
-}
 
 export type ShadcnInsertDeps = {
   /** Injicerbar för test — default är den befintliga registry-item-fetchen. */
@@ -203,7 +169,7 @@ export async function buildShadcnInsertMessage(
       registryDependencies: selection.registryDependencies,
       addCommand: selection.addCommand,
       registryItem,
-      // Drag-and-drop-placering (om satt): samma placement-kuvert som
+      // Klickplacering (om satt): samma placement-kuvert som
       // Composer-blockens AI-fallback. Klick-insättning lämnar fälten tomma
       // → oförändrad default-copy.
       placement: selection.placement,

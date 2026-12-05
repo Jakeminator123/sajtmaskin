@@ -155,10 +155,12 @@ export function StepResearch({
           {inspirationSites.map((site, index) => (
             <input
               key={index}
-              type="url"
+              type="text"
+              inputMode="url"
+              autoCapitalize="none"
               value={site}
               onChange={(e) => updateInspirationSite(index, e.target.value)}
-              placeholder={`https://inspiration-${index + 1}.se`}
+              placeholder={`inspiration-${index + 1}.se`}
               className={INPUT_CLASS}
             />
           ))}

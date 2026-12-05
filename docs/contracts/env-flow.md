@@ -93,12 +93,12 @@ the filter. A plain landing page therefore no longer boots with the full
 (`scopePlaceholdersToFiles` omitted) keep the full catalogs, and the
 `project-preview`/`user`/`generated` layers are never filtered.
 
-**F2 dossier-mock-seed (design only):** on top of the layers above, F2 seeds a
+**F2 dossier env stub seed (design only):** on top of the layers above, F2 seeds a
 deterministic stub (`dossierMockPreviewEnvValue` → `<key>_placeholder_preview_not_real`)
 for every selected dossier env key still unset after the real layers — even keys
 the placeholder catalog does not cover (for example `EMAIL_FROM`,
-`CONTACT_EMAIL_TO` and `MAILCHIMP_*`) — so each dossier renders its demo/mock surface in
-the preview. It reuses the `tier3-stub` provenance on purpose (identical
+`CONTACT_EMAIL_TO` and `MAILCHIMP_*`) — so each dossier renders its key-less
+fallback (the manifest's `demoDescription`) in the preview. It reuses the `tier3-stub` provenance on purpose (identical
 lifecycle: F2-only, stripped in F3), is never run in F3, never persisted to
 `projectEnvVars`, and never reaches a deploy. The stub vocabulary matches
 [`stub-env-filter.ts`](../../src/lib/integrations/stub-env-filter.ts) so it is
@@ -106,8 +106,8 @@ never read as evidence of a configured integration. A real user/generated value
 always wins. The key LIST (not the stub values) is persisted per version in
 `engine_versions.selected_dossier_env_keys`, so a preview force-restart
 (`POST /preview-session`) and the quick-edit preview fallback rebuild the same
-mock-seeded `.env.local` as the first post-finalize boot instead of silently
-dropping demo mode.
+stub-seeded `.env.local` as the first post-finalize boot instead of silently
+dropping the demo.
 
 ## F2 vs F3 — the one rule that matters
 
@@ -137,18 +137,19 @@ while `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` is harmless. The `.txt` fragment
 files are organized to match the set in `placeholder-harmless.ts` and are kept
 honest by `src/lib/integrations/placeholder-harmless.parity.test.ts`.
 
-## Demo/mock-läge (F2) och ärlig publiceringsgrind
+## Demo utan nycklar (F2) och ärlig publiceringsgrind
 
 F2 ska rendera en trovärdig demo utan riktiga nycklar; F3-publicering ska bara
 blockera på det som verkligen kräver en riktig integration.
 
-- **Demo i F2:** varje hard-dossier har ett effektivt `mock`-läge
-  (`canned`/`seed`/`success`/`visual`/`none`; utelämnat = `none`, se
-  [`dossier-system.md`](dossier-system.md)) som driver dossierns egen
-  degraderingskod. För dossiers med env-kontrakt kombineras det med F2-mock-
-  seeden ovan så preview-ytan renderar när nyckeln saknas **eller** är en stub.
-  Nyckelfria dossiers, som analytics, använder sitt effektiva läge utan att
-  hitta på ett env-krav.
+- **Demo i F2:** en hard-dossiers egen kod avgör vad som händer utan nyckel.
+  Manifestets `demoDescription` beskriver det i svensk fritext (krävs när
+  dossiern deklarerar env-nycklar, se
+  [`dossier-system.md`](dossier-system.md)) och styr ingen runtime-logik. För
+  dossiers med env-kontrakt kombineras fallbacken med F2-stubseeden ovan så
+  preview-ytan renderar när nyckeln saknas **eller** är en stub. Nyckelfria
+  dossiers, som analytics, behöver ingen beskrivning och inget påhittat
+  env-krav.
 - **Enforcement styr blockering, inte "finns nyckeln i `env.example`".**
   `buildBlockingKeys` (`src/lib/projects/project-env-resolver.ts`) = de build-enforced
   nycklar som saknar både ett riktigt projektvärde och en godkänd

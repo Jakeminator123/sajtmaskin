@@ -31,7 +31,6 @@ export type ProductPostcheckVerdict = (typeof PRODUCT_POSTCHECK_VERDICTS)[number
 
 export const PRODUCT_POSTCHECK_SUMMARY_CATEGORY = "product_postcheck.summary";
 export const PRODUCT_POSTCHECK_SKIPPED_CATEGORY = "product_postcheck.skipped";
-export const PRODUCT_POSTCHECK_VERDICT_META_KEY = "verdict";
 
 const F3_RELEASE_VERDICTS: ReadonlySet<ProductPostcheckVerdict> = new Set([
   "passed",

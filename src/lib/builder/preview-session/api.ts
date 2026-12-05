@@ -1,6 +1,5 @@
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import type {
-  PreviewDestroyApiJson,
   PreviewHibernateApiJson,
   PreviewHeartbeatApiJson,
   PreviewStatusApiJson,
@@ -79,33 +78,6 @@ export async function postPreviewHibernate(params: {
     });
     try {
       return (await res.json()) as PreviewHibernateApiJson;
-    } catch {
-      return null;
-    }
-  } catch {
-    return null;
-  }
-}
-
-/** Browser `fetch` mot preview-destroy; returnerar parsad kropp eller null. */
-export async function postPreviewDestroy(params: {
-  chatId: string;
-  versionId: string;
-  previewSessionId?: string | null;
-}): Promise<PreviewDestroyApiJson | null> {
-  try {
-    const res = await fetch(`${engineChatBaseUrl(params.chatId)}/preview-destroy`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        versionId: params.versionId,
-        ...(params.previewSessionId?.trim()
-          ? { previewSessionId: params.previewSessionId.trim() }
-          : {}),
-      }),
-    });
-    try {
-      return (await res.json()) as PreviewDestroyApiJson;
     } catch {
       return null;
     }

@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 
 import type { OrchestrationBase } from "./orchestrate";
 import type { BuildSpec } from "./build-spec";
+import type { LookFontPair } from "@/lib/builder/design-looks";
 import type { RequestAttachment } from "./request-metadata";
 import type { DynamicContextBlockTrace, DynamicContextPruning } from "./system-prompt";
 import { buildPromptSizeMetrics, type PromptSizeMetrics } from "./prompt-size-metrics";
@@ -77,6 +78,8 @@ export interface GenerationInputPackage extends OrchestrationBase {
   promptSize: PromptSizeMetrics;
   /** Chosen scaffold variant for this generation. */
   variantId: string | null;
+  /** Init look typography. Null defers to the customer's explicit type choice. */
+  lookFontPair?: LookFontPair | null;
   /** Why the final variant won, including the preliminary init hint. */
   variantSelection: import("./scaffold-variants").VariantSelection;
   /** The one complete-project Blob reference selected for the variant. */
@@ -107,6 +110,7 @@ export type GenerationFinalizeInput = Pick<
   | "confirmedHeroOrder"
   | "acceptedRegistryBlock"
   | "variantId"
+  | "lookFontPair"
   | "dossierSelection"
   | "preGenerationContracts"
   | "customerIntent"
@@ -138,6 +142,7 @@ export function computeLineageHash(pkg: {
   themeColors?: unknown;
   designReferences?: unknown;
   variantId?: string | null;
+  lookFontPair?: LookFontPair | null;
   variantTemplateId?: string | null;
   uiRecipeCandidates?: unknown;
   importedRepoMode?: boolean;
@@ -157,6 +162,7 @@ export function computeLineageHash(pkg: {
   h.update(JSON.stringify(pkg.themeColors ?? null));
   h.update(JSON.stringify(pkg.designReferences ?? null));
   h.update(pkg.variantId ?? "");
+  if (pkg.lookFontPair !== undefined) h.update(JSON.stringify(pkg.lookFontPair));
   h.update(pkg.variantTemplateId ?? "");
   if (pkg.uiRecipeCandidates) h.update(JSON.stringify(pkg.uiRecipeCandidates));
   h.update(pkg.importedRepoMode ? "imported-repo" : "standard-project");
@@ -191,6 +197,7 @@ export function serializePackageForDump(pkg: GenerationInputPackage): Record<str
     dynamicContextBlocks: pkg.dynamicContextBlocks,
     promptSize: pkg.promptSize,
     variantId: pkg.variantId,
+    lookFontPair: pkg.lookFontPair,
     variantSelection: pkg.variantSelection,
     variantTemplateId: pkg.variantTemplateId,
     sources: pkg.sources,

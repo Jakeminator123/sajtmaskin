@@ -69,9 +69,7 @@ export type ProductPostcheckWarningCode =
 
 // Re-export so existing verify/postcheck callers keep a stable import path.
 export {
-  classifyPreviewPageProbe,
   isPreviewHostBootPage,
-  type PreviewHostBootPageProbe,
 } from "@/lib/capture/preview-boot-page";
 
 export type ProductPostcheckSkipReason =

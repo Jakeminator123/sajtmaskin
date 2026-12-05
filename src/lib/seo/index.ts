@@ -26,16 +26,10 @@ import { improveSeoCopyWithLlm } from "./llm-copy";
 import type { SeoImprovement, SeoPublishReport } from "./types";
 import { countParseErrors, isGuardablePath } from "@/lib/gen/autofix/rules/import-binding-ast";
 
-export { auditProjectSeo, scoreFromFindings, PLACEHOLDER_SITE_URL } from "./audit";
-export { applyDeterministicSeoImprovements } from "./improve";
-export { improveSeoCopyWithLlm } from "./llm-copy";
+export { PLACEHOLDER_SITE_URL } from "./audit";
 export type {
-  SeoAuditResult,
   SeoFinding,
-  SeoFindingId,
-  SeoImprovement,
   SeoPublishReport,
-  SeoSeverity,
 } from "./types";
 
 export interface SeoPublishPassOptions {

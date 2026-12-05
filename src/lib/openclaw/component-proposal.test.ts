@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  COMPONENT_PROPOSAL_NAMESPACES,
   componentProposalSchema,
   parseProposeComponentsAction,
   registryReferenceCustomerOrder,
@@ -222,8 +221,28 @@ describe("reference order text", () => {
       "Använd blocket som förlaga: behåll sajtens typografi, palett och befintliga fakta, och lämna resten av sidan orörd.",
     );
   });
+});
 
-  it("keeps the allowed registries explicit", () => {
-    expect(COMPONENT_PROPOSAL_NAMESPACES).toEqual(["@sajtmaskin", "@shadcn", "@shadcnblocks", "@tailark-oss"]);
+describe("proposal registry IDs", () => {
+  it.each(["preview", "production"] as const)("uses the registries available in %s", async (environment) => {
+    vi.stubEnv("VERCEL_ENV", environment);
+    vi.resetModules();
+    try {
+      const { COMPONENT_PROPOSAL_NAMESPACES, componentIdSchema, componentNamespaceOf } =
+        await import("./registry-item-id");
+      const core = ["@sajtmaskin", "@shadcn", "@shadcnblocks", "@tailark-oss"];
+      const previewOnly = ["@klarhimmel", "@weinc"];
+      const allowed = environment === "preview" ? [...core, ...previewOnly] : core;
+      expect(COMPONENT_PROPOSAL_NAMESPACES).toEqual(allowed.sort());
+      for (const namespace of [...core, ...previewOnly, "@unknown"]) {
+        const id = `${namespace}/hero`;
+        expect(componentIdSchema.safeParse(id).success).toBe(allowed.includes(namespace));
+        expect(componentNamespaceOf(id)).toBe(allowed.includes(namespace) ? namespace : null);
+      }
+      expect(componentIdSchema.safeParse(`@shadcn/${"a".repeat(201)}`).success).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 });

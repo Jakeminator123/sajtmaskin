@@ -2374,7 +2374,7 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     );
   });
 
-  it("keeps the scaffold on a factual Sajtagent order that preserves design", async () => {
+  it("keeps the scaffold on a factual Alina order that preserves design", async () => {
     const { sendMessageSchema } = await vi.importActual<typeof import("@/lib/validations/chat-schemas")>("@/lib/validations/chat-schemas");
     sendMessageSchemaSafeParse.mockImplementationOnce((payload) => sendMessageSchema.safeParse(payload));
     getEngineChatByIdForRequest.mockResolvedValueOnce({

@@ -4,7 +4,7 @@ import { OpenClawChatLazy } from "./OpenClawChatLazy";
 
 vi.mock("next/navigation", () => ({ usePathname: vi.fn() }));
 
-describe("global Sajtagent", () => {
+describe("global Alina", () => {
   it.each(["/demo", "/demo/builder", "/builder-lab", "/atlas/chatt", "/rosa"])("lämnar %s åt den simulerade agenten", (path) => {
     vi.mocked(usePathname).mockReturnValue(path);
     expect(OpenClawChatLazy()).toBeNull();

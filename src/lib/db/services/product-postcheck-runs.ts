@@ -109,10 +109,6 @@ export function normalizeProductPostcheckClaimKey(
   };
 }
 
-export function productPostcheckClaimExpiresAt(from: Date = new Date()): Date {
-  return new Date(from.getTime() + PRODUCT_POSTCHECK_CLAIM_LEASE_MS);
-}
-
 export function isProductPostcheckClaimExpired(
   expiresAt: Date | string,
   now: Date = new Date(),

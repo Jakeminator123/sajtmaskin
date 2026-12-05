@@ -37,7 +37,6 @@ export const ReviewDecisionSchema = z.object({
 });
 
 export type ReviewVerdict = z.infer<typeof ReviewVerdictSchema>;
-export type ReviewIssue = z.infer<typeof ReviewIssueSchema>;
 export type ReviewDecision = z.infer<typeof ReviewDecisionSchema>;
 
 export const PilotReviewAssessmentSchema = z.object({

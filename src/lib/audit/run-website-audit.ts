@@ -30,8 +30,6 @@ import {
   messageLooksLikeHttp5xx,
 } from "@/app/api/audit/modules/analysis";
 
-export type { AuditPromptKind };
-
 export type RunWebsiteAuditSuccess = {
   ok: true;
   result: AuditResult;

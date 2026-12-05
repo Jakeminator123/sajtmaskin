@@ -6,5 +6,3 @@ export const AUDIT_ADVANCED_ONLY_FIELDS = [
   "competitive_landscape",
   "competitor_insights",
 ] as const;
-
-export type AuditAdvancedOnlyField = (typeof AUDIT_ADVANCED_ONLY_FIELDS)[number];
