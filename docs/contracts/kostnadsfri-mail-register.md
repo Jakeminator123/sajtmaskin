@@ -83,6 +83,32 @@ får inte gissas ur acceptansen. När de finns skrivs de i `deliveredAt` och
 
 ## Läsning
 
+### Svar från inkorgen och leveransbesked
+
+JakobScrapes inkorgsläsare läser one.com med IMAP i läsläge. Den matchar
+kampanjens Message-ID och mottagaradress. Ett vanligt svar, autosvar och
+ett maskinläsbart leveransbesked har olika betydelser. Ett SMTP-kvitto
+registrerar fortsatt tidpunkten när avsändarens server accepterade utskicket.
+
+`POST /api/kostnadsfri/mail-events/feedback` kräver registrets befintliga
+`x-api-key`. Formatet är `{ mailbox, scanComplete, observations }`, där varje
+observation innehåller `messageId`, `recipient`, `observedAt` (IMAP-serverns
+mottagningstid) och `kind` (`reply`, `automatic`, `delivered`, `bounced` eller
+`delayed`). Servern matchar både avsändande brevlåda och ursprunglig mottagare
+mot ett accepterat mejl. Omprov behåller den tidigaste observationen per typ.
+Svar och positiva leveranskvitton fyller också i de äldre tidsfälten.
+Varken brevtext, bilagor eller lösenord skickas till Sajtmaskin.
+
+Driftordning: applicera den additiva migrationen `add-kostnadsfri-mail-feedback.sql`
+enligt DB-runbooken och publicera API och admin. Publicera sedan den matchande
+JakobScrape-versionen och sätt `MAIL_INBOX_SYNC=true` på utskickstjänsten i Render.
+Den använder samma one.com-konto som SMTP. Inkorgen och mappar som IMAP markerar som
+skräppost ingår. Ytterligare mappar kan anges med `MAIL_IMAP_EXTRA_FOLDERS`.
+Första kontrollen söker igenom befintliga mejl. En daglig omläsning fångar även
+kvitton som kom före registerposten. Äldre mejl utan matchande id får ingen
+automatisk tillskrivning. Vissa mottagarservrar skickar aldrig leveranskvitton.
+Kontrollera tidpunkten och de matchade beskeden i `/admin/kostnadsfri`.
+
 `GET /api/kostnadsfri` behåller de credential-fria företagsfälten och lägger
 till `generation`, `registry`, `analytics` och `generation.available`.
 Analysfel ger `visits`, `verified` och `started` som `null`, aldrig falska nollor.

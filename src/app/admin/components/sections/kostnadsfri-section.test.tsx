@@ -81,6 +81,18 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("KostnadsfriSection data-quality regressions", () => {
+  it("only shows a zero reply count after a recent completed inbox scan", () => {
+    const view = render(<KostnadsfriSection />);
+    const replyCard = () => screen.getByText("Matchade svar").closest("[data-slot='card']");
+    expect(replyCard()?.textContent).toContain("—");
+    data.mailboxFeedback = { mailboxes: [{ mailbox: "mikael@sajtmaskin.se", checked_at: checkedAt }], counts: {}, recent: [] };
+    view.rerender(<KostnadsfriSection />);
+    expect(replyCard()?.textContent).toContain("0");
+    data.mailboxFeedback.mailboxes[0].checked_at = "2026-10-01T00:00:00Z";
+    view.rerender(<KostnadsfriSection />);
+    expect(replyCard()?.textContent).toContain("—");
+    expect(screen.getByText(/Inkorgskontrollen är försenad/)).toBeTruthy();
+  });
   it("does not present historical generations as a ratio of mail-event companies", () => {
     render(<KostnadsfriSection />);
     expect(screen.queryAllByText("av 0 accepterade första mejl")).toHaveLength(0);

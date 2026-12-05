@@ -73,6 +73,8 @@ const EXPECTED_TABLES = [
   // Kostnadsfri
   "kostnadsfri_pages",
   "kostnadsfri_mail_events",
+  "kostnadsfri_mail_feedback",
+  "kostnadsfri_mailbox_checks",
   "kostnadsfri_campaign_entitlements",
   // Engine (own-engine codegen)
   "engine_chats",

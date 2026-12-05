@@ -382,6 +382,15 @@ const setupQueries = [
     created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT NOW() NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS kostnadsfri_mail_feedback (
+    message_id TEXT NOT NULL REFERENCES kostnadsfri_mail_events(message_id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('reply','automatic','delivered','bounced','delayed')),
+    observed_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (message_id, kind)
+  ); ALTER TABLE kostnadsfri_mail_feedback ENABLE ROW LEVEL SECURITY`,
+  `CREATE TABLE IF NOT EXISTS kostnadsfri_mailbox_checks (
+    mailbox TEXT PRIMARY KEY, checked_at TIMESTAMPTZ NOT NULL
+  ); ALTER TABLE kostnadsfri_mailbox_checks ENABLE ROW LEVEL SECURITY`,
   `CREATE TABLE IF NOT EXISTS kostnadsfri_campaign_entitlements (
     id TEXT PRIMARY KEY,
     invitation_slug TEXT NOT NULL,
@@ -948,6 +957,8 @@ const ALL_TABLES = [
   "user_audits",
   "kostnadsfri_pages",
   "kostnadsfri_mail_events",
+  "kostnadsfri_mail_feedback",
+  "kostnadsfri_mailbox_checks",
   "kostnadsfri_campaign_entitlements",
   "domain_orders",
   "engine_chats",

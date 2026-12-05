@@ -167,6 +167,8 @@ PRESERVED_TABLES: Tuple[str, ...] = (
     "domain_orders",
     "kostnadsfri_pages",
     "kostnadsfri_mail_events",
+    "kostnadsfri_mail_feedback",
+    "kostnadsfri_mailbox_checks",
     "kostnadsfri_campaign_entitlements",
     "user_integrations",
     "media_library",

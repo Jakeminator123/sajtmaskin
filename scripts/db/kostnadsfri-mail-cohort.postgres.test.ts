@@ -103,6 +103,27 @@ describe.skipIf(!target.url)("kostnadsfri mail cohort mot riktig Postgres", () =
     await pool.end();
   });
 
+  it("matches mailbox evidence by id and both addresses and keeps the earliest reply on replay", async () => {
+    const { registerMailboxReport } = await import("@/lib/db/services/kostnadsfri-mail-feedback");
+    const id = messageId(981);
+    await service.recordKostnadsfriMailEvent({
+      ...baseEvent, slug: slug("mailbox"), pageId: null, messageId: id, step: "first", variant: "text",
+      smtpAcceptedAt: new Date("2026-10-03T08:01:00Z"), outcome: "accepted", source: textSource,
+    });
+    const reply = { messageId: id, recipient: baseEvent.recipient, kind: "reply" as const, observedAt: "2026-10-03T10:00:00Z" };
+    const report = { mailbox: baseEvent.sender, scanComplete: false, observations: [reply] };
+    expect(await registerMailboxReport({ ...report, mailbox: "wrong@example.org" })).toBe(0);
+    expect(await registerMailboxReport({ ...report, observations: [{ ...reply, recipient: "wrong@example.org" }] })).toBe(0);
+    await registerMailboxReport(report);
+    await registerMailboxReport({ ...report, observations: [{ ...reply, observedAt: "2026-10-03T09:00:00Z" }] });
+    await registerMailboxReport(report);
+    const { rows } = await pool.query("select replied_at, delivered_at from kostnadsfri_mail_events where message_id=$1", [id]);
+    expect(rows[0].replied_at.toISOString()).toBe("2026-10-03T09:00:00.000Z");
+    expect(rows[0].delivered_at).toBeNull();
+    expect((await pool.query("select kind from kostnadsfri_mail_feedback where message_id=$1", [id])).rows)
+      .toEqual([{ kind: "reply" }]);
+  });
+
   it("counts a company once, in the cohort of its preserved source, after delayed acceptance and a variant switch", async () => {
     const before = await stats();
     const created = await service.createKostnadsfriPage({
