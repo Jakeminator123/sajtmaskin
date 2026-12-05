@@ -427,15 +427,18 @@ export function BuilderCube({
     }
   }, []);
 
-  const settleFocus = useCallback(() => {
-    if (!isTurnIdle(engine.current)) return;
+  useLayoutEffect(() => {
     const tab = pendingPanelFocus.current;
-    pendingPanelFocus.current = null;
-    const face = engine.current.settled.face;
-    if (tab && document.activeElement === tab && tabRefs.current[face] === tab) {
-      faceEls.current[face]?.focus({ preventScroll: true });
-    }
-  }, []);
+    if (!tab || displayed !== activeFace || motion.length > 0 || layoutMode === "cards") return;
+    // React has now removed inert from the destination, including in reduced-motion mode.
+    const frameId = requestAnimationFrame(() => {
+      pendingPanelFocus.current = null;
+      if (document.activeElement === tab && tabRefs.current[displayed] === tab) {
+        faceEls.current[displayed]?.focus({ preventScroll: true });
+      }
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [activeFace, displayed, layoutMode, motion.length]);
 
   const tickRef = useRef<(ts: number) => void>(() => {});
   const tick: (ts: number) => void = useCallback(
@@ -461,13 +464,12 @@ export function BuilderCube({
         rafId.current = null;
         lastTs.current = null;
         clearPoses();
-        settleFocus();
         return;
       }
       applyPoses();
       rafId.current = requestAnimationFrame(tickRef.current);
     },
-    [applyPoses, clearPoses, facesInStep, settleFocus],
+    [applyPoses, clearPoses, facesInStep],
   );
   useLayoutEffect(() => {
     tickRef.current = tick;
@@ -512,7 +514,7 @@ export function BuilderCube({
       return;
     }
     // Keep focus on the dock while both panels are inert. A visitor can tab
-    // away during the turn, in which case settleFocus leaves their focus alone.
+    // away during the turn, in which case the panel leaves their focus alone.
     if (hadFocus || (pendingPanelFocus.current && document.activeElement === pendingPanelFocus.current)) {
       const tab = tabRefs.current[activeFace];
       tab?.focus({ preventScroll: true });
@@ -528,7 +530,6 @@ export function BuilderCube({
       // Motorn bor i refs och rAF; att landa direkt måste ske här, inte under rendering.
       // eslint-disable-next-line react-hooks/set-state-in-effect -- synkar extern motor mot prop
       snapTo(activeFace);
-      if (pendingPanelFocus.current) requestAnimationFrame(settleFocus);
       const el = faceEls.current[activeFace];
       if (reduced && from !== activeFace && canAnimate(el)) {
         el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: "ease-out" });
@@ -539,7 +540,7 @@ export function BuilderCube({
     if (rafId.current === null && !isTurnIdle(engine.current)) {
       rafId.current = requestAnimationFrame(tickRef.current);
     }
-  }, [activeFace, displayed, layoutMode, reduced, snapTo, clearPoses, settleFocus]);
+  }, [activeFace, displayed, layoutMode, reduced, snapTo, clearPoses]);
 
   // Byte av läge mitt i en vridning: landa direkt.
   useEffect(() => {
