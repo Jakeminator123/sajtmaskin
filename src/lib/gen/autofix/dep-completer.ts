@@ -259,6 +259,13 @@ export const KNOWN_PACKAGES: Record<string, string> = {
   "@react-three/rapier": "2.2.0",
   "gsap": "^3",
   "lottie-react": "^2",
+  // Animated-logo siblings (B5, 2026-12-03). Dossier-bound: installed only when
+  // the customer supplies a Lottie or Rive file. Ranges not yet checked against npm.
+  "@lottiefiles/dotlottie-react": "^0.13.0",
+  "@rive-app/react-canvas": "^4.18.0",
+  // Package-only pins (no dossier): small helpers the model uses correctly.
+  "lenis": "^1",
+  "@number-flow/react": "^0.5",
   "react-icons": "^5",
   "react-hot-toast": "^2",
   "react-toastify": "^10",

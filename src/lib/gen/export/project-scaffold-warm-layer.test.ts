@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { buildPreviewWarmCachePackages, previewWarmCacheFileContent } from "./preview-warm-cache";
 import {
   baselinePackageJsonContent,
   buildCompleteProject,
@@ -97,5 +98,112 @@ describe("three-stack injection is filtered at the source", () => {
 
   it("keeps the stack when the code imports a member", () => {
     expect(withoutUnusedThreeStack(injected, { "@react-three/fiber": "9.8.2" })).toEqual(injected);
+  });
+});
+
+describe("guest npm cache list = dossier packages outside the baseline", () => {
+  const cacheListPath = path.join(repoRoot, "preview-host/guest/warm/cache-packages.json");
+  const { buildCacheProjectPackageJson, fillWarmCache, readCachePackages } = require(
+    path.join(repoRoot, "preview-host/guest/scripts/fill-warm-cache.cjs"),
+  ) as {
+    buildCacheProjectPackageJson: (baseline: string, packages: Record<string, string>) => string;
+    readCachePackages: (listPath: string) => Record<string, string>;
+    fillWarmCache: (options: {
+      warmDir: string;
+      listPath: string;
+      runNpm: (args: string[], cwd: string) => boolean;
+      log: (line: string) => void;
+    }) => { mode: string; packages: number; failed: string[] };
+  };
+
+  it("cache-packages.json is the generated list (npm run preview-warm:write)", () => {
+    expect(readFileSync(cacheListPath, "utf8")).toBe(previewWarmCacheFileContent());
+  });
+
+  it("lists the heavy dossier packages with the range the export pins, and nothing from the baseline", () => {
+    const packages = buildPreviewWarmCachePackages();
+    expect(packages).toMatchObject({
+      three: "0.185.1",
+      "@react-three/fiber": "9.8.2",
+      "@react-three/drei": "10.7.9",
+      "@lottiefiles/dotlottie-react": "^0.13.0",
+      "@rive-app/react-canvas": "^4.18.0",
+    });
+    expect(Object.keys(packages)).toContain("maplibre-gl");
+    const baseline = JSON.parse(baselinePackageJsonContent()) as {
+      dependencies: Record<string, string>;
+      devDependencies: Record<string, string>;
+    };
+    const baselineNames = [...Object.keys(baseline.dependencies), ...Object.keys(baseline.devDependencies)];
+    expect(Object.keys(packages).filter((name) => baselineNames.includes(name))).toEqual([]);
+    expect(Object.keys(packages)).toEqual([...Object.keys(packages)].sort((a, b) => a.localeCompare(b, "en")));
+  });
+
+  it("the image's cache project is the baseline plus the list, with baseline pins untouched", () => {
+    const baseline = baselinePackageJsonContent();
+    const project = JSON.parse(
+      buildCacheProjectPackageJson(baseline, { ...readCachePackages(cacheListPath), next: "0.0.1" }),
+    ) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
+    const base = JSON.parse(baseline) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
+    expect(project.dependencies.three).toBe("0.185.1");
+    expect(project.dependencies.next).toBe(base.dependencies.next);
+    expect(project.devDependencies).toEqual(base.devDependencies);
+  });
+
+  function warmDirWithBaseline(): string {
+    const warmDir = mkdtempSync(path.join(tmpdir(), "sajtmaskin-warm-cache-"));
+    tempDirs.push(warmDir);
+    mkdirSync(path.join(warmDir, "project"), { recursive: true });
+    writeFileSync(path.join(warmDir, "project", "package.json"), baselinePackageJsonContent(), "utf8");
+    return warmDir;
+  }
+
+  it("fills the cache with one combined install and removes the throwaway project", () => {
+    const warmDir = warmDirWithBaseline();
+    const calls: { args: string[]; hadPackageJson: boolean }[] = [];
+    const state = fillWarmCache({
+      warmDir,
+      listPath: cacheListPath,
+      log: () => {},
+      runNpm: (args, cwd) => {
+        const manifest = JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8")) as {
+          dependencies: Record<string, string>;
+        };
+        calls.push({ args, hadPackageJson: manifest.dependencies.three === "0.185.1" });
+        return true;
+      },
+    });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.args[0]).toBe("install");
+    expect(calls[0]!.hadPackageJson).toBe(true);
+    expect(state).toMatchObject({ mode: "install", failed: [] });
+    expect(state.packages).toBe(Object.keys(buildPreviewWarmCachePackages()).length);
+    expect(() => readFileSync(path.join(warmDir, "cache-project", "package.json"))).toThrow();
+    expect(JSON.parse(readFileSync(path.join(warmDir, ".sajtmaskin-warm-cache.json"), "utf8"))).toMatchObject({
+      mode: "install",
+      failed: [],
+    });
+  });
+
+  it("falls back to one package at a time, records what failed and never throws", () => {
+    const warmDir = warmDirWithBaseline();
+    const added: string[] = [];
+    const state = fillWarmCache({
+      warmDir,
+      listPath: cacheListPath,
+      log: () => {},
+      runNpm: (args) => {
+        if (args[0] === "install") return false;
+        added.push(args[2]!);
+        return !args[2]!.startsWith("three@");
+      },
+    });
+
+    expect(state.mode).toBe("cache-add");
+    expect(state.failed).toEqual(["three"]);
+    expect(added).toContain("three@0.185.1");
+    expect(added).toContain("@rive-app/react-canvas@^4.18.0");
+    expect(added).toHaveLength(state.packages);
   });
 });

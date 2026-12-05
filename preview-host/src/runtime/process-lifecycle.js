@@ -111,7 +111,7 @@ function refreshWorkspaceAfterAdoptedPatch(chatId, workspaceDir, bootSnapshot, a
     removedPaths: removed.length,
   };
 }
-const { runInstallCommand } = require("./package-install.js");
+const { pickInstallMetricDetails, runInstallCommand } = require("./package-install.js");
 // Ingen load-cykel: storage-cleanup kräver denna modul enbart via en lazy
 // require inuti stopStaleRuntimes (körs långt efter att allt laddats).
 const { withNoSpaceCleanupRetry } = require("./storage-cleanup.js");
@@ -1362,6 +1362,7 @@ async function bootRuntimeForSession(session, options = {}) {
             durationMs:
               typeof installOutcome.durationMs === "number" ? installOutcome.durationMs : null,
             seededFrom: installOutcome.seededFrom ?? null,
+            ...pickInstallMetricDetails(installOutcome),
           };
         }
         if (

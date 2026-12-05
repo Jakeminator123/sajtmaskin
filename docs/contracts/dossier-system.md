@@ -71,8 +71,8 @@ Aktuell capability→grupp-vy:
 | 5   | `ai`           | AI                  | `ai-chat`                                                                    |
 | 6   | `search-maps`  | Sök & karta         | `site-search`, `map-display`, `command-palette`                              |
 | 7   | `media`        | Media & galleri     | `gallery-lightbox`, `carousel`, `media-storage`, `video-embed`, `before-after-slider`                              |
-| 8   | `interactive`  | Interaktivt & 3D    | `visual-3d`, `physics-3d`, `physics-2d`, `scroll-story`, `spatial-canvas`, `interactive-game`, `dashboard-charts`, `playable-piano`, `theme-toggle`, `motion` |
-| 9   | `ops`          | Drift & mätning     | `analytics`                                                                  |
+| 8   | `interactive`  | Interaktivt & 3D    | `visual-3d`, `physics-3d`, `physics-2d`, `scroll-story`, `spatial-canvas`, `interactive-game`, `dashboard-charts`, `playable-piano`, `theme-toggle`, `motion`, `animated-logo` (SVG default, Lottie och Rive som syskon) |
+| 9   | `ops`          | Drift & mätning     | `analytics`, `cookie-consent`                                                |
 | 10  | `other`        | Övrigt              | (fångstnät för omappade capabilities)                                        |
 
 **Fallback-principen:** garantin gäller **per dossier**. Runtime använder
@@ -618,6 +618,24 @@ Output: `DossierSelectionResult` consumed by `src/lib/gen/system-prompt/` to ren
 - `## Available Dossiers` — compact list of selected dossiers.
 - `## Selected Dossier Instructions` — per-dossier runtime instructions, rendered per `promptInstructionMode`: `compact` (default; manifest-derived summary plus class, build step, `demoDescription`, env enforcement and compact env purpose), `selected-sections`, or `full` (the whole `instructions.md`). The full file is thus NOT injected by default. Instructions-only behavioral dossiers should use `selected-sections`; otherwise their actual rules never reach codegen.
 - `## Dossier Files To Emit Verbatim` — files whose effective injection mode is `verbatim`. Resolution: per-file `files[].injectionMode` overrides the dossier-level `codeFidelity`. So a `rewritable` dossier can still mark one file as `verbatim` (or vice-versa). On follow-ups, verbatim files already in the project render as pointers under `## Dossier Verbatim Files Already in Project`.
+
+## Dossier, block eller bara paket
+
+Avgör formen innan något läggs till. En funktion får exakt en av de tre formerna.
+
+| Form | När | Exempel |
+| --- | --- | --- |
+| **Capability + dossier** | Minst ett av: (a) tillstånd, persistens eller sidoeffekt (nät, lagring, server-route, env); (b) ett paket utanför baslinjen vars API modellen ofta gör fel på och som behöver ett säkerhetsomslag (SSR, reduced motion, felgräns, fast storlek); (c) tvärgående koppling (provider i layouten, samtyckesgrind, skriptladdning); (d) funktionen ska kunna läggas till, tas bort och verifieras som en enhet. `hard` vid extern leverantör eller hemlighet, annars `soft`. Bara på uttrycklig beställning. | `visual-3d`, `map-display`, `payments`, `cookie-consent`, `animated-logo` |
+| **Block** (register, `propose_components`, rankaren) | Ren presentation: markup, Tailwind och baslinjens primitiver. Byggs om i sajtens stil och har inget kontrakt utöver att den renderar. Får ha många varianter. | tidslinje, öppettider, tjänster, recensioner, logotyprad, kampanjbanner, prislista |
+| **Bara paket** (pin i `KNOWN_PACKAGES`) | Små verktyg som modellen använder rätt utan kontrakt, eller paket som bara används inuti en dossier. | `date-fns`, `clsx`, `lenis`, `@number-flow/react` |
+
+Tillämpning:
+
+- **Cookie-ruta är en dossier** (`cookie-consent`, soft): den har persistens (a) och grindar annat innehåll i layouten (c). Utseendet får hämtas från ett registerblock; kontraktet (`ConsentGate`, `useConsent`, lika tunga ja- och nej-knappar) är dossierns.
+- **Animerad logotyp är en capability med syskon** (`animated-logo`): `animated-logo-svg` är default och kräver inga paket; `animated-logo-lottie` och `animated-logo-rive` väljs bara via `relevanceKeywords` och drar då in var sin WASM-spelare (b).
+- **Parallax är fritt skriven kod**, inte en dossier (beslut 2026-07-22, se `capability-dossier-bridge.ts`).
+- **Ett paket blir inte en dossier för att det är stort eller snyggt.** Saknas alla fyra kriterierna räcker en pin. Ett paket hamnar aldrig i baslinjen för att slippa en dossier; se [dependency-policy](../dependency-policy.md#baslinje-och-funktionsbundna-paket).
+- **En sektion blir inte en dossier för att den är vanlig.** Vanliga sektioner är block.
 
 ## Adding a new dossier
 
