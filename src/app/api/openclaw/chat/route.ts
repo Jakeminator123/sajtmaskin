@@ -279,6 +279,7 @@ export async function POST(req: NextRequest) {
       const readAnswer = await answerOpenClawReadTask(req, body.readTask, question, {
         history: clientMessages.slice(0, -1),
         context: body.context,
+        onProviderDispatch: () => { gatewayDispatched = true; },
         ...(labVoice && { alinaVoice: true, alinaDisplayName: alinaUser?.name }),
       });
       if (!readAnswer.ok) return readAnswer;

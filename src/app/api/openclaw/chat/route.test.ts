@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   surfaceStatus: { surfaceEnabled: true, surfaceStatus: "ready", blockers: [] as string[] },
   gateway: vi.fn(),
   answerReadTask: vi.fn(),
+  readProvider: vi.fn(),
   lookupChat: vi.fn(),
   lookupProject: vi.fn(),
   latestVersion: vi.fn(),
@@ -31,10 +32,15 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/openclaw/read-task", () => ({ answerOpenClawReadTask: mocks.answerReadTask }));
+vi.mock("openai", () => ({ default: class { responses = { create: mocks.readProvider }; } }));
+vi.mock("@/lib/auth/auth", () => ({ getCurrentUser: vi.fn(async () => ({ id: "reader" })) }));
+vi.mock("@/lib/db/services/media", () => ({ getMediaLibraryItemById: vi.fn() }));
+vi.mock("@/lib/db/services/live-review-runs", () => ({ getLiveReviewRunForVersion: vi.fn() }));
+vi.mock("@/lib/observability/llm-usage", () => ({ recordLlmUsage: vi.fn() }));
 
 vi.mock("@/lib/auth/admin", () => ({ requireAdminAccess: mocks.admin }));
 vi.mock("@/lib/avatar/alina-hosted", () => ({ hostedAlina: mocks.studio }));
-vi.mock("@/lib/config", () => ({ OPENCLAW: mocks.config }));
+vi.mock("@/lib/config", () => ({ OPENCLAW: mocks.config, SECRETS: { openaiApiKey: "test-key" } }));
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (...args: unknown[]) => mocks.withRateLimit(...args),
 }));
@@ -118,7 +124,7 @@ it("answers a read-only attachment turn in chat without dispatching the gateway"
   expect(result.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_STARTED);
   expect(await result.text()).toContain('"content":"En stol."');
   expect(mocks.answerReadTask).toHaveBeenCalledWith(expect.any(Request), { attachmentIds: [42] }, "hej", {
-    history: [], context: undefined,
+    history: [], context: undefined, onProviderDispatch: expect.any(Function),
   });
   expect(mocks.gateway).not.toHaveBeenCalled();
 });
@@ -128,6 +134,42 @@ function request(body = JSON.stringify({ messages: [{ role: "user", content: "he
 }
 
 describe("interactive answer cancellation", () => {
+  it.each(["stop", "provider failure"])("keeps a dispatched read-task receipt started after %s", async (failure) => {
+    const { answerOpenClawReadTask } = await vi.importActual<typeof import("@/lib/openclaw/read-task")>("@/lib/openclaw/read-task");
+    mocks.answerReadTask.mockImplementationOnce(answerOpenClawReadTask);
+    let rejectProvider!: (error: unknown) => void;
+    let providerSignal: AbortSignal | undefined;
+    mocks.readProvider.mockImplementationOnce((_body, options: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
+      rejectProvider = reject;
+      providerSignal = options.signal;
+      providerSignal.addEventListener("abort", () => reject(providerSignal!.reason), { once: true });
+    }));
+    const stop = new AbortController();
+    const pending = POST(request(JSON.stringify({ messages: [{ role: "user", content: "Sammanfatta källan." }],
+      readTask: { source: { url: "https://example.org", passage: "Underlag." } } }), stop.signal));
+    await vi.waitFor(() => expect(mocks.readProvider).toHaveBeenCalledOnce());
+    if (failure === "stop") stop.abort();
+    else rejectProvider(new Error("mock provider disconnected"));
+    const response = await pending;
+    expect(response.status).toBe(failure === "stop" ? 499 : 502);
+    expect(response.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_STARTED);
+    expect(providerSignal!.aborted).toBe(failure === "stop");
+    expect(mocks.gateway).not.toHaveBeenCalled();
+  });
+
+  it("keeps an already stopped read task not-started without invoking the provider", async () => {
+    const { answerOpenClawReadTask } = await vi.importActual<typeof import("@/lib/openclaw/read-task")>("@/lib/openclaw/read-task");
+    mocks.answerReadTask.mockImplementationOnce(answerOpenClawReadTask);
+    const stop = new AbortController();
+    stop.abort();
+    const response = await POST(request(JSON.stringify({ messages: [{ role: "user", content: "Sammanfatta källan." }],
+      readTask: { source: { url: "https://example.org", passage: "Underlag." } } }), stop.signal));
+    expect(response.status).toBe(499);
+    expect(response.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_NOT_STARTED);
+    expect(mocks.readProvider).not.toHaveBeenCalled();
+    expect(mocks.gateway).not.toHaveBeenCalled();
+  });
+
   it("does not dispatch an answer stopped before the gateway call", async () => {
     const stop = new AbortController();
     stop.abort();

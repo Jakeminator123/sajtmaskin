@@ -40,6 +40,8 @@ interface ReadTaskConversation {
   alinaDisplayName?: string | null;
   demoWorkspace?: string;
   signal?: AbortSignal;
+  /** Marks delivery as uncertain as soon as the provider may have received this turn. */
+  onProviderDispatch?: () => void;
 }
 
 async function readBuilderContext(request: Request, question: string, conversation: ReadTaskConversation, reviewCurrentSite: boolean) {
@@ -187,6 +189,7 @@ export async function answerOpenClawReadTask(request: Request, raw: unknown, que
         .map((entry) => ({ role: entry.role, content: entry.content.slice(0, 1_200) }));
       const startedAt = Date.now();
       signal.throwIfAborted();
+      conversation.onProviderDispatch?.();
       const response = await openai.responses.create({
         model,
         ...workloadResponsesReasoning(workload, model),
@@ -225,6 +228,7 @@ export async function answerOpenClawReadTask(request: Request, raw: unknown, que
       if (failure) return NextResponse.json({ error: failure.message }, { status: 502 });
       return NextResponse.json({ answer, sources: [...new Set(source ? [source.url, ...sources] : sources)] });
     } catch {
+      if (signal.aborted) return new Response(null, { status: 499 });
       return NextResponse.json({ error: "Källan gick inte att läsa just nu." }, { status: 502 });
     }
   }, { userId: user.id, failClosedOnTimeout: true });
