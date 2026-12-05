@@ -461,6 +461,7 @@ export async function finalizeOrchestrationPrompts(
 
   return {
     effectiveBrief,
+    ...(designLook ? { lookFontPair: lookFonts } : {}),
     customerIntent: base.customerIntent,
     engineSystemPrompt,
     dynamicContext,

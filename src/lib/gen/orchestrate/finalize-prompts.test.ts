@@ -679,13 +679,14 @@ describe("Byggval look (look-* in designThemePreset)", () => {
   it("locks the look's palette, radius and font pair on init", async () => {
     const { DESIGN_LOOKS } = await import("@/lib/builder/design-looks");
     const sera = DESIGN_LOOKS["look-sera"];
-    const { engineSystemPrompt } = await finalizeInit({
+    const { engineSystemPrompt, lookFontPair } = await finalizeInit({
       designThemePreset: "look-sera",
       colorModeHint: "dark",
       brief: { visualDirection: { typography: { headings: "Lora", body: "Karla" } } },
     });
     expect(engineSystemPrompt).toContain("## Locked Color Palette");
     expect(engineSystemPrompt).toContain("(Redaktionell & elegant)");
+    expect(lookFontPair).toEqual(sera.fonts);
     expect(engineSystemPrompt).toContain(`--color-background: ${sera.dark.background}`);
     expect(engineSystemPrompt).toContain("## Locked Look");
     expect(engineSystemPrompt).toContain("`--radius: 0rem`");
@@ -698,7 +699,7 @@ describe("Byggval look (look-* in designThemePreset)", () => {
   });
 
   it("keeps the customer's own typeface over the look's pair", async () => {
-    const { engineSystemPrompt } = await finalizeInit({
+    const { engineSystemPrompt, lookFontPair } = await finalizeInit({
       prompt: "En hemsida för en liten vinbar i Malmö. Använd typsnittet Lato i rubrikerna.",
       designThemePreset: "look-sera",
       colorModeHint: "light",
@@ -706,11 +707,13 @@ describe("Byggval look (look-* in designThemePreset)", () => {
     expect(engineSystemPrompt).toContain("## Locked Look");
     expect(engineSystemPrompt).toContain("`--radius: 0rem`");
     expect(engineSystemPrompt).not.toContain("Playfair_Display");
+    expect(lookFontPair).toBeNull();
   });
 
   /** Same rule as the palette: the look is baked into the project after init. */
   it("does not re-assert the look on a follow-up", async () => {
-    const { engineSystemPrompt } = await finalizeFollowUp({ designThemePreset: "look-sera" });
+    const { engineSystemPrompt, lookFontPair } = await finalizeFollowUp({ designThemePreset: "look-sera" });
+    expect(lookFontPair).toBeUndefined();
     expect(engineSystemPrompt).not.toContain("## Locked Look");
     expect(engineSystemPrompt).not.toContain("## Locked Color Palette");
     expect(engineSystemPrompt).toContain("- **Internal theme preset:** look-sera");
