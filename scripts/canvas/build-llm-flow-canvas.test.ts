@@ -1,6 +1,31 @@
 import { describe, expect, it } from "vitest";
 
-import { parseBacklogRows, remainingBacklogWork, selectTopOpenRisks } from "./build-llm-flow-canvas.mjs";
+import { evalSignal, parseBacklogRows, remainingBacklogWork, selectTopOpenRisks } from "./build-llm-flow-canvas.mjs";
+
+describe("scaffold eval signal", () => {
+  it("counts an accepted alternative separately from the expected scaffold", () => {
+    const signal = evalSignal({
+      summary: { total: 3, semanticTop1Accuracy: 66.67 },
+      results: [
+        { expected: "portfolio", semanticTop1: "portfolio", semanticTop1Correct: true },
+        { expected: "ecommerce", semanticTop1: "portfolio", semanticTop1Correct: true },
+        { expected: "portfolio", semanticTop1: null, semanticTop1Correct: false },
+      ],
+    });
+    expect(signal).toMatchObject({ exactHitPct: 33.33, acceptableHitPct: 66.67, total: 3 });
+  });
+
+  it("leaves exact hits unknown when a current report only contains the summary", () => {
+    expect(evalSignal({ summary: { total: 100, semanticTop1Accuracy: 1 } })).toMatchObject({
+      exactHitPct: null, acceptableHitPct: 1, total: 100,
+    });
+  });
+
+  it("uses the distinct rates recorded in an older baseline report", () => {
+    expect(evalSignal({ total: 4, summary: { exactHitRatePercent: 50, acceptableHitRatePercent: 75 } }))
+      .toMatchObject({ exactHitPct: 50, acceptableHitPct: 75, total: 4 });
+  });
+});
 
 /** Bygger en minimal "## Aktiv ko"-tabell i samma format som BUG-SWARM-BACKLOG.md.
  *  Kolumner: | Klar | Status | Prio | Fynd | Kalla | Beslut | */
