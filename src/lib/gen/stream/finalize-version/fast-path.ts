@@ -447,8 +447,13 @@ export async function runFinalizeFastPath(params: {
     protectedContacts,
     repairPassIndex, onProgress, repairLedger, repairScopeId,
     contentForVersion: serializeProjectCandidateForVerifier(JSON.parse(preflightOutcome.filesJson) as CodeFile[]),
+    // The verifier judges the whole prepared project. For an imported repo that
+    // includes the repo's own package.json, which must stay verbatim.
     runAutoFix: (content) =>
-      runAutoFix(content, { chatId, model, stage: buildSpec?.stage, builtSdkModules }),
+      runAutoFix(content, {
+        chatId, model, stage: buildSpec?.stage, builtSdkModules,
+        ...(preflightOutcome.importedRepoMode ? { verbatimRepo: true } : {}),
+      }),
     prepareCandidate: async (repairedContent, source) => {
       const currentFiles = JSON.parse(preflightOutcome.filesJson) as CodeFile[];
       // The model sees env keys only. Never replace persisted env bytes with

@@ -53,7 +53,7 @@ import {
   runDepCompleter,
 } from "../dep-completer";
 import { withoutUnusedThreeStack } from "@/lib/gen/export/project-scaffold";
-import { validateAndUpgradeDeps } from "../dep-version-validator";
+import { describeDepIssue, validateAndUpgradeDeps } from "../dep-version-validator";
 import { runSecurityChecks } from "../../security/run-security-checks";
 import { toFixEntries, type FixEntryDraft } from "../types";
 import { fixMetadataClientConflict } from "../rules/metadata-client-conflict-fixer";
@@ -149,8 +149,10 @@ const NEXT_CONFIG_FILE_RE = /(^|\/)next\.config\.(ts|mts)$/i;
  *  7.   dep-completer      — collect third-party dependencies
  *  7b.  dep-merge          — merge collected deps into package.json
  *  7c.  dep-version-validator — verify deps against live npm registry,
- *                                bump invalid majors to ^latest. Last line of
- *                                defense against "vit sida pga npm install ENOENT".
+ *                                replace unpublished specs (reviewed range,
+ *                                then the model's major, then ^latest) and
+ *                                flag 404 packages as preview-blocking. Skipped
+ *                                for verbatim imported repos.
  *  8.   security checks    — sanitize suspicious payloads
  *
  * The full `runAutoFix()` wrapper may execute multiple deterministic passes
@@ -1117,10 +1119,12 @@ export async function runAutoFixSinglePass(
   }
 
   // 7c. dep-version-validator — verifierar package.json-deps mot npm-registret
-  // och rättar majors som inte finns publicerade (t.ex. LLM-hallucinerad version
-  // ELLER stale entry i KNOWN_PACKAGES). Är registret otillgängligt lämnas
-  // specen orörd. Detta är sista skyddet mot "vit sida pga `npm install` ENOENT".
-  {
+  // och rättar specar som inte matchar någon publicerad version (t.ex.
+  // LLM-hallucinerad version ELLER stale entry i KNOWN_PACKAGES). Paket som
+  // inte finns (404) och git-/URL-/file-specar som inte gick att ersätta blir
+  // preview-blocking-varningar. Är registret otillgängligt lämnas en
+  // registerspec orörd. Importerade repor äger sitt manifest ordagrant.
+  if (context?.verbatimRepo !== true) {
     const pkgIdx = fixedFiles.findIndex((f) => f.path === "package.json");
     if (pkgIdx >= 0) {
       try {
@@ -1150,10 +1154,13 @@ export async function runAutoFixSinglePass(
               allFixes.push({
                 fixer: "dep-version-validator",
                 category: "mechanical",
-                description: `Bumped ${c.pkg} from ${c.from} to ${c.to} (${c.reason})`,
+                description: `Replaced ${c.pkg} ${c.from} with ${c.to} (${c.reason})`,
                 file: "package.json",
               });
             }
+          }
+          for (const issue of result.issues) {
+            allWarnings.push(describeDepIssue(issue));
           }
         }
       } catch (err) {
