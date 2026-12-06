@@ -185,6 +185,12 @@ export interface FollowUpFileContextDecision {
 export function buildFollowUpFileContextDecision(params: {
   message: string;
   submittedOrder?: string;
+  /**
+   * Sidfilen en blockorder gäller (kundens valda sida). Ordertexten namnger
+   * sidan som en route ("/priser"), inte som en fil, så utan den här fästningen
+   * kan en undersida hamna utanför filerna modellen får se i sin helhet.
+   */
+  orderPagePath?: string;
   previousFiles: CodeFile[];
   followUpIntent: FollowUpIntentMode;
   skipIntentClassification?: boolean;
@@ -217,8 +223,11 @@ export function buildFollowUpFileContextDecision(params: {
   if (params.submittedOrder?.includes(FOCUS_POINT_MARKER) && params.submittedOrder !== params.message) {
     focusPinnedPaths.push(...extractFocusPinnedPathsFromMessage(params.submittedOrder, params.previousFiles));
   }
+  const orderPagePaths = params.orderPagePath && previousPaths.has(params.orderPagePath)
+    ? [params.orderPagePath]
+    : [];
   const pinnedFiles = Array.from(
-    new Set([...errorReferencedPaths, ...focusPinnedPaths, ...designPinnedPaths]),
+    new Set([...orderPagePaths, ...errorReferencedPaths, ...focusPinnedPaths, ...designPinnedPaths]),
   );
   const maxChars = useLightContext
     ? FOLLOW_UP_TUNING.lightContextMaxChars

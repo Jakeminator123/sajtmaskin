@@ -118,12 +118,49 @@ version, filrevision och giltighetstid stämmer.
 `src/lib/openclaw/`. Gatewayns direkta verktygskonfiguration ägs av
 `infra/openclaw/generate-config.mjs`.
 
-Ber kunden om block, till exempel ”Visa två menyblock för en kvällskrog”,
-svarar Alina med `propose_components`. Servern löser behovet till ett
-förslag med ett till fyra registerblock och kunden väljer i förslagsytan.
-Plusknappens Föreslå använder samma förslag och samma yta. Att visa eller avstå
-skapar noll versioner; bara ett val skickar en byggorder.
-[Förslagskatalogen](../../src/lib/openclaw/component-proposal-catalog.server.ts).
+### Ta fram block åt kunden
+
+Kunden beskriver vad den vill ha, till exempel ”en graf med tre staplar i
+blått, gult och vitt” eller ”Visa två menyblock för en kvällskrog”. Alina
+söker då i registren med `search_components` och får de riktiga träffarna
+(register-id, titel, kategori, installationssätt) tillbaka som en intern tur
+`[Registerträffar]`. Därefter svarar hon med `propose_components`: exakta
+kandidater med skäl, sida, plats och kundens detaljönskemål som `customization`.
+Servern löser det till ett förslag med ett till fyra registerblock.
+[Sökningen](../../src/lib/openclaw/component-search.ts) ·
+[Förslagskatalogen](../../src/lib/openclaw/component-proposal-catalog.server.ts)
+
+I förslagsytan kan kunden:
+
+| Kunden vill | Gör så | Vad händer |
+|---|---|---|
+| Modellera om blocket | Skriv i **Anpassa blocket** (Alinas utkast står förifyllt). | Texten följer med ordern för det block som väljs. |
+| Bestämma platsen | Välj **Sida** och **Plats**, eller **Peka på sajten** och klicka i förhandsvisningen. | Rutan stängs medan kunden pekar och öppnas igen med platsen ifylld. Byter kunden sida följer läget med, men inte sektionsnamnet från den förra sidan. |
+| Se något annat | Skriv under **Inte rätt?** och välj **Visa andra förslag**. | Alina får en ny fråga och söker igen. Utan Alina söker servern om i samma sektion. |
+| Avvisa | **Inget av dem** eller stäng rutan. | Inget ändras. |
+| Lägga in | **Lägg in det här** på ett kort. | Valet blir en byggorder och en ny version. |
+
+Sajtmaskins egna block installeras exakt bara när platsen är **I stället för
+den befintliga sektionen** och kunden inte har skrivit om anpassningen. En
+exakt installation byter ut sidans motsvarande sektion på plats och tar inte
+emot något sektionsnamn. Automatisk plats, överst, längst ner, efter en sektion
+eller i stället för en namngiven sektion bygger därför blocket som förlaga,
+också när platsen är Alinas orörda förslag. Kortets märkning visar vägen före
+valet. Alinas orörda utkast till anpassning räknas inte som en ändring: den
+exakta installationen fylls med kundens egen fråga.
+
+Vald sida och plats är bindande hela vägen till den sparade versionen.
+Ordertexten bär dem i klartext, och ordern sparas på kundraden som versionen
+hör till. Motorn slår upp sidans fil i versionen som byggs om, fäster den i
+modellens filkontext och skriver sida och läge som en entydig instruktion i
+stället för registerpromptens standardrad om startsidans slut.
+[Referensinstruktionen](../../src/lib/openclaw/registry-reference.server.ts)
+
+Plusknappens Föreslå använder samma förslag och samma yta. Att
+söka, visa, anpassa, peka eller avstå skapar noll versioner; bara ett val
+skickar en byggorder.
+
+### Åtgärdsblocken
 
 Agenten svarar med text och högst ett `<openclaw-action>`-block per svar.
 Parsern i [`text-field-actions.ts`](../../src/lib/openclaw/text-field-actions.ts)
@@ -132,6 +169,8 @@ Parsern i [`text-field-actions.ts`](../../src/lib/openclaw/text-field-actions.ts
 | Action | Vad händer | Körs direkt när |
 |---|---|---|
 | `read_files` | Klienten hämtar de begärda filerna (ägarverifierat) och skickar tillbaka dem som en intern `[Filinnehåll]`-tur; agenten svarar med koden framför sig. Högst 4 filer per runda, 3 rundor per fråga; hela turen ryms under chat-transportens tak per meddelande (stora filer klipps och markeras). | Alltid — läsning kräver ingen befogenhet. |
+| `search_components` | Klienten söker i förslagskatalogen (ägarverifierat, utan modellanrop) och skickar tillbaka träffarna som en intern `[Registerträffar]`-tur. Högst 3 sökfraser per runda; rundorna delar taket på 3 per fråga med `read_files`. | Alltid — sökning kräver ingen befogenhet. |
+| `propose_components` | Kortet hämtar det serverlösta förslaget och öppnar förslagsytan. | Alltid — visning ändrar ingenting; bara kundens val blir en order. |
 | `start_build` | Startar en byggtur genom builder-bryggan (samma `sendMessage` som Skicka-knappen). | **Agerar direkt** är beviljad och turen bär handlingsmedgivande. |
 | `request_repair` | Startar den befintliga autofix-vägen på aktiva versionen. Bara på den senaste versionen. | **Agerar direkt** är beviljad och turen bär handlingsmedgivande. |
 | `apply_quick_edit` | Exakta filoperationer genom Fast Edit Lane till en minor-version, bundna till versionen modellen såg. | **Snabbändringar** är beviljad och turen bär handlingsmedgivande. |
@@ -192,7 +231,7 @@ Under ett armerat mandat äger continuation-slingan väckningen i stället
 | Innehåll | Visas som |
 |---|---|
 | Din fråga och agentens svar | Vanliga rader med etiketten «Alina» / «Till Alina». |
-| `[Automatisk fortsättning]`, `[Automatisk väckning]`, `[Byggresultat]`, `[Filinnehåll]` | En kort statusrad — aldrig en användarbubbla. |
+| `[Automatisk fortsättning]`, `[Automatisk väckning]`, `[Byggresultat]`, `[Filinnehåll]`, `[Registerträffar]` | En kort statusrad — aldrig en användarbubbla. |
 | Byggen, reparationer och småändringar | En kvittens när de kört direkt («Direktbygg», «Reparation», «Snabbändring»), annars ett kort med en knapp. |
 | Byggmotorns svar, kontroller och filer | Byggkortet som förut; detaljer under «Visa detaljer». |
 

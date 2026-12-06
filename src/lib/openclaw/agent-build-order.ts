@@ -1,5 +1,5 @@
 import { classifyAgentMessage, type AgentMessageKindInput } from "./agent-message-kind";
-import { acceptedRegistryChoiceSchema, registryCustomerRequestSchema, type AcceptedRegistryChoice } from "./registry-choice";
+import { acceptedRegistryChoiceSchema, registryCustomerRequestSchema, registryImageRedactionsSchema, type AcceptedRegistryChoice } from "./registry-choice";
 import { verifiedRegistryChoicesSchema, type VerifiedRegistryChoices } from "./registry-advice-receipt";
 import { acceptedRegistryReferenceSchema, type AcceptedRegistryReference } from "./component-proposal";
 
@@ -19,11 +19,45 @@ export interface AgentBuildOrder {
   registryChoice?: AcceptedRegistryChoice;
   registryAdviceReceipt?: VerifiedRegistryChoices;
   registryCustomerRequest?: string;
+  /** Addresses to omit from the model's copy after verifying the original signed request. */
+  registryImageRedactions?: string[];
   /** Ett valt referensblock. Motorn hämtar källan på servern. */
   registryReference?: AcceptedRegistryReference;
 }
 
 export const AGENT_BUILD_ORDER_PART = "sajtagent-build-order";
+
+/** Strip discarded source images from customer text and from unsigned engineering references. */
+export function filterBuildOrderSourceImages(
+  order: AgentBuildOrder | null | undefined,
+  { filterText, omittedUrls }: { filterText: (text: string) => string; omittedUrls: readonly string[] },
+): AgentBuildOrder | undefined {
+  if (!order) return undefined;
+  const { references, ...rest } = order;
+  const keep = (value: string) => filterText(value) === value;
+  const retained = references && parseAgentBuildReferences({
+    files: references.files?.filter(keep),
+    packages: references.packages?.filter(keep),
+    dossiers: references.dossiers?.filter(keep),
+    variantId: references.variantId && keep(references.variantId) ? references.variantId : undefined,
+  });
+  const redactions = omittedUrls.filter((url) => order.registryCustomerRequest?.includes(url));
+  const reference = order.registryReference;
+  return {
+    ...rest, originalCustomerPrompt: filterText(order.originalCustomerPrompt),
+    // The server reconstructs this unsigned order from its fields. Redact the
+    // same text as the message while preserving the item, route and placement.
+    ...(reference && omittedUrls.length > 0 && { registryReference: {
+      ...reference, title: filterText(reference.title),
+      ...(reference.customization && { customization: filterText(reference.customization) }),
+      ...(reference.placement?.anchor && { placement: {
+        ...reference.placement, anchor: filterText(reference.placement.anchor),
+      } }),
+    } }),
+    ...(retained && { references: retained }),
+    ...(redactions.length > 0 && { registryImageRedactions: redactions }),
+  };
+}
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -76,6 +110,8 @@ export function parseAgentBuildOrder(value: unknown): AgentBuildOrder | null {
     ? undefined
     : registryCustomerRequestSchema.safeParse(source.registryCustomerRequest);
   if (registryCustomerRequest?.success === false) return null;
+  const registryImageRedactions = registryImageRedactionsSchema.optional().safeParse(source.registryImageRedactions);
+  if (!registryImageRedactions.success) return null;
   const registryReference = source.registryReference === undefined
     ? undefined
     : acceptedRegistryReferenceSchema.safeParse(source.registryReference);
@@ -87,6 +123,7 @@ export function parseAgentBuildOrder(value: unknown): AgentBuildOrder | null {
     ...(registryChoice?.success && { registryChoice: registryChoice.data }),
     ...(registryAdviceReceipt?.success && { registryAdviceReceipt: registryAdviceReceipt.data }),
     ...(registryCustomerRequest?.success && { registryCustomerRequest: registryCustomerRequest.data }),
+    ...(registryImageRedactions.data?.length && { registryImageRedactions: registryImageRedactions.data }),
     ...(registryReference?.success && { registryReference: registryReference.data }),
   };
 }

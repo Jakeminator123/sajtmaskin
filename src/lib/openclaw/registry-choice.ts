@@ -50,6 +50,7 @@ export function filterRegistryChoices(
 }
 
 export const registryCustomerRequestSchema = z.string().min(1).max(OPENCLAW_CHAT_MAX_CONTENT_CHARS);
+export const registryImageRedactionsSchema = z.array(z.string().max(2048).url().regex(/^https?:\/\//i)).max(12);
 
 export function registryChoiceCustomerOrder(choice: AcceptedRegistryChoice): string {
   const { title } = REGISTRY_CHOICES[choice.itemId];

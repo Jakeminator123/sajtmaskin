@@ -125,6 +125,7 @@ afterEach(() => {
     editEnabled: false,
     powersOn: false,
     grantedPowers: [],
+    carriedSourceImages: [],
   });
   delete window.__SITEMASKIN_CONTEXT;
   try {
@@ -136,8 +137,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("keeps a selected source outside route intent and sends its exact media URL to the builder", async () => {
-  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+it.each([
+  { order: "Lägg in bilden och texten på startsidan.", includePicture: true },
+  { order: "Använd texten från källan, utan bilder.", includePicture: false },
+])("preserves source text and honours the image choice for $order", async ({ order, includePicture }) => {
+  const build = vi.fn(async (_text: string, _options?: unknown) => ({ status: "started" as const, via: "stream" as const }));
   sajtagent.value = makeAgent();
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(Response.json({
@@ -167,12 +171,114 @@ it("keeps a selected source outside route intent and sends its exact media URL t
   expect(build).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
-  await typeAndSend("Lägg in bilden och texten på startsidan.");
-  expect(build).toHaveBeenCalledWith(
-    expect.stringContaining("Välj den här exakta texten."),
-    expect.objectContaining({ attachments: [expect.objectContaining({ url: "https://blob.example/media/photo.png" })] }),
-  );
+  await typeAndSend(order);
+  const [message, options] = build.mock.calls[0];
+  expect(message).toContain("Välj den här exakta texten.");
+  if (includePicture) {
+    expect(options).toMatchObject({ attachments: [expect.objectContaining({ url: "https://blob.example/media/photo.png" })] });
+  } else {
+    expect(options).not.toEqual(expect.objectContaining({ attachments: expect.anything() }));
+    expect(JSON.stringify([message, options])).not.toContain("photo.png");
+    expect(message).not.toContain("https://images.example/asset");
+  }
   expect(sajtagent.value.send).not.toHaveBeenCalled();
+});
+
+it("keeps only the agent's selected picture when the customer edits a filled draft", async () => {
+  const build = vi.fn(async (_text: string, _options?: unknown) => ({ status: "started" as const, via: "stream" as const }));
+  sajtagent.value = makeAgent();
+  const logo = {
+    url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg",
+    pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg",
+  };
+  const other = { ...logo, url: "https://store.public.blob.vercel-storage.com/other.jpg", originalUrl: "https://www.dg97.se/other.jpg" };
+  const text = "Lägg in den i sidhuvudet utan några andra bilder";
+  render(<ComposerUnderTest chatId="chat_1" mediaEnabled onSendMessage={build} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+  act(() => useOpenClawStore.setState({
+    scopeKey: "builder::chat_1", carriedSourceImages: [logo, other],
+    preparedFill: { target: "builder.chat.primary", value: text, sourceImageUrls: [logo.url] },
+  }));
+  await typeAndSend(text + ".");
+  expect(build.mock.calls[0][1]).toMatchObject({ attachments: [expect.objectContaining({ url: logo.url })] });
+  await waitFor(() => expect(useOpenClawStore.getState().carriedSourceImages).toEqual([other]));
+});
+
+it("hands a picture saved during a read turn to the next build and then stops carrying it", async () => {
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  sajtagent.value = makeAgent();
+  const logo = {
+    url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg",
+    pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg", alt: "DG97 - Kontorshotell",
+  };
+  act(() => useOpenClawStore.setState({ scopeKey: "builder::chat_1", carriedSourceImages: [logo] }));
+  render(<ComposerUnderTest chatId="chat_1" mediaEnabled onSendMessage={build} />);
+  // The waiting picture is visible, so the next build does not surprise anyone.
+  expect(screen.getByText("Sparad bild från dg97.se följer med nästa bygge")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+  await typeAndSend("Lägg in loggan i sidhuvudet.");
+  expect(build).toHaveBeenCalledWith("Lägg in loggan i sidhuvudet.", expect.objectContaining({
+    attachments: [expect.objectContaining({ url: logo.url, purpose: "bild som kunden valde från https://www.dg97.se/" })],
+  }));
+  await waitFor(() => expect(useOpenClawStore.getState().carriedSourceImages).toEqual([]));
+  expect(screen.queryByText("Sparad bild från dg97.se följer med nästa bygge")).toBeNull();
+});
+
+it("builds an order for no pictures without the saved picture and keeps the picture waiting", async () => {
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  sajtagent.value = makeAgent();
+  const logo = {
+    url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg",
+    pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg",
+  };
+  act(() => useOpenClawStore.setState({ scopeKey: "builder::chat_1", carriedSourceImages: [logo] }));
+  render(<ComposerUnderTest chatId="chat_1" mediaEnabled onSendMessage={build} />);
+
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+  await typeAndSend("Bygg ett kontaktkort med ring och mejl, utan formulär eller bilder.");
+  await waitFor(() => expect(build).toHaveBeenCalledWith(
+    "Bygg ett kontaktkort med ring och mejl, utan formulär eller bilder.",
+    expect.not.objectContaining({ attachments: expect.anything() }),
+  ));
+  expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);
+  expect(screen.getByText("Sparad bild från dg97.se följer med nästa bygge")).toBeTruthy();
+});
+
+it("removes a saved picture so the next build goes without it", async () => {
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  sajtagent.value = makeAgent();
+  const logo = {
+    url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg",
+    pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg",
+  };
+  act(() => useOpenClawStore.setState({ scopeKey: "builder::chat_1", carriedSourceImages: [logo] }));
+  render(<ComposerUnderTest chatId="chat_1" mediaEnabled onSendMessage={build} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Ta bort bilden" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+  await typeAndSend("Lägg in loggan i sidhuvudet.");
+  await waitFor(() => expect(build).toHaveBeenCalledWith(
+    "Lägg in loggan i sidhuvudet.",
+    expect.not.objectContaining({ attachments: expect.anything() }),
+  ));
+});
+
+it("shows no saved picture from another chat and lets the customer remove one", async () => {
+  sajtagent.value = makeAgent();
+  const logo = {
+    url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg",
+    pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg",
+  };
+  act(() => useOpenClawStore.setState({ scopeKey: "builder::chat_2", carriedSourceImages: [logo] }));
+  const view = render(<ComposerUnderTest chatId="chat_1" mediaEnabled />);
+  expect(screen.queryByText("Sparad bild från dg97.se följer med nästa bygge")).toBeNull();
+  view.unmount();
+
+  act(() => useOpenClawStore.setState({ scopeKey: "builder::chat_1", carriedSourceImages: [logo] }));
+  render(<ComposerUnderTest chatId="chat_1" mediaEnabled />);
+  fireEvent.click(screen.getByRole("button", { name: "Ta bort bilden" }));
+  expect(useOpenClawStore.getState().carriedSourceImages).toEqual([]);
 });
 
 it("behåller ett uttryckligt valt läsuppdrag medan byggmotorn väntar på företagssvar", async () => {
@@ -840,11 +946,33 @@ describe("ChatInterface — Alina i samma input", () => {
     const agent = makeAgent({ send: vi.fn(async (_text, options) => { accepted = options?.onDispatchAccepted; }) });
     sajtagent.value = agent;
     render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
-    await typeAndSend("Vad tycker du om startsidan?");
+    const fill = { target: "builder.chat.primary" as const, value: "Vad tycker du om startsidan?", sourceImageUrls: [] };
+    act(() => useOpenClawStore.setState({ preparedFill: fill }));
+    await typeAndSend(fill.value);
     const input = screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement;
     expect(input.value).toBe("Vad tycker du om startsidan?");
+    expect(useOpenClawStore.getState().preparedFill).toBe(fill);
     act(() => accepted?.());
     expect(input.value).toBe("");
+    expect(useOpenClawStore.getState().preparedFill).toBeNull();
+  });
+
+  it.each([true, false])("keeps a replacement image choice when a previous question is accepted (same text: %s)", async (sameText) => {
+    let accepted: (() => void) | undefined;
+    sajtagent.value = makeAgent({ send: vi.fn(async (_text, options) => { accepted = options?.onDispatchAccepted; }) });
+    render(<ComposerUnderTest chatId="chat_1" onSendMessage={vi.fn()} />);
+    const first = { target: "builder.chat.primary" as const, value: "Vad tycker du om startsidan?", sourceImageUrls: [] };
+    const next = { ...first, value: sameText ? first.value : "Lägg loggan i sidhuvudet.", sourceImageUrls: ["https://store.public.blob.vercel-storage.com/logo.png"] };
+    act(() => useOpenClawStore.setState({ preparedFill: first }));
+    await typeAndSend(first.value);
+    const input = screen.getByRole("textbox", { name: "Skriv en uppdatering" }) as HTMLTextAreaElement;
+    act(() => useOpenClawStore.setState({ preparedFill: next }));
+    fireEvent.change(input, { target: { value: next.value } });
+    act(() => accepted?.());
+    expect(input.value).toBe(next.value);
+    expect(useOpenClawStore.getState().preparedFill).toBe(next);
+    fireEvent.change(input, { target: { value: "" } });
+    expect(useOpenClawStore.getState().preparedFill).toBeNull();
   });
 
   // Frågan syns i tidslinjen direkt men ligger kvar i rutan tills agenten

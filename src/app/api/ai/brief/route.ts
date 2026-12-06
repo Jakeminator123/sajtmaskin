@@ -11,6 +11,7 @@ import { splitStudioPageCopy } from "@/lib/builder/studio-page-outline";
 import {
   buildBriefTrace,
   briefRequestSchema,
+  briefExpansionCacheExtras,
   generateSiteBriefObject,
   validateBriefModelForHttp,
 } from "@/lib/builder/site-brief-generation";
@@ -160,6 +161,7 @@ export async function POST(req: Request) {
       const designVariantOptions = pinned ? [pinned.id] : candidates.map(({ id }) => id);
       const buildChoicesExtras = {
         ...briefBuildChoicesCacheExtras(buildChoices),
+        ...briefExpansionCacheExtras({ prompt }),
         ...(designVariantOptions.length > 0 && { designVariantOptions: JSON.stringify(designVariantOptions) }),
       };
       const buildChoicesHints = [

@@ -59,6 +59,8 @@ import {
   type ReadableFile,
 } from "@/lib/openclaw/read-files";
 import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
+import { buildComponentSearchLimitTurn, buildComponentSearchUnavailableTurn } from "@/lib/openclaw/component-search";
+import { requestComponentSearchTurn } from "@/components/openclaw/component-proposal-actions";
 import { engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import { isOpenClawSurfaceEnabledOnPage } from "@/lib/openclaw/surface-flag";
 
@@ -370,6 +372,8 @@ export function SajtagentProvider({
   // innehållet från filer-API:t (ägarverifierat) och skickas tillbaka som en
   // intern `[Filinnehåll]`-tur. Rundor räknas per användarfråga så en modell
   // som ber om fil efter fil inte kan loopa; hydrerade rader körs aldrig.
+  // Registersökning (`search_components`) går samma väg med en
+  // `[Registerträffar]`-tur och delar rundtaket.
   //
   // Bokföring: ett svar räknas som hanterat först när dess tur faktiskt
   // skickats (eller medvetet nekats), så en hämtning som avbryts av ett
@@ -406,9 +410,9 @@ export function SajtagentProvider({
     if (last.role !== "assistant" || last.hydrated || last.delivery === "interrupted" ||
         last.delivery === "streaming") return;
     if (handledReadIdsRef.current.has(last.id) || inFlightReadIdRef.current === last.id) return;
-    const parsed = parseOpenClawMessage(last.content);
-    if (parsed.action?.type !== "read_files") return;
-    const action = parsed.action;
+    const action = parseOpenClawMessage(last.content).action;
+    // Två uppslag delar bokföring och rundtak: filläsning och registersökning.
+    if (action?.type !== "read_files" && action?.type !== "search_components") return;
     const agentMessages = agentMessagesNow;
 
     // Rundräknare nollställs vid varje riktig användarfråga.
@@ -438,7 +442,10 @@ export function SajtagentProvider({
       handledReadIdsRef.current.add(last.id);
       if (!readRoundsRef.current.limitSent) {
         readRoundsRef.current.limitSent = true;
-        void sendRef.current(buildReadFilesLimitTurn(), internalOptions);
+        void sendRef.current(
+          action.type === "search_components" ? buildComponentSearchLimitTurn() : buildReadFilesLimitTurn(),
+          internalOptions,
+        );
       }
       return;
     }
@@ -447,27 +454,33 @@ export function SajtagentProvider({
     inFlightReadIdRef.current = last.id;
     void (async () => {
       let files: ReadableFile[] = [];
+      let searchTurn: string | null = null;
       try {
-        const url = `${engineChatBaseUrl(chatId)}/files?versionId=${encodeURIComponent(versionId)}`;
-        const res = await fetch(url);
-        const data = (await res.json().catch(() => null)) as {
-          files?: Array<{ name?: unknown; content?: unknown }>;
-          versionId?: string;
-          filesRevision?: string | null;
-        } | null;
-        const expectedRevision = last.builderTarget?.filesRevision;
-        if (res.ok && Array.isArray(data?.files) && (!data.versionId || data.versionId === versionId) &&
-            (expectedRevision === undefined || expectedRevision === data.filesRevision)) {
-          internalOptions.builderTarget = { chatId, versionId, filesRevision: data.filesRevision };
-          files = data.files
-            .filter(
-              (file): file is { name: string; content: string } =>
-                typeof file.name === "string" && typeof file.content === "string",
-            )
-            .map((file) => ({ name: file.name, content: file.content }));
+        if (action.type === "search_components") {
+          // Registersökning: träffarna kommer ur förslagskatalogen (ägarverifierat).
+          searchTurn = await requestComponentSearchTurn(chatId, action.queries);
+        } else {
+          const url = `${engineChatBaseUrl(chatId)}/files?versionId=${encodeURIComponent(versionId)}`;
+          const res = await fetch(url);
+          const data = (await res.json().catch(() => null)) as {
+            files?: Array<{ name?: unknown; content?: unknown }>;
+            versionId?: string;
+            filesRevision?: string | null;
+          } | null;
+          const expectedRevision = last.builderTarget?.filesRevision;
+          if (res.ok && Array.isArray(data?.files) && (!data.versionId || data.versionId === versionId) &&
+              (expectedRevision === undefined || expectedRevision === data.filesRevision)) {
+            internalOptions.builderTarget = { chatId, versionId, filesRevision: data.filesRevision };
+            files = data.files
+              .filter(
+                (file): file is { name: string; content: string } =>
+                  typeof file.name === "string" && typeof file.content === "string",
+              )
+              .map((file) => ({ name: file.name, content: file.content }));
+          }
         }
       } catch {
-        // tomt → turen säger att inget kunde läsas
+        // tomt → turen säger att inget kunde läsas (eller sökas)
       } finally {
         if (inFlightReadIdRef.current === last.id) {
           inFlightReadIdRef.current = null;
@@ -477,7 +490,9 @@ export function SajtagentProvider({
         }
       }
       if (cancelled || chatIdRef.current !== chatId || !useOpenClawStore.getState().scopeKey.endsWith(`::${chatId}`)) return;
-      const turn = buildReadFilesTurn(selectRequestedFiles(files, action.paths));
+      const turn = action.type === "search_components"
+        ? searchTurn ?? buildComponentSearchUnavailableTurn()
+        : buildReadFilesTurn(selectRequestedFiles(files, action.paths));
       // Hanterat och räknat först när turen faktiskt nått servern: ett utskick
       // som aldrig startade (agenten hann börja strömma igen) lämnar svaret
       // obehandlat så nästa effekt kan försöka om.

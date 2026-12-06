@@ -42,10 +42,10 @@ import {
   type OpenClawStartBugHuntAction,
   type OpenClawStartBuildAction,
 } from "@/lib/openclaw/text-field-actions";
+import type { OpenClawSearchComponentsAction } from "@/lib/openclaw/component-search";
 import { getBuilderBridge } from "@/lib/openclaw/builder-bridge";
-import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
+import { classifyAgentMessage, isAgentLookupTurn } from "@/lib/openclaw/agent-message-kind";
 import { resolveAgentBuildOrder, type AgentBuildOrder } from "@/lib/openclaw/agent-build-order";
-import { READ_FILES_TURN_PREFIX } from "@/lib/openclaw/read-files";
 import {
   describeOpenClawQuickEditOp,
   type OpenClawApplyQuickEditAction,
@@ -253,7 +253,7 @@ function armedReplyAllowsBuild(messages: readonly Msg[], messageId: string): boo
     const candidate = messages[cursor];
     if (candidate.role !== "user") continue;
     if (classifyAgentMessage(candidate) === "internal") {
-      if (candidate.content.trimStart().startsWith(READ_FILES_TURN_PREFIX)) continue;
+      if (isAgentLookupTurn(candidate.content)) continue;
       return true;
     }
     return candidate.allowBuild === true && !candidate.hydrated &&
@@ -287,7 +287,12 @@ function recordOpenClawPreparedFill(action: OpenClawFillTextFieldAction, buildOr
   const { setPreparedFill } = useOpenClawStore.getState();
   if (!readOpenClawPowers().any) return;
   if (action.target !== OPENCLAW_BUILDER_CHAT_TARGET) return;
-  setPreparedFill({ target: OPENCLAW_BUILDER_CHAT_TARGET, value: action.value, ...(buildOrder && { buildOrder }) });
+  setPreparedFill({
+    target: OPENCLAW_BUILDER_CHAT_TARGET,
+    value: action.value,
+    sourceImageUrls: action.sourceImageUrls ?? [],
+    ...(buildOrder && { buildOrder }),
+  });
 }
 
 function VideoProposalCard({ action, chatId }: { action: OpenClawVideoProposal; chatId: string }) {
@@ -594,6 +599,10 @@ export function OpenClawMessage({
 
         {!isUser && action?.type === "read_files" ? (
           <OpenClawReadFilesChip key="read_files" action={action} />
+        ) : null}
+
+        {!isUser && action?.type === "search_components" ? (
+          <OpenClawSearchComponentsChip key="search_components" action={action} />
         ) : null}
 
         {interactive && action?.type === "apply_quick_edit" ? (
@@ -909,6 +918,44 @@ function OpenClawHistoricActionChip({ action }: { action: OpenClawAction }) {
 }
 
 /**
+ * Registersökning: agenten bad om träffar ur förslagskatalogen. Sökningen
+ * utförs av `SajtagentProvider`; det här är kvittensen på vad som söktes.
+ */
+function OpenClawSearchComponentsChip({ action }: { action: OpenClawSearchComponentsAction }) {
+  const isBuilder = useIsBuilderAppearance();
+  return (
+    <div
+      className={
+        isBuilder
+          ? BUILDER_CHIP_CLASS
+          : "min-w-0 rounded-xl border border-white/10 bg-slate-900/60 px-3 py-2 text-slate-200"
+      }
+      data-testid="openclaw-search-components"
+    >
+      <p
+        className={
+          isBuilder
+            ? BUILDER_CHIP_LABEL_CLASS
+            : "text-[11px] font-medium tracking-[0.16em] text-slate-300/80 uppercase"
+        }
+      >
+        {isBuilder ? <FileSearch aria-hidden="true" className="size-3.5 shrink-0" /> : null}
+        Söker i registren
+      </p>
+      <p
+        className={
+          isBuilder
+            ? "text-foreground mt-0.5 truncate text-[11px] leading-5"
+            : "mt-0.5 truncate text-[11px] leading-5 text-slate-200"
+        }
+      >
+        {action.queries.join(", ")}
+      </p>
+    </div>
+  );
+}
+
+/**
  * Kodnavigering: agenten bad om filer. Själva läsningen utförs av
  * `SajtagentProvider` (hämtar innehållet och skickar en intern tur); det här
  * är bara en synlig kvittens så användaren ser vad som lästes.
@@ -1041,6 +1088,7 @@ function OpenClawFillTextFieldCard({
       recordOpenClawPreparedFill(action, buildOrder);
       let accepted = false;
       const result = await sendViaBuilderBridge(action.value, {
+        sourceImageUrls: action.sourceImageUrls,
         buildOrder,
         expectedTarget: targetRef.current,
         isCancelled: () =>
@@ -1358,6 +1406,7 @@ function OpenClawArmedSendCard({
         const buildOrder = resolveAgentBuildOrder(useOpenClawStore.getState().messages, messageId);
         recordOpenClawPreparedFill(currentAction, buildOrder);
         const result = await sendViaBuilderBridge(currentAction.value, {
+          sourceImageUrls: currentAction.sourceImageUrls,
           buildOrder,
           expectedTarget,
           isCancelled,
@@ -1577,6 +1626,7 @@ function OpenClawStartBuildCard({
     if (getBuilderBridge()) {
       let accepted = false;
       const result = await sendViaBuilderBridge(prompt, {
+        sourceImageUrls: actionRef.current.sourceImageUrls,
         buildOrder,
         expectedTarget: targetRef.current,
         isCancelled: cancelled,
@@ -1624,6 +1674,7 @@ function OpenClawStartBuildCard({
       type: "fill_text_field",
       target: OPENCLAW_BUILDER_CHAT_TARGET,
       value: prompt,
+      sourceImageUrls: actionRef.current.sourceImageUrls,
     }, buildOrder);
     for (let attempt = 0; attempt < 25; attempt += 1) {
       if (cancelled()) return { ok: false, error: "Sändningen avbröts." };

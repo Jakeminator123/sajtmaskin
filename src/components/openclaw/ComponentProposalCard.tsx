@@ -14,11 +14,18 @@ import { ComponentProposalSurface, proposalHeading } from "@/components/registry
 import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
 import { resolveAgentBuildOrder } from "@/lib/openclaw/agent-build-order";
 import type { OpenClawBuilderTarget } from "@/lib/openclaw/builder-target";
-import type { ComponentProposalItem, OpenClawProposeComponentsAction } from "@/lib/openclaw/component-proposal";
+import { useSajtagent } from "@/components/builder/chat/sajtagent/SajtagentProvider";
+import type {
+  ComponentProposalAdjustments,
+  ComponentProposalItem,
+  OpenClawProposeComponentsAction,
+} from "@/lib/openclaw/component-proposal";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import {
   acceptComponentProposalItem,
   componentProposalRoutes,
+  REFINE_AGENT_BUSY_MESSAGE,
+  refineComponentProposalMessage,
   requestComponentProposal,
   type ComponentProposalFetchResult,
 } from "./component-proposal-actions";
@@ -43,6 +50,7 @@ export function ComponentProposalCard({ action, messageId, target }: {
   messageId: string;
   target: OpenClawBuilderTarget;
 }) {
+  const agent = useSajtagent();
   const messages = useOpenClawStore((state) => state.messages);
   const scopeKey = useOpenClawStore((state) => state.scopeKey);
   const order = resolveAgentBuildOrder(messages, messageId);
@@ -116,14 +124,37 @@ export function ComponentProposalCard({ action, messageId, target }: {
     setOpen(false);
   };
 
-  const accept = async (item: ComponentProposalItem) => {
+  // Andra förslag: kundens beskrivning blir en ny fråga till Alina. Det här
+  // kortet hör då till en tidigare fråga och går inte längre att välja från.
+  // En fråga som inte gick iväg (Alina strömmar ett annat svar) får aldrig se
+  // skickad ut: rutan står då kvar med ett besked.
+  const refine = agent?.available
+    ? (description: string) => {
+        if (proposalsInFlight.has(key) || resolvedProposals.has(key)) return;
+        if (useOpenClawStore.getState().isStreaming) {
+          setError(REFINE_AGENT_BUSY_MESSAGE);
+          return;
+        }
+        setError(null);
+        setOpen(false);
+        void agent.send(refineComponentProposalMessage(description), {
+          onDispatchOutcome: (outcome) => {
+            if (outcome !== "not-started") return;
+            setError(REFINE_AGENT_BUSY_MESSAGE);
+            setOpen(true);
+          },
+        });
+      }
+    : undefined;
+
+  const accept = async (item: ComponentProposalItem, adjustments: ComponentProposalAdjustments) => {
     if (proposalsInFlight.has(key) || resolvedProposals.has(key)) return;
     proposalsInFlight.add(key);
     setPendingItemId(item.id);
     setError(null);
     try {
       const result = await acceptComponentProposalItem({
-        proposal, item, route, base, target, order, customerRequest,
+        proposal, item, route, adjustments, base, target, order, customerRequest,
         isCancelled: () => {
           const current = useOpenClawStore.getState();
           return current.scopeKey !== scopeKey || current.messages.findLast((message) =>
@@ -178,8 +209,9 @@ export function ComponentProposalCard({ action, messageId, target }: {
         busy={busy}
         pendingItemId={pendingItemId}
         error={error}
-        onAccept={(item) => void accept(item)}
+        onAccept={(item, adjustments) => void accept(item, adjustments)}
         onDecline={decline}
+        onRefine={refine}
       />
     </div>
   );

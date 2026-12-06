@@ -434,6 +434,85 @@ describe("SajtagentProvider — anrop bara när ytan finns", () => {
     expect(chatCalls).toHaveLength(1);
   });
 
+  it("söker i registren åt agenten och svarar med en intern tur med träffarna", async () => {
+    document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
+    const chatCalls: string[] = [];
+    const searchBodies: string[] = [];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/openclaw/health")) {
+        return new Response(
+          JSON.stringify({ status: "ok", readiness: "ready", surfaceEnabled: true, editEnabled: false, debugEnabled: false }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/agent-messages")) {
+        return new Response(JSON.stringify({ messages: [] }), { status: 200 });
+      }
+      if (url.endsWith("/component-search")) {
+        searchBodies.push(String(init?.body ?? ""));
+        return new Response(JSON.stringify({
+          ok: true,
+          results: [{
+            query: "bar chart",
+            hits: [{ id: "@shadcn/chart-bar-default", title: "Chart Bar Default", category: "charts", installMode: "reference" }],
+          }],
+        }), { status: 200 });
+      }
+      if (url === "/api/openclaw/chat") {
+        chatCalls.push(String(init?.body ?? ""));
+        return new Response("", { status: 503 });
+      }
+      return new Response("{}", { status: 200 });
+    });
+
+    const { seen } = renderProvider();
+    await waitFor(() => expect(seen.at(-1)).toBe(true));
+
+    act(() => {
+      useOpenClawStore.getState().addMessage({
+        id: "u1",
+        role: "user",
+        content: "Jag vill ha en graf med tre staplar i blått, gult och vitt",
+        timestamp: Date.now(),
+        kind: "chat",
+      });
+      useOpenClawStore.getState().addMessage({
+        id: "a1",
+        role: "assistant",
+        timestamp: Date.now(),
+        kind: "chat",
+        content: [
+          "Jag letar efter stapeldiagram i registren.",
+          "<openclaw-action>",
+          JSON.stringify({ type: "search_components", queries: ["bar chart"] }),
+          "</openclaw-action>",
+        ].join("\n"),
+      });
+    });
+
+    await waitFor(() => {
+      const turn = useOpenClawStore
+        .getState()
+        .messages.find((message) => message.content.startsWith("[Registerträffar]"));
+      expect(turn?.kind).toBe("internal");
+      expect(turn?.content).toContain("- @shadcn/chart-bar-default | Chart Bar Default | charts | förlaga som byggs om");
+    });
+    expect(searchBodies).toEqual([JSON.stringify({ queries: ["bar chart"] })]);
+    await waitFor(() => expect(chatCalls.length).toBe(1));
+    // Träffturen hör till kundens fråga, så ett senare förslag binds till den.
+    expect(useOpenClawStore.getState().messages.at(-1)?.originatingTurnId).toBe("u1");
+    // Ingen filläsning: sökningen går bara mot katalogen.
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/files"))).toBe(false);
+
+    // Samma svar igen (omrendering) → ingen ny sökning, ingen ny tur.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(searchBodies).toHaveLength(1);
+    expect(chatCalls).toHaveLength(1);
+  });
+
   it("väcker en digest bara efter ett sparat byggresultat", async () => {
     document.body.setAttribute(OPENCLAW_SURFACE_BODY_ATTR, "1");
     const chatCalls: string[] = [];

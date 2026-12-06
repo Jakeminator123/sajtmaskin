@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { agentBuildOrderPart, parseAgentBuildOrder, type AgentBuildOrder } from "./agent-build-order";
+import { agentBuildOrderPart, filterBuildOrderSourceImages, parseAgentBuildOrder, type AgentBuildOrder } from "./agent-build-order";
+import { sourceImageTextFilter } from "./source-page";
 import {
   acceptedRegistryChoiceSchema, filterRegistryChoices, registryChoiceCustomerOrder,
   type AcceptedRegistryChoice,
@@ -114,6 +115,10 @@ describe("customer-approved registry sections", () => {
     const block = resolveAcceptedRegistryBlock(accepted, anchor, [page], prompt)!;
     expect(block).toMatchObject({ entryExport: exportName, pagePath, packages: expect.arrayContaining(["radix-ui", "lucide-react", "clsx", "tailwind-merge"]) });
     expect(registryBlockInstructions(block)).toContain(JSON.stringify(prompt));
+    const imageUrl = "https://example.se/sparad-logga.jpg";
+    const filteredInstructions = registryBlockInstructions({ ...block, customerRequest: prompt + " " + imageUrl }, [imageUrl]);
+    expect(filteredInstructions).toContain(prompt);
+    expect(filteredInstructions).not.toContain(imageUrl);
     expect(block.files).toContainEqual(expect.objectContaining({ path: `components/blocks/registry-ui/${ui}.tsx` }));
     expect(block.files.find(({ path }) => path === block.entryPath)?.content).toContain("./registry-ui/");
     expect(block.files.find(({ path }) => path === `components/blocks/registry-ui/${ui}.tsx`)?.content).toMatch(/^"use client"/);
@@ -144,7 +149,8 @@ describe("customer-approved registry sections", () => {
     const itemId = "@sajtmaskin/faq-accordion";
     const sourceRevision = readRegistryInstallation(itemId)!.sourceRevision;
     const registryChoice = { ...choice, itemId, section: "FAQ", sourceRevision } as const;
-    const registryCustomerRequest = "Föreslå ett FAQ-block. Leveransen tar två dagar.";
+    const previousImage = "https://example.se/old-logo.png";
+    const registryCustomerRequest = `Föreslå ett FAQ-block. Leveransen tar två dagar. Tidigare bild: ${previousImage}`;
     const selection = { itemIds: [itemId], versionId: choice.versionId, filesRevision: choice.filesRevision };
     const identity = { chatId: "chat", assistantMessageId: "assistant" };
     const sign = (installation?: { sourceRevisions: Record<string, string>; customerRequestDigest: string }) =>
@@ -160,6 +166,10 @@ describe("customer-approved registry sections", () => {
     };
     const accepts = (input: AgentBuildOrder) => hasVerifiedRegistryChoice("chat", input, "key");
     expect(accepts(order)).toBe(true);
+    const filtered = parseAgentBuildOrder(filterBuildOrderSourceImages(order, sourceImageTextFilter([], [], [previousImage])));
+    expect(filtered?.registryCustomerRequest).toBe(registryCustomerRequest);
+    expect(filtered?.registryImageRedactions).toEqual([previousImage]);
+    expect(accepts(filtered!)).toBe(true);
     expect(accepts({ ...order, registryAdviceReceipt: sign() })).toBe(false);
     expect(accepts({ ...order, registryCustomerRequest: "Ersatt kunddata" })).toBe(false);
     expect(accepts({ ...order, registryChoice: { ...registryChoice, sourceRevision: "e".repeat(64) } })).toBe(false);

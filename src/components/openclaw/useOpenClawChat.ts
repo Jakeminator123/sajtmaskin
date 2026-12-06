@@ -59,6 +59,7 @@ import { describeRejectedPostBuildAction, rejectPostBuildAction } from "@/lib/op
 import type { PostBuildRepairGrant } from "@/lib/openclaw/post-build-repair";
 import type { AgentProposalReference } from "@/lib/builder/composer-route-reference";
 import { resolveOpenClawReadTask, type OpenClawReadTask } from "@/lib/openclaw/read-task-input";
+import { carriedSourceImageOf, carriedSourceImageRefs } from "@/lib/openclaw/source-page";
 
 function makeId() {
   return `oc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -419,6 +420,12 @@ export function useOpenClawChat() {
             ...(options?.alinaVoice ? { alinaVoice: true } : {}),
             context: clientContext,
             readTask,
+            // A read turn only reads. Later turns say here which saved pictures
+            // wait for the next build, so the agent orders them instead of
+            // asking the customer to upload them again. Its own field: the
+            // customer's words stay as typed for every rule that reads them.
+            ...(!readTask && live.carriedSourceImages.length > 0
+              ? { carriedSourceImages: carriedSourceImageRefs(live.carriedSourceImages) } : {}),
             ...(options?.fastMode && builderChatId && !options.internal && !readTask ? { fastMode: true } : {}),
             // Which extra powers the user granted for THIS turn. The server ANDs
             // the list with its own OC_EDIT, so it can only narrow the edit
@@ -457,6 +464,10 @@ export function useOpenClawChat() {
             }));
           }
           dispatchAccepted = true;
+          // The read turn changes nothing on the site. Keep the saved picture
+          // for the next build of this chat instead of dropping it here.
+          const carried = carriedSourceImageOf(readTask?.source);
+          if (carried) useOpenClawStore.getState().carrySourceImage(carried);
           options?.onDispatchAccepted?.();
         }
 

@@ -1,8 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
+  addCarriedSourceImage,
+  carriedSourceImageAttachments,
+  carriedSourceImageOf,
+  carriedSourceImageRefs,
+  carriedSourceImagesForAgentOrder,
+  formatCarriedSourceImages,
+  hostedMediaUrl,
+  parseCarriedSourceImageRefs,
+  formatSelectedSourcePage,
   isExplicitOpenClawWebSearch,
+  orderExcludesPictures,
   requestedSourcePageUrl,
+  sourcePageHost,
   unselectedSourcePageUrl,
+  type CarriedSourceImage,
 } from "./source-page";
 
 describe("requestedSourcePageUrl", () => {
@@ -72,5 +84,122 @@ describe("isExplicitOpenClawWebSearch", () => {
     expect(isExplicitOpenClawWebSearch("sök på webben efter frisörer i Lund")).toBe(true);
     expect(isExplicitOpenClawWebSearch("googla aftonbladet.se")).toBe(true);
     expect(isExplicitOpenClawWebSearch("läs aftonbladet.se")).toBe(false);
+  });
+});
+
+describe("a picture saved from a read page", () => {
+  const saved = { url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg" };
+  const source = {
+    url: "https://www.dg97.se/",
+    passage: "",
+    image: { url: "https://www.dg97.se/logga.jpg", alt: "DG97 - Kontorshotell", saved },
+  };
+  const carried: CarriedSourceImage = {
+    ...saved, pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg", alt: "DG97 - Kontorshotell",
+  };
+
+  it("names the saved copy as the address to embed, not the original", () => {
+    const text = formatSelectedSourcePage(source);
+    expect(JSON.parse(text.split("\n")[1])).toMatchObject({
+      originalImage: "https://www.dg97.se/logga.jpg", savedImage: saved.url,
+    });
+    expect(text).toContain("använd den sparade kopians exakta URL, inte originalImage");
+  });
+
+  it("says nothing about a saved copy when the picture was only described", () => {
+    const text = formatSelectedSourcePage({ ...source, image: { url: source.image.url, alt: source.image.alt } });
+    expect(text.split("\n")).toHaveLength(2);
+    expect(text).not.toContain("savedImage");
+  });
+
+  it("carries only a picture that was saved", () => {
+    expect(carriedSourceImageOf(source)).toEqual(carried);
+    expect(carriedSourceImageOf({ ...source, image: { url: source.image.url } })).toBeNull();
+    expect(carriedSourceImageOf({ url: source.url, passage: "Text" })).toBeNull();
+    expect(carriedSourceImageOf(undefined)).toBeNull();
+  });
+
+  it("keeps the newest three and replaces an older copy of the same original", () => {
+    const copy = (n: number, originalUrl = `https://www.dg97.se/${n}.jpg`): CarriedSourceImage =>
+      ({ ...carried, url: `https://store.public.blob.vercel-storage.com/${n}.jpg`, originalUrl });
+    const four = [1, 2, 3, 4].reduce<CarriedSourceImage[]>((all, n) => addCarriedSourceImage(all, copy(n)), []);
+    expect(four.map((image) => image.url)).toEqual([2, 3, 4].map((n) => copy(n).url));
+    const again = addCarriedSourceImage(four, copy(9, copy(3).originalUrl));
+    expect(again.map((image) => image.url)).toEqual([copy(2).url, copy(4).url, copy(9).url]);
+  });
+
+  it("hands the build the exact saved address and leaves the page's own alt text out", () => {
+    expect(carriedSourceImageAttachments([carried])).toEqual([{
+      type: "user_file", url: saved.url, filename: "kallbild.jpg", mimeType: "image/jpeg",
+      purpose: "bild som kunden valde från https://www.dg97.se/",
+    }]);
+  });
+
+  it("tells the agent that the picture follows the next build, without any text written by the page", () => {
+    expect(formatCarriedSourceImages([])).toBe("");
+    const refs = carriedSourceImageRefs([carried]);
+    expect(refs).toEqual([{ url: saved.url, fromPage: "https://www.dg97.se/" }]);
+    const text = formatCarriedSourceImages(refs);
+    expect(text).toContain("be inte kunden ladda upp dem igen");
+    expect(JSON.parse(text.split("\n")[2])).toEqual(refs);
+    expect(text).not.toContain("Kontorshotell");
+  });
+
+  it("accepts only saved copies on the media host from a public page, at most three", () => {
+    const ref = { url: saved.url, fromPage: "https://www.dg97.se/" };
+    expect(parseCarriedSourceImageRefs([ref, ref, ref, ref])).toHaveLength(3);
+    expect(parseCarriedSourceImageRefs([
+      { ...ref, url: "https://evil.example/kallbild.jpg" },
+      { ...ref, url: "http://store.public.blob.vercel-storage.com/kallbild.jpg" },
+      { ...ref, url: "https://user:pw@store.public.blob.vercel-storage.com/kallbild.jpg" },
+      { ...ref, fromPage: "javascript:alert(1)" },
+      { ...ref, fromPage: "https://user:pw@www.dg97.se/" },
+      { url: saved.url },
+      null,
+      "text",
+    ])).toEqual([]);
+    expect(parseCarriedSourceImageRefs("inte en lista")).toEqual([]);
+    expect(hostedMediaUrl(saved.url)).toBe(saved.url);
+    expect(hostedMediaUrl(null)).toBeNull();
+  });
+
+  it.each([
+    "Bygg ett kontaktkort utan bilder.",
+    "Gör sidan bildfri.",
+    "Inga foton på startsidan, tack.",
+    "Använd inte några bilder i sidfoten.",
+    "A contact card without any images.",
+    "No photos on the page.",
+  ])("reads «%s» as an order for no pictures", (order) => {
+    expect(orderExcludesPictures(order)).toBe(true);
+  });
+
+  it.each([
+    "Lägg in loggan i sidhuvudet.",
+    "Byt färg på knappen till blå.",
+    "Lägg till en utbildningssida.",
+    "Byt bild i heron.",
+  ])("does not read «%s» as an order for no pictures", (order) => {
+    expect(orderExcludesPictures(order)).toBe(false);
+  });
+
+  it("uses explicit selections from the queue and respects an image-free order", () => {
+    const other: CarriedSourceImage = {
+      ...carried, url: "https://store.public.blob.vercel-storage.com/reception.jpg", originalUrl: "https://www.dg97.se/reception.jpg",
+    };
+    const waiting = [carried, other];
+    expect(carriedSourceImagesForAgentOrder("Använd den i sidhuvudet.", waiting, [other.url])).toEqual([other]);
+    expect(carriedSourceImagesForAgentOrder("Visa den, utan andra bilder.", waiting, [other.url])).toEqual([other]);
+    expect(carriedSourceImagesForAgentOrder("Visa den utan några andra bilder.", waiting, [other.url])).toEqual([other]);
+    expect(carriedSourceImagesForAgentOrder("Use this without any other images.", waiting, [other.url])).toEqual([other]);
+    expect(carriedSourceImagesForAgentOrder(`Ta bort bilden ${other.url}.`, waiting, [])).toEqual([]);
+    expect(carriedSourceImagesForAgentOrder("Nämn logotypen.", waiting, undefined)).toEqual([]);
+    expect(carriedSourceImagesForAgentOrder(`Gör om ${other.url}, nu utan bilder.`, waiting, [other.url])).toEqual([]);
+    expect(carriedSourceImagesForAgentOrder("Visa den här.", [carried], [other.url])).toEqual([]);
+  });
+
+  it("shows the short host name of the page", () => {
+    expect(sourcePageHost("https://www.dg97.se/kontor")).toBe("dg97.se");
+    expect(sourcePageHost("inte en adress")).toBe("inte en adress");
   });
 });

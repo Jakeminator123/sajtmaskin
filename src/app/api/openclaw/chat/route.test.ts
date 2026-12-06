@@ -318,6 +318,23 @@ it.each([
   expect(system.includes("EDIT-PROMPT")).toBe(powers.any);
 });
 
+it("tells the agent which saved pictures follow its next build order, and drops addresses on other hosts", async () => {
+  const saved = "https://store.public.blob.vercel-storage.com/kallbild.jpg";
+  await POST(ownedRequest("ja", { carriedSourceImages: [
+    { url: saved, fromPage: "https://www.dg97.se/" },
+    { url: "https://evil.example/bild.jpg", fromPage: "https://www.dg97.se/" },
+  ] }));
+  const note = gatewaySystem().find((content) => content.startsWith("[SPARADE BILDER SOM FÖLJER MED NÄSTA BYGGE]"));
+  expect(note).toContain(JSON.stringify([{ url: saved, fromPage: "https://www.dg97.se/" }]));
+  expect(note).toContain("be inte kunden ladda upp dem igen");
+  expect(note).not.toContain("evil.example");
+});
+
+it("adds no note about saved pictures when none waits", async () => {
+  await POST(ownedRequest("ja", { carriedSourceImages: [{ url: "https://evil.example/bild.jpg", fromPage: "https://www.dg97.se/" }] }));
+  expect(gatewaySystem().some((content) => content.includes("SPARADE BILDER"))).toBe(false);
+});
+
 it("leaves propose_components out of a chat that is not owner-verified", async () => {
   await POST(request(JSON.stringify({
     messages: [{ role: "user", content: "hej" }], context: { chatId: "foreign-chat", page: "builder" },
@@ -343,6 +360,20 @@ it.each([
   const system = gatewaySystem();
   expect(system).toContain(buildComponentProposalSystemPrompt());
   expect(system).not.toContain(REGISTRY_DECLINE_PROMPT);
+});
+
+it.each([
+  ["Jämför FAQ-alternativ för våra leveransvillkor.", false],
+  ["Lägg till ett stapeldiagram på startsidan.", true],
+])("reads the advice mode of a registry-search turn from the question it serves (%s)", async (question, editEnabled) => {
+  mocks.config.editEnabled = true;
+  const searchTurn = '[Registerträffar] Här är registrens träffar.\n\nSökfras "faq":\n- @shadcnblocks/faq1 | FAQ 1';
+  await POST(ownedRequest(searchTurn, { buildConsent: true }, [
+    { role: "user", content: question },
+    { role: "assistant", content: "Jag letar i registren." },
+  ]));
+  expect(mocks.resolvePowers).toHaveBeenCalledWith(expect.objectContaining({ editEnabled }));
+  expect(mocks.gateway.mock.calls[0]?.[0].body.messages.at(-1)).toEqual({ role: "user", content: searchTurn });
 });
 
 it.each([

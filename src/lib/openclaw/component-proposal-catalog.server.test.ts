@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OFFICIAL_REGISTRY, registryDescriptorsFor } from "@/lib/shadcn/registry-descriptors";
-import { createComponentCatalog, PROPOSAL_SURFACE } from "./component-proposal-catalog.server";
+import { createComponentCatalog, PROPOSAL_SURFACE, proposalSearchQuery } from "./component-proposal-catalog.server";
 import { COMPONENT_PROPOSAL_NAMESPACES, componentIdSchema } from "./registry-item-id";
 
 // Katalogen läser de committade fixturindexen under NODE_ENV=test (samma
@@ -56,5 +56,25 @@ describe("createComponentCatalog", () => {
     expect(hits.length).toBeLessThanOrEqual(3);
     expect(hits.length).toBeGreaterThan(0);
     expect(hits.every((hit) => /faq/iu.test(`${hit.id} ${hit.category ?? ""}`))).toBe(true);
+  });
+
+  it.each([
+    ["bar chart", "@shadcn/chart-bar-"],
+    ["chart with three bars", "@shadcn/chart-bar-"],
+    ["stapeldiagram", "@shadcn/chart-bar-"],
+    ["en graf med tre staplar", "@shadcn/chart-bar-"],
+    ["linjediagram", "@shadcn/chart-line-"],
+    ["cirkeldiagram", "@shadcn/chart-pie-"],
+  ])("finds official charts from a sentence or a Swedish word (%s)", async (query, prefix) => {
+    const hits = await createComponentCatalog().search(query, { limit: 4 });
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits.map((hit) => hit.id).filter((id) => !id.startsWith(prefix))).toEqual([]);
+  });
+
+  it("drops function words and adds the singular of English plurals", () => {
+    expect(proposalSearchQuery("A chart with three bars")).toBe("chart three bars bar");
+    expect(proposalSearchQuery("Prislista med paket och pris")).toBe("prislista paket pris");
+    expect(proposalSearchQuery("business class")).toBe("business class");
+    expect(proposalSearchQuery("med och för")).toBe("");
   });
 });
