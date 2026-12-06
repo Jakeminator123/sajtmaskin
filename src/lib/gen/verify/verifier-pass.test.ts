@@ -4,6 +4,8 @@ import {
   checkMotionReduceTrap,
   checkNavigationPlaceholderActions,
   checkR3FClientBoundary,
+  checkUnconfirmedContactFacts,
+  UNCONFIRMED_CONTACT_FACT_FINDING_ID,
   checkUndefinedJsxSymbols,
   checkUseReducedMotionStub,
   applyFirstPassLlmAvailability,
@@ -1334,6 +1336,139 @@ describe("checkNavigationPlaceholderActions", () => {
     ]);
 
     expect(findings).toEqual([]);
+  });
+});
+
+describe("checkUnconfirmedContactFacts (H09)", () => {
+  const footer = (body: string) => ({
+    path: "components/site-footer.tsx",
+    content: `export function SiteFooter(){ return <footer>${body}</footer>; }`,
+  });
+
+  it("reports invented and placeholder contact details as an advisory finding", () => {
+    const findings = checkUnconfirmedContactFacts(
+      [footer('<a href="mailto:hello@example.com">Mejla</a> <a href="mailto:info@eriksbygg.se">info@eriksbygg.se</a> <a href="tel:018123456">018-12 34 56</a>')],
+      ["Eriks Bygg, snickare i Uppsala"],
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.id).toBe(UNCONFIRMED_CONTACT_FACT_FINDING_ID);
+    expect(findings[0]?.detail).toContain("components/site-footer.tsx");
+    expect(findings[0]?.detail).toContain('"hello@example.com"');
+    expect(findings[0]?.detail).toContain('"info@eriksbygg.se"');
+    expect(findings[0]?.detail).toMatch(/018/);
+  });
+
+  it("keeps the customer's ordered values, in any formatting, and the business-facts module", () => {
+    const order = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +46 18 12 34 56 och mejl atelje@example.org.";
+    const findings = checkUnconfirmedContactFacts(
+      [
+        footer('<a href="tel:+4618123456">018-12 34 56</a> <a href="mailto:atelje@example.org">atelje@example.org</a> <a href="tel:0701234567">070-123 45 67</a>'),
+        { path: "lib/business-facts.ts", content: 'export const businessFacts = { contact: { phone: "070-123 45 67" } };' },
+      ],
+      [order],
+    );
+    expect(findings).toEqual([]);
+  });
+
+  it("ignores dates, prices, opening hours, image names and server-only files", () => {
+    const findings = checkUnconfirmedContactFacts(
+      [
+        footer('<p>Öppet 08.00-17.00</p><p>Från 1 299 000 kr</p><time>2024-03-12</time><img src="/logo@2x.png" />'),
+        { path: "app/api/contact/route.ts", content: 'const from = "onboarding@resend.dev";' },
+        { path: "lib/send.ts", content: '"use server";\nconst from = "noreply@eriksbygg.se";' },
+      ],
+      [""],
+    );
+    expect(findings).toEqual([]);
+  });
+
+  // Each value below read as a dialable number before the scan skipped
+  // non-contact text; the first three came from scaffold and dossier files.
+  it.each([
+    ["a wave SVG viewBox", '<svg viewBox="0 0 1440 320" preserveAspectRatio="none"><path fill="currentColor" /></svg>'],
+    ["SVG path data", '<svg><path d="M0 0 1440 320 L0 320Z" /></svg>'],
+    ["SVG polygon points", '<svg><polygon points="0 0 1440 0 0 320" /></svg>'],
+    ["an SVG transform matrix", '<g transform="matrix(0 0 1440 320 0 0)" />'],
+    ["a viewBox default prop", 'export function Logo({ viewBox = "0 0 100 100" }) { return <svg viewBox={viewBox} />; }'],
+    ["a viewBox example in a comment", '/** The logo\'s own viewBox, e.g. "0 0 120 40". */'],
+    ["a transparent hex colour", '<ShaderBackground colorBack="#00000000" />'],
+    ["a phone field placeholder", '<input type="tel" placeholder="070-123 45 67" />'],
+    ["an e-mail field placeholder", '<input type="email" placeholder="namn@exempel.se" />'],
+    ["a label followed by a date", "<li>Nyhetsbrev V-07 (2026-02-14)</li>"],
+  ])("does not report %s as a contact detail", (_label, body) => {
+    expect(checkUnconfirmedContactFacts([footer(body)], ["Eriks Bygg, snickare i Uppsala"])).toEqual([]);
+  });
+
+  it("still reports an invented number next to SVG geometry and form placeholders", () => {
+    const findings = checkUnconfirmedContactFacts(
+      [footer('<svg viewBox="0 0 1440 320" /><input type="tel" placeholder="070-123 45 67" /><a href="tel:018123456">018-12 34 56</a>')],
+      ["Eriks Bygg, snickare i Uppsala"],
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.detail).toContain('"018123456"');
+    expect(findings[0]?.detail).not.toMatch(/1440|070-123/);
+  });
+
+  // Owner decision 2026-11-20: a visibly labelled sample value is allowed.
+  const labelledBlock = [
+    '<p className="text-xs uppercase tracking-wide text-muted-foreground">Exempel på öppettider och kontaktuppgifter – byt till era egna</p>',
+    '      <a href="tel:+46701234567" className="text-lg font-semibold underline-offset-4 hover:underline">070-123 45 67</a>',
+    '      <a href="mailto:hej@exempelfirma.se" className="text-lg font-semibold underline-offset-4 hover:underline">hej@exempelfirma.se</a>',
+  ].join("\n");
+
+  it.each([
+    ["an inline label", "<p>Exempel: 070-123 45 67</p>"],
+    ["the prompt's one-line label above a phone and an e-mail", labelledBlock],
+    ["a label inside the link", '<a href="tel:0701234567">Exempel: 070-123 45 67</a>'],
+    ["t.ex.", "<p>Mobilnummer, t.ex. 070-123 45 67</p>"],
+    ["e.g.", "<p>Mobile number, e.g. +46 70 123 45 67</p>"],
+    ["an English label on a placeholder address", "<p>Example: hello@example.com</p>"],
+  ])("does not report a contact detail labelled as an example: %s", (_label, body) => {
+    expect(checkUnconfirmedContactFacts([footer(body)], ["Eriks Bygg, snickare i Uppsala"])).toEqual([]);
+  });
+
+  it("still reports an unlabelled contact detail further away in the same file", () => {
+    const about = "<section><h2>Om oss</h2><p>Vi har byggt altaner, kök och badrum i Uppsala sedan 1998 och tar hand om hela projektet från ritning till slutbesiktning.</p></section>";
+    const findings = checkUnconfirmedContactFacts(
+      [footer(`${labelledBlock}\n${about}\n<a href="tel:018123456">018-12 34 56</a>`)],
+      ["Eriks Bygg, snickare i Uppsala"],
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.detail).toContain('"018123456"');
+    expect(findings[0]?.detail).not.toMatch(/070|hej@exempelfirma\.se/);
+  });
+
+  it("does not read an e-mail domain as an example label", () => {
+    const findings = checkUnconfirmedContactFacts(
+      [footer('<a href="mailto:info@exempel.se">info@exempel.se</a> <a href="tel:018123456">018-12 34 56</a>')],
+      ["Eriks Bygg, snickare i Uppsala"],
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.detail).toContain('"info@exempel.se"');
+    expect(findings[0]?.detail).toContain('"018123456"');
+  });
+
+  // A label must be visible: comments, identifiers, domains and longer words
+  // ahead of an invented number do not label it.
+  it.each([
+    ["a line comment", { path: "lib/contact.ts", content: '// Example contact data\nexport const contact = { phone: "018-12 34 56" };' }],
+    ["a block comment", { path: "lib/contact.ts", content: '/* Example contact data */\nexport const contact = { phone: "018-12 34 56" };' }],
+    ["a JSX comment", footer('{/* Exempel */}<a href="tel:018123456">018-12 34 56</a>')],
+    ["«exempelvis» in prose", footer("<p>Vi bygger exempelvis kök och badrum. Ring 018-12 34 56</p>")],
+    ["an identifier", footer("<ul>{exampleLinks.map((link) => <li key={link}>{link}</li>)}</ul><p>Ring 018-12 34 56</p>")],
+    ["a domain in a string", { path: "app/page.tsx", content: 'const site = "example.com";\nexport default function Page(){ return <p>Ring 018-12 34 56</p>; }' }],
+  ])("still reports a number after an invisible example marker: %s", (_label, file) => {
+    const findings = checkUnconfirmedContactFacts([file], ["Eriks Bygg, snickare i Uppsala"]);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.detail).toMatch(/018/);
+  });
+
+  it.each([
+    ["after a JSX comment", '{/* Kontakt */}<p>Exempel: 070-123 45 67</p>'],
+    ["after a visible URL on the label's line", '<p>\n  Läs mer på https://eriksbygg.se. Exempel på nummer:\n  <a href="tel:0701234567">070-123 45 67</a>\n</p>'],
+    ["that ends a sentence", '<p>Numret nedan är ett exempel.</p>\n<a href="tel:0701234567">070-123 45 67</a>'],
+  ])("does not report a contact detail with a visible example label %s", (_label, body) => {
+    expect(checkUnconfirmedContactFacts([footer(body)], ["Eriks Bygg, snickare i Uppsala"])).toEqual([]);
   });
 });
 

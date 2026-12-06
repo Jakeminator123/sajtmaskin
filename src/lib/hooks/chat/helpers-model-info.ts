@@ -1,5 +1,7 @@
 import {
   buildDeepBriefVisibility,
+  readBriefAssumptionLines,
+  readBriefAssumptionLinesFromMeta,
   readDeepBriefVisibilityFromMeta,
 } from "@/lib/builder/deep-brief-visibility";
 import { getPromptAssistModelLabel } from "@/lib/builder/defaults";
@@ -19,26 +21,34 @@ function formatEnginePathLabel(enginePath: string | null | undefined): string | 
   return enginePath;
 }
 
-/** Reasoning or ritning for the init log. Absent on cache/follow-up is fine. */
+/**
+ * Reasoning or ritning for the init log, plus the brief's assumption lines for
+ * the customer card (H09). Absent on cache/follow-up is fine.
+ */
 export function resolveDeepBriefVisibilityFields(params: {
   briefUsedThisTurn: boolean;
   meta?: Record<string, unknown> | null;
   initBrief?: Record<string, unknown> | null;
-}): Pick<ModelInfoData, "deepBriefReasoning" | "deepBriefBlueprint"> {
+}): Pick<ModelInfoData, "deepBriefReasoning" | "deepBriefBlueprint" | "deepBriefAssumptions"> {
   if (!params.briefUsedThisTurn) {
-    return { deepBriefReasoning: null, deepBriefBlueprint: null };
+    return { deepBriefReasoning: null, deepBriefBlueprint: null, deepBriefAssumptions: null };
   }
+  const metaAssumptions = params.meta ? readBriefAssumptionLinesFromMeta(params.meta) : null;
+  const clientAssumptions = readBriefAssumptionLines(params.initBrief);
+  const deepBriefAssumptions =
+    metaAssumptions ?? (clientAssumptions.length > 0 ? clientAssumptions : null);
   const fromMeta = params.meta ? readDeepBriefVisibilityFromMeta(params.meta) : null;
   if (fromMeta?.reasoning) {
-    return { deepBriefReasoning: fromMeta.reasoning, deepBriefBlueprint: null };
+    return { deepBriefReasoning: fromMeta.reasoning, deepBriefBlueprint: null, deepBriefAssumptions };
   }
   if (fromMeta?.blueprint) {
-    return { deepBriefReasoning: null, deepBriefBlueprint: fromMeta.blueprint };
+    return { deepBriefReasoning: null, deepBriefBlueprint: fromMeta.blueprint, deepBriefAssumptions };
   }
   const fromClient = buildDeepBriefVisibility(params.initBrief);
   return {
     deepBriefReasoning: fromClient.reasoning,
     deepBriefBlueprint: fromClient.blueprint,
+    deepBriefAssumptions,
   };
 }
 
