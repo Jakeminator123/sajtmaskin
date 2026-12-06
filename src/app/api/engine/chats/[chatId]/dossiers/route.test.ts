@@ -514,7 +514,13 @@ describe("GET dossiers overview", () => {
   it("H13: threads the catalog verificationStatus into each entry without changing its status", async () => {
     const unverifiedStripe = stripeDossier();
     unverifiedStripe.entry.verificationStatus = "unverified";
-    resolveSelectedDossiersFromSnapshot.mockReturnValue([softDossier(), unverifiedStripe]);
+    const acceptedOpenai = openaiChatDossier();
+    acceptedOpenai.entry.verificationStatus = "accepted";
+    resolveSelectedDossiersFromSnapshot.mockReturnValue([
+      softDossier(),
+      unverifiedStripe,
+      acceptedOpenai,
+    ]);
     deriveTier3BuildSpecForVersion.mockResolvedValue({ requirements: [] });
 
     const res = await GET(request(), ctx);
@@ -524,9 +530,11 @@ describe("GET dossiers overview", () => {
     const stripe = body.dossiers.find((d) => d.id === "stripe-checkout");
     expect(stripe?.verificationStatus).toBe("unverified");
     expect(stripe?.status).toBe("planned");
-    // A manifest without the field is accepted (dossier-system.md § verificationStatus).
+    expect(body.dossiers.find((d) => d.id === "openai-chat")?.verificationStatus).toBe("accepted");
+    // H14: a manifest without the field is never accepted
+    // (dossier-system.md § verificationStatus), so Byggblock flags it too.
     const gallery = body.dossiers.find((d) => d.id === "gallery-lightbox");
-    expect(gallery?.verificationStatus).toBe("accepted");
+    expect(gallery?.verificationStatus).toBe("unverified");
     expect(gallery?.status).toBe("self-contained");
   });
 
