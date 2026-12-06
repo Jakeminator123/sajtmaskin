@@ -8,7 +8,26 @@ import type { InferredCapabilities } from "../capability-inference";
 import type { PlannedRoute } from "../route-plan";
 import { filterRecipesForCustomerExclusions } from "../orchestrate/customer-intent";
 
-type SectionNeed = NonNullable<DesignComposition["sectionNeeds"]>[number];
+type SectionNeed = NonNullable<DesignComposition["sectionNeeds"]>[number] & {
+  /**
+   * Section group taken from the brief's typed page section. Set only when the
+   * need's own words name no group: "Kontakta Lasse" says contact to a reader
+   * but matches no whole-word term, and such a need used to rank nothing.
+   */
+  role?: string;
+};
+
+/** The brief's page sections, as far as recipe needs read them. */
+export type BriefPageSections = ReadonlyArray<{
+  path?: string | null;
+  sections?: ReadonlyArray<{ type?: string | null; heading?: string | null }> | null;
+}>;
+
+/** Brief section types that name a recipe group. `custom`, `footer` and `social-proof` name none. */
+const BRIEF_SECTION_GROUPS: Readonly<Record<string, string>> = {
+  hero: "hero", features: "features", benefits: "features", testimonials: "testimonials",
+  pricing: "pricing", faq: "faq", gallery: "gallery", about: "about", contact: "contact", cta: "cta",
+};
 
 export type RecipeMaterial = {
   kind?: NonNullable<SectionNeed["material"]>;
@@ -65,6 +84,7 @@ const SECTION_TERMS: Record<string, readonly string[]> = {
     "contact", "kontakt", "hitta hit", "hitta till oss", "öppettider", "öppettiderna",
     "opening hours", "find us", "karta", "kartan", "map", "vägbeskrivning",
     "serviceområde", "serviceområden", "service area", "jourtelefon", "journummer",
+    "kontakta oss", "kontaktuppgifter", "kontaktkort", "contact details", "contact card",
   ],
   cta: ["cta", "primary action", "huvudåtgärd", "call to action"],
   menu: ["restaurant menu", "matmeny", "restaurangmeny", "meny med rätter", "dishes"],
@@ -158,6 +178,54 @@ function matchingSections(text: string): string[] {
   return groups.filter((group) => group !== "banner");
 }
 
+/** Read typed page sections from a brief of unknown shape (stored briefs predate fields). */
+export function readBriefPageSections(brief: unknown): BriefPageSections {
+  const pages = (brief as { pages?: unknown } | null | undefined)?.pages;
+  if (!Array.isArray(pages)) return [];
+  const text = (value: unknown) => typeof value === "string" ? value : null;
+  return pages.flatMap((page) => {
+    if (!page || typeof page !== "object") return [];
+    const { path, sections } = page as { path?: unknown; sections?: unknown };
+    return [{
+      path: text(path),
+      sections: Array.isArray(sections) ? sections.flatMap((section) => {
+        if (!section || typeof section !== "object") return [];
+        const { type, heading } = section as { type?: unknown; heading?: unknown };
+        return [{ type: text(type), heading: text(heading) }];
+      }) : [],
+    }];
+  });
+}
+
+function normalizeHeading(value: string | null | undefined): string {
+  return (value ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+/** The group of the brief page section that carries this heading, on the need's route first. */
+function briefSectionRole(
+  section: string, route: string | null | undefined, pages: BriefPageSections,
+): string | undefined {
+  const wanted = normalizeHeading(section);
+  if (!wanted) return undefined;
+  const onRoute = pages.filter((page) => route && page.path === route);
+  for (const scope of [onRoute, pages]) {
+    const sections = scope.flatMap((page) => page.sections ?? []);
+    const match = sections.find(({ heading }) => normalizeHeading(heading) === wanted) ??
+      sections.find(({ heading }) => {
+        const named = normalizeHeading(heading);
+        return named.length >= 4 && wanted.length >= 4 && (named.includes(wanted) || wanted.includes(named));
+      });
+    const role = match?.type ? BRIEF_SECTION_GROUPS[match.type] : undefined;
+    if (role) return role;
+  }
+  return undefined;
+}
+
+function namesSectionOrTask(need: Pick<SectionNeed, "section" | "query" | "visitorTask" | "interaction">): boolean {
+  const query = [need.section, need.query, need.visitorTask, need.interaction].filter(Boolean).join(" ");
+  return matchingSections(`${need.section} ${need.query}`).length > 0 || matchRoles(query, TASK_PATTERNS).length > 0;
+}
+
 /**
  * Older plans can still describe their opening and section order. Use those
  * facts first, then concrete route or capability signals. Generic section
@@ -169,16 +237,26 @@ export function deriveCompositionRecipeNeeds(input: {
   capabilities: InferredCapabilities;
   prompt: string;
   hasImages: boolean;
+  /** Brief pages: their typed sections give a role to a need whose name states none. */
+  pages?: BriefPageSections;
 }): readonly SectionNeed[] {
-  const { composition, routes, capabilities, prompt, hasImages } = input;
-  if (composition.sectionNeeds?.length) return composition.sectionNeeds;
+  const { composition, routes, capabilities, prompt, hasImages, pages = [] } = input;
+  if (composition.sectionNeeds?.length) {
+    return composition.sectionNeeds.map((need) => {
+      if (namesSectionOrTask(need)) return need;
+      const role = briefSectionRole(need.section, need.route, pages);
+      return role ? { ...need, role } : need;
+    });
+  }
 
   const needs = new Map<string, SectionNeed>();
   const mobile = /\bsingle[ -]column\b/iu.test(composition.mobile) ? "single-column" as const :
     /\bstack(?:ed|ing)?\b/iu.test(composition.mobile) ? "stack" as const : undefined;
 
   for (const section of composition.sectionOrder) {
-    for (const group of matchingSections(section)) {
+    const named = matchingSections(section);
+    const role = named.length ? undefined : briefSectionRole(section, "/", pages);
+    for (const group of role ? [role] : named) {
       if (group === "cta" && /^primary action$/iu.test(section)) continue;
       const isOpening = group === "hero";
       needs.set(group, {
@@ -258,14 +336,20 @@ export function shortlistCompositionRecipes(
   const rankedBySection = request.sectionNeeds.map((need) => {
     const query = [need.section, need.query, need.visitorTask, need.interaction].filter(Boolean).join(" ");
     const queryTerms = [...new Set(contentTokens(query).filter((token) => !MATERIAL_TERMS.test(token)))];
-    const sectionGroups = matchingSections(`${need.section} ${need.query}`);
-    const exactGroups = matchingSections(need.section);
+    const roleGroups = need.role ? [need.role] : [];
+    const sectionGroups = [...matchingSections(`${need.section} ${need.query}`), ...roleGroups];
+    const exactGroups = [...matchingSections(need.section), ...roleGroups];
     const taskGroups = matchRoles(query, TASK_PATTERNS);
     const avoidImages = !request.hasImages || need.media === "none";
     return available.flatMap(({ item, material, combined }) => {
       const assetFree = material.media === "none" || material.media === "slot";
+      // A candidate with known image media never serves an image-free need.
+      // Unknown media stays in: most index items carry no media attribute, and
+      // dropping them left an image-free section with no candidate at all. A
+      // verified asset-free candidate still ranks first through `mediaFit`, the
+      // prompt marks the rest as "Media: unknown", and the source reader skips
+      // files with image markup for an image-free request.
       if (avoidImages && material.media && !assetFree) return [];
-      if (need.media === "none" && !assetFree) return [];
       const groups = new Set([...(item.groups ?? []), ...matchingSections(item.name)]);
       if (!request.hasImages && groups.has("gallery") && !assetFree) return [];
       const exactGroup = exactGroups.some((group) => groups.has(group));

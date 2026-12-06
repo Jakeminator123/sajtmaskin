@@ -60,6 +60,13 @@ the same ranker runs over the local catalog (toolkit, seeds, `@sajtmaskin`);
 the debug log records each registry's origin. Tests use the committed fixture
 indexes by default (`__fixtures__/`), so no test needs the network.
 
+A need is matched to items by section group. When its own words name no group
+("Kontakta Lasse"), `deriveCompositionRecipeNeeds` takes the group from the
+brief's typed page section with the same heading. For an image-free need the
+ranker drops items with known image media, ranks verified asset-free items
+first and keeps items with unknown media: most index descriptions state no
+media, and the source reader skips image markup for an image-free request.
+
 ## API routes
 
 - `api/shadcn/registry/{index,item,refresh}` — official proxy/cache. No public

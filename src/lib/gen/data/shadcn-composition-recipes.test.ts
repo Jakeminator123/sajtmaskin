@@ -192,6 +192,93 @@ describe("composition recipe shortlist", () => {
     expect(sectionNeeds.map(({ section }) => section)).toEqual(expect.arrayContaining([...expected]));
   });
 
+  describe("an image-free section whose name states no section group (plumber Lasse, 2026-12-06)", () => {
+    // The brief of a real one-page order: a type-led opening and one contact
+    // card. Neither heading holds a whole-word section term, and both needs
+    // are image-free. The shortlist used to be empty for the whole build.
+    const lassePages = [{
+      name: "Start", path: "/",
+      sections: [
+        { type: "hero", heading: "Lasse – rörmokare" },
+        { type: "contact", heading: "Kontakta Lasse" },
+      ],
+    }];
+    const lasseComposition: DesignComposition = {
+      direction: "type-led", sectionOrder: ["Lasse – rörmokare", "Kontakta Lasse"],
+      opening: "Första vyn låter namnet Lasse dominera i stor Inter",
+      primaryAction: "Textlänken Kontakta Lasse hoppar till det separata blocket längre ned på samma sida",
+      visualRole: "Namnet bär öppningen utan bild",
+      mobile: "Behåll namn, yrke och länk i direkt följd",
+      rhythm: "Luftig öppning följd av ett mindre, koncentrerat block",
+      signature: null,
+      sectionNeeds: [{
+        section: "Kontakta Lasse", route: "/",
+        visitorTask: "Ringa eller mejla Lasse direkt från mobilen",
+        query: "krämfärgat kort med separata länkrader för telefon och e-post",
+        material: "type", media: "none", textSpace: "short", density: "compact", mobile: "single-column",
+      }],
+    };
+    const prompt = "Lasse är rörmokare";
+    const derive = (pages?: typeof lassePages) => deriveCompositionRecipeNeeds({
+      composition: lasseComposition, routes: [], capabilities: inferCapabilities(prompt), prompt,
+      hasImages: false, ...(pages ? { pages } : {}),
+    });
+
+    it("takes the section role from the brief's typed page section", () => {
+      expect(derive(lassePages)).toEqual([expect.objectContaining({ section: "Kontakta Lasse", role: "contact" })]);
+      // The role comes from the brief, not from guessing at the heading.
+      expect(derive()).toEqual([expect.not.objectContaining({ role: expect.anything() })]);
+      expect(derive([{ ...lassePages[0]!, sections: [{ type: "custom", heading: "Kontakta Lasse" }] }]))
+        .toEqual([expect.not.objectContaining({ role: expect.anything() })]);
+    });
+
+    it("gives the build model contact candidates from the real catalog instead of none", async () => {
+      vi.stubEnv("SHADCNBLOCKS_API_KEY", "test-key");
+      try {
+        const sectionNeeds = derive(lassePages);
+        const recipes = await resolveShadcnUiRecipes({
+          capabilities: inferCapabilities(prompt), prompt,
+          composition: { sectionNeeds, hasImages: false, excluded: new Set() },
+        });
+        expect(recipes.length).toBeGreaterThan(0);
+        expect(recipes.map(({ name }) => name)).toEqual(expect.arrayContaining([
+          "@shadcnblocks/contact1", "@tailark-oss/mist-contact-1",
+        ]));
+        for (const { selection } of recipes) {
+          expect(selection).toMatchObject({ section: "Kontakta Lasse", avoidImages: true });
+        }
+        expect(renderUiRecipeGroups(recipes).flat().join("\n")).toContain("Use an image-free section for this request.");
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("still offers the free registries without the shadcnblocks key", async () => {
+      vi.stubEnv("SHADCNBLOCKS_API_KEY", "");
+      try {
+        const recipes = await resolveShadcnUiRecipes({
+          capabilities: inferCapabilities(prompt), prompt,
+          composition: { sectionNeeds: derive(lassePages), hasImages: false, excluded: new Set() },
+        });
+        expect(recipes.map(({ name }) => name)).toContain("@tailark-oss/mist-contact-1");
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it("ranks a verified image-free block before one with unknown media and drops known image media", () => {
+      const block = (name: string, material?: CompositionRecipeItem["material"]): CompositionRecipeItem => ({
+        name, title: "Contact", source: "community", itemType: "block", groups: ["contact"],
+        ...(material ? { material } : {}),
+      });
+      const names = shortlistCompositionRecipes(
+        [block("unknown-media"), block("with-photo", { media: "landscape" }), block("verified-text", { media: "none" })],
+        { sectionNeeds: derive(lassePages), hasImages: false, excluded: new Set() }, prompt, 5,
+      ).map(({ name }) => name);
+      expect(names).toEqual(["verified-text", "unknown-media"]);
+    });
+  });
+
   it("keeps a modal recipe when an older composition has no concrete needs", async () => {
     const prompt = "Add a modal";
     const capabilities = inferCapabilities("Static site");

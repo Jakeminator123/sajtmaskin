@@ -77,7 +77,7 @@ import {
   resolveShadcnUiRecipes,
   type ShadcnUiRecipe,
 } from "../data/shadcn-ui-recipes";
-import { deriveCompositionRecipeNeeds } from "../data/shadcn-composition-recipes";
+import { deriveCompositionRecipeNeeds, readBriefPageSections } from "../data/shadcn-composition-recipes";
 import { MAX_UI_RECIPES_PER_GENERATION } from "../data/shadcn-ui-recipe-limits";
 import { resolveExplicitDesignVariant } from "../scaffold-variants/matcher";
 import { canonicalDesignRequest } from "../scaffold-variants/variant-hints";
@@ -924,6 +924,7 @@ export async function resolveOrchestrationBase(
   );
   const sectionNeeds = composition ? deriveCompositionRecipeNeeds({
     composition, routes: routePlan.routes, capabilities, prompt: featurePrompt, hasImages,
+    pages: readBriefPageSections(brief),
   }) : [];
   const uiRecipesPromise = !includeRemoteUiRecipes || importedRepoMode ||
     input.lifecycleStage === "integrations" || effectiveBuildIntent === "template" ||
