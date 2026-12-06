@@ -4,6 +4,7 @@ import {
   hasOnlyAuthenticationForms,
   buildCapabilityHints,
   explicitlyRequests3D,
+  hasHeavyCapabilities,
 } from "./capability-inference";
 import { resolveDossierCapabilitiesFromInferredCapabilities } from "./capability-dossier-bridge";
 
@@ -135,12 +136,13 @@ describe("inferCapabilities", () => {
     expect(caps.needsCharts).toBe(true);
   });
 
-  it("detects ecommerce + payments from a checkout form without planning a contact form (H05)", () => {
+  it("detects forms + ecommerce, and a checkout form plans no contact form (H05)", () => {
     const caps = inferCapabilities("Build a webshop with a checkout form and product pages");
     expect(caps.needsEcommerce).toBe(true);
     expect(caps.needsPayments).toBe(true);
+    expect(caps.needsForms).toBe(true);
     // H05: a checkout form is Stripe's, not the Resend contact form.
-    expect(caps.needsForms).toBe(false);
+    expect(resolveDossierCapabilitiesFromInferredCapabilities(caps)).not.toContain("contact-form");
   });
 
   it.each([
@@ -166,7 +168,7 @@ describe("inferCapabilities", () => {
 
   it.each([
     ["Hemsida för en frisör med ett formulär", false],
-    ["Lägg till formuläret längst ner", false],
+    ["Lägg till ett formulär längst ner", false],
     ["Add a form to the start page", false],
     ["A form with name and email fields", false],
     ["Bygg en sida med ett formulär där besökare kan skicka meddelanden", true],
@@ -175,11 +177,15 @@ describe("inferCapabilities", () => {
     ["Snickare med ett förfrågningsformulär", true],
     ["A site with a contact form", true],
     ["A builder with a quote form", true],
-  ] as const)("H05: only contact, quote, enquiry and message-sending forms set needsForms in %s", (prompt, expected) => {
+  ] as const)("H05: every form keeps needsForms, only contact, quote, enquiry and message-sending forms pick contact-form in %s", (prompt, contactForm) => {
     const caps = inferCapabilities(prompt);
-    expect(caps.needsForms).toBe(expected);
+    // A generic form keeps the form hint and the heavy context as before H05.
+    expect(caps.needsForms).toBe(true);
+    expect(hasHeavyCapabilities(caps)).toBe(true);
+    expect(buildCapabilityHints(caps)).toContain("react-hook-form + zod");
+    expect(caps.needsContactForm).toBe(contactForm);
     expect(resolveDossierCapabilitiesFromInferredCapabilities(caps).includes("contact-form")).toBe(
-      expected,
+      contactForm,
     );
   });
 

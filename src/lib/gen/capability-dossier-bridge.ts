@@ -50,6 +50,10 @@ export function resolveDossierCapabilitiesFromInferredCapabilities(
     if (entry.flag === "needsForms" && capabilities.needsAuth && options?.formsAreAuthOnly === true) {
       continue;
     }
+    // H05 (B2-T1): a generic form keeps its form hint but only a contact,
+    // quote or enquiry form selects the Resend dossier. Absent (older
+    // fixtures, stored capabilities) keeps the bridge.
+    if (entry.flag === "needsForms" && capabilities.needsContactForm === false) continue;
     if (capabilities[entry.flag]) {
       dossierCapabilities.push(...entry.dossierCapabilities);
     }

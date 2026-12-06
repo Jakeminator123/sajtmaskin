@@ -20,7 +20,7 @@ Real delivery happens only once a genuine `re_...` key and both addresses are se
 The route runs a basic spam guard after field validation and before the demo branch:
 
 - **Honeypot:** `ContactForm` renders an off-screen `_gotcha` input that keyboard and screen-reader users never reach. A non-empty `_gotcha` means a bot filled it.
-- **Time trap:** `ContactForm` sends `elapsedMs`, the time from mount to submit on the browser's monotonic clock. Under 3 seconds counts as a bot.
+- **Time trap:** `ContactForm` sends `elapsedMs`, the time from the page starting to load to the submit (`performance.now()`). It counts from navigation start, not from mount, so a visitor who fills in the server-rendered form before hydration is never taken for a bot. Under 3 seconds counts as a bot.
 - A tripped check returns `200 { ok: true }` exactly like a delivered message and sends nothing, so the bot learns nothing. The route logs `[contact] Dropped likely spam` with the reason only.
 - Both checks fail open: a payload without `_gotcha` or `elapsedMs` is delivered as before, so a restyled form that drops them loses its spam protection, never its messages.
 - The subject is cut to 150 characters.

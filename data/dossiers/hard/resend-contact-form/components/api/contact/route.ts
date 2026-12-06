@@ -8,7 +8,7 @@ interface ContactPayload {
   message?: unknown;
   /** Honeypot: hidden from people, so any value means a bot filled it. */
   _gotcha?: unknown;
-  /** Milliseconds between the form mounting and the submit, measured in the browser. */
+  /** Milliseconds from the page starting to load to the submit, measured in the browser. */
   elapsedMs?: unknown;
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 
 import { IntegrationConfigNotice } from "./integration-config-notice";
 
@@ -18,12 +18,6 @@ type SubmitState =
 
 export function ContactForm({ subjectPrefix, className }: ContactFormProps) {
   const [state, setState] = useState<SubmitState>({ kind: "idle" });
-  // Spam guard: when the form mounted (monotonic clock). The route drops a
-  // submit that comes faster than a person can type.
-  const mountedAtRef = useRef<number | null>(null);
-  useEffect(() => {
-    mountedAtRef.current = performance.now();
-  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -34,10 +28,10 @@ export function ContactForm({ subjectPrefix, className }: ContactFormProps) {
     const subject = String(formData.get("subject") ?? "").trim();
     const message = String(formData.get("message") ?? "").trim();
     const gotcha = String(formData.get("_gotcha") ?? "");
-    const elapsedMs =
-      mountedAtRef.current === null
-        ? undefined
-        : Math.round(performance.now() - mountedAtRef.current);
+    // Spam guard (time trap): milliseconds since the page started loading.
+    // Counted from navigation start, not from mount, so a visitor who typed
+    // into the server-rendered form before hydration is never taken for a bot.
+    const elapsedMs = Math.round(performance.now());
 
     if (!name || !email || !message) {
       setState({ kind: "error", message: "Fyll i namn, e-post och meddelande." });
