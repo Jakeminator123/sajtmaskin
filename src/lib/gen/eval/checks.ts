@@ -234,6 +234,34 @@ export function checkRequiredFiles(
   return { name: "required-files", passed: true, message: "All required files present", score: 1 };
 }
 
+export interface EvalDesignObservation {
+  domainProfile: string;
+  candidateIds: readonly string[];
+  /** Template id, "abstained" or "skipped"; null when no decision was recorded. */
+  templateDecision: string | null;
+}
+
+/** H08: profile, design candidates and template decision for a domain prompt. */
+export function checkDesignExpectations(
+  expected: { domainProfile: string; variantCandidate: string; templateDecisions: readonly string[] },
+  observed: EvalDesignObservation,
+): CheckResult {
+  const misses = [
+    observed.domainProfile !== expected.domainProfile &&
+      `domain profile ${observed.domainProfile}, expected ${expected.domainProfile}`,
+    !observed.candidateIds.includes(expected.variantCandidate) &&
+      `${expected.variantCandidate} not among variant candidates [${observed.candidateIds.join(", ")}]`,
+    !expected.templateDecisions.includes(observed.templateDecision ?? "") &&
+      `template decision ${observed.templateDecision ?? "missing"}, allowed ${expected.templateDecisions.join(" | ")}`,
+  ].filter((miss): miss is string => Boolean(miss));
+  return {
+    name: "design-expectations",
+    passed: misses.length === 0,
+    message: misses.length ? misses.join("; ") : "Profile, variant candidates and template decision as expected",
+    score: (3 - misses.length) / 3,
+  };
+}
+
 export function checkExports(files: CodeFile[]): CheckResult {
   const routeFiles = files.filter(
     (f) =>

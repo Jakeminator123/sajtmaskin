@@ -55,6 +55,40 @@ describe("selectVariantTemplateReference", () => {
     expect(choose(`Undvik Foodie wagon. ${restaurantOrder}`).reference?.templateId).not.toBe("GN3Z2rw5BZz");
   });
 
+  // H08: excerpts are code. Tailwind's `focus-visible:ring` sits in almost
+  // every excerpt and section names ("hero", "contact") in every brief, so
+  // "Ring oss" chose Interior Design Landing and a plumber's brief chose a
+  // food-truck template.
+  it.each([false, true])("does not match code tokens or section names in excerpts (catalog=%s)", (searchCatalog) => {
+    const plumber = "Hemsida för rörmokare i Göteborg med jour.";
+    const choose = (prompt: string, brief?: unknown) =>
+      decideVariantTemplateReference(warmLocal, { searchCatalog, selectionContext: { prompt, brief } });
+
+    expect(choose(plumber).status).toBe("abstained");
+    expect(choose(`${plumber} Ring oss dygnet runt.`).status).toBe("abstained");
+
+    const plumberBrief = {
+      projectTitle: "Västkustens Rör",
+      primaryCallToAction: "Ring oss",
+      toneAndVoice: ["trygg", "warm"],
+      pages: [{
+        name: "Hem",
+        path: "/",
+        sections: [
+          { type: "hero", heading: "Rörmokare i Göteborg", bullets: ["Jour dygnet runt"] },
+          { type: "services", heading: "Tjänster", bullets: ["Akuta läckor"] },
+          { type: "testimonials", heading: "Omdömen", bullets: ["Snabb hjälp"] },
+          { type: "contact", heading: "Kontakt", bullets: ["Offertformulär"] },
+        ],
+      }],
+      visualDirection: { styleKeywords: ["warm", "trustworthy"], typography: { headings: "DM Serif Display", body: "DM Sans" } },
+      uiNotes: { components: ["hero", "contact form", "sticky header", "footer"], accessibility: ["visible focus ring"] },
+    };
+    const withBrief = choose(plumber, plumberBrief);
+    expect(withBrief.reference?.templateId).not.toBe("GN3Z2rw5BZz");
+    expect(withBrief.status).toBe("abstained");
+  });
+
   // Fixtures: `Vt3PtqfiHkh`, `XOMN4texeRO`, `iBPsMqPGRTZ`, `ALfQrxyrJ8b`,
   // `zoQPxUaTqvE`, `fUqrRFEXLnm` are `hit`; `8QhCJAwn16K` (MindSpace) and
   // `8Y9E0cStKrW` (Flowly) are curator-`disabled` since K1.

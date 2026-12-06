@@ -335,6 +335,22 @@ const GENERIC_CATALOG_TERMS = new Set(
   "about button business cards clean color contact content design features footer heading hero image landing layout modern page portfolio simple style system template website".split(" "),
 );
 
+// H08: words that occur in nearly every excerpt as code, not as design. Tailwind
+// utilities ("Ring oss" met `focus-visible:ring` in 51 of 57 excerpts) and the
+// section and component names every brief and every landing page share ("hero",
+// "contact"). They never count as an excerpt match; a title can still match.
+const EXCERPT_NOISE_TERMS = new Set(
+  (
+    "absolute accent apply auto background base between black block body bold border bottom button card " +
+    "center col cols color colors container cursor dark end fixed flex focus font foreground full gap grid " +
+    "group hidden hover inline input inset items justify left light link max medium min mono muted none " +
+    "outline overflow pointer primary relative right ring root rounded sans screen secondary serif shadow " +
+    "size space span start sticky text top transition variant white width " +
+    "about contact cta faq features footer header hero home main nav navbar navigation pricing section " +
+    "services sidebar testimonials"
+  ).split(" "),
+);
+
 function motifTokens(tokens: Iterable<string>): Set<string> {
   const found = new Set<string>();
   for (const [pattern, term] of MOTIF_ALIASES) {
@@ -418,18 +434,20 @@ export function decideVariantTemplateReference(
     // distinctive terms backed by both the gallery title and frontend excerpts.
     if (catalogCandidate && !named && !matchedMotifs.length &&
       !(catalogTitleHits > 0 && catalogExcerptHits > 0 && catalogTitleHits + catalogExcerptHits > 2)) return [];
-    let matches = named ? 1 : 0;
-    let score = 0;
+    let titleHits = 0;
+    let excerptHits = 0;
     for (const token of catalogCandidate ? [] : wanted.tokens) {
       if (titleTokens.has(token)) {
-        score += 8;
-      } else if (referenceTokens.has(token)) {
-        score += 2;
-      } else {
-        continue;
+        titleHits++;
+      } else if (!EXCERPT_NOISE_TERMS.has(token) && referenceTokens.has(token)) {
+        excerptHits++;
       }
-      matches++;
     }
+    // A single shared excerpt word is chance, not evidence (H08): without a
+    // name, title hit or motif, require at least two distinct excerpt words.
+    if (!named && !titleHits && !matchedMotifs.length && excerptHits < 2) excerptHits = 0;
+    let matches = (named ? 1 : 0) + titleHits + excerptHits;
+    let score = titleHits * 8 + excerptHits * 2;
     matches += matchedMotifs.length + (catalogCandidate ? catalogTitleHits + catalogExcerptHits : 0);
     score += matchedMotifs.reduce((total, token) => total + (curated.includes(token) ? 8 : 3), 0) +
       (catalogCandidate ? catalogTitleHits * 3 + catalogExcerptHits : 0);

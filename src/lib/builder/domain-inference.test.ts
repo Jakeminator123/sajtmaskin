@@ -52,6 +52,24 @@ describe("canonical domain inference", () => {
     expect(inferDomain(prompt)).toBe(expected);
   });
 
+  // H08: the first rule in list order used to win, so a generic word in an
+  // earlier profile ("meny", "bar", "pricing", "workshop", "schedule",
+  // "subscription", "platform") outranked the business the order names.
+  it.each([
+    ["Hemsida för rörmokare i Göteborg med tydlig meny", "trades"],
+    ["Car repair workshop in Malmö", "trades"],
+    ["Elektriker i Uppsala med tydlig pricing", "trades"],
+    ["Plumber with an online booking schedule", "trades"],
+    ["Städfirma med subscription för hemstädning varje vecka", "trades"],
+    ["Snickare som håller workshop i möbelrenovering", "trades"],
+    ["Boutique hotel with a rooftop bar", "hotel"],
+    ["Wedding venue with a bar and a dinner menu", "event-venue"],
+    ["Online course platform with pricing", "education"],
+    ["Frisörsalong med meny över behandlingar och priser", "spa-salon"],
+  ] as const)("H08: a specific term outranks a generic word in %s", (prompt, expected) => {
+    expect(inferDomain(prompt)).toBe(expected);
+  });
+
   it("still reads a trade business that calls itself a company or lists services", () => {
     // `agency` owns "företag", "company" and "services": trades must come first.
     expect(inferDomain("Plumbing company in Austin with services and reviews")).toBe("trades");

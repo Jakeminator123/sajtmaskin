@@ -35,16 +35,48 @@ export type DomainProfile = (typeof DOMAIN_PROFILES)[number];
 interface DomainRule {
   domain: DomainProfile;
   pattern: RegExp;
+  /** Only the specific terms: phrases and words that name the business itself. */
+  specificPattern: RegExp;
 }
 
-const DOMAIN_RULES: DomainRule[] = domainRules.map((entry) => ({
-  domain: entry.domain as DomainProfile,
-  pattern: buildDomainKeywordPattern([
+/**
+ * Words that occur in many kinds of orders ("a plumber with a clear menu",
+ * "car repair workshop"). They still classify a prompt on their own, but a
+ * specific term or phrase from another domain outranks them (H08).
+ */
+const GENERIC_DOMAIN_TERMS = new Set([
+  "meny",
+  "menu",
+  "bar",
+  "pricing",
+  "workshop",
+  "schedule",
+  "subscription",
+  "platform",
+  "företag",
+  "tjänst",
+  "company",
+  "services",
+  // The scaffold-only ecommerce group; ecommerceIntent terms stay specific.
+  "shop",
+  "store",
+  "product",
+]);
+
+const DOMAIN_RULES: DomainRule[] = domainRules.map((entry) => {
+  const terms = [
     ...entry.keywords_sv,
     ...entry.keywords_en,
     ...Object.values(entry.keywords_shared ?? {}).flat(),
-  ]),
-}));
+  ];
+  return {
+    domain: entry.domain as DomainProfile,
+    pattern: buildDomainKeywordPattern(terms),
+    specificPattern: buildDomainKeywordPattern(
+      terms.filter((term) => !GENERIC_DOMAIN_TERMS.has(term.toLowerCase())),
+    ),
+  };
+});
 
 export function isDomainProfile(value: string): value is DomainProfile {
   return (DOMAIN_PROFILES as readonly string[]).includes(value);
@@ -60,10 +92,17 @@ function findDomainRule(prompt: string, accepts?: (domain: DomainProfile) => boo
   const commerceText = withoutStorefrontDepictions(positive);
   const publicationText = withoutPressMentions(positive);
   const allowed = DOMAIN_RULES.filter(({ domain }) => !accepts || accepts(domain));
-  const matching = allowed.filter(({ domain, pattern }) =>
-    pattern.test(domain === "ecommerce" ? commerceText : domain === "publishing" ? publicationText : positive));
+  const textFor = (domain: DomainProfile) =>
+    domain === "ecommerce" ? commerceText : domain === "publishing" ? publicationText : positive;
+  const matching = allowed.filter(({ domain, pattern }) => pattern.test(textFor(domain)));
   const first = matching[0];
-  if (first?.domain !== "publishing" || matching.length < 2) return first;
+  if (first?.domain !== "publishing" || matching.length < 2) {
+    // Strength decides, not list position: a specific term or phrase outranks
+    // a generic word ("rörmokare … med tydlig meny" is a trade, not a
+    // restaurant). Equal strength keeps the list order, so a trade word that
+    // names a shop's or a SaaS product's customers still yields to them.
+    return matching.find(({ domain, specificPattern }) => specificPattern.test(textFor(domain))) ?? first;
+  }
   // When the opening sentence establishes a business, a later publication can be a reference.
   // Two competing subjects in the same sentence need the model's decision.
   const publicationStart = publicationText.search(first.pattern);
