@@ -1,14 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KostnadsfriPage } from "./shared";
 import { newQuickDemo, readQuickDemo } from "@/lib/kostnadsfri/quick-access";
-import { prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
+import { isQuickSite, prepareQuickSite } from "@/lib/kostnadsfri/quick-site";
 
-const state = vi.hoisted(() => ({ page: null as unknown, writes: 0, locks: 0 }));
+const state = vi.hoisted(() => ({ page: null as unknown, binding: null as unknown, writes: 0, locks: 0 }));
 vi.mock("@/lib/db/client", () => ({
   db: {
     transaction: async (run: (tx: unknown) => unknown) =>
       run({
-        select: () => ({ from: () => ({ where: () => ({ for: async () => { state.locks++; return state.page ? [state.page] : []; } }) }) }),
+        // The page row is read FOR UPDATE; the invitation's binding with limit(1).
+        select: () => ({ from: () => ({ where: () => ({
+          for: async () => { state.locks++; return state.page ? [state.page] : []; },
+          limit: async () => (state.binding ? [state.binding] : []),
+        }) }) }),
         update: () => ({ set: () => ({ where: async () => { state.writes++; } }) }),
       }),
   },
@@ -28,6 +32,7 @@ beforeEach(() => {
   vi.stubEnv("QUICK_KOSTNADSFRI", "1");
   vi.stubEnv("KOSTNADSFRI_PASSWORD_SEED", "local-only-fixture");
   state.page = page();
+  state.binding = null;
   state.writes = 0;
   state.locks = 0;
 });
@@ -75,5 +80,36 @@ describe("ensureQuickDemo", () => {
   it("skriver ingenting när inget förslag kan förberedas", async () => {
     expect(await ensureQuickDemo("jalles-taxi-ab", () => null)).toBeNull();
     expect(state.writes).toBe(0);
+  });
+
+  it("sparar inget förslag som inte går att läsa tillbaka", async () => {
+    // 30 enbokstavsled ryms i registrets 60 tecken men ger en 89 tecken lång kategori.
+    const industry = Array.from({ length: 30 }, (_, index) => String.fromCharCode(65 + (index % 26))).join("/");
+    const prepare = () => prepareQuickSite({
+      companyName: "Jalles Taxi AB", industry, businessDescription: "Bolaget ska bedriva taxitrafik.",
+    });
+    expect(isQuickSite(prepare())).toBe(false);
+    expect(await ensureQuickDemo("jalles-taxi-ab", prepare)).toBeNull();
+    expect(state.writes).toBe(0);
+  });
+
+  // Byggaren svarar 409 för en bindning som förslaget inte skapade, vems den än är.
+  it.each([
+    ["inget utkast finns", null],
+    ["ett utkast redan finns", () => newQuickDemo(site())],
+  ])("ger guiden när inbjudan redan är bunden till ett annat bygge och %s", async (_label, existing) => {
+    state.binding = { id: "entitlement_guide" };
+    state.page = page({ extra_data: existing ? { quickDemo: existing() } : null });
+    const prepare = vi.fn(site);
+    expect(await ensureQuickDemo("jalles-taxi-ab", prepare)).toBeNull();
+    expect(prepare).not.toHaveBeenCalled();
+    expect(state.writes).toBe(0);
+  });
+
+  it("leder tillbaka till utkastet när bindningen kom från förslaget", async () => {
+    const draft = { ...newQuickDemo(site()), demoUserId: "user_campaign" };
+    state.binding = { id: "entitlement_quick" };
+    state.page = page({ extra_data: { quickDemo: draft, quickBuilder: { version: 1 } } });
+    expect((await ensureQuickDemo("jalles-taxi-ab", site))?.draft).toEqual(draft);
   });
 });
