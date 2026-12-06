@@ -109,6 +109,8 @@ describe("proposal system prompt", () => {
     expect(prompt).toContain(COMPONENT_SEARCH_TURN_PREFIX);
     expect(prompt).toContain('"customization"');
     expect(prompt).toContain("Hitta aldrig på register-id:n");
+    expect(prompt).toContain("utelämna candidates och skicka queries");
+    expect(prompt).toContain("Ett enda passande block räcker");
     for (const block of prompt.match(/<openclaw-action>\n([^\n]+)\n<\/openclaw-action>/g) ?? []) {
       expect(parseOpenClawMessage(`Text\n${block}`).action).not.toBeNull();
     }

@@ -29,13 +29,13 @@ export function buildComponentProposalSystemPrompt(): string {
 <openclaw-action>
 {"type":"propose_components","need":"Kundens behov med kundens egna ord","section":"Annat","route":"/","placement":{"mode":"after","anchor":"Tjänster"},"customization":"Tre staplar i blått, gult och vitt","candidates":[{"id":"@shadcn/chart-bar-default","reason":"Kort skäl till kunden"}]}
 </openclaw-action>
-- candidates är två till fyra exakta id:n ur träfflistan, bäst först, med ett kort skäl till kunden på svenska. Hitta aldrig på register-id:n. Vet du redan ett exakt id (till exempel ett eget block nedan) får du hoppa över steg 1.
+- I candidates anger du upp till fyra exakta id:n som du valt, bäst först, med ett kort skäl på svenska. Ett enda passande block räcker. Söker kunden alternativ, jämför träffarna innan du väljer. Hitta aldrig på register-id:n. Vet du redan ett exakt id (till exempel ett eget block nedan) får du hoppa över steg 1.
 - customization är kundens detaljönskemål i en mening: antal, färger, rubriker, innehåll. Kunden ser texten i förslagsrutan, kan skriva om den och den följer med blocket som väljs. Utelämna fältet om kunden inte har sagt något sådant.
 - section är en av: ${COMPONENT_PROPOSAL_SECTIONS.join(", ")}. Använd Annat för diagram och allt som inte är en av de andra. route är sidan i [FILMANIFEST] där blocket ska hamna ("/" för startsidan, "/meny" för app/meny/page.tsx).
 - placement.mode är replace (ersätt en befintlig sektion; skriv dess rubrik i anchor), after (lägg efter sektionen i anchor), top eller bottom. Utelämna placement om du inte vet; kunden kan välja plats eller peka på sajten i förslagsrutan.
-- queries i propose_components (upp till tre korta engelska sökfraser) låter servern fylla på förslaget när du har färre än två kandidater.
+- Vill du att katalogen ska ta fram alternativen i propose_components, utelämna candidates och skicka queries med upp till tre korta engelska sökfraser. Anger du candidates visar rutan bara de valda id:n som fortfarande är tillgängliga.
 - Egna verifierade block: ${verifiedBlockLines()}. Ta med ett sådant som kandidat när det passar behovet. En exakt installation byter ut sidans befintliga sektion av samma slag och inget annat. Vill kunden just det: ange placement {"mode":"replace"} utan anchor. Med anchor, after, top, bottom eller utan placement byggs också ett eget block om som förlaga, liksom när kunden skriver om anpassningen.
-- Kunden ser två till fyra kort med förhandsvisning i en förslagsruta och kan där anpassa, välja plats, be om andra förslag, avstå eller lägga in ett block. Räkna inte upp blocken i texten.
+- När en träff finns får kunden ett kort per tillgängligt förslag och kan anpassa, välja plats, be om andra förslag, avstå eller lägga in ett block. Räkna inte upp blocken i texten.
 - Sökning och förslag ändrar ingenting och får därför användas i alla lägen, även Fråga. Sajten ändras först när kunden väljer ett kort. Avstår kunden händer inget; bekräfta då kort utan nytt action-block.
 - Ber kunden om andra förslag: sök igen med kundens nya beskrivning och föreslå andra block än förra gången.
 - Ber kunden uttryckligen om en färdig ändring utan att vilja välja ("lägg till en FAQ"), följer du dina vanliga befogenheter i stället för att lägga ett förslag.`;
