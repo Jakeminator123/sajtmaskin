@@ -20,6 +20,13 @@ function renderedChildren(node) {
 }
 
 function htmlBodyHasMeaningfulVisibleText(html) {
+  // Keep the established long-page check, including complete React streams
+  // whose final segment remains in a hidden transport node until hydration.
+  const snippet = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1] ?? html;
+  const text = snippet.replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<[^>]+>/g, "");
+  if (text.trim().length >= MIN_BODY_TEXT) return true;
+
   const root = parse(html).childNodes.find(node => node.tagName === "html");
   const body = root?.childNodes.find(node => node.tagName === "body");
   if (!body) return false;
@@ -28,22 +35,22 @@ function htmlBodyHasMeaningfulVisibleText(html) {
   const title = normalize(titleNode?.childNodes.map(node => node.value || "").join("") || "");
   const headings = [];
   const pending = [{ node: body, inMain: false, heading: null }];
-  let visibleChars = 0;
 
   while (pending.length) {
     const { node, inMain, heading } = pending.pop();
     if (node.nodeName === "#text") {
-      visibleChars += normalize(node.value).length;
-      if (visibleChars >= MIN_BODY_TEXT) return true;
       heading?.push(node.value);
       continue;
     }
     if (!node.tagName || NON_CONTENT.has(node.tagName)) continue;
     const attrs = Object.fromEntries(node.attrs.map(({ name, value }) => [name, value]));
+    const classes = (attrs.class || "").split(/\s+/);
     if (
       Object.hasOwn(attrs, "hidden") || attrs["aria-hidden"]?.toLowerCase() === "true" ||
       attrs["aria-busy"]?.toLowerCase() === "true" || attrs.role === "status" || attrs.role === "progressbar" ||
       (node.tagName === "dialog" && !Object.hasOwn(attrs, "open")) ||
+      (classes.includes("hidden") && !classes.some(c => /:(?:block|inline(?:-block|-flex|-grid)?|flex|grid|table|contents|flow-root)$/.test(c))) ||
+      (classes.includes("sr-only") && !classes.some(c => c.endsWith(":not-sr-only"))) ||
       /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attrs.style || "")
     ) continue;
 

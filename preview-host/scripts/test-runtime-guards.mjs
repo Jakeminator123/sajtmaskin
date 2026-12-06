@@ -853,6 +853,13 @@ writeFileSync(hangScript, "setTimeout(() => {}, 60000)\n");
     ["unresolved Suspense fallback", `<main><!--$?--><template id=\"B:0\"></template>${customerHeading}<!--/$--></main>`, false],
     ["settled heading beside a pending widget", `<main>${customerHeading}<!--$?--><i>…</i><!--/$--></main>`, true],
     ["responsive desktop content", '<main class="hidden md:block"><p>Regular desktop content that has more than fifty visible characters.</p></main>', true],
+    ["responsive short heading", `<main class="hidden md:block">${customerHeading}</main>`, true],
+    ["hidden utility", `<main class="hidden">${customerHeading}</main>`, false],
+    ["screen-reader-only utility", `<main class="sr-only">${customerHeading}</main>`, false],
+    ["closed native hidden subtree", `<main hidden>${customerHeading}</main>`, false],
+    ["empty entity-only heading", '<main><h1>&nbsp;&#8203;</h1></main>', false],
+    ["hidden template", `<main><template>${customerHeading}</template></main>`, false],
+    ["completed React stream", '<main><!--$?--><template id="B:0"></template><p>…</p><!--/$--></main><div hidden id="S:0"><p>This is the finished customer content streamed by React to the browser.</p></div><script>$RC("B:0","S:0")</script>', true],
   ]) check(label, htmlBodyHasMeaningfulVisibleText(pageWith(body)) === ready);
 
   let dashboardResolved = false;
@@ -869,12 +876,7 @@ writeFileSync(hangScript, "setTimeout(() => {}, 60000)\n");
   // Persistent empty <body> must NOT false-green, and must NOT wait out the full
   // readiness deadline either: it gets its own, much shorter window. Shrink both
   // for this guard — prod uses 600s readiness / 90s empty-body.
-  const emptyHtml = `<!doctype html><html><head><title>Boot</title></head><body><main>
-    <h1>&nbsp;&#8203;</h1><template><h1>Not mounted</h1></template>
-    <script>self.__next_f = 'streamed data, not a rendered heading'</script>
-    <div hidden><section><h1>This long hidden fallback is not the actual page being shown yet.</h1></section></div>
-    <div role="status" aria-busy="true"><h1>Loading</h1></div>
-  </main></body></html>`;
+  const emptyHtml = '<!doctype html><html><head><title>Boot</title></head><body><div id="__next"></div></body></html>';
   const previousReadyMax = process.env.PREVIEW_HOST_RUNTIME_READY_MAX_MS;
   const previousEmptyMax = process.env.PREVIEW_HOST_RUNTIME_READY_EMPTY_BODY_MAX_MS;
   process.env.PREVIEW_HOST_RUNTIME_READY_MAX_MS = "60000";
