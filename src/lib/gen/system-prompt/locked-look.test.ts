@@ -142,6 +142,10 @@ describe("projectInitVariant with a look", () => {
     const untouched = cues(projectInitVariant(variant, { intent: "website" }));
     const photoCues = untouched.filter((line) => photo.test(line));
     expect(photoCues.length).toBeGreaterThan(0);
+    const fallback = cues(projectInitVariant(variant, { intent: "website", userPrompt: "Rörmokare Lasse, inga bilder." }));
+    for (const cue of photoCues) {
+      expect(fallback).toContain(`Only if the customer allows imagery and suitable assets are available: ${cue}`);
+    }
     expect(cues(withPlan(null))).toEqual(untouched.filter((line) => !photoCues.includes(line)));
     // A cue that rules a photograph out supports the image-free order.
     const notebook = getVariantById("blog", "field-notebook");

@@ -4,7 +4,7 @@
  * Rules and shared domain keywords live in `config/domain-rules.json`.
  *
  * Consumed by:
- * - site-brief-generation.ts  (site-type hint for brief LLM prompt)
+ * - guidance-resolvers.ts (fallback when no valid model-selected profile is available)
  * - scaffold-query-context.ts (maps `domainProfile` into scaffold keyword hints)
  */
 
@@ -34,13 +34,11 @@ export type DomainProfile = (typeof DOMAIN_PROFILES)[number];
 
 interface DomainRule {
   domain: DomainProfile;
-  briefHint: string;
   pattern: RegExp;
 }
 
 const DOMAIN_RULES: DomainRule[] = domainRules.map((entry) => ({
   domain: entry.domain as DomainProfile,
-  briefHint: entry.briefHint,
   pattern: buildDomainKeywordPattern([
     ...entry.keywords_sv,
     ...entry.keywords_en,
@@ -61,18 +59,20 @@ function findDomainRule(prompt: string, accepts?: (domain: DomainProfile) => boo
   }
   const commerceText = withoutStorefrontDepictions(positive);
   const publicationText = withoutPressMentions(positive);
-  return DOMAIN_RULES.find(({ domain, pattern }) =>
-    (!accepts || accepts(domain)) && pattern.test(
-      domain === "ecommerce" ? commerceText : domain === "publishing" ? publicationText : positive,
-    ));
+  const allowed = DOMAIN_RULES.filter(({ domain }) => !accepts || accepts(domain));
+  const matching = allowed.filter(({ domain, pattern }) =>
+    pattern.test(domain === "ecommerce" ? commerceText : domain === "publishing" ? publicationText : positive));
+  const first = matching[0];
+  if (first?.domain !== "publishing" || matching.length < 2) return first;
+  // A later reference to a publication must not replace the business already introduced.
+  // Compare offsets in the original order; both masks preserve positions.
+  const publicationStart = publicationText.search(first.pattern);
+  return matching.slice(1).find(({ domain, pattern }) =>
+    (domain === "ecommerce" ? commerceText : positive).search(pattern) < publicationStart) ?? first;
 }
 
 export function inferDomain(prompt: string, accepts?: (domain: DomainProfile) => boolean): DomainProfile {
   return findDomainRule(prompt, accepts)?.domain ?? "general";
-}
-
-export function inferSiteTypeHintFromDomain(prompt: string): string | null {
-  return findDomainRule(prompt)?.briefHint ?? null;
 }
 
 const STOREFRONT = String.raw`(?:webb?shop|webbutik|nätbutik|näthandel|e-?handel|e-?commerce(?:\s+(?:site|store|website))?|storefront|online\s+(?:store|shop))`;
@@ -107,12 +107,13 @@ const LINK = new RegExp(
 
 /** Ignore where a business was written about, or linked from, when looking for a publication order. */
 export function withoutPressMentions(prompt: string): string {
-  return prompt.replace(LINK, " ").replace(PRESS_MENTION, " ");
+  const mask = (match: string) => " ".repeat(match.length);
+  return prompt.replace(LINK, mask).replace(PRESS_MENTION, mask);
 }
 
 /** Ignore a depicted shop when looking for sales functionality elsewhere in the order. */
 export function withoutStorefrontDepictions(prompt: string): string {
-  return prompt.replace(STOREFRONT_DEPICTION, " ");
+  return prompt.replace(STOREFRONT_DEPICTION, (match) => " ".repeat(match.length));
 }
 
 const STOREFRONT_ORDERS = [

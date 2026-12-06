@@ -1,14 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { inferDomain, inferSiteTypeHintFromDomain } from "./domain-inference";
+import { inferDomain } from "./domain-inference";
 
 describe("canonical domain inference", () => {
-  it("uses the shared domain rules for Swedish diacritic-rich brief hints", () => {
-    expect(inferDomain("Bygg en hemsida för en frisörsalong i Malmö")).toBe("spa-salon");
-    expect(inferSiteTypeHintFromDomain("Bygg en hemsida för en frisörsalong i Malmö")).toBe(
-      "spa or salon site",
-    );
-  });
-
   it.each([
     ["A website for a pub", "restaurant"],
     ["En sida för en tandläkare", "clinic"],
@@ -65,20 +58,15 @@ describe("canonical domain inference", () => {
     expect(inferDomain("Hemsida för vårt VVS-företag i Luleå")).toBe("trades");
   });
 
-  it("gives the brief a site-type hint for trades and publications", () => {
-    expect(inferSiteTypeHintFromDomain("Hemsida för en snickare i Umeå")).toContain("local trade");
-    expect(inferSiteTypeHintFromDomain("Bygg en nättidning för Vaxholm")).toContain("publication");
-  });
-
-  it("keeps Deep Brief site-type hints aligned with config/domain-rules.json", () => {
-    expect(inferSiteTypeHintFromDomain("Skapa en sajt för ett boutiquehotell vid havet")).toBe(
-      "hotel or hospitality site",
-    );
-    expect(inferSiteTypeHintFromDomain("Modern hemsida för en kreativ byrå")).toBe(
-      "agency or services site",
-    );
-    expect(inferSiteTypeHintFromDomain("Meny och bokning för ett litet café")).toBe(
-      "restaurant or cafe site",
-    );
+  it.each([
+    ["Bygg en sajt för rörmokare Lasse. Lägg till en länk till ett nyhetsmagasin.", "trades"],
+    ["Hemsida för rörmokare Lasse med länk till vårt nyhetsmagasin", "trades"],
+    ["Bygg ett nyhetsmagasin. Lägg till en länk till rörmokaren.", "publishing"],
+    ["Skapa en sajt för ett boutiquehotell vid havet", "hotel"],
+    ["Modern hemsida för en kreativ byrå", "agency"],
+    ["Meny och bokning för ett litet café", "restaurant"],
+    ["Bygg en hemsida för en frisörsalong i Malmö", "spa-salon"],
+  ] as const)("uses the requested site's profile in the fallback: %s", (prompt, expected) => {
+    expect(inferDomain(prompt)).toBe(expected);
   });
 });

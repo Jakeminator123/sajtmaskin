@@ -131,18 +131,21 @@ export function projectInitVariant(
     !(buildSpec?.initBuildChoices?.heroChoice && /\b(?:hero|above[- ]the[- ]fold)\b/i.test(line)) &&
     !unrequestedCues.some(({ cue }) => cue.test(line));
   const patterns = variant.signaturePatterns;
+  const mediaGuidance = (line: string) => userPrompt.trim() && PHOTO_CUE.test(line) && !isTermFullyNegated(line, PHOTO_CUE)
+    ? `Only if the customer allows imagery and suitable assets are available: ${line}`
+    : line;
   const projected: ScaffoldVariant = {
     ...variant,
     ...(fontWasSpecified && { fontPairings: [] }),
     // A picked look replaces the variant's pairings (the brief's typography was
     // already set to the same pair), unless the customer named a typeface.
     ...(designLook && { fontPairings: lookFonts ? [lookFonts] : [] }),
-    signatureMotif: keep(variant.signatureMotif) ? variant.signatureMotif : "",
-    description: variant.description && keep(variant.description) ? variant.description : undefined,
-    promptHints: variant.promptHints.filter(keep),
+    signatureMotif: keep(variant.signatureMotif) ? mediaGuidance(variant.signatureMotif) : "",
+    description: variant.description && keep(variant.description) ? mediaGuidance(variant.description) : undefined,
+    promptHints: variant.promptHints.filter(keep).map(mediaGuidance),
     signaturePatterns: patterns && {
-      layouts: patterns.layouts.filter(keep),
-      motifs: patterns.motifs.filter(keep),
+      layouts: patterns.layouts.filter(keep).map(mediaGuidance),
+      motifs: patterns.motifs.filter(keep).map(mediaGuidance),
       antiPatterns: patterns.antiPatterns.filter(keep),
     },
     ...(hasPalette && {

@@ -44,6 +44,16 @@ const MINIMAL_BRIEF = {
 };
 
 describe("AI customer intent", () => {
+  it("passes the original business and its outside references to the model without a preselected industry", async () => {
+    const { generateSiteBriefObject } = await loadModule();
+    const prompt = "Bygg en sajt för rörmokare Lasse. Länka till ett nyhetsmagasin.";
+    generateObjectMock.mockResolvedValue({ object: { ...MINIMAL_BRIEF, domainProfile: "trades" }, usage: {} });
+    const result = await generateSiteBriefObject({ prompt, normalizedModel: "openai/gpt-6.2-sol", imageGenerations: false });
+    const customerMessage = generateObjectMock.mock.calls[0][0].messages[0].content;
+    expect(customerMessage).toContain(prompt);
+    expect(customerMessage).not.toContain("Site type hint:");
+    expect(result.brief.domainProfile).toBe("trades");
+  });
   it("adds a grounded order to the existing structured brief without a second model call", async () => {
     const { generateSiteBriefObject, siteBriefOutputSchema } = await loadModule();
     const original = "En studio som gör ljud till film och spel. Skapa inget formulär.";

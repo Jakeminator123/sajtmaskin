@@ -14,10 +14,7 @@ import {
     supportsOpenAIReasoningSummary,
 } from "@/lib/builder/deep-brief-visibility";
 import { createDirectModel, getTemperatureConfig } from "@/lib/builder/direct-model";
-import {
-    DOMAIN_PROFILES,
-    inferSiteTypeHintFromDomain,
-} from "@/lib/builder/domain-inference";
+import { DOMAIN_PROFILES } from "@/lib/builder/domain-inference";
 import {
     isAnthropicAssistModel,
     isOpenAIAssistModel,
@@ -168,7 +165,9 @@ const sectionTypeSchema = z.enum([
   "custom",
 ]);
 
-const domainProfileSchema = z.enum(DOMAIN_PROFILES);
+const domainProfileSchema = z.enum(DOMAIN_PROFILES).describe(
+  "Choose the industry of the site the customer wants to build. Distinguish the customer from businesses they link to or mention. Use general when the order leaves the industry open.",
+);
 
 const motionLevelSchema = z.enum(["minimal", "moderate", "lively"]);
 const qualityBarSchema = z.enum(["clean", "premium", "bold-dramatic"]);
@@ -181,7 +180,7 @@ export const siteBriefSchema = z.object({
   targetAudience: z.string().describe("Primary audience / persona"),
   primaryCallToAction: z.string().describe('Main CTA label, e.g. "Book a demo"'),
   toneAndVoice: z.array(z.string()).min(1).max(8).describe("Tone keywords"),
-  domainProfile: domainProfileSchema.describe("Canonical domain profile slug, or general"),
+  domainProfile: domainProfileSchema,
   motionLevel: motionLevelSchema.describe("How much motion the generated site should use"),
   qualityBar: qualityBarSchema.describe("Visual quality bar for downstream prompt guidance"),
   seasonalHints: z
@@ -483,16 +482,14 @@ function buildBriefUserPrompt(
   priorDesignContext?: string,
   auditContext?: string,
 ): string {
-  const siteTypeHint = inferSiteTypeHintFromDomain(prompt);
   // Order: raw prompt -> prior design context (for clear-redesign followups)
   // -> audit context (structured audit handoff) -> variant hints
-  // -> site-type domain hint -> imagery guidance. Each block optional.
+  // -> imagery guidance. The brief model chooses the industry from the order.
   return (
     prompt +
     (priorDesignContext ? `\n\n${priorDesignContext}` : "") +
     (auditContext ? `\n\n${auditContext}` : "") +
     (variantHints ? `\n\n${variantHints}` : "") +
-    (siteTypeHint ? `\n\nSite type hint: ${siteTypeHint}.` : "") +
     (imageGenerations
       ? "\n\nInclude imagery guidance because image generation is enabled."
       : "\n\nImage generation is disabled; prefer layout and iconography, keep imagery optional.")
