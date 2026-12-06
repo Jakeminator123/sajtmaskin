@@ -295,11 +295,14 @@ export async function POST(req: Request) {
         );
       }
 
+      // Importen drar bara det fasta priset och etablerar ingen version för
+      // tokenavräkning, så grinden kräver det fasta priset och inte byggets
+      // startkrav (H19 D4, samma som planläget i H03).
       const creditCheck = await prepareCredits(
         req,
         "prompt.create",
         { modelId: "pro" },
-        { sessionId },
+        { sessionId, fixedPriceOnly: true },
       );
       if (!creditCheck.ok) {
         return attachSessionCookie(creditCheck.response);

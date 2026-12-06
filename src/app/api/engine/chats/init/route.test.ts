@@ -318,6 +318,14 @@ describe("POST /api/engine/chats/init", () => {
     );
     // H03: importens fasta drag får aldrig ge minussaldo.
     expect(commitCredits).toHaveBeenCalledWith({ rejectIfNegative: true });
+    // H19 D4: importen drar bara det fasta priset (Låg 7) och avräknas aldrig
+    // mot tokens, så grinden kräver det fasta priset, inte startkravet 10.
+    expect(prepareCredits).toHaveBeenCalledWith(
+      expect.any(Request),
+      "prompt.create",
+      { modelId: "pro" },
+      expect.objectContaining({ fixedPriceOnly: true }),
+    );
     expect(getStoredProjectEnvVarMap).not.toHaveBeenCalled();
   });
 
