@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { ThemeColors } from "@/lib/builder/theme-presets";
 import type { AuditResult } from "@/types/audit";
 import type { PublicAnalysReport } from "@/lib/audit/public-report";
+import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 
 export const AUDIT_HANDOFF_PAYLOAD_KIND = "audit" as const;
 
@@ -549,6 +550,12 @@ function mentions(haystack: string, needles: string[]): boolean {
   return needles.some((needle) => haystack.includes(needle));
 }
 
+/** Form wording in the analysis text, matched as whole words. */
+const AUDIT_SITE_FORM_PATTERN = uWordRegex(
+  "(?:kontakt|offert|förfrågnings|intresse|anmälnings)?formulär(?:et|en)?|offertförfrågan|(?:contact|enquiry|inquiry|quote)[-\\s]?forms?",
+  "iu",
+);
+
 export function deriveAuditInitHints(payload: AuditHandoffPayload): AuditInitHints {
   const theme = payload.color_theme;
   const primary = asTrimmed(theme?.primary_color);
@@ -592,10 +599,10 @@ export function deriveAuditInitHints(payload: AuditHandoffPayload): AuditInitHin
   const addCapability = (id: string) => {
     if (!requestedCapabilities.includes(id)) requestedCapabilities.push(id);
   };
-  if (
-    payload.site_content?.sections.some((section) => section.type === "contact") ||
-    mentions(haystack, ["kontakt", "contact", "formulär", "form"])
-  ) {
+  // H05 (B2-T1): only form wording in the analysis seeds the Resend contact
+  // form. A contact section, "kontakt" or a substring such as "information" is
+  // not a form.
+  if (AUDIT_SITE_FORM_PATTERN.test(haystack)) {
     addCapability("contact-form");
   }
   if (
