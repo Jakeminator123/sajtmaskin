@@ -411,6 +411,15 @@ export function ChatInterface({
   /** Server has no Figma token — expected state, not an error the user can fix. */
   const [figmaPreviewUnavailable, setFigmaPreviewUnavailable] = useState(false);
   const [inspectPoints, setInspectPoints] = useState<InspectPointToken[]>([]);
+  // A scope instance changes even for A → B → A. Each point also gets its own
+  // owner so removal/replacement cannot be undone by a late upload response.
+  const inspectCaptures = useMemo(() => ({ scope: composerScope, owners: new Map<string, object>() }), [composerScope]);
+  const clearInspectPoints = useCallback(() => {
+    if (activeComposerScopeRef.current !== inspectCaptures.scope) return;
+    inspectCaptures.owners.clear();
+    setInspectPoints([]);
+  }, [inspectCaptures]);
+  useEffect(() => () => { inspectCaptures.owners.clear(); }, [inspectCaptures]);
   const isFigmaInputOpen = controlledFigmaInputOpen ?? internalFigmaInputOpen;
   const setFigmaInputOpen = useCallback(
     (next: boolean | ((prev: boolean) => boolean)) => {
@@ -506,6 +515,7 @@ export function ChatInterface({
 
   const prefilledPromptRef = useRef<string | null>(null);
   const lastChatIdRef = useRef<string | null>(chatId);
+  const lastInspectScopeRef = useRef(composerScope);
   const restoredOauthDraftRef = useRef(false);
   useEffect(() => {
     if (chatId) return;
@@ -545,11 +555,12 @@ export function ChatInterface({
       setFiles([]);
       setFigmaUrl("");
       setFigmaInputOpen(false);
-      setInspectPoints([]);
-    } else if (prevChatId !== chatId) {
+      clearInspectPoints();
+    } else if (lastInspectScopeRef.current !== composerScope) {
       // Markerade punkter pekar på element i den chattens förhandsvisning.
-      // I en annan chatt (eller en ny) skulle de följa med nästa byggprompt
+      // I en annan chatt eller ett annat projekt skulle de följa med nästa byggprompt
       // och peka på en sajt de inte hör till.
+      inspectCaptures.owners.clear();
       setInspectPoints((points) => {
         const attached = new Set(points.map((point) => point.fileId).filter(Boolean));
         if (attached.size > 0) setFiles((files) => files.filter((file) => !attached.has(file.id)));
@@ -557,7 +568,8 @@ export function ChatInterface({
       });
     }
     lastChatIdRef.current = chatId;
-  }, [chatId, setFigmaInputOpen]);
+    lastInspectScopeRef.current = composerScope;
+  }, [chatId, composerScope, inspectCaptures, clearInspectPoints, setFigmaInputOpen]);
 
   const normalizedFigmaUrl = useMemo(() => normalizeDesignUrl(figmaUrl), [figmaUrl]);
 
@@ -651,25 +663,44 @@ export function ChatInterface({
   }, [projectId]);
 
   const handleRemoveInspectPoint = useCallback((pointId: string) => {
+    if (activeComposerScopeRef.current !== inspectCaptures.scope) return;
+    inspectCaptures.owners.delete(pointId);
     setInspectPoints((prevPoints) => {
+      if (activeComposerScopeRef.current !== inspectCaptures.scope) return prevPoints;
       const target = prevPoints.find((point) => point.id === pointId);
       if (target?.fileId) {
-        setFiles((prevFiles) => prevFiles.filter((file) => file.id !== target.fileId));
+        setFiles((prevFiles) => activeComposerScopeRef.current !== inspectCaptures.scope
+          ? prevFiles : prevFiles.filter((file) => file.id !== target.fileId));
       }
       return prevPoints.filter((point) => point.id !== pointId);
     });
-  }, []);
+  }, [inspectCaptures]);
 
   useEffect(() => {
     const handler = (event: Event) => {
       const detail = (event as CustomEvent<InspectCaptureEventDetail>).detail;
-      if (!detail?.id || !detail.demoUrl) return;
+      if (!detail?.id || !detail.demoUrl || activeComposerScopeRef.current !== composerScope) return;
 
       const pointId = detail.id;
+      const owner = {};
+      inspectCaptures.owners.delete(pointId);
+      inspectCaptures.owners.set(pointId, owner);
+      while (inspectCaptures.owners.size > 8) {
+        inspectCaptures.owners.delete(inspectCaptures.owners.keys().next().value!);
+      }
+      const requestIsCurrent = () => activeComposerScopeRef.current === inspectCaptures.scope &&
+        inspectCaptures.owners.get(pointId) === owner;
       const fileName = `inspect-${Math.round(detail.xPercent)}-${Math.round(detail.yPercent)}.${getExtensionFromDataUrl(detail.previewDataUrl)}`;
 
       setInspectPoints((prevPoints) => {
-        if (prevPoints.some((point) => point.id === pointId)) return prevPoints;
+        if (!requestIsCurrent()) return prevPoints;
+        const kept = prevPoints.filter((point) => point.id !== pointId && inspectCaptures.owners.has(point.id));
+        const removedFiles = new Set(prevPoints
+          .filter((point) => !kept.includes(point)).map((point) => point.fileId).filter(Boolean));
+        if (removedFiles.size) {
+          setFiles((current) => !requestIsCurrent() ? current : current.filter((file) =>
+            !removedFiles.has(file.id) || kept.some((point) => point.fileId === file.id)));
+        }
         const nextPoint: InspectPointToken = {
           id: pointId,
           demoUrl: detail.demoUrl,
@@ -686,7 +717,7 @@ export function ChatInterface({
           uploading: Boolean(detail.previewDataUrl),
           uploadError: detail.error,
         };
-        return [nextPoint, ...prevPoints].slice(0, 8);
+        return [nextPoint, ...kept];
       });
 
       if (detail.error) {
@@ -699,6 +730,7 @@ export function ChatInterface({
       void (async () => {
         try {
           const { media, file } = await uploadInspectPreview(previewDataUrl, fileName);
+          if (!requestIsCurrent()) return;
           const uploadedId = String(media.id || `inspect-upload-${Date.now()}`);
           const uploadedFile: UploadedFile = {
             id: uploadedId,
@@ -715,6 +747,7 @@ export function ChatInterface({
           };
 
           setFiles((prevFiles) => {
+            if (!requestIsCurrent()) return prevFiles;
             if (
               prevFiles.some((entry) => entry.id === uploadedId) ||
               prevFiles.some((entry) => entry.url === uploadedFile.url)
@@ -725,7 +758,7 @@ export function ChatInterface({
           });
 
           setInspectPoints((prevPoints) =>
-            prevPoints.map((point) =>
+            !requestIsCurrent() ? prevPoints : prevPoints.map((point) =>
               point.id === pointId
                 ? {
                     ...point,
@@ -738,9 +771,10 @@ export function ChatInterface({
             ),
           );
         } catch (error) {
+          if (!requestIsCurrent()) return;
           const message = error instanceof Error ? error.message : "Kunde inte ladda upp punktbild";
           setInspectPoints((prevPoints) =>
-            prevPoints.map((point) =>
+            !requestIsCurrent() ? prevPoints : prevPoints.map((point) =>
               point.id === pointId
                 ? {
                     ...point,
@@ -757,7 +791,7 @@ export function ChatInterface({
 
     window.addEventListener(INSPECT_CAPTURE_EVENT, handler as EventListener);
     return () => window.removeEventListener(INSPECT_CAPTURE_EVENT, handler as EventListener);
-  }, [uploadInspectPreview]);
+  }, [uploadInspectPreview, composerScope, inspectCaptures]);
 
   // (Prompt-prefill-lyssnaren togs bort 2026-07-31: Byggval-reglagen går
   // strukturerat via INIT_BUILD_CHOICES_EVENT → useCreateChat och skriver
@@ -954,7 +988,7 @@ export function ChatInterface({
           setSelectedSource(undefined);
           setFigmaUrl("");
           setFigmaInputOpen(false);
-          setInspectPoints([]);
+          clearInspectPoints();
         }
         // Bygget tar minuter. Rutan ska vara fri under tiden, så att en fråga
         // till Sajtagenten går att ställa medan byggmotorn arbetar.
@@ -1003,7 +1037,8 @@ export function ChatInterface({
   const agentAttachmentIds = readTaskAttachmentIds(files);
   const hasAgentReadableAttachments = agentAttachmentIds.length > 0 && agentAttachmentIds.length <= 3 &&
     agentAttachmentIds.length === files.filter((file) => file.status === "success").length &&
-    !normalizedFigmaUrl && inspectPoints.length === 0;
+    !normalizedFigmaUrl && inspectPoints.every((point) => !point.uploading && !point.uploadError &&
+      point.fileId && files.some((file) => file.id === point.fileId && file.status === "success"));
   const pendingBuilderQuestion = builderAwaitingReply || continuePlanMode;
   const canAnswerBuilderExplicitly = (text: string) => Boolean(
     chatId && composerMode === "auto" && pendingBuilderQuestion && text.trim() &&
@@ -1185,7 +1220,10 @@ export function ChatInterface({
           settleAgentDispatch();
           if (activeComposerScopeRef.current === composerScope) {
             setInput((current) => current.trim() === trimmed ? "" : current);
-            if (hasAgentReadableAttachments) setFiles([]);
+            if (hasAgentReadableAttachments) {
+              setFiles([]);
+              clearInspectPoints();
+            }
             setSelectedSource((current) => current === sourceSelection ? undefined : current);
             onTurnSent?.();
           }

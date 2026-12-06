@@ -2,7 +2,9 @@
 
 import {
   useCallback,
+  useEffect,
   useMemo,
+  useRef,
   type Dispatch,
   type MutableRefObject,
   type SetStateAction,
@@ -40,6 +42,11 @@ type UsePreviewPanelInspectorActionsParams = {
   chatId: string | null;
   versionId: string | null;
   previewUrl: string | null;
+  previewSessionId: string | null;
+  lifecycleToken: string | null | undefined;
+  identityReady: boolean;
+  frameLoadCount: number;
+  onPreviewIdentityStale?: () => void;
   isBlobConfigured: boolean;
   inspectMenu: InspectMenuState | null;
   setInspectMenu: Dispatch<SetStateAction<InspectMenuState | null>>;
@@ -67,6 +74,11 @@ export function usePreviewPanelInspectorActions({
   chatId,
   versionId,
   previewUrl,
+  previewSessionId,
+  lifecycleToken,
+  identityReady,
+  frameLoadCount,
+  onPreviewIdentityStale,
   isBlobConfigured,
   inspectMenu,
   setInspectMenu,
@@ -89,6 +101,18 @@ export function usePreviewPanelInspectorActions({
   setInspectEditError,
   inspectEditInFlightRef,
 }: UsePreviewPanelInspectorActionsParams) {
+  const captureIdentityKey = JSON.stringify([
+    chatId, versionId, previewSessionId, lifecycleToken === undefined ? "unhydrated" : lifecycleToken,
+    previewUrl, frameLoadCount, identityReady,
+  ]);
+  const captureContextRef = useRef<{ key: string; region: InspectRegionState | null } | null>(null);
+  useEffect(() => {
+    captureContextRef.current = { key: captureIdentityKey, region: inspectRegion };
+    // A replacement frame/selection can start a new capture without waiting for
+    // the old request; its eventual response must never attach to this context.
+    setRegionImagePending(false);
+    return () => { captureContextRef.current = null; };
+  }, [captureIdentityKey, inspectRegion, setRegionImagePending]);
 
   /**
    * Snabbändringar skapar en ny minorversion, så den lokalt inlästa filbilden
@@ -289,8 +313,15 @@ export function usePreviewPanelInspectorActions({
   const handleInspectRegionSendImage = useCallback(async () => {
     const state = inspectRegion;
     if (!state || !previewUrl || regionImagePending) return;
+    if (!chatId || !versionId || !previewSessionId || lifecycleToken === undefined || !identityReady) {
+      toast.error("Previewen synkas — markera ytan igen när den är aktuell.");
+      onPreviewIdentityStale?.();
+      return;
+    }
     const { rect, viewport, scroll } = state.region;
     if (viewport.w <= 0 || viewport.h <= 0) return;
+    const requestIsCurrent = () => captureContextRef.current?.key === captureIdentityKey &&
+      captureContextRef.current.region === state;
 
     const captureId = `region-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const centerXPercent = Number((((rect.x + rect.width / 2) / viewport.w) * 100).toFixed(2));
@@ -303,6 +334,10 @@ export function usePreviewPanelInspectorActions({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           url: previewUrl,
+          chatId,
+          versionId,
+          previewSessionId,
+          lifecycleToken,
           xPercent: centerXPercent,
           yPercent: centerYPercent,
           viewportWidth: Math.round(viewport.w),
@@ -320,6 +355,8 @@ export function usePreviewPanelInspectorActions({
         }),
       });
       const data = (await response.json().catch(() => null)) as CaptureResponse | null;
+      if (!requestIsCurrent()) return;
+      if (data?.staleIdentity) onPreviewIdentityStale?.();
 
       if (!response.ok || !data?.previewDataUrl) {
         toast.error(data?.error || "Kunde inte ta bild av ytan.");
@@ -345,13 +382,21 @@ export function usePreviewPanelInspectorActions({
       setInspectRegion(null);
       setInspectMode(false);
     } catch {
+      if (!requestIsCurrent()) return;
       toast.error("Nätverksfel när bilden skulle tas.");
     } finally {
-      setRegionImagePending(false);
+      if (requestIsCurrent()) setRegionImagePending(false);
     }
   }, [
     inspectRegion,
     previewUrl,
+    chatId,
+    versionId,
+    previewSessionId,
+    lifecycleToken,
+    identityReady,
+    captureIdentityKey,
+    onPreviewIdentityStale,
     regionImagePending,
     setInspectMode,
     setInspectRegion,
