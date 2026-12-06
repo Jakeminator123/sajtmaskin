@@ -96,6 +96,21 @@ describe("A4 — freeze UI recipes only on AUTO-FIX / targeted repair", () => {
     expect(base.uiRecipes).toEqual([]);
   });
 
+  it("H07: keeps the catalog away from a small local-layout follow-up", async () => {
+    const base = await resolveOrchestrationBase(followUpInput("Gör knapparna i heron rundare"));
+    expect(base.buildSpec.changeScope).toBe("local-layout");
+    expect(base.uiRecipeDiscovery).toBeUndefined();
+  });
+
+  it.each([
+    ["a capability addition", "Gör knapparna i heron rundare", { followUpIntent: "capability-add" }],
+    ["a clear redesign", "Gör knapparna i heron rundare", { followUpIntent: "clear-redesign" }],
+    ["an explicit addition", "Lägg in en karusell under heron", {}],
+  ])("H07: opens the catalog for %s", async (_label, prompt, overrides) => {
+    const base = await resolveOrchestrationBase(followUpInput(prompt, overrides));
+    expect(base.uiRecipeDiscovery).toBeDefined();
+  });
+
   it("does not freeze recipes when only the wrapped file context mentions quality gate", async () => {
     const userPrompt = "Lägg till testimonials under heron";
     const wrappedPrompt = [
