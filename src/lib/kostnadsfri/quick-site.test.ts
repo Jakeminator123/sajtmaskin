@@ -55,7 +55,7 @@ describe("förberedda, portabla pilotsajter", () => {
     ["A&M Café AB", "Restaurang/Café", "Driver en bar med vin och andra drycker."],
     ["A&M Café AB", "Café", "Säljer enbart kaffe till kaféer som grossist."],
     ["Melvins Barbershop AB", "Frisör/Skönhet", "Tatueringsstudio med försäljning av stylingprodukter."],
-    ["Melvins Barbershop AB", "Barberare", "Erbjuder herrklippning men inte rakning."],
+    ["Melvins Barbershop AB", "Frisör/Skönhet", "Erbjuder herrklippning men inte rakning."],
     ["Jakobs Vildmarkshotell", "Hotell/Boende", "Verkligt vildmarkshotell med enbart tältplatser."],
     ["A&M Café AB", "IT/Programvara", ""],
   ])("ger %s branschtemat i stället för en fotomall utan säkert stöd", (companyName, industry, businessDescription) => {
@@ -122,9 +122,22 @@ describe("branschtemade snabbförslag", () => {
     for (const label of ["Övrigt", "Lagerbolag", "", null, "Zzz"]) expect(quickThemeForIndustry(label)).toBeNull();
     expect(prepareQuickSite({ companyName: "Hyllan AB", industry: "Lagerbolag", businessDescription: "Bolaget ska vara ett lagerbolag." })).toBeNull();
     expect(prepareQuickSite({ companyName: "Okänt AB", industry: "Övrigt" })).toBeNull();
-    const neutral = prepareQuickSite({ companyName: "Okänt AB", industry: "Övrigt", businessDescription: "Bolaget ska bedriva hundpensionat samt därmed förenlig verksamhet." });
-    expect(neutral?.template).toBe("original");
-    expect(neutral?.offerings.map((item) => item.title)).toEqual(["Hundpensionat"]);
+  });
+
+  // Ägarens ja (PR #1946, 2026-12-06) gäller inbjudningar med igenkänd bransch.
+  it("skapar inget nytt förslag utan igenkänd bransch men visar ett sparat neutralt förslag", () => {
+    const businessDescription = "Bolaget ska bedriva hundpensionat samt därmed förenlig verksamhet.";
+    for (const industry of ["Övrigt", "Zzz", null]) {
+      expect(prepareQuickSite({ companyName: "Okänt AB", industry, businessDescription })).toBeNull();
+    }
+    // «Barberare» finns inte i registret: utan styrkt fotomall blir det inget förslag.
+    expect(prepareQuickSite({ companyName: "Melvins Barbershop AB", industry: "Barberare", businessDescription: "Erbjuder herrklippning men inte rakning." })).toBeNull();
+    expect(prepareQuickSite({ companyName: "Okänt AB", industry: "Djurvård/Veterinär", businessDescription })?.template).toBe("natur");
+    const saved = prepareThemedQuickSite({ companyName: "Okänt AB", industry: "Övrigt", businessDescription })!;
+    expect(saved.template).toBe("original");
+    expect(saved.offerings.map((item) => item.title)).toEqual(["Hundpensionat"]);
+    expect(isQuickSite(JSON.parse(JSON.stringify(saved)))).toBe(true);
+    expect(renderQuickSiteHtml(saved)).toContain("Hundpensionat");
   });
 
   it("gör den registrerade verksamheten till rader utan juridisk inramning", () => {

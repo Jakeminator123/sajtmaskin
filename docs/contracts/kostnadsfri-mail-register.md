@@ -23,18 +23,20 @@ samma inbjudan och mejl återanvänder länkarna. Ett uppföljningsmejl får ett
 - `quickPreviewUrl` är den längre reservadressen för samma förslag.
   Spara utskickets utfärdade adresser före SMTP så att ett återförsök använder samma innehåll.
 
-Sedan 2026-12-06 förbereds ett förslag för varje inbjudan med igenkänd bransch
-eller läsbar verksamhetsbeskrivning, inte bara för de tre fotomallarna. `industry`
-är fortfarande registrets etikett som fritext; Sajtmaskin sorterar den till ett
-av fjorton teman och visar etiketten som den är. `Lagerbolag`, och `Övrigt` utan
-användbar verksamhet, får som förut enbart den vanliga inbjudan. Svaret har samma
-fält som tidigare, så avsändaren behöver inte ändras.
+Sedan 2026-12-06 förbereds ett förslag för varje inbjudan med igenkänd bransch,
+inte bara för de tre fotomallarna. `industry` är fortfarande registrets etikett
+som fritext; Sajtmaskin sorterar den till ett av tretton branschteman och visar
+etiketten som den är. Förslaget, och därmed dess begränsade gratispott, ges bara
+vid igenkänd bransch eller styrkt fotomall. Utan styrkt fotomall får `Övrigt`,
+`Lagerbolag` och en saknad eller okänd etikett som förut enbart den vanliga
+inbjudan, även när verksamhetsbeskrivningen är läsbar. Svaret har samma fält som
+tidigare, så avsändaren behöver inte ändras.
 
 Företag som fått den vanliga inbjudan (länk och kod) får samma förslag efter rätt
 kod: `POST /api/kostnadsfri/<slug>/verify` svarar då med `quickPath`. Det gäller
-uppföljningsmejl och äldre utskick, och kräver ingen ny registrering. Efter koden
-skapas ett nytt förslag bara när branschen känns igen eller en fotomall är styrkt;
-`Övrigt` och okända etiketter får guiden, om inte mejlet redan gav ett förslag.
+uppföljningsmejl och äldre utskick, och kräver ingen ny registrering. Samma regel
+gäller efter koden: utan igenkänd bransch eller styrkt fotomall får företaget
+guiden. Ett förslag som redan är sparat visas som det är.
 
 `GET /api/kostnadsfri` returnerar `pages[].quickBuilder` per företag.
 Fältet kan saknas hos en äldre API-version. Värdet `null` betyder att

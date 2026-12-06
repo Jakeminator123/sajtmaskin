@@ -83,11 +83,12 @@ describe("ensureQuickDemo", () => {
   });
 
   it("sparar inget förslag som inte går att läsa tillbaka", async () => {
-    // 30 enbokstavsled ryms i registrets 60 tecken men ger en 89 tecken lång kategori.
-    const industry = Array.from({ length: 30 }, (_, index) => String.fromCharCode(65 + (index % 26))).join("/");
+    // Taxi och 27 enbokstavsled ryms i registrets 60 tecken men ger en 86 tecken lång kategori.
+    const industry = ["Taxi", ...Array.from({ length: 27 }, (_, index) => String.fromCharCode(65 + (index % 26)))].join("/");
     const prepare = () => prepareQuickSite({
       companyName: "Jalles Taxi AB", industry, businessDescription: "Bolaget ska bedriva taxitrafik.",
     });
+    expect(prepare()?.template).toBe("transport");
     expect(isQuickSite(prepare())).toBe(false);
     expect(await ensureQuickDemo("jalles-taxi-ab", prepare)).toBeNull();
     expect(state.writes).toBe(0);

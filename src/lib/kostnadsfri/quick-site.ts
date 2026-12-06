@@ -131,11 +131,15 @@ function confirmedOfferings(template: SiteTemplate, signals: string, isDemo: boo
 }
 
 /**
- * Fotomallen när undertypen är styrkt, annars branschtemat. `null` bara när
- * inbjudan saknar både igenkänd bransch och läsbar verksamhet.
+ * Ett nytt förslag för mejlet och för koden: fotomallen när undertypen är
+ * styrkt, annars branschtemat. `null` när branschen inte känns igen, eftersom
+ * ägarens ja (PR #1946, 2026-12-06) gäller inbjudningar med igenkänd bransch.
+ * Det neutrala temat «original» skapas därför aldrig här; ett redan sparat
+ * förslag med det temat läses och visas som förut.
  */
 export function prepareQuickSite(profile: Profile): QuickSite | null {
-  return preparePhotoQuickSite(profile) ?? prepareThemedQuickSite(profile);
+  const site = preparePhotoQuickSite(profile) ?? prepareThemedQuickSite(profile);
+  return site?.template === "original" ? null : site;
 }
 
 export function preparePhotoQuickSite(profile: Profile): PhotoQuickSite | null {
