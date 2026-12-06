@@ -139,6 +139,9 @@ export const serverSchema = z.object({
   /** Server-owned fast/balanced/strong agent routing. Defaults off so Vercel
    * can be deployed before the Render gateway exposes all three agent ids. */
   OPENCLAW_MODEL_ROUTING_ENABLED: z.string().optional(),
+  /** H04: Alina turns per day for all signed-out visitors together. Default
+   * 1500; 0 stops guest chat. Read via OPENCLAW.guestDailyTurnCap. */
+  OPENCLAW_GUEST_DAILY_TURN_CAP: z.string().optional(),
   /** OpenClaw debug-mode gate — the SINGLE flag for the read/diagnostics side
    * (full generated code, persisted findings, read-only Sajtmaskin repo-context).
    * Affirmative (1/true/yes/y/on) enables it in every environment, production

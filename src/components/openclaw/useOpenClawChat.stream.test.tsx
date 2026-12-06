@@ -3,7 +3,11 @@ import { render, screen } from "@testing-library/react";
 import { renderHook, act } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { OPENCLAW_EMPTY_REPLY_COPY } from "@/lib/openclaw/gateway-response";
+import {
+  OPENCLAW_CHAT_LIMIT,
+  OPENCLAW_EMPTY_REPLY_COPY,
+  OPENCLAW_TRUNCATED_REPLY_COPY,
+} from "@/lib/openclaw/gateway-response";
 import { resetArmedHandshakeWakesForTests } from "@/lib/openclaw/debug/armed-continuation";
 import { useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import { emptyCampaignScript } from "@/lib/kostnadsfri/agent-campaign-script";
@@ -366,5 +370,41 @@ describe("useOpenClawChat — terminal empty stream", () => {
     expect(fetchFn).toHaveBeenCalledTimes(1);
     expect(lastAssistantContent()).toBe(OPENCLAW_EMPTY_REPLY_COPY);
     expect(useOpenClawStore.getState().isStreaming).toBe(false);
+  });
+});
+
+describe("useOpenClawChat — Alinas kostnadsskydd (H04)", () => {
+  function lastAssistant() {
+    return useOpenClawStore.getState().messages.findLast((message) => message.role === "assistant");
+  }
+
+  it("H04: marks a reply cut off before [DONE] as interrupted instead of complete", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(
+      sseBody(JSON.stringify({ choices: [{ delta: { content: "Första halvan av" } }] })),
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    )));
+    const { result } = renderHook(() => useOpenClawChat());
+    await act(async () => { await result.current.send("Hur publicerar jag?"); });
+    expect(lastAssistant()?.content).toBe(`Första halvan av\n\n${OPENCLAW_TRUNCATED_REPLY_COPY}`);
+    expect(lastAssistant()?.delivery).toBe("interrupted");
+  });
+
+  it("H04: keeps a reply that ends with [DONE] complete", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(
+      sseBody(JSON.stringify({ choices: [{ delta: { content: "Hela svaret." } }] }), "[DONE]"),
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    )));
+    const { result } = renderHook(() => useOpenClawChat());
+    await act(async () => { await result.current.send("Hur publicerar jag?"); });
+    expect(lastAssistant()?.content).toBe("Hela svaret.");
+    expect(lastAssistant()?.delivery).toBe("complete");
+  });
+
+  it("H04: shows a daily-cap answer as plain Swedish without an error code", async () => {
+    const error = "Du har använt dagens gratisfrågor till Alina. Logga in för att fortsätta chatta.";
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: OPENCLAW_CHAT_LIMIT, error }, { status: 429 })));
+    const { result } = renderHook(() => useOpenClawChat());
+    await act(async () => { await result.current.send("hej"); });
+    expect(lastAssistantContent()).toBe(error);
   });
 });

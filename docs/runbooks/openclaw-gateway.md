@@ -158,6 +158,13 @@ OpenClaw 2026.10.34 samplar var 30:e sekund. Render-imagen ber redan vid
 arbetstrådar. Upstreams kritiska gräns är 90 %. Modellkatalogens och
 kompetensregistrets långlivade trådar deltar inte i denna frigöring.
 
+Gatewayen kör högst fyra agentturer samtidigt (`agents.defaults.maxConcurrent`
+i [`generate-config.mjs`](../../infra/openclaw/generate-config.mjs)). OpenClaws
+standard är max(8, CPU × 4), och containern ser värdens processorer. Fler turer
+väntar i gatewayens kö. Taket ändras med `OPENCLAW_MAX_CONCURRENT` på Render
+(heltal 1–999; ett ogiltigt värde stoppar uppstarten). Ett för lågt tak ger kö
+och Alinas timeout på 90 sekunder, så höj det bara när minnet tillåter.
+
 Efter godkänd utrullning, jämför Render-tjänstens minne och gatewayens
 `rssBytes` och `workerHeapUsedBytes` före och efter ett normalt chattanrop.
 Kontrollera svaret, autentiserad readiness och Renders OOM-händelser. En
