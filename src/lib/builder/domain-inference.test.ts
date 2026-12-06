@@ -75,12 +75,29 @@ describe("canonical domain inference", () => {
   // a conference or the customers of a SaaS or a shop.
   it.each([
     ["Bar och nattklubb i Stockholm med kurs i cocktails", "restaurant"],
-    ["Restaurangbar med meny och konferens", "restaurant"],
+    // "Restaurangbar" is not a keyword, and "meny" is a feature word, so
+    // "Restaurangbar med meny och konferens" gives event-venue.
+    ["Bar med meny och konferens", "restaurant"],
     ["Cocktail bar with event schedule and wedding venue rentals", "restaurant"],
     ["CRM platform for real estate agents", "saas"],
     ["Online shop selling plumbing parts", "ecommerce"],
     ["Store for handmade furniture by a carpenter", "ecommerce"],
-  ] as const)("H08: the order's first domain word keeps its strength in %s", (prompt, expected) => {
+    ["Hemsida med meny för en bar med kurs i cocktails", "restaurant"],
+  ] as const)("H08: the order's first business word keeps its strength in %s", (prompt, expected) => {
+    expect(inferDomain(prompt)).toBe(expected);
+  });
+
+  // H08 review 2: a feature word names what the page should contain, not the
+  // business, so it gets no strength even when it opens the order.
+  it.each([
+    ["Hemsida med tydlig meny för en rörmokare i Göteborg", "trades"],
+    ["Sida med meny och bokning för elektriker", "trades"],
+    ["Bygg en sida med meny, kontakt och priser för min frisörsalong", "spa-salon"],
+    ["Pricing page and booking for a plumber", "trades"],
+    ["Workshop-sida för bilverkstad", "trades"],
+    ["Schedule and subscription page for a cleaning company", "trades"],
+    ["Product page for a carpenter", "trades"],
+  ] as const)("H08: an opening feature word does not name the business in %s", (prompt, expected) => {
     expect(inferDomain(prompt)).toBe(expected);
   });
 

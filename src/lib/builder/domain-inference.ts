@@ -37,30 +37,45 @@ interface DomainRule {
   pattern: RegExp;
   /** Only the specific terms: phrases and words that name the business itself. */
   specificPattern: RegExp;
+  /** Every term except the generic feature words: what can open the order as the business. */
+  openingPattern: RegExp;
 }
 
 /**
- * Words that occur in many kinds of orders ("a plumber with a clear menu",
+ * Generic words occur in many kinds of orders ("a plumber with a clear menu",
  * "car repair workshop"). They still classify a prompt on their own, but a
  * specific term or phrase from another domain outranks them (H08).
+ *
+ * Feature words name what the page should contain: a menu, pricing, a
+ * schedule, services. They never name the business, even first in the order
+ * ("Hemsida med tydlig meny för en rörmokare", "Pricing page for a plumber",
+ * "Workshop-sida för bilverkstad").
  */
-const GENERIC_DOMAIN_TERMS = new Set([
+const GENERIC_FEATURE_TERMS = new Set([
   "meny",
   "menu",
-  "bar",
   "pricing",
   "workshop",
   "schedule",
   "subscription",
+  "tjänst",
+  "services",
+  "product",
+]);
+
+/**
+ * Business nouns say what the company is. As the order's first business word
+ * they keep their strength ("Bar och nattklubb … med kurs", "CRM platform for
+ * real estate agents", "Online shop selling plumbing parts").
+ */
+const GENERIC_BUSINESS_TERMS = new Set([
+  "bar",
   "platform",
   "företag",
-  "tjänst",
   "company",
-  "services",
   // The scaffold-only ecommerce group; ecommerceIntent terms stay specific.
   "shop",
   "store",
-  "product",
 ]);
 
 const DOMAIN_RULES: DomainRule[] = domainRules.map((entry) => {
@@ -69,12 +84,14 @@ const DOMAIN_RULES: DomainRule[] = domainRules.map((entry) => {
     ...entry.keywords_en,
     ...Object.values(entry.keywords_shared ?? {}).flat(),
   ];
+  const isFeature = (term: string) => GENERIC_FEATURE_TERMS.has(term.toLowerCase());
   return {
     domain: entry.domain as DomainProfile,
     pattern: buildDomainKeywordPattern(terms),
     specificPattern: buildDomainKeywordPattern(
-      terms.filter((term) => !GENERIC_DOMAIN_TERMS.has(term.toLowerCase())),
+      terms.filter((term) => !isFeature(term) && !GENERIC_BUSINESS_TERMS.has(term.toLowerCase())),
     ),
+    openingPattern: buildDomainKeywordPattern(terms.filter((term) => !isFeature(term))),
   };
 });
 
@@ -99,16 +116,17 @@ function findDomainRule(prompt: string, accepts?: (domain: DomainProfile) => boo
   if (first?.domain !== "publishing" || matching.length < 2) {
     // Strength decides, not list position: a specific term or phrase outranks
     // a generic word ("rörmokare … med tydlig meny" is a trade, not a
-    // restaurant). The order's first domain word names the business even when
-    // it is generic ("Bar och nattklubb … med kurs", "CRM platform for real
-    // estate agents", "Online shop selling plumbing parts"), so it keeps its
-    // strength. Equal strength keeps the list order, and with no specific term
-    // at all the list order decides as before.
+    // restaurant). The order's first business word names the business even
+    // when it is generic ("Bar och nattklubb … med kurs", "CRM platform for
+    // real estate agents"), so it keeps its strength. A feature word never
+    // does: "Hemsida med tydlig meny för en rörmokare" is still a trade.
+    // Equal strength keeps the list order, and with no specific term at all
+    // the list order decides as before.
     const specific = matching.filter(({ domain, specificPattern }) => specificPattern.test(textFor(domain)));
     if (!specific.length) return first;
-    const opening = Math.min(...matching.map(({ domain, pattern }) => textFor(domain).search(pattern)));
-    return matching.find((rule) =>
-      specific.includes(rule) || textFor(rule.domain).search(rule.pattern) === opening);
+    const openingAt = ({ domain, openingPattern }: DomainRule) => textFor(domain).search(openingPattern);
+    const opening = Math.min(...matching.map(openingAt).filter((index) => index >= 0));
+    return matching.find((rule) => specific.includes(rule) || openingAt(rule) === opening);
   }
   // When the opening sentence establishes a business, a later publication can be a reference.
   // Two competing subjects in the same sentence need the model's decision.

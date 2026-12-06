@@ -149,6 +149,8 @@ describe("prepareInitDesignChoices for trades (H08)", () => {
     "Elektriker i Malmö som vill ha fler offertförfrågningar",
     "Vi är en målarfirma i Västerås och behöver en hemsida med referensjobb",
     "Takläggare i Borås, visa tidigare tak och offertformulär",
+    // A feature word ("meny") before the trade must not make it a restaurant.
+    "Hemsida med tydlig meny för en rörmokare",
   ])("gives a scored pick and warm-local among the candidates: %s", (prompt) => {
     const scaffold = getScaffoldById("landing-page");
     if (!scaffold) throw new Error("landing-page scaffold not registered");
