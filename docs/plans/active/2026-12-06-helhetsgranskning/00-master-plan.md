@@ -179,7 +179,7 @@ och villkor är inte ratificerade. Kraven ägs av
 | Uppgift | Gäller | Varför |
 |---|---|---|
 | Inget att ändra för SEK per credit på `/admin/priser`. Valfritt efter promote: spara prisregeln, så står 1,00 kr även i databasen. | H03 | Avräkningen och videon läser aldrig ett högre kreditvärde än paketpriset, så 1 kr gäller från deployen även om raden står kvar på 3 kr. |
-| Kontrollera att Creditpriser på `/admin/priser` saknar överstyrning (eller rensa den) när H03 är promotad | H03 | Lagrade överstyrningar vinner över kodens standardvärden, så H03:s nya startkrav slår annars inte igenom. Bara ägaren får ändra produktionens prisregel. |
+| Valfritt efter promote: kontrollera att Creditpriser på `/admin/priser` saknar överstyrning (eller rensa den) | H03 | Ett startkrav är aldrig lägre än kodens (`getCreditStartRequirement`), så en överstyrning hindrar inte H03. Den styr däremot de fasta priserna (mallimport, planläge, motfråga, körning utan version) och kan höja startkravet. Bara ägaren får ändra produktionens prisregel. |
 | Välja påslag 2 eller 2,5 på `/admin/priser` (E2) | H03 | 2 ger 1,6 gånger kostnaden netto, 2,5 ger 2 gånger. |
 | Gärna: lämna 90:e percentilen av `credits_charged` per nivå ur produktionens `/admin/genereringar` | H03 | Underlag för en senare finjustering av H03:s startkrav. Agenten läser inte produktionsdata; H03 räknar startkraven ur tarifferna i koden. |
 | Bekräfta att Fly-hosten (delad av produktion och staging) får följa `origin/preview` före promote, eller beordra omdeploy från `origin/master` (nu eller vid promote) | H06 | Varje Fly-deploy når produktion. Senast kända release är v75 (`54423dc72`). H06:s readiness-ändring (#1959) når hosten först vid nästa deploy. |
