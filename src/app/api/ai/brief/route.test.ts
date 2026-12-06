@@ -13,6 +13,8 @@ vi.mock("@/lib/db/services/llm-usage", () => ({ hasRecordedBriefUsageClaim, crea
 vi.mock("@/lib/bot-protection", () => ({ requireNotBot: () => null }));
 vi.mock("@/lib/rate-limit", () => ({ withRateLimit: (_req: Request, _key: string, run: () => unknown) => run() }));
 vi.mock("@/lib/tenant", () => ({ getRequestUserId: async () => "user-1" }));
+// Företagsuppgifter read the DB (H15); this test has no POSTGRES_URL.
+vi.mock("@/lib/projects/business-facts-loader", () => ({ loadBusinessFactsForProject: vi.fn(async () => null) }));
 vi.mock("@/lib/config", () => ({ FEATURES: { get useRedisCache() { return useRedisCache.value; } } }));
 vi.mock("@/lib/utils/debug", () => ({ debugLog: vi.fn(), errorLog: vi.fn() }));
 vi.mock("@/lib/logging/dev-log", () => ({ devLogAppend: vi.fn() }));

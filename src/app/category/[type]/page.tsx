@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { HelpTooltip } from "@/components/layout/help-tooltip";
 import { SiteBackground } from "@/components/layout/site-background";
 import { PromptWizardModalV2, type WizardData } from "@/components/modals/prompt-wizard-modal-v2";
+import { saveWizardBusinessFacts } from "@/components/modals/prompt-wizard/save-wizard-business-facts";
 import {
   ArrowLeft,
   Rocket,
@@ -222,6 +223,8 @@ export default function CategoryPage() {
           }),
         }).catch((err) => console.error("Failed to save company profile:", err));
       }
+      // Awaited so the first brief reads the facts; a failure only shows a message.
+      await saveWizardBusinessFacts(project.id, wizardData.businessFacts);
 
       const promptId = await createPromptHandoff(expandedPrompt, project.id);
       if (!promptId) {

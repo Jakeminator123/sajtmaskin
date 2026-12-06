@@ -240,6 +240,65 @@ describe("PreviewPanelDossiers status", () => {
     expect(screen.getByText(/Utan nyckel: Datavyerna visar medskickad exempeldata/)).toBeTruthy();
   });
 
+  // H13 (helhetsgranskningen 2026-12-06): an unverified block (e.g. the
+  // default visitor-counter) shows "Obekräftad koppling" next to its status;
+  // an accepted block shows nothing extra.
+  it("H13: shows 'Obekräftad koppling' only on an unverified wired block", async () => {
+    stubFetch({
+      wired: wiredResponse({
+        counts: { total: 2, hard: 1, soft: 1, builtLive: 0, builtDemo: 1, blockedBuild: 0, planned: 0 },
+        dossiers: [
+          {
+            id: "visitor-counter",
+            label: "Besöksräknare — egen statistiksida",
+            class: "hard",
+            capability: "analytics",
+            summary: "Owner-visible visit counter.",
+            complexity: "medium",
+            requiresF3: true,
+            configured: false,
+            dependencies: [],
+            envVars: [],
+            status: "built-demo",
+            missingKeys: [],
+            missingLiveKeys: [],
+            lastVerified: "2026-09-02",
+            verificationStatus: "unverified",
+          },
+          {
+            id: "gallery-lightbox",
+            label: "Bildgalleri med lightbox",
+            class: "soft",
+            capability: "gallery-lightbox",
+            summary: "Click-to-enlarge image gallery.",
+            complexity: "simple",
+            requiresF3: false,
+            configured: true,
+            dependencies: [],
+            envVars: [],
+            status: "self-contained",
+            missingKeys: [],
+            missingLiveKeys: [],
+            lastVerified: "2026-01-01",
+            verificationStatus: "accepted",
+          },
+        ],
+      }),
+    });
+
+    render(<PreviewPanelDossiers chatId="chat_1" versionId="ver_1" />);
+    await act(async () => {
+      openDossiersPanel();
+    });
+
+    const row = await screen.findByText("Besöksräknare — egen statistiksida");
+    expect(screen.getAllByText("Obekräftad koppling")).toHaveLength(1);
+    // The status badge is unchanged next to it.
+    expect(screen.getByText("Demo")).toBeTruthy();
+    fireEvent.click(row);
+    expect(screen.getByText(/Kopplingen till tjänsten är inte provad hela vägen ännu/)).toBeTruthy();
+  });
+
   it("visar byggsteget bara för katalogbyggblock som behöver det", async () => {
     stubFetch({ wired: wiredResponse() /* total: 0 → katalog-tabben */ });
 
