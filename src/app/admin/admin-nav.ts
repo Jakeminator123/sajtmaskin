@@ -43,7 +43,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
   {
     href: "/admin",
     label: "Översikt",
-    description: "Läget just nu: databas, cache, miljö och senaste aktivitet.",
+    description: "Läget just nu: databas, cache, miljö, senaste aktivitet, konton och nedladdningar.",
     icon: LayoutDashboard,
     kind: "read",
   },

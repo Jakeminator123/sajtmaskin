@@ -265,24 +265,28 @@ export function buildDomainStructureHints(domain: DomainProfile): string[] {
         "Strong default pages/sections: home, menu, about, contact, booking/reservation, opening hours, FAQ.",
         "Do not introduce cart, checkout, product catalog, inventory, or payment-provider flows unless the user explicitly asks for online ordering.",
         "Emphasize atmosphere, food/drink presentation, trust, practical visit information, and clear reservation/contact CTAs.",
+        "Give opening hours, menu items, prices, address, phone number and e-mail only when confirmed.",
       ];
     case "hotel":
       return [
         "Treat this as a hospitality/hotel website, not ecommerce.",
         "Strong default pages/sections: home, rooms, amenities/spa, about, contact, booking, FAQ.",
         "Focus on stay experience, location, rooms, amenities, and booking journey.",
+        "Give room rates, address, phone number, e-mail and reviews only when confirmed.",
       ];
     case "spa-salon":
       return [
         "Treat this as a service-booking website, not ecommerce.",
         "Strong default pages/sections: home, services/treatments, about/team, contact, booking, FAQ.",
         "Focus on treatments/services, trust, staff, ambience, and appointment booking CTAs.",
+        "Give prices, opening hours, staff names, address, phone number and e-mail only when confirmed.",
       ];
     case "clinic":
       return [
         "Treat this as a clinic/service website, not ecommerce.",
         "Strong default pages/sections: home, services, practitioners/team, about, contact, booking/request appointment, FAQ.",
         "Focus on trust, credentials, patient journey, and practical contact/booking information.",
+        "Give practitioner names, credentials, prices, opening hours, address, phone number and e-mail only when confirmed.",
       ];
     case "event-venue":
       return [

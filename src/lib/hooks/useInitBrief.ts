@@ -127,6 +127,7 @@ export function useInitBrief(params: PromptAssistConfig) {
             ...buildChoices,
             designThemePreset,
             themeColors,
+            ...(options.attachedDocument ? { attachedDocument: true } : {}),
           }),
         });
 

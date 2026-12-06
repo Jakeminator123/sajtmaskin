@@ -266,4 +266,10 @@ describe("refineComponentProposalMessage", () => {
     expect(message).toBe("Föreslå andra blockalternativ: mer avskalat, utan bilder");
     expect(registryAdviceKind(message)).toBe("compare");
   });
+
+  it.each(["lägg till staplar i blått", "ändra färgerna till grönt", "byt till ett linjediagram"])(
+    "H07: stays a comparison when the customer's words contain a build verb (%s)", (description) => {
+      expect(registryAdviceKind(refineComponentProposalMessage(description))).toBe("compare");
+    },
+  );
 });

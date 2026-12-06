@@ -20,6 +20,7 @@ import {
   hasQueuedAutoFix,
   hasRepairAwaitingAccept,
   readAutoRepairCause,
+  readBriefAssumptions,
   type GenerationTurnKind,
 } from "./generation-surface-state";
 import { STREAMDOWN_PLAIN_COMPONENTS } from "./message-markdown";
@@ -82,6 +83,7 @@ export const GenerationSurface = memo(function GenerationSurface({
   const verifying = hasPendingVerification(toolParts);
   const repairAwaitingAccept = hasRepairAwaitingAccept(toolParts);
   const repairCause = turnKind === "repair" ? readAutoRepairCause(toolParts) : null;
+  const briefAssumptions = useMemo(() => readBriefAssumptions(toolParts), [toolParts]);
   const latestFailure = [...items].reverse().find((item) => item.failed);
   // Attention is this assistant row's own toolParts/items only. A later repair
   // turn never inherits the init card's queued-fix flag, and a remaining
@@ -196,6 +198,29 @@ export const GenerationSurface = memo(function GenerationSurface({
         </div>
       )}
       {actions && <div className="px-4 pb-3 empty:hidden">{actions}</div>}
+
+      {/* H09: what the brief filled in for a short order. Outside the drawer and
+          the admin gate so the customer can correct it in the next message. */}
+      {briefAssumptions.length > 0 && (
+        <section
+          aria-label="Så tolkade vi din beskrivning"
+          className="border-border/60 bg-muted/20 mx-4 mb-3 rounded-md border px-3 py-2 text-xs"
+          data-testid="generation-brief-assumptions"
+        >
+          <p className="text-foreground font-semibold">Så tolkade vi din korta beskrivning</p>
+          <ul className="text-muted-foreground mt-1 list-disc space-y-0.5 pl-4">
+            {briefAssumptions.map((line, index) => (
+              <li key={`${index}:${line}`} className="wrap-break-word">
+                {line}
+              </li>
+            ))}
+          </ul>
+          <p className="text-muted-foreground mt-1.5">
+            Stämmer något inte? Skriv det i chatten så ändrar vi. Skriv också telefon, adress,
+            öppettider och priser i chatten om de ska synas på sajten.
+          </p>
+        </section>
+      )}
 
       {/* Outside the drawer on purpose: the fix is finished and one click away
           in the version panel, so it must not depend on opening details. */}

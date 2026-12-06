@@ -1600,3 +1600,54 @@ export default async function Konto() {
     expect(candidate).not.toContain('from "resend"');
   });
 });
+
+describe("runVerifierPhase advisory contact scan (H09)", () => {
+  beforeEach(() => {
+    runVerifierPass.mockReset();
+    runLlmRepairGate.mockReset();
+    appendErrorLogEvent.mockReset();
+    devLogAppend.mockReset();
+  });
+
+  const FOOTER = fencedFile(
+    "components/site-footer.tsx",
+    'export function SiteFooter() { return <footer><a href="mailto:info@eriksbygg.se">info@eriksbygg.se</a></footer>; }',
+  );
+  const contactFinding = {
+    id: "unconfirmed-contact-fact",
+    detail: 'components/site-footer.tsx: contact detail "info@eriksbygg.se" is not in the customer\'s order or the confirmed business facts.',
+  };
+  const llmQuality = { id: "duplicate_alt", detail: "components/site-footer.tsx repeats alt text" };
+
+  it("keeps the flagged id and value in the persisted step receipt, not only in the local devLog", async () => {
+    runVerifierPass.mockResolvedValueOnce({ blocking: [], quality: [contactFinding, llmQuality], llmAvailability: "completed" });
+
+    const result = await runVerifierPhase({ ...baseParams(FOOTER), confirmedContactSources: ["Eriks Bygg i Uppsala"] });
+
+    expect(runVerifierPass.mock.calls[0]?.[1]).toMatchObject({ confirmedContactSources: ["Eriks Bygg i Uppsala"] });
+    expect(result.verifierBlockingFindings).toEqual([]);
+    expect(result.stepTelemetry).toMatchObject({ status: "done", qualityCount: 2, contactFactFindings: [contactFinding] });
+    expect(runLlmRepairGate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the receipt when a blocking finding sends the version through the fixer", async () => {
+    runVerifierPass.mockResolvedValueOnce({
+      blocking: [{ id: "navigation-placeholder-actions", detail: "components/site-footer.tsx: link href is empty" }],
+      quality: [contactFinding],
+      llmAvailability: "completed",
+    });
+    runLlmRepairGate.mockRejectedValueOnce(new Error("repair gate unavailable"));
+
+    const result = await runVerifierPhase({ ...baseParams(FOOTER), confirmedContactSources: [""] });
+
+    expect(result.stepTelemetry).toMatchObject({ fixerUsed: true, contactFactFindings: [contactFinding] });
+  });
+
+  it("adds no receipt field when the scan found nothing", async () => {
+    runVerifierPass.mockResolvedValueOnce({ blocking: [], quality: [llmQuality], llmAvailability: "completed" });
+
+    const result = await runVerifierPhase(baseParams(FOOTER));
+
+    expect(result.stepTelemetry).not.toHaveProperty("contactFactFindings");
+  });
+});

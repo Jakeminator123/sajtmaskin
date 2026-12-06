@@ -8,6 +8,9 @@ const parseCodeFilesFromFilesJson = vi.hoisted(() =>
   vi.fn(() => [] as Array<{ path: string; content: string }>),
 );
 const buildExportableProject = vi.hoisted(() => vi.fn());
+const trackSiteDownload = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/analytics/track-site-download", () => ({ trackSiteDownload }));
 
 vi.mock("@/lib/auth/auth", () => ({
   getCurrentUser,
@@ -159,5 +162,29 @@ describe("GET /api/download", () => {
     expect(res.status).toBe(500);
     expect(body).toEqual({ success: false, error: "Nedladdning misslyckades." });
     expect(JSON.stringify(body)).not.toContain("filesystem");
+    expect(trackSiteDownload).not.toHaveBeenCalled();
+  });
+
+  it("H17: counts a delivered ZIP for the signed-in account, never a refused one", async () => {
+    getEngineVersionForChatByIdForRequest.mockResolvedValue(null);
+    expect((await GET(new NextRequest("http://localhost/api/download?chatId=chat_1&versionId=ver_1"))).status).toBe(404);
+    expect(trackSiteDownload).not.toHaveBeenCalled();
+
+    getEngineVersionForChatByIdForRequest.mockResolvedValue({
+      version: { id: "ver_1", files_json: "[]" },
+    });
+    parseCodeFilesFromFilesJson.mockReturnValue([{ path: "app/page.tsx", content: "page" }]);
+    buildExportableProject.mockResolvedValue([
+      { path: "app/page.tsx", content: "page", language: "tsx" },
+    ]);
+    const get = new NextRequest("http://localhost/api/download?chatId=chat_1&versionId=ver_1");
+    expect((await GET(get)).status).toBe(200);
+    const postRequest = post(JSON.stringify({ chatId: "chat_1", versionId: "ver_1" }));
+    expect((await POST(postRequest)).status).toBe(200);
+
+    expect(trackSiteDownload.mock.calls).toEqual([
+      [get, "zip", "user_1"],
+      [postRequest, "zip", "user_1"],
+    ]);
   });
 });

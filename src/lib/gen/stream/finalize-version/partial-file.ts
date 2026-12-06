@@ -68,6 +68,8 @@ export async function tryRepairPartialFileOutput(params: {
   builtSdkModules?: readonly string[];
   repairLedger?: RepairLedger;
   repairScopeId?: string;
+  /** Imported repo: the repair output carries the repo's manifest verbatim. */
+  verbatimRepo?: boolean;
 }): Promise<{
   repairedContent: string | null;
   attempts: number;
@@ -83,6 +85,7 @@ export async function tryRepairPartialFileOutput(params: {
     builtSdkModules,
     repairLedger: providedRepairLedger,
     repairScopeId,
+    verbatimRepo,
   } = params;
   const repairLedger = providedRepairLedger ?? new RepairLedger();
   const partialFiles = extractPartialFileNames(partialFileIssues);
@@ -131,7 +134,7 @@ export async function tryRepairPartialFileOutput(params: {
       // post-LLM mechanical pass on partial-file repair output. Required
       // because LLM fixer may emit imports/structure that need normalization
       // before parse/merge runs again.
-      const reFixed = await runAutoFix(result.fixedContent, { stage, builtSdkModules });
+      const reFixed = await runAutoFix(result.fixedContent, { stage, builtSdkModules, verbatimRepo });
       devLogAppend("in-progress", {
         type: "partial-file-repair.outcome",
         chatId,

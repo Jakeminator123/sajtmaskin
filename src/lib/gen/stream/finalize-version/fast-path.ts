@@ -171,6 +171,11 @@ export async function runFinalizeFastPath(params: {
   removedDossiers?: DossierEntry[];
   /** Stable id for repair-ledger dedupe within this finalize run. */
   repairScopeId: string;
+  /**
+   * Imported-repo decision the runner already made for this finalize run.
+   * Omitted → preflight looks it up; validateAndFix then runs without it.
+   */
+  importedRepoModeHint?: boolean;
 }): Promise<FinalizeFastPathResult> {
   const {
     chatId,
@@ -201,6 +206,7 @@ export async function runFinalizeFastPath(params: {
     preservedDossiers,
     removedDossiers,
     repairScopeId,
+    importedRepoModeHint,
   } = params;
   let contentForVersion = params.contentForVersion;
   const stepTelemetry: FinalizeStepTelemetryMap = {};
@@ -249,6 +255,7 @@ export async function runFinalizeFastPath(params: {
     resolvedTier,
     stage: buildSpec?.stage,
     builtSdkModules,
+    ...(importedRepoModeHint ? { verbatimRepo: true } : {}),
     alreadyMechanicallyFixed,
     // Wave 3 consolidation: the warm-tsc pass now lives inside
     // `validateAndFix` and runs after esbuild reaches `passed`. F3 keeps
@@ -416,6 +423,7 @@ export async function runFinalizeFastPath(params: {
     ...(focusedIllustration && { focusedIllustration }),
     previousVersionId, previousSelectedDossierEnvKeys, onProgress,
     selectedDossiers, preservedDossiers, removedDossiers, repairLedger, repairScopeId,
+    ...(importedRepoModeHint !== undefined ? { importedRepoModeHint } : {}),
   };
   let preflightOutcome = await runPreflightPhase({ ...preflightParams, contentForVersion });
   let generationContentForVersion = preflightOutcome.contentForVersion;
@@ -445,10 +453,22 @@ export async function runFinalizeFastPath(params: {
     reason: verifierReason,
     chatId, model, resolvedTier, verifierTier, buildSpec, resolvedScaffold,
     protectedContacts,
+    // H09: only the customer's own wording confirms a contact detail, and
+    // `originalPrompt` is this turn's message. Earlier customer messages are
+    // not loaded here, so the scan runs on the first build only: in a
+    // follow-up it would report the customer's own details from an earlier turn.
+    ...(buildSpec?.generationMode === "init"
+      ? { confirmedContactSources: [originalPrompt ?? ""] }
+      : {}),
     repairPassIndex, onProgress, repairLedger, repairScopeId,
     contentForVersion: serializeProjectCandidateForVerifier(JSON.parse(preflightOutcome.filesJson) as CodeFile[]),
+    // The verifier judges the whole prepared project. For an imported repo that
+    // includes the repo's own package.json, which must stay verbatim.
     runAutoFix: (content) =>
-      runAutoFix(content, { chatId, model, stage: buildSpec?.stage, builtSdkModules }),
+      runAutoFix(content, {
+        chatId, model, stage: buildSpec?.stage, builtSdkModules,
+        ...(preflightOutcome.importedRepoMode ? { verbatimRepo: true } : {}),
+      }),
     prepareCandidate: async (repairedContent, source) => {
       const currentFiles = JSON.parse(preflightOutcome.filesJson) as CodeFile[];
       // The model sees env keys only. Never replace persisted env bytes with
