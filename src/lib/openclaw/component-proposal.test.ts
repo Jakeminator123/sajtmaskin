@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  acceptedRegistryReferenceSchema,
+  COMPONENT_CUSTOMIZATION_MAX_CHARS,
   componentProposalSchema,
+  effectiveInstallMode,
+  normalizeComponentCustomization,
   parseProposeComponentsAction,
   registryReferenceCustomerOrder,
 } from "./component-proposal";
@@ -220,6 +224,76 @@ describe("reference order text", () => {
       'Lägg in blocket "Pricing 3" som priser på /priser, direkt efter sektionen ”Tjänster”. ' +
       "Använd blocket som förlaga: behåll sajtens typografi, palett och befintliga fakta, och lämna resten av sidan orörd.",
     );
+  });
+});
+
+describe("customization", () => {
+  it("flattens the agent's draft to one line the order text can quote", async () => {
+    const action = parseProposeComponentsAction({
+      type: "propose_components", need: "En graf", section: "Annat",
+      customization: '  Tre staplar\n i "blått", gult och vitt  ',
+    })!;
+    const result = await resolve({ action });
+    if (!result.ok) throw new Error("expected a proposal");
+    expect(result.proposal.customization).toBe("Tre staplar i 'blått', gult och vitt");
+    expect(componentProposalSchema.safeParse(result.proposal).success).toBe(true);
+  });
+
+  it.each([[""], ["   "], [7], [null], ["x".repeat(2_001)]])("leaves it out when the agent sent nothing usable (%#)", async (customization) => {
+    const action = parseProposeComponentsAction({ type: "propose_components", need: "En graf", section: "Annat", customization })!;
+    const result = await resolve({ action });
+    if (!result.ok) throw new Error("expected a proposal");
+    expect("customization" in result.proposal).toBe(false);
+  });
+
+  it("clips a long customization and never signs it: the customer may rewrite it before choosing", async () => {
+    const base = parseProposeComponentsAction({ type: "propose_components", need: "Prislista", section: "Priser" })!;
+    const plain = await resolve({ action: base });
+    const customized = await resolve({ action: { ...base, customization: "y".repeat(900) } });
+    if (!plain.ok || !customized.ok) throw new Error("expected proposals");
+    expect(customized.proposal.customization).toHaveLength(COMPONENT_CUSTOMIZATION_MAX_CHARS);
+    expect(customized.proposal.receipt?.signature).toBe(plain.proposal.receipt?.signature);
+  });
+
+  it("puts the customer's words in the reference order", () => {
+    const reference = {
+      itemId: "@shadcn/chart-bar-default", title: "Chart Bar Default", section: "Annat", route: "/",
+      customization: "Tre staplar i blått, gult och vitt",
+    } as const;
+    expect(acceptedRegistryReferenceSchema.safeParse(reference).success).toBe(true);
+    expect(registryReferenceCustomerOrder(reference)).toBe(
+      'Lägg in blocket "Chart Bar Default" på /, där den passar bäst på sidan. ' +
+      'Anpassa blocket så här: "Tre staplar i blått, gult och vitt". ' +
+      "Använd blocket som förlaga: behåll sajtens typografi, palett och befintliga fakta, och lämna resten av sidan orörd.",
+    );
+  });
+
+  it.each([['Bryt "citatet"'], ["två\nrader"], [" inledande blank"], [""], ["z".repeat(301)]])(
+    "rejects an accepted reference whose customization is not normalized (%#)",
+    (customization) => {
+      expect(acceptedRegistryReferenceSchema.safeParse({
+        itemId: "@shadcn/chart-bar-default", title: "Chart", section: "Annat", route: "/", customization,
+      }).success).toBe(false);
+      expect(normalizeComponentCustomization(customization) === customization).toBe(false);
+    },
+  );
+});
+
+describe("effectiveInstallMode", () => {
+  const verified = { installMode: "verified" } as const;
+  const placed = { placement: { mode: "replace", anchor: "Priser" } } as const;
+
+  it("keeps an exact installation only when the customer changed neither place nor block", () => {
+    expect(effectiveInstallMode(verified, placed, undefined)).toBe("verified");
+    expect(effectiveInstallMode(verified, placed, { placement: placed.placement })).toBe("verified");
+    expect(effectiveInstallMode(verified, {}, { placement: undefined, customization: undefined })).toBe("verified");
+  });
+
+  it("rebuilds an own block as a reference once it is customized or moved", () => {
+    expect(effectiveInstallMode(verified, placed, { placement: placed.placement, customization: "Tre nivåer" })).toBe("reference");
+    expect(effectiveInstallMode(verified, placed, { placement: { mode: "bottom" } })).toBe("reference");
+    expect(effectiveInstallMode(verified, placed, { placement: undefined })).toBe("reference");
+    expect(effectiveInstallMode({ installMode: "reference" }, placed, { placement: placed.placement })).toBe("reference");
   });
 });
 

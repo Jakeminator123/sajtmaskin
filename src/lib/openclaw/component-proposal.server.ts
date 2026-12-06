@@ -12,6 +12,7 @@ import {
   COMPONENT_PROPOSAL_MAX_ITEMS,
   componentProposalBindingText,
   componentProposalSchema,
+  normalizeComponentCustomization,
   type ComponentPreview,
   type ComponentProposal,
   type ComponentProposalItem,
@@ -155,6 +156,7 @@ export async function resolveComponentProposal(
     };
   });
 
+  const customization = normalizeComponentCustomization(action.customization);
   const core = {
     proposalId: input.proposalId,
     versionId: version.id,
@@ -163,6 +165,7 @@ export async function resolveComponentProposal(
     section: action.section,
     route: action.route,
     ...(action.placement && { placement: action.placement }),
+    ...(customization && { customization }),
     items,
   };
   const receipt = canSign

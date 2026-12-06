@@ -27,6 +27,21 @@ export type ComponentProposalSection = (typeof COMPONENT_PROPOSAL_SECTIONS)[numb
 
 export const COMPONENT_PROPOSAL_MAX_ITEMS = 4;
 export const COMPONENT_PROPOSAL_MAX_QUERIES = 3;
+/** Längsta anpassning kunden kan skicka med ett valt block. */
+export const COMPONENT_CUSTOMIZATION_MAX_CHARS = 300;
+
+/**
+ * Kundens detaljönskemål för blocket ("tre staplar i blått, gult och vitt").
+ * En rad utan citattecken som bryter ordertexten; tomt blir `undefined`.
+ */
+export function normalizeComponentCustomization(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = value.replace(/\s+/g, " ").replace(/["“”]/g, "'").trim();
+  return text ? text.slice(0, COMPONENT_CUSTOMIZATION_MAX_CHARS).trimEnd() : undefined;
+}
+
+const customizationSchema = z.string().min(1).max(COMPONENT_CUSTOMIZATION_MAX_CHARS)
+  .refine((text) => normalizeComponentCustomization(text) === text);
 
 export const componentRouteSchema = z.string().max(120)
   .regex(/^\/(?:[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*)?$/);
@@ -54,6 +69,8 @@ export const proposeComponentsActionSchema = z.object({
   section: z.enum(COMPONENT_PROPOSAL_SECTIONS).catch("Annat"),
   route: componentRouteSchema.catch("/"),
   placement: componentPlacementSchema.optional().catch(undefined),
+  /** Rå text från modellen; `normalizeComponentCustomization` avgör vad som följer med förslaget. */
+  customization: z.string().max(2_000).optional().catch(undefined),
   candidates: z.array(z.unknown()).max(12).optional().catch(undefined).transform((entries) => {
     const valid = (entries ?? []).flatMap((entry) => {
       const parsed = candidateSchema.safeParse(entry);
@@ -104,6 +121,36 @@ export const componentProposalItemSchema = z.strictObject({
 
 export type ComponentProposalItem = z.infer<typeof componentProposalItemSchema>;
 
+/** Kundens egna val i förslagsytan utöver vilket block: plats och anpassning. */
+export interface ComponentProposalAdjustments {
+  /** Placeringen som stod i ytan vid valet. `undefined` = där blocket passar bäst. */
+  placement: ComponentPlacement | undefined;
+  /** Kundens anpassning av blocket, redan normaliserad. Tom = ingen. */
+  customization?: string;
+}
+
+export function sameComponentPlacement(a: ComponentPlacement | undefined, b: ComponentPlacement | undefined): boolean {
+  return (a?.mode ?? null) === (b?.mode ?? null) && (a?.anchor ?? null) === (b?.anchor ?? null);
+}
+
+/**
+ * Hur ett alternativ läggs in med kundens justeringar. En verifierad
+ * installation lägger in exakta, signerade filer på den plats förslaget
+ * angav; den kan varken anpassas eller flyttas. Har kunden skrivit en
+ * anpassning eller pekat ut en annan plats används blocket därför som
+ * förlaga, och byggs om efter kundens ord.
+ */
+export function effectiveInstallMode(
+  item: Pick<ComponentProposalItem, "installMode">,
+  proposal: Pick<ComponentProposal, "placement">,
+  adjustments: ComponentProposalAdjustments | undefined,
+): ComponentProposalItem["installMode"] {
+  if (item.installMode !== "verified" || !adjustments) return item.installMode;
+  return adjustments.customization || !sameComponentPlacement(adjustments.placement, proposal.placement)
+    ? "reference"
+    : "verified";
+}
+
 export const componentProposalIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,120}$/);
 
 export const componentProposalSchema = z.strictObject({
@@ -115,6 +162,8 @@ export const componentProposalSchema = z.strictObject({
   section: z.enum(COMPONENT_PROPOSAL_SECTIONS),
   route: componentRouteSchema,
   placement: componentPlacementSchema.optional(),
+  /** Agentens utkast till anpassning. Kunden kan skriva om det i förslagsytan före valet. */
+  customization: customizationSchema.optional(),
   items: z.array(componentProposalItemSchema).min(1).max(COMPONENT_PROPOSAL_MAX_ITEMS),
   /**
    * Serverns signatur över chatt, förslag, version, filrevision, alternativ
@@ -170,6 +219,8 @@ export const acceptedRegistryReferenceSchema = z.strictObject({
   section: z.enum(COMPONENT_PROPOSAL_SECTIONS),
   route: componentRouteSchema,
   placement: componentPlacementSchema.optional(),
+  /** Kundens anpassning av förlagan, så som den stod i förslagsytan vid valet. */
+  customization: customizationSchema.optional(),
 });
 
 export type AcceptedRegistryReference = z.infer<typeof acceptedRegistryReferenceSchema>;
@@ -178,6 +229,9 @@ export type AcceptedRegistryReference = z.infer<typeof acceptedRegistryReference
 export function registryReferenceCustomerOrder(reference: AcceptedRegistryReference): string {
   const where = describeComponentPlacement(reference.placement);
   const section = reference.section === "Annat" ? "" : ` som ${reference.section.toLowerCase()}`;
-  return `Lägg in blocket "${reference.title}"${section} på ${reference.route}, ${where}. ` +
+  const customization = reference.customization
+    ? `Anpassa blocket så här: "${reference.customization}". `
+    : "";
+  return `Lägg in blocket "${reference.title}"${section} på ${reference.route}, ${where}. ${customization}` +
     "Använd blocket som förlaga: behåll sajtens typografi, palett och befintliga fakta, och lämna resten av sidan orörd.";
 }

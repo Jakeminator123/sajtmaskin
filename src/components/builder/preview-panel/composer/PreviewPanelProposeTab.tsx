@@ -18,6 +18,7 @@ import { useSajtagent } from "@/components/builder/chat/sajtagent/SajtagentProvi
 import {
   acceptComponentProposalItem,
   componentProposalRoutes,
+  refineComponentProposalMessage,
   requestComponentProposal,
   type ComponentProposalBase,
 } from "@/components/openclaw/component-proposal-actions";
@@ -27,6 +28,7 @@ import {
   COMPONENT_PROPOSAL_SECTIONS,
   componentRouteSchema,
   type ComponentProposal,
+  type ComponentProposalAdjustments,
   type ComponentProposalItem,
   type ComponentProposalSection,
 } from "@/lib/openclaw/component-proposal";
@@ -150,7 +152,7 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
     void requestProposal("Annat", need.slice(0, 240), "text");
   };
 
-  const accept = async (item: ComponentProposalItem) => {
+  const accept = async (item: ComponentProposalItem, adjustments: ComponentProposalAdjustments) => {
     if (!loaded || pendingItemId) return;
     setPendingItemId(item.id);
     setAcceptError(null);
@@ -159,6 +161,7 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
         proposal: loaded.proposal,
         item,
         route: selectedRoute,
+        adjustments,
         base: loaded.base,
         target: loaded.target,
         order: null,
@@ -179,6 +182,20 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
   const decline = () => {
     setOpen(false);
     setLoaded(null);
+  };
+
+  // Andra förslag: Alina tar frågan när hon finns, annars söker servern om
+  // med kundens beskrivning i samma sektion.
+  const refine = (description: string) => {
+    if (!loaded || pendingItemId) return;
+    const section = loaded.proposal.section;
+    decline();
+    if (agentAvailable && agent) {
+      void agent.send(refineComponentProposalMessage(description));
+      setStatus("Alina tar fram nya förslag och svarar i chatten.");
+      return;
+    }
+    void requestProposal(section, description, "text");
   };
 
   if (!target) {
@@ -266,8 +283,9 @@ export function PreviewPanelProposeTab({ disabled, currentRoute }: PreviewPanelP
           busy={pendingItemId !== null}
           pendingItemId={pendingItemId}
           error={acceptError}
-          onAccept={(item) => void accept(item)}
+          onAccept={(item, adjustments) => void accept(item, adjustments)}
           onDecline={decline}
+          onRefine={refine}
         />
       ) : null}
     </div>

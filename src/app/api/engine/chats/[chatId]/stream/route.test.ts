@@ -1392,11 +1392,14 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
     } as const;
     const instructions = "REGISTERKÄLLA: @shadcnblocks/pricing4 som förlaga.";
 
-    async function postReference({ message }: { message?: string } = {}) {
+    async function postReference(
+      { message, customization }: { message?: string; customization?: string } = {},
+    ) {
       const { registryReferenceCustomerOrder } = await import("@/lib/openclaw/component-proposal");
-      const text = message ?? registryReferenceCustomerOrder(reference);
+      const sent = { ...reference, ...(customization && { customization }) };
+      const text = message ?? registryReferenceCustomerOrder(sent);
       const order = {
-        originalCustomerPrompt: text, agentCustomerTurnId: "u", agentActionId: "a", registryReference: reference,
+        originalCustomerPrompt: text, agentCustomerTurnId: "u", agentActionId: "a", registryReference: sent,
       };
       getEngineChatByIdForRequest.mockResolvedValue({
         id: "chat_1", project_id: "app_proj_1", scaffold_id: "landing-page", messages: [],
@@ -1426,6 +1429,20 @@ describe("POST /api/engine/chats/[chatId]/stream own-engine follow-up route (mig
       expect(readRegistryReferenceInstructions).not.toHaveBeenCalled();
       expect(prepareCredits).not.toHaveBeenCalled();
       expect(createGenerationPipeline).not.toHaveBeenCalled();
+    });
+
+    it("binder kundens anpassning i ordertexten: utan den avvisas ordern, med den når den källhämtningen", async () => {
+      const { registryReferenceCustomerOrder } = await import("@/lib/openclaw/component-proposal");
+      const customization = "Tre nivåer i blått, gult och vitt";
+      const stripped = await postReference({ customization, message: registryReferenceCustomerOrder(reference) });
+      expect(stripped.status).toBe(409);
+      expect(await stripped.json()).toMatchObject({ error: "invalid_registry_reference" });
+      expect(readRegistryReferenceInstructions).not.toHaveBeenCalled();
+
+      readRegistryReferenceInstructions.mockResolvedValueOnce(null);
+      const exact = await postReference({ customization });
+      expect(await exact.json()).toMatchObject({ error: "registry_reference_unavailable" });
+      expect(readRegistryReferenceInstructions).toHaveBeenCalledWith({ ...reference, customization }, expect.anything());
     });
 
     it("startar ingen generation när blockets källa inte går att läsa", async () => {

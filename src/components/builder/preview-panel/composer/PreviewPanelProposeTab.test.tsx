@@ -107,7 +107,7 @@ describe("PreviewPanelProposeTab", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Priser" }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Välj det här" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lägg in det här" }));
 
     const registryReference = { itemId: referenceId, title: "Tre priskort", section: "Priser", route: "/" } as const;
     const text = registryReferenceCustomerOrder(registryReference);
@@ -146,6 +146,45 @@ describe("PreviewPanelProposeTab", () => {
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     expect(body.action).toMatchObject({ section: "Annat", need: "En tidslinje", route: "/" });
     expect(body.customerRequest).toBe("En tidslinje");
+  });
+
+  it("andra förslag utan Alina söker om i samma sektion med kundens beskrivning", async () => {
+    const bridge = makeBridge();
+    registerBuilderBridge(bridge);
+    const fetchMock = stubProposalFetch();
+    render(<PreviewPanelProposeTab />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Priser" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Inte rätt?"), { target: { value: "Tre nivåer i en tabell" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Visa andra förslag" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const second = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
+    expect(second.action).toMatchObject({ section: "Priser", need: "Tre nivåer i en tabell" });
+    expect(second.proposalId).not.toBe(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).proposalId);
+    await screen.findByRole("dialog");
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("andra förslag med Alina blir en fråga till henne och stänger ytan", async () => {
+    const bridge = makeBridge();
+    registerBuilderBridge(bridge);
+    const fetchMock = stubProposalFetch();
+    agent.current = { available: true, send: vi.fn(async () => undefined) };
+    render(<PreviewPanelProposeTab />);
+    // Sektionschippen frågar servern direkt även när Alina finns.
+    fireEvent.click(screen.getByRole("button", { name: "Priser" }));
+    const dialog = await screen.findByRole("dialog");
+
+    fireEvent.change(within(dialog).getByLabelText("Inte rätt?"), { target: { value: "Mer avskalat" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Visa andra förslag" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(agent.current.send).toHaveBeenCalledWith("Föreslå andra blockalternativ: Mer avskalat");
+    expect(screen.getByRole("status").textContent).toMatch(/nya förslag/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(bridge.sendMessage).not.toHaveBeenCalled();
   });
 
   it("visar serverns no_match-besked inline", async () => {

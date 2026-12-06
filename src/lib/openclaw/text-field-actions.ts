@@ -6,6 +6,7 @@ import {
 import { parseOpenClawVideoProposal, type OpenClawVideoProposal } from "./video-proposal";
 import { parseAgentBuildReferences, type AgentBuildReferences } from "./agent-build-order";
 import { parseProposeComponentsAction, type OpenClawProposeComponentsAction } from "./component-proposal";
+import { parseSearchComponentsAction, type OpenClawSearchComponentsAction } from "./component-search";
 
 const OPENCLAW_ACTION_OPEN_TAG = "<openclaw-action>";
 const OPENCLAW_ACTION_CLOSE_TAG = "</openclaw-action>";
@@ -105,7 +106,8 @@ export type OpenClawAction =
   | OpenClawReadFilesAction
   | OpenClawVideoProposal
   | OpenClawApplyQuickEditAction
-  | OpenClawProposeComponentsAction;
+  | OpenClawProposeComponentsAction
+  | OpenClawSearchComponentsAction;
 
 export interface ParsedOpenClawMessage {
   visibleContent: string;
@@ -333,6 +335,13 @@ function parseOpenClawAction(value: unknown): OpenClawActionParseResult {
     return parsed
       ? { action: parsed, error: null }
       : { action: null, error: "Komponentförslaget saknar en beskrivning av vad kunden behöver." };
+  }
+  if (type === "search_components") {
+    // Ren läsning: klienten söker i förslagskatalogen och svarar med en intern tur.
+    const parsed = parseSearchComponentsAction(value);
+    return parsed
+      ? { action: parsed, error: null }
+      : { action: null, error: "Registersökningen saknar sökfraser." };
   }
   if (type === "apply_quick_edit") {
     // Validera i stället för att parsa: förfiltret har redan tydliga svenska
