@@ -41,6 +41,33 @@ describe("editable invitation source", () => {
     },
   );
 
+  it("gör ett branschtemat förslag till redigerbar JSX med temats klasser och färger", () => {
+    const site = prepareQuickSite({
+      companyName: "Norrlands Snickeri & Inredning AB",
+      industry: "Snickeri/Inredning",
+      businessDescription: "Bolaget ska bedriva snickeriverksamhet, platsbyggd inredning samt därmed förenlig verksamhet.",
+      registeredOffice: "Umeå",
+    })!;
+    expect(site.template).toBe("bygg");
+    const canonical = load(renderQuickSiteHtml(site));
+    const files = buildQuickBuilderFiles(site);
+    const page = files.find((file) => file.path === "app/page.tsx")!.content;
+    const layout = files.find((file) => file.path === "app/layout.tsx")!.content;
+    expect(layout).toContain(`className=${JSON.stringify(canonical("body").attr("class"))}`);
+    expect(page).toContain("Snickeriverksamhet");
+    expect(page).not.toMatch(/\sclass=|style=|dangerouslySetInnerHTML/);
+    expect(files.some((file) => file.path.startsWith("public/bilder/"))).toBe(false);
+    expect(files.find((file) => file.path === "app/globals.css")?.content).toBe(canonical("head style").text());
+    for (const source of [page, layout]) {
+      expect(
+        ts.transpileModule(source, {
+          compilerOptions: { jsx: ts.JsxEmit.ReactJSX },
+          reportDiagnostics: true,
+        }).diagnostics,
+      ).toHaveLength(0);
+    }
+  });
+
   it("preserves braces and markup-like company content as literal JSX text", () => {
     const site = prepareQuickSite({
       companyName: "Jakobs Vildmarkshotell",

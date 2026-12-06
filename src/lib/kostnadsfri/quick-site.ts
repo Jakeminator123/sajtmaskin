@@ -1,10 +1,19 @@
 import images from "./quick-site-images.json";
 import { quickSiteStyles } from "./quick-site-styles";
+import {
+  escapeHtml,
+  isThemedQuickSite,
+  prepareThemedQuickSite,
+  renderThemedQuickSiteHtml,
+  type ThemedProfile,
+  type ThemedQuickSite,
+} from "./quick-site-themed";
 
 type SiteTemplate = "cafe" | "barber" | "wilderness";
 type Offering = { title: string; description: string };
 
-export type QuickSite = {
+/** En av de tre fotomallarna. Kräver styrkt undertyp och styrkta tjänster. */
+export type PhotoQuickSite = {
   version: 1;
   template: SiteTemplate;
   companyName: string;
@@ -14,7 +23,9 @@ export type QuickSite = {
   isDemo: boolean;
 };
 
-type Profile = { companyName: string; industry?: string | null; businessDescription?: string | null };
+export type QuickSite = PhotoQuickSite | ThemedQuickSite;
+
+type Profile = ThemedProfile;
 
 const pilotFacts = {
   cafe: { name: "A&M Café AB", facts: "Kaffe, bakverk, lättare måltider och drycker." },
@@ -119,7 +130,15 @@ function confirmedOfferings(template: SiteTemplate, signals: string, isDemo: boo
   return items;
 }
 
+/**
+ * Fotomallen när undertypen är styrkt, annars branschtemat. `null` bara när
+ * inbjudan saknar både igenkänd bransch och läsbar verksamhet.
+ */
 export function prepareQuickSite(profile: Profile): QuickSite | null {
+  return preparePhotoQuickSite(profile) ?? prepareThemedQuickSite(profile);
+}
+
+export function preparePhotoQuickSite(profile: Profile): PhotoQuickSite | null {
   const companyName = profile.companyName.trim();
   if (!companyName || companyName.length > 200) return null;
   const companyKey = normalized(companyName);
@@ -169,8 +188,12 @@ function isText(value: unknown, max: number): value is string {
 }
 
 export function isQuickSite(value: unknown): value is QuickSite {
+  return isPhotoQuickSite(value) || isThemedQuickSite(value);
+}
+
+function isPhotoQuickSite(value: unknown): value is PhotoQuickSite {
   if (!value || typeof value !== "object") return false;
-  const site = value as Partial<QuickSite>;
+  const site = value as Partial<PhotoQuickSite>;
   return site.version === 1 && (site.template === "cafe" || site.template === "barber" || site.template === "wilderness")
     && isText(site.companyName, 200) && isText(site.heading, 500) && isText(site.introduction, 2000)
     && typeof site.isDemo === "boolean" && Array.isArray(site.offerings) && site.offerings.length > 0
@@ -181,11 +204,6 @@ export function isQuickSite(value: unknown): value is QuickSite {
     });
 }
 
-function escapeHtml(text: string): string {
-  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;").replaceAll("'", "&#39;");
-}
-
 function imageTag(name: keyof typeof images, alt: string, className: string): string {
   return `<img class="${className}" src="data:image/webp;base64,${images[name]}" alt="${escapeHtml(alt)}">`;
 }
@@ -193,7 +211,8 @@ function imageTag(name: keyof typeof images, alt: string, className: string): st
 // This output also runs directly from file://. Avoid scripts, external resources
 // and simulated contact/booking flows in the portable version.
 export function renderQuickSiteHtml(site: QuickSite): string {
-  if (!isQuickSite(site)) throw new Error("Ogiltigt webbplatsutkast.");
+  if (isThemedQuickSite(site)) return renderThemedQuickSiteHtml(site);
+  if (!isPhotoQuickSite(site)) throw new Error("Ogiltigt webbplatsutkast.");
   const theme = themes[site.template];
   const company = escapeHtml(site.companyName);
   const brand = escapeHtml(site.companyName.replace(/\s+AB$/iu, ""));

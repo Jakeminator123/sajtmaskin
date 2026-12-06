@@ -16,10 +16,12 @@ interface Props {
   initialRemaining: number;
 }
 
-const secondary =
-  "rounded-md border border-zinc-600 px-3 py-2 text-sm font-medium hover:bg-zinc-800 disabled:opacity-50";
-const primary =
-  "rounded-md bg-white px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-zinc-200 disabled:opacity-60";
+const focus =
+  "focus-visible:ring-2 focus-visible:ring-brand-teal focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 focus-visible:outline-none";
+const secondary = `rounded-full border border-zinc-600 px-4 py-2 text-sm font-medium hover:bg-zinc-800 disabled:opacity-50 ${focus}`;
+const primary = `rounded-full bg-brand-teal px-5 py-2 text-sm font-semibold text-zinc-950 hover:bg-brand-teal/90 disabled:opacity-60 ${focus}`;
+const toggle = (active: boolean) =>
+  `rounded-full px-3 py-1 text-xs font-medium ${active ? "bg-zinc-100 text-zinc-950" : "text-zinc-300 hover:text-white"} ${focus}`;
 
 export function QuickDemoPage({
   slug,
@@ -37,6 +39,8 @@ export function QuickDemoPage({
   const [switchAccount, setSwitchAccount] = useState(false);
   const [busy, setBusy] = useState<"builder" | "download" | null>(null);
   const [message, setMessage] = useState("");
+  const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
+  const [greeting, setGreeting] = useState(true);
   const viewed = useRef(false);
   const initialized = useRef(false);
   const editKey = useRef<string | undefined>(undefined);
@@ -137,22 +141,48 @@ export function QuickDemoPage({
     }
   }
 
+  // Rubrikraden använder produktens vanliga ord. Alinas kort säger vad det ger.
+  const builderLabel = (start: string) =>
+    busy === "builder" ? "Öppnar byggaren …" : inBuilder ? "Fortsätt i byggaren" : start;
+
   return (
     <main className="flex h-dvh min-h-96 flex-col bg-zinc-950 text-zinc-100">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-700 px-4 py-2">
-        <div>
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-zinc-800 px-4 py-2.5">
+        <div className="min-w-0">
           <p className="text-xs text-zinc-400">Privat sajtförslag från Sajtmaskin</p>
-          <strong>Utformat för {companyName}</strong>
+          <strong className="block truncate">Utformat för {companyName}</strong>
+        </div>
+        <div
+          role="group"
+          aria-label="Visa förslaget som"
+          className="hidden items-center gap-1 rounded-full border border-zinc-700 p-1 sm:flex"
+        >
+          <button
+            type="button"
+            className={toggle(device === "desktop")}
+            aria-pressed={device === "desktop"}
+            onClick={() => setDevice("desktop")}
+          >
+            Dator
+          </button>
+          <button
+            type="button"
+            className={toggle(device === "mobile")}
+            aria-pressed={device === "mobile"}
+            onClick={() => setDevice("mobile")}
+          >
+            Mobil
+          </button>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {canBuild && (
             <span className="text-xs text-zinc-300">
-              {remaining === 1 ? "1 fri kodändring kvar" : `${remaining} fria kodändringar kvar`}
+              {remaining === 1 ? "1 fri ändring kvar" : `${remaining} fria ändringar kvar`}
               {verifying > 0 && ` · ${verifying} verifieras`}
             </span>
           )}
           <button className={secondary} type="button" onClick={download} disabled={Boolean(busy)}>
-            {inBuilder ? "Ladda ned ursprungsförslaget" : "Ladda ned sajt"}
+            {inBuilder ? "Ladda ned ursprungsförslaget" : "Ladda ned"}
           </button>
           {canBuild && !switchAccount && (
             <button
@@ -161,11 +191,7 @@ export function QuickDemoPage({
               onClick={() => openBuilder()}
               disabled={Boolean(busy)}
             >
-              {busy === "builder"
-                ? "Öppnar byggaren …"
-                : inBuilder
-                  ? "Fortsätt i byggaren"
-                  : "Öppna i byggaren"}
+              {builderLabel("Öppna i byggaren")}
             </button>
           )}
         </div>
@@ -190,13 +216,57 @@ export function QuickDemoPage({
           </button>
         </div>
       )}
-      <iframe
-        className="min-h-0 w-full flex-1 border-0 bg-white"
-        title={`Sajtförslag för ${companyName}`}
-        sandbox=""
-        referrerPolicy="no-referrer"
-        srcDoc={initialHtml}
-      />
+      <div className="relative flex min-h-0 flex-1 justify-center bg-zinc-900">
+        <iframe
+          className={
+            device === "mobile"
+              ? "my-4 min-h-0 w-[390px] max-w-full rounded-[28px] border border-zinc-700 bg-white shadow-2xl"
+              : "min-h-0 w-full border-0 bg-white"
+          }
+          title={`Sajtförslag för ${companyName}`}
+          sandbox=""
+          referrerPolicy="no-referrer"
+          srcDoc={initialHtml}
+        />
+        {greeting && (
+          <aside
+            aria-label="Alina, Sajtmaskins sajtagent"
+            className="absolute right-4 bottom-4 left-4 flex max-w-sm gap-3 rounded-2xl border border-zinc-700 bg-zinc-950/95 p-4 shadow-2xl sm:left-auto"
+          >
+            <span
+              aria-hidden
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-brand-teal font-semibold text-zinc-950"
+            >
+              A
+            </span>
+            <div className="min-w-0 text-sm">
+              <p className="font-semibold">Hej, jag är Alina.</p>
+              <p className="mt-1 text-zinc-300">
+                {canBuild
+                  ? inBuilder
+                    ? `Sajten för ${companyName} ligger i byggaren. Fortsätt där och säg vad som ska ändras.`
+                    : `Det här är ett första förslag för ${companyName}. Öppna det i byggaren och säg vad ni vill ändra – färger, text eller kontaktuppgifter. Tre ändringar ingår utan kostnad.`
+                  : `Det här är ett första förslag för ${companyName}. Öppna länken från mejlet för att göra det till ert eget.`}
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {canBuild && !switchAccount && (
+                  <button
+                    className={primary}
+                    type="button"
+                    onClick={() => openBuilder()}
+                    disabled={Boolean(busy)}
+                  >
+                    {builderLabel("Gör den till er egen")}
+                  </button>
+                )}
+                <button className={secondary} type="button" onClick={() => setGreeting(false)}>
+                  {canBuild ? "Titta först" : "Stäng"}
+                </button>
+              </div>
+            </div>
+          </aside>
+        )}
+      </div>
     </main>
   );
 }

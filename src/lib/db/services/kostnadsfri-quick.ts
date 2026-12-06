@@ -1,7 +1,11 @@
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { kostnadsfriPages, users } from "@/lib/db/schema";
-import { readQuickDemo, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { isPageAccessible } from "@/lib/kostnadsfri";
+import { newQuickDemo, quickEnabled, readQuickDemo, type QuickDemo } from "@/lib/kostnadsfri/quick-access";
+import { hasQuickBuilderCampaignMarker } from "@/lib/kostnadsfri/quick-builder-campaign";
+import type { QuickSite } from "@/lib/kostnadsfri/quick-site";
+import { unsubscribedAtFromExtra } from "@/lib/kostnadsfri/unsubscribe";
 import { isUnclaimedCampaignAccount } from "@/lib/kostnadsfri/campaign-account";
 import { kostnadsfriCampaignEmail } from "@/lib/kostnadsfri/campaign-account-ticket";
 import { kostnadsfriEventPath, type KostnadsfriAnalyticsEvent } from "@/lib/kostnadsfri/analytics-paths";
@@ -43,5 +47,35 @@ export async function withQuickDemo<T>(
         undefined, event.userAgent, event.correlation, tx);
     }
     return result;
+  });
+}
+
+/**
+ * Ger en inbjudan som saknar snabbförslag ett, under radlås. Ett befintligt
+ * utkast returneras orört, och ett utgånget eller ogiltigt skrivs aldrig över:
+ * då gäller den vanliga inbjudan. Avregistrerade och utgångna sidor får inget.
+ */
+export async function ensureQuickDemo(
+  slug: string,
+  prepare: (page: KostnadsfriPage) => QuickSite | null,
+): Promise<{ page: KostnadsfriPage; draft: QuickDemo } | null> {
+  assertDbConfigured();
+  if (!quickEnabled()) return null;
+  return db.transaction(async tx => {
+    const [page] = await tx.select().from(kostnadsfriPages).where(eq(kostnadsfriPages.slug, slug)).for("update");
+    if (!page) return null;
+    const existing = readQuickDemo(page);
+    if (existing) return { page, draft: existing };
+    const extra = page.extra_data as Record<string, unknown> | null;
+    if ((extra && Object.hasOwn(extra, "quickDemo")) || hasQuickBuilderCampaignMarker(extra) ||
+        !isPageAccessible(page).accessible || unsubscribedAtFromExtra(extra)) return null;
+    const site = prepare(page);
+    if (!site) return null;
+    const draft = newQuickDemo(site, page.expires_at ? new Date(page.expires_at) : undefined);
+    await tx.update(kostnadsfriPages).set({
+      extra_data: sql`jsonb_set(coalesce(${kostnadsfriPages.extra_data}, '{}'::jsonb), '{quickDemo}', ${JSON.stringify(draft)}::jsonb)`,
+      updated_at: new Date(),
+    }).where(eq(kostnadsfriPages.id, page.id));
+    return { page, draft };
   });
 }

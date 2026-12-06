@@ -46,7 +46,7 @@ import "./globals.css";
 export const metadata = ${metadata};
 
 export default function RootLayout({ children }: { children: ReactNode }) {
-  return <html lang="sv"><body id="start" className=${JSON.stringify(site.template)}>{children}</body></html>;
+  return <html lang="sv"><body id="start" className=${JSON.stringify($("body").attr("class") ?? site.template)}>{children}</body></html>;
 }
 `,
     },
