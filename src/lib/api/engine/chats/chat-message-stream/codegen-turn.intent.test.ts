@@ -366,7 +366,8 @@ describe("qa-or-score does not fall through into codegen", () => {
   });
 
   it("persists one assistant answer and does not build", async () => {
-    const input = qaTurn();
+    const onCompleted = vi.fn(async () => {});
+    const input = { ...qaTurn(), onCompleted };
     vi.mocked(generateQaShortCircuitText).mockResolvedValue("Kort svar om parallax.");
     vi.mocked(buildQaShortCircuitStream).mockReturnValue(
       new ReadableStream({
@@ -387,10 +388,23 @@ describe("qa-or-score does not fall through into codegen", () => {
     });
     expect(addMessage).toHaveBeenCalledTimes(1);
     expect(addMessage).toHaveBeenCalledWith("test", "assistant", "Kort svar om parallax.");
+    expect(onCompleted).toHaveBeenCalledOnce();
+    expect(vi.mocked(addMessage).mock.invocationCallOrder[0]).toBeLessThan(onCompleted.mock.invocationCallOrder[0]);
     expect(buildQaShortCircuitStream).toHaveBeenCalledTimes(1);
     expect(resolveOrchestrationBase).not.toHaveBeenCalled();
     expect(finalizeOrchestrationPrompts).not.toHaveBeenCalled();
     expect(buildGenerationInputPackage).not.toHaveBeenCalled();
+    expect(createOwnEnginePipelineAndGenerationStream).not.toHaveBeenCalled();
+  });
+
+  it.each(["persist", "receipt"])("keeps a short answer successful when %s observation fails", async failure => {
+    const onCompleted = vi.fn(async () => { if (failure === "receipt") throw new Error("Receipt unavailable"); });
+    vi.mocked(generateQaShortCircuitText).mockResolvedValue("Kort svar.");
+    vi.mocked(buildQaShortCircuitStream).mockReturnValue(new ReadableStream({ start(controller) { controller.close(); } }));
+    if (failure === "persist") vi.mocked(addMessage).mockRejectedValueOnce(new Error("Persistence unavailable"));
+    else vi.mocked(addMessage).mockResolvedValueOnce({} as never);
+    expect((await runCodegenTurn({ ...qaTurn(), onCompleted })).status).toBe(200);
+    expect(onCompleted).toHaveBeenCalledTimes(failure === "receipt" ? 1 : 0);
     expect(createOwnEnginePipelineAndGenerationStream).not.toHaveBeenCalled();
   });
 

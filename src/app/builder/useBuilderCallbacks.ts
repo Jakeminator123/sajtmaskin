@@ -63,6 +63,7 @@ type UseBuilderCallbacksArgs = {
   appliedPreviewHandoffKeysRef?: MutableRefObject<Set<string>>;
   setCurrentPreviewUrl: Dispatch<SetStateAction<string | null>>;
   setSelectedVersionId: Dispatch<SetStateAction<string | null>>;
+  onUserVersionSelect?: (versionId: string) => void;
   setIsVersionPanelCollapsed: Dispatch<SetStateAction<boolean>>;
 };
 
@@ -76,6 +77,7 @@ export function useBuilderCallbacks({
   appliedPreviewHandoffKeysRef,
   setCurrentPreviewUrl,
   setSelectedVersionId,
+  onUserVersionSelect,
   setIsVersionPanelCollapsed,
 }: UseBuilderCallbacksArgs) {
   const handleFixPreview = useCallback(async () => {
@@ -122,6 +124,7 @@ export function useBuilderCallbacks({
       const match = effectiveVersionsList.find(
         (version) => version.versionId === versionId || version.id === versionId,
       );
+      if (match) onUserVersionSelect?.(versionId);
 
       if (isOwnEngineVersionRow(match)) {
         const next = pickEngineIframeUrl(match!, demoUrl);
@@ -174,6 +177,7 @@ export function useBuilderCallbacks({
       appliedPreviewHandoffKeysRef,
       setCurrentPreviewUrl,
       setSelectedVersionId,
+      onUserVersionSelect,
     ],
   );
 

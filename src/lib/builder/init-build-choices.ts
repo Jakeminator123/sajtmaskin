@@ -385,6 +385,22 @@ export function buildInitBuildChoicesInstructions(choices: InitBuildChoices): st
 // ─────────────────────────────────────────────────────────────────────────
 
 let currentInitBuildChoices: InitBuildChoices = DEFAULT_INIT_BUILD_CHOICES;
+let customerChangedInitBuildChoices = false;
+
+export const storedInitBuildChoicesSchema = z.object({
+  buildTarget: z.enum(["auto", "website", "app"]),
+  siteType: z.enum(["auto", "starter", "landing", "saas", "portfolio", "blog", "shop", "dashboard", "appshell", "auth"]),
+  pageCount: z.number().int().min(0).max(20),
+  complexity: z.enum(["auto", "simple", "medium", "complex"]),
+  style: z.enum(["auto", "warm", "corporate", "bold", "editorial", "minimal"]),
+  colorMode: z.enum(["auto", "light", "dark"]),
+  tone: z.enum(["auto", "professional", "warm", "playful"]),
+  hero: initHeroChoiceSchema.optional(),
+  variantId: initRegistryIdSchema.optional(),
+  dossierIds: initDossierIdsSchema.optional(),
+  excludedDossierIds: initDossierIdsSchema.optional(),
+  primaryDossierId: initRegistryIdSchema.optional(),
+});
 
 const listeners = new Set<() => void>();
 
@@ -397,7 +413,8 @@ export function getCurrentInitBuildChoices(): InitBuildChoices {
   return currentInitBuildChoices;
 }
 
-export function setCurrentInitBuildChoices(choices: InitBuildChoices): void {
+export function setCurrentInitBuildChoices(choices: InitBuildChoices, options?: { source: "hydration" }): void {
+  if (options?.source !== "hydration") customerChangedInitBuildChoices = true;
   if (currentInitBuildChoices === choices) return;
   currentInitBuildChoices = choices;
   for (const listener of listeners) listener();
@@ -405,5 +422,15 @@ export function setCurrentInitBuildChoices(choices: InitBuildChoices): void {
 
 /** Called by useCreateChat after a successful create (choices consumed). */
 export function resetInitBuildChoices(): void {
-  setCurrentInitBuildChoices(DEFAULT_INIT_BUILD_CHOICES);
+  setCurrentInitBuildChoices(DEFAULT_INIT_BUILD_CHOICES, { source: "hydration" });
+  customerChangedInitBuildChoices = false;
+}
+
+/** Restore a submitted order after reload; an explicit customer choice always wins. */
+export function restoreSubmittedInitBuildChoices(value: unknown): boolean {
+  if (customerChangedInitBuildChoices) return false;
+  const parsed = storedInitBuildChoicesSchema.safeParse(value);
+  if (!parsed.success) return false;
+  setCurrentInitBuildChoices(parsed.data, { source: "hydration" });
+  return true;
 }
