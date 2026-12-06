@@ -1,6 +1,7 @@
 import { ENGINE_CHATS_API_PREFIX, engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import type { ChatMessage } from "@/lib/builder/types";
 import { getCurrentInitBuildChoices, restoreSubmittedInitBuildChoices, storedInitBuildChoicesSchema } from "@/lib/builder/init-build-choices";
+import { normalizeDesignTheme, type DesignTheme } from "@/lib/builder/theme-presets";
 
 type PendingBuildRequest = { id: string; scope: string; intent: string; url: string; body: Record<string, unknown>; chatId?: string; pageInstance?: string };
 const pageInstance = crypto.randomUUID();
@@ -109,6 +110,22 @@ export function recoverableBuildRequestId(projectId: string | null | undefined, 
 
 export function buildRequestIntent(message: string, options: unknown) {
   return normalizedJson([message.trim(), options, getCurrentInitBuildChoices()]);
+}
+
+/** Restore only the theme of this project's still-pending, bound initial order. */
+export function readPendingInitialDesignTheme(projectId: string | null | undefined, chatId: string): DesignTheme | null {
+  if (!projectId) return null;
+  const scope = `${projectId}:new`;
+  const saved = readForRecovery(scope);
+  try {
+    if (!saved || saved.scope !== scope || saved.chatId !== chatId || saved.url !== `${ENGINE_CHATS_API_PREFIX}/stream`) return null;
+    const [text, controls] = JSON.parse(saved.intent);
+    if (typeof text !== "string" || !recoverableBuildRequestId(projectId, chatId, {
+      role: "user", content: text, pendingBuildRequestId: saved.id,
+    })) return null;
+    const theme = controls?.designThemePreset;
+    return typeof theme === "string" && normalizeDesignTheme(theme) === theme ? theme as DesignTheme : null;
+  } catch { return null; }
 }
 
 function matchesSubmittedInputs(saved: PendingBuildRequest, message: string, options: unknown, controls: Record<string, unknown>) {

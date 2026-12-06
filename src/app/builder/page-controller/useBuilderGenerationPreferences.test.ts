@@ -6,7 +6,8 @@ import {
   WELCOME_DESIGN_THEME_KEY,
   useBuilderGenerationPreferences,
 } from "./useBuilderGenerationPreferences";
-import type { DesignTheme } from "@/lib/builder/theme-presets";
+import { getThemeColors, type DesignTheme } from "@/lib/builder/theme-presets";
+import { bindPendingBuildChat, buildRequestIntent, finishBuildRequest, pendingBuildRequest } from "@/lib/hooks/chat/build-request";
 import {
   clearFirstBuildFromWelcome,
   noteFirstBuildFromWelcome,
@@ -20,16 +21,25 @@ import {
 
 const LEGACY_KEY = "sajtmaskin:designTheme";
 
+function pendingBlueInit(projectId: string, chatId: string) {
+  const order = pendingBuildRequest(`${projectId}:new`, buildRequestIntent("Bygg sajten", {
+    options: {}, designThemePreset: "blue", themeColors: getThemeColors("blue"),
+  }), "/api/engine/chats/stream", { message: "Bygg sajten" });
+  bindPendingBuildChat(order.scope, order.id, chatId);
+  return order;
+}
+
 /** The shell's real state shape, so the hook's setters act on live state. */
-function useHarness(chatId: string | null, serverModelTier?: ModelTier | null) {
+function useHarness(chatId: string | null, serverModelTier?: ModelTier | null, appProjectId?: string | null) {
   const [enableThinking, setEnableThinking] = useState(false);
   const [selectedModelTier, setSelectedModelTier] = useState<ModelTier>("max");
   const [enableImageGenerations, setEnableImageGenerations] = useState(false);
   const [enableBlobMedia, setEnableBlobMedia] = useState(false);
   const [designTheme, setDesignTheme] = useState<DesignTheme>("off");
   const createdChatSettingsRef = useRef<CreatedChatGenerationSettings | null>(null);
-  const isModelTierReady = useBuilderGenerationPreferences({
+  const { isModelTierReady, setCustomerDesignTheme } = useBuilderGenerationPreferences({
     chatId,
+    appProjectId,
     serverModelTier,
     createdChatSettingsRef,
     enableThinking,
@@ -45,7 +55,7 @@ function useHarness(chatId: string | null, serverModelTier?: ModelTier | null) {
   });
   return {
     designTheme,
-    setDesignTheme,
+    setDesignTheme: setCustomerDesignTheme,
     selectedModelTier,
     setSelectedModelTier,
     enableImageGenerations,
@@ -64,6 +74,44 @@ afterEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   clearFirstBuildFromWelcome();
+});
+
+describe("pending initial theme belongs only to its submitted project and chat", () => {
+  it("restores its theme on F5 and on returning from another chat", () => {
+    const projectId = crypto.randomUUID();
+    pendingBlueInit(projectId, "created");
+    const view = renderHook(({ chatId }) => useHarness(chatId, "max", projectId), { initialProps: { chatId: "created" } });
+    expect(view.result.current.designTheme).toBe("blue");
+    view.rerender({ chatId: "other" });
+    expect(view.result.current.designTheme).toBe("off");
+    view.rerender({ chatId: "created" });
+    expect(view.result.current.designTheme).toBe("blue");
+  });
+  it.each(["green", "off"] as const)("keeps the explicit new customer theme %s", (theme) => {
+    const projectId = crypto.randomUUID();
+    pendingBlueInit(projectId, "created");
+    const view = renderHook(() => useHarness("created", "max", projectId));
+    expect(view.result.current.designTheme).toBe("blue");
+    act(() => view.result.current.setDesignTheme(theme));
+    view.rerender();
+    expect(view.result.current.designTheme).toBe(theme);
+  });
+  it.each([false, true])("distinguishes delayed project hydration from an explicit Auto choice: %s", (customerChoseAuto) => {
+    const projectId = crypto.randomUUID();
+    pendingBlueInit(projectId, "created");
+    const view = renderHook(({ project }) => useHarness("created", "max", project), { initialProps: { project: null as string | null } });
+    expect(view.result.current.designTheme).toBe("off");
+    if (customerChoseAuto) act(() => view.result.current.setDesignTheme("off"));
+    view.rerender({ project: projectId });
+    expect(view.result.current.designTheme).toBe(customerChoseAuto ? "off" : "blue");
+  });
+  it.each(["project", "chat", "finished"])("does not restore a different or closed init receipt: %s", (change) => {
+    const projectId = crypto.randomUUID();
+    const order = pendingBlueInit(projectId, "created");
+    if (change === "finished") finishBuildRequest(order.scope, order.id);
+    const view = renderHook(() => useHarness(change === "chat" ? "other" : "created", "max", change === "project" ? crypto.randomUUID() : projectId));
+    expect(view.result.current.designTheme).toBe("off");
+  });
 });
 
 describe("useBuilderGenerationPreferences — generationsval per chatt", () => {

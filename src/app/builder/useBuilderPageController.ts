@@ -506,8 +506,9 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     createdChatSettingsRef.current = { chatId: id, ...settings };
   }, []);
   const requestedUi = explicitBuilderUi(searchParams.get("ui"));
-  const isModelTierReady = useBuilderGenerationPreferences({
+  const { isModelTierReady, setCustomerDesignTheme } = useBuilderGenerationPreferences({
     chatId,
+    appProjectId: state.appProjectId,
     serverModelTier,
     createdChatSettingsRef,
     enableThinking,
@@ -986,7 +987,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     setEnableBlobMedia: state.setEnableBlobMedia,
     setShowStructuredChat: state.setShowStructuredChat,
     setTipsEnabled,
-    setDesignTheme: state.setDesignTheme,
+    setDesignTheme: setCustomerDesignTheme,
     setScaffoldMode: state.setScaffoldMode,
     setScaffoldId: state.setScaffoldId,
     setIsImportModalOpen: state.setIsImportModalOpen,
