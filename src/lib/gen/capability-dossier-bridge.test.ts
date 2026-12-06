@@ -43,6 +43,23 @@ describe("resolveDossierCapabilitiesFromInferredCapabilities", () => {
     })).toEqual(["contact-form"]);
   });
 
+  it("H05: bridges needsForms to contact-form only for a contact form", () => {
+    expect(
+      resolveDossierCapabilitiesFromInferredCapabilities(
+        capabilities({ needsForms: true, needsContactForm: false }),
+      ),
+    ).toEqual([]);
+    expect(
+      resolveDossierCapabilitiesFromInferredCapabilities(
+        capabilities({ needsForms: true, needsContactForm: true }),
+      ),
+    ).toEqual(["contact-form"]);
+    // Older fixtures and stored capabilities without the signal keep the bridge.
+    expect(
+      resolveDossierCapabilitiesFromInferredCapabilities(capabilities({ needsForms: true })),
+    ).toEqual(["contact-form"]);
+  });
+
   it("returns no dossier capabilities when bridge flags are false", () => {
     expect(
       resolveDossierCapabilitiesFromInferredCapabilities(

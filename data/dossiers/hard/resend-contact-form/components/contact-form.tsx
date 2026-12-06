@@ -27,6 +27,11 @@ export function ContactForm({ subjectPrefix, className }: ContactFormProps) {
     const email = String(formData.get("email") ?? "").trim();
     const subject = String(formData.get("subject") ?? "").trim();
     const message = String(formData.get("message") ?? "").trim();
+    const gotcha = String(formData.get("_gotcha") ?? "");
+    // Spam guard (time trap): milliseconds since the page started loading.
+    // Counted from navigation start, not from mount, so a visitor who typed
+    // into the server-rendered form before hydration is never taken for a bot.
+    const elapsedMs = Math.round(performance.now());
 
     if (!name || !email || !message) {
       setState({ kind: "error", message: "Fyll i namn, e-post och meddelande." });
@@ -47,6 +52,8 @@ export function ContactForm({ subjectPrefix, className }: ContactFormProps) {
           email,
           subject: subjectPrefix ? `${subjectPrefix}: ${subject || "(inget ämne)"}` : subject,
           message,
+          _gotcha: gotcha,
+          elapsedMs,
         }),
       });
       const body = (await res.json().catch(() => ({}))) as {
@@ -91,7 +98,7 @@ export function ContactForm({ subjectPrefix, className }: ContactFormProps) {
           </p>
           {state.demo && (
             <p className="mt-3 rounded-md border border-dashed border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              Demo: meddelandet skickades inte på riktigt. Riktig e-post aktiveras när Resend-nycklarna sparas under &quot;Byggblock&quot; i byggaren.
+              Demo: meddelandet skickades inte på riktigt, eftersom formuläret inte är kopplat till någon e-post ännu.
             </p>
           )}
         </div>
@@ -148,6 +155,17 @@ export function ContactForm({ subjectPrefix, className }: ContactFormProps) {
           className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-ring"
         />
       </label>
+      {/* Spam guard (honeypot): off-screen and skipped by keyboard and screen
+          readers, so only a bot fills it. Keep it when restyling the form. */}
+      <div
+        aria-hidden="true"
+        style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}
+      >
+        <label>
+          Lämna tomt
+          <input name="_gotcha" type="text" tabIndex={-1} autoComplete="off" />
+        </label>
+      </div>
       {notConfigured && (
         <div className="mt-4">
           <IntegrationConfigNotice

@@ -32,7 +32,7 @@ import {
 import { outsidePageSubject } from "@/lib/builder/page-subject";
 import { permitsStorefrontGuidance, withoutStorefrontDepictions } from "@/lib/builder/domain-inference";
 import { PLAYABLE_GAME_ORDER_PATTERNS } from "@/lib/builder/playable-game-intent";
-import { uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
+import { UNICODE_WB_LEFT, UNICODE_WB_RIGHT, uWord, uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import {
   CHECKOUT_FLOW_TERMS,
   CLAUSE_BOUNDARY_RE,
@@ -97,6 +97,15 @@ export interface InferredCapabilities {
   needsAppShell: boolean;
   needsDataUI: boolean;
   needsForms: boolean;
+  /**
+   * H05 (B2-T1): the subset of `needsForms` that is a contact, quote or
+   * enquiry form (or a form that delivers messages). Only this lets the
+   * `needsForms` bridge pick the Resend `contact-form` dossier; a generic
+   * "form"/"formulär" keeps the form hint and heavy classification without it.
+   * Optional for older fixtures and stored capabilities: absence keeps the
+   * bridge as before.
+   */
+  needsContactForm?: boolean;
   /** Interactive game/playable canvas intent, distinct from decorative canvas/3D. */
   needsGame?: boolean;
   needsEcommerce: boolean;
@@ -111,6 +120,15 @@ interface CapabilityRule {
   key: keyof InferredCapabilities;
   patterns: RegExp[];
 }
+
+/** A plain form plus a delivery verb or "to my inbox" in the same clause (H05). */
+const FORM_DELIVERY_PATTERN = new RegExp(
+  `${UNICODE_WB_LEFT}(?:forms?|formulär(?:et)?)${UNICODE_WB_RIGHT}[^.;:!?\\n]{0,60}?${UNICODE_WB_LEFT}` +
+    "(?:send|sends|sending|emails|emailed|mails|delivers?|skickar|skickas|skicka|mejlar|mailar|mejla|maila|" +
+    "(?:to|till)\\s+(?:my|our|min|mitt|vår|vårt)\\s+(?:e-?mail|e-?post|mejl|mail|inbox|inkorg))" +
+    UNICODE_WB_RIGHT,
+  "iu",
+);
 
 /**
  * 3D / WebGL / Canvas detection patterns. Shared between the `needs3D`
@@ -374,6 +392,26 @@ const RULES: CapabilityRule[] = [
       uWordRegex("(?:offert|förfrågnings|intresse|anmälnings)formulär(?:et)?|offertförfrågan", "iu"),
     ],
   },
+  {
+    // H05 (B2-T1): only these forms pick the Resend contact-form dossier. Bare
+    // "form"/"formulär" stays in `needsForms` above (form hint, heavy context)
+    // but does not select the dossier. A match also sets `needsForms`.
+    key: "needsContactForm",
+    patterns: [
+      /\b(contact.?form|booking.?form|boka.?bord|survey|questionnaire|(?:quote|enquiry|inquiry).?form|wizard.?form|multi.?step.?form)\b/i,
+      // Swedish compounds hide "formulär" from the ASCII word boundary above. A
+      // contact, quote or enquiry form is the main lead channel for trades and
+      // local services; auth compounds (inloggnings-, registrerings-) stay out.
+      uWordRegex(
+        "(?:kontakt|offert|förfrågnings|intresse|anmälnings)formulär(?:et)?|offertförfrågan",
+        "iu",
+      ),
+      // A plain form still counts when the same clause says it delivers
+      // messages ("a form that sends submissions to my email", "ett formulär
+      // där besökare kan skicka meddelanden"): that is the contact form.
+      FORM_DELIVERY_PATTERN,
+    ],
+  },
   { key: "needsGame", patterns: PLAYABLE_GAME_ORDER_PATTERNS },
   {
     key: "needsEcommerce",
@@ -435,6 +473,7 @@ export function inferCapabilities(message: string): InferredCapabilities {
     needsAppShell: false,
     needsDataUI: false,
     needsForms: false,
+    needsContactForm: false,
     needsGame: false,
     needsEcommerce: false,
     needsCarousel: false,
@@ -510,6 +549,7 @@ export function inferCapabilities(message: string): InferredCapabilities {
   if (result.needs3D) result.needsMotion = true;
   if (result.needsPremiumVisuals) result.needsMotion = true;
   if (result.needsCalendar) result.needsForms = true;
+  if (result.needsContactForm) result.needsForms = true;
   // Parallax is a flavor of motion. Imply needsMotion so existing motion-
   // aware paths (system prompt section, dependency completion of
   // framer-motion) still trigger when only parallax was matched.
