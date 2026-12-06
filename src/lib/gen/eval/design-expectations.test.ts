@@ -29,7 +29,9 @@ describe("eval design expectations (H08)", () => {
       const scaffold = matchScaffold(evalPrompt.prompt, evalPrompt.intent);
       const candidates = shortlistDesignVariants({ prompt: evalPrompt.prompt, scaffoldId: scaffold?.id ?? null });
       const variant = getVariantById(scaffold?.id, design.variantCandidate);
+      // Customer builds search the catalog too (finalize-prompts).
       const decision = decideVariantTemplateReference(variant, {
+        searchCatalog: true,
         selectionContext: { prompt: evalPrompt.prompt },
       });
 
@@ -38,6 +40,7 @@ describe("eval design expectations (H08)", () => {
         checkDesignExpectations(design, {
           domainProfile: inferDomain(evalPrompt.prompt),
           candidateIds: candidates.map(({ id }) => id),
+          variantId: variant?.id ?? null,
           templateDecision: decision.reference?.templateId ?? decision.status,
         }),
       ).toMatchObject({ passed: true });
@@ -48,8 +51,41 @@ describe("eval design expectations (H08)", () => {
     expect(
       checkDesignExpectations(
         { domainProfile: "trades", variantCandidate: "warm-local", templateDecisions: ["abstained"] },
-        { domainProfile: "restaurant", candidateIds: ["evening-venue"], templateDecision: "GN3Z2rw5BZz" },
+        {
+          domainProfile: "restaurant",
+          candidateIds: ["evening-venue"],
+          variantId: "warm-local",
+          templateDecision: "GN3Z2rw5BZz",
+        },
       ),
     ).toMatchObject({ name: "design-expectations", passed: false, score: 0 });
+  });
+
+  // H08 review: the allowed templates are the expected variant's. When the
+  // brief picks another candidate, its own template is not a critical failure.
+  it("judges the template decision only for the expected variant", () => {
+    const plumber = EVAL_PROMPTS.find(({ id }) => id === "plumber-local-trade")!.expected.design!;
+    const observed = { domainProfile: "trades", candidateIds: ["warm-local", "evening-venue", "corporate-grid"] };
+
+    expect(
+      checkDesignExpectations(plumber, { ...observed, variantId: "evening-venue", templateDecision: "lJXGkoM1koN" }),
+    ).toMatchObject({ passed: true, score: 1 });
+    expect(
+      checkDesignExpectations(plumber, { ...observed, variantId: "warm-local", templateDecision: "GN3Z2rw5BZz" }),
+    ).toMatchObject({ passed: false, message: expect.stringContaining("GN3Z2rw5BZz for warm-local") });
+  });
+
+  it("accepts each of editorial-serif's own sources for the news magazine, not a catalog template", () => {
+    const news = EVAL_PROMPTS.find(({ id }) => id === "news-magazine")!.expected.design!;
+    const editorialSerif = getVariantById("blog", "editorial-serif");
+    const observed = { domainProfile: "publishing", candidateIds: ["editorial-serif"], variantId: "editorial-serif" };
+
+    for (const templateId of editorialSerif?.sourceTemplateIds ?? []) {
+      expect(checkDesignExpectations(news, { ...observed, templateDecision: templateId })).toMatchObject({ passed: true });
+    }
+    expect(editorialSerif?.sourceTemplateIds).toContain("XOMN4texeRO");
+    expect(checkDesignExpectations(news, { ...observed, templateDecision: "GN3Z2rw5BZz" })).toMatchObject({
+      passed: false,
+    });
   });
 });

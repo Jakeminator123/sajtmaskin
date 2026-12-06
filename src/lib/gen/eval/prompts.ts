@@ -9,7 +9,7 @@ export interface EvalDesignExpectation {
   domainProfile: DomainProfile;
   /** Must be among the Deep Brief variant candidates for the matched scaffold. */
   variantCandidate: string;
-  /** Allowed template decisions: a template id or "abstained". */
+  /** Allowed template decisions for `variantCandidate`: a template id or "abstained". */
   templateDecisions: readonly string[];
 }
 
@@ -331,11 +331,12 @@ export const EVAL_PROMPTS: EvalPrompt[] = [
       requiredFiles: ["app/page.tsx"],
       requiredImports: [],
       shouldCompile: true,
-      // No inspiration, or one of the blog/media references (rwandan-media, Ai Blog).
+      // No inspiration, or one of editorial-serif's own sources (rwandan-media,
+      // Ai Blog, Stillpoint Studio); never a catalog template outside the variant.
       design: {
         domainProfile: "publishing",
         variantCandidate: "editorial-serif",
-        templateDecisions: ["abstained", "1FuIGdkaNxS", "1fwaS3xF7MM"],
+        templateDecisions: ["abstained", "1FuIGdkaNxS", "1fwaS3xF7MM", "XOMN4texeRO"],
       },
     },
   },

@@ -966,6 +966,7 @@ async function evaluatePrompt(
         : inferDomain(evalPrompt.prompt),
       candidateIds: guidedInputs?.variantBriefCandidateIds ??
         shortlistDesignVariants({ prompt, scaffoldId: generationInput.resolvedScaffold?.id ?? null }).map(({ id }) => id),
+      variantId: generationInput.variantId,
       templateDecision: decision ? decision.templateId ?? decision.status : null,
     }));
   }

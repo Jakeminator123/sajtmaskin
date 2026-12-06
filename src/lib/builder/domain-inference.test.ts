@@ -70,6 +70,20 @@ describe("canonical domain inference", () => {
     expect(inferDomain(prompt)).toBe(expected);
   });
 
+  // H08 review: a business named only by a generic word ("bar", "platform",
+  // "shop", "store") lost to any specific word later in the order: a course,
+  // a conference or the customers of a SaaS or a shop.
+  it.each([
+    ["Bar och nattklubb i Stockholm med kurs i cocktails", "restaurant"],
+    ["Restaurangbar med meny och konferens", "restaurant"],
+    ["Cocktail bar with event schedule and wedding venue rentals", "restaurant"],
+    ["CRM platform for real estate agents", "saas"],
+    ["Online shop selling plumbing parts", "ecommerce"],
+    ["Store for handmade furniture by a carpenter", "ecommerce"],
+  ] as const)("H08: the order's first domain word keeps its strength in %s", (prompt, expected) => {
+    expect(inferDomain(prompt)).toBe(expected);
+  });
+
   it("still reads a trade business that calls itself a company or lists services", () => {
     // `agency` owns "företag", "company" and "services": trades must come first.
     expect(inferDomain("Plumbing company in Austin with services and reviews")).toBe("trades");

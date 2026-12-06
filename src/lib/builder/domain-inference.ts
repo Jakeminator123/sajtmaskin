@@ -99,9 +99,16 @@ function findDomainRule(prompt: string, accepts?: (domain: DomainProfile) => boo
   if (first?.domain !== "publishing" || matching.length < 2) {
     // Strength decides, not list position: a specific term or phrase outranks
     // a generic word ("rörmokare … med tydlig meny" is a trade, not a
-    // restaurant). Equal strength keeps the list order, so a trade word that
-    // names a shop's or a SaaS product's customers still yields to them.
-    return matching.find(({ domain, specificPattern }) => specificPattern.test(textFor(domain))) ?? first;
+    // restaurant). The order's first domain word names the business even when
+    // it is generic ("Bar och nattklubb … med kurs", "CRM platform for real
+    // estate agents", "Online shop selling plumbing parts"), so it keeps its
+    // strength. Equal strength keeps the list order, and with no specific term
+    // at all the list order decides as before.
+    const specific = matching.filter(({ domain, specificPattern }) => specificPattern.test(textFor(domain)));
+    if (!specific.length) return first;
+    const opening = Math.min(...matching.map(({ domain, pattern }) => textFor(domain).search(pattern)));
+    return matching.find((rule) =>
+      specific.includes(rule) || textFor(rule.domain).search(rule.pattern) === opening);
   }
   // When the opening sentence establishes a business, a later publication can be a reference.
   // Two competing subjects in the same sentence need the model's decision.
