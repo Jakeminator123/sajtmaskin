@@ -40,13 +40,21 @@ bevarar de beslutade ytorna och tillämpar vald temafamiljs accentfärger. Sakna
 en fullständig briefpalett används variantens färgläge som utgångspunkt.
 
 Deep Brief bedömer en kort första beställnings omfattning i samma modellanrop
-som planerar sajten. Antalet ord avgör om frågan ställs. När kunden lämnar
-innehållet öppet får modellen planera de sektioner en besökare brukar
-behöva för branschen och redovisar dem i `expansion.assumptions`. En order som
-begränsar sig själv, namnger sina delar, är en omdesign eller kommer från
-sajtanalysen byggs som den är skriven. Antagandena visas i byggloggen och följer
-med sektionsplanen till kodgeneratorn, där uppgifter som kunden inte har gett
-utelämnas tills kunden har lämnat dem. Påfyllnaden lägger inte till capabilities.
+som planerar sajten. Antalet ord (högst cirka 80,
+[prompt-strength.ts](../../src/lib/builder/prompt-strength.ts)) avgör om frågan
+ställs. När kunden lämnar innehållet öppet får modellen planera de sektioner en
+besökare brukar behöva för branschen och redovisar dem i
+`expansion.assumptions`. En order som begränsar sig själv, namnger sina delar,
+är en omdesign, kommer från sajtanalysen eller har ett bifogat dokument i
+serverns brief byggs som den är skriven. Regeln mot påhittade namn,
+kontaktuppgifter, priser och öppettider gäller varje brief, inte bara
+påfyllnaden. Antagandena visas för kunden på genereringskortet i chatten, för
+admin i byggloggen, och följer med sektionsplanen till kodgeneratorn, där
+uppgifter som kunden inte har gett utelämnas tills kunden har lämnat dem.
+Påfyllnaden lägger inte till capabilities. Verifiern rapporterar e-post och
+telefonnummer i genererade filer som varken finns i ordern, föregående version
+eller företagsuppgiftsmodulen som det rådgivande fyndet
+`unconfirmed-contact-fact`.
 
 [Capability-bryggan](../../src/lib/gen/capability-dossier-bridge.ts) undertrycker
 kontaktleverans när formulärsignalen enbart kommer från identifierade

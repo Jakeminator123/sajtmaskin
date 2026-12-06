@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { generateObject } from "ai";
+import { emailLiterals, normalizeTelephone, phoneLiterals } from "@/lib/builder/customer-contact-order";
 import { parseCodeProject, type CodeFile } from "@/lib/gen/parser";
 import { resolveHtmlInterfaceTag } from "@/lib/gen/autofix/rules/dom-builtin-jsx-fixer";
 import { toAnthropicEffort, type ReasoningEffort, type ReasoningMode } from "@/lib/gen/engine";
@@ -19,6 +20,7 @@ import {
 } from "@/lib/models/openai-capabilities";
 import { recordLlmUsage } from "@/lib/observability/llm-usage";
 import { incVerifierBlocking, recordPhaseDuration } from "@/lib/observability/metrics";
+import { isBusinessFactsModulePath } from "@/lib/projects/business-facts-module";
 import { findVerifiedDemoFormLocations } from "./verified-demo-forms";
 
 /** OpenAI structured-output strict mode requires no optional object keys — keep paths inside `detail`. */
@@ -367,6 +369,86 @@ export function checkNavigationPlaceholderActions(
       });
       if (findings.length >= maxFindings) break;
     }
+  }
+  return findings;
+}
+
+export const UNCONFIRMED_CONTACT_FACT_FINDING_ID = "unconfirmed-contact-fact";
+
+// Visitor-facing source only. API routes and server actions hold sender
+// addresses, configs and manifests hold package specifiers.
+const CONTACT_SCAN_PATH_RE = /\.(?:[cm]?[jt]sx?|html?|mdx?)$/i;
+const CONTACT_SCAN_SKIP_PATH_RE =
+  /(?:^|\/)(?:app|pages)\/api\/|(?:^|\/)components\/ui\/|\.config\.[cm]?[jt]s$/i;
+const SERVER_ONLY_SOURCE_RE = /^\s*["']use server["']|\bimport\s+["']server-only["']/m;
+// `logo@2x.png` matches the address shape; an image name is not a mailbox.
+const FILE_EXTENSION_TLD_RE =
+  /^(?:png|jpe?g|webp|gif|svg|avif|ico|[cm]?[jt]sx?|css|json|html?|mdx?|txt|pdf|mp4|webm)$/i;
+
+function contactEmails(text: string): string[] {
+  return emailLiterals(text).filter((address) => {
+    const tld = address.slice(address.lastIndexOf(".") + 1);
+    return /^[a-z]{2,24}$/.test(tld) && !FILE_EXTENSION_TLD_RE.test(tld);
+  });
+}
+
+// A dialable number starts with a trunk 0 or a country code. Dotted values are
+// clock ranges ("08.00-17.00"); dates and prices start with other digits.
+function contactPhones(text: string): string[] {
+  return phoneLiterals(text).filter(
+    (value) => !value.includes(".") && /^(?:\+|0)/.test(normalizeTelephone(value)),
+  );
+}
+
+function canonicalPhone(value: string): string {
+  return normalizeTelephone(value).replace(/^(?:\+|00)46/, "0");
+}
+
+/**
+ * H09: e-mail addresses and phone numbers in generated visitor-facing files
+ * that no confirmed source supplied. Confirmed sources are the caller's texts
+ * (the customer's order and the previous version) plus the business-facts
+ * module, which publish rewrites from Företagsuppgifter. Placeholder addresses
+ * such as `hello@example.com` are reported the same way unless the customer
+ * wrote them.
+ *
+ * Advisory (quality): prompt rules remain the guard against invented contact
+ * details; this makes a breach visible in the verifier receipt without adding
+ * a blocking gate. Street addresses are not detected.
+ */
+export function checkUnconfirmedContactFacts(
+  files: Array<Pick<CodeFile, "path" | "content">>,
+  confirmedSources: readonly string[],
+  options: { maxFindings?: number } = {},
+): VerifierFindings["quality"] {
+  const maxFindings = options.maxFindings ?? 8;
+  const sources = [
+    ...confirmedSources,
+    ...files.filter((file) => isBusinessFactsModulePath(file.path)).map((file) => file.content ?? ""),
+  ];
+  const confirmedEmails = new Set(sources.flatMap(contactEmails));
+  const confirmedPhones = new Set(sources.flatMap(contactPhones).map(canonicalPhone));
+  const findings: VerifierFindings["quality"] = [];
+  for (const file of files) {
+    if (findings.length >= maxFindings) break;
+    const path = (file.path ?? "").replace(/\\/g, "/");
+    const content = file.content ?? "";
+    if (!content || !CONTACT_SCAN_PATH_RE.test(path) || CONTACT_SCAN_SKIP_PATH_RE.test(path)) continue;
+    if (isBusinessFactsModulePath(path) || SERVER_ONLY_SOURCE_RE.test(content)) continue;
+    const unconfirmedPhones = new Map<string, string>();
+    for (const phone of contactPhones(content)) {
+      const key = canonicalPhone(phone);
+      if (!confirmedPhones.has(key) && !unconfirmedPhones.has(key)) unconfirmedPhones.set(key, phone);
+    }
+    const unconfirmed = [
+      ...contactEmails(content).filter((email) => !confirmedEmails.has(email)),
+      ...unconfirmedPhones.values(),
+    ];
+    if (unconfirmed.length === 0) continue;
+    findings.push({
+      id: UNCONFIRMED_CONTACT_FACT_FINDING_ID,
+      detail: `${path}: contact detail ${unconfirmed.slice(0, 4).map((value) => JSON.stringify(value)).join(", ")} is not in the customer's order, the previous version or the confirmed business facts.`,
+    });
   }
   return findings;
 }
@@ -1467,6 +1549,12 @@ export async function runVerifierPass(
     /** Lifecycle stage of the build; see {@link buildVerifierSystemPrompt}. */
     stage?: string | null;
     protectedContacts?: readonly string[];
+    /**
+     * Texts whose e-mail addresses and phone numbers count as confirmed (the
+     * customer's order, the previous version). Omitted: the advisory
+     * `unconfirmed-contact-fact` scan does not run (H09).
+     */
+    confirmedContactSources?: readonly string[];
   },
 ): Promise<VerifierPassResult> {
   const verifierStartedAt = Date.now();
@@ -1504,7 +1592,9 @@ export async function runVerifierPass(
       ...undefinedJsx,
       ...navigationPlaceholders,
     ],
-    quality: [],
+    quality: opts.confirmedContactSources
+      ? checkUnconfirmedContactFacts(files, opts.confirmedContactSources)
+      : [],
   };
 
   const hasKey = Boolean(

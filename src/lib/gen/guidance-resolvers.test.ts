@@ -77,6 +77,17 @@ describe("domain guidance for everyday industries", () => {
     }
   });
 
+  it.each(["restaurant", "hotel", "spa-salon", "clinic"] as const)(
+    "H09: asks %s sites for contact facts and prices only when confirmed",
+    (profile) => {
+      const confirmed = buildDomainStructureHints(profile).filter((hint) => hint.endsWith("only when confirmed."));
+      expect(confirmed).toHaveLength(1);
+      expect(confirmed[0]).toMatch(/phone number/);
+      // Never dropped by the booking or contact-form exclusion filters.
+      expect(confirmed[0]).not.toMatch(/\b(?:book|booking|reserv\w*|contact forms?)\b/i);
+    },
+  );
+
   it("does not require an image in the publication front page", () => {
     expect(buildDomainStructureHints("publishing").join("\n")).toMatch(/when the order has images/);
   });

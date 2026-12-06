@@ -445,6 +445,8 @@ export async function runFinalizeFastPath(params: {
     reason: verifierReason,
     chatId, model, resolvedTier, verifierTier, buildSpec, resolvedScaffold,
     protectedContacts,
+    // H09: contact details already in the order or the previous version are confirmed.
+    confirmedContactSources: [originalPrompt ?? "", ...(previousFiles ?? []).map((file) => file.content ?? "")],
     repairPassIndex, onProgress, repairLedger, repairScopeId,
     contentForVersion: serializeProjectCandidateForVerifier(JSON.parse(preflightOutcome.filesJson) as CodeFile[]),
     runAutoFix: (content) =>

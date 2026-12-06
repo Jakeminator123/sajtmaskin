@@ -118,6 +118,8 @@ export async function runVerifierPhase(params: {
   verifierTier: CanonicalModelId;
   buildSpec?: BuildSpec | null;
   protectedContacts?: readonly string[];
+  /** H09 advisory contact scan on the first pass; see `runVerifierPass`. */
+  confirmedContactSources?: readonly string[];
   resolvedScaffold: ScaffoldManifest | null;
   repairPassIndex: number;
   contentForVersion: string;
@@ -185,6 +187,9 @@ export async function runVerifierPhase(params: {
       resolvedTier: verifierTier,
       stage,
       protectedContacts: params.protectedContacts,
+      ...(params.confirmedContactSources
+        ? { confirmedContactSources: params.confirmedContactSources }
+        : {}),
     });
     devLogAppend("in-progress", {
       type: "verifier-pass",

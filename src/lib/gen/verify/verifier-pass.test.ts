@@ -4,6 +4,8 @@ import {
   checkMotionReduceTrap,
   checkNavigationPlaceholderActions,
   checkR3FClientBoundary,
+  checkUnconfirmedContactFacts,
+  UNCONFIRMED_CONTACT_FACT_FINDING_ID,
   checkUndefinedJsxSymbols,
   checkUseReducedMotionStub,
   applyFirstPassLlmAvailability,
@@ -1333,6 +1335,50 @@ describe("checkNavigationPlaceholderActions", () => {
       },
     ]);
 
+    expect(findings).toEqual([]);
+  });
+});
+
+describe("checkUnconfirmedContactFacts (H09)", () => {
+  const footer = (body: string) => ({
+    path: "components/site-footer.tsx",
+    content: `export function SiteFooter(){ return <footer>${body}</footer>; }`,
+  });
+
+  it("reports invented and placeholder contact details as an advisory finding", () => {
+    const findings = checkUnconfirmedContactFacts(
+      [footer('<a href="mailto:hello@example.com">Mejla</a> <a href="mailto:info@eriksbygg.se">info@eriksbygg.se</a> <a href="tel:018123456">018-12 34 56</a>')],
+      ["Eriks Bygg, snickare i Uppsala"],
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.id).toBe(UNCONFIRMED_CONTACT_FACT_FINDING_ID);
+    expect(findings[0]?.detail).toContain("components/site-footer.tsx");
+    expect(findings[0]?.detail).toContain('"hello@example.com"');
+    expect(findings[0]?.detail).toContain('"info@eriksbygg.se"');
+    expect(findings[0]?.detail).toMatch(/018/);
+  });
+
+  it("keeps the customer's ordered values, in any formatting, and the business-facts module", () => {
+    const order = "Ersätt bara kontaktformuläret på startsidan med två klickbara kontaktuppgifter: telefon +46 18 12 34 56 och mejl atelje@example.org.";
+    const findings = checkUnconfirmedContactFacts(
+      [
+        footer('<a href="tel:+4618123456">018-12 34 56</a> <a href="mailto:atelje@example.org">atelje@example.org</a> <a href="tel:0701234567">070-123 45 67</a>'),
+        { path: "lib/business-facts.ts", content: 'export const businessFacts = { contact: { phone: "070-123 45 67" } };' },
+      ],
+      [order],
+    );
+    expect(findings).toEqual([]);
+  });
+
+  it("ignores dates, prices, opening hours, image names and server-only files", () => {
+    const findings = checkUnconfirmedContactFacts(
+      [
+        footer('<p>Öppet 08.00-17.00</p><p>Från 1 299 000 kr</p><time>2024-03-12</time><img src="/logo@2x.png" />'),
+        { path: "app/api/contact/route.ts", content: 'const from = "onboarding@resend.dev";' },
+        { path: "lib/send.ts", content: '"use server";\nconst from = "noreply@eriksbygg.se";' },
+      ],
+      [""],
+    );
     expect(findings).toEqual([]);
   });
 });
