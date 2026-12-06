@@ -139,6 +139,26 @@ describe("branschtemade snabbförslag", () => {
     expect(quickActivities("")).toEqual([]);
   });
 
+  it("håller ihop ordled med bindestreck och förkortningar mitt i en mening", () => {
+    expect(quickActivities("Bolaget ska bedriva bygg- och anläggningsverksamhet samt därmed förenlig verksamhet."))
+      .toEqual(["Bygg- och anläggningsverksamhet"]);
+    expect(quickActivities("Import- och exportverksamhet, handel med bildelar.")).toEqual(["Import- och exportverksamhet", "Handel med bildelar"]);
+    expect(quickActivities("Försäljning av t.ex. Kläder och Skor.")).toEqual(["Försäljning av t.ex. Kläder och Skor"]);
+  });
+
+  it("lovar inte mat åt hotell och evenemang som delar tema med restaurangerna", () => {
+    for (const industry of ["Hotell/Boende", "Event/Turism"]) {
+      for (const companyName of ["Fjällgården AB", "Kustens Upplevelser AB", "Nordic Stay AB", "Äventyr i Norr AB"]) {
+        const site = prepareThemedQuickSite({ companyName, industry })!;
+        expect(site.template).toBe("mat");
+        expect(site.heading).not.toMatch(/smaker|bords/iu);
+      }
+    }
+    const headings = ["Kvarterskrogen AB", "Söder Bistro AB", "Lilla Köket AB", "Matsalen AB"]
+      .map((companyName) => prepareThemedQuickSite({ companyName, industry: "Restaurang/Café" })!.heading);
+    expect(headings.some((heading) => /smaker|bords/iu.test(heading))).toBe(true);
+  });
+
   it("bygger personlig text av namn, säte, org.nr och registreringsår", () => {
     const site = prepareThemedQuickSite({
       companyName: "Norrlands Snickeri & Inredning AB", industry: "Snickeri/Inredning",
@@ -148,7 +168,7 @@ describe("branschtemade snabbförslag", () => {
     expect(site).toMatchObject({ template: "bygg", category: "Snickeri & inredning", place: "Umeå", orgNumber: "559123-4567", founded: "2026" });
     expect(site.introduction).toBe("Norrlands Snickeri & Inredning i Umeå arbetar med snickeriverksamhet och platsbyggd inredning.");
     const html = renderQuickSiteHtml(site);
-    for (const text of ["Snickeri &amp; inredning · Umeå", "<dd>559123-4567</dd>", "<dd>2026</dd>", ">NS<", "Platsbyggd inredning"]) {
+    for (const text of ["Snickeri &amp; inredning · Umeå", "<dt>Ort</dt><dd>Umeå</dd>", "<dd>559123-4567</dd>", "<dd>2026</dd>", ">NS<", "Platsbyggd inredning"]) {
       expect(html).toContain(text);
     }
     // Samma företag får alltid samma utseende.

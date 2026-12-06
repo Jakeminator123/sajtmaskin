@@ -38,12 +38,12 @@ describe("PasswordGate", () => {
     expect(screen.getByText(/Vill du veta mer får du gärna läsa mer om erbjudandet/)).toBeTruthy();
   });
 
-  it("visar koden i klartext och tar bort mellanslag från en inklistrad kod", () => {
+  it("visar koden i klartext och behåller en egen kod med mellanslag", () => {
     render(<PasswordGate slug="acme-ab" companyName="Acme AB" onSuccess={() => {}} />);
     const field = screen.getByLabelText("Koden från mejlet") as HTMLInputElement;
     expect(field.type).toBe("text");
     expect(field.getAttribute("autocomplete")).toBe("one-time-code");
-    fireEvent.change(field, { target: { value: " kR7m Xp2q\n" } });
-    expect(field.value).toBe("kR7mXp2q");
+    fireEvent.change(field, { target: { value: "Sommar 2026" } });
+    expect(field.value).toBe("Sommar 2026");
   });
 });

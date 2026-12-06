@@ -91,16 +91,19 @@ function joinList(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} ${last} ${items.at(-1)}`;
 }
 
+const FOOD = /restaurang|restaurant|[ck]af[eé]|catering|livsmedel|bageri|konditori/iu;
+
 /** Den registrerade verksamheten som korta rader, utan juridisk inramning. */
 export function quickActivities(description: string | null | undefined, keepHolding = false): string[] {
   const text = (description ?? "").replace(/\s+/g, " ").trim();
   if (!text || text.length > 2000) return [];
   const found: string[] = [];
-  for (const sentence of text.split(/(?<=[.!?])\s+(?=\p{Lu})/u)) {
+  for (const sentence of text.split(/(?<![\s.](?:t\.ex|bl\.a)\.)(?<=[.!?])\s+(?=\p{Lu})/u)) {
     const core = sentence.replace(/[.!?]+$/u, "").replace(LEAD_IN, "").replace(LEAD_VERB, "").replace(BOILERPLATE_TAIL, "");
     // «massage och friskvård» är två rader, «utveckling av webbplatser och appar» en.
+    // «bygg- och anläggningsverksamhet» delar ordled och hålls ihop.
     const parts = core.split(/\s*[,;]\s*|\s+samt\s+/u)
-      .flatMap((part) => /^[\p{L}-]+ och [\p{L}-]+$/u.test(part.trim()) ? part.trim().split(" och ") : [part]);
+      .flatMap((part) => /^[\p{L}-]*\p{L} och [\p{L}-]+$/u.test(part.trim()) ? part.trim().split(" och ") : [part]);
     for (const raw of parts) {
       const part = raw.replace(/^(?:att|även|dessutom|och)\s+/iu, "").replace(LEAD_VERB, "").trim();
       if (part.length < 4 || part.length > 64 || !/\p{L}{3}/u.test(part)) continue;
@@ -146,10 +149,12 @@ export function prepareThemedQuickSite(profile: ThemedProfile): ThemedQuickSite 
   const titles = activities.length ? activities : quickLabelParts(profile.industry);
   const offerings = (titles.length ? titles : [theme.label]).map((title) => ({ title, description: "" }));
 
-  const options = [...theme.headings, "Välkommen till\n{namn}."];
+  // Hotell och evenemang delar tema med restaurangerna men serverar inte alltid mat.
+  const headings = template === "mat" && !FOOD.test(profile.industry ?? "") ? [] : theme.headings;
+  const options = [...headings, "Välkommen till\n{namn}."];
   const chosen = options[look % options.length];
   const heading = chosen.includes("{namn}") && brand.length > 28
-    ? (theme.headings.find((option) => !option.includes("{namn}")) ?? "Välkommen\ntill oss.")
+    ? (headings.find((option) => !option.includes("{namn}")) ?? "Välkommen\ntill oss.")
     : chosen.replaceAll("{namn}", brand);
 
   const nounPhrases = activities.length > 0 && activities.every((item) => !VERB_FIRST.test(item));
@@ -220,7 +225,7 @@ export function renderThemedQuickSiteHtml(site: ThemedQuickSite): string {
   const cards = site.offerings.map((item, index) => `<li><span class="num" aria-hidden="true">${String(index + 1).padStart(2, "0")}</span><h3>${escapeHtml(item.title)}</h3>${item.description ? `<p>${escapeHtml(item.description)}</p>` : ""}</li>`).join("");
   const steps = theme.steps.map((step) => `<li><h3>${escapeHtml(step.title)}</h3><p>${escapeHtml(step.description)}</p></li>`).join("");
   const facts = [
-    ["Bransch", site.category], ["Säte", site.place], ["Org.nr", site.orgNumber], ["Registrerat", site.founded],
+    ["Bransch", site.category], ["Ort", site.place], ["Org.nr", site.orgNumber], ["Registrerat", site.founded],
   ].filter((fact): fact is [string, string] => Boolean(fact[1]))
     .map(([term, detail]) => `<div><dt>${term}</dt><dd>${escapeHtml(detail)}</dd></div>`).join("");
   const footnote = [site.category, site.place, site.orgNumber && `Org.nr ${site.orgNumber}`].filter(Boolean).join(" · ");

@@ -25,7 +25,8 @@ export async function captureQuickEmailImage(html: string, site: QuickSite, sign
     await page.setContent(html, { waitUntil: "load" });
     const brand = page.locator(".wordmark");
     const box = await brand.boundingBox();
-    const visibleText = (text: string) => text.trim().replace(/\s+/gu, " ");
+    // innerText följer CSS text-transform, och tre teman sätter rubrikerna i versaler.
+    const visibleText = (text: string) => text.trim().replace(/\s+/gu, " ").toLocaleLowerCase("sv-SE");
     const name = visibleText(site.companyName.replace(/\s+AB$/iu, ""));
     const title = page.locator("#rubrik");
     const titleBox = await title.boundingBox();

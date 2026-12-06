@@ -173,7 +173,7 @@ export function PasswordGate({ slug, companyName, onSuccess }: PasswordGateProps
                   inputMode="text"
                   value={password}
                   onChange={(e) => {
-                    setPassword(e.target.value.replace(/\s+/g, ""));
+                    setPassword(e.target.value);
                     if (error) setError(null);
                   }}
                   placeholder="Åtta tecken, till exempel kR7mXp2q"
