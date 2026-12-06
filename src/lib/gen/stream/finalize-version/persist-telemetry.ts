@@ -14,6 +14,7 @@ import type { ScaffoldRetrySuggestion } from "@/lib/gen/scaffolds/scaffold-aware
 import { createGenerationTelemetryRecord } from "@/lib/db/services/generation-telemetry";
 import { isCanonicalModelId, type CanonicalModelId } from "@/lib/models/catalog";
 import { getPhaseRoutingSummary } from "@/lib/models/phase-routing";
+import { readRecipeSourceReceipt } from "@/lib/gen/orchestrate/source-receipt";
 import type {
   FinalizeStepTelemetryMap,
   FinalizeSyntaxResult,
@@ -245,12 +246,14 @@ export async function persistTelemetryRecord(params: {
       telemetryMeta.mergeGuard = { keptPreviousFiles: keptPreviousFiles.slice(0, 20) };
     }
 
+    const discovery = orchestrationStreamMeta?.recipeDiscovery;
     const sources = orchestrationStreamMeta?.sources;
-    if (Array.isArray(sources) && sources.length > 0) {
-      telemetryMeta.sources = sources;
+    // Registry sources the generator read join the pre-build receipt.
+    const receipt = [...(Array.isArray(sources) ? sources : []), ...readRecipeSourceReceipt(discovery)];
+    if (receipt.length > 0) {
+      telemetryMeta.sources = receipt;
     }
 
-    const discovery = orchestrationStreamMeta?.recipeDiscovery;
     if (discovery && typeof discovery === "object") telemetryMeta.recipeDiscovery = discovery;
 
     const pruning = orchestrationStreamMeta?.dynamicContextPruning;

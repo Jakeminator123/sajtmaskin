@@ -11,6 +11,8 @@
 import { createHash } from "node:crypto";
 import { digestRegistryContent, registrySectionMatchesPreparedPage, type PreparedRegistrySection } from "@/lib/sajtmaskin-registry/customer-section";
 import type { AcceptedRegistryBlock } from "@/lib/openclaw/registry-choice.server";
+import { OFFICIAL_REGISTRY } from "@/lib/shadcn/registry-descriptors";
+import type { RecipeDiscoverySource } from "../data/shadcn-composition-recipe-tools";
 import type { ShadcnUiRecipe } from "../data/shadcn-ui-recipes";
 import type { DossierSelectionResult } from "../dossiers";
 import type {
@@ -154,6 +156,27 @@ export function buildSourceReceipt(input: SourceReceiptInput): GenerationSource[
   }
 
   return sources;
+}
+
+/**
+ * Registry sources the generator read during the run (`RecipeDiscoveryTrace`),
+ * with registry, licence marking and file digests. Seen or unreadable IDs stay
+ * in the discovery trace only.
+ */
+export function readRecipeSourceReceipt(discovery: unknown): GenerationSource[] {
+  const sources = (discovery as { sources?: unknown } | null | undefined)?.sources;
+  if (!Array.isArray(sources)) return [];
+  return (sources as RecipeDiscoverySource[]).flatMap(({ id, status, registry, license, fileDigests }) =>
+    registry && fileDigests ? [{
+      kind: "ui-recipe" as const,
+      id,
+      origin: registry === OFFICIAL_REGISTRY ? "shadcn-official" : registry.replace(/^@/u, ""),
+      reason: `read by generator; ${status}`,
+      authority: "mönster" as const,
+      reachedPrompt: true,
+      license: license ?? null,
+      fileDigests,
+    }] : []);
 }
 
 export interface AcceptedRegistrySourceReceipt {
