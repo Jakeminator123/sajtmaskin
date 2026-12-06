@@ -293,12 +293,11 @@ export function buildDomainStructureHints(domain: DomainProfile): string[] {
     case "trades":
       return [
         "Treat this as a local trade or home-service business (craftsman, installer, repair or cleaning firm), not a SaaS landing page or an online store.",
-        "Strong default pages/sections: home, services (one entry per job type with what is included), service area, about/the people, customer reviews, FAQ, contact. A short request can stay on one page with an anchor per section.",
-        "The visitor's main action is to phone or ask for a quote: put a tap-to-call `tel:` link in the header and the opening, repeat it at the end, and keep it reachable on mobile. When the business offers emergency or on-call service, give it its own clearly marked band with number and hours.",
-        "A quote request can be a short contact form asking for name, phone, the job and the address or area.",
-        "Earn trust with what this trade's customers check: years in business, certifications or authorisations, insurance and guarantees, named people and reviews. Show job photos or before/after pairs only when the order has images.",
-        "State the practical facts plainly: towns or areas served, opening hours, response time and how pricing works (hourly rate, fixed price or free quote). Mention ROT/RUT deduction only when the request does.",
-        "Hours, phone numbers, prices, reviews, certificates and coverage areas the user did not supply follow the example-label rule; never present an invented certificate, rating or organisation number as real.",
+        "Honor the brief's content limit. For an open request, consider services, service area, the people, FAQ and contact on one page. Include only sections supported by the order.",
+        "Use a tap-to-call `tel:` link only for a confirmed phone number and a `mailto:` link only for a confirmed email address. Omit a link whose destination is missing. Keep requested contact actions easy to reach on mobile.",
+        "When the customer requests a quote through a contact form, ask for the relevant contact details and job description.",
+        "Show supplied credentials, guarantees, named people and reviews where they help the visitor. Show job photos or before/after pairs only when the order has images.",
+        "Give service areas, emergency availability, hours, response time and prices only when confirmed. Mention ROT/RUT deduction only when requested.",
       ];
     case "publishing":
       return [
@@ -350,7 +349,7 @@ export function buildDomainContractHints(domain: DomainProfile): string[] {
     case "trades":
       return [
         "Quote, call-back and on-call wording in a trade business does not imply Stripe, checkout, carts or persisted database contracts.",
-        "If no real backend is explicitly requested, prefer `tel:`/`mailto:` links over local databases and payment providers.",
+        "Use `tel:` or `mailto:` only when the corresponding contact detail is confirmed. Leave missing destinations unlinked.",
         "A contact form for quotes confirms locally unless real delivery is explicitly requested.",
       ];
     case "publishing":

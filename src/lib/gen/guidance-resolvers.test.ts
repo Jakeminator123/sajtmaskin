@@ -32,7 +32,10 @@ describe("domain guidance for everyday industries", () => {
     expect(text).toMatch(/tel:/);
     expect(text).toMatch(/service area/i);
     expect(text).toMatch(/quote/i);
-    expect(text).toMatch(/example-label rule/i);
+    expect(text).toContain("Honor the brief's content limit");
+    expect(text).toContain("only for a confirmed phone number");
+    expect(text).toContain("Omit a link whose destination is missing");
+    expect(blocks.domainContractHints.join("\n")).toContain("Leave missing destinations unlinked");
     expect(blocks.domainContractHints.join("\n")).toMatch(/does not imply Stripe/);
   });
 
