@@ -45,7 +45,7 @@ const MINIMAL_BRIEF = {
 
 describe("AI customer intent", () => {
   it("adds a grounded order to the existing structured brief without a second model call", async () => {
-    const { generateSiteBriefObject, siteBriefOutputSchema } = await loadModule();
+    const { generateSiteBriefObject, expandingSiteBriefOutputSchema } = await loadModule();
     const original = "En studio som gör ljud till film och spel. Skapa inget formulär.";
     const intent = {
       subject: { description: "Audio production studio", evidence: "studio som gör ljud till film och spel" },
@@ -61,8 +61,9 @@ describe("AI customer intent", () => {
       imageGenerations: false,
     });
     expect(generateObjectMock).toHaveBeenCalledOnce();
+    // Båda texterna är korta och öppna, så anropet ber även om antaganden.
     expect(generateObjectMock.mock.calls[0][0]).toMatchObject({
-      schema: siteBriefOutputSchema,
+      schema: expandingSiteBriefOutputSchema,
       messages: [{ role: "user", content: expect.stringContaining(original) }],
     });
     expect(result.brief.customerIntent).toEqual(intent);
@@ -84,6 +85,65 @@ describe("AI customer intent", () => {
       prompt: expect.stringContaining(original),
       maxRetries: 0,
     }));
+  });
+});
+
+describe("generateSiteBriefObject expansion", () => {
+  const assumptions = [{ area: "sections", text: "Vi lade till en del om vanliga rörjobb." }];
+  const DETAILED = "Bygg en sajt för Lasses rör i Västerås med startsida, tjänster, priser och kontakt. " +
+    "Startsidan ska visa jourtelefon överst, tre vanliga jobb med fasta priser och ett kort stycke om Lasse.";
+
+  it("asks a short open order for conventional sections and keeps the reported assumptions", async () => {
+    const mod = await loadModule();
+    generateObjectMock.mockResolvedValue({
+      object: { ...MINIMAL_BRIEF, expansion: { applied: true, assumptions } }, usage: {},
+    });
+    const result = await mod.generateSiteBriefObject({
+      prompt: "Rörmokare Lasse", normalizedModel: "openai/gpt-6.2-sol", imageGenerations: false,
+    });
+    const call = generateObjectMock.mock.calls[0][0];
+    expect(call.schema).toBe(mod.expandingSiteBriefOutputSchema);
+    expect(call.system).toContain(mod.BRIEF_EXPANSION_GUIDANCE);
+    // Påfyllnaden får inte dra in funktioner eller påhittade fakta.
+    expect(mod.BRIEF_EXPANSION_GUIDANCE).toContain("Add no `requestedCapabilities`");
+    expect(mod.BRIEF_EXPANSION_GUIDANCE).toContain("Never invent names, addresses, phone numbers");
+    expect(result.brief.expansion).toEqual({ applied: true, assumptions });
+    expect(result.trace.promptHash).not.toBe(mod.buildBriefTrace({
+      prompt: "Rörmokare Lasse", modelId: "openai/gpt-6.2-sol", imageGenerations: false,
+      extraHashFields: { auditContext: null, variantHints: null },
+    }).promptHash);
+  });
+
+  it("leaves a detailed order on the ordinary contract and ignores an unrequested report", async () => {
+    const mod = await loadModule();
+    generateObjectMock.mockResolvedValue({
+      object: { ...MINIMAL_BRIEF, expansion: { applied: true, assumptions } }, usage: {},
+    });
+    const result = await mod.generateSiteBriefObject({
+      prompt: DETAILED, normalizedModel: "openai/gpt-6.2-sol", imageGenerations: false,
+    });
+    const call = generateObjectMock.mock.calls[0][0];
+    expect(call.schema).toBe(mod.siteBriefOutputSchema);
+    expect(call.system).not.toContain("UNDER-SPECIFIED ORDER");
+    expect(result.brief).not.toHaveProperty("expansion");
+  });
+
+  it("does not expand a redesign and drops a report the model marked as not applied", async () => {
+    const mod = await loadModule();
+    generateObjectMock.mockResolvedValue({ object: MINIMAL_BRIEF, usage: {} });
+    await mod.generateSiteBriefObject({
+      prompt: "Gör den mörkare", priorDesignContext: "Prior brief: Kafé med meny och kontakt.",
+      normalizedModel: "openai/gpt-6.2-sol", imageGenerations: false,
+    });
+    expect(generateObjectMock.mock.calls[0][0].schema).toBe(mod.siteBriefOutputSchema);
+
+    generateObjectMock.mockResolvedValue({
+      object: { ...MINIMAL_BRIEF, expansion: { applied: false, assumptions: [] } }, usage: {},
+    });
+    const result = await mod.generateSiteBriefObject({
+      prompt: "Ett kafé", normalizedModel: "openai/gpt-6.2-sol", imageGenerations: false,
+    });
+    expect(result.brief).not.toHaveProperty("expansion");
   });
 });
 
@@ -113,25 +173,26 @@ describe("generateSiteBriefObject reasoning", () => {
   });
 
   it.each(["openai/gpt-6.1-sol", "anthropic/claude-opus-4.8"])("retries a truncated full brief with bounded headroom on %s", async (normalizedModel) => {
-    const { generateSiteBriefObject, siteBriefOutputSchema } = await loadModule();
+    const { generateSiteBriefObject, expandingSiteBriefOutputSchema } = await loadModule();
     generateObjectMock.mockRejectedValueOnce({ finishReason: "length", usage: { outputTokens: 24_000 } })
       .mockResolvedValueOnce({ object: MINIMAL_BRIEF, usage: {} });
     const result = await generateSiteBriefObject({ prompt: "Ett kafé", normalizedModel, imageGenerations: false, maxTokens: 40_000 });
     expect(result.usedSimplified).toBe(false);
+    // "Ett kafé" är en kort öppen order: båda försöken behåller det utökade kontraktet.
     expect(generateObjectMock.mock.calls.map(([call]) => [call.schema, call.maxOutputTokens]))
-      .toEqual([[siteBriefOutputSchema, 24_000], [siteBriefOutputSchema, 40_000]]);
+      .toEqual([[expandingSiteBriefOutputSchema, 24_000], [expandingSiteBriefOutputSchema, 40_000]]);
     expect(recordLlmUsageMock).toHaveBeenCalledWith(expect.objectContaining({
       ok: false, meta: { schema: "full", outcome: "retried_full_with_more_tokens" },
     }));
   });
 
   it("honors an explicit low limit and accounts for a failed second attempt", async () => {
-    const { generateSiteBriefObject, simplifiedBriefSchema } = await loadModule();
+    const { generateSiteBriefObject, expandingSimplifiedBriefSchema } = await loadModule();
     generateObjectMock.mockRejectedValueOnce({ finishReason: "length" }).mockRejectedValueOnce(new Error("retry failed"));
     await expect(generateSiteBriefObject({ prompt: "Ett kafé", normalizedModel: "openai/gpt-6.2-sol",
       imageGenerations: false, maxTokens: 2_000 })).rejects.toThrow("retry failed");
     expect(generateObjectMock).toHaveBeenCalledTimes(2);
-    expect(generateObjectMock.mock.calls[1][0]).toMatchObject({ schema: simplifiedBriefSchema, maxOutputTokens: 2_000 });
+    expect(generateObjectMock.mock.calls[1][0]).toMatchObject({ schema: expandingSimplifiedBriefSchema, maxOutputTokens: 2_000 });
     expect(recordLlmUsageMock).toHaveBeenCalledTimes(2);
     expect(recordLlmUsageMock).toHaveBeenLastCalledWith(expect.objectContaining({
       ok: false, meta: { schema: "simplified", outcome: "gave_up" },

@@ -464,6 +464,11 @@ och `npm run docs:check`.
 - **Kostnad:** 8 USD.
 
 #### B2-T2: Prompt-expansion för svaga prompts (punkt 10)
+- **Läge 2026-12-06:** klassningen (`prompt-strength.ts`), expansionsblocket och fältet
+  `expansion` i serverbriefen, cachenyckeln samt antagandena i byggloggen och i kodgeneratorns
+  sektionsplan är byggda. Capabilities från briefen filtreras redan mot kundordern i
+  `resolve-base.ts`, så ingen ny spärr behövdes. **Återstår:** ett eget kort i chatten för
+  antagandena, light-policyn på originaltexten och evalkörningen nedan (J6).
 - **Mål:** planen i §2.3.
 - **Filer:**
   - Ny ren funktion `src/lib/builder/prompt-strength.ts` med test.
