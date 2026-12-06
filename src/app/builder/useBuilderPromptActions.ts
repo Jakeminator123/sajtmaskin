@@ -40,6 +40,9 @@ type Args = {
   selectedModelTier: ModelTier;
   enableImageGenerations?: boolean;
   enableImageMaterialization?: boolean;
+  blobMediaPreference?: boolean;
+  imageGenerationPreference?: boolean;
+  scaffoldSelectionChangedRef?: MutableRefObject<boolean>;
   enableThinking?: boolean;
   scaffoldId?: string | null;
   isCreatingChat: boolean;
@@ -89,6 +92,9 @@ export function useBuilderPromptActions({
   selectedModelTier,
   enableImageGenerations,
   enableImageMaterialization,
+  blobMediaPreference,
+  imageGenerationPreference,
+  scaffoldSelectionChangedRef,
   enableThinking,
   scaffoldId,
   isCreatingChat,
@@ -307,13 +313,15 @@ export function useBuilderPromptActions({
       }
       try {
         const pending = isNewChat ? pendingInitialBuild(`${appProjectId ?? "new-chat"}:new`, message, options, {
-          selectedModelTier, designThemePreset: designTheme, themeColors, scaffoldMode, buildMethod, promptAssistModel,
+          selectedModelTier, designThemePreset: designTheme, themeColors, scaffoldMode, buildMethod, promptAssistModel, promptHandoffId,
           systemPrompt: customInstructions.trim() || undefined,
           ...(enableImageGenerations !== undefined && { enableImageGenerations }),
           ...(enableImageMaterialization !== undefined && { enableImageMaterialization }),
+          ...(blobMediaPreference !== undefined && { blobMediaPreference }),
+          ...(imageGenerationPreference !== undefined && { imageGenerationPreference }),
           ...(enableThinking !== undefined && { enableThinking }),
           ...(scaffoldId !== undefined && { scaffoldId }),
-        }) : null;
+        }, { projectId: appProjectId, scaffoldSelectionChanged: scaffoldSelectionChangedRef?.current }) : null;
         // A dropped build already has its immutable brief/body in storage. Reopen
         // it before calling /api/ai/brief again, including after a page reload.
         const userInstructions = pending ? null : await applyDynamicInstructionsForNewChat(message);
@@ -373,6 +381,9 @@ export function useBuilderPromptActions({
       customInstructions,
       enableImageGenerations,
       enableImageMaterialization,
+      blobMediaPreference,
+      imageGenerationPreference,
+      scaffoldSelectionChangedRef,
       enableThinking,
       scaffoldId,
       promptAssistModel,

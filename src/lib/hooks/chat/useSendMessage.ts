@@ -77,6 +77,9 @@ export function useSendMessage(
     isModelTierReady,
     enableImageGenerations,
     enableImageMaterialization = false,
+    blobMediaPreference,
+    imageGenerationPreference,
+    scaffoldSelectionChangedRef,
     enableThinking,
     designThemePreset,
     systemPrompt,
@@ -144,9 +147,12 @@ export function useSendMessage(
 
       const orderScope = `${appProjectId ?? "project"}:${chatId}`;
       const orderControls = { selectedModelTier, enableImageGenerations, enableImageMaterialization, enableThinking,
-        systemPrompt, designThemePreset, themeColors, scaffoldMode, scaffoldId, buildMethod, promptHandoffId, promptAssistModel };
-      restorePendingBuildChoices(orderScope, messageText, options, orderControls,
-        appProjectId ? { scope: `${appProjectId}:new`, chatId } : undefined);
+        systemPrompt: systemPrompt?.trim() || undefined, designThemePreset, themeColors, scaffoldMode, scaffoldId, buildMethod, promptHandoffId, promptAssistModel,
+        ...(blobMediaPreference !== undefined && { blobMediaPreference }),
+        ...(imageGenerationPreference !== undefined && { imageGenerationPreference }) };
+      const recovery = restorePendingBuildChoices(orderScope, messageText, options, orderControls,
+        appProjectId ? { scope: `${appProjectId}:new`, chatId } : undefined,
+        { projectId: appProjectId, chatId, scaffoldSelectionChanged: scaffoldSelectionChangedRef?.current, versionSelection: userVersionSelection });
 
       const now = Date.now();
       const createdAt = new Date(now).toISOString();
@@ -453,9 +459,12 @@ export function useSendMessage(
         startStreamSafetyTimer(STREAM_SAFETY_TIMEOUT_DEFAULT_MS);
 
         const streamRequestStartedAt = Date.now();
-        const intent = buildRequestIntent(messageText, { options, ...orderControls, buildIntent: effectiveBuildIntent });
-        let order = pendingBuildRequest(orderScope, intent, `${engineChatBaseUrl(chatId)}/stream`, requestBody,
-          appProjectId ? { scope: `${appProjectId}:new`, chatId } : undefined, userVersionSelection);
+        const recoveredIntent = recovery && buildRequestIntent(messageText, { options, ...recovery.controls, buildIntent: effectiveBuildIntent });
+        const reconnect = recovery && recoveredIntent === recovery.order.intent && isBuildRequestPending(recovery.order.scope, recovery.order.id) ? recovery : undefined;
+        const intent = reconnect ? reconnect.order.intent : buildRequestIntent(messageText, { options, ...orderControls, buildIntent: effectiveBuildIntent });
+        let order = pendingBuildRequest(reconnect ? reconnect.order.scope : orderScope, intent,
+          `${engineChatBaseUrl(chatId)}/stream`, requestBody,
+          !reconnect && appProjectId ? { scope: `${appProjectId}:new`, chatId } : undefined, userVersionSelection);
         pendingOrder = order;
         let response = await fetch(order.url, {
           method: "POST",
@@ -846,6 +855,9 @@ export function useSendMessage(
       createNewChat,
       enableImageGenerations,
       enableImageMaterialization,
+      blobMediaPreference,
+      imageGenerationPreference,
+      scaffoldSelectionChangedRef,
       enableThinking,
       designThemePreset,
       systemPrompt,

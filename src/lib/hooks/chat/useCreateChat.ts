@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { bindPendingBuildChat, buildRequestIntent, ConfirmedBuildFailure, finishBuildRequest, isDefiniteBuildRejection, pendingBuildRequest, followReplayedBuildRequest, restorePendingBuildChoices } from "./build-request";
+import { bindPendingBuildChat, buildRequestIntent, ConfirmedBuildFailure, finishBuildRequest, isBuildRequestPending, isDefiniteBuildRejection, pendingBuildRequest, followReplayedBuildRequest, restorePendingBuildChoices } from "./build-request";
 import { toast } from "sonner";
 import {
   buildInitBuildChoicesInstructions,
@@ -68,6 +68,9 @@ export function useCreateChat(
     selectedModelTier,
     enableImageGenerations,
     enableImageMaterialization = false,
+    blobMediaPreference,
+    imageGenerationPreference,
+    scaffoldSelectionChangedRef,
     enableThinking,
     chatPrivacy,
     designThemePreset,
@@ -136,8 +139,11 @@ export function useCreateChat(
       const baseScaffoldId = options.scaffoldIdOverride ?? scaffoldId;
       const orderScope = `${appProjectId ?? linkedProjectId ?? "new-chat"}:new`;
       const orderControls = { selectedModelTier, enableImageGenerations, enableImageMaterialization, enableThinking,
-        systemPrompt: baseSystemPrompt, designThemePreset, themeColors, scaffoldMode, scaffoldId, buildMethod, promptHandoffId, promptAssistModel };
-      restorePendingBuildChoices(orderScope, initialMessage, options, orderControls);
+        systemPrompt: baseSystemPrompt?.trim() || undefined, designThemePreset, themeColors, scaffoldMode, scaffoldId, buildMethod, promptHandoffId, promptAssistModel,
+        ...(blobMediaPreference !== undefined && { blobMediaPreference }),
+        ...(imageGenerationPreference !== undefined && { imageGenerationPreference }) };
+      const recovery = restorePendingBuildChoices(orderScope, initialMessage, options, orderControls, undefined,
+        { projectId: appProjectId, scaffoldSelectionChanged: scaffoldSelectionChangedRef?.current });
 
       // Byggval (init controls): strukturerade signaler för denna skapning,
       // lästa från den delade storen (samma källa som panelens UI-state).
@@ -610,7 +616,9 @@ export function useCreateChat(
         streamAbortRef.current = streamController;
         startStreamSafetyTimer(STREAM_SAFETY_TIMEOUT_DEFAULT_MS);
 
-        const intent = buildRequestIntent(initialMessage, { options, ...orderControls, buildIntent: effectiveBuildIntent });
+        const recoveredIntent = recovery && buildRequestIntent(initialMessage, { options, ...recovery.controls, buildIntent: effectiveBuildIntent });
+        const intent = recovery && recoveredIntent === recovery.order.intent && isBuildRequestPending(recovery.order.scope, recovery.order.id)
+          ? recovery.order.intent : buildRequestIntent(initialMessage, { options, ...orderControls, buildIntent: effectiveBuildIntent });
         const order = pendingBuildRequest(orderScope, intent, `${ENGINE_CHATS_API_PREFIX}/stream`, requestBody);
         pendingOrder = order;
         const response = await fetch(order.url, {
@@ -832,6 +840,9 @@ export function useCreateChat(
       selectedModelTier,
       enableImageGenerations,
       enableImageMaterialization,
+      blobMediaPreference,
+      imageGenerationPreference,
+      scaffoldSelectionChangedRef,
       enableThinking,
       designThemePreset,
       systemPrompt,

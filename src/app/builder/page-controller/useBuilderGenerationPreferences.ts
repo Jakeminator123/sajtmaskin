@@ -18,6 +18,7 @@ import {
 import { consumeFirstBuildFromWelcome } from "@/lib/builder/welcome-composer-bridge";
 import { useLocalStorageBooleanSync } from "@/lib/hooks/useLocalStorageSync";
 import type { ModelTier } from "@/lib/validations/chat-schemas";
+import type { ScaffoldMode } from "@/lib/gen/scaffolds/types";
 import { readPendingBuildDesignTheme } from "@/lib/hooks/chat/build-request";
 
 type Params = {
@@ -35,6 +36,8 @@ type Params = {
   setEnableBlobMedia: Dispatch<SetStateAction<boolean>>;
   designTheme: DesignTheme;
   setDesignTheme: Dispatch<SetStateAction<DesignTheme>>;
+  setScaffoldMode?: Dispatch<SetStateAction<ScaffoldMode>>;
+  setScaffoldId?: Dispatch<SetStateAction<string | null>>;
 };
 
 /** Legacy global key. Read never again; removed on mount. */
@@ -65,6 +68,8 @@ export function useBuilderGenerationPreferences({
   setEnableBlobMedia,
   designTheme,
   setDesignTheme,
+  setScaffoldMode,
+  setScaffoldId,
 }: Params) {
   // Legacy localStorage cleanup
   useEffect(() => {
@@ -188,6 +193,15 @@ export function useBuilderGenerationPreferences({
   const themeProjectIdRef = useRef(appProjectId);
   const recoveredThemeScopeRef = useRef<string | null>(null);
   const customerThemeChangeRef = useRef<{ chatId: string | null; projectId: string | null | undefined } | null>(null);
+  const scaffoldSelectionChangedRef = useRef(false);
+  const setCustomerScaffoldMode = useCallback<Dispatch<SetStateAction<ScaffoldMode>>>((value) => {
+    scaffoldSelectionChangedRef.current = true;
+    setScaffoldMode?.(value);
+  }, [setScaffoldMode]);
+  const setCustomerScaffoldId = useCallback<Dispatch<SetStateAction<string | null>>>((value) => {
+    scaffoldSelectionChangedRef.current = true;
+    setScaffoldId?.(value);
+  }, [setScaffoldId]);
   const setCustomerDesignTheme = useCallback<Dispatch<SetStateAction<DesignTheme>>>((value) => {
     customerThemeChangeRef.current = { chatId, projectId: appProjectId };
     setDesignTheme(value);
@@ -198,7 +212,10 @@ export function useBuilderGenerationPreferences({
     themeChatIdRef.current = chatId;
     themeProjectIdRef.current = appProjectId;
     const projectChanged = Boolean(previousProject && appProjectId && previousProject !== appProjectId);
-    if ((previous && previous !== chatId) || projectChanged) customerThemeChangeRef.current = null;
+    if ((previous && previous !== chatId) || projectChanged) {
+      customerThemeChangeRef.current = null;
+      scaffoldSelectionChangedRef.current = false;
+    }
     if (!chatId) { recoveredThemeScopeRef.current = null; return; }
     const scope = JSON.stringify([appProjectId ?? null, chatId]);
     if (previous === chatId && recoveredThemeScopeRef.current === scope) return;
@@ -242,5 +259,5 @@ export function useBuilderGenerationPreferences({
     const scope = generationSettingsScope.current;
     return !chatId || (scope?.chatId === chatId && !scope.awaitingServerTier && !scope.applying);
   }, [chatId]);
-  return { isModelTierReady, setCustomerDesignTheme };
+  return { isModelTierReady, setCustomerDesignTheme, setCustomerScaffoldMode, setCustomerScaffoldId, scaffoldSelectionChangedRef };
 }

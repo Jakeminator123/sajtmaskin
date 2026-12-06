@@ -316,6 +316,10 @@ export type ChatMessagingParams = {
   isModelTierReady?: () => boolean;
   enableImageGenerations: boolean;
   enableImageMaterialization?: boolean;
+  /** Raw customer preference, before asynchronous server feature flags. */
+  blobMediaPreference?: boolean;
+  imageGenerationPreference?: boolean;
+  scaffoldSelectionChangedRef?: MutableRefObject<boolean>;
   enableThinking: boolean;
   chatPrivacy?: "private" | "unlisted";
   /** Internal Sajtmaskin theme preset used to derive theme colors. */

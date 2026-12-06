@@ -3,8 +3,15 @@ import type { ChatMessage } from "@/lib/builder/types";
 import { pollBackoffDelayMs } from "@/lib/hooks/poll-backoff";
 import { getCurrentInitBuildChoices, restoreSubmittedInitBuildChoices, storedInitBuildChoicesSchema } from "@/lib/builder/init-build-choices";
 import { normalizeDesignTheme, type DesignTheme } from "@/lib/builder/theme-presets";
+import { DEFAULT_SCAFFOLD_ID, DEFAULT_SCAFFOLD_MODE } from "@/lib/builder/defaults";
 
 export type UserVersionSelection = { id: string; versionId: string };
+export type BuildControlRecoveryContext = {
+  projectId?: string | null;
+  chatId?: string | null;
+  scaffoldSelectionChanged?: boolean;
+  versionSelection?: UserVersionSelection;
+};
 type PendingBuildRequest = { id: string; scope: string; intent: string; url: string; body: Record<string, unknown>; chatId?: string; pageInstance?: string; versionSelectionId?: string };
 const pageInstance = crypto.randomUUID();
 const memory = new Map<string, PendingBuildRequest>();
@@ -160,28 +167,77 @@ function matchesSubmittedInputs(saved: PendingBuildRequest, message: string, opt
   return !Object.entries(controls).some(([key, value]) => normalizedJson(normalize(input[key])) !== normalizedJson(normalize(value)));
 }
 
-/** Recover lost in-memory choices before brief preparation or construction of a retry body. */
-export function restorePendingBuildChoices(scope: string, message: string, options: unknown, controls: Record<string, unknown>, resumeInit?: { scope: string; chatId: string }) {
-  const initial = resumeInit ? read(resumeInit.scope) : undefined;
-  const saved = initial?.chatId === resumeInit?.chatId && initial ? initial : read(scope);
-  if (!saved || saved.pageInstance === pageInstance) return;
-  try {
-    if (!matchesSubmittedInputs(saved, message, options, controls)) return;
-    const choices = JSON.parse(saved.intent)[2];
-    if (restoreSubmittedInitBuildChoices(choices)) write({ ...saved, pageInstance });
-  } catch { /* Malformed local snapshots are not applied to current controls. */ }
+/** Recover only a validated submitted request; its original body remains immutable. */
+export function restorePendingBuildChoices(scope: string, message: string, options: unknown, controls: Record<string, unknown>, resumeInit?: { scope: string; chatId: string }, context: BuildControlRecoveryContext = {}) {
+  const projectId = context.projectId ?? scope.slice(0, scope.lastIndexOf(":"));
+  const chatId = context.chatId ?? resumeInit?.chatId ?? (scope.endsWith(":new") ? null : scope.slice(scope.lastIndexOf(":") + 1));
+  // The pending follow-up is more specific than an older bound init. Only a
+  // matching message/options pair can select either receipt.
+  for (const candidateScope of [scope, ...(resumeInit && resumeInit.scope !== scope ? [resumeInit.scope] : [])]) {
+    const saved = readForRecovery(candidateScope) as PendingBuildRequest | undefined;
+    try {
+      const initial = candidateScope.endsWith(":new");
+      const url = initial ? `${ENGINE_CHATS_API_PREFIX}/stream` : `${engineChatBaseUrl(chatId!)}/stream`;
+      if (!saved || saved.scope !== candidateScope || saved.url !== url ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(saved.id) ||
+          (initial && chatId && saved.chatId !== chatId) || typeof saved.body?.message !== "string") continue;
+      const bodyMeta = saved.body.meta as Record<string, unknown> | undefined;
+      if (bodyMeta?.appProjectId != null && bodyMeta.appProjectId !== projectId) continue;
+      const original = typeof bodyMeta?.promptOriginal === "string" ? bodyMeta.promptOriginal : saved.body.message;
+      const intent = JSON.parse(saved.intent);
+      if (!Array.isArray(intent) || intent.length !== 3 || intent[0] !== message.trim() ||
+          original.trim() !== intent[0] || !intent[1] || typeof intent[1] !== "object" || Array.isArray(intent[1])) continue;
+      const storedChoices = storedInitBuildChoicesSchema.safeParse(intent[2]);
+      if (!storedChoices.success || normalizedJson(storedChoices.data) !== normalizedJson(intent[2])) continue;
+      const selection = context.versionSelection;
+      if (selection && saved.versionSelectionId !== selection.id && bodyMeta?.engineBaseVersionId !== selection.versionId) continue;
+      const input = intent[1] as Record<string, unknown>;
+      const recovered = { ...controls };
+      const reloaded = saved.pageInstance !== pageInstance;
+      // The request and per-chat instruction owner both trim this field. Keep
+      // older raw intent strings only when their actual instruction is equal.
+      const instructionText = (value: unknown) => typeof value === "string" ? value.trim() : value == null ? "" : value;
+      if (instructionText(input.systemPrompt) === instructionText(controls.systemPrompt)) {
+        if (Object.hasOwn(input, "systemPrompt")) recovered.systemPrompt = input.systemPrompt;
+        else delete recovered.systemPrompt;
+      }
+      if (reloaded && recovered.promptHandoffId == null && typeof input.promptHandoffId === "string") {
+        recovered.promptHandoffId = input.promptHandoffId;
+      }
+      if (reloaded && !context.scaffoldSelectionChanged && controls.scaffoldMode === DEFAULT_SCAFFOLD_MODE &&
+          controls.scaffoldId == null && ["auto", "manual", "off"].includes(String(input.scaffoldMode)) &&
+          (input.scaffoldId == null || typeof input.scaffoldId === "string")) {
+        recovered.scaffoldMode = input.scaffoldMode;
+        recovered.scaffoldId = input.scaffoldId ?? DEFAULT_SCAFFOLD_ID;
+      }
+      let customerPreferenceChanged = false;
+      for (const [effective, raw] of [
+        ["enableImageMaterialization", "blobMediaPreference"],
+        ["enableImageGenerations", "imageGenerationPreference"],
+      ]) {
+        const preference = controls[raw];
+        if (typeof preference !== "boolean") continue;
+        // A legacy true effective value proves the preference was enabled;
+        // a legacy false value is deliberately ambiguous.
+        const submittedPreference = typeof input[raw] === "boolean" ? input[raw] : input[effective] === true ? true : undefined;
+        if (submittedPreference !== undefined && submittedPreference !== preference) { customerPreferenceChanged = true; break; }
+        if (reloaded && submittedPreference === preference) recovered[effective] = input[effective];
+        if (input[raw] === undefined) delete recovered[raw];
+      }
+      if (customerPreferenceChanged) continue;
+      if (!matchesSubmittedInputs(saved, message, options, recovered)) continue;
+      if (reloaded) restoreSubmittedInitBuildChoices(storedChoices.data);
+      if (normalizedJson(storedChoices.data) !== normalizedJson(getCurrentInitBuildChoices())) continue;
+      // Keep the receipt's page of origin. Later retries on this same reloaded
+      // page still need to distinguish lost inputs from explicit new choices.
+      return { order: saved, controls: recovered };
+    } catch { /* Malformed local snapshots cannot restore an order. */ }
+  }
 }
 
 /** Read-only check before the separate paid initial-brief endpoint is called. */
-export function pendingInitialBuild(scope: string, message: string, options: unknown, controls: Record<string, unknown>) {
-  restorePendingBuildChoices(scope, message, options, controls);
-  const saved = read(scope);
-  if (!saved) return null;
-  try {
-    const choices = JSON.parse(saved.intent)[2];
-    if (!matchesSubmittedInputs(saved, message, options, controls) || normalizedJson(choices) !== normalizedJson(getCurrentInitBuildChoices())) return null;
-    return saved;
-  } catch { return null; }
+export function pendingInitialBuild(scope: string, message: string, options: unknown, controls: Record<string, unknown>, context?: BuildControlRecoveryContext) {
+  return restorePendingBuildChoices(scope, message, options, controls, undefined, context)?.order ?? null;
 }
 
 export async function readReplayedBuildChat(chatId: string, signal: AbortSignal): Promise<ChatMessage[]> {
