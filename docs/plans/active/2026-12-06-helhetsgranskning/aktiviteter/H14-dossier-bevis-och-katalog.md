@@ -8,26 +8,29 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Insats | M |
 | Påverkan (1-5) | 4 |
 | Gäller | Dossierkatalogen, freshness-skriptet och `dossier-acceptance.yml` |
-| Ägarbeslut | Liveprov kräver ägarens testkonton (beslut D1). Workflow-ändringar är CI-behörighet: registrerat ägarbeslut på PR:en. Parkering av grupp IV kräver beslut D2. |
+| Ägarbeslut | Liveprov kräver ägarens testkonton (beslut D1). Workflow-ändringar är CI-behörighet: registrerat ägarbeslut på PR:en. Borttagningen av `playable-piano` är beslutad (D2). Parkering av övriga fem i grupp IV är ett förslag som väntar på ägarens OK (D2). Grupp III parkeras inte utan nytt ägarbeslut. |
 
 ## Ägarbeslut 2026-12-06
 
-- **`playable-piano` tas bort.** Den var en genererad 3D-sak som felaktigt blev
-  en dossier och är inte bunden till någon kund.
-- **Leverantörskonton:** kunden äger sina egna produktionskonton och nycklar
-  (Resend, Stripe, Cal.com, Upstash). Sajtmaskin håller en uppsättning
+- **`playable-piano` tas bort (D2).** Ägarens ord: «playable-piano är en
+  felaktig dossier. Det är bara en genererad 3d-grej som felaktigt blev en
+  dossier».
+- **Leverantörskonton (D1).** Ägarens ord: «Detta får du sätta en bra standard
+  för». Standardval (orkestratorn): kunden äger sina egna produktionskonton och
+  nycklar (Resend, Stripe, Cal.com, Upstash). Sajtmaskin håller en uppsättning
   testkonton enbart för liveprov, i en GitHub Environment som bara
   provjobbet når. Ägaren skapar kontona; agenten kan inte registrera dem.
 
 ## Mål
 
-De sex affärskritiska dossiererna ska ha ett aktuellt liveprov, beviset ska bli ogiltigt när koden ändras, och katalogen ska krympa från 41 till cirka 30.
+De sex affärskritiska dossiererna ska ha ett aktuellt liveprov, beviset ska bli ogiltigt när koden ändras, och katalogen ska krympa från 41 till 32 (om ägaren godkänner parkeringen av grupp IV).
 
 ## Klart när
 
 - Freshness räknar en dossier som ändrad efter prov när innehållets hash skiljer sig.
 - Veckokörningen failar bara på grupp I; byggsignalen är skild från freshness-larmet.
 - Grupp I har en bevispost med datum, commit och nivå (build, demo, live).
+- D1 och D2 har var sin rad i `docs/decisions/README.md`, tillagd i den PR som genomför beslutet.
 
 ## Åtgärder
 
@@ -35,7 +38,7 @@ De sex affärskritiska dossiererna ska ha ett aktuellt liveprov, beviset ska bli
 
 - **Insats:** S. **Påverkan:** 4.
 - **Varför:** Datumet överlever kodändringar (SM-028), och 13 nya manifest blir accepterade bara genom att fältet saknas.
-- **Hur:** I scripts/dossiers/check-verification-freshness.mjs: räkna en sha256 över manifestet (utom lastVerified och verificationStatus) och över files[]. Jämför med ett nytt fält, verifiedContentHash, eller med data/dossiers/_evidence/<id>.json som innehåller {date, commit, hash, nivåer: build/demo/live, runUrl}. Avvikelse ger 'changed-after-verification'. I validate-all.ts: kräv verificationStatus och neka 'accepted' utan bevispost. Sätt de 17 dossiers som skapades i december till unverified tills de är provade. Uppdatera dossier.schema.json och dossier-system.md och kör dossiers:capability-map:write.
+- **Hur:** I scripts/dossiers/check-verification-freshness.mjs: räkna en sha256 över manifestet (utom lastVerified och verificationStatus) och över files[]. Jämför med ett nytt fält, verifiedContentHash, eller med data/dossiers/_evidence/<id>.json som innehåller {date, commit, hash, nivåer: build/demo/live, runUrl}. Avvikelse ger 'changed-after-verification'. I validate-all.ts: kräv verificationStatus och neka 'accepted' utan bevispost. Sätt i samma PR verificationStatus till unverified på alla dossiers som saknar bevispost: de 17 som skapades i december och de 16 som i dag är accepted eller saknar fältet (bland dem dashboard-charts, openai-chat, maplibre-map och gallery-lightbox). Skapa inga bevisposter här. En bevispost (_evidence/<id>.json) får bara skrivas efter ett faktiskt prov enligt åtgärd 6 och dossier-system.md:698-711, med runUrl eller länk till provet (dossier-system.md:698: 'Do not bump lastVerified just to make CI green'). Uppdatera dossier.schema.json och dossier-system.md och kör dossiers:capability-map:write.
 - **Risk:** Freshness blir rödare på kort sikt, vilket är ärligt.
 
 ### 2. Skilj freshness-larmet från byggsignalen i veckokörningen
@@ -57,30 +60,30 @@ De sex affärskritiska dossiererna ska ha ett aktuellt liveprov, beviset ska bli
 
 - **Insats:** M. **Påverkan:** 4.
 - **Varför:** Leverantörernas API:er och SDK:er ändras; ett engångsprov åldras. Det kostar lite: veckokörningen tar i dag cirka 22 minuter totalt.
-- **Hur:** Ett nytt jobb, provider-live, i dossier-acceptance.yml (eller en egen workflow) i en GitHub Environment med testnycklar som bara det jobbet når. Det körs månatligt, manuellt och vid promote när grupp I-filer har ändrats. Jobbet ska: skapa en Stripe-checkout-session i testläge och kontrollera mode=payment; skicka ett mejl via Resend med testnyckel; GET mot Cal.com-test-eventet och kontrollera att embeden visar tider; göra INCR/GET mot Upstash. Resultatet skrivs till bevisposten från åtgärd 2. Ett hoppat prov får aldrig räknas som grönt (dossier-system.md:734).
+- **Hur:** Ett nytt jobb, provider-live, i dossier-acceptance.yml (eller en egen workflow) i en GitHub Environment med testnycklar som bara det jobbet når. Environment och hemligheter skapas av ägaren (ägaruppgift i masterplanen); agenten skapar inga hemligheter. Det körs månatligt, manuellt och vid promote när grupp I-filer har ändrats. Jobbet ska: skapa en Stripe-checkout-session i testläge och kontrollera mode=payment; skicka ett mejl via Resend med testnyckel; GET mot Cal.com-test-eventet och kontrollera att embeden visar tider; göra INCR/GET mot Upstash. Resultatet skrivs till bevisposten från åtgärd 1. Ett hoppat prov får aldrig räknas som grönt (dossier-system.md:734).
 - **Beror på:** Prova grupp I live en gång och spara beviset
 - **Risk:** Hemligheter i CI. Använd bara testnycklar, aldrig på PR från forkar, och sätt persist-credentials false.
 
-### 5. Parkera grupp IV och slå ihop grupp III
+### 5. Ta bort playable-piano, parkera grupp IV efter ägarens OK och slå ihop grupp III
 
 - **Insats:** M. **Påverkan:** 2.
 - **Varför:** Katalogen har gått från 23 till 41 dossiers på fyra månader. Provtiden ska gå till grupp I.
-- **Hur:** Följ prejudikaten #831, #832, #833, #835 och #1266. Ta bort cmdk-command-palette, interactive-game-loop, matter-physics-2d, scroll-story-orchestrator och xyflow-spatial-canvas (playable-piano bara efter ägarbeslut). Slå ihop animated-logo-lottie och -rive med svg-dossiern. Gör three-fiber-physics till ett avsnitt i three-fiber-canvas. Parkera supabase-auth och vercel-analytics (osynlig för sajtägaren enligt visitor-counter-noterna). Gå igenom capability, defaultForCapability, envVars, beroenden, capability-map, dep-completer-pins och vokabulären enligt dossier-rules. Mät först hur ofta varje dossier faktiskt väljs, via källkvittot (finalize-prompts.ts:448) i produktionsdata.
+- **Hur:** Följ prejudikaten #831, #832, #833, #835 och #1266. Ta bort playable-piano (ägarbeslut D2 2026-12-06). Valfrekvensen per dossier ur produktionens källkvitton (finalize-prompts.ts:448) levereras av ägaren (ägaruppgift i masterplanen); agenten läser inte produktionsdata. Parkera cmdk-command-palette, interactive-game-loop, matter-physics-2d, scroll-story-orchestrator och xyflow-spatial-canvas först efter mätningen och ägarens OK (D2 är öppen för dem). Slå ihop animated-logo-lottie och -rive med svg-dossiern. Gör three-fiber-physics till ett avsnitt i three-fiber-canvas. Förenkla supabase-auth och vercel-analytics, men parkera dem inte: vercel-analytics är uttryckligt syskon enligt ägarbeslutet 2026-09-02 (data/dossiers/hard/visitor-counter/manifest.json:88), och parkering kräver ett nytt ägarbeslut, registrerat som D-rad i masterplanen. Gå igenom capability, defaultForCapability, envVars, beroenden, capability-map, dep-completer-pins och vokabulären enligt dossier-rules.
 - **Risk:** Ett äldre kundprojekt som använder en parkerad dossier måste fortfarande kunna återställas. Kontrollera dep-completer-testerna för parkerade SDK:er.
 
 ### 6. Prova grupp I live en gång och spara beviset
 
 - **Insats:** M. **Påverkan:** 5.
-- **Varför:** 0/11 hard har giltigt prov. Kontakt/offert, bokning och betalning är det kunden betalar för, och #1941 skickar fler beställningar till Resend.
+- **Varför:** 10/11 hard saknar giltigt prov, och openai-chat blir för gammal 2026-12-10. Kontakt/offert, bokning och betalning är det kunden betalar för, och #1941 skickar fler beställningar till Resend.
 - **Hur:** Ägaren skapar testkonton: Stripe i testläge med ett testpris, Resend med testnyckel och testinkorg, Cal.com med en test-event-typ och Upstash på gratisnivån. Kör checklistan i dossier-system.md:698-711 för resend-contact-form, stripe-checkout, calcom-booking och visitor-counter. Materialisera med npm run dossiers:acceptance:materialize, sätt riktiga nycklar lokalt, gör ett riktigt utskick, en bokning och en checkout, och prova fel nyckel. Lägg till maplibre-map och cookie-consent (keyless, nätverkskontroll i webbläsaren). Uppdatera lastVerified och sätt verificationStatus till accepted först när punkterna är gjorda. Länka beviset.
 - **Risk:** Kräver ägarens konton. Inga produktionsnycklar får användas.
 
-### 7. Omverifiera de kommersiella hårda dossiererna live och rätta Next 16-avvikelsen
+### 7. Byt clerk-auth från middleware.ts till proxy.ts (Next 16)
 
-- **Insats:** M. **Påverkan:** 4.
-- **Varför:** Standardvalen för kontakt, bokning, betalning, inloggning och statistik är för gamla eller obekräftade
-- **Hur:** Kör acceptanschecklistan med testkonton för resend-contact-form, calcom-booking, stripe-checkout, clerk-auth och visitor-counter. Byt clerk middleware.ts mot proxy.ts (output-path.ts:16). Uppdatera lastVerified och verificationStatus. Lägg till ett schemalagt livejobb med test-secrets i dossier-acceptance.yml.
-- **Risk:** Kräver konton och secrets som ägaren äger
+- **Insats:** S. **Påverkan:** 2.
+- **Varför:** data/dossiers/hard/clerk-auth/components/middleware.ts är deprecated i Next 16 (se fyndet "clerk-auth levererar middleware.ts").
+- **Hur:** Byt middleware.ts mot proxy.ts och lägg till proxy.ts bland rotfilerna i output-path.ts:16. Kontrollera med det nyckellösa bygget. clerk-auth ligger i grupp II, så inget liveprov och inget Clerk-konto ingår här. Liveprovet av grupp I görs i åtgärd 6 och schemaläggs i åtgärd 4.
+- **Risk:** Låg. Ingen leverantörsnyckel behövs.
 
 ## Fynd och bevis
 
@@ -90,7 +93,7 @@ De sex affärskritiska dossiererna ska ha ett aktuellt liveprov, beviset ska bli
 - **Bevis:** Källa: manifest.json för alla 41 dossiers plus freshness-körning vid HEAD. B = keyless-bygge i promote-körning 47612804911 (2026-12-06). St = bara schemakontroll (inga filer). C = Chrome-prov enligt manifestets notes. född = datumet är samma som dossierns skapande. HARD: calcom-booking booking|08-24 UNVERIFIED|B+demoprov|NEXT_PUBLIC_CALCOM_LINK (Cal.com-konto)|ingen livebokning; tid≠bord|I · resend-contact-form contact-form|04-21 STALE|B|RESEND_API_KEY, EMAIL_FROM (verifierad domän), CONTACT_EMAIL_TO|inget spamskydd, ingen bilaga|I · stripe-checkout payments|04-20 STALE|B|STRIPE_SECRET_KEY + price-id|engångsköp, ingen webhook|I · visitor-counter analytics(default)|09-02 UNVERIFIED|B|UPSTASH_REDIS_REST_URL/TOKEN (Upstash)|I · clerk-auth auth|04-21 STALE|B|CLERK_SECRET_KEY, PUBLISHABLE|II · mailchimp-newsletter|04-21 STALE|B|MAILCHIMP_API_KEY, AUDIENCE_ID|II · openai-chat|08-11 ok, 3 dagar kvar|B|OPENAI_API_KEY|II · postgres-drizzle database|04-17 UNVERIFIED|B|DATABASE_URL|II · vercel-blob-media|09-02 UNVERIFIED|B+enhetstest|BLOB_READ_WRITE_TOKEN|II · supabase-auth (ej default)|07-08 STALE|B|SUPABASE_URL/ANON|III · vercel-analytics (ej default)|04-21 STALE|B|inga nycklar|osynlig för sajtägaren|III. SOFT (inga nycklar): maplibre-map|08-24 ok|B|OpenFreeMap; kräver lat/lng|I · cookie-consent|12-03 (född 12-05)|B|I · gallery-lightbox|06-25, 16 dagar kvar|II · embla-carousel|04-21 STALE|II · before-after-slider, content-comparison, data-table, markdown-content, motion-reveal, qr-code, reading-progress, theme-toggle|12-02/03 född|B|II · local-text-draft, password-requirements, product-comparison, record-csv-export|12-01 'accepted' född|B|II · dashboard-charts|12-03 accepted (flyttad från 08-24)|B|II · local-site-search|07-22|B|II · native-video-embed|11-27 UNVERIFIED|St|II · animated-logo-svg|12-03 (född 12-05)|II · animated-logo-lottie/rive|12-03 (född 12-05)|kräver egen fil|III · three-fiber-canvas|04-22 STALE|B|III · three-fiber-physics|04-30 STALE|St|III · cmdk-command-palette|04-21 STALE|IV · interactive-game-loop|05-01 STALE|St|IV · matter-physics-2d, scroll-story-orchestrator, xyflow-spatial-canvas|09-02 UNVERIFIED|B+C|IV · playable-piano|12-02 född|IV/ägarfråga. Summa: I=6, II=23, III=6, IV=6.
 - **Scenario:** Utan en sådan översikt behandlas alla 41 som lika levererbara. Kunden kan få en karusell som provats lika lite som betalningen. Ägaren ser inte att de 6 affärskritiska saknar liveprov.
 
-### Ingen av de 11 hard-dossiererna har ett aktuellt, godkänt prov, och ingen leverantörskoppling har provats live
+### 10 av 11 hard-dossierer saknar ett aktuellt, godkänt prov (openai-chat blir för gammal 2026-12-10), och ingen leverantörskoppling har provats live
 
 - **Allvar:** medel efter motgranskning (delvis). **Typ:** lucka.
 - **Bevis:** Freshness vid HEAD: hard = 0 current, 1 due soon (openai-chat 3 dagar), 6 stale, 4 unverified. docs/contracts/dossier-system.md:698-711: checklistans punkt 3 kräver ett riktigt flöde mot testkonto hos leverantören. Raderna 732-735: 'This is build acceptance, not proof that ... Stripe checkout ... actually completed ... stays explicit until the repository has isolated sandbox accounts'. package.json saknar skript för liveprov (dossiers:* = curate/validate/check/materialize).

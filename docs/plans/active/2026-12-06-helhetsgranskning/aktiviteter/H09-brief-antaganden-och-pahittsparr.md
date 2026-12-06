@@ -8,16 +8,16 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Insats | M |
 | Påverkan (1-5) | 4 |
 | Gäller | Preview (#1938). Blockerar promote av #1938. |
-| Ägarbeslut | Standardval: påhittspärren gäller oberoende av ordgränsen; expansionsgränsen höjs från 30 till cirka 80 ord. |
+| Ägarbeslut | Standardval: påhittspärren gäller oberoende av ordgränsen; expansionsgränsen höjs från 30 till cirka 80 ord; kontrollen i åtgärd 2 är rådgivande i första steget. Synligt märkta exempel är tillåtna enligt beslutet 2026-11-20. |
 
 ## Mål
 
-Kunden ska se vilka antaganden briefen gjorde, och påhittade telefonnummer, adresser och priser ska fångas deterministiskt.
+Kunden ska se vilka antaganden briefen gjorde, och omärkta påhittade telefonnummer och e-postadresser ska fångas deterministiskt. Synligt märkta exempel är tillåtna enligt beslutet 2026-11-20 (#1757, docs/decisions/README.md, config/prompt-core/04-coding-direction.md:9). Omärkta påhittade adresser och priser fångas tills vidare bara av promptspärren i åtgärd 3; synligt märkta exempel är fortsatt tillåtna.
 
 ## Klart när
 
 - Antagandena visas för en vanlig kund i byggloggen eller på ett kort, inte bara i admins arbetslogg.
-- En deterministisk kontroll flaggar telefon, e-post och adress i genererade filer som inte finns i beställningen eller i bekräftade företagsuppgifter.
+- En rådgivande deterministisk kontroll flaggar telefon och e-post i genererade filer som inte finns i beställningen eller i bekräftade företagsuppgifter och som saknar synlig exempelmärkning intill värdet. Märkta exempel flaggas inte. Påhittade gatuadresser fångas tills vidare bara av promptspärren i åtgärd 3.
 - En kort order med bilaga expanderas inte.
 
 ## Åtgärder
@@ -33,14 +33,14 @@ Kunden ska se vilka antaganden briefen gjorde, och påhittade telefonnummer, adr
 
 - **Insats:** S. **Påverkan:** 4.
 - **Varför:** I dag stoppar bara prompttext påhittade e-postadresser och telefonnummer i publicerad sajt.
-- **Hur:** Lägg till en kontroll i verifier-pass.ts bredvid checkNavigationPlaceholderActions. Den samlar phoneLiterals och emailLiterals ur genererade filer och jämför med ordern, Företagsuppgifter och inläst sajt. Den flaggar okända värden och example.com som blockerande id, till exempel 'unconfirmed-contact-fact'. Återanvänd normalizeTelephone.
-- **Risk:** Kontrollen får inte flagga kundens egna värden. Testa mot protectedContacts-fallen i customer-render-evidence.test.ts.
+- **Hur:** Lägg till en kontroll i verifier-pass.ts bredvid checkNavigationPlaceholderActions. Den samlar phoneLiterals och emailLiterals ur genererade filer och jämför med ordern, Företagsuppgifter och inläst sajt. Den flaggar okända värden utan synlig exempelmärkning ('Exempel…' intill värdet, enligt 04-coding-direction.md:9) samt example.com, som ett rådgivande fynd i quality-listan och inte blocking (applyVerifierSeverityMapping i verifier-pass.ts), till exempel id 'unlabeled-contact-fact'. Märkta exempel passerar. Ska kontrollen blockera, eller ska även märkta exempel stoppas, krävs först ett nytt ägarbeslut som ersätter raden 2026-11-20 i docs/decisions/README.md. Återanvänd normalizeTelephone.
+- **Risk:** Kontrollen får inte flagga kundens egna värden. Testa mot protectedContacts-fallen i customer-render-evidence.test.ts, och testa att ett märkt exempelnummer inte flaggas.
 
 ### 3. Gör påhittspärren oberoende av 30-ordsgränsen och höj gränsen
 
 - **Insats:** S. **Påverkan:** 4.
 - **Varför:** Realistiska tvåmeningsorder och restaurang-, salong- och klinikbyggen saknar idag regeln mot påhittade uppgifter.
-- **Hur:** Flytta raden 'Never invent names, addresses, phone…' från BRIEF_EXPANSION_GUIDANCE till BRIEF_SYSTEM_PROMPT (site-brief-generation.ts:492-508). Lägg en alltid aktiv rad i codegen-blocket. Lägg till 'only when confirmed' i domänhintarna för restaurant, hotel, spa-salon och clinic i guidance-resolvers.ts:262-286. Höj SHORT_BRIEF_MAX_WORDS till omkring 80 i prompt-strength.ts och höj BRIEF_EXPANSION_VERSION.
+- **Hur:** Flytta raden 'Never invent names, addresses, phone…' från BRIEF_EXPANSION_GUIDANCE till BRIEF_SYSTEM_PROMPT (site-brief-generation.ts:492-508). Lägg en alltid aktiv rad i codegen-blocket. Raden ska följa exempelregeln i 04-coding-direction.md:9 (märk exempel synligt, presentera aldrig ett påhittat värde som verkligt) och får inte förbjuda märkta exempel. Lägg till 'only when confirmed' i domänhintarna för restaurant, hotel, spa-salon och clinic i guidance-resolvers.ts:262-286. Höj SHORT_BRIEF_MAX_WORDS till omkring 80 i prompt-strength.ts och höj BRIEF_EXPANSION_VERSION.
 - **Risk:** Briefcachen ogiltigförklaras. Eval behövs för att se att längre order inte överexpanderas.
 
 ### 4. Låt briefen veta om bilagor och hoppa över expansion när de finns

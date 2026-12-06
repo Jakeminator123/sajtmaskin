@@ -8,7 +8,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Insats | M |
 | Påverkan (1-5) | 4 |
 | Gäller | Byggmotorn (`src/lib/gen/dossiers`, `sections/dossiers.ts`, `verbatim-policy.ts`) |
-| Ägarbeslut | Rekommenderat alternativ (b). Mjuka dossiers som verktyg (alternativ c) är en ny feature och ligger efter MVP. |
+| Ägarbeslut | Inget ägarbeslut. Orkestratorn rekommenderar alternativ (b), och ägaren bekräftar valet på PR:en innan åtgärd 2 påbörjas. Mjuka dossiers som verktyg (alternativ c) är en ny feature och ligger efter MVP. |
 
 ## Mål
 
@@ -37,11 +37,11 @@ Hårda dossierers filer ska installeras deterministiskt; prompten ska bära kont
 - **Beror på:** Sluta skicka server- och shared-verbatimfiler i prompten
 - **Risk:** Om omkopplingen blir fel finns två formulär. Efterkontrollen fångar det.
 
-### 3. Låt verifieringsstatus synas och styra standardvalet
+### 3. Låt verifieringsstatus synas i Byggblock
 
 - **Insats:** S. **Påverkan:** 3.
 - **Varför:** Obekräftade dossierer väljs i dag tyst som standard
-- **Hur:** Lägg till verificationStatus och freshness i DossierOverviewEntry (dossier-overview.ts:59-90) och visa 'Obekräftad koppling' i Byggblock. Låt pickCapabilityDefault i select.ts:285-300 föredra ett accepterat syskon (gäller analytics) – ägarbeslut.
+- **Hur:** Lägg till verificationStatus och freshness i DossierOverviewEntry (dossier-overview.ts:59-90) och visa 'Obekräftad koppling' i Byggblock. Ändra inte standardvalet för analytics: visitor-counter är standard enligt ägarbeslutet 2026-09-02 (data/dossiers/hard/visitor-counter/manifest.json:88), och det enda syskonet, vercel-analytics, är osynligt för sajtägaren. Blir visitor-counter accepted via liveprovet i H14 åtgärd 6 är frågan löst.
 
 ### 4. Bevis för montering och kontrakt per dossier
 
@@ -85,7 +85,7 @@ Hårda dossierers filer ska installeras deterministiskt; prompten ska bära kont
 ### Urvalsregler för dossierer ligger som handskriven prosa i briefprompten, skilt från manifesten
 
 - **Allvar:** låg, inte motgranskat. **Typ:** lucka.
-- **Bevis:** site-brief-generation.ts:504-505 innehåller ~6k tecken regler per capability, medan id:n härleds ur manifesten (customer-intent-capabilities.ts:31-62) och 'When to use' ligger i instructions.md. Den aktiva planen (00-master-plan.md:88) noterar id:n som saknas i vägledningen.
+- **Bevis:** site-brief-generation.ts:504-505 innehåller ~6k tecken regler per capability, medan id:n härleds ur manifesten (customer-intent-capabilities.ts:31-62) och 'When to use' ligger i instructions.md. Den aktiva [sajtagentplanen](../../2026-12-02-sajtagent-och-byggmotor/00-master-plan.md) (raden "CSV och listorna över capabilities") noterar id:n som saknas i vägledningen.
 - **Scenario:** En ny dossier syns i katalogen men saknar urvalsregel, så briefen nominerar den fel eller aldrig.
 
 ### Mjuka dossierer styrs av ett tungt urvalsmaskineri som #1943-mönstret kan ersätta

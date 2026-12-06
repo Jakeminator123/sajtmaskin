@@ -8,7 +8,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Insats | M |
 | Påverkan (1-5) | 4 |
 | Gäller | Preview (#1941). Embeddings ligger i Blob och delas av miljöerna. |
-| Ägarbeslut | Regenerering av variantembeddings skriver till Blob och körs av ägaren eller med uttryckligt mandat. Bransch som konfiguration (p07 åtgärd 7) är ett arkitekturbeslut och ligger i våg 3. |
+| Ägarbeslut | Regenerering av variantembeddings skriver till Blob och körs av ägaren eller med uttryckligt mandat. Bransch som konfiguration (se fyndet "En ny bransch kräver en kod-PR i minst 7 filer") är ett arkitekturbeslut som väntar på ägaren och ingår inte i någon aktivitet här. |
 
 ## Mål
 
@@ -34,7 +34,7 @@ En hantverkarbeställning ska få en variant som passar branschen, och mallurval
 
 - **Insats:** S. **Påverkan:** 3.
 - **Varför:** Fynd 2: 5 av 41 embeddings är gamla, och CI ser inte det.
-- **Hur:** Kör npm run scaffolds:variant-embeddings -- --require-blob. Spara textSha256 per post i scripts/scaffolds/generate-variant-embeddings.ts och jämför mot aktuell embeddingtext i variant-integrity.test.ts:324.
+- **Hur:** Regenereringen (npm run scaffolds:variant-embeddings -- --require-blob) skriver till Blob som produktionen delar och körs av ägaren (ägaruppgift i masterplanen). Agenten kör den inte. Färskhetskontrollen läggs in i samma PR men får bara varna tills ägaren har regenererat. Spara textSha256 per post i scripts/scaffolds/generate-variant-embeddings.ts och jämför mot aktuell embeddingtext i variant-integrity.test.ts:324.
 - **Risk:** Kräver OPENAI- och Blob-nyckel; kostnaden är försumbar.
 
 ### 3. Rätta tokenkrockarna i mallurvalet
@@ -47,7 +47,7 @@ En hantverkarbeställning ska få en variant som passar branschen, och mallurval
 
 - **Insats:** S. **Påverkan:** 3.
 - **Varför:** Fynd 4: ogranskad kod med Basehub, analytics och env-variabler når prompten.
-- **Hur:** Granska först standardvalen (mA8N4h1POSv, zoQPxUaTqvE, R3n0gnvYFbO, FjVZH4DboBv, m23KLm1bn8K, QkihcSMmdWP, VZ9EEGUUq9M, W0v7PBF5ev4, XhGK3naSZPB, 4b4SzAt1CLV, GB2Aln8GBDP, NFhsR5cAXJp) via Backoffice template_curator och sätt reviewed eller disabled. Lägg en kontroll i variant-integrity.test.ts som underkänner utdrag med basehub, @vercel/analytics, process.env eller supabase om posten inte är reviewed.
+- **Hur:** Granska först standardvalen (mA8N4h1POSv, zoQPxUaTqvE, R3n0gnvYFbO, FjVZH4DboBv, m23KLm1bn8K, QkihcSMmdWP, VZ9EEGUUq9M, W0v7PBF5ev4, XhGK3naSZPB, 4b4SzAt1CLV, GB2Aln8GBDP, NFhsR5cAXJp) och sätt reviewStatus till reviewed eller disabled genom att redigera posterna i config/variant-template-addenda.json för hand. disabled kräver tom structuralReferences och ingen extractorSha256 (docs/schemas/strict/variant-template-addenda.schema.json). Backoffice template_curator och addenda-generatorn (npm run templates:addenda) sätter aldrig de lägena; använd dem bara för analys. Kör sedan npm run templates:addenda:check. Lägg en kontroll i variant-integrity.test.ts som underkänner utdrag med basehub, @vercel/analytics, process.env eller supabase om posten inte är reviewed.
 
 ### 5. Gör evalen för hantverk och nyhetsmagasin skarpa
 

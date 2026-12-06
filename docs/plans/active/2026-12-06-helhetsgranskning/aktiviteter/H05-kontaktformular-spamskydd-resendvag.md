@@ -12,12 +12,13 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 ## Mål
 
-Kontaktformulärets route ska ha grundläggande spamskydd, och generiska ord som "formulär" ska inte välja Resend-dossiern.
+Kontaktformulärets route ska ha grundläggande spamskydd, generiska ord som "formulär" ska inte välja Resend-dossiern, och Stripe-dossiern ska säga hur Swish och Klarna aktiveras.
 
 ## Klart när
 
 - Honeypot och tidsfälla i route och formulär; avvisat formulär ser lyckat ut men skickar inget.
 - Nakna `form|formulär` väljer inte längre contact-form; kontakt-, offert- och förfrågningsformulär gör det.
+- `stripe-checkout/manifest.json` (providerSetup och summarySv) säger hur Swish och Klarna aktiveras i Stripe.
 - `npm run dossiers:validate-all` och `npm run dossiers:capability-map:check` är gröna.
 
 ## Åtgärder
@@ -26,7 +27,7 @@ Kontaktformulärets route ska ha grundläggande spamskydd, och generiska ord som
 
 - **Insats:** S. **Påverkan:** 4.
 - **Varför:** Den öppna routen bränner kundens Resend-kvot och dränker riktiga leads. Offertformulär är huvudkanalen för hantverkare.
-- **Hur:** data/dossiers/hard/resend-contact-form/components/api/contact/route.ts och contact-form.tsx: lägg till ett dolt honeypotfält och en tidsfälla (formuläret tidsstämplas och svar under cirka 3 sekunder avvisas). Om formuläret avvisas ska det se ut som ett lyckat svar men inget skickas. Kapa ämnet till 150 tecken. Uppdatera instructions.md och Verification. Behåll fälten name, email och message. Det ändrade innehållet kräver nytt prov, se åtgärd 1.
+- **Hur:** data/dossiers/hard/resend-contact-form/components/api/contact/route.ts och contact-form.tsx: lägg till ett dolt honeypotfält och en tidsfälla (formuläret tidsstämplas och svar under cirka 3 sekunder avvisas). Om formuläret avvisas ska det se ut som ett lyckat svar men inget skickas. Kapa ämnet till 150 tecken. Uppdatera instructions.md och Verification. Behåll fälten name, email och message. Det ändrade innehållet kräver nytt prov i H14 åtgärd 6 och ny bevispost enligt H14 åtgärd 1; bumpa inte lastVerified här.
 - **Risk:** Ändrar en verbatim-route. Både demoläget och 503-vägen ska finnas kvar.
 
 ### 2. Instruktion för Swish och Klarna i Stripe-dossiern
@@ -34,7 +35,7 @@ Kontaktformulärets route ska ha grundläggande spamskydd, och generiska ord som
 - **Insats:** S. **Påverkan:** 2.
 - **Varför:** Svenska beställningar säger ofta 'Swish', men dossiern ger bara kortflödet utan att förklara något.
 - **Hur:** Bekräfta via Context7/Stripe hur Checkout utan payment_method_types väljer betalsätt. Lägg sedan till ett steg i stripe-checkout/manifest.json providerSetup och i summarySv: 'Aktivera Swish/Klarna under Betalmetoder i Stripe'. Ingen kodändring om antagandet håller.
-- **Risk:** Bara text. Ändringen kräver ändå ny freshness-post efter åtgärd 2.
+- **Risk:** Bara text. Ändringen kräver ändå nytt prov i H14 åtgärd 6 och ny bevispost enligt H14 åtgärd 1; bumpa inte lastVerified här.
 
 ### 3. Smalna av vägen till Resend (slutför B2-T1)
 

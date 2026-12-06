@@ -16,9 +16,10 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 ## Klart när
 
-- Publiceringsflödet visar en varning före deploy när `findVerifiedDemoFormLocations` hittar ett demoformulär.
+- Publiceringsflödet visar en varning före deploy när `findVerifiedDemoFormLocations` hittar ett demoformulär, och publiceringen kräver ägarens bekräftelse (P1).
 - Clerk utan nycklar kräver en uttrycklig bekräftelse: "skyddade sidor blir öppna".
 - Den synliga demotexten nämner inte "Bygg integrationer" eller "Byggblock" och pekar på telefon eller mejl när bekräftade kontaktuppgifter finns.
+- Ett komponenttest på den renderade publiceringsdialogen visar demoformulärs- och Clerk-varningen. Ett test bara på readiness-routen eller LaunchReadinessCard räcker inte.
 
 ## Åtgärder
 
@@ -26,7 +27,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 - **Insats:** S. **Påverkan:** 5.
 - **Varför:** Besökarnas meddelanden går förlorade och skyddade sidor blir öppna utan att kunden förstår det
-- **Hur:** readiness/route.ts: lägg till ett advisory-item från findVerifiedDemoFormLocations (verified-demo-forms.ts:148) och pendingDossiers (~rad 709), med kundtext från manifestens demoDescription. Skriv om buildFeatureRuntimeEnvInfo (95-104) och env-degradation-warnings.ts:64-75 per dossier. Visa envWarnings före deploy, antingen via precheckOnly eller via readiness som redan laddas. Kräv bekräftelse för Clerk utan nycklar ('skyddade sidor blir öppna').
+- **Hur:** readiness/route.ts: lägg till ett advisory-item från findVerifiedDemoFormLocations (verified-demo-forms.ts:148) och pendingDossiers (~rad 709), med kundtext från manifestens demoDescription. Skriv om buildFeatureRuntimeEnvInfo (95-104) och env-degradation-warnings.ts:64-75 per dossier. Visa envWarnings och de nya advisory-punkterna före deploy i publiceringsdialogen (DeployNameDialog, renderas i builder-shell-content/shell-dialogs.tsx). Klienten läser i dag bara blockers[0] när canDeploy är false (use-deploy-domain.ts:31, useBuilderDeployActions.ts:200), så ett advisory-item i readiness kräver ny UI-koppling: antingen precheckOnly eller readiness-varningar som skickas in i dialogen. Kräv bekräftelse för Clerk utan nycklar ('skyddade sidor blir öppna').
 - **Risk:** Fler varningar. Policyn att demo får publiceras behålls; detta är advisory, inte block.
 
 ### 2. Byt den synliga demotexten till besökarneutral text med kontaktväg
@@ -39,8 +40,8 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 - **Insats:** M. **Påverkan:** 4.
 - **Varför:** Offertformuläret är hantverkarens huvudhandling. Publicerat i designläge visar det en intern demotext och skickar inget.
-- **Hur:** Vid publicering av en version med data-demo-only-formulär och Företagsuppgifter med e-post eller telefon: lägg en tydlig readiness-punkt i LaunchReadinessCard ('Formuläret skickar inte – koppla e-post eller visa telefon/mejl'). Alternativet är att låta codegen ersätta toasten med mailto- och tel-länkar. Ägs troligen av publiceringsdelen.
-- **Risk:** Kräver ägarbeslut om design får publiceras med demoformulär. Regeln 'demo ska förbli publicerbar' i env-flödet måste respekteras.
+- **Hur:** Vid publicering av en version med data-demo-only-formulär och Företagsuppgifter med e-post eller telefon: visa en tydlig varning i publiceringsdialogen DeployNameDialog ('Formuläret skickar inte – koppla e-post eller visa telefon/mejl'). LaunchReadinessCard renderas inte och räcker inte. Alternativet är att låta codegen ersätta toasten med mailto- och tel-länkar. Ägs troligen av publiceringsdelen.
+- **Risk:** P1 i masterplanen (standardval, gäller tills ägaren säger annat): design får publiceras med demoformulär efter varning och bekräftelse. Regeln 'demo ska förbli publicerbar' i env-flödet måste respekteras.
 
 ## Fynd och bevis
 

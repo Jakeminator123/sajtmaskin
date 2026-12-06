@@ -7,13 +7,13 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Våg | 2 |
 | Insats | S |
 | Påverkan (1-5) | 4 |
-| Gäller | Produktion och preview. Gateway-ändringen kräver en Render-deploy. |
-| Ägarbeslut | Standardval: anonym chatt tillåts på lätt nivå med dygnskvot; starkaste nivån kräver inloggning. Ny kvot är en säkerhetsnära ändring och kräver registrerat ägarbeslut på PR:en. |
+| Gäller | Produktion och preview. Gateway-ändringen kräver en Render-deploy som startar om Alina; föreslå ägaren en egen promote utanför kundtid. |
+| Ägarbeslut | A1 (ja, se masterplanen): anonyma får chatta med Alina. Orkestratorns val: anonym chatt på lätt nivå med dygnskvot, starkaste nivån kräver inloggning, och takvärdena i tabellen nedan. Ny kvot är en säkerhetsnära ändring och kräver registrerat ägarbeslut på PR:en. |
 
 ## Ägarbeslut 2026-12-06
 
-Anonyma besökare får chatta med Alina, med ett rimligt kostnadstak som agenten
-bestämmer. Taket:
+Ägarens ord: «Ja de ska de få. Men till rimligt kostnadstak som du får
+bestämma». Taket nedan är orkestratorns val:
 
 | Gräns | Anonym besökare | Inloggad |
 |---|---|---|
@@ -23,9 +23,13 @@ bestämmer. Taket:
 | Historik per anrop | 12 meddelanden | Som i dag |
 | Globalt tak för anonyma per dygn | 1 500 turer, ställbart med miljövariabel; därefter "logga in för att fortsätta" | Inget globalt tak |
 
-Med antagandet 0,05 kr per lätt tur (inte uppmätt) blir det högst omkring 75 kr per dygn för alla
-anonyma tillsammans. Talen är startvärden och ska justeras efter en vecka med
-loggning i `llm_usage`.
+Med antagandet 0,05 kr per lätt tur (inte uppmätt) blir ett uppskattat typfall
+omkring 75 kr per dygn för alla anonyma tillsammans vid 1 500 turer. Det är
+inget tak. Värsta fallet inom gränserna ovan är högre: 12 × 2 000 tecken ≈
+6 000 input-tokens (cirka 4 tecken per token) på gpt-6.2-sol ($2 per miljon,
+`config/ai_models/pricing.json`) ≈ 0,13 kr per tur före systemprompt och
+output, alltså minst cirka 190 kr per dygn vid 1 500 turer. Talen är
+startvärden och ska justeras efter en vecka med loggning i `llm_usage`.
 
 ## Mål
 
@@ -33,23 +37,28 @@ Anonyma besökare ska inte kunna driva starkaste modellen utan tak, Alinas kostn
 
 ## Klart när
 
-- Ett anonymt anrop med granskningsfras får inte strong-lanen.
+- Ett anonymt anrop får alltid fast-lanen, både med gransknings- eller debugfras och när `OPENCLAW_MODEL_ROUTING_ENABLED` är av (model-routing.ts:64 ger annars strong för alla).
+- Anonym tur nummer 31 från samma IP inom ett dygn nekas; inloggad tur nummer 301 per konto och dygn nekas.
+- Ett anonymt meddelande över 2 000 tecken eller en historik över 12 meddelanden avvisas eller kortas av.
+- När det globala anonyma dygnstaket (standard 1 500 turer, ställbart med miljövariabel) är nått får anonyma svaret "logga in för att fortsätta".
+- Tester täcker punkterna ovan.
 - Alina-turer skrivs till `llm_usage` med modell och tokens.
 - `agents.defaults.maxConcurrent` är satt i den genererade gateway-konfigurationen.
+- A1 har en rad i `docs/decisions/README.md` i samma PR som koden.
 
 ## Åtgärder
 
-### 1. Alina-chatten: kräv konto eller session, dygnskvot och loggning i llm_usage
+### 1. Alina-chatten: dygnskvot och loggning i llm_usage
 
 - **Insats:** S. **Påverkan:** 3.
 - **Varför:** Det är en gratisyta utan inloggning och utan mätning (fynd 7).
-- **Hur:** openclaw/chat/route.ts:228: skicka userId till withRateLimit och svara 401 för turer utan chatId och utan inloggning, om ägaren inte vill ha anonym Alina. Lägg till en dygnskvot per användare med samma mönster som public-analys-quota. Skriv recordLlmUsage(phase 'openclaw') från gatewayns usage-fält om svaret innehåller sådana. Annars, logga anropet med uppskattade tokens.
+- **Hur:** openclaw/chat/route.ts:228: skicka userId till withRateLimit när användaren är inloggad. Anonyma turer tillåts enligt A1; deras gränser står i åtgärd 2. Lägg till dygnskvoten 300 turer per konto för inloggade med samma mönster som public-analys-quota. Skriv recordLlmUsage(phase 'openclaw') från gatewayns usage-fält om svaret innehåller sådana. Annars, logga anropet med uppskattade tokens och märk dem som uppskattade.
 
 ### 2. Kostnads- och kapacitetsskydd för Alina före trafik
 
 - **Insats:** S. **Påverkan:** 4.
 - **Varför:** Anonyma besökare kan driva starkaste modellen, och gatewayn saknar samtidighetstak på 2 GiB. Ett skript kan både kosta pengar och ta ner Alina för betalande kunder.
-- **Hur:** src/app/api/openclaw/chat/route.ts: utan inloggad användare, tvinga fast-lane, sänk max meddelanden och tecken (t.ex. 10×2000) och lägg ett eget rate-limit-namn med dags-/timtak per IP i src/lib/rate-limit.ts (failClosedOnTimeout). infra/openclaw/generate-config.mjs: sätt agents.defaults.maxConcurrent (t.ex. 4) och lägg till ett test i check-render-memory eller entrypoint-testet. Kontrollera därefter att OpenAI-projektet har en månadsbudget.
+- **Hur:** src/app/api/openclaw/chat/route.ts: utan inloggad användare, tvinga fast-lane (även när routningen är av), sänk till 12 meddelanden × 2 000 tecken enligt tabellen och lägg ett eget rate-limit-namn med 30 turer per dygn och IP i src/lib/rate-limit.ts (failClosedOnTimeout). Lägg till det globala dygnstaket för anonyma (1 500 turer, ställbart med miljövariabel, därefter "logga in för att fortsätta"). Taket ska ligga i Upstash och stänga vid fel, inte i in-memory-fallbacken. infra/openclaw/generate-config.mjs: sätt agents.defaults.maxConcurrent (t.ex. 4) och lägg till ett test i check-render-memory eller entrypoint-testet. Kontrollera därefter att OpenAI-projektet har en månadsbudget.
 - **Risk:** För snålt tak ger köer och 90 s timeout i chatten. Börja med 4–6 och följ /api/openclaw/health och minnet.
 
 ### 3. Markera avhuggna Alina-svar
@@ -63,7 +72,7 @@ Anonyma besökare ska inte kunna driva starkaste modellen utan tak, Alinas kostn
 
 - **Insats:** S. **Påverkan:** 3.
 - **Varför:** Om routningsflaggan saknas går alla Alina-turer på Astra med högt resonemang utan att det syns i appens användningsdata.
-- **Hur:** Kontrollera OPENCLAW_MODEL_ROUTING_ENABLED och OPENCLAW_MODEL_* i Vercel-produktion, Vercel-preview och Render, endast genom läsning. I openclaw/chat/route.ts: anropa recordLlmUsage med phase 'openclaw', lane och agentId (effectiveRoute) samt tokenanvändning om gatewayens SSE skickar usage, annars antal turer per lane.
+- **Hur:** Ägaren kontrollerar OPENCLAW_MODEL_ROUTING_ENABLED och OPENCLAW_MODEL_* i Vercel och Render (ägaruppgift i masterplanen); agenten läser inte produktionens miljövariabler. I openclaw/chat/route.ts: anropa recordLlmUsage med phase 'openclaw', lane och agentId (effectiveRoute) samt tokenanvändning om gatewayens SSE skickar usage, annars antal turer per lane.
 - **Risk:** Gatewayens stream kanske saknar usage. Logga då åtminstone lane och antal turer.
 
 ### 5. För in Alinas gateway-lanes i AI-manifestet med paritetstest

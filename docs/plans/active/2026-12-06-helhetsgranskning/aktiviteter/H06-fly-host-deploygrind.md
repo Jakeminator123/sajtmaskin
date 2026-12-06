@@ -8,7 +8,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Insats | S |
 | Påverkan (1-5) | 4 |
 | Gäller | Fly-appen `vm-fly-jakem`, som delas av produktion och staging |
-| Ägarbeslut | Automatisk deploy från GitHub Actions kräver hemligheten `FLY_API_TOKEN` och är en CI-behörighet: registrerat ägarbeslut på PR:en. Deploygrinden i `deploy.cjs` kräver inget beslut. |
+| Ägarbeslut | Automatisk deploy från GitHub Actions (åtgärd 3, egen PR) kräver hemligheten `FLY_API_TOKEN` och är en CI-behörighet: registrerat ägarbeslut på PR:en. Deploygrinden i `deploy.cjs` kräver inget beslut. |
 
 ## Mål
 
@@ -20,15 +20,16 @@ Preview-hosten ska bara kunna deployas från en commit som finns i `origin/previ
 
 - `deploy.cjs` vägrar en HEAD som inte är förfader till `origin/preview` eller `origin/master`, med en uttrycklig nödflagga.
 - Efter deploy jämförs `release.sourceSha` i `/health` med avsedd commit.
+- Automatisk deploy efter merge (åtgärd 3) finns i en egen PR med registrerat ägarbeslut, eller står kvar som öppen ägaruppgift i masterplanen.
 
 ## Åtgärder
 
-### 1. Deploya om Fly-hosten från master och spärra deploy från andra grenar
+### 1. Spärra deploy av Fly-hosten från commits utanför preview och master (omdeploy klar, se Status)
 
 - **Insats:** S. **Påverkan:** 4.
-- **Varför:** Produktionskunder kör i dag en host från en ommergad gren som saknar #1826, #1901 och #1916. Hosten saknar staging, så varje deploy når produktion.
-- **Hur:** 1) Jakob kör `npm --prefix preview-host run deploy` från en ren checkout av origin/master och kontrollerar att /health.release.sourceSha är master-SHA:n. 2) Lägg till en grind i preview-host/scripts/deploy.cjs: HEAD måste vara lika med `git rev-parse origin/master`, annars avbryts deployen om inte en uttrycklig `--allow-non-master` anges. Testa i preview-host/scripts. 3) Lägg till en rad i preview-host/README.md (Deploy till Fly) om att hosten delas av produktion och staging.
-- **Risk:** Redeployen påverkar pågående previewsessioner (9 st enligt /health). Kör utanför kundtid. Om #1945 ännu inte är promotad tappar hosten tillfälligt kortsidesgodkännandet tills promote sker.
+- **Varför:** Fram till 2026-12-06 körde produktionens kunder en host från en omergad grencommit (v74, `a2c944fc5`) som saknade #1826, #1901 och #1916. Omdeployen är gjord (v75, se Status), men `deploy.cjs` saknar fortfarande en ancestry-kontroll, så det kan hända igen. Hosten saknar staging, så varje deploy når produktion.
+- **Hur:** 1) Utfört 2026-12-06: omdeploy från `54423dc72` (origin/preview), release v75; se Status. 2) Lägg till en grind i preview-host/scripts/deploy.cjs: kör `git fetch origin preview master`; HEAD måste klara `git merge-base --is-ancestor HEAD origin/preview` eller `git merge-base --is-ancestor HEAD origin/master`, annars avbryts deployen om inte en uttrycklig nödflagga (t.ex. `--allow-unmerged`) anges. Testa i preview-host/scripts. 3) Lägg till en rad i preview-host/README.md (Deploy till Fly) om att hosten delas av produktion och staging.
+- **Risk:** Låg för grinden. Hosten kör sedan v75 preview-kod (`54423dc72`), inklusive #1945, som ännu inte är promotad till master; grinden tillåter det eftersom commiten finns i origin/preview.
 
 ### 2. #1945: täta synlighetsluckorna i kort-sidesvägen
 
@@ -36,6 +37,14 @@ Preview-hosten ska bara kunna deployas från en commit som finns i `origin/previ
 - **Varför:** En dold rubrik som råkar matcha titeln ska inte släppa readiness.
 - **Hur:** preview-host/src/runtime/readiness-html.js:47-55: räkna klassen 'invisible' (utan synlig brytpunktsklass) och attributet 'inert' som dolda. Lägg till fallen i preview-host/scripts/test-runtime-guards.mjs:850-866. Låt opacity-0 vara kvar, eftersom animerade hjältar annars blir false-red.
 - **Risk:** Låg. Bara den korta vägen påverkas.
+
+### 3. Automatisk deploy av hosten efter merge (egen PR)
+
+- **Insats:** S. **Påverkan:** 3.
+- **Varför:** Målet säger att en mergad hoständring inte ska bli liggande odeployad. I dag deployas hosten för hand.
+- **Hur:** I en egen PR, inte i grind-PR:en: ett workflow som deployar `preview-host` vid push till preview och/eller master när `preview-host/**` ändrats, med samma grind som i åtgärd 1. PR:en kräver registrerat ägarbeslut (CI-behörighet, `pr-merge.mdc` punkt 3) och hemligheten `FLY_API_TOKEN`, som ägaren lägger in (ägaruppgift i masterplanen).
+- **Beror på:** Åtgärd 1 (grinden).
+- **Risk:** Hosten delas av produktion och staging, så varje automatisk deploy når produktion.
 
 ## Fynd och bevis
 

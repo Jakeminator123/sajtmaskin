@@ -9,7 +9,7 @@ Del av [masterplanen](../00-master-plan.md). Beställd av ägaren 2026-12-06
 | Insats | S |
 | Påverkan (1-5) | 3 |
 | Gäller | `/admin` (Översikt eller Statistik) |
-| Ägarbeslut | Beställt. En ny tabell eller kolumn kräver ett eget DB-uppdrag; använd i första hand data som redan lagras. |
+| Ägarbeslut | Beställt. Ny lagring blir en egen ny tabell, och apply kräver ett eget DB-uppdrag; använd i första hand data som redan lagras. |
 
 ## Mål
 
@@ -25,6 +25,7 @@ bedöma om gratisytorna leder till betalande kunder.
 - `/admin` visar antal nedladdningar och antal unika konton som laddat ner,
   för samma perioder.
 - Talen kommer från en serverfråga med adminkontroll, inte från klienten.
+- S1 har en rad i `docs/decisions/README.md` i samma PR som koden.
 
 ## Åtgärder
 
@@ -44,8 +45,13 @@ bedöma om gratisytorna leder till betalande kunder.
 
 - Finns en händelselogg: räkna ur den.
 - Finns ingen: logga nedladdningen i en befintlig händelse- eller
-  telemetritabell. Krävs en ny tabell eller kolumn skrivs migrationen men
-  appliceras inte, och PR:n säger det tydligt.
+  telemetritabell. Krävs ny lagring: använd en egen ny tabell, inte en ny
+  kolumn i en befintlig tabell (preview delar DEV-databasen, och en
+  oapplicerad kolumn i schemat bryter befintliga läsningar av tabellen).
+  Migrationen skrivs men appliceras inte. Koden ska tåla att tabellen saknas
+  (42P01): loggningen är fail-open och `/admin` visar "ej mätt" i stället för
+  att fela. PR:n säger tydligt att DB-apply är en separat ägaruppgift och att
+  nedladdningstalen saknas tills dess.
 
 ## Risk
 

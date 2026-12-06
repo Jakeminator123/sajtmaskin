@@ -8,7 +8,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Insats | M |
 | Påverkan (1-5) | 5 |
 | Gäller | Wizard, startflöde, Deep Brief och projektportalen |
-| Ägarbeslut | Nya ytor: typat fält för huvudhandling, SVG-loggor, geokodning och varumärkespaket. Ägarens fria mandat 2026-12-06 täcker dem, men ordningen avgörs efter våg 1 och 2. |
+| Ägarbeslut | Nya ytor: typat fält för huvudhandling, SVG-loggor, geokodning och varumärkespaket (åtgärd 2, 4, 5 och 6). De väntar på ägarens uttryckliga OK enligt beslut N1 i masterplanen och `project-phase-priorities.mdc`; åtgärd 6 väntar dessutom tills provbyggena visar behov. Ordningen avgörs efter våg 1 och 2. Körningen och publiceringen i åtgärd 3 är betalda byggen i produktion och kräver ägarens mandat. |
 
 ## Mål
 
@@ -30,7 +30,7 @@ Kunden ska kunna lämna bekräftade företagsuppgifter och välja besökarens hu
 
 ### 2. Gör huvudhandlingen till ett typat fält som styr CTA-destinationen
 
-- **Insats:** M. **Påverkan:** 3. **Ny yta.**
+- **Insats:** M. **Påverkan:** 3. **Ny yta; väntar på ägarens OK (beslut N1).**
 - **Varför:** Idag är huvudhandlingen bara en etikett. En hantverkare behöver en tel:-knapp i hero och mobilen när telefonnumret är bekräftat, annars ett offertformulär.
 - **Hur:** Lägg till primaryActionKind (call, quote, book, visit, buy, other) i siteBriefSchema och designPlan (build-spec/design-plan.ts:323-337). Mappa call till tel: från Företagsuppgifter, quote till kontaktsektionen och book till bokningsdossiern bara vid uttrycklig fråga. Rendera det i session-contracts och brief-visual-media.
 - **Beror på:** Koppla Företagsuppgifter till wizarden och Deep Brief före första bygget
@@ -40,26 +40,26 @@ Kunden ska kunna lämna bekräftade företagsuppgifter och välja besökarens hu
 
 - **Insats:** S. **Påverkan:** 3.
 - **Varför:** Säljbevis från dagens motor väger tyngre än rekonstruktioner, och det mesta som behövs finns redan.
-- **Hur:** Kör 5-10 korta beställningar med påhittade företag tydligt märkta som exempel och utan påhittade kontaktuppgifter. Publicera dem till *.sajtmaskin.se via ordinarie publicering och ta tumnaglar med thumbnail-rutten. Lägg till fälten kind:'engine', order (ordagrant), builtAt och engineRef i ShowcaseSite (showcase-sites.ts:33-43). Visa ordern på kortet och uppdatera EXEMPEL_DISCLOSURE och exempel-content.test.tsx.
+- **Hur:** Ägaren (eller agenten med Jakobs uttryckliga mandat för exakt körning) kör 5-10 korta beställningar med påhittade företag tydligt märkta som exempel och utan påhittade kontaktuppgifter, publicerar dem till *.sajtmaskin.se via ordinarie publicering och tar tumnaglar med thumbnail-rutten. Agenten bygger bara fälten och visningen. Lägg till fälten kind:'engine', order (ordagrant), builtAt och engineRef i ShowcaseSite (showcase-sites.ts:33-43). Visa ordern på kortet och uppdatera EXEMPEL_DISCLOSURE och exempel-content.test.tsx.
 - **Risk:** Exemplen blir inaktuella när motorn ändras. Ange datum och kör om kvartalsvis. Låna inga riktiga varumärken.
 
 ### 4. Slå upp koordinater när beställningen skapas så att kartan får en markör
 
-- **Insats:** M. **Påverkan:** 3. **Ny yta.**
+- **Insats:** M. **Påverkan:** 3. **Ny yta; väntar på ägarens OK (beslut N1).**
 - **Varför:** 'Hitta hit' är standard för lokala företag. I dag ger en adress utan exakta koordinater ingen markör.
 - **Hur:** Gör en geokodning en gång när ordern skapas, på servern (leverantören väljs av ägaren och kollas via Context7). Spara lat/lng i de delade företagsuppgifterna med källa och precision, och visa bara markören vid träff på husnummernivå. Mappen maplibre-map behöver inga ändringar: den tar redan emot verifierade lat/lng.
 - **Risk:** Fel position är värre än ingen markör. Kräv hög precision och låt kunden kunna rätta.
 
 ### 5. Stöd SVG-loggor (sanera eller rasterisera till PNG)
 
-- **Insats:** M. **Påverkan:** 4. **Ny yta.**
+- **Insats:** M. **Påverkan:** 4. **Ny yta; väntar på ägarens OK (beslut N1).**
 - **Varför:** Många småföretag har SVG-logga; i dag kan den inte följa med alls.
 - **Hur:** rehost-remote-image.ts:16-22 och media/upload/route.ts:72-80: tillåt image/svg+xml efter sanering (ta bort script, foreignObject, on*-attribut och externa href), eller rasterisera på servern (nytt beroende, ägarbeslut). Läs ut kind 'logo' även för .svg i webscraper.ts:68.
 - **Risk:** SVG kan bära skript; servera alltid med rätt content-type från blob-domänen och bädda in via <img>.
 
 ### 6. Varumärkespaket per projekt: logga och färger i varje bygge
 
-- **Insats:** L. **Påverkan:** 4. **Ny yta.**
+- **Insats:** L. **Påverkan:** 4. **Ny yta; väntar på ägarens OK (beslut N1).**
 - **Varför:** Kunden känner igen sitt företag först när logga och färg följer med även i senare byggen, inte bara i första.
 - **Hur:** Återanvänd det som finns: mediabibliotekets fileType 'logo', granskningens color_theme som themeColors och designPlan.assets. Lägg projektets valda logga och färger i follow-up-orkestreringens indata (follow-up-orchestration-input.ts:243 har redan themeColors). Låt 'Läs en webbsida' kunna föreslå färger från sidans CSS och theme-color.
 - **Risk:** Nytt scope; bör vänta tills efter MVP om inte provbyggena visar att logga och färg tappas ofta.

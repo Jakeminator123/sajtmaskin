@@ -8,7 +8,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Insats | S |
 | Påverkan (1-5) | 3 |
 | Gäller | Produktion och preview |
-| Ägarbeslut | Ingen. Standardval: den godkända revisionen publiceras; lås mot senaste revisionen (p01 åtgärd 3) görs bara om ägaren kräver det. |
+| Ägarbeslut | Ingen. Standardval: den godkända revisionen publiceras; lås mot senaste revisionen görs bara om ägaren kräver det. |
 
 ## Mål
 

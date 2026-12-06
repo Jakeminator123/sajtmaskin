@@ -8,25 +8,40 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Insats | M |
 | Påverkan (1-5) | 5 |
 | Gäller | Produktion (bekräftat 2026-12-06: `/admin/priser` visar Påslag 2, USD/SEK 10,5 och SEK per credit 3) |
-| Ägarbeslut | E1-E3 fattade 2026-12-06 (se nedan). Betalning kräver dessutom att beslutet registreras på PR:en (`pr-merge.mdc` punkt 3). |
+| Ägarbeslut | E1-E3 2026-12-06: ägarens ord och orkestratorns standardval nedan. Betalning kräver dessutom att beslutet registreras på PR:en (`pr-merge.mdc` punkt 3). |
 
 ## Ägarbeslut 2026-12-06
 
-- **E1: 1 kr = 1 credit.** Paketen (49/99/179) och villkoren står kvar. Avräkningens
-  kreditvärde ska vara 1 kr, inte 3 kr. Kodens standardvärde, hjälptexten i
-  admin ("Nuvarande produktantagande är 3 kr") och kommentaren i `pricing.ts`
-  ("1 credit ≈ 3 SEK") rättas. Produktionens databasrad ändras av ägaren på
-  `/admin/priser`; ingen migration appliceras i den här aktiviteten.
-- **E2: påslag cirka 2 gånger ägarens kostnad.** Standardpåslaget 2 behålls.
-- **E3: bygget får gå klart upp till 10 kr över saldot, och kunden får ladda ner.**
-  Avräkningen får dra saldot till lägst -10 credits. Överskjutande del skrivs av
-  och ska synas i admin som avskriven, inte som "Pågår". Ett konto med negativt
-  saldo får inte starta ett nytt bygge förrän det fyllt på. Nedladdning spärras
-  aldrig på grund av saldo.
-- Startkraven sätts efter verklig förbrukning vid 1 kr per credit, så att
-  glappet mellan startkrav och avräkning normalt ryms inom de 10 kronorna.
-- Följdval som agenten gör och redovisar: gratisgenereringen begränsas till Låg
-  och Mellan; fasta kreditdrag får inte ge minussaldo.
+Ägarens ord, ordagrant:
+
+- **E1:** «1kr till 1credit»
+- **E2:** «genereringarna drar alltså 2x (tror jag) eller liknande för vad mina utgifter är gentemot kunden»
+- **E3:** «de får generera klart till högst 10kr utöver saldo. De får också ladda ned.»
+
+## Standardval som agenten redovisar på PR:en
+
+Orkestratorns val; de gäller tills ägaren säger annat. När ägarbeslutet
+registreras på PR:en (`pr-merge.mdc` punkt 3) bekräftar ägaren standardvalen,
+inte bara E1-E3.
+
+- **E1:** Paketen (49/99/179) och villkoren står kvar. Avräkningens kreditvärde
+  blir 100 öre brutto (1 kr inklusive moms, samma som paketpriset), inte 3 kr.
+  Kodens standardvärde, hjälptexten i admin ("Nuvarande produktantagande är
+  3 kr") och kommentaren i `pricing.ts` ("1 credit ≈ 3 SEK") rättas.
+  Produktionens databasrad ändras av ägaren på `/admin/priser`; ingen migration
+  appliceras i den här aktiviteten.
+- **E2:** Standardpåslaget 2 behålls. Det ger 1,6 gånger kostnaden netto efter
+  moms; 2,5 ger 2 gånger netto. Ägaren väljer 2 eller 2,5 i admin.
+- **E3:** Avräkningen får dra saldot till lägst -10 credits. Överskjutande del
+  skrivs av med egen status och etiketten "Avskriven" i admin, inte "Pågår".
+  Ett konto med negativt saldo får inte starta ett nytt bygge förrän det fyllt
+  på. Nedladdning spärras aldrig på grund av saldo. Klienten visar negativt
+  saldo.
+- Startkraven sätts i koden och räknas ur tarifferna i koden vid 1 kr per
+  credit, så att glappet mellan startkrav och avräkning normalt ryms inom de
+  10 kronorna.
+- Följdval: gratisgenereringen begränsas till Låg och Mellan; fasta kreditdrag
+  får inte ge minussaldo.
 
 ## Mål
 
@@ -36,63 +51,69 @@ En enda ekonomisk definition: köppris, startkrav, förbrukning, slutpris och da
 
 - Ett test knyter avräkningens kreditvärde till paketpriset så att de inte kan glida isär igen.
 - Prissidan visar startkrav och typisk kostnad, inte fasta slutpriser.
-- Otillräckligt saldo vid avräkning ger ett definierat utfall och ingen obetald leverans som kan upprepas.
+- Otillräckligt saldo vid avräkning ger utfallet i E3: saldot stannar på lägst -10, resten syns som avskriven i admin, och nästa start nekas tills kontot fyllts på. Ingen obetald leverans kan upprepas.
+- Admin visar Debiterat och Marginal netto (exklusive moms).
+- E1-E3 har en rad i `docs/decisions/README.md` med datum 2026-12-06, innebörd (ägarens ord och de standardval ägaren bekräftat) och kanonisk källa (`model-cost.ts`, `pricing.ts` och `generation-billing.ts`). Raden 2026-09-13 (1 kr = 1 credit) får en pekare till den nya raden. Det görs i samma PR som koden (registrets flöde, punkt 3-4).
 
 ## Åtgärder
 
 ### 1. Härled kreditvärdet ur paketen och lägg till en invariant
 
 - **Insats:** S. **Påverkan:** 4.
-- **Varför:** Hindrar att nästa paketändring tyst skapar samma glapp (fynd 9).
-- **Hur:** model-cost.ts:27: ersätt 300 med ett värde härlett ur CREDIT_PACKAGES (lägsta kr per credit × 100, eventuellt ÷ 1,25 för moms). Uppdatera standardvärdet i schema.ts:1326 (bara för nya miljöer, ingen migration av befintlig rad). priser-section.tsx:356: ersätt den hårdkodade texten med det härledda värdet. pricing.ts:36: ta bort den inaktuella kommentaren. generation-billing.ts:99: neka värden över paketvärdet. Nytt test i credit-packages.test.ts som kräver DEFAULT_SEK_PER_CREDIT_ORE ≤ paketets öre per credit. model-cost.test.ts:81: använd konstanten.
-- **Beror på:** Ägarens val av netto eller brutto
+- **Varför:** Hindrar att nästa paketändring tyst skapar samma glapp (fynd 8).
+- **Hur:** model-cost.ts:27: ersätt 300 med ett värde härlett ur CREDIT_PACKAGES (lägsta kr per credit × 100 = 100 öre, brutto enligt E1). Ett högre nettopåslag sätts via påslaget (E2), inte via kreditvärdet. Uppdatera standardvärdet i schema.ts:1326 (bara för nya miljöer, ingen migration av befintlig rad). priser-section.tsx:356: ersätt den hårdkodade texten med det härledda värdet. pricing.ts:36: ta bort den inaktuella kommentaren. generation-billing.ts:99: neka värden över paketvärdet. Nytt test i credit-packages.test.ts som kräver DEFAULT_SEK_PER_CREDIT_ORE ≤ paketets öre per credit. model-cost.test.ts:81: använd konstanten.
 
-### 2. Sätt startkraven efter faktisk förbrukning per nivå
+### 2. Sätt startkraven efter beräknad förbrukning per nivå
 
 - **Insats:** S. **Påverkan:** 5.
 - **Varför:** Hög har samma startkrav som Mellan men fyra gånger dyrare modell. Med rättat kreditvärde understiger alla startkrav den typiska slutnotan, vilket ger fler obetalda leveranser (fynd 4 och 5).
-- **Hur:** Hämta 90:e percentilen av credits_charged per nivå ur /admin/genereringar (generation_billings, statusarna charged och charged_estimated) räknat om med det nya kreditvärdet. Sätt pricing_settings.credit_action_prices via /admin/priser → 'Creditpriser' (ingen kod), och uppdatera standardvärdena i pricing.ts:39-55 så att koden speglar dem. Hög måste ligga på Astra-nivå.
-- **Beror på:** Kontrollera och rätta kreditvärdet i drift
+- **Hur:** Uppdatera standardvärdena PROMPT_CREATE_COSTS och PROMPT_REFINE_COSTS i pricing.ts:39-55. Koden äger creditpriserna (beslutet 2026-09-11 "Prissättning / ägarskap" i docs/decisions/README.md; credit_action_prices seedas medvetet tom, add-pricing-settings.sql:33-41). Räkna startkraven ur tarifferna i koden (config/ai_models/pricing.json och manifestets modell per nivå) vid 1 kr per credit, och redovisa räkningen i PR:en. Tarifferna ger pris per token, inte antal tokens per bygge: tokenmängden per nivå är ett antagande som PR:en redovisar och märker som antagande. Sätt startkravet så att typiskt högsta kostnad minus startkravet ryms inom golvet -10 (E3). Hög måste ligga på Astra-nivå. Lägg ingen överstyrning i pricing_settings.credit_action_prices. Agenten läser aldrig produktionsdata och ändrar aldrig /admin/priser; ägarens kontroll av överstyrningar står i masterplanens ägaruppgifter. Lämnar ägaren p90 per nivå ur produktion används den för en senare finjustering.
+- **Beror på:** Härled kreditvärdet ur paketen (åtgärd 1). De nya startkraven ska vara promotade innan ägaren byter SEK per credit från 3 till 1.
 
 ### 3. Låt prissidan säga sanningen: startkrav plus typisk kostnad
 
 - **Insats:** S. **Påverkan:** 4.
 - **Varför:** Tabellen och paketexemplet lovar fasta priser som avräkningen inte följer (fynd 3).
 - **Hur:** CreditCostTable.tsx:18-29: byt rubriken till 'Minst X credits i saldo, typiskt Y–Z'. Det typiska intervallet läses ur samma resolver som /api/pricing, så lägg till fält i public-pricing.ts. CreditCostTable.tsx:38-47: räkna smallestPackageExample på typiskt värde eller ta bort den. Lägg till en rad om att planläge och motfrågor kostar enligt åtgärden om körningar utan version. Uppdatera credit-faq.ts.
-- **Beror på:** Sätt startkraven efter faktisk förbrukning per nivå
+- **Beror på:** Sätt startkraven efter beräknad förbrukning per nivå
 
 ### 4. Avräkning vid otillräckligt saldo: definierat utfall i stället för kast efter leverans
 
 - **Insats:** M. **Påverkan:** 4.
 - **Varför:** I dag levereras versionen obetald och den kvarvarande raden heter 'Pågår' (fynd 4).
-- **Hur:** generation-billing.ts:668-671: i stället för throw, dra saldot till 0, spara bristen i price_breakdown och sätt en ny status ('insufficient_balance') med etikett i genereringar-section.tsx:61-73. reconcilePendingGenerationBillings tar då inte upp raden av misstag. Kunden ska få ett tydligt besked i strömmen (credits-handler.ts:110). Valet mellan delbetalning, skuld eller spärrad nedladdning/publicering är ett ägarbeslut.
+- **Hur:** Enligt E3. generation-billing.ts:668-671: i stället för throw, dra saldot till lägst -10 credits. Den del som överstiger golvet skrivs av: spara både debiterat och avskrivet belopp i price_breakdown och sätt en egen status (t.ex. 'written_off') med etiketten 'Avskriven' i genereringar-section.tsx:61-73, inte 'Pågår'. reconcilePendingGenerationBillings tar då inte upp raden av misstag. Startkontrollen (evaluateCredits, credits/server.ts:79-134) nekar ett nytt bygge när saldot är negativt tills kontot fyllts på; gratisgenerering och kampanjförmån släpper i dag igenom oberoende av saldo, så spärren måste gälla även dem. En omkörning med befintlig rätt (usingExistingEntitlement, redan debiterad idempotensnyckel) är inget nytt bygge och ska fortsatt släppas igenom. Nedladdning och visning spärras aldrig på grund av saldo. Klientens saldo ska visa negativa värden: remainingCreditsAfterCharge (credits/server.ts:62) klämmer i dag till 0. Kunden får ett tydligt besked i strömmen om att saldot blivit negativt; credits-handler.ts:110 skickar i dag felet vidare i stället.
 - **Risk:** Rör ett låst och idempotent avräkningsflöde. Postgres-testet scripts/db/generation-billing-settlement.postgres.test.ts måste utökas.
 
 ### 5. Godkänt kostnadstak per bygge (återanvänd videomönstret)
 
-- **Insats:** M. **Påverkan:** 4. **Ny yta.**
-- **Varför:** Rapporten och ägaren vill att kunden ser och godkänner ett tak före jobbet. Videoflödet har redan mönstret maxCredits plus 'Priset har ändrats, godkänn igen'.
-- **Hur:** Klienten skickar maxCredits för nivån. evaluateCredits (server.ts:129) kräver saldo ≥ maxCredits. Avräkningen (generation-billing.ts:425) använder min(beräknat, maxCredits) och loggar resten som ägarens kostnad. Mönstret finns i video-generation-store.ts:69.
-- **Beror på:** Avräkning vid otillräckligt saldo: definierat utfall i stället för kast efter leverans
+- **Läge:** Byggs inte (E3 ersätter den). Avräkningen kapas i stället vid -10 credits i åtgärd 4.
+- **Insats:** M. **Påverkan:** 4. **Ny yta (beslut N1).**
+- **Varför:** Rapporten föreslog att kunden ser och godkänner ett tak före jobbet. Videoflödet har redan mönstret maxCredits plus 'Priset har ändrats, godkänn igen' (video-generation-store.ts:69).
 
 ### 6. Körningar utan version: debitera förbrukning med startkravet som tak, och inget för motorns egna fel
 
 - **Insats:** M. **Påverkan:** 3.
 - **Varför:** En motfråga på Extra hög kostar i dag 50 credits och partiell output debiteras för noll leverans (fynd 6).
 - **Hur:** generation-stream.ts:377-390, 477, 700 och credits-handler.ts:123-131: räkna credits ur llm_usage för requestens claimKey (samma formel, calculateCustomerCharge) och debitera min(förbrukning, startkrav). Debitera 0 för reason partial_file_output och customer_form_scope_unresolved. Planläget behåller rejectIfNegative.
-- **Risk:** Påverkar ägarbeslutet 2026-07-30 om lika debitering. Beslutet gäller likheten, inte beloppet, men bekräfta med ägaren.
+- **Risk:** Påverkar ägarbeslutet 2026-07-30 om lika debitering. Beslutet gäller likheten, inte beloppet. Åtgärden byggs först när ägaren uttryckligen bekräftat den på PR:en; den ingår inte i standardvalen ovan.
 
 ### 7. Begränsa gratisgenereringen till Låg/Mellan
 
 - **Insats:** S. **Påverkan:** 3.
-- **Varför:** Ett gratis Extra hög-bygge kostar uppskattningsvis 10 gånger mer än ett Låg (fynd 8).
+- **Varför:** Ett gratis Extra hög-bygge kostar uppskattningsvis 10 gånger mer än ett Låg (fynd 7).
 - **Hur:** server.ts:123-128: lägg till villkoret att nivån finns i en tillåtelselista (pro, max) i usingFreeGeneration. Om ägaren vill kan klienten ange att gratisbygget körs på Mellan.
 
 ### 8. Spärra minussaldo i fasta kreditdrag
 
 - **Insats:** S. **Påverkan:** 2.
-- **Varför:** Saldot kan bli negativt men visas som 0 (fynd 10).
-- **Hur:** Skicka { rejectIfNegative: true } från openclaw/tips/route.ts och audit/modules/handler.ts:141, och returnera 402 vid InsufficientCreditsError, enligt mönstret i v0/deployments/_route/post.ts:569-577. En CHECK på users.diamonds ≥ 0 kräver ett separat DB-mandat.
+- **Varför:** Saldot kan bli negativt men visas som 0 (fynd 9).
+- **Hur:** Skicka { rejectIfNegative: true } från openclaw/tips/route.ts och audit/modules/handler.ts:141, och returnera 402 vid InsufficientCreditsError, enligt mönstret i v0/deployments/_route/post.ts:569-577. Ingen CHECK på users.diamonds ≥ 0: E3 låter avräkningen gå ner till -10. En eventuell CHECK ≥ -10 kräver ett eget DB-mandat.
+
+### 9. Visa admins Debiterat och Marginal netto
+
+- **Insats:** S. **Påverkan:** 3.
+- **Varför:** Admin räknar intäkt som credits × kr per credit, alltså brutto inklusive moms. Efter E1 och med påslag 2 visar admin marginal +1,0 gånger kostnaden, men nettomarginalen är +0,6 gånger. Marginalen överskattas då med cirka 67 %, och målet att dashboarden ska räkna samma krona nås inte (fynd 2).
+- **Hur:** generation-billing.ts:1029-1034 (billedOreTowardAdminRevenue) och chargedCreditValueSql (1054-1058): dela med 1,25 via en namngiven momskonstant, eller visa både brutto och netto. Uppdatera hintarna i genereringar-section.tsx:178-186 så att de säger 'exkl. moms'. Uppdatera de förväntade värdena i generation-billing.test.ts och generation-billing.admin.test.ts.
 
 ## Fynd och bevis
 
@@ -100,7 +121,7 @@ En enda ekonomisk definition: köppris, startkrav, förbrukning, slutpris och da
 
 - **Allvar:** kritisk efter motgranskning (håller). **Typ:** ekonomi.
 - **Bevis:** model-cost.ts:27 DEFAULT_SEK_PER_CREDIT_ORE = 300; schema.ts:1326; add-generation-billing.sql:73; credit-packages.ts:4 '1 kr = 1 credit'; terms/page.tsx:50 inklusive moms; decisions/README.md:101 (#1343 ändrade paketen men lämnade åtgärdspriserna orörda). Samma formel används för video: video-generation-cost.ts:10-18 (5 s Runway = 2,63 kr i kostnad, 2 credits). Körning med riktig kod (owner-outcome2.ts): Mellan-bygge 0,50–1,02 USD ger 4–8 credits mot 5,27–10,67 kr modellkostnad
-- **Scenario:** Med standardvärdet i databasen: bygget kostar 10,50 kr i modellpengar, kunden debiteras 7 credits = 7 kr brutto (5,60 kr netto), och ägaren förlorar 4,90 kr per bygge (−47 %) före Stripe-avgiften. Hög och Extra hög förlorar cirka 49 %.
+- **Scenario:** Med standardvärdet i databasen: bygget kostar 10,50 kr i modellpengar, kunden debiteras 7 credits = 7 kr brutto (5,60 kr netto), och ägaren förlorar 4,90 kr per bygge (−47 %) före Stripe-avgiften. Förlusten är högst cirka 47 % för alla nivåer, eftersom påslaget är globalt och nettointäkten blir minst cirka 0,53 gånger självkostnaden.
 - **Motgranskning:** Bekräftat vid HEAD 54423dc72: model-cost.ts:26-27 (markup 20000 bp = x2, DEFAULT_SEK_PER_CREDIT_ORE=300); model-cost.ts:163-164 credits = ceil(kostnad×2/300 öre); add-generation-billing.sql:64,73 och schema.ts:1326 default 300; credit-packages.ts:4 '1 kr = 1 credit' (49/49, 99/99, 179/179); terms/page.tsx:50-51 'inklusive moms'; decisions/README.md:101 'Actionpriser ... är orörda'; pricing.ts:37 kommentaren 'Base rate: 1 credit ≈ 3 SEK' är kvarleva. Räkneexemplet stämmer: 1050 öre×2/300 = 7 credits = 7 kr brutto / 5,60 netto mot 10,50 kr kostnad. Kunden betalar alltså ~0,53× självkostnaden oavsett modell. Video: video-generation-cost.ts:10-16, $0,25 → 262 öre → ceil(525/300)=2 credits, stämmer. Ingen av de sex PR:erna rör dessa filer (git diff origin/master..HEAD tomt för billing/credits/ai_models). Förbehåll: värdet är en DB-rad som admin kan ändra (generation-billing.ts:85-116, priser-section.tsx); prod-värdet är inte verifierat. Fixen är troligen en adminändring till 1,00 kr/credit (S), men då slår fynd 3 och 5 igenom.
 
 ### Admins 'Marginal' visar vinst när kassan visar förlust
@@ -108,13 +129,13 @@ En enda ekonomisk definition: köppris, startkrav, förbrukning, slutpris och da
 - **Allvar:** medel efter motgranskning (delvis). **Typ:** false-green.
 - **Bevis:** generation-billing.ts:1028-1034 billedOreTowardAdminRevenue = credits × sek_per_credit_ore; genereringar-section.tsx:176-186 visar 'Debiterat' och 'Marginal' från detta. Hjälptexten 'inte paketpris' finns, men talet presenteras som marginal
 - **Scenario:** Ett bygge debiteras 4 credits: 'Debiterat' visar 12 kr mot 5,27 kr i självkostnad, marginal +6,73 kr. Faktisk intäkt är 3,20 kr netto, så resultatet är −2,07 kr. Ägaren fattar pris- och annonsbeslut på fel tecken.
-- **Motgranskning:** Koden stämmer: generation-billing.ts:1028-1034 och 1036-1051 (billableOre = credits × sek_per_credit_ore, marginOre = billable − kostnad); genereringar-section.tsx:177-188 visar 'Debiterat' och 'Marginal'. Men det är samma rotorsak som fynd 1, inte ett separat fel: hjälptexten säger 'Credits × radens kr/credit, inte paketpris' (rad 180), och när kr/credit sätts till 1,00 blir talet rätt, bortsett från att det är bruttobelopp inklusive moms och därmed överskattar intäkten med 20 %. Felet följer med när fynd 1 rättas och bör inte räknas som eget högt fynd.
+- **Motgranskning:** Koden stämmer: generation-billing.ts:1028-1034 och 1036-1051 (billableOre = credits × sek_per_credit_ore, marginOre = billable − kostnad); genereringar-section.tsx:177-188 visar 'Debiterat' och 'Marginal'. Men det är samma rotorsak som fynd 1, inte ett separat fel: hjälptexten säger 'Credits × radens kr/credit, inte paketpris' (rad 180), och när kr/credit sätts till 1,00 blir talet rätt, bortsett från att det är bruttobelopp inklusive moms och därmed överskattar intäkten med 25 % (nettot är 20 % lägre än bruttot). Med påslag 2 visar admin då marginal +1,0 gånger kostnaden, men nettomarginalen är +0,6 gånger (jfr E2 i masterplanen). Felet följer med när fynd 1 rättas och bör inte räknas som eget högt fynd. Rättas i åtgärd 9.
 
 ### Prissidan lovar fasta belopp och ett exakt paketexempel, men slutpriset räknas på tokens utan tak
 
 - **Allvar:** medel efter motgranskning (delvis). **Typ:** kontraktsbrott.
 - **Bevis:** CreditCostTable.tsx:18-29 visar fasta tal; CreditCostTable.tsx:38-47 skriver 'Startpaket (49 credits) räcker till … en generering, 5 förfiningar och en publicering' ((49−7−20)/4); generation-billing.ts:425,664 debiterar beräknade credits utan tak. Visas på src/app/priser/page.tsx och src/app/buy-credits/page.tsx
-- **Scenario:** Om kreditvärdet rättas till 1 kr kostar ett Låg-bygge 11–22 credits i stället för 7. Exemplet håller inte, och kunden får slut på credits efter ett bygge och färre förfiningar än utlovat.
+- **Scenario:** Om kreditvärdet rättas till 1 kr kostar ett Mellan-bygge 11–22 credits mot startkravet 10 (beräknat med riktig kod på tarifferna, se första fyndet). Låg kör samma modell (gpt-6.2-sol, lägre resonemangsnivå) men är inte beräknad, så paketexemplets Låg-bygge för 7 credits blir troligen också flera gånger dyrare. Exemplet håller inte, och kunden får slut på credits efter ett bygge och färre förfiningar än utlovat.
 - **Motgranskning:** CreditCostTable.tsx:16-30 visar fasta tal under rubriken 'Vad kostar det?' (rad 56), och rad 38-47 lovar '<Startpaket> räcker till ... en generering, N förfiningar och en publicering'. De talen är bara startkrav: prepareCredits (credits/server.ts:207-235) kontrollerar saldot mot dem, och den riktiga debiteringen sker i settleGenerationBilling (generation-billing.ts:425,664) utan tak. Men credit-faq.ts:9 säger 'Kostnaden beror på vad du gör, den är inte densamma varje gång', så det finns ett visst förbehåll. Med dagens 3 kr/credit debiteras kunden ofta mindre än tabellen visar (Mellan 4–8 mot 10), så den kundskada som beskrivs uppstår först när fynd 1 rättas. Kärnan håller, men scenariot är villkorat och allvaret är överdrivet.
 
 ### Vid otillräckligt saldo kastar avräkningen fel efter att versionen sparats; versionen kan ses och laddas ner obetald

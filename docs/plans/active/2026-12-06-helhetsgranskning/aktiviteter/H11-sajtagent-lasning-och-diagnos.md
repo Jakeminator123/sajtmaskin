@@ -8,7 +8,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Insats | M |
 | Påverkan (1-5) | 4 |
 | Gäller | Produktion och preview |
-| Ägarbeslut | Kodsökning med radnummer är en ny agentförmåga (godkänd genom ägarens fria mandat 2026-12-06). Standardval: produktkontrollens fynd startar ett bygge först efter kundens klick. |
+| Ägarbeslut | Kodsökning med radnummer är en ny agentförmåga (bara läsning) och täcks av beslut N1 i masterplanen. Standardval: produktkontrollens fynd startar ett bygge först efter kundens klick. |
 
 ## Mål
 
@@ -31,7 +31,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 ### 2. Lägg till kodsökning med radnummer i samma rundtak
 
-- **Insats:** S. **Påverkan:** 3. **Ny yta.**
+- **Insats:** S. **Påverkan:** 3. **Ny yta (beslut N1).**
 - **Varför:** Med sökning hittar agenten rätt fil och rad direkt i stället för att läsa i blindo med 7 200 tecken per runda.
 - **Hur:** Ny åtgärd search_code {query, paths?} parsas i text-field-actions.ts. Klienten använder samma filer-API-hämtning som read_files (SajtagentProvider.tsx:463-479) och en ren funktion i read-files.ts som returnerar högst ~20 träffar 'sökväg:rad: utdrag'. Den delar READ_FILES_MAX_ROUNDS.
 - **Beror på:** Ge read_files radintervall och korrekt fortsättning

@@ -8,7 +8,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Insats | S |
 | Påverkan (1-5) | 3 |
 | Gäller | Produktion och CI |
-| Ägarbeslut | Ändring av CI-profilen är en CI-behörighet: registrerat ägarbeslut på PR:en. Larm är en ny yta. |
+| Ägarbeslut | Ändring av CI-profilen ändrar beslutet 2026-11-18 (CI / Actions-minuter) i `docs/decisions/README.md` och är en CI-behörighet: registrerat ägarbeslut på PR:en och uppdaterad registerrad. Larmet (åtgärd 4) är en ny yta som väntar på ägarens uttryckliga OK (beslut N1 i masterplanen). Omstartsövningen (åtgärd 5) är ett produktionsavbrott och körs bara av Jakob eller med hans mandat för exakt tidpunkt. |
 
 ## Mål
 
@@ -33,7 +33,7 @@ En byggorder ska inte kunna stå som pågående för alltid, och en grön obliga
 - **Insats:** S. **Påverkan:** 2.
 - **Varför:** Lätt profil ger gröna obligatoriska kontroller utan build eller tester, och det stående mergemandatet läser bara 'gröna kontroller'.
 - **Hur:** Antingen: aggregatet quality i .github/workflows/ci.yml ska bli rött när scope=pr-light och diffen innehåller runtimekod på en PR som inte är draft. Eller: lägg till i .cursor/rules/pr-merge.mdc punkt 4 att fullt kvitto (run-full-ci eller ready_for_review) krävs, och kör `npm run claude:sync` och workflow:contract.
-- **Risk:** Ändrar CI-behörighet och grindar och kräver därför ägarbeslut enligt pr-merge.mdc punkt 3. Fler fulla körningar ger fler betalda minuter.
+- **Risk:** Den lätta profilen är ett ratificerat ägarbeslut ([docs/decisions/README.md](../../../../decisions/README.md), raden 2026-11-18 CI / Actions-minuter: "Övriga PR-headar publicerar light-kvitto … så required checks förblir gröna"). Båda alternativen är förslag om att ändra det beslutet. Alternativ 1 vänder beslutet, och då uppdateras registerraden i samma PR. Alternativ 2 lägger till ett krav på mergemandatet. Ändringen rör CI-behörighet och grindar och kräver därför registrerat ägarbeslut enligt pr-merge.mdc punkt 3. Fler fulla körningar ger fler betalda minuter.
 
 ### 3. Hoppa över Vercel-prisfrågan för TLD:er som inte stöds (.se)
 
@@ -44,9 +44,9 @@ En byggorder ska inte kunna stå som pågående för alltid, och en grön obliga
 
 ### 4. Larm för gateway, Fly-host och OOM
 
-- **Insats:** S. **Påverkan:** 3. **Ny yta.**
-- **Varför:** I dag finns bara en operatörslokal Render-webhook. Ingen märker automatiskt att readiness faller, att Fly-hosten avviker från master eller att minnet tar slut (OOM).
-- **Hur:** En liten schemalagd kontroll (Vercel cron eller ett GitHub Actions-schema) som läser /api/openclaw/health (readiness=ready) och Fly /health (sourceSha = origin/master) och skickar ett ping till Jakob vid avvikelse. Peka Render-webhookens OOM-/server-händelser till samma kanal. Dokumentera i docs/runbooks/openclaw-gateway.md.
+- **Insats:** S. **Påverkan:** 3. **Ny yta; väntar på ägarens OK (beslut N1).**
+- **Varför:** I dag finns bara en operatörslokal Render-webhook. Ingen märker automatiskt att readiness faller, att Fly-hosten avviker från regeln i H06 eller att minnet tar slut (OOM).
+- **Hur:** En liten schemalagd kontroll (Vercel cron eller ett GitHub Actions-schema) som läser /api/openclaw/health (readiness=ready) och Fly /health (sourceSha är förfader till origin/preview eller origin/master och inte äldre än senaste hoständring där, enligt regeln i H06) och skickar ett ping till Jakob vid avvikelse. Kanalen och dess hemlighet väljs och läggs in av ägaren (ägaruppgift i masterplanen). Peka Render-webhookens OOM-/server-händelser till samma kanal. Dokumentera i docs/runbooks/openclaw-gateway.md.
 - **Risk:** Health-anropet får inte göra betalda modellanrop (det gör det inte i dag enligt DEPLOY_INFO.txt:192).
 
 ### 5. Omstartsövning för gatewayn utanför kundtid
@@ -55,13 +55,13 @@ En byggorder ska inte kunna stå som pågående för alltid, och en grön obliga
 - **Varför:** Rapportens punkt 13. Vi vet inte vad OpenClaws omstartsåterställning gör med stateless HTTP-turer (kostnad eller fel), eller hur lång tid omstarten tar med doctor.
 - **Hur:** Starta en Alina-tur och ett bygge och gör sedan Manual Restart i Render. Mät tiden till /health=200, läs loggen efter restart-recovery och restart-unrecoverable, och kontrollera att bygget blir klart och att kunden får ett begripligt fel. Skriv in utfallet i docs/runbooks/openclaw-gateway.md. Spela inte upp HTTP-turer om övningen visar att de körs om.
 - **Beror på:** Kostnads- och kapacitetsskydd för Alina före trafik
-- **Risk:** Render-tjänsten är produktionens gateway; några minuters avbrott för Alina.
+- **Risk:** Render-tjänsten är produktionens gateway; några minuters avbrott för Alina. Stopp: agenten gör inte omstarten själv utan Jakobs uttryckliga mandat för exakt tidpunkt (ägaruppgift i masterplanen).
 
 ### 6. Mindre och tätare promote, med gateway-ändringar separat
 
 - **Insats:** S. **Påverkan:** 2.
 - **Varför:** 1848 sökvägar på nio dagar gör både felsökning och återställning dyr, och en promote som rör infra/openclaw startar om Alina.
-- **Hur:** Promota preview när en dags PR:er är gröna och granskade (`npm run promote`). Lägg infra/openclaw-ändringar i en egen promote utanför kundtid. Bocka av att Fly-hosten deployats från samma master-SHA i promote-utskriften (scripts/workflow/promote.mjs:439-452).
+- **Hur:** Föreslå ägaren en takt med mindre promotes (`npm run promote` körs bara med Jakobs mandat för varje promote; M1 gäller fram till dess). Lägg infra/openclaw-ändringar i en egen promote utanför kundtid. Lägg till en checkpunkt i promote-utskriften (scripts/workflow/promote.mjs:439-452 saknar den i dag) om att Fly /health.release.sourceSha följer regeln i H06.
 - **Risk:** Fler produktionssläpp kräver Jakobs uttryckliga mandat varje gång.
 
 ## Fynd och bevis
