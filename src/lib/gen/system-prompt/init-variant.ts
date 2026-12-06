@@ -14,7 +14,8 @@ const RAW_COLOR_ROLE =
   /(?:bakgrund|textfärg|färgade|accent|rubrik|palett|färgschema|färgläge|färgtema|background|text colou?r|heading|palette|colou?r scheme|(?:light|dark) mode)/iu;
 
 // Curated cues that propose a photograph. They are dropped only when the
-// customer removed imagery from the whole site.
+// customer removed imagery from the whole site; a cue that rules a photograph
+// out ("no featured-hero image") stays.
 const PHOTO_CUE = /\b(?:photos?|photograph(?:s|y|ic)?|imagery|images?|pictures?)\b/i;
 
 export function hasRawPaletteDirection(prompt: string): boolean {
@@ -122,7 +123,7 @@ export function projectInitVariant(
   const imagesRemoved = imagesRemovedFrom(designPlan?.sectionDecisions ?? [], null);
   const keep = (line: string) =>
     !(lookFonts && namesReplacedTypeface(line, variant.fontPairings, lookFonts)) &&
-    !(imagesRemoved && PHOTO_CUE.test(line)) &&
+    !(imagesRemoved && PHOTO_CUE.test(line) && !isTermFullyNegated(line, PHOTO_CUE)) &&
     !(designPlan?.excludedCapabilities.includes("booking") && proposesBooking(line)) &&
     !(designPlan?.excludedCapabilities.includes("payments") && CHECKOUT_FLOW_TERMS.test(line) &&
       !isTermFullyNegated(line, CHECKOUT_FLOW_TERMS)) &&

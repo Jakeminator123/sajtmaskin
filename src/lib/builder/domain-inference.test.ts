@@ -24,6 +24,10 @@ describe("canonical domain inference", () => {
     ["A website for a local plumber", "trades"],
     ["Nyhetsmagasin om teknik med artiklar och kategorier", "publishing"],
     ["Ett magasin om restauranger och mat", "publishing"],
+    // The order itself still names the publication beside a link or a missing space.
+    ["Vi är ett nyhetsmagasin om teknik, se https://tekniknytt.se", "publishing"],
+    ["Kolla https://webbtidning.se och bygg en liknande nyhetssajt åt oss", "publishing"],
+    ["Vi driver ett nyhetsmagasin.Se bilden för stilen", "publishing"],
     ["An online magazine about startups and pricing", "publishing"],
   ] as const)("classifies everyday trades and publications in %s", (prompt, expected) => {
     expect(inferDomain(prompt)).toBe(expected);
@@ -37,6 +41,12 @@ describe("canonical domain inference", () => {
     ["Portfolio for a photographer who works for a newspaper", "portfolio"],
     ["En frisörsalong med magasinskänsla och redaktionell stil", "spa-salon"],
     ["Hyr magasin för förvaring av möbler", "general"],
+    // A link to a publication says where the business was seen.
+    ["Hemsida för min byggfirma. Vi är omnämnda här: https://www.nyhetssajten.se/artikel/123", "trades"],
+    ["Bygg en sajt åt rörmokare Lasse. Läs om oss på nättidning.se/lasse", "trades"],
+    ["Restaurang Bryggan, se artikel: https://example.com/nyhetsmagasin/bryggan", "restaurant"],
+    ["Hemsida för vår frisörsalong. Länk: [Nyhetsmagasin om hår](https://x.se/a)", "spa-salon"],
+    ["Vi är en byggfirma. Pressfrågor: redaktionen@nyhetsmagasin.se", "trades"],
     ["Hemsida för ett företag som säljer tjänster", "agency"],
     // A trade word that names the customers of a shop, product or portfolio
     // is not the business itself: the earlier profiles keep the order.

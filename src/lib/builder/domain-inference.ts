@@ -92,9 +92,22 @@ const PRESS_MENTION = uWordRegex(
   "giu",
 );
 
-/** Ignore where a business was written about when looking for a publication order. */
+// A link says where something was published, not what the ordering business
+// is: "https://www.nyhetssajten.se/artikel" in a builder's order, a bare
+// "nyhetsmagasin.se", an e-mail address at such a domain, or a Markdown link
+// whose label names a magazine.
+const LINK = new RegExp(
+  String.raw`\[[^\]\n]{0,200}\]\([^)\s]{1,500}\)` +
+  String.raw`|(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]{1,64}@(?:[\p{L}\p{N}-]{1,63}\.){1,8}\p{L}{2,24}` +
+  String.raw`|(?:[Hh]ttps?:\/\/|[Ww]{3}\.)[^\s<>"')\]]+` +
+  String.raw`|(?<![\p{L}\p{N}@._-])(?:[\p{L}\p{N}-]{1,63}\.){1,8}(?:se|nu|com|net|org|io|eu|fi|no|dk|de|uk|info|news|media|press|app|dev|ai|tv|co)(?![\p{L}\p{N}-])(?:\/[^\s<>"')\]]*)?`,
+  // Case-sensitive: "… magasin.Se bilden" is a missing space, not a domain.
+  "gu",
+);
+
+/** Ignore where a business was written about, or linked from, when looking for a publication order. */
 export function withoutPressMentions(prompt: string): string {
-  return prompt.replace(PRESS_MENTION, " ");
+  return prompt.replace(LINK, " ").replace(PRESS_MENTION, " ");
 }
 
 /** Ignore a depicted shop when looking for sales functionality elsewhere in the order. */
