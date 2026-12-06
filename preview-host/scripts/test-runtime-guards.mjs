@@ -838,6 +838,12 @@ writeFileSync(hangScript, "setTimeout(() => {}, 60000)\n");
   });
   check("waitForReady accepts a real ready page", goodResolved === true);
 
+  const shortCustomerPage = "<!doctype html><html><body><main><section><h1>Rörmokare <span>Lasse</span></h1></section></main></body></html>";
+  await withServer(shortCustomerPage, async (url) => {
+    await waitForReady(url);
+    check("a customer name as the only heading is a ready page", true);
+  });
+
   let dashboardResolved = false;
   await withServer(errorDashboardHtml, async (url) => {
     try {
@@ -852,8 +858,12 @@ writeFileSync(hangScript, "setTimeout(() => {}, 60000)\n");
   // Persistent empty <body> must NOT false-green, and must NOT wait out the full
   // readiness deadline either: it gets its own, much shorter window. Shrink both
   // for this guard — prod uses 600s readiness / 90s empty-body.
-  const emptyHtml =
-    "<!doctype html><html><head><title>Boot</title></head><body><div id=\"__next\"></div></body></html>";
+  const emptyHtml = `<!doctype html><html><head><title>Boot</title></head><body><main>
+    <h1>&nbsp;&#8203;</h1><template><h1>Not mounted</h1></template>
+    <script>self.__next_f = 'streamed data, not a rendered heading'</script>
+    <div hidden><section><h1>This long hidden fallback is not the actual page being shown yet.</h1></section></div>
+    <div role="status" aria-busy="true"><h1>Loading</h1></div>
+  </main></body></html>`;
   const previousReadyMax = process.env.PREVIEW_HOST_RUNTIME_READY_MAX_MS;
   const previousEmptyMax = process.env.PREVIEW_HOST_RUNTIME_READY_EMPTY_BODY_MAX_MS;
   process.env.PREVIEW_HOST_RUNTIME_READY_MAX_MS = "60000";
