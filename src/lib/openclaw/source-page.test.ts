@@ -4,11 +4,13 @@ import {
   carriedSourceImageAttachments,
   carriedSourceImageOf,
   carriedSourceImageRefs,
+  carriedSourceImagesForAgentOrder,
   formatCarriedSourceImages,
   hostedMediaUrl,
   parseCarriedSourceImageRefs,
   formatSelectedSourcePage,
   isExplicitOpenClawWebSearch,
+  orderExcludesPictures,
   requestedSourcePageUrl,
   sourcePageHost,
   unselectedSourcePageUrl,
@@ -159,6 +161,42 @@ describe("a picture saved from a read page", () => {
     expect(parseCarriedSourceImageRefs("inte en lista")).toEqual([]);
     expect(hostedMediaUrl(saved.url)).toBe(saved.url);
     expect(hostedMediaUrl(null)).toBeNull();
+  });
+
+  it.each([
+    "Bygg ett kontaktkort utan bilder.",
+    "Gör sidan bildfri.",
+    "Inga foton på startsidan, tack.",
+    "Använd inte några bilder i sidfoten.",
+    "A contact card without any images.",
+    "No photos on the page.",
+  ])("reads «%s» as an order for no pictures", (order) => {
+    expect(orderExcludesPictures(order)).toBe(true);
+  });
+
+  it.each([
+    "Lägg in loggan i sidhuvudet.",
+    "Byt färg på knappen till blå.",
+    "Lägg till en utbildningssida.",
+    "Byt bild i heron.",
+  ])("does not read «%s» as an order for no pictures", (order) => {
+    expect(orderExcludesPictures(order)).toBe(false);
+  });
+
+  it("gives an agent's order the waiting pictures only when the order is about a picture", () => {
+    const other: CarriedSourceImage = {
+      ...carried, url: "https://store.public.blob.vercel-storage.com/reception.jpg", originalUrl: "https://www.dg97.se/reception.jpg",
+    };
+    const waiting = [carried, other];
+    // Speaks of a picture: all waiting pictures follow.
+    expect(carriedSourceImagesForAgentOrder("Byt logotypen i sidhuvudet till den sparade loggan.", waiting)).toEqual(waiting);
+    expect(carriedSourceImagesForAgentOrder("Lägg in produktbilden under rubriken.", waiting)).toEqual(waiting);
+    // Names one saved address: exactly that picture, even beside a «no other pictures».
+    expect(carriedSourceImagesForAgentOrder(`Lägg ${other.url} i heron, utan andra bilder.`, waiting)).toEqual([other]);
+    // About something else, or asks for no pictures: none, and they keep waiting.
+    expect(carriedSourceImagesForAgentOrder("Byt färg på knappen till blå.", waiting)).toEqual([]);
+    expect(carriedSourceImagesForAgentOrder("Lägg till en utbildningssida.", waiting)).toEqual([]);
+    expect(carriedSourceImagesForAgentOrder("Bygg ett kontaktkort med ring och mejl, utan formulär eller bilder.", waiting)).toEqual([]);
   });
 
   it("shows the short host name of the page", () => {

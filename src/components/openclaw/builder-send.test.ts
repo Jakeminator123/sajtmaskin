@@ -63,9 +63,30 @@ describe("sendViaBuilderBridge — a picture saved from a read page", () => {
     expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);
   });
 
+  it.each([
+    "Byt färg på knappen till blå.",
+    "Bygg ett kontaktkort med ring och mejl, utan formulär eller bilder.",
+  ])("leaves the picture waiting when the agent orders «%s»", async (order) => {
+    const sendMessage = builder(true);
+    await sendViaBuilderBridge(order);
+
+    expect(sendMessage.mock.calls[0][1]).toBeUndefined();
+    expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);
+  });
+
+  it("attaches only the picture whose saved address the order names", async () => {
+    const reception = { ...logo, url: "https://store.public.blob.vercel-storage.com/reception.jpg", originalUrl: "https://www.dg97.se/reception.jpg" };
+    useOpenClawStore.setState({ carriedSourceImages: [logo, reception] });
+    const sendMessage = builder(true);
+    await sendViaBuilderBridge(`Lägg ${reception.url} som bakgrund i heron.`);
+
+    expect(sendMessage.mock.calls[0][1]?.attachments?.map((attachment) => attachment.url)).toEqual([reception.url]);
+    expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);
+  });
+
   it("leaves the picture out of an order that installs a chosen catalog block", async () => {
     const sendMessage = builder(true);
-    await sendViaBuilderBridge("Installera prisdelen.", { carrySourceImages: false });
+    await sendViaBuilderBridge("Installera prisdelen med bilder.", { carrySourceImages: false });
 
     expect(sendMessage.mock.calls[0][1]).toBeUndefined();
     expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);

@@ -96,6 +96,34 @@ export function addCarriedSourceImage(
   ].slice(-MAX_CARRIED_SOURCE_IMAGES);
 }
 
+const PICTURE_WORDS =
+  "bild(?:en|er|erna)?|foto(?:t|n|na|grafi(?:et|er|erna)?)?|logga(?:n)?|loggor(?:na)?|logotyp(?:en|er|erna)?|logo(?:s|n)?|images?|pictures?|photos?";
+const PICTURE_MENTION = new RegExp(String.raw`(?:${PICTURE_WORDS})(?![\p{L}\p{N}])`, "iu");
+const NO_PICTURES = new RegExp(
+  String.raw`(?<![\p{L}\p{N}])(?:bildfri(?:tt|a)?|(?:utan|inga|ingen|inte\s+(?:några|någon)|no|without)\s+(?:[\p{L}-]+\s+){0,2}?(?:${PICTURE_WORDS}))(?![\p{L}\p{N}])`,
+  "iu",
+);
+
+/** «Utan bilder», «inga foton», «bildfritt»: the order asks for no pictures. */
+export function orderExcludesPictures(order: string): boolean {
+  return NO_PICTURES.test(order);
+}
+
+/**
+ * The waiting pictures an agent's order receives. The engine embeds every
+ * attached picture, so an order about something else gets none and the
+ * pictures keep waiting. An order that names a saved address gets exactly
+ * those; otherwise an order that speaks of a picture gets all of them.
+ */
+export function carriedSourceImagesForAgentOrder(
+  order: string,
+  images: readonly CarriedSourceImage[],
+): CarriedSourceImage[] {
+  const named = images.filter((image) => order.includes(image.url));
+  if (named.length > 0) return named;
+  return !orderExcludesPictures(order) && PICTURE_MENTION.test(order) ? [...images] : [];
+}
+
 /**
  * The build engine embeds every attached picture, so the purpose says where the
  * picture came from. The page's alt text stays out: it is written by the page.
@@ -145,7 +173,7 @@ export function formatCarriedSourceImages(images: readonly CarriedSourceImageRef
   if (images.length === 0) return "";
   return [
     "[SPARADE BILDER SOM FÖLJER MED NÄSTA BYGGE]",
-    "Kunden har valt dessa bilder från en inläst webbsida och sparat dem för sajten. De bifogas automatiskt till din nästa byggorder; be inte kunden ladda upp dem igen. Gäller ordern en av bilderna: skriv var på sajten den ska sitta och ange dess exakta url. Nämn inte bilderna i en order som gäller något annat.",
+    "Kunden har valt dessa bilder från en inläst webbsida och sparat dem för sajten; be inte kunden ladda upp dem igen. En bild bifogas till din byggorder när ordern anger bildens exakta url. Gäller ordern en av bilderna: skriv var på sajten den ska sitta och ange dess exakta url. En order som gäller något annat får inga av bilderna; nämn dem inte där.",
     JSON.stringify(images),
     "[/SPARADE BILDER SOM FÖLJER MED NÄSTA BYGGE]",
   ].join("\n");

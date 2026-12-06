@@ -61,7 +61,7 @@ import { cn } from "@/lib/utils";
 import { resolveAgentProposalReference } from "@/lib/builder/composer-route-reference";
 import { readActiveBuilderTarget } from "@/lib/openclaw/builder-target";
 import { SourcePagePanel, type SourcePagePanelHandle } from "@/components/openclaw/SourcePagePanel";
-import { carriedSourceImageAttachments, formatSelectedSourcePage, sourcePageHost, unselectedSourcePageUrl, type CarriedSourceImage, type SelectedSourcePage } from "@/lib/openclaw/source-page";
+import { carriedSourceImageAttachments, formatSelectedSourcePage, orderExcludesPictures, sourcePageHost, unselectedSourcePageUrl, type CarriedSourceImage, type SelectedSourcePage } from "@/lib/openclaw/source-page";
 import { readTaskAttachmentIds } from "@/lib/openclaw/read-task-input";
 import { appendProjectMediaLibraryScope } from "@/lib/media/project-media-library";
 import { useOpenClawPowers } from "@/components/openclaw/useOpenClawPowers";
@@ -898,8 +898,10 @@ export function ChatInterface({
       ? `${baseMessage}\n\n${contextBlocks.join("\n\n")}`
       : baseMessage;
     const ownAttachments = hasSuccessFiles ? filesToAttachments(files) : [];
-    // En bild som sparades under en lästur följer med nästa bygge.
-    const carriedAttachments = (carrySourceImages ? carriedSourceImageAttachments(carriedSourceImages) : [])
+    // En bild som sparades under en lästur följer med nästa bygge. Raden ovanför
+    // textrutan visar det. En beställning «utan bilder» lämnar bilden väntande.
+    const carriedAttachments = (carrySourceImages && !orderExcludesPictures(baseMessage)
+      ? carriedSourceImageAttachments(carriedSourceImages) : [])
       .filter((carried) => !ownAttachments.some((attachment) => attachment.url === carried.url));
     const fileAttachments = [...ownAttachments, ...carriedAttachments];
     const figmaAttachment = await resolveFigmaAttachment(figmaLink);

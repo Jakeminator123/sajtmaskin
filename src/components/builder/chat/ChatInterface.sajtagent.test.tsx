@@ -197,6 +197,45 @@ it("hands a picture saved during a read turn to the next build and then stops ca
   expect(screen.queryByText("Sparad bild från dg97.se följer med nästa bygge")).toBeNull();
 });
 
+it("builds an order for no pictures without the saved picture and keeps the picture waiting", async () => {
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  sajtagent.value = makeAgent();
+  const logo = {
+    url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg",
+    pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg",
+  };
+  act(() => useOpenClawStore.setState({ scopeKey: "builder::chat_1", carriedSourceImages: [logo] }));
+  render(<ComposerUnderTest chatId="chat_1" mediaEnabled onSendMessage={build} />);
+
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+  await typeAndSend("Bygg ett kontaktkort med ring och mejl, utan formulär eller bilder.");
+  await waitFor(() => expect(build).toHaveBeenCalledWith(
+    "Bygg ett kontaktkort med ring och mejl, utan formulär eller bilder.",
+    expect.not.objectContaining({ attachments: expect.anything() }),
+  ));
+  expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);
+  expect(screen.getByText("Sparad bild från dg97.se följer med nästa bygge")).toBeTruthy();
+});
+
+it("removes a saved picture so the next build goes without it", async () => {
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  sajtagent.value = makeAgent();
+  const logo = {
+    url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg",
+    pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg",
+  };
+  act(() => useOpenClawStore.setState({ scopeKey: "builder::chat_1", carriedSourceImages: [logo] }));
+  render(<ComposerUnderTest chatId="chat_1" mediaEnabled onSendMessage={build} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Ta bort bilden" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+  await typeAndSend("Lägg in loggan i sidhuvudet.");
+  await waitFor(() => expect(build).toHaveBeenCalledWith(
+    "Lägg in loggan i sidhuvudet.",
+    expect.not.objectContaining({ attachments: expect.anything() }),
+  ));
+});
+
 it("shows no saved picture from another chat and lets the customer remove one", async () => {
   sajtagent.value = makeAgent();
   const logo = {
