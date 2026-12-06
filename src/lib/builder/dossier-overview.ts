@@ -88,9 +88,10 @@ export interface DossierOverviewEntry {
   missingLiveKeys: string[];
   lastVerified: string;
   /**
-   * Catalog acceptance status from the manifest (`verificationStatus`;
-   * omitted there means accepted). `unverified` means the dossier's live
-   * acceptance pass is not done, so `lastVerified` is only a curation date.
+   * Catalog acceptance status from the manifest (`verificationStatus`; only
+   * an explicit `accepted` counts, omitted there means unverified, H14).
+   * `unverified` means the dossier's live acceptance pass is not done, so
+   * `lastVerified` is only a curation date.
    * Display only: it never changes selection or `status` (H13).
    */
   verificationStatus?: "accepted" | "unverified";
