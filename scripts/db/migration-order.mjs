@@ -172,6 +172,7 @@ export const MIGRATION_ORDER = [
   // tabellen, så inget annat flöde väntar på apply.
   "add-password-reset-tokens.sql",
   "add-video-generation-jobs.sql",
+  "add-kostnadsfri-mail-feedback.sql",
 ];
 
 /**

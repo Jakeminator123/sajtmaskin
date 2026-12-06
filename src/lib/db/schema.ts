@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   pgTable,
+  primaryKey,
   text,
   timestamp,
   varchar,
@@ -729,6 +730,20 @@ export const kostnadsfriMailEvents = pgTable(
     flowIdx: index("idx_kostnadsfri_mail_events_flow_id").on(table.flow_id),
   }),
 );
+
+export const kostnadsfriMailFeedback = pgTable("kostnadsfri_mail_feedback", {
+  message_id: text("message_id").notNull().references(() => kostnadsfriMailEvents.message_id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  observed_at: timestamptz("observed_at").notNull(),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.message_id, table.kind] }),
+  kindCheck: check("kostnadsfri_mail_feedback_kind_check", sql`${table.kind} IN ('reply','automatic','delivered','bounced','delayed')`),
+}));
+
+export const kostnadsfriMailboxChecks = pgTable("kostnadsfri_mailbox_checks", {
+  mailbox: text("mailbox").primaryKey(),
+  checked_at: timestamptz("checked_at").notNull(),
+});
 
 /**
  * Server-owned pilot entitlement. IDs are deliberately retained without FKs:
