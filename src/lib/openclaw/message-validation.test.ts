@@ -1,10 +1,30 @@
 import { describe, expect, it } from "vitest";
 import {
+  limitOpenClawGuestMessages,
   normalizeOpenClawClientMessages,
   OPENCLAW_CHAT_MAX_CONTENT_CHARS,
   OPENCLAW_CHAT_MAX_MESSAGES,
   validateOpenClawChatMessages,
 } from "./message-validation";
+
+describe("limitOpenClawGuestMessages (H04)", () => {
+  it("H04: refuses a guest question over 2 000 characters", () => {
+    expect(limitOpenClawGuestMessages([{ role: "user", content: "a".repeat(2_001) }])).toBeNull();
+    expect(limitOpenClawGuestMessages([{ role: "user", content: "a".repeat(2_000) }])).toHaveLength(1);
+  });
+
+  it("H04: keeps the newest 12 messages and cuts earlier long answers to 2 000 characters", () => {
+    const history = Array.from({ length: 15 }, (_, index) => ({
+      role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
+      content: index === 13 ? "b".repeat(5_000) : `meddelande ${index}`,
+    }));
+    const bounded = limitOpenClawGuestMessages(history);
+    expect(bounded).toHaveLength(12);
+    expect(bounded?.[0]?.content).toBe("meddelande 3");
+    expect(bounded?.at(-2)?.content).toHaveLength(2_000);
+    expect(bounded?.at(-1)?.content).toBe("meddelande 14");
+  });
+});
 
 describe("validateOpenClawChatMessages", () => {
   it("accepts bounded user and assistant history", () => {

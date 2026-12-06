@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   routingIntent: vi.fn(() => "general"),
   admin: vi.fn(),
   studio: vi.fn(),
+  admit: vi.fn(),
   config: {
     gatewayUrl: "https://gateway.example",
     gatewayToken: "secret",
@@ -43,6 +44,10 @@ vi.mock("@/lib/avatar/alina-hosted", () => ({ hostedAlina: mocks.studio }));
 vi.mock("@/lib/config", () => ({ OPENCLAW: mocks.config, SECRETS: { openaiApiKey: "test-key" } }));
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: (...args: unknown[]) => mocks.withRateLimit(...args),
+}));
+vi.mock("@/lib/openclaw/chat-quota", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/openclaw/chat-quota")>()),
+  admitOpenClawChatTurn: (...args: unknown[]) => mocks.admit(...args),
 }));
 vi.mock("@/lib/openclaw/status", () => ({
   getOpenClawSurfaceStatus: () => mocks.surfaceStatus,
@@ -112,6 +117,10 @@ import { getEngineVersionForChatByIdForRequest } from "@/lib/tenant";
 import { POST } from "./route";
 import { buildComponentProposalSystemPrompt } from "@/lib/openclaw/component-proposal-prompt";
 import { REGISTRY_DECLINE_PROMPT } from "@/lib/openclaw/registry-advice";
+import { getCurrentUser } from "@/lib/auth/auth";
+import { recordLlmUsage } from "@/lib/observability/llm-usage";
+import { OPENCLAW_GUEST_ROUTE } from "@/lib/openclaw/model-routing";
+import { OPENCLAW_GUEST_TOO_LONG_COPY } from "@/lib/openclaw/chat-quota";
 
 it("answers a read-only attachment turn in chat without dispatching the gateway", async () => {
   mocks.answerReadTask.mockResolvedValue(Response.json({ answer: "En stol.", sources: [] }));
@@ -412,6 +421,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.powers = { any: false, armedAutonomy: false };
   mocks.config.editEnabled = false;
+  mocks.config.debugEnabled = false;
+  mocks.admit.mockResolvedValue({ ok: true });
   mocks.lookupChat.mockResolvedValue(null);
   mocks.latestVersion.mockResolvedValue(null);
   mocks.buildContext.mockResolvedValue({ content: "Byggarkontext", codeContextMode: "none" });
@@ -676,4 +687,100 @@ it("visar deklarerade tabellfält från Alinas ägarverifierade byggarversion", 
   expect(prompt).toContain('"name":"work","modelFields":["title"]');
   expect(prompt).toContain('"id":"v3"');
   expect(prompt).not.toContain("private-row");
+});
+
+describe("Alinas kostnadsskydd (H04, ägarbeslut 2026-12-06)", () => {
+  function guestRequest(content: string) {
+    vi.mocked(getCurrentUser).mockResolvedValueOnce(null);
+    const messages = [{ role: "user", content }];
+    mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+    return request(JSON.stringify({ messages }));
+  }
+
+  it("H04: sends a guest's review question to the light lane with routing off and no debug context", async () => {
+    mocks.routingIntent.mockReturnValueOnce("review");
+    mocks.config.debugEnabled = true;
+    const response = await POST(guestRequest("Granska koden i hela projektet."));
+    expect(response.status).toBe(200);
+    expect(mocks.gateway.mock.calls[0][0].route).toEqual(OPENCLAW_GUEST_ROUTE);
+    expect(OPENCLAW_GUEST_ROUTE).toMatchObject({ lane: "fast", agentId: "sajtagenten-fast" });
+    expect(gatewaySystem().some((content) => content.includes("Internt läge: DEBUG"))).toBe(false);
+    expect(mocks.admit).toHaveBeenCalledWith(expect.any(Request), null);
+  });
+
+  it("H04: answers a guest over a daily cap with the sign-in copy and no gateway call", async () => {
+    const message = "Du har använt dagens gratisfrågor till Alina. Logga in för att fortsätta chatta.";
+    mocks.admit.mockResolvedValueOnce({ ok: false, status: 429, message });
+    const response = await POST(guestRequest("Hej"));
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({ error: message, code: "chat_limit" });
+    expect(response.headers.get(OPENCLAW_DISPATCH_HEADER)).toBe(OPENCLAW_DISPATCH_NOT_STARTED);
+    expect(mocks.gateway).not.toHaveBeenCalled();
+  });
+
+  it("H04: refuses a guest question over 2 000 characters before counting it", async () => {
+    const response = await POST(guestRequest("a".repeat(2_001)));
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ error: OPENCLAW_GUEST_TOO_LONG_COPY, code: "chat_limit" });
+    expect(mocks.admit).not.toHaveBeenCalled();
+    expect(mocks.gateway).not.toHaveBeenCalled();
+  });
+
+  it("H04: sends a guest only the newest 12 messages", async () => {
+    vi.mocked(getCurrentUser).mockResolvedValueOnce(null);
+    const messages = Array.from({ length: 20 }, (_, index) => ({
+      role: index % 2 === 0 ? "user" : "assistant",
+      content: `meddelande ${index}`,
+    }));
+    mocks.validateMessages.mockReturnValueOnce({ ok: true, messages });
+    await POST(request(JSON.stringify({ messages })));
+    const sent = mocks.gateway.mock.calls[0][0].body.messages.filter(
+      (message: { role: string }) => message.role !== "system",
+    );
+    expect(sent).toEqual(messages.slice(-12));
+  });
+
+  it("H04: keys a signed-in turn's per-minute limit and daily cap on the account", async () => {
+    await POST(request());
+    expect(mocks.withRateLimit).toHaveBeenCalledWith(
+      expect.any(Request), "openclaw:chat", expect.any(Function), { userId: "reader" },
+    );
+    expect(mocks.admit).toHaveBeenCalledWith(expect.any(Request), "reader");
+    expect(mocks.gateway.mock.calls[0][0].route).not.toEqual(OPENCLAW_GUEST_ROUTE);
+  });
+
+  it("H04: asks the gateway for usage and writes the turn to llm_usage with lane and tokens", async () => {
+    const upstream =
+      'data: {"choices":[{"index":0,"delta":{"content":"Hej!"}}]}\n\n' +
+      'data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":8,"total_tokens":128}}\n\n' +
+      "data: [DONE]\n\n";
+    mocks.gateway.mockResolvedValueOnce({ response: new Response(upstream), route: OPENCLAW_GUEST_ROUTE });
+    const response = await POST(guestRequest("Hej"));
+    expect(mocks.gateway.mock.calls[0][0].body.stream_options).toEqual({ include_usage: true });
+    expect(await response.text()).toBe(upstream);
+    expect(recordLlmUsage).toHaveBeenCalledOnce();
+    expect(recordLlmUsage).toHaveBeenCalledWith(expect.objectContaining({
+      phase: "openclaw",
+      workload: "openclaw_chat",
+      model: "openclaw:sajtagenten-fast",
+      usage: { prompt_tokens: 120, completion_tokens: 8, total_tokens: 128 },
+      userId: null,
+      ok: true,
+      meta: expect.objectContaining({ lane: "fast", guest: true, usageReported: true, streamEnd: "done" }),
+    }));
+  });
+
+  it("H04: still counts a turn per lane when the gateway sends no usage", async () => {
+    mocks.gateway.mockResolvedValueOnce({
+      response: new Response('data: {"choices":[{"delta":{"content":"Hej"}}]}\n\n'),
+      route: OPENCLAW_GUEST_ROUTE,
+    });
+    const response = await POST(guestRequest("Hej"));
+    await response.text();
+    expect(recordLlmUsage).toHaveBeenCalledWith(expect.objectContaining({
+      retainWithoutTokens: true,
+      usage: undefined,
+      meta: expect.objectContaining({ lane: "fast", usageReported: false, streamEnd: "closed" }),
+    }));
+  });
 });

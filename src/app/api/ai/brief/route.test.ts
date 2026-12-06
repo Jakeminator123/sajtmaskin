@@ -7,17 +7,20 @@ const readBriefCache = vi.hoisted(() => vi.fn());
 const writeBriefCache = vi.hoisted(() => vi.fn());
 const hasRecordedBriefUsageClaim = vi.hoisted(() => vi.fn());
 const createLlmUsageRecord = vi.hoisted(() => vi.fn());
+const buildBriefCacheKey = vi.hoisted(() => vi.fn((_input: unknown) => ({ chatId: null, modelId: "gpt-5.6-sol" })));
 vi.mock("@/lib/db/client", () => ({ dbConfigured: true, db: {} }));
 vi.mock("@/lib/db/services/llm-usage", () => ({ hasRecordedBriefUsageClaim, createLlmUsageRecord }));
 vi.mock("@/lib/bot-protection", () => ({ requireNotBot: () => null }));
 vi.mock("@/lib/rate-limit", () => ({ withRateLimit: (_req: Request, _key: string, run: () => unknown) => run() }));
 vi.mock("@/lib/tenant", () => ({ getRequestUserId: async () => "user-1" }));
+// Företagsuppgifter read the DB (H15); this test has no POSTGRES_URL.
+vi.mock("@/lib/projects/business-facts-loader", () => ({ loadBusinessFactsForProject: vi.fn(async () => null) }));
 vi.mock("@/lib/config", () => ({ FEATURES: { get useRedisCache() { return useRedisCache.value; } } }));
 vi.mock("@/lib/utils/debug", () => ({ debugLog: vi.fn(), errorLog: vi.fn() }));
 vi.mock("@/lib/logging/dev-log", () => ({ devLogAppend: vi.fn() }));
 vi.mock("@/lib/observability/metrics", () => ({ incBriefCache: vi.fn() }));
 vi.mock("@/lib/api/ai/brief-cache", () => ({
-  buildBriefCacheKey: () => ({ chatId: null, modelId: "gpt-5.6-sol" }), readBriefCache, writeBriefCache,
+  buildBriefCacheKey, readBriefCache, writeBriefCache,
 }));
 vi.mock("@/lib/observability/llm-usage", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/observability/llm-usage")>(), flushPendingUsageWrites,
@@ -59,6 +62,25 @@ it("keeps illustrated third-party services out of the brief while preserving the
   const response = await POST(request(`${prompt}\n\n${pageCopy}`));
   expect(response.status).toBe(200);
   expect(generateSiteBriefObject).toHaveBeenCalledWith(expect.objectContaining({ prompt }));
+});
+
+it("H09: a client brief for a short order with an attached document does not expand it and gets its own cache key", async () => {
+  const send = (extra: Record<string, unknown>) => POST(new Request("http://localhost/api/ai/brief", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt: "Bygg sajten utifrån bifogad fil", model: "gpt-5.6-sol", ...extra }),
+  }));
+  expect((await send({ attachedDocument: true })).status).toBe(200);
+  expect((await send({})).status).toBe(200);
+
+  const [withDocument, withoutDocument] = generateSiteBriefObject.mock.calls.map(([input]) => input);
+  expect(withDocument).toMatchObject({ allowExpansion: false, extraHashFields: { attachedDocument: "true" } });
+  expect(withDocument.extraHashFields).not.toHaveProperty("briefExpansion");
+  expect(withoutDocument).not.toHaveProperty("allowExpansion");
+  expect(withoutDocument.extraHashFields).toHaveProperty("briefExpansion");
+  const [documentKey, plainKey] = buildBriefCacheKey.mock.calls.map(([input]) => (input as { extraInputsForHash: Record<string, unknown> }).extraInputsForHash);
+  expect(documentKey).toMatchObject({ attachedDocument: "true" });
+  expect(documentKey).not.toHaveProperty("briefExpansion");
+  expect(plainKey).not.toHaveProperty("attachedDocument");
 });
 
 describe("brief cost receipt", () => {

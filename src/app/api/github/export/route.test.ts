@@ -15,6 +15,9 @@ const getProjectData = vi.hoisted(() => vi.fn());
 const saveProjectData = vi.hoisted(() => vi.fn());
 const loadProjectExportMedia = vi.hoisted(() => vi.fn());
 const loadProjectProviderOrigin = vi.hoisted(() => vi.fn());
+const trackSiteDownload = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/analytics/track-site-download", () => ({ trackSiteDownload }));
 
 vi.mock("@/lib/auth/auth", () => ({
   getCurrentUser,
@@ -657,6 +660,24 @@ describe("POST /api/github/export", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it("H17: counts only a landed export as a GitHub download", async () => {
+    buildPortableExportProject.mockResolvedValue([
+      { path: "app/page.tsx", content: "page", language: "tsx" },
+    ]);
+    installGitHubMock({
+      truncated: true,
+      tree: [{ path: "app/page.tsx", type: "blob", sha: "sha-page" }],
+    });
+    expect((await POST(exportRequest())).status).toBe(409);
+    expect(trackSiteDownload).not.toHaveBeenCalled();
+
+    installGitHubMock();
+    const request = exportRequest();
+    expect((await POST(request)).status).toBe(200);
+    expect(trackSiteDownload).toHaveBeenCalledTimes(1);
+    expect(trackSiteDownload).toHaveBeenCalledWith(request, "github", "user_1");
   });
 });
 

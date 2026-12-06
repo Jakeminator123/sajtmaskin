@@ -113,6 +113,48 @@ describe("GenerationSurface — kvittots tekniska detaljer", () => {
   });
 });
 
+describe("GenerationSurface — briefens antaganden för kunden (H09)", () => {
+  const modelInfo = (deepBriefAssumptions: string[] | null) =>
+    toolPart({
+      type: "tool:model-info",
+      toolCallId: "model-info:assistant",
+      state: "output-available",
+      output: { steps: ["Körmodell: gpt"], deepBriefAssumptions },
+    });
+
+  it("visar antagandena utanför detaljerna för en vanlig kund", () => {
+    render(
+      <GenerationSurface
+        {...base}
+        showInternalDetails={false}
+        content={code}
+        isStreaming={false}
+        isActive={false}
+        turnKind="initial"
+        toolParts={[modelInfo(["Vi lade till en del om vanliga snickarjobb."])]}
+      />,
+    );
+    const card = screen.getByTestId("generation-brief-assumptions");
+    expect(within(card).getByText("Så tolkade vi din korta beskrivning")).toBeTruthy();
+    expect(within(card).getByText("Vi lade till en del om vanliga snickarjobb.")).toBeTruthy();
+    expect(screen.getByText("Visa detaljer")).toBeTruthy();
+  });
+
+  it("visar inget kort när turen saknar antaganden", () => {
+    render(
+      <GenerationSurface
+        {...base}
+        showInternalDetails={false}
+        content={code}
+        isStreaming={false}
+        isActive={false}
+        toolParts={[modelInfo(null)]}
+      />,
+    );
+    expect(screen.queryByTestId("generation-brief-assumptions")).toBeNull();
+  });
+});
+
 describe("GenerationSurface", () => {
   it("gives customers a short Swedish summary instead of model reasoning and the work log", () => {
     render(

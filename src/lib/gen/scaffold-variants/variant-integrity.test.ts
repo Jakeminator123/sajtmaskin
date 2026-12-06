@@ -23,6 +23,7 @@ import {
 } from "@/lib/gen/autofix/rules/color-contrast";
 import { computeExtractorSha256 } from "./extractor-fingerprint";
 import { getVariantById } from "./registry";
+import { variantEmbeddingTextSha256, type VariantEmbeddingSource } from "./variant-embedding-text";
 import { parseVariantTemplateAddendaRegistry } from "./variant-template-addendum";
 import { validateVariantTemplateReferences } from "./variant-template-reference-integrity";
 
@@ -304,6 +305,33 @@ describe("scaffold-variant integrity", () => {
     ).toEqual([]);
   });
 
+  /**
+   * H08: an addendum that runtime picks without any prompt context reaches every
+   * init of that variant. Basehub, analytics, env reads and database SDKs are a
+   * foreign backend that the model may copy into a site that cannot resolve
+   * them. `reviewed` is a human curator verdict and is outside this gate.
+   */
+  it("no default-picked generated addendum carries backend imports", () => {
+    const addenda = parseVariantTemplateAddendaRegistry(
+      JSON.parse(fs.readFileSync(TEMPLATE_ADDENDA_PATH, "utf-8")) as unknown,
+    );
+    const byId = new Map(addenda.templates.map((entry) => [entry.templateId, entry] as const));
+    const backend = /\bbasehub\b|@vercel\/analytics|\bprocess\.env\b|supabase/i;
+    const leaks = inspirationVariantFiles.flatMap(({ relPath, variant }) => {
+      const templateId = validateVariantTemplateReferences(variant.sourceTemplateIds ?? []).selectedTemplateId;
+      const entry = templateId ? byId.get(templateId) : undefined;
+      if (entry?.reviewStatus !== "generated") return [];
+      return entry.structuralReferences
+        .filter((reference) => backend.test(reference.excerpt))
+        .map((reference) => `${relPath}: ${templateId} ${reference.path}`);
+    });
+
+    expect(
+      leaks,
+      "default-picked generated excerpts with backend code: a curator reviews them, or set the entry to disabled",
+    ).toEqual([]);
+  });
+
   it("every variant has curated signaturePatterns (no half-finished variants)", () => {
     const missing: string[] = [];
     for (const { relPath, variant } of variantFiles) {
@@ -347,6 +375,48 @@ describe("scaffold-variant integrity", () => {
       stale,
       "stale embeddings entries for deleted variants — run: npm run scaffolds:variant-embeddings",
     ).toEqual([]);
+  });
+
+  /**
+   * H08: the test above compares ids only, so 5 of 41 vectors stayed in use
+   * after their variant text changed. Each entry carries `textSha256` of the
+   * embedded text since H08. Entries from older artifacts have none; they are
+   * reported as not checked and leave this test skipped, never passed.
+   */
+  it("every variant embedding was made from the variant's current text", (context) => {
+    if (!fs.existsSync(EMBEDDINGS_PATH)) {
+      console.warn(`[not checked] ${EMBEDDINGS_PATH} missing — run: npm run embeddings:sync`);
+      context.skip("variant embeddings index missing");
+    }
+    const index = JSON.parse(fs.readFileSync(EMBEDDINGS_PATH, "utf-8")) as {
+      embeddings?: Array<{ id?: string; scaffoldId?: string; textSha256?: string }>;
+    };
+    const byKey = new Map((index.embeddings ?? []).map((entry) => [`${entry.scaffoldId}/${entry.id}`, entry]));
+    const stale: string[] = [];
+    const unchecked: string[] = [];
+    for (const { variant } of variantFiles) {
+      const key = `${variant.scaffoldId}/${variant.id}`;
+      const entry = byKey.get(key);
+      // A missing entry is reported by the id-set test above.
+      if (!entry) continue;
+      if (!entry.textSha256) {
+        unchecked.push(key);
+      } else if (entry.textSha256 !== variantEmbeddingTextSha256(variant as VariantEmbeddingSource)) {
+        stale.push(key);
+      }
+    }
+
+    expect(
+      stale,
+      "variants changed after their embedding was made — the owner runs: npm run scaffolds:variant-embeddings -- --require-blob",
+    ).toEqual([]);
+    if (unchecked.length > 0) {
+      console.warn(
+        `[not checked] ${unchecked.length} variant embeddings have no textSha256 (made before H08); ` +
+          `the owner runs: npm run scaffolds:variant-embeddings -- --require-blob. ${unchecked.join(", ")}`,
+      );
+      context.skip(`${unchecked.length} variant embeddings not checked: no textSha256`);
+    }
   });
 
   it("each scaffold has exactly one default variant", () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  collectRegistryRows,
   evaluateDossierDependencyContracts,
   npmInvocationForEnvironment,
 } from "./check-dependency-versions";
@@ -68,6 +69,19 @@ describe("dossier dependency contract", () => {
         reason: "shadowed-manifest-pin",
         resolvedRange: "^20",
       },
+    ]);
+  });
+
+  it("H12: registry mode also checks package pins that no dossier covers", () => {
+    const rows = collectRegistryRows(
+      [{ pkg: "stripe", range: "^20", dossierIds: ["billing"] }],
+      { stripe: "^20", lenis: "^1", "@radix-ui/react-select": "^2" },
+    );
+
+    expect(rows).toEqual([
+      { pkg: "@radix-ui/react-select", range: "^2", dossierIds: [] },
+      { pkg: "lenis", range: "^1", dossierIds: [] },
+      { pkg: "stripe", range: "^20", dossierIds: ["billing"] },
     ]);
   });
 });

@@ -611,6 +611,7 @@ export function useBuilderPageController(workspaceRouter?: ReturnType<typeof use
     buildIntent: state.resolvedBuildIntent,
     themeColors: state.themeColors,
     designThemePreset: state.designTheme,
+    appProjectId: state.appProjectId,
   });
 
   // ── Prompt actions ───────────────────────────────────────────────────

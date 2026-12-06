@@ -20,6 +20,7 @@ interface OrchestrationInputLike {
   designReferences?: unknown;
   importedRepoMode?: boolean;
   importedRepoContractContext?: ImportedRepoContractContext;
+  businessFacts?: GenerationInputPackage["businessFacts"];
 }
 
 interface FinalizedOrchestrationContextLike {
@@ -96,6 +97,7 @@ export function buildGenerationInputPackage(
     variantTemplateId: finalized.variantTemplateId,
     variantTemplateReferenceAttachments: finalized.variantTemplateReferenceAttachments,
     sources: finalized.sources ?? [],
+    ...(input.businessFacts && { businessFacts: input.businessFacts }),
     importedRepoMode: input.importedRepoMode === true,
     importedRepoContractHashes: input.importedRepoContractContext
       ? {

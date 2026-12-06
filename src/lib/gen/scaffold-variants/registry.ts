@@ -4,6 +4,7 @@ import path from "node:path";
 import { getScaffoldIds } from "../scaffolds/registry";
 import type { ScaffoldId } from "../scaffolds/types";
 import { getDesignLook } from "@/lib/builder/design-looks";
+import { isDomainProfile, type DomainProfile } from "@/lib/builder/domain-inference";
 import { deepFreeze } from "@/lib/utils/deep-freeze";
 import { inheritLookThemeTokens } from "./variant-look";
 import type {
@@ -129,6 +130,12 @@ function parseVariant(filePath: string, expectedScaffoldId: ScaffoldId): Scaffol
     throw new Error(`[scaffold-variants] ${filePath} lookId=${lookId} is not a known look.`);
   }
   const ownThemeTokens = readThemeTokens(raw.themeTokens);
+  const domainProfiles = readStringArray(raw.domainProfiles);
+  // "general" is the absence of a profile; it would boost every unclassified prompt.
+  const unknownDomain = domainProfiles.find((value) => !isDomainProfile(value) || value === "general");
+  if (unknownDomain) {
+    throw new Error(`[scaffold-variants] ${filePath} domainProfiles=${unknownDomain} is not a known domain profile.`);
+  }
 
   return {
     id,
@@ -147,6 +154,7 @@ function parseVariant(filePath: string, expectedScaffoldId: ScaffoldId): Scaffol
     ...(look && { lookId: look.id }),
     sourceTemplateIds: readStringArray(raw.sourceTemplateIds),
     ...(Array.isArray(raw.optionalDossierIds) && { optionalDossierIds: readStringArray(raw.optionalDossierIds) }),
+    ...(domainProfiles.length > 0 && { domainProfiles: domainProfiles as DomainProfile[] }),
     default: Boolean(raw.default),
   };
 }

@@ -113,19 +113,17 @@ PROJECTION = {
 
 
 class VerificationDateLabelTests(unittest.TestCase):
-    def test_accepted_and_legacy_rows_use_verification_wording(self) -> None:
+    def test_only_accepted_rows_use_verification_wording(self) -> None:
         self.assertEqual(verification_date_label("accepted"), "Senast verifierad")
-        self.assertEqual(verification_date_label(None), "Senast verifierad")
 
-    def test_unverified_or_unknown_rows_never_claim_verification(self) -> None:
-        self.assertEqual(
-            verification_date_label("unverified"),
-            "Katalogdatum (ej acceptansbevis)",
-        )
-        self.assertEqual(
-            verification_date_label("future-status"),
-            "Katalogdatum (ej acceptansbevis)",
-        )
+    def test_unverified_unknown_or_omitted_rows_never_claim_verification(self) -> None:
+        # H14: ett utelämnat verificationStatus betyder aldrig acceptans.
+        for status in ("unverified", "future-status", None, ""):
+            with self.subTest(status=status):
+                self.assertEqual(
+                    verification_date_label(status),
+                    "Katalogdatum (ej acceptansbevis)",
+                )
 
 
 class BuildSystemMapRowsTests(unittest.TestCase):
@@ -162,6 +160,12 @@ class BuildSystemMapRowsTests(unittest.TestCase):
         self.assertEqual(analytics["f2_reason"], "policy-only")
         self.assertFalse(analytics["build_server_requirement"])
         self.assertEqual(analytics["build_server_reasons"], [])
+
+    def test_omitted_verification_status_is_unverified_not_accepted(self) -> None:
+        raw = dict(PROJECTION["dossiers"][0])
+        del raw["verificationStatus"]
+        rows = build_system_map_rows({"groups": PROJECTION["groups"], "dossiers": [raw]})
+        self.assertEqual(rows[0]["verification_status"], "unverified")
 
     def test_demo_description_defaults_empty_and_file_roles_are_ints(self) -> None:
         self.assertEqual(self.by_id["local-site-search"]["demo_description"], "")
