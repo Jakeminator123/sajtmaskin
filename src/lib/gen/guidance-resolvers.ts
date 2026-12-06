@@ -290,6 +290,24 @@ export function buildDomainStructureHints(domain: DomainProfile): string[] {
         "Strong default pages/sections: home, venue spaces, events/packages, gallery, contact, booking inquiry, FAQ.",
         "Focus on spaces, atmosphere, booking inquiry and logistics.",
       ];
+    case "trades":
+      return [
+        "Treat this as a local trade or home-service business (craftsman, installer, repair or cleaning firm), not a SaaS landing page or an online store.",
+        "Honor the brief's content limit. For an open request, consider services, service area, the people, FAQ and contact on one page. Include only sections supported by the order.",
+        "Use a tap-to-call `tel:` link only for a confirmed phone number and a `mailto:` link only for a confirmed email address. Omit a link whose destination is missing. Keep requested contact actions easy to reach on mobile.",
+        "When the customer requests a quote through a contact form, ask for the relevant contact details and job description.",
+        "Show supplied credentials, guarantees, named people and reviews where they help the visitor. Show job photos or before/after pairs only when the order has images.",
+        "Give service areas, emergency availability, hours, response time and prices only when confirmed. Mention ROT/RUT deduction only when requested.",
+      ];
+    case "publishing":
+      return [
+        "Treat this as an editorial publication (news site or magazine), not a company landing page: the front page is a curated index of stories, not a hero with a sales pitch.",
+        "Strong default pages/sections: front page, article page, one section page per category, about the publication/editorial team.",
+        "Front page hierarchy: one lead story with headline and standfirst (and its image when the order has images); a secondary row of two to four stories; then a denser latest list and per-category blocks. Vary teaser sizes; never render every story as the same card.",
+        "Show each story's supplied headline, category, excerpt, byline and publication date when available. Article pages can add a standfirst, a reading measure of roughly 65-75 characters, and links to related stories from the publication.",
+        "Keep stories as typed data shared by the front page, category pages and article route. Use the supplied articles and adapt the layout to their number. Create clearly labelled sample stories only when the customer requests examples or a demo. Format supplied dates in the site's language.",
+        "Navigate by section/category and keep the chrome quiet and typographic so headlines carry the page.",
+      ];
     case "ecommerce":
       return [
         "Treat this as a real online store/storefront.",
@@ -328,6 +346,17 @@ export function buildDomainStructureHints(domain: DomainProfile): string[] {
 
 export function buildDomainContractHints(domain: DomainProfile): string[] {
   switch (domain) {
+    case "trades":
+      return [
+        "Quote, call-back and on-call wording in a trade business does not imply Stripe, checkout, carts or persisted database contracts.",
+        "Use `tel:` or `mailto:` only when the corresponding contact detail is confirmed. Leave missing destinations unlinked.",
+        "A contact form for quotes confirms locally unless real delivery is explicitly requested.",
+      ];
+    case "publishing":
+      return [
+        "Articles, categories, authors and search wording in a publication does not imply a CMS, database, auth or paywall contract unless explicitly requested.",
+        "If no real backend is explicitly requested, serve stories from a typed in-repo data module and static routes.",
+      ];
     case "restaurant":
     case "hotel":
     case "spa-salon":

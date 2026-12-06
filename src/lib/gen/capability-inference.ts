@@ -367,6 +367,10 @@ const RULES: CapabilityRule[] = [
       // (booking.form, boka.bord, kontaktformulär, multi-step-form, ...) så
       // form-pipelinen inte triggas på varje turn på hospitality-sajter.
       /\b(form|contact.?form|booking.?form|boka.?bord|survey|questionnaire|formulär|kontaktformulär|wizard.?form|multi.?step.?form)\b/i,
+      // Swedish compounds hide "formulär" from the word boundary above. A
+      // quote or enquiry form is the main lead channel for trades and local
+      // services; auth compounds (inloggnings-, registrerings-) stay out.
+      uWordRegex("(?:offert|förfrågnings|intresse|anmälnings)formulär(?:et)?|offertförfrågan", "iu"),
     ],
   },
   { key: "needsGame", patterns: PLAYABLE_GAME_ORDER_PATTERNS },

@@ -1,5 +1,11 @@
 [
   {
+    "domain": "publishing",
+    "briefHint": "news or magazine publication site (front page with lead story, article pages, sections per category)",
+    "keywords_sv": ["nyhetsmagasin", "nyhetssajt", "nyhetssajten", "nyhetstidning", "nättidning", "webbtidning", "webbmagasin", "magasin om", "tidning om", "tidning för", "tidskrift om", "tidskrift för"],
+    "keywords_en": ["news magazine", "online magazine", "digital magazine", "magazine about", "magazine for", "news site", "news website", "news portal"]
+  },
+  {
     "domain": "restaurant",
     "briefHint": "restaurant or cafe site",
     "keywords_sv": [],
@@ -66,6 +72,12 @@
     "briefHint": "saas product marketing site",
     "keywords_sv": [],
     "keywords_en": ["saas", "b2b", "platform", "dashboard", "workspace", "subscription", "pricing", "startup"]
+  },
+  {
+    "domain": "trades",
+    "briefHint": "local trade or home-service business site (services, service area, quote request, phone-first contact)",
+    "keywords_sv": ["rörmokare", "rörmokaren", "rörmokeri", "rörläggare", "rörfirma", "vvs", "vvs-firma", "vvs-företag", "elektriker", "elektrikern", "elfirma", "elinstallatör", "snickare", "snickaren", "snickeri", "byggfirma", "byggföretag", "byggare", "hantverkare", "hantverkaren", "hantverksföretag", "målerifirma", "målarfirma", "takläggare", "takfirma", "plattsättare", "golvläggare", "murare", "låssmed", "städfirma", "städföretag", "hemstädning", "flyttfirma", "bilverkstad", "däckverkstad", "markarbeten", "trädgårdsanläggning", "trädfällning", "badrumsrenovering", "köksrenovering", "renoveringsfirma", "rot-avdrag", "rotavdrag", "rut-avdrag", "rutavdrag", "sotare", "ventilationsfirma"],
+    "keywords_en": ["plumber", "plumbing", "electrician", "carpenter", "handyman", "roofer", "roofing", "locksmith", "hvac", "cleaning company", "moving company", "auto repair", "car repair", "landscaping", "home renovation", "remodeling"]
   },
   {
     "domain": "agency",

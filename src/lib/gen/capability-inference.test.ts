@@ -152,6 +152,16 @@ describe("inferCapabilities", () => {
     expect(inferCapabilities(prompt).needsEcommerce).toBe(expected);
   });
 
+  it.each([
+    ["Hemsida för en rörmokare med ett offertformulär", true],
+    ["Elfirma som vill ta emot en offertförfrågan via sajten", true],
+    ["Kursanordnare med anmälningsformulär", true],
+    ["Hemsida för en rörmokare i Göteborg med jour dygnet runt", false],
+    ["Begär offert genom att ringa oss", false],
+  ] as const)("detects Swedish quote and enquiry form compounds in %s", (prompt, expected) => {
+    expect(inferCapabilities(prompt).needsForms).toBe(expected);
+  });
+
   it("detects calendar from Swedish 'almanacka' and implies needsForms", () => {
     const caps = inferCapabilities("Jag vill ha en almanacka på sidan där man kan se datum");
     expect(caps.needsCalendar).toBe(true);

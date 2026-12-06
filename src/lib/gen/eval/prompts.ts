@@ -279,4 +279,36 @@ export const EVAL_PROMPTS: EvalPrompt[] = [
       shouldCompile: true,
     },
   },
+  {
+    // Everyday local trade: no 3D, no storefront. Exercises the `trades`
+    // domain profile (phone-first CTA, services, service area, trust
+    // signals) and the compound-word form detection ("offertformulär").
+    id: "plumber-local-trade",
+    prompt:
+      "Hemsida för rörmokaren Västkustens Rör i Göteborg med jour dygnet runt. Visa tjänster, serviceområde, omdömen och ett offertformulär.",
+    intent: "website",
+    expected: {
+      minFiles: 1,
+      maxFiles: 12,
+      requiredFiles: ["app/page.tsx"],
+      requiredImports: [],
+      shouldCompile: true,
+    },
+  },
+  {
+    // Publication, not a personal blog: exercises the `publishing` domain
+    // profile (lead story, category sections, article route) and the blog
+    // scaffold match for Swedish compounds ("nyhetsmagasin", "artiklar").
+    id: "news-magazine",
+    prompt:
+      "Nyhetsmagasin om teknik med artiklar och kategorier. Förstasidan ska ha en huvudnyhet, senaste nytt och ett nyhetsbrev.",
+    intent: "website",
+    expected: {
+      minFiles: 3,
+      maxFiles: 16,
+      requiredFiles: ["app/page.tsx"],
+      requiredImports: [],
+      shouldCompile: true,
+    },
+  },
 ];
