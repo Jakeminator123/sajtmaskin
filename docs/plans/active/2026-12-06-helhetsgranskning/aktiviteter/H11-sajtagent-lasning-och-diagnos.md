@@ -23,7 +23,7 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 
 **Uppföljning ur granskningarna:**
 
-- En rad längre än 6 000 tecken som inte står först i rundan klipps till återstående budget, och markören hoppar till nästa rad (P2, påverkan 1).
+- En rad längre än 6 000 tecken som inte stod först i rundan klipptes, och resten hoppades över (P2, påverkan 1). Rättningen finns i [H18](H18-uppfoljningar-ur-granskningarna.md) (#1968, U2).
 - När filhämtningen misslyckas säger `read_files` fortfarande "Ingen av de begärda filerna finns i versionen". Rättat bara för `search_code`.
 
 ## Mål

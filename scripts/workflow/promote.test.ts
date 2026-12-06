@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
@@ -40,6 +40,17 @@ function writeCommit(cwd: string, file: string, contents: string, message: strin
   git(cwd, ["add", file]);
   git(cwd, ["commit", "-m", message]);
   return git(cwd, ["rev-parse", "HEAD"]);
+}
+
+/**
+ * Kör en utskriven git-rad som en agent gör, med `<sourceSha>` ersatt.
+ * `$(git …)` löses först, så raden körs utan skal. Returnerar exitkoden.
+ */
+function runPrintedGitCommand(cwd: string, line: string, sourceSha: string) {
+  const command = line
+    .replaceAll("<sourceSha>", sourceSha)
+    .replace(/\$\((git [^)]*)\)/g, (_match, inner: string) => git(cwd, inner.split(/\s+/).slice(1)));
+  return spawnSync("git", command.split(/\s+/).slice(1), { cwd, stdio: "ignore" }).status;
 }
 
 function planFromRefs(cwd: string, productionRef: string, stagingRef: string) {
@@ -519,8 +530,40 @@ describe("buildPromoteRemainingSteps", () => {
     expect(steps).toContain("release.sourceSha");
     expect(steps).toContain("förfader till origin/preview eller origin/master");
     expect(steps).toContain("git merge-base --is-ancestor <sourceSha> origin/preview");
-    expect(steps).toContain("-- preview-host/) <sourceSha>");
+    expect(steps).toContain("git diff --quiet <sourceSha> origin/preview -- preview-host/");
     expect(steps).toMatch(/Deploya inte hosten själv/);
+  });
+
+  it("H18: Fly-punktens git-kommandon godtar en deploy från master-squashen och larmar när preview har en nyare hoständring", () => {
+    const cwd = seedPromoteRepo();
+    try {
+      mkdirSync(join(cwd, "preview-host"));
+      git(cwd, ["checkout", "-q", "preview"]);
+      writeCommit(cwd, "preview-host/server.js", "v2\n", "host change on preview");
+      // Squash-release till master och synk tillbaka med merge-commit, som i flödet.
+      git(cwd, ["checkout", "-q", "master"]);
+      git(cwd, ["merge", "--squash", "preview"]);
+      git(cwd, ["commit", "-m", "promote (squash)"]);
+      const squash = git(cwd, ["rev-parse", "HEAD"]);
+      git(cwd, ["checkout", "-q", "preview"]);
+      git(cwd, ["merge", "--no-ff", "-m", "sync master", "master"]);
+      git(cwd, ["update-ref", "refs/remotes/origin/master", "master"]);
+      git(cwd, ["update-ref", "refs/remotes/origin/preview", "preview"]);
+
+      const commands = buildPromoteRemainingSteps()
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith("git "));
+      expect(commands).toHaveLength(2);
+      for (const command of commands) {
+        expect(runPrintedGitCommand(cwd, command, squash), command).toBe(0);
+      }
+
+      writeCommit(cwd, "preview-host/server.js", "v3\n", "newer host change on preview");
+      git(cwd, ["update-ref", "refs/remotes/origin/preview", "preview"]);
+      expect(commands.map((command) => runPrintedGitCommand(cwd, command, squash))).toContain(1);
+    } finally {
+      removePromoteRepo(cwd);
+    }
   });
 
   it("H16: Fly-punkten ligger före ägarbekräftelsen och numreringen hänger ihop", () => {

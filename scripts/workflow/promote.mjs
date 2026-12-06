@@ -274,6 +274,8 @@ export const FLY_HOST_HEALTH_URL = "https://vm-fly-jakem.fly.dev/health";
  * Stegen som återstår efter att PR:en öppnats, numrerade för utskrift.
  * Fly-punkten (H16) följer regeln i H06: hostens `release.sourceSha` ska finnas
  * i origin/preview eller origin/master och inte sakna senaste hoständringen där.
+ * Hoständringen jämförs på innehåll under preview-host/ (H18): en deploy från
+ * master-squashen har inte previews commit som förfader men samma innehåll.
  */
 export function buildPromoteRemainingSteps({
   ownerReviewPaths = /** @type {string[]} */ ([]),
@@ -282,9 +284,9 @@ export function buildPromoteRemainingSteps({
     ["Invänta gröna required checks på promote-headen."],
     ["Kör en bugkoll på diffen mot produktion och triagera fynden."],
     [
-      `Kontrollera Fly-hosten, som delas av produktion och staging: release.sourceSha i ${FLY_HOST_HEALTH_URL} ska vara förfader till origin/${STAGING_BRANCH} eller origin/${PRODUCTION_BRANCH} och får inte sakna senaste ändringen under preview-host/ där (regeln i H06; deploygrinden i preview-host/README.md).`,
+      `Kontrollera Fly-hosten, som delas av produktion och staging: release.sourceSha i ${FLY_HOST_HEALTH_URL} ska vara förfader till origin/${STAGING_BRANCH} eller origin/${PRODUCTION_BRANCH} och får inte sakna senaste ändringen under preview-host/ där (regeln i H06; deploygrinden i preview-host/README.md). Innehållet under preview-host/ ska vara detsamma som i origin/${STAGING_BRANCH}; då godtas även en deploy från master-squashen. Båda kommandona ska ge exitkod 0.`,
       `git merge-base --is-ancestor <sourceSha> origin/${STAGING_BRANCH}`,
-      `git merge-base --is-ancestor $(git log -1 --format=%H origin/${STAGING_BRANCH} -- preview-host/) <sourceSha>`,
+      `git diff --quiet <sourceSha> origin/${STAGING_BRANCH} -- preview-host/`,
       "Avviker den: be ägaren om omdeploy (npm --prefix preview-host run deploy) före merge. Deploya inte hosten själv; varje Fly-deploy når produktion.",
     ],
     ["Varna för produktion och invänta extra uttrycklig ägarbekräftelse i samma chatt."],
