@@ -8,7 +8,7 @@ import { getBuilderBridge, waitForBuilderSend } from "@/lib/openclaw/builder-bri
 import type { OpenClawBuilderTarget } from "@/lib/openclaw/builder-target";
 import { readOpenClawPowers, useOpenClawStore } from "@/lib/openclaw/openclaw-store";
 import { OPENCLAW_BUILDER_CHAT_TARGET, resolveOpenClawPreparedPromptSource } from "@/lib/openclaw/prepared-prompt";
-import { carriedSourceImageAttachments, carriedSourceImagesForAgentOrder, sourceImageTextFilter } from "@/lib/openclaw/source-page";
+import { carriedSourceImageAttachments, carriedSourceImagesForAgentOrder, chosenCarriedSourceImageUrls, sourceImageTextFilter } from "@/lib/openclaw/source-page";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 
 /**
@@ -104,12 +104,13 @@ export async function sendViaBuilderBridge(
   // Pictures the customer saved from a read page ride along as attachments:
   // the agent's order is text, and the engine can only embed what it is handed.
   // An order about something else gets none, and the pictures keep waiting.
+  // A picture the customer ticked «Använd i nästa bygge» counts as chosen.
   const waiting = useOpenClawStore.getState().carriedSourceImages;
   const carried = options.carrySourceImages === false
     ? [] : carriedSourceImagesForAgentOrder(
       [options.buildOrder?.originalCustomerPrompt, text].filter(Boolean).join("\n"),
       waiting,
-      options.sourceImageUrls,
+      [...(options.sourceImageUrls ?? []), ...chosenCarriedSourceImageUrls(waiting)],
     );
   const attachments = carriedSourceImageAttachments(carried);
   const filter = sourceImageTextFilter(waiting, carried, options.sourceImageUrls);

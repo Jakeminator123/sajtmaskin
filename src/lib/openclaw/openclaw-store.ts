@@ -160,6 +160,8 @@ interface OpenClawState {
   carrySourceImage: (image: CarriedSourceImage) => void;
   /** Släpp bilderna med dessa adresser: ett bygge tog emot dem, eller kunden tog bort dem. */
   dropCarriedSourceImages: (urls: readonly string[]) => void;
+  /** Kundens kryss «Använd i nästa bygge». Utan kryss följer bilden inte med automatiskt. */
+  chooseCarriedSourceImage: (url: string, chosen: boolean) => void;
 
   toggle: () => void;
   open: () => void;
@@ -262,6 +264,11 @@ export const useOpenClawStore = create<OpenClawState>()((set) => ({
       const remaining = state.carriedSourceImages.filter((image) => !urls.includes(image.url));
       return remaining.length === state.carriedSourceImages.length ? state : { carriedSourceImages: remaining };
     }),
+  chooseCarriedSourceImage: (url, chosen) =>
+    set((state) => ({
+      carriedSourceImages: state.carriedSourceImages.map((image) =>
+        image.url === url ? { ...image, chosenForBuild: chosen } : image),
+    })),
 
   toggle: () =>
     set((s) => ({

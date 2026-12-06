@@ -157,7 +157,7 @@ it("uses a selected URL only as source text and clearly distinguishes alt metada
   expect(safeFetch).not.toHaveBeenCalled();
 });
 
-it("tells the reader that a picture saved for the site follows the next build, and refuses a copy on another host", async () => {
+it("tells the reader that a saved picture waits for the customer's tick (H10), and refuses a copy on another host", async () => {
   logIn();
   create.mockResolvedValue({ output_text: "Loggan är sparad. Säg var den ska sitta." });
   const saved = { url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg" };
@@ -168,7 +168,8 @@ it("tells the reader that a picture saved for the site follows the next build, a
   const response = await answerOpenClawReadTask(request, source(saved), "använd den här loggan");
   expect(response.status).toBe(200);
   const [payload] = create.mock.calls[0]!;
-  expect(payload.instructions).toContain("sparad för sajten och följer med nästa bygge");
+  expect(payload.instructions).toContain("sparad för sajten och väntar i skrivrutan");
+  expect(payload.instructions).toContain("«Använd i nästa bygge»");
   expect(payload.instructions).toContain("Be inte kunden ladda upp den igen");
   expect(payload.input[0].content[0].text).toContain(`"savedImage":"${saved.url}"`);
 

@@ -6,8 +6,11 @@ import {
   extractDesignThemePresetFromMeta,
   extractPageCountHintFromMeta,
   extractStyleKeywordsHintFromMeta,
+  FIGMA_REFERENCE_PURPOSE,
+  INSPECT_POINT_PURPOSE_PREFIX,
   isVideoRequestAttachment,
   normalizeRequestAttachments,
+  summarizeDesignReferences,
   VARIANT_TEMPLATE_STYLE_REFERENCE_PURPOSE,
   variantTemplateImageInSentPayload,
   type RequestAttachment,
@@ -211,6 +214,54 @@ describe("buildUserPromptContent — attached media", () => {
     expect(textOf(buildUserPromptContent("bygg en sajt", normalized))).toContain(
       `${BLOB}/mine.jpg`,
     );
+  });
+});
+
+describe("buildUserPromptContent — the user's reference pictures (H10)", () => {
+  const capture: RequestAttachment = {
+    type: "user_file",
+    url: `${BLOB}/inspect-capture.png`,
+    filename: "inspect-capture.png",
+    mimeType: "image/png",
+    purpose: `${INSPECT_POINT_PURPOSE_PREFIX} x=50.0 y=50.0 heading=Våra tjänster`,
+  };
+  const figma: RequestAttachment = {
+    type: "user_file",
+    url: "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/frame.png",
+    filename: "landing.png",
+    mimeType: "image/png",
+    purpose: FIGMA_REFERENCE_PURPOSE,
+  };
+
+  it.each([
+    ["a screenshot from the mark tool", capture],
+    ["a rendered Figma frame", figma],
+  ])("sends %s as a reference on the vision channel, never as an asset to embed", (_label, reference) => {
+    const content = buildUserPromptContent("Gör den markerade ytan större", [reference]);
+    const text = textOf(content);
+
+    expect(text).not.toContain("use these exact assets");
+    expect(text).not.toContain("Embed each asset");
+    expect(text).not.toContain(reference.url);
+    expect(text).toContain("Reference images (user-provided — do not embed)");
+    expect(text).toContain(`**${reference.filename}** — purpose: ${reference.purpose}`);
+    expect(Array.isArray(content) && content.some((part) => part.type === "image" && part.image === reference.url)).toBe(true);
+  });
+
+  it("keeps the customer's own picture embeddable next to a marked screenshot", () => {
+    const photo: RequestAttachment = { type: "user_file", url: `${BLOB}/hero.jpg`, filename: "hero.jpg", mimeType: "image/jpeg" };
+    const text = textOf(buildUserPromptContent("Byt bilden i heron", [capture, photo]));
+    const embedBlock = text.slice(text.indexOf("## Attached media"), text.indexOf("## Reference images"));
+
+    expect(embedBlock).toContain(`${BLOB}/hero.jpg`);
+    expect(embedBlock).not.toContain("inspect-capture.png");
+    expect(text).not.toContain(capture.url);
+  });
+
+  it("gives the design plan no address for a marked screenshot", () => {
+    expect(summarizeDesignReferences([capture])).toEqual([
+      expect.not.objectContaining({ url: expect.anything() }),
+    ]);
   });
 });
 
