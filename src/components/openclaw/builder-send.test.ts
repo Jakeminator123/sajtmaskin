@@ -94,6 +94,15 @@ describe("sendViaBuilderBridge — a picture saved from a read page", () => {
     expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);
   });
 
+  it("attaches a picture the customer ticked even when the agent's action names none (H10)", async () => {
+    useOpenClawStore.setState({ carriedSourceImages: [{ ...logo, chosenForBuild: true }] });
+    const sendMessage = builder(true);
+    await sendViaBuilderBridge("Lägg in loggan i sidhuvudet.");
+
+    expect(sendMessage.mock.calls[0][1]?.attachments?.map((attachment) => attachment.url)).toEqual([logo.url]);
+    expect(useOpenClawStore.getState().carriedSourceImages).toEqual([]);
+  });
+
   it("honours the customer's image ban even when the agent repeats a saved URL and selects it", async () => {
     const sendMessage = builder(true);
     await sendViaBuilderBridge(`Den tidigare loggan var ${logo.url}.`, {

@@ -5,11 +5,13 @@ import {
   carriedSourceImageOf,
   carriedSourceImageRefs,
   carriedSourceImagesForAgentOrder,
+  chosenCarriedSourceImageUrls,
   formatCarriedSourceImages,
   hostedMediaUrl,
   parseCarriedSourceImageRefs,
   formatSelectedSourcePage,
   isExplicitOpenClawWebSearch,
+  orderDropsChosenPictures,
   orderExcludesPictures,
   requestedSourcePageUrl,
   sourcePageHost,
@@ -196,6 +198,34 @@ describe("a picture saved from a read page", () => {
     expect(carriedSourceImagesForAgentOrder("Nämn logotypen.", waiting, undefined)).toEqual([]);
     expect(carriedSourceImagesForAgentOrder(`Gör om ${other.url}, nu utan bilder.`, waiting, [other.url])).toEqual([]);
     expect(carriedSourceImagesForAgentOrder("Visa den här.", [carried], [other.url])).toEqual([]);
+  });
+
+  it.each([
+    "Lägg in loggan i sidhuvudet men inga foton.",
+    "Inga foton, bara loggan i sidhuvudet.",
+    "Inga foton men loggan ska med.",
+    "Glöm inte loggan, inga fotografier.",
+    "Add the logo to the header, no photos.",
+  ])("keeps the chosen logo for «%s» (H10)", (order) => {
+    expect(orderDropsChosenPictures(order)).toBe(false);
+    expect(carriedSourceImagesForAgentOrder(order, [carried], [carried.url])).toEqual([carried]);
+  });
+
+  it.each([
+    "Lägg in loggan men inga bilder.",
+    "Gör sidan bildfri, loggan också.",
+    "Lägg inte in loggan, inga foton.",
+    "Inga foton eller loggor.",
+    "Inga foton på startsidan.",
+    `Gör om sidan utan foton. Den gamla filen var https://www.dg97.se/logga.jpg.`,
+  ])("drops the chosen picture for «%s» (H10)", (order) => {
+    expect(orderDropsChosenPictures(order)).toBe(true);
+    expect(carriedSourceImagesForAgentOrder(order, [carried], [carried.url])).toEqual([]);
+  });
+
+  it("lists only the waiting pictures the customer ticked (H10)", () => {
+    const ticked = { ...carried, url: "https://store.public.blob.vercel-storage.com/ticked.jpg", chosenForBuild: true };
+    expect(chosenCarriedSourceImageUrls([carried, ticked])).toEqual([ticked.url]);
   });
 
   it("shows the short host name of the page", () => {

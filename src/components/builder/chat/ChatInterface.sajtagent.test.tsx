@@ -213,7 +213,9 @@ it("hands a picture saved during a read turn to the next build and then stops ca
   };
   act(() => useOpenClawStore.setState({ scopeKey: "builder::chat_1", carriedSourceImages: [logo] }));
   render(<ComposerUnderTest chatId="chat_1" mediaEnabled onSendMessage={build} />);
-  // The waiting picture is visible, so the next build does not surprise anyone.
+  // The waiting picture is visible, and the customer's tick sends it along (H10).
+  expect(screen.getByText("Sparad bild från dg97.se")).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Använd i nästa bygge" }));
   expect(screen.getByText("Sparad bild från dg97.se följer med nästa bygge")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
@@ -230,7 +232,7 @@ it("builds an order for no pictures without the saved picture and keeps the pict
   sajtagent.value = makeAgent();
   const logo = {
     url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg",
-    pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg",
+    pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg", chosenForBuild: true,
   };
   act(() => useOpenClawStore.setState({ scopeKey: "builder::chat_1", carriedSourceImages: [logo] }));
   render(<ComposerUnderTest chatId="chat_1" mediaEnabled onSendMessage={build} />);
@@ -245,12 +247,33 @@ it("builds an order for no pictures without the saved picture and keeps the pict
   expect(screen.getByText("Sparad bild från dg97.se följer med nästa bygge")).toBeTruthy();
 });
 
-it("removes a saved picture so the next build goes without it", async () => {
+it.each([
+  "Ta bort bilden i footern.",
+  "Byt telefonnumret till 08-123 45 67.",
+])("keeps an unticked saved picture out of the composer's build «%s» (H10)", async (order) => {
   const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
   sajtagent.value = makeAgent();
   const logo = {
     url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg",
     pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg",
+  };
+  act(() => useOpenClawStore.setState({ scopeKey: "builder::chat_1", carriedSourceImages: [logo] }));
+  render(<ComposerUnderTest chatId="chat_1" mediaEnabled onSendMessage={build} />);
+  expect((screen.getByRole("checkbox", { name: "Använd i nästa bygge" }) as HTMLInputElement).checked).toBe(false);
+
+  fireEvent.click(screen.getByRole("radio", { name: "Bygg" }));
+  await typeAndSend(order);
+  await waitFor(() => expect(build).toHaveBeenCalledWith(order, expect.not.objectContaining({ attachments: expect.anything() })));
+  expect(JSON.stringify(build.mock.calls)).not.toContain(logo.url);
+  expect(useOpenClawStore.getState().carriedSourceImages).toEqual([logo]);
+});
+
+it("removes a saved picture so the next build goes without it", async () => {
+  const build = vi.fn(async () => ({ status: "started" as const, via: "stream" as const }));
+  sajtagent.value = makeAgent();
+  const logo = {
+    url: "https://store.public.blob.vercel-storage.com/kallbild.jpg", filename: "kallbild.jpg", mimeType: "image/jpeg",
+    pageUrl: "https://www.dg97.se/", originalUrl: "https://www.dg97.se/logga.jpg", chosenForBuild: true,
   };
   act(() => useOpenClawStore.setState({ scopeKey: "builder::chat_1", carriedSourceImages: [logo] }));
   render(<ComposerUnderTest chatId="chat_1" mediaEnabled onSendMessage={build} />);

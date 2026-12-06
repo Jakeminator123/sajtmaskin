@@ -1,3 +1,4 @@
+import { uWordRegex } from "@/lib/utils/unicode-word-boundary";
 import { parseWebsiteInputUrl } from "@/lib/website-input-url";
 
 const WEB_ADDRESS_SPAN = /\b(?:https?:\/\/|www\.)[^\s<>"']+/giu;
@@ -42,7 +43,8 @@ export interface PublicSourcePage {
   url: string;
   title: string;
   passages: string[];
-  images: Array<{ url: string; alt?: string }>;
+  /** `kind: "logo"` marks the page's logo candidate (`readPublicSourcePage`). */
+  images: Array<{ url: string; alt?: string; kind?: "logo" }>;
 }
 
 /** The copy of a chosen picture that was saved for the site, on the host generated sites may use. */
@@ -60,11 +62,21 @@ export interface SelectedSourcePage {
   image?: { url: string; alt?: string; saved?: SavedSourceImage };
 }
 
-/** A saved picture from a read page that the next build of this chat receives. */
+/** A saved picture from a read page that waits for a build of this chat. */
 export interface CarriedSourceImage extends SavedSourceImage {
   pageUrl: string;
   originalUrl: string;
   alt?: string;
+  /**
+   * The customer ticked «Använd i nästa bygge». Without the tick only an
+   * agent action that names the picture hands it to a build.
+   */
+  chosenForBuild?: boolean;
+}
+
+/** Waiting pictures the customer ticked for the next build. */
+export function chosenCarriedSourceImageUrls(images: readonly CarriedSourceImage[]): string[] {
+  return images.filter((image) => image.chosenForBuild).map((image) => image.url);
 }
 
 const MAX_CARRIED_SOURCE_IMAGES = 3;
@@ -108,13 +120,41 @@ export function orderExcludesPictures(order: string): boolean {
   return NO_PICTURES.test(order);
 }
 
-/** Only explicit action selections that still belong to this customer's queue can become attachments. */
+const EVERY_NO_PICTURES = new RegExp(NO_PICTURES.source, "giu");
+const NEGATES_PHOTOS = new RegExp(String.raw`(?:foto(?:t|n|na|grafi(?:et|er|erna)?)?|photos?)$`, "iu");
+const LOGO_WORDS = "logga(?:n)?|loggor(?:na)?|logotyp(?:en|er|erna)?|logo(?:s|n)?";
+const LOGO_MENTION = uWordRegex(LOGO_WORDS);
+// «Inte», «utan» or «inga» up to three words before the logo: «lägg inte in
+// loggan», «inga foton eller loggor». The negation ends at «men», «utom» and
+// punctuation, «inga andra loggor» still asks for one, and «glöm inte loggan»
+// asks for it.
+const NEGATION_GAP_WORD = String.raw`(?!(?:men|but|utom|förutom|except|bara|endast|only)\s)[\p{L}-]+\s+`;
+const NEGATED_LOGO = uWordRegex(
+  String.raw`(?<!(?:glöm|missa)\s+)(?:utan|inga|ingen|inte|no|not|without)\s+(?!(?:[\p{L}-]+\s+){0,2}(?:andra|övriga|other|additional)\s)(?:${NEGATION_GAP_WORD}){0,3}?(?:${LOGO_WORDS})`,
+);
+
+/**
+ * Whether a «no pictures» order drops the pictures chosen for it. «Lägg in
+ * loggan men inga foton» rules out photos only and asks for the logo, so the
+ * choice stays. «Utan bilder», «bildfritt» or a negated logo drop it.
+ */
+export function orderDropsChosenPictures(order: string): boolean {
+  const negations = [...order.matchAll(EVERY_NO_PICTURES)].map(([negation]) => negation);
+  if (negations.length === 0) return false;
+  // An address such as `…/logga.jpg` names a file, not the customer's wish.
+  const words = order.replace(WEB_ADDRESS_SPAN, " ");
+  const keepsLogo = negations.every((negation) => NEGATES_PHOTOS.test(negation)) &&
+    LOGO_MENTION.test(words) && !NEGATED_LOGO.test(words);
+  return !keepsLogo;
+}
+
+/** Only explicit selections that still belong to this customer's queue can become attachments. */
 export function carriedSourceImagesForAgentOrder(
   order: string,
   images: readonly CarriedSourceImage[],
   selectedUrls: readonly string[] | undefined,
 ): CarriedSourceImage[] {
-  if (!selectedUrls?.length || orderExcludesPictures(order)) return [];
+  if (!selectedUrls?.length || orderDropsChosenPictures(order)) return [];
   return images.filter((image) => selectedUrls.includes(image.url));
 }
 

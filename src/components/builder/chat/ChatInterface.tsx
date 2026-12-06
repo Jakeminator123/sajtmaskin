@@ -61,7 +61,7 @@ import { cn } from "@/lib/utils";
 import { resolveAgentProposalReference } from "@/lib/builder/composer-route-reference";
 import { readActiveBuilderTarget } from "@/lib/openclaw/builder-target";
 import { SourcePagePanel, type SourcePagePanelHandle } from "@/components/openclaw/SourcePagePanel";
-import { carriedSourceImageAttachments, carriedSourceImageOf, carriedSourceImagesForAgentOrder, formatSelectedSourcePage, orderExcludesPictures, sourceImageTextFilter, sourcePageHost, unselectedSourcePageUrl, type CarriedSourceImage, type SelectedSourcePage } from "@/lib/openclaw/source-page";
+import { carriedSourceImageAttachments, carriedSourceImageOf, carriedSourceImagesForAgentOrder, chosenCarriedSourceImageUrls, formatSelectedSourcePage, orderDropsChosenPictures, sourceImageTextFilter, sourcePageHost, unselectedSourcePageUrl, type CarriedSourceImage, type SelectedSourcePage } from "@/lib/openclaw/source-page";
 import { readTaskAttachmentIds } from "@/lib/openclaw/read-task-input";
 import { appendProjectMediaLibraryScope } from "@/lib/media/project-media-library";
 import { useOpenClawPowers } from "@/components/openclaw/useOpenClawPowers";
@@ -79,6 +79,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { type PromptSourceMeta } from "@/lib/builder/prompt-builder";
 import type { SendMessageOutcome } from "@/lib/hooks/chat/types";
 import { buildInspectPointsPrompt } from "@/lib/builder/focus-point-prompt";
+// The engine reads these purposes as reference pictures, never as assets to embed.
+import { FIGMA_REFERENCE_PURPOSE, INSPECT_POINT_PURPOSE_PREFIX } from "@/lib/gen/request-metadata";
 import {
   FIGMA_PREVIEW_NOT_CONFIGURED,
   type FigmaPreviewResponse,
@@ -752,7 +754,7 @@ export function ChatInterface({
             mimeType: media.mimeType || file.type || "image/jpeg",
             size: file.size,
             status: "success",
-            purpose: `inspect point x=${detail.xPercent.toFixed(1)} y=${detail.yPercent.toFixed(1)}${
+            purpose: `${INSPECT_POINT_PURPOSE_PREFIX} x=${detail.xPercent.toFixed(1)} y=${detail.yPercent.toFixed(1)}${
               detail.element?.nearestHeading ? ` heading=${detail.element.nearestHeading}` : ""
             }`,
             isPublicUrl:
@@ -885,7 +887,7 @@ export function ChatInterface({
         url: imageUrl,
         filename: `${safeFileName}.png`,
         mimeType: "image/png",
-        purpose: "figma-reference",
+        purpose: FIGMA_REFERENCE_PURPOSE,
       };
     } catch {
       return null;
@@ -901,11 +903,16 @@ export function ChatInterface({
     const source = sourceSelection?.source;
     const direct = carriedSourceImageOf(source);
     const known = direct ? [...carriedSourceImages, direct] : carriedSourceImages;
-    const imageUrls = fill ? fill.sourceImageUrls : known.map((image) => image.url);
+    // A waiting picture goes along only when the customer ticked it. Otherwise
+    // the agent's action or this composer's own source choice names the picture.
+    const imageUrls = [
+      ...(fill ? (fill.sourceImageUrls ?? []) : direct ? [direct.url] : []),
+      ...chosenCarriedSourceImageUrls(carriedSourceImages),
+    ];
     const picks = carrySourceImages ? carriedSourceImagesForAgentOrder(order, known, imageUrls) : [];
     const filter = sourceImageTextFilter(known, picks, fill?.sourceImageUrls);
     const { filterText } = filter;
-    const includeDirect = direct ? picks.includes(direct) : carrySourceImages && !fill && !orderExcludesPictures(order);
+    const includeDirect = direct ? picks.includes(direct) : carrySourceImages && !fill && !orderDropsChosenPictures(order);
     const sourceForPrompt = source?.image && !includeDirect ? { ...source, image: undefined } : source;
     const includedFiles = files.filter((file) => !sourceSelection?.imageId || file.id !== sourceSelection.imageId || includeDirect);
     const figmaLink = normalizedFigmaUrl;
@@ -1572,8 +1579,13 @@ export function ChatInterface({
             <div key={image.url} className="border-border/70 bg-muted/40 flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs">
               <ImageIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate" title={image.alt || image.originalUrl}>
-                Sparad bild från {sourcePageHost(image.pageUrl)} följer med nästa bygge
+                Sparad bild från {sourcePageHost(image.pageUrl)}{image.chosenForBuild ? " följer med nästa bygge" : ""}
               </span>
+              <label className="text-muted-foreground hover:text-foreground flex shrink-0 items-center gap-1">
+                <input type="checkbox" checked={Boolean(image.chosenForBuild)}
+                  onChange={(event) => useOpenClawStore.getState().chooseCarriedSourceImage(image.url, event.target.checked)} />
+                Använd i nästa bygge
+              </label>
               <a className="text-muted-foreground hover:text-foreground shrink-0 underline underline-offset-2"
                 href={image.url} target="_blank" rel="noopener noreferrer">Visa</a>
               <button type="button" className="text-muted-foreground hover:text-foreground shrink-0 underline underline-offset-2"
