@@ -173,6 +173,7 @@ export const MIGRATION_ORDER = [
   "add-password-reset-tokens.sql",
   "add-video-generation-jobs.sql",
   "add-kostnadsfri-mail-feedback.sql",
+  "restrict-kostnadsfri-mail-feedback-backend-grants.sql",
 ];
 
 /**
