@@ -49,6 +49,32 @@ describe("buildFollowUpFileContextDecision", () => {
     expect(decision.pinnedFiles).not.toContain("components/unused.tsx");
   });
 
+  it("pins the page a block order is for, which the order text names only as a route", () => {
+    // Sex platser med innehåll räcker inte till en undersida i ett projekt med
+    // många filer: utan fästningen ser modellen aldrig sidan den ska ändra.
+    const pagePath = "app/priser/page.tsx";
+    const many: CodeFile[] = [
+      ...previousFiles,
+      ...["om", "tjanster", "kontakt", "galleri", "faq", "blogg"].map((name) => ({
+        path: `app/${name}/page.tsx`, language: "tsx", content: `export default function Page(){return <main>${name}</main>}`,
+      })),
+      { path: pagePath, language: "tsx", content: "export default function Page(){return <main><section>UNIK_PRISSEKTION</section></main>}" },
+    ];
+    const order = 'Lägg in blocket "Tre priskort" som priser på /priser, i stället för den befintliga sektionen.';
+    const without = buildFollowUpFileContextDecision({
+      message: order, submittedOrder: order, previousFiles: many, followUpIntent: "clear-refine",
+    });
+    expect(without.fileContext.summary).not.toContain("UNIK_PRISSEKTION");
+    const pinned = buildFollowUpFileContextDecision({
+      message: order, submittedOrder: order, orderPagePath: pagePath, previousFiles: many, followUpIntent: "clear-refine",
+    });
+    expect(pinned.pinnedFiles[0]).toBe(pagePath);
+    expect(pinned.fileContext.summary).toContain("UNIK_PRISSEKTION");
+    expect(buildFollowUpFileContextDecision({
+      message: order, orderPagePath: "app/saknas/page.tsx", previousFiles: many, followUpIntent: "clear-refine",
+    }).pinnedFiles).not.toContain("app/saknas/page.tsx");
+  });
+
   it("uses light context for short copy edits", () => {
     const decision = buildFollowUpFileContextDecision({
       message: "Byt rubriken i hero till Kaffe med hjärta.",

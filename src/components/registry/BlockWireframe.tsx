@@ -26,6 +26,7 @@ export const WIREFRAME_KINDS = [
   "logos",
   "blog",
   "form",
+  "chart",
   "generic",
 ] as const;
 
@@ -58,6 +59,7 @@ export const WIREFRAME_KIND_LABELS: Record<WireframeKind, string> = {
   logos: "Logotyper",
   blog: "Blogg",
   form: "Formulär",
+  chart: "Diagram",
   generic: "Sektion",
 };
 
@@ -121,6 +123,13 @@ const KIND_PATTERNS: ReadonlyArray<readonly [WireframeKind, RegExp]> = [
     "features",
     uWordRegex(
       String.raw`features?|benefits|services|funktioner(?:na)?|egenskaper|fördelar(?:na)?|tjänster(?:na)?`,
+      "iu",
+    ),
+  ],
+  [
+    "chart",
+    uWordRegex(
+      String.raw`charts?|graphs?|diagram(?:met)?|\p{L}+diagram(?:met)?|graf(?:en|er)?|staplar(?:na)?`,
       "iu",
     ),
   ],
@@ -532,6 +541,21 @@ function renderKind(kind: WireframeKind, s: Scale): ReactNode {
             <Bar s={s} w="100%" tone="accent" heading />
           </Box>
         </div>
+      );
+    case "chart":
+      return (
+        <>
+          <Heading s={s} />
+          <Box s={s} className={`flex min-h-0 flex-1 items-end ${s.gap} p-[5%]`}>
+            {[45, 80, 60, 95, 70].map((height, index) => (
+              <div
+                key={index}
+                className={`${s.radius} min-w-0 flex-1 ${index % 2 === 1 ? "bg-primary/70" : "bg-muted-foreground/35"}`}
+                style={{ height: `${height}%` }}
+              />
+            ))}
+          </Box>
+        </>
       );
     case "generic":
       return (

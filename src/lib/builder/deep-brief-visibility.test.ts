@@ -7,6 +7,7 @@ import {
   attachBriefReasoningSummary,
   buildDeepBriefVisibility,
   extractGenerateObjectReasoning,
+  formatBriefAssumptions,
   formatDeepBriefBlueprint,
   mergeOpenAIBriefProviderOptions,
   omitBriefReasoningSummary,
@@ -178,5 +179,33 @@ describe("readDeepBriefVisibilityFromMeta", () => {
         deepBriefBlueprint: "Pitch: x",
       }),
     ).toEqual({ reasoning: null, blueprint: "Pitch: x" });
+  });
+});
+
+describe("brief assumptions for a short order", () => {
+  const expansion = {
+    applied: true,
+    assumptions: [
+      { area: "sections", text: "Vi lade till en del om vanliga rörjobb." },
+      { area: "copy", text: "Kontaktuppgifterna är exempel tills du ger oss dina." },
+    ],
+  };
+
+  it("lists the assumptions ahead of reasoning and ritning", () => {
+    const heading = "Så tolkade vi din korta beskrivning";
+    const withReasoning = buildDeepBriefVisibility({ expansion, reasoningSummary: "Jag lägger hero och kontakt." });
+    expect(withReasoning.blueprint).toBeNull();
+    expect(withReasoning.reasoning).toMatch(new RegExp(`^${heading}[\\s\\S]*• Vi lade till en del om vanliga rörjobb\\.[\\s\\S]*Jag lägger hero och kontakt\\.$`));
+    const withBlueprint = buildDeepBriefVisibility({ expansion, oneSentencePitch: "Lasse lagar rör." });
+    expect(withBlueprint.reasoning).toBeNull();
+    expect(withBlueprint.blueprint).toContain("• Kontaktuppgifterna är exempel tills du ger oss dina.");
+    expect(withBlueprint.blueprint).toContain("Pitch: Lasse lagar rör.");
+  });
+
+  it("stays silent without an applied report", () => {
+    expect(formatBriefAssumptions({ oneSentencePitch: "Lasse lagar rör." })).toBeNull();
+    expect(formatBriefAssumptions({ expansion: { ...expansion, applied: false } })).toBeNull();
+    expect(formatBriefAssumptions({ expansion: { applied: true, assumptions: [] } })).toBeNull();
+    expect(buildDeepBriefVisibility({ oneSentencePitch: "Lasse lagar rör." }).blueprint).toBe("Pitch: Lasse lagar rör.");
   });
 });

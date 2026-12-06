@@ -363,6 +363,20 @@ it.each([
 });
 
 it.each([
+  ["Jämför FAQ-alternativ för våra leveransvillkor.", false],
+  ["Lägg till ett stapeldiagram på startsidan.", true],
+])("reads the advice mode of a registry-search turn from the question it serves (%s)", async (question, editEnabled) => {
+  mocks.config.editEnabled = true;
+  const searchTurn = '[Registerträffar] Här är registrens träffar.\n\nSökfras "faq":\n- @shadcnblocks/faq1 | FAQ 1';
+  await POST(ownedRequest(searchTurn, { buildConsent: true }, [
+    { role: "user", content: question },
+    { role: "assistant", content: "Jag letar i registren." },
+  ]));
+  expect(mocks.resolvePowers).toHaveBeenCalledWith(expect.objectContaining({ editEnabled }));
+  expect(mocks.gateway.mock.calls[0]?.[0].body.messages.at(-1)).toEqual({ role: "user", content: searchTurn });
+});
+
+it.each([
   "Nej tack, jag avstår båda",
   "Nej tack, jag vill inte ha något av förslagen.",
 ])("answers a decline without edit powers and with the decline instruction (%s)", async (content) => {

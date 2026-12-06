@@ -52,6 +52,8 @@ import { matchesOpenClawDebugToken } from "@/lib/openclaw/debug/owner-token";
 import { registryAdviceKind, REGISTRY_DECLINE_PROMPT } from "@/lib/openclaw/registry-advice";
 import { formatCarriedSourceImages, parseCarriedSourceImageRefs } from "@/lib/openclaw/source-page";
 import { buildComponentProposalSystemPrompt } from "@/lib/openclaw/component-proposal-prompt";
+import { classifyAgentMessage } from "@/lib/openclaw/agent-message-kind";
+import { COMPONENT_SEARCH_TURN_PREFIX } from "@/lib/openclaw/component-search";
 import { queryDebugFindings } from "@/lib/db/services/debug-findings";
 import {
   getAppProjectByIdForRequest,
@@ -301,8 +303,15 @@ export async function POST(req: NextRequest) {
     }
 
     const latestTurn = clientMessages.at(-1);
-    const registryAdvice = !labVoice && typeof body.context?.chatId === "string" && latestTurn?.role === "user"
-      ? registryAdviceKind(latestTurn.content)
+    // En registersökning (`[Registerträffar]`) tjänar kundfrågan före den:
+    // bad kunden om en jämförelse gäller rådgivningsläget även turen efter
+    // sökningen, så träffarna blir ett förslag och aldrig ett bygge.
+    const adviceTurn = latestTurn?.role === "user" && latestTurn.content.trimStart().startsWith(COMPONENT_SEARCH_TURN_PREFIX)
+      ? clientMessages.findLast((message) => message.role === "user" &&
+          classifyAgentMessage({ role: "user", content: message.content }) === "chat") ?? latestTurn
+      : latestTurn;
+    const registryAdvice = !labVoice && typeof body.context?.chatId === "string" && adviceTurn?.role === "user"
+      ? registryAdviceKind(adviceTurn.content)
       : null;
     if (labVoice && !fastMode && !body.context?.chatId && latestTurn?.role === "user") {
       const direct = alinaArithmeticAnswer(latestTurn.content);

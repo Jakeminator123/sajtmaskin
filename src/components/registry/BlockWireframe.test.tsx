@@ -31,6 +31,9 @@ describe("wireframeKindFor", () => {
     [{ name: "logos3" }, "logos"],
     [{ title: "Senaste nyheterna" }, "blog"],
     [{ name: "signupForm" }, "form"],
+    [{ name: "chart-bar-default", category: "charts", section: "Annat" }, "chart"],
+    [{ title: "Stapeldiagram över försäljningen" }, "chart"],
+    [{ title: "En graf med tre staplar" }, "chart"],
     [{ name: "dashboard-01", title: "Dashboard" }, "generic"],
     [{}, "generic"],
   ] as const)("%o → %s", (hints, kind) => {
