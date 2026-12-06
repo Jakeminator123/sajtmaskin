@@ -20,10 +20,11 @@ const sectionNeedOutputSchema = z.object({
   density: z.enum(["airy", "compact"]).nullable(),
   mobile: z.enum(["single-column", "stack", "horizontal-scroll"]).nullable(),
   interaction: shortText.nullable(),
+  contactForm: z.enum(["required", "forbidden"]).nullable(),
 });
 
 const sectionNeedSchema = sectionNeedOutputSchema.partial({
-  route: true, material: true, media: true, textSpace: true, density: true, mobile: true, interaction: true,
+  route: true, material: true, media: true, textSpace: true, density: true, mobile: true, interaction: true, contactForm: true,
 });
 
 const compositionOutputSchema = z.object({
@@ -123,7 +124,7 @@ export const DESIGN_DECISION_GUIDANCE =
 export const COMPOSITION_OPTIONS_GUIDANCE = [
   "For a new website or app with an open layout, or a requested redesign, propose two or three distinct compositions in designCompositions with your recommendation first. Keep customer facts, choices, exclusions and the main visitor action intact. Use different directions (image-led, type-led, content-led) suited to the content. For a dashboard, give the visitor's work surface and common task priority over a marketing opening.",
   "Describe the first viewport, focal motif, visual role, mobile reading order, section order and rhythm. Explain the typographic contrast between headings and body, and how the brief's background, text and accent colors serve the composition. Set signature to null unless a distinctive detail serves the subject or task. Use null for unused nullable fields.",
-  "For up to four important sections use sectionNeeds. Name the section, route if relevant, what the visitor should be able to do (visitorTask), and natural-language layout and component search terms (query). Choose a material role and media shape only where useful. Account for text length, density and mobile reading or interaction. Use null for unused scalar fields and [] when no section needs extra guidance.",
+  "For up to four important sections use sectionNeeds. Name the section, route if relevant, what the visitor should be able to do (visitorTask), and natural-language layout and component search terms (query). Set contactForm to required or forbidden only for an explicit customer instruction about a form in this section, otherwise null. Choose a material role and media shape only where useful. Account for text length, density and mobile reading or interaction. Use null for unused scalar fields and [] when no section needs extra guidance.",
   "Use supplied or approved media, or state the need and plan a viable treatment without that asset. For example, visitors could browse project drawings in a compact index, compare supplied audio mixes, or find today's dishes in a typographic menu. A local React component with CSS, SVG, Canvas or Web Audio can serve a specific task using available content. Keep controls keyboard and touch accessible. If motion clarifies the task, say what moves, what triggers it and what it communicates, with a reduced-motion equivalent.",
   "Never invent assets, figures, customer claims, services or sections. Treat local presentation as layout or interaction, without requesting extra capabilities, providers or packages. Return [] for a small follow-up or when the customer already fixed the composition.",
 ].join("\n");

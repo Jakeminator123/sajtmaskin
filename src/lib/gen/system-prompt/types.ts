@@ -190,6 +190,8 @@ export interface DynamicContextOptions {
   chatId?: string | null;
   /** Curated shadcn registry/UI recipes matched to this request's capabilities. */
   uiRecipes?: ShadcnUiRecipe[];
+  /** The build model may browse actual registry metadata and inspect chosen sources. */
+  canBrowseUiRecipes?: boolean;
   /** Dossier-poolen (legoklossar) selected for this request — opt-in via FEATURES.useDossierPipeline. */
   dossierSelection?: DossierSelectionResult | null;
   /**

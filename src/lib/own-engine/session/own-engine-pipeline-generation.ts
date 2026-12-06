@@ -4,7 +4,7 @@
  */
 import type { BuildIntent } from "@/lib/builder/build-intent";
 import type { GenerationFinalizeInput, GenerationInputPackage } from "@/lib/gen/generation-input-package";
-import { getCompositionRecipeTools } from "@/lib/gen/data/shadcn-composition-recipe-tools";
+import { getCompositionRecipeTools, type RecipeDiscoveryTrace } from "@/lib/gen/data/shadcn-composition-recipe-tools";
 import type { CodeFile } from "@/lib/gen/parser";
 import { createGenerationPipeline, type PipelineOptions } from "@/lib/gen/engine";
 import { getAgentTools } from "@/lib/gen/agent-tools";
@@ -38,7 +38,7 @@ export type OwnEnginePipelineAndGenerationInput = {
   optimizedMessage: string;
   rawPrompt?: string;
   engineIntent: BuildIntent;
-  generationInput: GenerationFinalizeInput & Pick<Partial<GenerationInputPackage>, "uiRecipes" | "sources">;
+  generationInput: GenerationFinalizeInput & Pick<Partial<GenerationInputPackage>, "uiRecipes" | "sources" | "uiRecipeDiscovery">;
   urlMap: Record<string, string>;
   commitCredits: () => Promise<void>;
   onGenerationStarted?: () => void;
@@ -66,9 +66,11 @@ export type OwnEnginePipelineAndGenerationInput = {
 export function createOwnEnginePipelineAndGenerationStream(
   input: OwnEnginePipelineAndGenerationInput,
 ): ReadableStream<Uint8Array> {
+  const discovery: RecipeDiscoveryTrace | undefined = input.generationInput.uiRecipeDiscovery
+    ? { browsed: [], sources: [] } : undefined;
   const tools = {
     ...getAgentTools({ includeIntegrationSignals: input.includeIntegrationSignals !== false }),
-    ...getCompositionRecipeTools(input.generationInput, { chatId: input.chatId }),
+    ...getCompositionRecipeTools(input.generationInput, { chatId: input.chatId, discovery }),
   };
   const generatorThinking = resolvePhaseThinking(input.resolvedTier, "generator");
   // A saved display preference must not lower the reasoning effort of a build.
@@ -106,7 +108,7 @@ export function createOwnEnginePipelineAndGenerationStream(
     chatId: input.chatId,
     pipelineStream,
     abortSignal: input.pipeline.abortSignal,
-    meta: { ...input.meta, thinking: showReasoningSummary },
+    meta: { ...input.meta, thinking: showReasoningSummary, ...(discovery && { recipeDiscovery: discovery }) },
     engineModel: input.engineModel,
     optimizedMessage: input.optimizedMessage,
     rawPrompt: input.rawPrompt,

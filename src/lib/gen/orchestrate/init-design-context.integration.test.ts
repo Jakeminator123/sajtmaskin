@@ -1,7 +1,6 @@
 // @vitest-environment node
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { detectSectionTypes } from "../data/shadcn-recipe-search";
 import { THEME_CLUSTERS } from "@/lib/builder/theme-presets";
 import type { DesignPlan } from "@/lib/builder/design-plan";
 
@@ -430,14 +429,9 @@ describe("design and content precedence in the final init system prompt", () => 
     expect(choir.prompt).not.toMatch(/electric magenta|near-black surfaces|erase the dark/i);
   });
 
-  it("keeps real prices and attributed reviews and only nominates positive UI requests", () => {
+  it("keeps real prices and attributed reviews in the generated brief", () => {
     expect(bread.prompt).toContain("Rågbröd 58 kr");
     expect(bread.prompt).toContain("Karin: Brödet håller sig saftigt hela veckan.");
-    expect(detectSectionTypes(bakery)).toEqual(expect.arrayContaining(["pricing", "testimonials"]));
-    expect(detectSectionTypes(mira)).not.toContain("pricing");
-    expect(detectSectionTypes(mira)).not.toContain("testimonials");
-    expect(detectSectionTypes(runa)).not.toContain("logo-cloud");
-    expect(detectSectionTypes("Utelämna statistik.")).not.toContain("stats");
   });
 
   it("keeps registry color direction when the photographer left the palette open", () => {

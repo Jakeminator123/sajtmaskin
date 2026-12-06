@@ -1,5 +1,4 @@
 import type { InitSheet } from "../../lib/atlas/init-sheet";
-import type { RecipeSearchIntent } from "../../lib/gen/data/shadcn-recipe-search";
 import { SourceLink } from "./source-link";
 
 type Dossier = InitSheet["dossiers"][number];
@@ -116,18 +115,10 @@ export function DossierLibrary({
   );
 }
 
-const intentTypes: Record<RecipeSearchIntent["kind"], string> = {
-  capability: "förmåga",
-  keyword: "promptord",
-  section: "sektion",
-};
-
 export function ComponentLibrary({
   sheet,
-  intents,
 }: {
   sheet: Pick<InitSheet, "communityRegistries" | "componentModules">;
-  intents?: RecipeSearchIntent[];
 }) {
   const modules = sheet.componentModules;
   return (
@@ -135,7 +126,7 @@ export function ComponentLibrary({
       <summary>Komponenter och möjliga UI-recept</summary>
       <p>
         På varje scaffoldkort syns de UI-moduler som dess startfiler importerar. Byggmotorn kan
-        dessutom söka efter recept i shadcn och anslutna communityregister.
+        bläddra bland komponenterna i shadcn och anslutna register under ett riktigt bygge.
       </p>
       <details>
         <summary>{sheet.communityRegistries.length} anslutna communityregister</summary>
@@ -155,24 +146,6 @@ export function ComponentLibrary({
         </ul>
         <SourceLink path="config/community-registries.json" />
       </details>
-      {intents && (
-        <div>
-          <h4>Sökningar för den här provplanen</h4>
-          <p>Räknas ut lokalt från förmågor och prompt. Hämtning av recept är avstängd i provet.</p>
-          {intents.length > 0 ? (
-            <ul>
-              {intents.map((item, i) => (
-                <li key={i}>
-                  <strong>{item.query}</strong> · {intentTypes[item.kind]}
-                  <small lang="en">{item.reason}</small>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>Inga sökord från denna beställning.</p>
-          )}
-        </div>
-      )}
       <details>
         <summary>
           {modules.length} kända shadcn-moduler · {modules.reduce((n, m) => n + m.names.length, 0)}{" "}
@@ -196,7 +169,7 @@ export function ComponentLibrary({
       <p>
         <SourceLink path="src/lib/gen/data/shadcn-components.ts" />
         <br />
-        <SourceLink path="src/lib/gen/data/shadcn-recipe-search.ts" />
+        <SourceLink path="src/lib/gen/data/ui-recipe-discovery.ts" />
       </p>
     </details>
   );
