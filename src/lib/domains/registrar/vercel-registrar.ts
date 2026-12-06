@@ -8,13 +8,19 @@ import { bindingQuoteFromUsd, unknownQuote } from "@/lib/domains/pricing";
 import type { DomainPricingSettings } from "@/lib/domains/pricing";
 import type { RegistrarProvider, RegistrarQuote } from "./types";
 
+// Vercel's registrar sells neither ccTLD (its supported-TLD list has `se.net`,
+// not `se` or `nu`). Asking anyway only produced a "TLD .se is not currently
+// supported" error log on every domain search (H16).
+const VERCEL_UNSUPPORTED_TLDS = new Set(["se", "nu"]);
+
 export const vercelRegistrar: RegistrarProvider = {
   id: "vercel",
 
   // Claims nothing exclusively: the resolver treats Vercel as the generalist
-  // and asks it for any TLD no specialist answered for.
-  supportsTld() {
-    return true;
+  // and asks it for any TLD no specialist answered for, except the TLDs Vercel
+  // does not sell at all.
+  supportsTld(tld) {
+    return !VERCEL_UNSUPPORTED_TLDS.has(tld);
   },
 
   canQuote() {
