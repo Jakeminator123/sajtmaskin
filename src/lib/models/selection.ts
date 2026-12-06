@@ -1,7 +1,7 @@
 import {
   canonicalizeModelId,
   canonicalModelIdToOwnModelId,
-  DEFAULT_MODEL_ID,
+  LEGACY_FALLBACK_MODEL_ID,
   type CanonicalModelId,
   type OwnModelId,
 } from "@/lib/models/catalog";
@@ -24,8 +24,8 @@ export function resolveModelSelection(params: {
   const fromTier = canonicalizeModelId(params.requestedModelTier);
   if (fromTier) return { modelId: fromTier, modelTier: fromTier };
 
-  const fallback = params.fallbackTier ?? DEFAULT_MODEL_ID;
-  const resolved = canonicalizeModelId(fallback) ?? DEFAULT_MODEL_ID;
+  const fallback = params.fallbackTier ?? LEGACY_FALLBACK_MODEL_ID;
+  const resolved = canonicalizeModelId(fallback) ?? LEGACY_FALLBACK_MODEL_ID;
 
   if (params.requestedModelId || params.requestedModelTier) {
     warnLog("build", "Model fallback occurred", {

@@ -146,7 +146,7 @@ describe("POST /api/engine/chats/init", () => {
       free_generation_available: true,
       github_token: null,
     });
-    prepareCredits.mockResolvedValue({ ok: true, commit: commitCredits });
+    prepareCredits.mockResolvedValue({ ok: true, commit: commitCredits, cost: 7, isTest: false });
     resolveAppProjectIdForRequest.mockResolvedValue(null);
     startPreviewSession.mockResolvedValue({
       ok: true,
@@ -256,7 +256,7 @@ describe("POST /api/engine/chats/init", () => {
     expect(json.previewUrl).toContain("chatId=chat_import");
     expect(Array.isArray(json.lockedFiles)).toBe(true);
     expect(createChat).toHaveBeenCalledWith("proj_import", "gpt-5.4", undefined, undefined, {
-      database: "project-cap-tx", modelTier: "max",
+      database: "project-cap-tx", modelTier: "premium",
     });
     expect(createDraftVersion).toHaveBeenCalledWith(
       "chat_import",
@@ -328,6 +328,44 @@ describe("POST /api/engine/chats/init", () => {
     );
     expect(getStoredProjectEnvVarMap).not.toHaveBeenCalled();
   });
+
+  // H19 D3: importens chatt får förvalet Hög när kunden kan göra sin första
+  // ändring på Hög, annars den högsta nivå som saldot efter importen räcker till.
+  it.each([
+    { diamonds: 20, free: false, expected: "max" },
+    { diamonds: 14, free: false, expected: "pro" },
+    { diamonds: 40, free: false, expected: "premium" },
+    { diamonds: 7, free: false, expected: "premium" },
+    { diamonds: 7, free: true, expected: "premium" },
+  ])(
+    "sparar nivån $expected för en import med saldo $diamonds och gratisgenerering $free (H19)",
+    async ({ diamonds, free, expected }) => {
+      getCurrentUser.mockResolvedValue({
+        id: "user_import",
+        email: "importer@example.com",
+        diamonds,
+        free_generation_available: free,
+        github_token: null,
+      });
+      const zip = new JSZip();
+      zip.file("repo-root/src/app/page.tsx", "export default function Page() { return null; }");
+      const buffer = await zip.generateAsync({ type: "nodebuffer" });
+
+      const response = await POST(
+        new Request("https://example.com/api/engine/chats/init", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source: { type: "zip", content: buffer.toString("base64") } }),
+        }),
+      );
+
+      expect(response.status).toBe(200);
+      expect(createChat).toHaveBeenCalledWith("proj_import", "gpt-5.4", undefined, undefined, {
+        database: "project-cap-tx",
+        modelTier: expected,
+      });
+    },
+  );
 
   it("nekar importen över projekttaket innan krediter och projekt (SM-133)", async () => {
     projectCapState.early = { allowed: false, reason: "Du har nått maxgränsen för gratiskonton (8 projekt). Ta bort ett projekt eller uppgradera för att bygga fler.", limit: 8, current: 8 };

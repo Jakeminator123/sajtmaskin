@@ -67,6 +67,7 @@ vi.mock("./server-verify/lease", () => ({
 }));
 vi.mock("@/lib/models/catalog", () => ({
   DEFAULT_MODEL_ID: "pro",
+  LEGACY_FALLBACK_MODEL_ID: "pro",
   resolveChatModelTier: () => null,
 }));
 vi.mock("@/lib/models/phase-routing", () => ({

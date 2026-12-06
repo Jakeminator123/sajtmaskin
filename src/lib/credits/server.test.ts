@@ -355,7 +355,8 @@ describe("H03: startkrav, negativt saldo och gratisnivåer", () => {
     expect(retry.ok).toBe(true);
   });
 
-  it.each(["pro", "max"])("keeps the free first generation on %s", async (modelId) => {
+  // H19: Hög är förvalet och får den kostnadsfria första genereringen.
+  it.each(["pro", "max", "premium"])("keeps the free first generation on %s", async (modelId) => {
     getCurrentUser.mockResolvedValue(account({ diamonds: 0 }));
     const prepared = await prepareCredits(
       new Request("https://example.test"),
@@ -366,7 +367,7 @@ describe("H03: startkrav, negativt saldo och gratisnivåer", () => {
     expect(prepared).toMatchObject({ ok: true, usingFreeGeneration: true, freeGenerationTierAllowed: true });
   });
 
-  it.each(["premium", "ultra"])("does not spend the free first generation on %s", async (modelId) => {
+  it.each(["ultra"])("does not spend the free first generation on %s", async (modelId) => {
     getCurrentUser.mockResolvedValue(account({ diamonds: 0 }));
     const blocked = await prepareCredits(
       new Request("https://example.test"),
@@ -377,7 +378,7 @@ describe("H03: startkrav, negativt saldo och gratisnivåer", () => {
     expect(blocked.ok).toBe(false);
     if (!blocked.ok) {
       await expect(blocked.response.json()).resolves.toMatchObject({
-        error: expect.stringContaining("gäller nivåerna Låg och Mellan"),
+        error: expect.stringContaining("gäller nivåerna Låg, Mellan och Hög"),
       });
     }
 

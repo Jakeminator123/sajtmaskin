@@ -20,7 +20,7 @@ import { getCurrentUser } from "@/lib/auth/auth";
 import { ensureSessionIdFromRequest } from "@/lib/auth/session";
 import { prepareCredits } from "@/lib/credits/server";
 import { resolveAppProjectIdForRequest } from "@/lib/tenant";
-import { DEFAULT_MODEL_ID } from "@/lib/models/catalog";
+import { resolveNewBuildDefaultTier } from "@/lib/credits/pricing";
 import { resolveEngineModelId } from "@/lib/models/selection";
 import type { CodeFile } from "@/lib/gen/parser";
 import { startPreviewSession } from "@/lib/gen/preview/preview-session";
@@ -322,12 +322,22 @@ export async function POST(req: Request) {
               { preallocatedId: previewAppProjectId },
             );
 
-      const engineModel = resolveEngineModelId(DEFAULT_MODEL_ID);
+      // H19 D3: den importerade chattens nivå är förvalet för ett nytt bygge.
+      // Nästa debiterbara steg är kundens första ändring, så Hög väljs när
+      // saldot efter importen (eller gratisgenereringen) räcker till en ändring
+      // på Hög, annars den högsta nivå som räcker.
+      const importTier = resolveNewBuildDefaultTier({
+        action: "prompt.refine",
+        balance: user.diamonds - (creditCheck.isTest ? 0 : creditCheck.cost),
+        freeGenerationAvailable: user.free_generation_available,
+        unlimited: creditCheck.isTest,
+      });
+      const engineModel = resolveEngineModelId(importTier);
       const createdChat = await createFirstChatWithinProjectCap({
         projectId: project.id,
         owner: importCapOwner,
         createChat: (database) =>
-          chatRepo.createChat(project.id, engineModel, undefined, undefined, { database, modelTier: DEFAULT_MODEL_ID }),
+          chatRepo.createChat(project.id, engineModel, undefined, undefined, { database, modelTier: importTier }),
       });
       if (createdChat.status === "project_limit") {
         return attachSessionCookie(

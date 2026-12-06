@@ -49,7 +49,7 @@ describe("homepage copy contracts", () => {
   it("H03: explains the overdraft limit, free tiers and that download always works", () => {
     const faq = JSON.stringify(homepageCreditFaq);
     expect(faq).toContain("upp till 10 credits mer än saldot");
-    expect(faq).toContain("Låg eller Mellan");
+    expect(faq).toContain("Låg, Mellan eller Hög");
     expect(faq).toMatch(/Nedladdning av en färdig sajt fungerar alltid/);
   });
 
