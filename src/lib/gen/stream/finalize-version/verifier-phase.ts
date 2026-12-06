@@ -47,6 +47,7 @@ import {
   runVerifierPass,
   verifierLlmUnavailableFinding,
   suppressTier3StrippedImportFindings,
+  UNCONFIRMED_CONTACT_FACT_FINDING_ID,
 } from "@/lib/gen/verify/verifier-pass";
 import { dropResolvedVerifierFindings } from "@/lib/gen/verify/stale-verifier-findings";
 import { classifyVerifierFindingSeverity, isBuildBreakingFinding } from "@/lib/gen/preview/should-start-preview";
@@ -360,6 +361,13 @@ export async function runVerifierPhase(params: {
         scaffoldId: resolvedScaffold?.id ?? null,
       });
     }
+    // H09: the advisory contact scan blocks nothing, so the persisted step
+    // receipt (`meta.postStreamSteps.verifier`) is where production can read
+    // which value was flagged. The devLog above is local only.
+    const contactFactFindings = findings.quality
+      .filter((finding) => finding.id === UNCONFIRMED_CONTACT_FACT_FINDING_ID)
+      .map(({ id, detail }) => ({ id, detail }));
+    const advisoryTelemetry = contactFactFindings.length > 0 ? { contactFactFindings } : {};
     verifierBlockingFindings = applyFirstPassLlmAvailability(rawFindings, findings.blocking);
     for (const finding of verifierBlockingFindings.slice(0, 5)) {
       appendErrorLogEvent({
@@ -388,6 +396,7 @@ export async function runVerifierPhase(params: {
       trigger: reason,
       blockingCount: verifierBlockingFindings.length,
       qualityCount: findings.quality.length,
+      ...advisoryTelemetry,
     });
 
     // A catalog-only repair also changes the candidate. Confirm it once
@@ -416,6 +425,7 @@ export async function runVerifierPhase(params: {
       stepTelemetry = createFinalizeStepTelemetry(verifierStartedAt, "done", {
         trigger: reason, blockingCount: verifierBlockingFindings.length,
         qualityCount: findings.quality.length, mechanicallyReprepared: true,
+        ...advisoryTelemetry,
       });
     }
 
@@ -694,6 +704,7 @@ export async function runVerifierPhase(params: {
         fixerImproved,
         findingsBefore: findings.blocking.length,
         findingsAfter: verifierBlockingFindings.length,
+        ...advisoryTelemetry,
       });
     }
     onProgress?.("verifier", {

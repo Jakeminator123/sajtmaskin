@@ -445,8 +445,10 @@ export async function runFinalizeFastPath(params: {
     reason: verifierReason,
     chatId, model, resolvedTier, verifierTier, buildSpec, resolvedScaffold,
     protectedContacts,
-    // H09: contact details already in the order or the previous version are confirmed.
-    confirmedContactSources: [originalPrompt ?? "", ...(previousFiles ?? []).map((file) => file.content ?? "")],
+    // H09: only the customer's own wording confirms a contact detail. Earlier
+    // customer messages are not loaded here, and the previous version is
+    // generated output, so a value it invented stays reported.
+    confirmedContactSources: [originalPrompt ?? ""],
     repairPassIndex, onProgress, repairLedger, repairScopeId,
     contentForVersion: serializeProjectCandidateForVerifier(JSON.parse(preflightOutcome.filesJson) as CodeFile[]),
     runAutoFix: (content) =>

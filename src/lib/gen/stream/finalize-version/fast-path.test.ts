@@ -1220,6 +1220,16 @@ describe("complete candidate before semantic verification", () => {
     expect(runLlmRepairGate).not.toHaveBeenCalled();
   });
 
+  it("H09: confirms contact details only from the customer's order, never from the previous version", async () => {
+    const order = "Gör rubriken större på startsidan.";
+    const previousFooter = file("components/site-footer.tsx",
+      'export function SiteFooter(){ return <footer><a href="mailto:info@eriksbygg.se">info@eriksbygg.se</a></footer>; }');
+    const followUp = params("followup");
+    await runFinalizeFastPath({ ...followUp, originalPrompt: order, previousFiles: [...followUp.previousFiles!, previousFooter] });
+    expect(runVerifierPass).toHaveBeenCalled();
+    expect(runVerifierPass.mock.calls[0]?.[1]?.confirmedContactSources).toEqual([order]);
+  });
+
   it("reprepares an LLM repair and persists exactly its confirmed candidate without exposing env values", async () => {
     importedRepo.mockResolvedValue(true);
     runVerifierPass.mockResolvedValueOnce({

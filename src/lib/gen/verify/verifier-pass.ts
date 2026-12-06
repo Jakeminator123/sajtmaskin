@@ -392,11 +392,31 @@ function contactEmails(text: string): string[] {
   });
 }
 
+// Text that is never a published contact detail: SVG geometry
+// (`viewBox="0 0 1440 320"` reads as the number 001440320), a form field's
+// example value (`placeholder="070-123 45 67"`, `placeholder="namn@exempel.se"`)
+// and colours with alpha (`#00000000`).
+const NON_CONTACT_ATTRIBUTE_RE =
+  /(?<![\w-])(?:viewBox|d|points|transform|gradientTransform|patternTransform|values|keyTimes|keySplines|stroke-?dasharray|placeholder)\s*[=:]\s*\{?\s*(["'`])(?:(?!\1)[\s\S])*\1/gi;
+const HEX_COLOUR_RE = /#[0-9a-f]{3,8}(?![0-9a-z])/gi;
+// "V-07 (2026-11-11)" is a label and a date, not a number to dial.
+const ISO_DATE_RE = /(?:19|20)\d{2}-[01]\d-[0-3]\d/;
+// Two lone zeros open a coordinate list ("the viewBox, e.g. 0 0 120 40").
+const COORDINATE_LIST_RE = /^0\s+0(?:\s|$)/;
+
+function withoutNonContactText(text: string): string {
+  return text.replace(NON_CONTACT_ATTRIBUTE_RE, " ").replace(HEX_COLOUR_RE, " ");
+}
+
 // A dialable number starts with a trunk 0 or a country code. Dotted values are
 // clock ranges ("08.00-17.00"); dates and prices start with other digits.
 function contactPhones(text: string): string[] {
   return phoneLiterals(text).filter(
-    (value) => !value.includes(".") && /^(?:\+|0)/.test(normalizeTelephone(value)),
+    (value) =>
+      !value.includes(".") &&
+      !ISO_DATE_RE.test(value) &&
+      !COORDINATE_LIST_RE.test(value) &&
+      /^(?:\+|0)/.test(normalizeTelephone(value)),
   );
 }
 
@@ -407,14 +427,16 @@ function canonicalPhone(value: string): string {
 /**
  * H09: e-mail addresses and phone numbers in generated visitor-facing files
  * that no confirmed source supplied. Confirmed sources are the caller's texts
- * (the customer's order and the previous version) plus the business-facts
- * module, which publish rewrites from Företagsuppgifter. Placeholder addresses
- * such as `hello@example.com` are reported the same way unless the customer
- * wrote them.
+ * (the customer's own wording) plus the business-facts module, which publish
+ * rewrites from Företagsuppgifter. A previous generated version is not a
+ * source: a value the model invented once stays reported. Placeholder
+ * addresses such as `hello@example.com` are reported the same way unless the
+ * customer wrote them.
  *
  * Advisory (quality): prompt rules remain the guard against invented contact
- * details; this makes a breach visible in the verifier receipt without adding
- * a blocking gate. Street addresses are not detected.
+ * details; the finalize verifier step keeps these findings in its persisted
+ * step telemetry without adding a blocking gate. Street addresses are not
+ * detected.
  */
 export function checkUnconfirmedContactFacts(
   files: Array<Pick<CodeFile, "path" | "content">>,
@@ -432,9 +454,10 @@ export function checkUnconfirmedContactFacts(
   for (const file of files) {
     if (findings.length >= maxFindings) break;
     const path = (file.path ?? "").replace(/\\/g, "/");
-    const content = file.content ?? "";
-    if (!content || !CONTACT_SCAN_PATH_RE.test(path) || CONTACT_SCAN_SKIP_PATH_RE.test(path)) continue;
-    if (isBusinessFactsModulePath(path) || SERVER_ONLY_SOURCE_RE.test(content)) continue;
+    const source = file.content ?? "";
+    if (!source || !CONTACT_SCAN_PATH_RE.test(path) || CONTACT_SCAN_SKIP_PATH_RE.test(path)) continue;
+    if (isBusinessFactsModulePath(path) || SERVER_ONLY_SOURCE_RE.test(source)) continue;
+    const content = withoutNonContactText(source);
     const unconfirmedPhones = new Map<string, string>();
     for (const phone of contactPhones(content)) {
       const key = canonicalPhone(phone);
@@ -447,7 +470,7 @@ export function checkUnconfirmedContactFacts(
     if (unconfirmed.length === 0) continue;
     findings.push({
       id: UNCONFIRMED_CONTACT_FACT_FINDING_ID,
-      detail: `${path}: contact detail ${unconfirmed.slice(0, 4).map((value) => JSON.stringify(value)).join(", ")} is not in the customer's order, the previous version or the confirmed business facts.`,
+      detail: `${path}: contact detail ${unconfirmed.slice(0, 4).map((value) => JSON.stringify(value)).join(", ")} is not in the customer's order or the confirmed business facts.`,
     });
   }
   return findings;
@@ -1550,8 +1573,8 @@ export async function runVerifierPass(
     stage?: string | null;
     protectedContacts?: readonly string[];
     /**
-     * Texts whose e-mail addresses and phone numbers count as confirmed (the
-     * customer's order, the previous version). Omitted: the advisory
+     * The customer's own texts, whose e-mail addresses and phone numbers count
+     * as confirmed. Never generated output. Omitted: the advisory
      * `unconfirmed-contact-fact` scan does not run (H09).
      */
     confirmedContactSources?: readonly string[];

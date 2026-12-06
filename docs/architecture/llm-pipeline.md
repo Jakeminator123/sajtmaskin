@@ -45,16 +45,19 @@ som planerar sajten. Antalet ord (högst cirka 80,
 ställs. När kunden lämnar innehållet öppet får modellen planera de sektioner en
 besökare brukar behöva för branschen och redovisar dem i
 `expansion.assumptions`. En order som begränsar sig själv, namnger sina delar,
-är en omdesign, kommer från sajtanalysen eller har ett bifogat dokument i
-serverns brief byggs som den är skriven. Regeln mot påhittade namn,
+är en omdesign, kommer från sajtanalysen eller har ett bifogat dokument
+(text eller PDF, inte bara en bild) byggs som den är skriven. Det gäller både
+builderns brief och serverns reservbrief. Regeln mot påhittade namn,
 kontaktuppgifter, priser och öppettider gäller varje brief, inte bara
 påfyllnaden. Antagandena visas för kunden på genereringskortet i chatten, för
 admin i byggloggen, och följer med sektionsplanen till kodgeneratorn, där
 uppgifter som kunden inte har gett utelämnas tills kunden har lämnat dem.
 Påfyllnaden lägger inte till capabilities. Verifiern rapporterar e-post och
-telefonnummer i genererade filer som varken finns i ordern, föregående version
-eller företagsuppgiftsmodulen som det rådgivande fyndet
-`unconfirmed-contact-fact`.
+telefonnummer i genererade filer som varken finns i turens order eller i
+företagsuppgiftsmodulen som det rådgivande fyndet `unconfirmed-contact-fact`.
+Föregående version räknas inte som källa, och tidigare kundmeddelanden läses
+inte in. Fyndet blockerar inget. Id och flaggat värde sparas i verifierstegets
+telemetri (`meta.postStreamSteps.verifier.contactFactFindings`).
 
 [Capability-bryggan](../../src/lib/gen/capability-dossier-bridge.ts) undertrycker
 kontaktleverans när formulärsignalen enbart kommer från identifierade

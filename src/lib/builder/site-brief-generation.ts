@@ -84,6 +84,8 @@ export const briefRequestSchema = z.object({
     secondary: z.string().max(200),
     accent: z.string().max(200),
   }).nullable().optional(),
+  /** H09: the order has an attached document, so the brief does not expand it. */
+  attachedDocument: z.boolean().optional(),
 }).transform(normalizeInitDossierExclusions);
 
 function resolveMaxTokens(requested: number | undefined): number {
@@ -542,7 +544,8 @@ export const BRIEF_EXPANSION_GUIDANCE = [
  * Expansion is an init decision about the text the brief plans from. A redesign
  * (prior design context) or an audit handoff already carries the site's content,
  * and so does a detailed order behind a short prepared prompt (or the reverse).
- * An attached document does too; the create route passes `allowExpansion: false`.
+ * An attached document does too; the create route and `/api/ai/brief`
+ * (`attachedDocument`) pass `allowExpansion: false`.
  */
 export function shouldAssessBriefScope(input: {
   prompt: string;

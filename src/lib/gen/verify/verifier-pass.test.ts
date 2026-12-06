@@ -1381,6 +1381,33 @@ describe("checkUnconfirmedContactFacts (H09)", () => {
     );
     expect(findings).toEqual([]);
   });
+
+  // Each value below read as a dialable number before the scan skipped
+  // non-contact text; the first three came from scaffold and dossier files.
+  it.each([
+    ["a wave SVG viewBox", '<svg viewBox="0 0 1440 320" preserveAspectRatio="none"><path fill="currentColor" /></svg>'],
+    ["SVG path data", '<svg><path d="M0 0 1440 320 L0 320Z" /></svg>'],
+    ["SVG polygon points", '<svg><polygon points="0 0 1440 0 0 320" /></svg>'],
+    ["an SVG transform matrix", '<g transform="matrix(0 0 1440 320 0 0)" />'],
+    ["a viewBox default prop", 'export function Logo({ viewBox = "0 0 100 100" }) { return <svg viewBox={viewBox} />; }'],
+    ["a viewBox example in a comment", '/** The logo\'s own viewBox, e.g. "0 0 120 40". */'],
+    ["a transparent hex colour", '<ShaderBackground colorBack="#00000000" />'],
+    ["a phone field placeholder", '<input type="tel" placeholder="070-123 45 67" />'],
+    ["an e-mail field placeholder", '<input type="email" placeholder="namn@exempel.se" />'],
+    ["a label followed by a date", "<li>Nyhetsbrev V-07 (2026-02-14)</li>"],
+  ])("does not report %s as a contact detail", (_label, body) => {
+    expect(checkUnconfirmedContactFacts([footer(body)], ["Eriks Bygg, snickare i Uppsala"])).toEqual([]);
+  });
+
+  it("still reports an invented number next to SVG geometry and form placeholders", () => {
+    const findings = checkUnconfirmedContactFacts(
+      [footer('<svg viewBox="0 0 1440 320" /><input type="tel" placeholder="070-123 45 67" /><a href="tel:018123456">018-12 34 56</a>')],
+      ["Eriks Bygg, snickare i Uppsala"],
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.detail).toContain('"018123456"');
+    expect(findings[0]?.detail).not.toMatch(/1440|070-123/);
+  });
 });
 
 describe("extractFilePathsFromVerifierFindings", () => {
