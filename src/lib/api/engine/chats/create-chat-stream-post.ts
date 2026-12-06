@@ -865,6 +865,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           // plansummering. Entry/exit går via plan-mode-trace.ts.
           generationStarted = true;
           const planModeResponse = await startTracedCreateChatPlanModeResponse({
+            onCompleted: () => completeBuildRequest(acceptedBuildRequest),
             chatId: plannerChat.id,
             sessionId,
             userId: creditUser?.id ?? null,

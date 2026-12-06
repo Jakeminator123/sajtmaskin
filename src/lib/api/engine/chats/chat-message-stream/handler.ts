@@ -948,6 +948,7 @@ export async function handleMessageStreamRequest(
         if (metaPlanMode) {
           generationStarted = true;
           return runPlanModeTurn({
+            onCompleted: () => completeBuildRequest(acceptedBuildRequest),
             chatId,
             engineChat,
             message,
