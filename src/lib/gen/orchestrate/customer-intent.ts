@@ -165,10 +165,10 @@ export function resolveCustomerIntentSignals(intent: CustomerIntent, keywordCapa
   return { capabilities, requestedIds, keywordAddedIds, excludedIds, referencedDossiers, searchPrompt };
 }
 
-export function filterRecipesForCustomerExclusions(
-  recipes: ShadcnUiRecipe[],
+export function filterRecipesForCustomerExclusions<T extends Pick<ShadcnUiRecipe, "name" | "dependencies" | "registryDependencies">>(
+  recipes: T[],
   excluded: ReadonlySet<string>,
-): ShadcnUiRecipe[] {
+): T[] {
   return recipes.filter(({ name, dependencies = [], registryDependencies = [] }) => {
     const words = [name, ...dependencies, ...registryDependencies].join(" ");
     if (excluded.has("contact-form") && /\b(forms?|inputs?|fields?|textarea|react-hook-form)\b/i.test(words)) return false;

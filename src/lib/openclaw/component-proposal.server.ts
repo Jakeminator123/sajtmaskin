@@ -106,29 +106,24 @@ export async function resolveComponentProposal(
     if (item && !ordered.has(item.id) && ordered.size < COMPONENT_PROPOSAL_MAX_ITEMS) ordered.set(item.id, item);
   };
 
-  // 1. Agentens exakta val, i agentens ordning.
-  const named = await Promise.all((action.candidates ?? []).map(({ id }) => catalog.read(id).catch(() => null)));
-  named.forEach(add);
-
-  // 2. Egna verifierade block för sektionen: enda vägen med exakt installation.
-  if (ordered.size < COMPONENT_PROPOSAL_MAX_ITEMS) {
+  if (action.candidates?.length) {
+    // Förslaget visar de alternativ som agenten valde efter sin jämförelse.
+    const named = await Promise.all(action.candidates.map(({ id }) => catalog.read(id).catch(() => null)));
+    named.forEach(add);
+  } else {
+    // Ett sökuppdrag utan namngivna val får använda katalogens reservsökning.
     const verified = await Promise.all(
       verifiedChoicesFor(action.section).map((id) => catalog.read(id).catch(() => null)),
     );
     verified.forEach(add);
-  }
 
-  // 3. Fyll på från sökningen: agentens sökfraser, annars behovet och sektionen.
-  const sectionQuery = SECTION_QUERY[action.section];
-  const queries = [...new Set([
-    ...(action.queries ?? []),
-    ...(sectionQuery ? [sectionQuery] : []),
-    action.need,
-  ])];
-  for (const query of queries) {
-    if (ordered.size >= COMPONENT_PROPOSAL_MAX_ITEMS) break;
-    const hits = await catalog.search(query, { limit: COMPONENT_PROPOSAL_MAX_ITEMS * 2 }).catch(() => []);
-    hits.forEach(add);
+    const sectionQuery = SECTION_QUERY[action.section];
+    const queries = new Set([...(action.queries ?? []), ...(sectionQuery ? [sectionQuery] : []), action.need]);
+    for (const query of queries) {
+      if (ordered.size >= COMPONENT_PROPOSAL_MAX_ITEMS) break;
+      const hits = await catalog.search(query, { limit: COMPONENT_PROPOSAL_MAX_ITEMS * 2 }).catch(() => []);
+      hits.forEach(add);
+    }
   }
 
   if (ordered.size === 0) return { ok: false, reason: "no_match" };

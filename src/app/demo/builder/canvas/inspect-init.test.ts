@@ -130,7 +130,7 @@ describe("init-canvasens lokala provplan", () => {
     );
   });
 
-  it("redovisar lokala UI-sökord och håller scaffoldens läge skilt från verifieringen", async () => {
+  it("visar scaffold och verifiering utan att hämta komponenter i provplanen", async () => {
     const network = vi.fn(() => {
       throw Error("Fjärrhämtning i lokalt prov");
     });
@@ -141,9 +141,6 @@ describe("init-canvasens lokala provplan", () => {
     });
     expect(plan.scaffold?.serializeMode).toBe("structural");
     expect(plan.buildSpec.verificationPolicy).toBe("standard");
-    expect(plan.uiRecipeIntents).toContainEqual(
-      expect.objectContaining({ query: "dialog", kind: "keyword" }),
-    );
     expect(network).not.toHaveBeenCalled();
   });
 

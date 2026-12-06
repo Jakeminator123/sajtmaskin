@@ -410,6 +410,7 @@ export async function finalizeOrchestrationPrompts(
     sessionSeed: input.sessionSeed,
     chatId: input.chatId ?? null,
     uiRecipes: base.uiRecipes,
+    canBrowseUiRecipes: Boolean(base.uiRecipeDiscovery),
     resolvedVariant,
     variantTemplateInspiration,
     dossierSelection: base.dossierSelection,

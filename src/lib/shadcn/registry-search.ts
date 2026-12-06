@@ -2,10 +2,7 @@
  * Registry Discovery — pure search/match helpers over shadcn registries
  * =====================================================================
  *
- * Deterministic, network-free fuzzy matching over registry data. Shared by
- * the component proposal catalog
- * (`src/lib/openclaw/component-proposal-catalog.server.ts`) and the
- * generation-path resolver (`src/lib/gen/data/shadcn-ui-recipes.ts`).
+ * Deterministic, network-free text matching for explicit catalog and proposal searches.
  *
  * Design constraints:
  * - Pure over provided data: callers fetch the index/items themselves.
@@ -65,15 +62,7 @@ export const MAX_OFFICIAL_MATCHES = 12;
 export const MAX_COMMUNITY_MATCHES = 8;
 
 /**
- * Section groups for common small-business sections, shared by this search
- * and the build ranker (`SECTION_TERMS` in `shadcn-composition-recipes.ts`),
- * so a new group is added once. Phrases, not loose words: the build ranker
- * also runs them over the whole prompt, where "cookies" is a pastry, "butik"
- * a kind of company, "betyg" a school grade and "process" any routine. Each
- * key is one of its own terms: a need derived from a prompt carries the key
- * as its section name. No word may also sit in an older group: a prompt keeps
- * four needs, and one word must not take two of them. Services and reviews
- * therefore stay in `features` and `testimonials`.
+ * Terms used by explicit searches in the component catalog.
  */
 export const SMALL_BUSINESS_SECTION_TERMS: Readonly<Record<string, readonly string[]>> = {
   timeline: [
@@ -89,10 +78,7 @@ export const SMALL_BUSINESS_SECTION_TERMS: Readonly<Record<string, readonly stri
     "banner", "bannern", "announcement bar", "announcement banner", "promo banner",
     "kampanj", "kampanjen", "kampanjer", "kampanjbanner",
   ],
-  blog: [
-    "blog", "blogg", "bloggen", "blogginlägg", "nyheter", "nyhetssida", "news", "articles", "artiklar", "aktuellt",
-    "nyhetsmagasin", "senaste nytt", "latest news", "artikellista", "nyhetsflöde",
-  ],
+  blog: ["blog", "blogg", "bloggen", "blogginlägg", "nyheter", "nyhetssida", "news", "articles", "artiklar", "aktuellt"],
   newsletter: ["newsletter", "newsletter signup", "nyhetsbrev", "nyhetsbrevet"],
   products: [
     "products", "product grid", "product list", "product card", "produkter", "produkterna",
@@ -127,7 +113,6 @@ export const SECTION_SEARCH_TERMS: Readonly<Record<string, readonly string[]>> =
   contact: [
     "contact", "kontakt", "kontaktformulär", "kontakta oss",
     "hitta hit", "hitta till oss", "öppettider", "opening hours", "karta", "map",
-    "serviceområde", "service area", "jourtelefon", "offertförfrågan",
   ],
   about: ["about", "about us", "om oss", "om företaget"],
   stats: ["stats", "statistics", "metrics", "statistik", "siffror", "nyckeltal"],
