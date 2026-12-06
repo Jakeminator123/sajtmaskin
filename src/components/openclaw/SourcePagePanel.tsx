@@ -206,7 +206,9 @@ export function SourcePagePanel({
                 <select className="block w-full rounded border p-2" value={imageUrl} disabled={pending || disabled}
                   onChange={(event) => { setImageUrl(event.target.value); setPermit(false); }}>
                   <option value="">Välj bild</option>
-                  {page.images.map(({ url, alt }) => <option key={url} value={url}>{alt || url}</option>)}
+                  {page.images.map(({ url, alt, kind }) => (
+                    <option key={url} value={url}>{kind === "logo" ? `Logga: ${alt || url}` : alt || url}</option>
+                  ))}
                 </select>
               </label>
             )}
