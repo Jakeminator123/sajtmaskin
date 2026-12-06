@@ -108,7 +108,8 @@ def _section_list(dossiers: list[dict[str, Any]]) -> None:
             "Kodtrohet": d.get("codeFidelity"),
             "Komplexitet": d.get("complexity"),
             "Nycklar": len(d.get("envVars") or []),
-            "Verifiering": d.get("verificationStatus") or "accepted",
+            # Ett utkast utan fältet är inte accepterat (H14).
+            "Verifiering": d.get("verificationStatus") or "unverified",
             "Katalogdatum": d.get("lastVerified"),
             # Bara för sortering/gruppering — visas inte som egen kolumn.
             "_class": d["_class"],

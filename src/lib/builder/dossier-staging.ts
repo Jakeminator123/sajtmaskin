@@ -128,7 +128,6 @@ const STAGING_BY_ID: Record<string, DossierStagingSpec> = {
   // Rutan monteras i rotlayouten och länken i sidfoten.
   "cookie-consent": NONE,
   "content-comparison": GENERIC_PLACEMENT,
-  "playable-piano": GENERIC_PLACEMENT,
   // Progress is tied to its article, so a separate page is not a suitable choice.
   "reading-progress": NONE,
   "native-video-embed": GENERIC_PLACEMENT,

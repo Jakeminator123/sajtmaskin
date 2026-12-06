@@ -14,6 +14,10 @@
  *      RECOMMENDED_INSTRUCTIONS_HEADINGS in validate-manifest.ts
  *   3. every file declared with injectionMode: "verbatim" must exist on disk
  *   4. no dossier constructs an env-dependent SDK client at module scope
+ *   5. every manifest states verificationStatus, and "accepted" has a
+ *      well-formed evidence record in data/dossiers/_evidence/<id>.json
+ *      (a content-hash mismatch only warns here; the scheduled freshness
+ *      check reports it as changed-after-verification)
  *
  * Exits 1 on any failure. Keep output human-readable — backoffice tails this.
  */
@@ -32,8 +36,10 @@ import {
 } from "../../src/lib/gen/dossiers/validate-manifest";
 import type { DossierClass, DossierFile } from "../../src/lib/gen/dossiers/types";
 import { landingPageManifest } from "../../src/lib/gen/scaffolds/landing-page/manifest";
+import { checkDossierEvidence } from "./verification-evidence.mjs";
 
-const ROOT = resolve(process.cwd(), "data", "dossiers");
+const REPO_ROOT = resolve(process.cwd());
+const ROOT = resolve(REPO_ROOT, "data", "dossiers");
 const CLASSES: readonly DossierClass[] = ["hard", "soft"] as const;
 // Import closure is validated against the landing-page scaffold as the
 // BASELINE file set: a dossier may import a file that exists in the landing-page
@@ -55,6 +61,7 @@ interface ValidRow {
   files: DossierFile[];
   dependencies: string[];
   defaultInjectionMode: "verbatim" | "rewritable";
+  manifest: Record<string, unknown>;
 }
 
 function listDossierDirs(klass: DossierClass): Array<{ id: string; dir: string }> {
@@ -122,6 +129,7 @@ function main(): void {
         files: result.data.files ?? [],
         dependencies: result.data.dependencies ?? [],
         defaultInjectionMode: result.data.codeFidelity,
+        manifest: parsed as Record<string, unknown>,
       });
     }
   }
@@ -249,6 +257,25 @@ function main(): void {
     console.log("✓ inga SDK-klienter konstrueras på modulnivå (lazy init efter env-guard)");
   }
 
+  // Cross-cutting 5 (H14): explicit verification status, and "accepted" only
+  // with an evidence record from a real acceptance pass. A content-hash
+  // mismatch is reported, not failed, so an ordinary PR stays green; the
+  // scheduled freshness check counts it as changed-after-verification.
+  const { errors: evidenceErrors, warnings: evidenceWarnings } = checkDossierEvidence(
+    validRows,
+    REPO_ROOT,
+  );
+  if (evidenceErrors.length > 0) {
+    console.error("✗ verificationStatus och bevisposter");
+    for (const e of evidenceErrors) console.error(`    ${e}`);
+  } else {
+    console.log("✓ varje dossier anger verificationStatus; \"accepted\" har en giltig bevispost");
+  }
+  if (evidenceWarnings.length > 0) {
+    console.warn("⚠ accepterade dossiers som ändrats efter provet (ej blocker här, freshness räknar dem):");
+    for (const w of evidenceWarnings) console.warn(`    ${w}`);
+  }
+
   const totalFailures =
     schemaFailures +
     importClosureFailures +
@@ -256,7 +283,8 @@ function main(): void {
     mockFallbackErrors.length +
     headingErrors.length +
     verbatimErrors.length +
-    sdkInitErrors.length;
+    sdkInitErrors.length +
+    evidenceErrors.length;
   if (validRows.length === 0 && totalFailures === 0) {
     console.error("✗ no dossiers found under data/dossiers/{hard,soft}");
     process.exit(1);

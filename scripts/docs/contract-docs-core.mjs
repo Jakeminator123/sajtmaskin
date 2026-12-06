@@ -448,7 +448,7 @@ function renderDossiers(dossiers, dossierRequiresF3, resolveDossierGroup, f2Mute
         )} | ${yesNo(dossier.defaultForCapability)} | ${renderEnvVars(dossier)} | ${list(
           dossier.dependencies ?? [],
         )} | ${renderFileRoles(dossier)} | ${code(
-          dossier.verificationStatus ?? "accepted",
+          dossier.verificationStatus ?? "unverified",
         )} | ${code(dossier.lastVerified)} |`,
     );
 

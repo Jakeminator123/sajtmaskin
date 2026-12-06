@@ -12,7 +12,7 @@ describe("customer capability catalog", () => {
     const missing = [...new Set(getAllDossiers().map(({ capability }) => capability))].filter((id) => !listed(id));
     expect(missing).toEqual([]);
     for (const id of ["record-csv-export", "password-requirements", "product-comparison", "local-text-draft",
-      "content-comparison", "reading-progress", "playable-piano", "interactive-game", "video-embed", "theme-toggle", "motion"]) {
+      "content-comparison", "reading-progress", "interactive-game", "video-embed", "theme-toggle", "motion"]) {
       expect(listed(id), id).toBe(true);
     }
   });

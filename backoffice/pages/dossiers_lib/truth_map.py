@@ -65,7 +65,8 @@ def build_system_map_rows(projection: dict[str, Any]) -> list[dict[str, Any]]:
                 "env_by_enforcement": env_by_enforcement,
                 "file_roles": {str(key): int(value) for key, value in file_roles.items()},
                 "summary_sv": str(raw_dossier.get("summarySv") or ""),
-                "verification_status": str(raw_dossier.get("verificationStatus") or "accepted"),
+                # Utelämnat fält betyder aldrig acceptans (H14, dossier-system.md).
+                "verification_status": str(raw_dossier.get("verificationStatus") or "unverified"),
                 "last_verified": str(raw_dossier.get("lastVerified") or ""),
             }
         )

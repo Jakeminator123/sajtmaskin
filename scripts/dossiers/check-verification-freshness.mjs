@@ -5,10 +5,20 @@
  * `lastVerified` is evidence of a human acceptance pass, not a curation date.
  * Hard/provider-coupled dossiers age out sooner because provider APIs, SDKs and
  * webhook contracts drift faster than self-contained UI building blocks.
+ *
+ * An accepted dossier also needs an evidence record whose content hash matches
+ * the dossier today (verification-evidence.mjs). A later manifest or file change
+ * reports `changed-after-verification` regardless of the date.
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+
+import {
+  computeDossierContentHashFromDir,
+  readEvidenceRecord,
+  validateEvidenceRecord,
+} from "./verification-evidence.mjs";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -27,7 +37,10 @@ function utcDay(date) {
 /**
  * Pure policy evaluation for tests and the CLI.
  *
- * @param {{ dossiers: Array<{ id: string, class: "hard" | "soft", lastVerified: unknown, verificationStatus?: unknown }>, policy: { hardMaxAgeDays: number, softMaxAgeDays: number, warningWindowDays: number }, now?: Date }} input
+ * `evidence` is the parsed `_evidence/<id>.json` record (null when absent) and
+ * `contentHash` the dossier's current hash; both only matter for `accepted`.
+ *
+ * @param {{ dossiers: Array<{ id: string, class: "hard" | "soft", lastVerified: unknown, verificationStatus?: unknown, evidence?: unknown, evidenceError?: string, contentHash?: string }>, policy: { hardMaxAgeDays: number, softMaxAgeDays: number, warningWindowDays: number }, now?: Date }} input
  */
 export function evaluateVerificationFreshness({ dossiers, policy, now = new Date() }) {
   const current = [];
@@ -36,6 +49,7 @@ export function evaluateVerificationFreshness({ dossiers, policy, now = new Date
   const invalid = [];
   const future = [];
   const unverified = [];
+  const changed = [];
   const today = utcDay(now);
 
   for (const dossier of dossiers) {
@@ -43,11 +57,33 @@ export function evaluateVerificationFreshness({ dossiers, policy, now = new Date
       unverified.push({ ...dossier, reason: "acceptance-not-completed" });
       continue;
     }
-    if (
-      dossier.verificationStatus !== undefined &&
-      dossier.verificationStatus !== "accepted"
-    ) {
+    if (dossier.verificationStatus === undefined) {
+      invalid.push({ ...dossier, reason: "missing-verification-status" });
+      continue;
+    }
+    if (dossier.verificationStatus !== "accepted") {
       invalid.push({ ...dossier, reason: "invalid-verification-status" });
+      continue;
+    }
+    if (dossier.evidenceError) {
+      invalid.push({ ...dossier, reason: "unreadable-evidence" });
+      continue;
+    }
+    if (!dossier.evidence) {
+      invalid.push({ ...dossier, reason: "missing-evidence" });
+      continue;
+    }
+    const evidenceProblems = validateEvidenceRecord(dossier.evidence, {
+      id: dossier.id,
+      dossierClass: dossier.class,
+      lastVerified: dossier.lastVerified,
+    });
+    if (evidenceProblems.length > 0) {
+      invalid.push({ ...dossier, reason: "invalid-evidence", problems: evidenceProblems });
+      continue;
+    }
+    if (dossier.evidence.contentHash !== dossier.contentHash) {
+      changed.push({ ...dossier, reason: "changed-after-verification" });
       continue;
     }
     const verifiedAt = parseIsoDate(dossier.lastVerified);
@@ -75,7 +111,7 @@ export function evaluateVerificationFreshness({ dossiers, policy, now = new Date
     else current.push(row);
   }
 
-  return { current, warnings, stale, invalid, future, unverified };
+  return { current, warnings, stale, invalid, future, unverified, changed };
 }
 
 function readJson(path) {
@@ -85,22 +121,35 @@ function readJson(path) {
 function listDossiers(root) {
   const dossiers = [];
   for (const klass of ["hard", "soft"]) {
-    const classRoot = join(root, klass);
+    const classRoot = join(root, "data", "dossiers", klass);
     if (!existsSync(classRoot)) continue;
     for (const entry of readdirSync(classRoot, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name.startsWith("_")) continue;
-      const manifestPath = join(classRoot, entry.name, "manifest.json");
+      const dossierDir = join(classRoot, entry.name);
+      const manifestPath = join(dossierDir, "manifest.json");
       if (!existsSync(manifestPath)) continue;
       const manifest = readJson(manifestPath);
+      const { record, error } = readEvidenceRecord(root, entry.name);
       dossiers.push({
         id: entry.name,
         class: klass,
         lastVerified: manifest.lastVerified,
         verificationStatus: manifest.verificationStatus,
+        evidence: record,
+        ...(error ? { evidenceError: error } : {}),
+        contentHash: computeDossierContentHashFromDir(dossierDir, manifest),
       });
     }
   }
   return dossiers;
+}
+
+function findDossierDir(root, id) {
+  for (const klass of ["hard", "soft"]) {
+    const dir = join(root, "data", "dossiers", klass, id);
+    if (existsSync(join(dir, "manifest.json"))) return dir;
+  }
+  return null;
 }
 
 function validatePolicy(policy) {
@@ -126,25 +175,40 @@ function printRows(label, rows) {
         `  - ${row.class}/${row.id}: ${row.lastVerified} (${row.ageDays} dagar, ${row.daysRemaining} kvar)`,
       );
     } else {
-      console.log(`  - ${row.class}/${row.id}: ${String(row.lastVerified)}`);
+      const reason = row.reason ? ` [${row.reason}]` : "";
+      const problems = Array.isArray(row.problems) ? `: ${row.problems.join("; ")}` : "";
+      console.log(`  - ${row.class}/${row.id}: ${String(row.lastVerified)}${reason}${problems}`);
     }
   }
 }
 
 function main() {
   const root = resolve(process.cwd());
+  const hashFlag = process.argv.indexOf("--content-hash");
+  if (hashFlag !== -1) {
+    // Prints the value an evidence record's contentHash must carry after a pass.
+    const id = process.argv[hashFlag + 1];
+    const dir = id ? findDossierDir(root, id) : null;
+    if (!dir) {
+      console.error("Usage: --content-hash <dossier-id> (dossier not found)");
+      process.exit(1);
+    }
+    console.log(computeDossierContentHashFromDir(dir, readJson(join(dir, "manifest.json"))));
+    return;
+  }
   const wantJson = process.argv.includes("--json");
   const policy = readJson(join(root, "config", "dossier-verification-policy.json"));
   validatePolicy(policy);
   const result = evaluateVerificationFreshness({
-    dossiers: listDossiers(join(root, "data", "dossiers")),
+    dossiers: listDossiers(root),
     policy,
   });
   const failed =
     result.stale.length +
       result.invalid.length +
       result.future.length +
-      result.unverified.length >
+      result.unverified.length +
+      result.changed.length >
     0;
 
   if (wantJson) {
@@ -153,12 +217,13 @@ function main() {
   }
 
   console.log(
-    `Dossier evidence — ${result.current.length} current, ${result.warnings.length} due soon, ${result.stale.length} stale, ${result.unverified.length} unverified`,
+    `Dossier evidence — ${result.current.length} current, ${result.warnings.length} due soon, ${result.stale.length} stale, ${result.unverified.length} unverified, ${result.changed.length} changed after verification`,
   );
   printRows("Due within warning window:", result.warnings);
   printRows("STALE (run the acceptance checklist before changing lastVerified):", result.stale);
   printRows("UNVERIFIED (lastVerified is not acceptance evidence):", result.unverified);
-  printRows("INVALID lastVerified:", result.invalid);
+  printRows("CHANGED after verification (content hash differs from the evidence record):", result.changed);
+  printRows("INVALID status, evidence or lastVerified:", result.invalid);
   printRows("FUTURE lastVerified (not valid evidence):", result.future);
 
   if (failed) {

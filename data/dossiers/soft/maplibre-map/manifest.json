@@ -25,6 +25,7 @@
     }
   ],
   "lastVerified": "2026-08-24",
+  "verificationStatus": "unverified",
   "sourceRepoUrl": "https://github.com/maplibre/maplibre-gl-js",
   "promptInstructionMode": "selected-sections"
 }
