@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BuildSpec } from "../../build-spec";
 import { F2_PAYMENT_MOCK_SURFACE } from "../../f2-visitor-copy";
+import { estimateTokens } from "../../tokens";
 import {
   buildImportedRepoBaselineSnapshot,
   buildImportedRepoContractContext,
@@ -336,7 +337,24 @@ describe("renderF2ContractBlock visitor-facing demo text (H02)", () => {
 
   it("prescribes an honest toast that points to the confirmed e-mail or phone", () => {
     expect(block).toContain("Formuläret är inte kopplat ännu – mejla oss på <e-post> eller ring <telefon>.");
+    expect(block).toContain("drop a half without a confirmed value");
+    expect(block).toContain('With neither: `"Formuläret är inte kopplat ännu, så meddelandet skickades inte."`');
     expect(block).toContain("Never invent an e-mail address or phone number.");
+    expect(block).toContain(
+      'never mention the builder ("demo", "Bygg integrationer", "Byggblock", "integrationsbygget", "previewpanelen")',
+    );
+    // The local-confirmation shape `findVerifiedDemoFormLocations` proves.
+    expect(block).toContain("`onSubmit` calls `event.preventDefault()`, then `toast.success(\"…\")` with one string literal");
+  });
+
+  it("keeps the form and payment lines within their token budget", () => {
+    // Every design build pays for these lines. The H02 wording measured 518
+    // tokens before it was tightened; grow it only on purpose.
+    const visitorCopy = block
+      .split("\n")
+      .filter((line) => /^- (Forms|Form toast|Contact\/booking forms|Auth UIs|Payments UIs)\b/.test(line));
+    expect(visitorCopy).toHaveLength(5);
+    expect(estimateTokens(visitorCopy.join("\n"))).toBeLessThanOrEqual(505);
   });
 
   it("gives visitors no builder vocabulary or false receipt to copy", () => {
