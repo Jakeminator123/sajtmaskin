@@ -4,6 +4,7 @@ const { parse } = require("parse5");
 
 const NON_CONTENT = new Set(["script", "style", "template", "noscript", "svg", "nextjs-portal"]);
 const PENDING_BOUNDARIES = new Set(["$?", "$!", "$~"]);
+const DISPLAY_UTILITIES = new Set(["block", "inline", "inline-block", "inline-flex", "inline-grid", "flex", "grid", "table", "contents", "flow-root"]);
 const MIN_BODY_TEXT = 50;
 const normalize = text => text.replace(/[\s\p{Default_Ignorable_Code_Point}]+/gu, " ").trim();
 
@@ -45,12 +46,13 @@ function htmlBodyHasMeaningfulVisibleText(html) {
     if (!node.tagName || NON_CONTENT.has(node.tagName)) continue;
     const attrs = Object.fromEntries(node.attrs.map(({ name, value }) => [name, value]));
     const classes = (attrs.class || "").split(/\s+/);
+    const screenUtilities = classes.filter(c => /^(?:sm|md|lg|xl|2xl):/.test(c)).map(c => c.slice(c.indexOf(":") + 1));
     if (
       Object.hasOwn(attrs, "hidden") || attrs["aria-hidden"]?.toLowerCase() === "true" ||
       attrs["aria-busy"]?.toLowerCase() === "true" || attrs.role === "status" || attrs.role === "progressbar" ||
       (node.tagName === "dialog" && !Object.hasOwn(attrs, "open")) ||
-      (classes.includes("hidden") && !classes.some(c => /:(?:block|inline(?:-block|-flex|-grid)?|flex|grid|table|contents|flow-root)$/.test(c))) ||
-      (classes.includes("sr-only") && !classes.some(c => c.endsWith(":not-sr-only"))) ||
+      (classes.includes("hidden") && !screenUtilities.some(c => DISPLAY_UTILITIES.has(c))) ||
+      (classes.includes("sr-only") && !screenUtilities.includes("not-sr-only")) ||
       /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attrs.style || "")
     ) continue;
 
