@@ -1408,6 +1408,45 @@ describe("checkUnconfirmedContactFacts (H09)", () => {
     expect(findings[0]?.detail).toContain('"018123456"');
     expect(findings[0]?.detail).not.toMatch(/1440|070-123/);
   });
+
+  // Owner decision 2026-11-20: a visibly labelled sample value is allowed.
+  const labelledBlock = [
+    '<p className="text-xs uppercase tracking-wide text-muted-foreground">Exempel på öppettider och kontaktuppgifter – byt till era egna</p>',
+    '      <a href="tel:+46701234567" className="text-lg font-semibold underline-offset-4 hover:underline">070-123 45 67</a>',
+    '      <a href="mailto:hej@exempelfirma.se" className="text-lg font-semibold underline-offset-4 hover:underline">hej@exempelfirma.se</a>',
+  ].join("\n");
+
+  it.each([
+    ["an inline label", "<p>Exempel: 070-123 45 67</p>"],
+    ["the prompt's one-line label above a phone and an e-mail", labelledBlock],
+    ["a label inside the link", '<a href="tel:0701234567">Exempel: 070-123 45 67</a>'],
+    ["t.ex.", "<p>Mobilnummer, t.ex. 070-123 45 67</p>"],
+    ["e.g.", "<p>Mobile number, e.g. +46 70 123 45 67</p>"],
+    ["an English label on a placeholder address", "<p>Example: hello@example.com</p>"],
+  ])("does not report a contact detail labelled as an example: %s", (_label, body) => {
+    expect(checkUnconfirmedContactFacts([footer(body)], ["Eriks Bygg, snickare i Uppsala"])).toEqual([]);
+  });
+
+  it("still reports an unlabelled contact detail further away in the same file", () => {
+    const about = "<section><h2>Om oss</h2><p>Vi har byggt altaner, kök och badrum i Uppsala sedan 1998 och tar hand om hela projektet från ritning till slutbesiktning.</p></section>";
+    const findings = checkUnconfirmedContactFacts(
+      [footer(`${labelledBlock}\n${about}\n<a href="tel:018123456">018-12 34 56</a>`)],
+      ["Eriks Bygg, snickare i Uppsala"],
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.detail).toContain('"018123456"');
+    expect(findings[0]?.detail).not.toMatch(/070|hej@exempelfirma\.se/);
+  });
+
+  it("does not read an e-mail domain as an example label", () => {
+    const findings = checkUnconfirmedContactFacts(
+      [footer('<a href="mailto:info@exempel.se">info@exempel.se</a> <a href="tel:018123456">018-12 34 56</a>')],
+      ["Eriks Bygg, snickare i Uppsala"],
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.detail).toContain('"info@exempel.se"');
+    expect(findings[0]?.detail).toContain('"018123456"');
+  });
 });
 
 describe("extractFilePathsFromVerifierFindings", () => {

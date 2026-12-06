@@ -424,6 +424,31 @@ function canonicalPhone(value: string): string {
   return normalizeTelephone(value).replace(/^(?:\+|00)46/, "0");
 }
 
+// Owner decision 2026-11-20 (config/prompt-core/04-coding-direction.md): a
+// sample value labelled visibly next to it is allowed, e.g. «Exempel på
+// kontaktuppgifter – byt till era egna» on the line above. Markup between the
+// label and the value is not visible, so it is not counted. The window reaches
+// the values right below a one-line label, not the next section. A domain is
+// not a label (`info@exempel.se`).
+const EXAMPLE_LABEL_RE = /(?<![\p{L}\d@./-])(?:exempel|example|t\.\s?ex\.|ex\.|e\.\s?g\.)/giu;
+const EXAMPLE_LABEL_WINDOW = 80;
+
+function labelledAsExample(content: string, value: string): boolean {
+  const haystack = content.toLowerCase();
+  const needle = value.toLowerCase();
+  for (let index = haystack.indexOf(needle); index !== -1; index = haystack.indexOf(needle, index + 1)) {
+    const visibleBefore = content
+      .slice(Math.max(0, index - 1000), index)
+      .replace(/<[^<>]*>/g, " ")
+      .replace(/<[^<>]*$/, " ")
+      .replace(/\s+/g, " ");
+    for (const label of visibleBefore.matchAll(EXAMPLE_LABEL_RE)) {
+      if (label.index >= visibleBefore.length - EXAMPLE_LABEL_WINDOW) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * H09: e-mail addresses and phone numbers in generated visitor-facing files
  * that no confirmed source supplied. Confirmed sources are the caller's texts
@@ -431,7 +456,8 @@ function canonicalPhone(value: string): string {
  * rewrites from Företagsuppgifter. A previous generated version is not a
  * source: a value the model invented once stays reported. Placeholder
  * addresses such as `hello@example.com` are reported the same way unless the
- * customer wrote them.
+ * customer wrote them. A value with a visible example label right before one
+ * of its occurrences in the file is allowed and not reported.
  *
  * Advisory (quality): prompt rules remain the guard against invented contact
  * details; the finalize verifier step keeps these findings in its persisted
@@ -459,13 +485,16 @@ export function checkUnconfirmedContactFacts(
     if (isBusinessFactsModulePath(path) || SERVER_ONLY_SOURCE_RE.test(source)) continue;
     const content = withoutNonContactText(source);
     const unconfirmedPhones = new Map<string, string>();
+    const labelledPhones = new Set<string>();
     for (const phone of contactPhones(content)) {
       const key = canonicalPhone(phone);
-      if (!confirmedPhones.has(key) && !unconfirmedPhones.has(key)) unconfirmedPhones.set(key, phone);
+      if (confirmedPhones.has(key)) continue;
+      if (labelledAsExample(content, phone)) labelledPhones.add(key);
+      else if (!unconfirmedPhones.has(key)) unconfirmedPhones.set(key, phone);
     }
     const unconfirmed = [
-      ...contactEmails(content).filter((email) => !confirmedEmails.has(email)),
-      ...unconfirmedPhones.values(),
+      ...contactEmails(content).filter((email) => !confirmedEmails.has(email) && !labelledAsExample(content, email)),
+      ...[...unconfirmedPhones].filter(([key]) => !labelledPhones.has(key)).map(([, phone]) => phone),
     ];
     if (unconfirmed.length === 0) continue;
     findings.push({

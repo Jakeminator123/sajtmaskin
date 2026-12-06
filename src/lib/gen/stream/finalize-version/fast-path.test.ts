@@ -1220,14 +1220,65 @@ describe("complete candidate before semantic verification", () => {
     expect(runLlmRepairGate).not.toHaveBeenCalled();
   });
 
-  it("H09: confirms contact details only from the customer's order, never from the previous version", async () => {
-    const order = "Gör rubriken större på startsidan.";
-    const previousFooter = file("components/site-footer.tsx",
-      'export function SiteFooter(){ return <footer><a href="mailto:info@eriksbygg.se">info@eriksbygg.se</a></footer>; }');
-    const followUp = params("followup");
-    await runFinalizeFastPath({ ...followUp, originalPrompt: order, previousFiles: [...followUp.previousFiles!, previousFooter] });
-    expect(runVerifierPass).toHaveBeenCalled();
-    expect(runVerifierPass.mock.calls[0]?.[1]?.confirmedContactSources).toEqual([order]);
+  describe("H09 contact scan", () => {
+    const footer = (contact: string) => file("components/site-footer.tsx",
+      `export function SiteFooter(){ return <footer><a href="mailto:${contact}">${contact}</a></footer>; }`);
+    // The real pass without model keys: only its deterministic checks run.
+    const runScanOnly = async (run: () => ReturnType<typeof runFinalizeFastPath>) => {
+      const actual = await vi.importActual<typeof import("@/lib/gen/verify/verifier-pass")>("@/lib/gen/verify/verifier-pass");
+      runVerifierPass.mockImplementation(actual.runVerifierPass);
+      vi.stubEnv("OPENAI_API_KEY", "");
+      vi.stubEnv("ANTHROPIC_API_KEY", "");
+      try {
+        return await run();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    };
+    const verifiedBuild = (generationMode: "init" | "followUp", originalPrompt: string) => ({
+      originalPrompt,
+      buildSpec: deriveBuildSpec({
+        prompt: originalPrompt,
+        generationMode,
+        buildIntent: "website",
+        resolvedScaffold: null,
+        routePlan: {
+          provenance: { primarySource: "prompt", sources: ["prompt"] },
+          siteType: "one-page", reason: "fixture",
+          routes: [{ path: "/", name: "Home", intent: "Landing page", required: true }],
+        },
+        preGenerationContracts: {
+          contracts: { dataMode: "none", integrations: [], envVars: [] },
+          unresolvedDecisions: [],
+        },
+      }),
+      // Always verified, so the scan cannot pass by being skipped.
+      finalizePath: { runDeepPath: true, reason: "high_quality_profile" } as const,
+    });
+
+    it("reports an invented contact detail in the first build", async () => {
+      const outcome = await runScanOnly(() => runFinalizeFastPath({
+        ...params("init"),
+        ...verifiedBuild("init", "Bygg en sajt för Eriks Bygg, snickare i Uppsala."),
+        contentForVersion: serializeCodeProject([page, footer("info@eriksbygg.se")]),
+      }));
+      expect(runVerifierPass.mock.calls[0]?.[1]).toHaveProperty("confirmedContactSources");
+      expect(outcome.stepTelemetry.verifier).toMatchObject({
+        contactFactFindings: [expect.objectContaining({ detail: expect.stringContaining('"info@eriksbygg.se"') })],
+      });
+    });
+
+    it("does not report the customer's details from an earlier turn in a follow-up", async () => {
+      const followUp = params("followup");
+      const outcome = await runScanOnly(() => runFinalizeFastPath({
+        ...followUp,
+        ...verifiedBuild("followUp", "Gör rubriken större på startsidan."),
+        previousFiles: [...followUp.previousFiles!, footer("info@eriksbygg.se")],
+      }));
+      expect(runVerifierPass).toHaveBeenCalled();
+      expect(runVerifierPass.mock.calls[0]?.[1]).not.toHaveProperty("confirmedContactSources");
+      expect(outcome.stepTelemetry.verifier).not.toHaveProperty("contactFactFindings");
+    });
   });
 
   it("reprepares an LLM repair and persists exactly its confirmed candidate without exposing env values", async () => {
