@@ -310,7 +310,8 @@ describe("POST /api/engine/chats/init", () => {
     expect(initialProjectSave?.files).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ name: ".env.local" })]),
     );
-    expect(commitCredits).toHaveBeenCalled();
+    // H03: importens fasta drag får aldrig ge minussaldo.
+    expect(commitCredits).toHaveBeenCalledWith({ rejectIfNegative: true });
     expect(getStoredProjectEnvVarMap).not.toHaveBeenCalled();
   });
 

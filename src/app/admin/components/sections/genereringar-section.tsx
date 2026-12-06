@@ -61,6 +61,7 @@ function formatWhen(value: string): string {
 const STATUS: Record<string, { label: string; tone: "ok" | "warn" | "error" | "off" }> = {
   charged: { label: "Debiterad", tone: "ok" },
   charged_estimated: { label: "Debiterad · prisestimat", tone: "warn" },
+  written_off: { label: "Delvis avskriven", tone: "warn" },
   free_generation: { label: "Gratisgenerering", tone: "ok" },
   zero_cost: { label: "0-kostnad", tone: "off" },
   test: { label: "Testkonto", tone: "off" },
@@ -166,7 +167,7 @@ export function GenereringarSection() {
       </div>
       {reconcileMessage && <p className="text-muted-foreground text-sm">{reconcileMessage}</p>}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-7">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Genereringar" value={data?.summary.generations ?? 0} icon={WandSparkles} />
         <StatCard
           label="Beräknad självkostnad"
@@ -187,6 +188,12 @@ export function GenereringarSection() {
           icon={Coins}
         />
         <StatCard label="Credits dragna" value={data?.summary.creditsCharged ?? 0} icon={Coins} />
+        <StatCard
+          label="Avskrivet"
+          value={`${formatCount(data?.summary.writtenOffCredits ?? 0)} credits`}
+          hint="Byggen som gick klart över saldot (högst 10 credits under noll)"
+          icon={Coins}
+        />
         <StatCard
           label="Gratisgenereringar"
           value={data?.summary.freeGenerations ?? 0}
@@ -419,6 +426,11 @@ export function GenereringarSection() {
                     {row.freeGenerationApplied
                       ? "Gratisgenerering"
                       : `${formatCount(row.creditsCharged)} credits`}
+                    {row.writtenOffCredits > 0 && (
+                      <span className="text-muted-foreground block text-xs">
+                        {formatCount(row.writtenOffCredits)} credits avskrivna
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="mt-3">

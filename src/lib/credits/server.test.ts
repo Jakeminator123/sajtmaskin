@@ -222,6 +222,129 @@ describe("prepareCredits account-bound free generation", () => {
   });
 });
 
+describe("H03: startkrav, negativt saldo och gratisnivåer", () => {
+  it("gates a build on the start requirement while the fixed charge stays the action price", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 59, free_generation_available: false }));
+    const short = await prepareCredits(new Request("https://example.test"), "prompt.create", {
+      modelId: "premium",
+    });
+    expect(short.ok).toBe(false);
+    if (!short.ok) {
+      expect(short.response.status).toBe(402);
+      await expect(short.response.json()).resolves.toMatchObject({
+        insufficientCredits: true,
+        required: 60,
+        current: 59,
+        error: expect.stringContaining("minst 60 credits"),
+      });
+    }
+
+    getCurrentUser.mockResolvedValue(account({ diamonds: 60, free_generation_available: false }));
+    const enough = await prepareCredits(new Request("https://example.test"), "prompt.create", {
+      modelId: "premium",
+    });
+    expect(enough.ok).toBe(true);
+    if (!enough.ok) return;
+    expect(enough.cost).toBe(10);
+    await enough.commit();
+    expect(createTransaction).toHaveBeenCalledWith(
+      "user_1",
+      "prompt_create",
+      -10,
+      expect.any(String),
+      undefined,
+      undefined,
+      { idempotencyKey: undefined },
+    );
+  });
+
+  it("blocks every new build while the balance is negative, even the free or campaign one", async () => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: -4, free_generation_available: true }));
+    const free = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.create",
+      {},
+      { allowFreeGeneration: true },
+    );
+    expect(free.ok).toBe(false);
+    if (!free.ok) {
+      expect(free.response.status).toBe(402);
+      await expect(free.response.json()).resolves.toMatchObject({
+        insufficientCredits: true,
+        current: -4,
+        error: expect.stringContaining("Fyll på"),
+      });
+    }
+
+    getKostnadsfriCampaignPolicy.mockResolvedValue({
+      entitlementId: "campaign_1",
+      benefit: { entitlementId: "campaign_1", phase: "followup" },
+    });
+    const campaign = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.refine",
+      {},
+      { allowFreeGeneration: true, campaignProjectId: "project_1", campaignPhase: "continuation" },
+    );
+    expect(campaign.ok).toBe(false);
+    expect(createTransaction).not.toHaveBeenCalled();
+  });
+
+  it("still lets a test account and an already-paid retry through on a negative balance", async () => {
+    isTestUser.mockReturnValue(true);
+    getCurrentUser.mockResolvedValue(account({ diamonds: -4 }));
+    expect((await prepareCredits(new Request("https://example.test"), "prompt.create")).ok).toBe(
+      true,
+    );
+
+    isTestUser.mockReturnValue(false);
+    getTransactionByIdempotency.mockResolvedValue({ id: "tx_1" });
+    const retry = await prepareCredits(
+      new Request("https://example.test"),
+      "wizard.enrich",
+      {},
+      { idempotencyKey: "11111111-1111-4111-8111-111111111111" },
+    );
+    expect(retry.ok).toBe(true);
+  });
+
+  it.each(["pro", "max"])("keeps the free first generation on %s", async (modelId) => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 0 }));
+    const prepared = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.create",
+      { modelId },
+      { allowFreeGeneration: true },
+    );
+    expect(prepared).toMatchObject({ ok: true, usingFreeGeneration: true, freeGenerationTierAllowed: true });
+  });
+
+  it.each(["premium", "ultra"])("does not spend the free first generation on %s", async (modelId) => {
+    getCurrentUser.mockResolvedValue(account({ diamonds: 0 }));
+    const blocked = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.create",
+      { modelId },
+      { allowFreeGeneration: true },
+    );
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) {
+      await expect(blocked.response.json()).resolves.toMatchObject({
+        error: expect.stringContaining("gäller nivåerna Låg och Mellan"),
+      });
+    }
+
+    getCurrentUser.mockResolvedValue(account({ diamonds: 500 }));
+    const paid = await prepareCredits(
+      new Request("https://example.test"),
+      "prompt.create",
+      { modelId },
+      { allowFreeGeneration: true },
+    );
+    expect(paid).toMatchObject({ ok: true, usingFreeGeneration: false, freeGenerationTierAllowed: false });
+  });
+});
+
 describe("prepareCredits durable entitlement helper (B1 ledger)", () => {
   it("passes the durable key to the atomic debit", async () => {
     getCurrentUser.mockResolvedValue(account({ diamonds: 22, free_generation_available: false }));

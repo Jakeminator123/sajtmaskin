@@ -1,10 +1,27 @@
 import { describe, expect, it } from "vitest";
 import {
+  CREDIT_PACKAGE_SEK_PER_CREDIT_ORE,
   CREDIT_PACKAGES,
   creditPackageIdFromPurchaseDescription,
   creditPackageMeasurement,
   getCreditPackageById,
 } from "./credit-packages";
+import { DEFAULT_SEK_PER_CREDIT_ORE } from "./model-cost";
+
+describe("H03: avräkningens kreditvärde följer paketpriset", () => {
+  it("never values a settled credit above what the customer pays for one", () => {
+    for (const pkg of CREDIT_PACKAGES) {
+      const paidOrePerCredit = (pkg.price * 100) / pkg.credits;
+      expect(DEFAULT_SEK_PER_CREDIT_ORE).toBeLessThanOrEqual(paidOrePerCredit);
+      expect(CREDIT_PACKAGE_SEK_PER_CREDIT_ORE).toBeLessThanOrEqual(paidOrePerCredit);
+    }
+  });
+
+  it("derives the settlement default from the packages: 1 kr = 1 credit", () => {
+    expect(DEFAULT_SEK_PER_CREDIT_ORE).toBe(CREDIT_PACKAGE_SEK_PER_CREDIT_ORE);
+    expect(DEFAULT_SEK_PER_CREDIT_ORE).toBe(100);
+  });
+});
 
 describe("CREDIT_PACKAGES", () => {
   it("owns the three one-time packages at 1 kr = 1 credit", () => {

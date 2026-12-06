@@ -8,9 +8,96 @@ const {
   buildGenerationQuote,
   isGenerationBillingMarkerFreeForRepair,
   mapGenerationBillingUserSummary,
+  readWrittenOffCredits,
   resolveGenerationChargeDecision,
+  resolveSettlementBalanceChange,
   summarizeGenerationBillingRows,
+  updateGenerationBillingSettings,
 } = await import("./generation-billing");
+
+describe("H03: avräkning över saldot (ägarbeslut E3)", () => {
+  it("charges in full when the balance covers the usage", () => {
+    expect(
+      resolveSettlementBalanceChange({ desiredCredits: 21, chargedCredits: 0, writtenOffCredits: 0, balance: 30 }),
+    ).toEqual({ creditsToAdd: 21, creditsToRefund: 0, writtenOffCredits: 0, writtenOffThisRun: 0 });
+  });
+
+  it("draws the balance down to at most -10 and writes off the rest", () => {
+    // Saldo 12, bygget kostar 30: 22 dras (saldo -10) och 8 skrivs av.
+    expect(
+      resolveSettlementBalanceChange({ desiredCredits: 30, chargedCredits: 0, writtenOffCredits: 0, balance: 12 }),
+    ).toEqual({ creditsToAdd: 22, creditsToRefund: 0, writtenOffCredits: 8, writtenOffThisRun: 8 });
+  });
+
+  it("writes off everything when the balance is already at the overdraft limit", () => {
+    expect(
+      resolveSettlementBalanceChange({ desiredCredits: 5, chargedCredits: 0, writtenOffCredits: 0, balance: -10 }),
+    ).toEqual({ creditsToAdd: 0, creditsToRefund: 0, writtenOffCredits: 5, writtenOffThisRun: 5 });
+  });
+
+  it("never collects a written-off amount on a later re-settlement, even after a top-up", () => {
+    expect(
+      resolveSettlementBalanceChange({ desiredCredits: 30, chargedCredits: 22, writtenOffCredits: 8, balance: 500 }),
+    ).toEqual({ creditsToAdd: 0, creditsToRefund: 0, writtenOffCredits: 8, writtenOffThisRun: 0 });
+    // Sen usage höjer kostnaden: bara den nya delen debiteras.
+    expect(
+      resolveSettlementBalanceChange({ desiredCredits: 33, chargedCredits: 22, writtenOffCredits: 8, balance: 500 }),
+    ).toEqual({ creditsToAdd: 3, creditsToRefund: 0, writtenOffCredits: 8, writtenOffThisRun: 0 });
+  });
+
+  it("releases the write-off before refunding when the version later becomes cheaper or free", () => {
+    expect(
+      resolveSettlementBalanceChange({ desiredCredits: 25, chargedCredits: 22, writtenOffCredits: 8, balance: -10 }),
+    ).toEqual({ creditsToAdd: 0, creditsToRefund: 0, writtenOffCredits: 3, writtenOffThisRun: 0 });
+    expect(
+      resolveSettlementBalanceChange({ desiredCredits: 0, chargedCredits: 22, writtenOffCredits: 8, balance: -10 }),
+    ).toEqual({ creditsToAdd: 0, creditsToRefund: 22, writtenOffCredits: 0, writtenOffThisRun: 0 });
+  });
+
+  it("counts written-off credits as already settled so incomplete usage neither re-charges nor frees the version", () => {
+    const decision = resolveGenerationChargeDecision({
+      hasOwner: true,
+      ownerIsTest: false,
+      hasCompletePrice: false,
+      hasEstimatedPrice: false,
+      llmCalls: 2,
+      hasIncompleteUsage: true,
+      calculatedCredits: 0,
+      lockedCredits: 22 + 8,
+      existingFreeGenerationApplied: false,
+      freeGenerationEligible: true,
+      freeGenerationAvailable: true,
+    });
+    expect(decision).toMatchObject({ desiredCredits: 30, status: "needs_reconciliation", freeGenerationApplied: false });
+    expect(
+      resolveSettlementBalanceChange({
+        desiredCredits: decision.desiredCredits,
+        chargedCredits: 22,
+        writtenOffCredits: 8,
+        balance: 500,
+      }),
+    ).toEqual({ creditsToAdd: 0, creditsToRefund: 0, writtenOffCredits: 8, writtenOffThisRun: 0 });
+  });
+
+  it("reads only a positive integer write-off from the stored price breakdown", () => {
+    expect(readWrittenOffCredits({ writtenOffCredits: 8, calls: [] })).toBe(8);
+    expect(readWrittenOffCredits({ writtenOffCredits: "8" })).toBe(0);
+    expect(readWrittenOffCredits({ writtenOffCredits: -1 })).toBe(0);
+    expect(readWrittenOffCredits(null)).toBe(0);
+    expect(readWrittenOffCredits([])).toBe(0);
+  });
+});
+
+describe("H03: avräkningens kreditvärde kan inte sättas över paketpriset", () => {
+  it("rejects a credit value above what the customer pays per credit before touching the database", async () => {
+    await expect(
+      updateGenerationBillingSettings({ markupMultiplier: 2, usdToSek: 10.5, sekPerCredit: 3, updatedBy: "admin_1" }),
+    ).rejects.toThrow(/mellan 0,01 och 1,00 kr/);
+    await expect(
+      updateGenerationBillingSettings({ markupMultiplier: 2, usdToSek: 10.5, sekPerCredit: 1.01, updatedBy: "admin_1" }),
+    ).rejects.toBeInstanceOf(RangeError);
+  });
+});
 
 function usageRow(overrides: Record<string, unknown> = {}) {
   return {

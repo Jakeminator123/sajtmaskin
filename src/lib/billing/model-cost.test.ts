@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { calculateCustomerCharge, calculateModelCost, resolvePriceModel } from "./model-cost";
+import {
+  calculateCustomerCharge,
+  calculateModelCost,
+  DEFAULT_MARKUP_BASIS_POINTS,
+  DEFAULT_SEK_PER_CREDIT_ORE,
+  DEFAULT_USD_TO_SEK_ORE,
+  resolvePriceModel,
+} from "./model-cost";
 
 describe("model-cost", () => {
   it("matches provider-prefixed and dated model ids", () => {
@@ -81,5 +88,17 @@ describe("model-cost", () => {
         sekPerCreditOre: 300,
       }),
     ).toEqual({ providerCostOre: 1500, billableOre: 4200, credits: 14 });
+  });
+
+  it("H03: charges one credit per krona after markup with the default credit value", () => {
+    // 1 USD × 10,50 kr × påslag 2 = 21 kr = 21 credits vid 1 kr per credit.
+    expect(
+      calculateCustomerCharge({
+        providerCostMicroUsd: 1_000_000,
+        usdToSekOre: DEFAULT_USD_TO_SEK_ORE,
+        markupBasisPoints: DEFAULT_MARKUP_BASIS_POINTS,
+        sekPerCreditOre: DEFAULT_SEK_PER_CREDIT_ORE,
+      }),
+    ).toEqual({ providerCostOre: 1050, billableOre: 2100, credits: 21 });
   });
 });

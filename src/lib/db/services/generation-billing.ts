@@ -1,5 +1,7 @@
 import { and, eq, gte, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import { CREDIT_PACKAGE_SEK_PER_CREDIT_ORE } from "@/lib/billing/credit-packages";
+import { GENERATION_OVERDRAFT_CREDITS } from "@/lib/credits/pricing";
 import {
   calculateCustomerCharge,
   calculateModelCost,
@@ -26,9 +28,12 @@ import { isQuickBuilderCampaignPhase, readQuickBuilderBillingEntitlementId, type
 import { settleQuickBuilderCampaignSlot, shouldWriteQuickBuilderCampaignMarker } from "./kostnadsfri-campaign";
 import { isTestUser } from "./users";
 import { assertDbConfigured } from "./shared";
-import { InsufficientCreditsError } from "./transactions";
 
 export const GENERATION_BILLING_SETTINGS_ID = "generation";
+
+function formatSekPerCredit(ore: number): string {
+  return `${(ore / 100).toLocaleString("sv-SE", { minimumFractionDigits: 2 })} kr`;
+}
 
 export type GenerationBillingSettings = {
   markupBasisPoints: number;
@@ -96,8 +101,11 @@ export async function updateGenerationBillingSettings(input: {
   if (usdToSekOre < 100 || usdToSekOre > 10_000) {
     throw new RangeError("USD/SEK måste vara mellan 1 och 100.");
   }
-  if (sekPerCreditOre < 1 || sekPerCreditOre > 100_000) {
-    throw new RangeError("SEK per credit måste vara mellan 0,01 och 1 000.");
+  if (sekPerCreditOre < 1 || sekPerCreditOre > CREDIT_PACKAGE_SEK_PER_CREDIT_ORE) {
+    // Ett kreditvärde över paketpriset ger för få credits per bygge (H03, E1).
+    throw new RangeError(
+      `SEK per credit måste vara mellan 0,01 och ${formatSekPerCredit(CREDIT_PACKAGE_SEK_PER_CREDIT_ORE)}, som är vad kunden betalar för en credit.`,
+    );
   }
 
   await ensureSettings();
@@ -392,6 +400,8 @@ export type SettlementResult = {
   creditsCharged: number;
   creditsAddedThisRun: number;
   creditsRefundedThisRun: number;
+  /** Credits som versionen inte debiterats för eftersom saldot nådde övertrasseringsgränsen. */
+  creditsWrittenOff: number;
   providerCostMicroUsd: number;
   unpricedModels: string[];
   freeGenerationApplied: boolean;
@@ -484,6 +494,65 @@ export function resolveGenerationChargeDecision(input: {
   };
 }
 
+/** Avskrivna credits som en tidigare avräkning sparat på versionens rad. */
+export function readWrittenOffCredits(priceBreakdown: unknown): number {
+  if (!priceBreakdown || typeof priceBreakdown !== "object" || Array.isArray(priceBreakdown)) {
+    return 0;
+  }
+  const value = (priceBreakdown as { writtenOffCredits?: unknown }).writtenOffCredits;
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : 0;
+}
+
+export type SettlementBalanceChange = {
+  creditsToAdd: number;
+  creditsToRefund: number;
+  /** Versionens totala avskrivning efter den här körningen. */
+  writtenOffCredits: number;
+  writtenOffThisRun: number;
+};
+
+/**
+ * Saldoändringen för en avräkning (ägarbeslut E3 2026-12-06).
+ *
+ * Versionen är redan levererad, så avräkningen kastar inte längre fel när
+ * saldot inte räcker. Den drar saldot till högst
+ * {@link GENERATION_OVERDRAFT_CREDITS} under noll och skriver av resten.
+ * Avskrivningen sparas på versionen så att en senare avstämning, även efter
+ * att kunden fyllt på, aldrig tar ut samma credits igen. Sjunker det önskade
+ * beloppet (till exempel gratisgenerering) släpps avskrivningen före återbetalning.
+ * `balance` är det låsta saldot, eller null när ingen användare debiteras.
+ */
+export function resolveSettlementBalanceChange(input: {
+  desiredCredits: number;
+  chargedCredits: number;
+  writtenOffCredits: number;
+  balance: number | null;
+}): SettlementBalanceChange {
+  const covered = input.chargedCredits + input.writtenOffCredits;
+  if (input.desiredCredits >= covered) {
+    const owed = input.desiredCredits - covered;
+    const chargeable =
+      input.balance === null
+        ? owed
+        : Math.min(owed, Math.max(0, input.balance + GENERATION_OVERDRAFT_CREDITS));
+    const writtenOffThisRun = owed - chargeable;
+    return {
+      creditsToAdd: chargeable,
+      creditsToRefund: 0,
+      writtenOffCredits: input.writtenOffCredits + writtenOffThisRun,
+      writtenOffThisRun,
+    };
+  }
+  const excess = covered - input.desiredCredits;
+  const releasedWriteOff = Math.min(input.writtenOffCredits, excess);
+  return {
+    creditsToAdd: 0,
+    creditsToRefund: excess - releasedWriteOff,
+    writtenOffCredits: input.writtenOffCredits - releasedWriteOff,
+    writtenOffThisRun: 0,
+  };
+}
+
 /**
  * Räknar om versionens marker-avgränsade usage och debiterar endast positiv differens.
  * Versionsraden låses i samma DB-transaktion som användarsaldot, vilket gör
@@ -523,12 +592,14 @@ export async function settleGenerationBilling(
     // En äldre, långsammare settlement kan ha räknat på färre usage-rader än
     // en parallell körning som redan hann committa. Låt aldrig den gamla
     // snapshoten skriva över den nyare eller sänka kostnadsunderlaget.
+    const priorWrittenOffCredits = readWrittenOffCredits(locked.price_breakdown);
     if (locked.llm_calls > quote.llmCalls) {
       return {
         status: locked.status,
         creditsCharged: locked.credits_charged,
         creditsAddedThisRun: 0,
         creditsRefundedThisRun: 0,
+        creditsWrittenOff: priorWrittenOffCredits,
         providerCostMicroUsd: locked.provider_cost_microusd,
         unpricedModels: [],
         freeGenerationApplied: locked.free_generation_applied,
@@ -622,14 +693,16 @@ export async function settleGenerationBilling(
       llmCalls: quote.llmCalls,
       hasIncompleteUsage: quote.incompleteUsageIds.length > 0,
       calculatedCredits: customerCharge.credits,
-      lockedCredits: locked.credits_charged,
+      // Avskrivna credits räknas som redan avräknade: ofullständig usage ska
+      // varken ta ut dem igen eller låta versionen bli gratis i efterhand.
+      lockedCredits: locked.credits_charged + priorWrittenOffCredits,
       existingFreeGenerationApplied: locked.free_generation_applied,
       freeGenerationEligible: locked.free_generation_eligible,
       freeGenerationAvailable: lockedUser?.freeGenerationAvailable ?? false,
       existingCampaignFreeApplied: locked.campaign_free_applied,
       campaignFreeEligible,
     });
-    const { desiredCredits, status, freeGenerationApplied, campaignFreeApplied } = decision;
+    const { desiredCredits, freeGenerationApplied, campaignFreeApplied } = decision;
     if (decision.shouldClaimCampaignFree && campaignEntitlement) {
       await tx
         .update(kostnadsfriCampaignEntitlements)
@@ -661,14 +734,21 @@ export async function settleGenerationBilling(
         .where(eq(users.id, owner.id));
     }
 
-    const creditsToAdd = Math.max(0, desiredCredits - locked.credits_charged);
-    const creditsToRefund = Math.max(0, locked.credits_charged - desiredCredits);
+    const balanceChange = resolveSettlementBalanceChange({
+      desiredCredits,
+      chargedCredits: locked.credits_charged,
+      writtenOffCredits: priorWrittenOffCredits,
+      balance: owner && !ownerIsTest && lockedUser ? lockedUser.diamonds : null,
+    });
+    const { creditsToAdd, creditsToRefund, writtenOffCredits, writtenOffThisRun } = balanceChange;
+    const status =
+      writtenOffCredits > 0 &&
+      (decision.status === "charged" || decision.status === "charged_estimated")
+        ? "written_off"
+        : decision.status;
     const transactionIds = Array.isArray(locked.transaction_ids) ? [...locked.transaction_ids] : [];
 
     if (owner && !ownerIsTest && lockedUser && creditsToAdd > 0) {
-      if (lockedUser.diamonds < creditsToAdd) {
-        throw new InsufficientCreditsError(creditsToAdd, lockedUser.diamonds);
-      }
       const balanceAfter = lockedUser.diamonds - creditsToAdd;
       await tx
         .update(users)
@@ -684,7 +764,9 @@ export async function settleGenerationBilling(
         balance_after: balanceAfter,
         description: `Generering X${(locked.markup_basis_points / 10_000).toFixed(2)} (${(
           customerCharge.providerCostOre / 100
-        ).toFixed(2)} kr leverantörskostnad)`,
+        ).toFixed(2)} kr leverantörskostnad)${
+          writtenOffThisRun > 0 ? `, ${writtenOffThisRun} credits avskrivna` : ""
+        }`,
         created_at: now,
       });
       transactionIds.push(transactionId);
@@ -737,6 +819,7 @@ export async function settleGenerationBilling(
           unpricedModels: quote.unpricedModels,
           estimatedModels: quote.estimatedModels,
           incompleteUsageIds: quote.incompleteUsageIds,
+          ...(writtenOffCredits > 0 && { writtenOffCredits }),
           ...(quickEntitlementId && { quickBuilderEntitlementId: quickEntitlementId }),
           ...(quick?.revision && { quickBuilderVerifiedRevision: quick.revision }),
         },
@@ -752,6 +835,7 @@ export async function settleGenerationBilling(
       creditsCharged: totalCredits,
       creditsAddedThisRun: creditsToAdd,
       creditsRefundedThisRun: creditsToRefund,
+      creditsWrittenOff: writtenOffCredits,
       providerCostMicroUsd: quote.providerCostMicroUsd,
       unpricedModels: quote.unpricedModels,
       freeGenerationApplied,
@@ -993,6 +1077,8 @@ export type AdminGenerationBillingRow = {
   usdToSekOre: number;
   sekPerCreditOre: number;
   creditsCharged: number;
+  /** Credits som skrevs av när saldot nådde övertrasseringsgränsen (H03, E3). */
+  writtenOffCredits: number;
   freeGenerationApplied: boolean;
   llmCalls: number;
   inputTokens: number;
@@ -1158,6 +1244,13 @@ export async function getGenerationBillingAdminData(
         COALESCE(SUM(provider_cost_ore), 0)::integer AS "providerCostOre",
         ${chargedCreditValueSql()} AS "billableOre",
         COALESCE(SUM(credits_charged), 0)::integer AS "creditsCharged",
+        COALESCE(SUM(
+          CASE
+            WHEN jsonb_typeof(price_breakdown -> 'writtenOffCredits') = 'number'
+              THEN (price_breakdown ->> 'writtenOffCredits')::numeric
+            ELSE 0
+          END
+        ), 0)::integer AS "writtenOffCredits",
         COUNT(*) FILTER (WHERE free_generation_applied)::integer AS "freeGenerations",
         COALESCE(SUM(llm_calls), 0)::integer AS "llmCalls"
       FROM generation_billings
@@ -1223,6 +1316,7 @@ export async function getGenerationBillingAdminData(
       usdToSekOre: Number(rest.usdToSekOre),
       sekPerCreditOre: Number(rest.sekPerCreditOre),
       creditsCharged: Number(rest.creditsCharged),
+      writtenOffCredits: readWrittenOffCredits(rest.priceBreakdown),
       llmCalls: Number(rest.llmCalls),
       inputTokens: Number(rest.inputTokens),
       cachedInputTokens: Number(rest.cachedInputTokens),
@@ -1237,6 +1331,7 @@ export async function getGenerationBillingAdminData(
     providerCostOre: number;
     billableOre: number;
     creditsCharged: number;
+    writtenOffCredits: number;
     freeGenerations: number;
     llmCalls: number;
   };
@@ -1246,6 +1341,7 @@ export async function getGenerationBillingAdminData(
     providerCostOre: Number(rawSummary?.providerCostOre ?? 0),
     billableOre: Number(rawSummary?.billableOre ?? 0),
     creditsCharged: Number(rawSummary?.creditsCharged ?? 0),
+    writtenOffCredits: Number(rawSummary?.writtenOffCredits ?? 0),
     freeGenerations: Number(rawSummary?.freeGenerations ?? 0),
     llmCalls: Number(rawSummary?.llmCalls ?? 0),
     openAiProviderCostMicroUsd: Number(

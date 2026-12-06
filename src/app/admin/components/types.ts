@@ -374,6 +374,8 @@ export interface GenerationBillingRowPayload {
   usdToSekOre: number;
   sekPerCreditOre: number;
   creditsCharged: number;
+  /** Credits som skrevs av när saldot nådde övertrasseringsgränsen. */
+  writtenOffCredits: number;
   freeGenerationApplied: boolean;
   llmCalls: number;
   inputTokens: number;
@@ -399,6 +401,7 @@ export interface GenerationBillingPayload {
     providerCostOre: number;
     billableOre: number;
     creditsCharged: number;
+    writtenOffCredits: number;
     freeGenerations: number;
     llmCalls: number;
     openAiProviderCostMicroUsd: number;

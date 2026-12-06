@@ -17,7 +17,9 @@ import {
   getActionLabel,
   getCreditCost,
   getCreditDescription,
+  getCreditStartRequirement,
   getCreditTransactionType,
+  isFreeGenerationModelTier,
   type CreditAction,
   type PricingContext,
 } from "./pricing";
@@ -64,11 +66,16 @@ export function remainingCreditsAfterCharge(input: {
 
 export type CreditsEvaluation = {
   allowed: boolean;
+  /** Fast pris som `commit` drar när åtgärden inte avräknas mot en version. */
   cost: number;
+  /** Minsta saldo för att få börja; för generering och förfining startkravet (H03). */
+  required: number;
   reason: string | null;
   user: User | null;
   isTest: boolean;
   usingFreeGeneration: boolean;
+  /** Nivån tillåter kontots kostnadsfria generering (Låg och Mellan, H03). */
+  freeGenerationTierAllowed: boolean;
   campaignBenefit: KostnadsfriCampaignBenefit | null;
   campaignProject: boolean;
   usingExistingEntitlement: boolean;
@@ -91,6 +98,7 @@ async function evaluateCredits(
 ): Promise<CreditsEvaluation> {
   const pricing = await resolvePricingSettings();
   const cost = getCreditCost(action, context, pricing.creditActionPrices);
+  const required = getCreditStartRequirement(action, context, pricing.creditActionPrices);
   const user = await getCurrentUser(req);
 
   if (user) {
@@ -117,33 +125,57 @@ async function evaluateCredits(
         )
       : false;
     // This is a preliminary request gate, not the authoritative entitlement
-    // claim. Version settlement locks the user row, grants the entitlement to
-    // at most one completed version, and rejects a concurrent paid loser when
-    // the freshly locked balance cannot cover its calculated usage.
+    // claim. Version settlement locks the user row and grants the entitlement
+    // to at most one completed version. A paid version whose usage exceeds the
+    // locked balance is charged down to -GENERATION_OVERDRAFT_CREDITS and the
+    // rest is written off (ägarbeslut E3 2026-12-06).
+    const freeGenerationTierAllowed = isFreeGenerationModelTier(context);
     const usingFreeGeneration =
       !isTest &&
       options.allowFreeGeneration === true &&
       !campaignPolicy &&
       VERSION_SETTLED_GENERATION_ACTIONS.has(action) &&
+      freeGenerationTierAllowed &&
       user.free_generation_available;
+    // Ett saldo under noll kommer från ett bygge som gick klart över saldot.
+    // Inget nytt drag får börja förrän kontot fyllts på; ett återförsök av en
+    // redan betald begäran (idempotensnyckel) räknas inte som nytt.
+    const negativeBalance =
+      !isTest &&
+      !usingExistingEntitlement &&
+      user.diamonds < 0 &&
+      (required > 0 || VERSION_SETTLED_GENERATION_ACTIONS.has(action));
     const canProceed =
-      isTest ||
-      Boolean(campaignBenefit) ||
-      usingFreeGeneration ||
-      usingExistingEntitlement ||
-      user.diamonds >= cost;
+      !negativeBalance &&
+      (isTest ||
+        Boolean(campaignBenefit) ||
+        usingFreeGeneration ||
+        usingExistingEntitlement ||
+        user.diamonds >= required);
     const awaitingCampaignVerification = (campaignPolicy?.quickVerifying ?? 0) > 0;
+    const freeTierHint =
+      VERSION_SETTLED_GENERATION_ACTIONS.has(action) &&
+      options.allowFreeGeneration === true &&
+      !campaignPolicy &&
+      !freeGenerationTierAllowed &&
+      user.free_generation_available
+        ? " Den kostnadsfria första genereringen gäller nivåerna Låg och Mellan."
+        : "";
     return {
       allowed: canProceed,
       cost,
+      required,
       reason: canProceed
         ? null
-        : awaitingCampaignVerification
-          ? "Ett pågående byggförslag verifieras. Försök igen när det är klart."
-          : `Du behöver minst ${cost} credits för ${getActionLabel(action)}. Du har ${user.diamonds} credits.`,
+        : negativeBalance
+          ? `Ditt saldo är ${user.diamonds} credits efter förra bygget. Fyll på för att fortsätta.`
+          : awaitingCampaignVerification
+            ? "Ett pågående byggförslag verifieras. Försök igen när det är klart."
+            : `Du behöver minst ${required} credits för ${getActionLabel(action)}. Du har ${user.diamonds} credits.${freeTierHint}`,
       user,
       isTest,
       usingFreeGeneration,
+      freeGenerationTierAllowed,
       campaignBenefit,
       campaignProject: Boolean(campaignPolicy),
       usingExistingEntitlement,
@@ -155,10 +187,12 @@ async function evaluateCredits(
   return {
     allowed: false,
     cost,
+    required,
     reason: AUTH_REQUIRED_MESSAGES[action] || "Du måste vara inloggad för att fortsätta.",
     user: null,
     isTest: false,
     usingFreeGeneration: false,
+    freeGenerationTierAllowed: isFreeGenerationModelTier(context),
     campaignBenefit: null,
     campaignProject: false,
     usingExistingEntitlement: false,
@@ -175,15 +209,18 @@ export type PreparedCredits =
       user: User;
       isTest: boolean;
       usingFreeGeneration: boolean;
+      /** False på Hög och Extra hög: versionen får inte ta kontots gratisgenerering. */
+      freeGenerationTierAllowed: boolean;
       campaignBenefit: KostnadsfriCampaignBenefit | null;
       campaignProject: boolean;
       usingExistingEntitlement: boolean;
       /**
-       * Charge the credits. Pass `{ rejectIfNegative: true }` from charge-FIRST
-       * call sites so a raced/insufficient debit throws `InsufficientCreditsError`
-       * (before anything is delivered) instead of writing a negative balance.
-       * Charge-AFTER call sites should omit it (overdraft-tolerant, so an
-       * already-delivered charge is never silently dropped).
+       * Charge the fixed price. Pass `{ rejectIfNegative: true }` so a
+       * raced/insufficient debit throws `InsufficientCreditsError` instead of
+       * writing a negative balance: fixed charges never overdraw (H03, ägarbeslut
+       * 2026-12-06). Only version settlement may go below zero, by at most
+       * `GENERATION_OVERDRAFT_CREDITS`. Omitting the option keeps the old
+       * overdraft-tolerant debit.
        */
       commit: (options?: { rejectIfNegative?: boolean }) => Promise<void>;
       /** Reverse a previously committed fixed charge. */
@@ -226,7 +263,7 @@ export async function prepareCredits(
         error: evaluation.reason || "Du kan inte fortsätta.",
         requiresAuth: evaluation.failureType === "auth",
         insufficientCredits: evaluation.failureType === "insufficient",
-        required: evaluation.failureType === "insufficient" ? evaluation.cost : undefined,
+        required: evaluation.failureType === "insufficient" ? evaluation.required : undefined,
         current: evaluation.currentBalance,
       },
       { status },
@@ -282,6 +319,7 @@ export async function prepareCredits(
     user: evaluation.user!,
     isTest: evaluation.isTest,
     usingFreeGeneration: evaluation.usingFreeGeneration,
+    freeGenerationTierAllowed: evaluation.freeGenerationTierAllowed,
     campaignBenefit: evaluation.campaignBenefit,
     campaignProject: evaluation.campaignProject,
     usingExistingEntitlement: evaluation.usingExistingEntitlement,

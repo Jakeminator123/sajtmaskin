@@ -1,5 +1,4 @@
 import type { prepareCredits } from "@/lib/credits/server";
-import { InsufficientCreditsError } from "@/lib/db/services/transactions";
 import { isQuickBuilderCampaignPhase } from "@/lib/kostnadsfri/quick-builder-campaign";
 
 type CreditCheck = Awaited<ReturnType<typeof prepareCredits>> & { ok: true };
@@ -63,7 +62,11 @@ export function createCommitCreditsOnce(
                   campaignPhase: creditCheck.campaignBenefit.phase,
                 }
               : {}),
-            ...(creditCheck.campaignProject ? { freeGenerationEligible: false } : {}),
+            // Hög och Extra hög får aldrig kontots gratisgenerering (H03), även
+            // om avräkningen annars hade gett den till första versionen.
+            ...(creditCheck.campaignProject || creditCheck.freeGenerationTierAllowed === false
+              ? { freeGenerationEligible: false }
+              : {}),
           });
           markerError = null;
           break;
@@ -104,10 +107,10 @@ export function createCommitCreditsOnce(
           settlementError = null;
           break;
         } catch (error) {
-          // This is a definitive business rejection, not a transient
-          // reconciliation failure. Propagate it before the stream emits
-          // `done`; the pending marker remains for audit without overdrafting.
-          if (error instanceof InsufficientCreditsError) throw error;
+          // Otillräckligt saldo är inget fel här längre: avräkningen drar
+          // saldot till högst 10 credits under noll och skriver av resten
+          // (ägarbeslut E3 2026-12-06). Kvar är tillfälliga fel som admin kan
+          // stämma av i efterhand.
           settlementError = error;
         }
       }
@@ -120,11 +123,13 @@ export function createCommitCreditsOnce(
       return;
     }
 
+    // Fasta drag får aldrig ge minussaldo (H03). Planläget nekas före `done`;
+    // annat redan levererat arbete loggas i stället för att övertrassera.
     if (options.rejectIfNegativeFixedCommit) {
       await creditCheck.commit({ rejectIfNegative: true });
     } else {
       try {
-        await creditCheck.commit();
+        await creditCheck.commit({ rejectIfNegative: true });
       } catch (error) {
         console.error("[credits] Failed to charge:", error);
       }

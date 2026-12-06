@@ -23,9 +23,11 @@ vi.mock("@/lib/auth/auth-store", () => ({
     fetchUser: mocks.fetchUser,
   }),
 }));
-vi.mock("@/lib/credits/use-public-pricing", () => ({
-  usePublicPricing: () => ({ breakdown: {} }),
-}));
+// H03: prislistan läser startkravet ur `pricing.credits`.
+vi.mock("@/lib/credits/use-public-pricing", async () => {
+  const { FALLBACK_PUBLIC_PRICING } = await import("@/lib/credits/public-pricing");
+  return { usePublicPricing: () => ({ pricing: FALLBACK_PUBLIC_PRICING, breakdown: {} }) };
+});
 vi.mock("@/lib/ads/fire-google-ads-conversion", () => ({
   noteAccountCreatedIfSignup: vi.fn(),
 }));

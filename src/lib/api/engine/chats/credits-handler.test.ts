@@ -192,14 +192,14 @@ describe("createCommitCreditsOnce", () => {
     expect(establishGenerationBilling).not.toHaveBeenCalled();
   });
 
-  it("keeps the historical targetless charge-after path tolerant", async () => {
+  it("H03: keeps the targetless charge-after path tolerant but never overdraws it", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const error = new Error("fixed debit unavailable");
     const check = creditCheck({ commit: vi.fn().mockRejectedValue(error) });
     const commit = createCommitCreditsOnce(check as never);
 
     await expect(commit()).resolves.toBeUndefined();
-    expect(check.commit).toHaveBeenCalledWith();
+    expect(check.commit).toHaveBeenCalledWith({ rejectIfNegative: true });
     expect(errorSpy).toHaveBeenCalledWith("[credits] Failed to charge:", error);
   });
 
@@ -268,16 +268,32 @@ describe("createCommitCreditsOnce", () => {
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
-  it("propagates insufficient credits immediately instead of retrying or overdrafting", async () => {
+  it("H03: never fails a delivered version on settlement; the pending marker stays for reconciliation", async () => {
+    // Avräkningen skriver av det som inte ryms i övertrasseringen (E3) och
+    // kastar inte längre för otillräckligt saldo. Ett fel som ändå kommer är
+    // tillfälligt och får inte göra en sparad version till ett fel i strömmen.
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { InsufficientCreditsError } = await import("@/lib/db/services/transactions");
-    const error = new InsufficientCreditsError(2, 0);
-    settleGenerationBilling.mockRejectedValue(error);
+    settleGenerationBilling.mockRejectedValue(new InsufficientCreditsError(2, 0));
     const check = creditCheck();
     const commit = createCommitCreditsOnce(check as never);
 
-    await expect(commit({ chatId: "chat_1", versionId: "version_1" })).rejects.toBe(error);
-    expect(settleGenerationBilling).toHaveBeenCalledOnce();
+    await expect(commit({ chatId: "chat_1", versionId: "version_1" })).resolves.toBeUndefined();
+    expect(settleGenerationBilling).toHaveBeenCalledTimes(3);
     expect(check.commit).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[generation-billing] Kunde inte debitera completion-markören:",
+      expect.any(Error),
+    );
+  });
+
+  it("H03: a build on a tier without free generation never claims the account's free generation", async () => {
+    const check = creditCheck({ freeGenerationTierAllowed: false });
+    await createCommitCreditsOnce(check as never)({ chatId: "chat_1", versionId: "version_1" });
+
+    expect(establishGenerationBilling).toHaveBeenCalledWith(
+      expect.objectContaining({ versionId: "version_1", freeGenerationEligible: false }),
+    );
   });
 
   it("keeps a persistent failure out of the standalone credit ledger", async () => {
