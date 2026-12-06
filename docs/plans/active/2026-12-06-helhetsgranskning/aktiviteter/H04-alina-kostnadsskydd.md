@@ -10,6 +10,25 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Gäller | Produktion och preview. Gateway-ändringen kräver en Render-deploy som startar om Alina; föreslå ägaren en egen promote utanför kundtid. |
 | Ägarbeslut | A1 (ja, se masterplanen): anonyma får chatta med Alina. Orkestratorns val: anonym chatt på lätt nivå med dygnskvot, starkaste nivån kräver inloggning, och takvärdena i tabellen nedan. Ny kvot är en säkerhetsnära ändring och kräver registrerat ägarbeslut på PR:en. |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1958, mergad till `preview` (`2ea562a57`). Ägarbeslutet A1 finns i `docs/decisions/README.md` och som PR-kommentar på #1958. Produktionen får ändringen vid promote.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. Dygnskvot och loggning i `llm_usage` | Byggd | 300 turer per dygn och konto. Varje Alina-tur skrivs till `llm_usage` med fil, agent och tokens när gatewayn skickar usage. |
+| 2. Kostnads- och kapacitetsskydd | Byggd | Gäster: alltid lätt fil, 30 turer per dygn och IP (IPv6 per /64), 2 000 tecken, 12 meddelanden historik, gemensamt tak 1 500 turer (`OPENCLAW_GUEST_DAILY_TURN_CAP`). Gatewayns `maxConcurrent` gäller först efter en Render-deploy. |
+| 3. Markera avhuggna svar | Byggd | Ett svar utan `[DONE]` markeras som avbrutet. |
+| 4. Belägg modellval och kostnad | Delvis | Kodsidan är byggd (`llm_usage`). Ägaren kontrollerar `OPENCLAW_MODEL_ROUTING_ENABLED` och OpenAI-budgeten (masterplanens ägaruppgifter). |
+| 5. Gateway-lanes i AI-manifestet | Återstår | Utan den är `model` i `llm_usage` gatewayns alias (`openclaw:sajtagenten-fast`), så kostnadsuppslaget blir tomt. |
+| 6. Validera modellöverstyrningar | Återstår | Inte påbörjad. |
+
+**Uppföljning ur granskningarna:**
+
+- Den som har ett större IPv6-nät (/56 eller /48) kan sprida turerna över flera /64 och tömma gästernas gemensamma tak till nästa UTC-dygn.
+- Minutgränsen (20 per minut) räknar fortfarande hela IPv6-adressen. Dygnstaket per /64 stoppar ändå efter 30 turer.
+- Att raden i `llm_usage` skrivs via `after()` på Vercel är inte verifierat.
+
 ## Ägarbeslut 2026-12-06
 
 Ägarens ord: «Ja de ska de få. Men till rimligt kostnadstak som du får

@@ -10,6 +10,22 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Gäller | Produktion och preview |
 | Ägarbeslut | Kodsökning med radnummer är en ny agentförmåga (bara läsning) och täcks enligt orkestratorns tolkning av ägarens ord i N1 (masterplanen). Ägaren kan stoppa den på PR:en. Standardval: produktkontrollens fynd startar ett bygge först efter kundens klick. |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1957, mergad till `preview` (`2f99615be`). Produktionen får ändringen vid promote. Sajtagentplanens rad för steg 1a är inte uppdaterad.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. `read_files` med radintervall | Byggd | Stora filer klipps på hela rader med fortsättning. Filer som inte ryms listas som "Ej lästa". |
+| 2. Kodsökning med radnummer | Byggd | `search_code`, högst 20 träffar, samma ägarverifierade hämtning som `read_files`. |
+| 3. Fullständigt och prioriterat filmanifest | Byggd | |
+| 4. Produktkontrollens fynd som diagnos | Återstår | Ett riktat `start_build` under ett pågående uppdrag kan i dag köras utan kundens klick (`agent-action-consent.ts`). Kräver egen PR med test för klickkravet. |
+
+**Uppföljning ur granskningarna:**
+
+- En rad längre än 6 000 tecken som inte står först i rundan klipps till återstående budget, och markören hoppar till nästa rad (P2, påverkan 1).
+- När filhämtningen misslyckas säger `read_files` fortfarande "Ingen av de begärda filerna finns i versionen". Rättat bara för `search_code`.
+
 ## Mål
 
 `read_files` ska kunna läsa förbi tecken 6 000 med radintervall, och produktkontrollens fynd ska bli något Alina kan agera på.

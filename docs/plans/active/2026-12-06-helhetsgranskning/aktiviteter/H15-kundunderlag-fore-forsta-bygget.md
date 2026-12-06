@@ -10,6 +10,27 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Gäller | Wizard, startflöde, Deep Brief och projektportalen |
 | Ägarbeslut | Nya ytor: typat fält för huvudhandling, SVG-loggor, geokodning och varumärkespaket (åtgärd 2, 4, 5 och 6). De väntar på ägarens uttryckliga OK enligt beslut N1 i masterplanen och `project-phase-priorities.mdc`; åtgärd 6 väntar dessutom tills provbyggena visar behov. Ordningen avgörs efter våg 1 och 2. Körningen och publiceringen i åtgärd 3 är betalda byggen i produktion och kräver ägarens mandat. |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1964, mergad till `preview` (`0d095d418`). Produktionen får ändringen vid promote.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. Företagsuppgifter före första bygget | Byggd | Frågeguiden tar valfri telefon, e-post, adress och öppettider. De sparas som projektets Företagsuppgifter före bygget, och Deep Brief läser dem som bekräftade. Misslyckas sparandet fortsätter bygget utan dem. |
+| 2. Huvudhandlingen som typat fält | Återstår | Ny yta; väntar på ägarens OK (N1). |
+| 3. Riktiga motorexempel på `/exempel` | Återstår | Betalda byggen och publicering görs av ägaren. |
+| 4. Koordinater för kartan | Återstår | Ny yta; väntar på ägarens OK (N1). |
+| 5. SVG-loggor | Återstår | Ny yta; väntar på ägarens OK (N1). |
+| 6. Varumärkespaket | Återstår | Ny yta; väntar på ägarens OK (N1) och på att provbyggena visar behov. |
+
+**Inte med i PR:n:** en påminnelse i fritextflödet efter första bygget och en miniguide för kostnadsfritt läge. Kontaktuppgifterna sparas medvetet inte i frågeguidens utkast i webbläsaren; ägaren avgör om de ska det.
+
+**Uppföljning ur granskningarna:**
+
+- Frågeguidens uppgifter ligger inte i `protectedContacts`, listan som säger åt LLM-verifieraren att behålla kundens kontaktvärden. Möjlig följdändring om verifieraren underkänner riktiga nummer.
+- En genererad `lib/business-facts.ts` räknas fortfarande som bekräftad källa i H09:s kontroll (H09:s design).
+- Kontaktkontrollen körs bara vid första bygget, som i H09.
+
 ## Mål
 
 Kunden ska kunna lämna bekräftade företagsuppgifter och välja besökarens huvudhandling innan första bygget, och logga och färger ska följa med.

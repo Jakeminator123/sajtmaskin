@@ -10,6 +10,25 @@ Del av [masterplanen](../00-master-plan.md). Underlag: den oberoende granskninge
 | Gäller | Dossierkatalogen, freshness-skriptet och `dossier-acceptance.yml` |
 | Ägarbeslut | Liveprov kräver ägarens testkonton (beslut D1). Workflow-ändringar är CI-behörighet: registrerat ägarbeslut på PR:en. Borttagningen av `playable-piano` är beslutad (D2). Parkering av övriga fem i grupp IV är ett förslag som väntar på ägarens OK (D2). Grupp III parkeras inte utan nytt ägarbeslut. |
 
+## Läge efter våg 3 (2026-12-06)
+
+**PR:** #1965, mergad till `preview` (`cf48a491e`) 2026-12-06 15:21Z. Produktionen får ändringen vid promote. Enligt orkestratorn granskad med MERGE; GitHub visar inga reviews på PR:en.
+
+| Åtgärd | Läge | Varför eller nästa steg |
+|---|---|---|
+| 1. Beviset bundet till innehållet | Byggd | sha256 över manifest, `instructions.md` och filer; bevispost i `data/dossiers/_evidence/<id>.json`. `validate-all` kräver `verificationStatus` och nekar `accepted` utan bevispost. Alla 40 sätts till `unverified`; inga bevisposter skapas. |
+| 2. Freshness skilt från byggsignalen | Återstår | Ändrar `.github/workflows`: CI-behörighet och registrerat ägarbeslut. |
+| 3. Webbläsarprov för karta och samtycke | Återstår | Som ovan. |
+| 4. Månatligt liveprov i CI | Återstår | Som ovan, plus ägarens testkonton och GitHub Environment. |
+| 5. Katalogen | Delvis | `playable-piano` är borttagen (D2); katalogen har gått från 41 till 40. Parkering av grupp IV väntar på ägarens OK, sammanslagning av grupp III är inte gjord. |
+| 6. Liveprov av grupp I | Återstår | Kräver ägarens testkonton. |
+| 7. `clerk-auth` till `proxy.ts` | Återstår | Next 16 avbryter bygget när både `middleware.ts` och `proxy.ts` finns, och äldre kundversioner har `middleware.ts`. Kräver migrering; ägaren beslutar. |
+
+**Uppföljning ur granskningarna:**
+
+- Sedan #1965 visar Byggblock "Obekräftad koppling" på alla dossiers, eftersom H13:s märke läser `verificationStatus` (`src/lib/builder/dossier-overview.ts:269-281` på `cf48a491e`).
+- Veckokörningen förblir röd, nu med 40 `unverified`, tills åtgärd 2 är gjord.
+
 ## Ägarbeslut 2026-12-06
 
 - **`playable-piano` tas bort (D2).** Ägarens ord: «playable-piano är en
