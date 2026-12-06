@@ -39,14 +39,14 @@ bakgrund och textfärg utifrån innehållet. [Promptfinaliseringen](../../src/li
 bevarar de beslutade ytorna och tillämpar vald temafamiljs accentfärger. Saknas
 en fullständig briefpalett används variantens färgläge som utgångspunkt.
 
-En kort order som lämnar innehållet öppet, till exempel bara firmanamn och
-yrke, klassas deterministiskt av [prompt-strength.ts](../../src/lib/builder/prompt-strength.ts).
-Deep Brief får då i samma modellanrop planera de sektioner en besökare brukar
+Deep Brief bedömer en kort första beställnings omfattning i samma modellanrop
+som planerar sajten. Antalet ord avgör om frågan ställs. När kunden lämnar
+innehållet öppet får modellen planera de sektioner en besökare brukar
 behöva för branschen och redovisar dem i `expansion.assumptions`. En order som
 begränsar sig själv, namnger sina delar, är en omdesign eller kommer från
 sajtanalysen byggs som den är skriven. Antagandena visas i byggloggen och följer
 med sektionsplanen till kodgeneratorn, där uppgifter som kunden inte har gett
-fortsatt märks som exempel. Påfyllnaden lägger inte till capabilities.
+utelämnas tills kunden har lämnat dem. Påfyllnaden lägger inte till capabilities.
 
 [Capability-bryggan](../../src/lib/gen/capability-dossier-bridge.ts) undertrycker
 kontaktleverans när formulärsignalen enbart kommer från identifierade

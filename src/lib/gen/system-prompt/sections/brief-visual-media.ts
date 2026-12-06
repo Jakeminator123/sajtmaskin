@@ -89,7 +89,7 @@ export function renderBriefBlocks(brief: Brief | null | undefined): string[] {
       .filter(Boolean)
       .slice(0, 8);
     parts.push(
-      "**Planning assumptions:** The customer's order was short, so this section plan was filled in from what visitors of this kind of business conventionally need. Build every planned section with specific, useful copy that is true for the trade in general. The plan is an assumption, not a customer fact: never present an invented name, address, phone number, e-mail, price, opening hour, year, certification, customer count or review as real. Where a section needs such a value, show a visibly labelled example as the content rules require.",
+      "**Planning assumptions:** The customer's order was short, so this section plan was filled in from what visitors of this kind of business conventionally need. Build every planned section with specific, useful copy that is true for the trade in general. The plan is an assumption, not a customer fact: never present an invented name, address, phone number, e-mail, price, opening hour, year, certification, customer count or review as real. Omit missing customer facts and contact links without confirmed destinations. Build the useful parts of the section from confirmed content.",
       ...assumptions.map((text) => `- Assumed: ${text}`),
       "",
     );

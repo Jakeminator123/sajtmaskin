@@ -9,7 +9,7 @@ import {
   expandingSiteBriefOutputSchema,
   readBriefExpansion,
   resolveServerAutoBriefPreferredModel,
-  shouldExpandBrief,
+  shouldAssessBriefScope,
   simplifiedBriefSchema,
   siteBriefOutputSchema,
   siteBriefSchema,
@@ -205,24 +205,25 @@ describe("siteBriefSchema", () => {
 describe("brief expansion for short orders", () => {
   const assumptions = [{ area: "sections", text: "Vi lade till en del om vanliga rörjobb." }];
 
-  it("expands only an open short order that brings no content of its own", () => {
-    expect(shouldExpandBrief({ prompt: "Rörmokare Lasse" })).toBe(true);
-    expect(shouldExpandBrief({ prompt: "Rörmokare Lasse, bara namn och telefon" })).toBe(false);
+  it("asks the model to decide the scope of short initial orders in the same brief call", () => {
+    expect(shouldAssessBriefScope({ prompt: "Rörmokare Lasse" })).toBe(true);
+    expect(shouldAssessBriefScope({ prompt: "Rörmokare Lasse, bara namn och telefon" })).toBe(true);
+    expect(shouldAssessBriefScope({ prompt: "Bygg en ensidesportfolio med exakt två sektioner: presentation och kontakt." })).toBe(true);
     // Omdesign och sajtanalys bär redan sajtens innehåll.
-    expect(shouldExpandBrief({ prompt: "Gör den mörkare", priorDesignContext: "Prior brief: …" })).toBe(false);
-    expect(shouldExpandBrief({ prompt: "Rörmokare Lasse", auditContext: "Pages: Tjänster, Om oss" })).toBe(false);
+    expect(shouldAssessBriefScope({ prompt: "Gör den mörkare", priorDesignContext: "Prior brief: …" })).toBe(false);
+    expect(shouldAssessBriefScope({ prompt: "Rörmokare Lasse", auditContext: "Pages: Tjänster, Om oss" })).toBe(false);
     // En uppföljning utan sparad sammanfattning är fortfarande ingen första order.
-    expect(shouldExpandBrief({ prompt: "Gör om designen helt", allowExpansion: false })).toBe(false);
+    expect(shouldAssessBriefScope({ prompt: "Gör om designen helt", allowExpansion: false })).toBe(false);
     // En detaljerad order bakom en kort förberedd prompt (eller tvärtom) är inte öppen.
     const detailed = Array.from({ length: 40 }, (_, i) => `detalj${i}`).join(" ");
-    expect(shouldExpandBrief({ prompt: "Rörmokare Lasse", originalCustomerPrompt: detailed })).toBe(false);
-    expect(shouldExpandBrief({ prompt: detailed, originalCustomerPrompt: "Rörmokare Lasse" })).toBe(false);
-    expect(shouldExpandBrief({ prompt: "Rörmokare Lasse", originalCustomerPrompt: " Rörmokare Lasse " })).toBe(true);
+    expect(shouldAssessBriefScope({ prompt: "Rörmokare Lasse", originalCustomerPrompt: detailed })).toBe(false);
+    expect(shouldAssessBriefScope({ prompt: detailed, originalCustomerPrompt: "Rörmokare Lasse" })).toBe(false);
+    expect(shouldAssessBriefScope({ prompt: "Rörmokare Lasse", originalCustomerPrompt: " Rörmokare Lasse " })).toBe(true);
   });
 
   it("keys cached briefs on the expansion version only when it applies", () => {
     expect(briefExpansionCacheExtras({ prompt: "bageri" })).toEqual({ briefExpansion: BRIEF_EXPANSION_VERSION });
-    expect(briefExpansionCacheExtras({ prompt: "bageri, bara öppettider" })).toEqual({});
+    expect(briefExpansionCacheExtras({ prompt: "bageri, bara öppettider" })).toEqual({ briefExpansion: BRIEF_EXPANSION_VERSION });
   });
 
   it("keeps the ordinary provider contract unchanged and the expanding one strict-safe", () => {

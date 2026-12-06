@@ -163,17 +163,14 @@ ordning, inte i briefen.
 **Plan för expansion (B2-T2):**
 - **Var:** i den befintliga serverbriefen, inte i ett nytt LLM-steg. Det följer pipeline-regeln
   "stärk prompt/kontrakt först" och undviker överlapp med städagenten.
-  - En deterministisk funktion `assessPromptStrength(text)` klassar prompten som `weak` eller
-    `ok` utifrån antal ord, sajttyp, sidor, målgrupp, ton och fakta.
-  - Vid `weak` får briefens användarprompt ett **expansionsblock**: fyll sidor, sektioner,
-    copy-riktning, ton och bildriktning enligt branschkonvention.
+  - För en kort första beställning avgör briefmodellen om kunden lämnat innehållet öppet. Angivna delar och antal är bindande. Antaganden följer med de sektioner modellen lägger till.
 - **Modell och kostnad:** samma `BRIEF_MODEL`, inget extra anrop. Uppskattningsvis 300–800 fler
   output-tokens, alltså under 0,02 USD per första bygge.
 - **Inga påhittade fakta, säkrat i kod:**
   - Schemat får ett valfritt fält `expansion: { applied, assumptions: [{ area, text }] }`.
   - Expansionen får aldrig lägga till `requestedCapabilities`. En kodspärr och ett test säkrar det.
   - Förbjudet att hitta på: namn, adress, telefon, priser, öppettider, årtal, certifieringar,
-    kundantal och omdömen. Platshållare och exempeltext märks.
+    kundantal och omdömen. Saknade kundfakta utelämnas.
   - Befintlig `fabricated-testimonials` respekteras.
 - **UI:** ett kort i chatten, "Så tolkade vi din korta beskrivning", med listan över antaganden.
   Kunden rättar i nästa meddelande. Inget blockerande steg.
@@ -464,7 +461,7 @@ och `npm run docs:check`.
 - **Kostnad:** 8 USD.
 
 #### B2-T2: Prompt-expansion för svaga prompts (punkt 10)
-- **Läge 2026-12-06:** klassningen (`prompt-strength.ts`), expansionsblocket och fältet
+- **Läge 2026-12-06:** längdgränsen (`prompt-strength.ts`), modellens bedömning av omfattningen och fältet
   `expansion` i serverbriefen, cachenyckeln samt antagandena i byggloggen och i kodgeneratorns
   sektionsplan är byggda. Capabilities från briefen filtreras redan mot kundordern i
   `resolve-base.ts`, så ingen ny spärr behövdes. **Återstår:** ett eget kort i chatten för
@@ -479,7 +476,7 @@ och `npm run docs:check`.
   - UI-kortet bredvid befintlig visning av briefen (`deep-brief-visibility.ts`).
   - Light-policyn klassas på originaltexten (`policy-inference.ts`).
 - **Acceptans:**
-  - Brief-prompten innehåller expansionsblocket **bara** vid `weak`.
+  - Briefmodellen bedömer omfattningen i en kort första order. En uttryckligt begränsad order behåller sitt innehåll.
   - Schemat accepterar och utelämnar `expansion`. Sparade briefar läses som förut.
   - En expansion med påhittade capabilities rensas (test).
   - Kortet visar antagandena.

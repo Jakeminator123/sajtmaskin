@@ -53,7 +53,7 @@ import {
   compositionOptionsOutputSchema,
   compositionOptionsSchema,
 } from "./design-plan";
-import { assessPromptStrength } from "./prompt-strength";
+import { isShortBriefInput } from "./prompt-strength";
 
 export const briefRequestSchema = z.object({
   prompt: z
@@ -178,7 +178,7 @@ const BRIEF_EXPANSION_AREAS = ["pages", "sections", "copy", "tone", "imagery"] a
 
 /**
  * What the brief filled in because a short order left the content open. Only
- * requested from the model for a `weak` order (see `shouldExpandBrief`), so
+ * requested when the model assesses a short initial order (see `shouldAssessBriefScope`), so
  * every other brief call keeps its exact schema.
  */
 export const briefExpansionSchema = z.object({
@@ -278,7 +278,7 @@ export const siteBriefOutputSchema = siteBriefSchema.omit({ expansion: true }).e
   designCompositions: compositionOptionsOutputSchema,
 });
 
-/** Provider contract for a `weak` order: the same brief plus the required assumptions report. */
+/** Provider contract for a short initial order: the same brief plus the required assumptions report. */
 export const expandingSiteBriefOutputSchema = siteBriefOutputSchema.extend({
   expansion: briefExpansionSchema,
 });
@@ -444,7 +444,7 @@ export const simplifiedBriefSchema = z.object({
     }),
 });
 
-/** Tolerant fallback for a `weak` order; the report stays optional like every other field here. */
+/** Tolerant fallback for a short initial order; the report stays optional like every other field here. */
 export const expandingSimplifiedBriefSchema = simplifiedBriefSchema.extend({
   expansion: briefExpansionSchema.optional(),
 });
@@ -513,17 +513,18 @@ const BRIEF_SIMPLIFIED_SYSTEM_PROMPT =
   "\n\nIMPORTANT: Keep your response concise. Arrays can be empty if you're unsure.";
 
 /** Bump when the expansion wording changes, so cached briefs are not reused across versions. */
-export const BRIEF_EXPANSION_VERSION = "v1";
+export const BRIEF_EXPANSION_VERSION = "v2";
 
 export const BRIEF_EXPANSION_GUIDANCE = [
-  "UNDER-SPECIFIED ORDER (applies to this request):",
-  "The customer named a business or subject and left the content open. Plan what a visitor of this kind of business conventionally needs, so the site is useful rather than a bare name and a contact line.",
-  "- Give the start page four to six purposeful sections chosen for this trade and the visitor's task. For a local trade that is typically what they help with, how a job or booking works, the area they serve, common questions and contact. Keep one page unless the order asks for more. For an app, plan the core screens and states of the primary task instead.",
-  "- These conventional sections are planning assumptions and the one exception to the rule against adding sections. In `pages[].sections`, write bullets that say what each section should cover, using wording that is true for the trade in general.",
-  "- Never invent names, addresses, phone numbers, e-mail addresses, prices, opening hours, years in business, certifications, customer counts, awards or reviews. Where a section needs such a value, say in the bullet that it is a visibly labelled example for the customer to replace.",
-  "- Add no `requestedCapabilities`, providers or packages because of this expansion. A contact section without an explicit form request is plain contact details with tel: and mailto: links.",
+  "FIRST-BUILD CONTENT SCOPE:",
+  "Decide from the customer's actual request what content they left open. A short request can be complete. Before planning any sections, identify the requested deliverable, explicit limits, supplied facts and exclusions.",
+  "- A specified list of content, named sections, exact number of sections, or deliberately minimal deliverable is binding. Set expansion.applied to false and assumptions to []. Plan precisely that content. For example, an order for exactly two sections gets those two. A name and phone number alone fit in one small contact section.",
+  "- Only if the content scope is open, plan the information a visitor needs. A business name and trade alone normally warrant four to six purposeful sections on one page. Choose them for this visitor's task. For an app, plan the screens and states needed for the primary task.",
+  "- Report only the conventional content you added as planning assumptions. In `pages[].sections`, write bullets describing what each section should cover.",
+  "- Never invent names, addresses, phone numbers, e-mail addresses, prices, opening hours, years in business, certifications, customer counts, awards or reviews. Omit unknown facts and contact links with missing destinations.",
+  "- Add no `requestedCapabilities`, providers or packages because of this expansion. Use confirmed phone or email links in a contact section when available. Preserve image and form exclusions.",
   "- Keep `designCompositions` consistent with the expanded section order, and `customerIntent` limited to what the customer actually wrote.",
-  "- Report it in `expansion`: set `applied` to true and list each assumption with its area and one short sentence in the customer's language, so the customer can correct it. If the order turned out to describe its own content after all, set `applied` to false with an empty list and plan only what was ordered.",
+  "- When you add conventional content, set `expansion.applied` to true. For each assumption, give its area and one short sentence in the customer's language.",
 ].join("\n");
 
 /**
@@ -531,7 +532,7 @@ export const BRIEF_EXPANSION_GUIDANCE = [
  * (prior design context) or an audit handoff already carries the site's content,
  * and so does a detailed order behind a short prepared prompt (or the reverse).
  */
-export function shouldExpandBrief(input: {
+export function shouldAssessBriefScope(input: {
   prompt: string;
   originalCustomerPrompt?: string;
   priorDesignContext?: string;
@@ -543,12 +544,12 @@ export function shouldExpandBrief(input: {
   if (input.priorDesignContext?.trim() || input.auditContext?.trim()) return false;
   const original = input.originalCustomerPrompt?.trim();
   return [input.prompt, ...(original && original !== input.prompt.trim() ? [original] : [])]
-    .every((text) => assessPromptStrength(text).strength === "weak");
+    .every(isShortBriefInput);
 }
 
 /** Cache identity for callers that key a brief before generating it. */
-export function briefExpansionCacheExtras(input: Parameters<typeof shouldExpandBrief>[0]): Record<string, string> {
-  return shouldExpandBrief(input) ? { briefExpansion: BRIEF_EXPANSION_VERSION } : {};
+export function briefExpansionCacheExtras(input: Parameters<typeof shouldAssessBriefScope>[0]): Record<string, string> {
+  return shouldAssessBriefScope(input) ? { briefExpansion: BRIEF_EXPANSION_VERSION } : {};
 }
 
 /** Keep the model's report only for a call that asked for it. */
@@ -706,10 +707,10 @@ export async function generateSiteBriefObject(
   const normalizedModel = normalizeAssistModel(input.normalizedModel);
   const resolvedProvider = resolvePromptAssistProvider(normalizedModel);
   const logProvider = resolvedProvider;
-  const expand = shouldExpandBrief({
+  const assessScope = shouldAssessBriefScope({
     prompt, originalCustomerPrompt, priorDesignContext, auditContext, allowExpansion,
   });
-  const expansionGuidance = expand ? `\n\n${BRIEF_EXPANSION_GUIDANCE}` : "";
+  const expansionGuidance = assessScope ? `\n\n${BRIEF_EXPANSION_GUIDANCE}` : "";
   const maxTokens = resolveMaxTokens(requestedMaxTokens);
   const briefPrompt = buildBriefUserPrompt(
     prompt,
@@ -743,7 +744,7 @@ export async function generateSiteBriefObject(
       ...(originalCustomerPrompt.trim() === prompt.trim() ? {} : { originalCustomerPrompt }),
       auditContext: auditContext ?? null,
       variantHints: variantHints ?? null,
-      ...(expand ? { briefExpansion: BRIEF_EXPANSION_VERSION } : {}),
+      ...(assessScope ? { briefExpansion: BRIEF_EXPANSION_VERSION } : {}),
     },
   });
 
@@ -762,7 +763,7 @@ export async function generateSiteBriefObject(
     maxTokens,
     dynamicMaxTokens,
     outputTokenCap,
-    expansion: expand,
+    expansion: assessScope,
   });
   devLogAppend("latest", {
     type: "assist.brief.request",
@@ -791,14 +792,14 @@ export async function generateSiteBriefObject(
   };
   const fullBrief = (cap: number) => generateObject({
     ...common,
-    schema: expand ? expandingSiteBriefOutputSchema : siteBriefOutputSchema,
+    schema: assessScope ? expandingSiteBriefOutputSchema : siteBriefOutputSchema,
     system: `${BRIEF_SYSTEM_PROMPT}\n\n${COMPOSITION_OPTIONS_GUIDANCE}${expansionGuidance}\n\nFor customerIntent, apply these rules:\n${buildCustomerIntentGuidance()}`,
     maxOutputTokens: cap,
     ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, false),
   });
   const simplifiedBrief = () => generateObject({
     ...common,
-    schema: expand ? expandingSimplifiedBriefSchema : simplifiedBriefSchema,
+    schema: assessScope ? expandingSimplifiedBriefSchema : simplifiedBriefSchema,
     system: `${BRIEF_SIMPLIFIED_SYSTEM_PROMPT}\n\n${COMPOSITION_OPTIONS_GUIDANCE}${expansionGuidance}\n\nFor customerIntent, apply these rules:\n${buildCustomerIntentGuidance()}`,
     maxOutputTokens: Math.min(outputTokenCap, 40_960),
     ...briefGenerateObjectProviderOptions(resolvedProvider, normalizedModel, true),
@@ -841,7 +842,7 @@ export async function generateSiteBriefObject(
   const { customerIntent: ungroundedIntent, expansion: reportedExpansion, ...briefFields } =
     result.object as typeof result.object & { expansion?: unknown };
   const customerIntent = readCustomerIntentForPrompt(ungroundedIntent, originalCustomerPrompt);
-  const expansion = readBriefExpansion(reportedExpansion, expand);
+  const expansion = readBriefExpansion(reportedExpansion, assessScope);
   const briefObject = {
     ...briefFields,
     ...(customerIntent && { customerIntent }),
@@ -859,7 +860,7 @@ export async function generateSiteBriefObject(
     schema: usedSimplified ? "simplified" : "full",
     projectTitle: typeof briefObject.projectTitle === "string" ? briefObject.projectTitle : null,
     pages,
-    expansionRequested: expand,
+    expansionRequested: assessScope,
     expansionAssumptions: expansion?.assumptions.length ?? 0,
     reasoningChars: reasoningSummary?.length ?? 0,
   });
@@ -942,7 +943,7 @@ export async function tryGenerateServerAutoBrief(params: {
   priorDesignContext?: string;
   /** Structured audit handoff context (brand, pages, palette, capabilities). */
   auditContext?: string;
-  /** Pass false from follow-up callers; see `shouldExpandBrief`. */
+  /** Pass false from follow-up callers; see `shouldAssessBriefScope`. */
   allowExpansion?: boolean;
 }): Promise<{ brief: Record<string, unknown>; modelUsed: string; trace: BriefTrace } | null> {
   const normalized = resolveServerAutoBriefPreferredModel(params);

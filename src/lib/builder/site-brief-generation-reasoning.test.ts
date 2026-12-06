@@ -124,7 +124,24 @@ describe("generateSiteBriefObject expansion", () => {
     });
     const call = generateObjectMock.mock.calls[0][0];
     expect(call.schema).toBe(mod.siteBriefOutputSchema);
-    expect(call.system).not.toContain("UNDER-SPECIFIED ORDER");
+    expect(call.system).not.toContain(mod.BRIEF_EXPANSION_GUIDANCE);
+    expect(result.brief).not.toHaveProperty("expansion");
+  });
+
+  it.each([
+    "Rörmokare Lasse, bara namn och telefonnummer",
+    "Bygg en ensidesportfolio med exakt två sektioner: presentation och kontakt.",
+  ])("passes the exact restricted order to the scope decision and preserves its result: %s", async (prompt) => {
+    const mod = await loadModule();
+    generateObjectMock.mockResolvedValue({
+      object: { ...MINIMAL_BRIEF, expansion: { applied: false, assumptions: [] } }, usage: {},
+    });
+    const result = await mod.generateSiteBriefObject({
+      prompt, normalizedModel: "openai/gpt-6.2-sol", imageGenerations: false,
+    });
+    const call = generateObjectMock.mock.calls[0][0];
+    expect(call.system).toContain("exact number of sections");
+    expect(call.messages).toContainEqual({ role: "user", content: expect.stringContaining(prompt) });
     expect(result.brief).not.toHaveProperty("expansion");
   });
 
