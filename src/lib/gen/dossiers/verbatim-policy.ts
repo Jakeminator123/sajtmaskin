@@ -16,6 +16,7 @@ import { rewriteDossierImportsForRenames, type DossierPathRename } from "./canon
 import type { DossierEntry } from "./types";
 import { projectDossierIntegration } from "./integration";
 import { getDossierFileContent } from "./registry";
+import { getFollowUpInstalledFileContract } from "./installed-file-contracts";
 import {
   dossierOutputPathIdentity,
   dossierOutputPathsHaveFileDirectoryConflict,
@@ -31,6 +32,9 @@ export interface VerbatimRestoreEvent {
   reason:
     | "verbatim_content_drift"
     | "verbatim_file_missing_in_llm_output"
+    // H13: the follow-up prompt listed this file by contract line and told
+    // the model not to emit it, so installing it is the plan, not a breach.
+    | "verbatim_installed_by_contract"
     | "rewritable_file_missing_seeded";
 }
 
@@ -382,12 +386,16 @@ export function applyDossierCanonicalPathPolicy(params: {
  *   verbatim `lib/db/index.ts` does `import * as schema from './schema'` where
  *   `schema.ts` is rewritable — so dossier-listed files must always EXIST,
  *   while the LLM keeps full freedom over rewritable content.
+ * - `followUp` marks the follow-up save path. Its prompt lists contract-lined
+ *   server/shared files instead of their body (H13), so such a missing file
+ *   is logged as `verbatim_installed_by_contract`, not as an LLM omission.
  */
 export function applyDossierVerbatimPolicy(params: {
   llmFiles: CodeFile[];
   selectedDossiers: DossierEntry[];
   preservedVerbatim?: PreservedDossierVerbatimSnapshot;
   chatId?: string | null;
+  followUp?: boolean;
 }): { files: CodeFile[]; restored: VerbatimRestoreEvent[]; changed: boolean } {
   const restored: VerbatimRestoreEvent[] = [];
   const prepared = prepareSelectedDossiers(params.selectedDossiers);
@@ -454,9 +462,11 @@ export function applyDossierVerbatimPolicy(params: {
         restored.push({
           path: outputPath,
           dossierId: dossier.id,
-          reason: isVerbatim
-            ? "verbatim_file_missing_in_llm_output"
-            : "rewritable_file_missing_seeded",
+          reason: !isVerbatim
+            ? "rewritable_file_missing_seeded"
+            : params.followUp && getFollowUpInstalledFileContract(dossier.id, file)
+              ? "verbatim_installed_by_contract"
+              : "verbatim_file_missing_in_llm_output",
         });
         continue;
       }

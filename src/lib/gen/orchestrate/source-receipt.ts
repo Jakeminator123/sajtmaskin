@@ -32,6 +32,7 @@ const UI_RECIPE_BLOCK_KEYS = ["ui_recipes"] as const;
 const DOSSIER_BLOCK_KEYS = [
   "selected_dossier_instructions",
   "dossier_files_to_emit_verbatim",
+  "dossier_files_installed_automatically",
 ] as const;
 const MEDIA_BLOCK_KEYS = ["media_catalog"] as const;
 const DESIGN_REFERENCE_BLOCK_KEYS = ["design_references"] as const;

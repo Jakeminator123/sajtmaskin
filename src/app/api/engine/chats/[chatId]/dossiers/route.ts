@@ -414,6 +414,7 @@ async function buildDossierOverview(
       missingKeys: lifecycle.missingBuildKeys,
       missingLiveKeys: lifecycle.missingFeatureRuntimeKeys,
       lastVerified: entry.lastVerified,
+      verificationStatus: entry.verificationStatus === "unverified" ? "unverified" : "accepted",
     };
   });
 
