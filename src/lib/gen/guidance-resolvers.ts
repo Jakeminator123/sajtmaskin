@@ -296,7 +296,7 @@ export function buildDomainStructureHints(domain: DomainProfile): string[] {
         "Strong default pages/sections: home, services (one entry per job type with what is included), service area, about/the people, customer reviews, FAQ, contact. A short request can stay on one page with an anchor per section.",
         "The visitor's main action is to phone or ask for a quote: put a tap-to-call `tel:` link in the header and the opening, repeat it at the end, and keep it reachable on mobile. When the business offers emergency or on-call service, give it its own clearly marked band with number and hours.",
         "A quote request can be a short contact form asking for name, phone, the job and the address or area.",
-        "Earn trust with what this trade's customers check: years in business, certifications or authorisations, insurance and guarantees, named people, real job photos or before/after pairs, and reviews.",
+        "Earn trust with what this trade's customers check: years in business, certifications or authorisations, insurance and guarantees, named people and reviews. Show job photos or before/after pairs only when the order has images.",
         "State the practical facts plainly: towns or areas served, opening hours, response time and how pricing works (hourly rate, fixed price or free quote). Mention ROT/RUT deduction only when the request does.",
         "Hours, phone numbers, prices, reviews, certificates and coverage areas the user did not supply follow the example-label rule; never present an invented certificate, rating or organisation number as real.",
       ];

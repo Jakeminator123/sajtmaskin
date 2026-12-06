@@ -278,6 +278,27 @@ describe("composition recipe shortlist", () => {
       }
     });
 
+    it("keeps form blocks away from an order that says call or email, no form and no images", async () => {
+      vi.stubEnv("SHADCNBLOCKS_API_KEY", "test-key");
+      try {
+        const order = "Lasse är rörmokare. Kunderna ska ringa eller mejla. Inget kontaktformulär och inga bilder.";
+        const request = (excluded: ReadonlySet<string>) => resolveShadcnUiRecipes({
+          capabilities: inferCapabilities(prompt), prompt: order,
+          composition: { sectionNeeds: derive(lassePages), hasImages: false, excluded },
+        });
+        // Without the exclusion the fixture's contact block is a form block.
+        expect((await request(new Set())).map(({ name }) => name)).toContain("@shadcnblocks/contact1");
+        const recipes = await request(new Set(["contact-form"]));
+        expect(recipes.map(({ name }) => name)).toContain("@tailark-oss/mist-contact-1");
+        for (const { name, description, selection } of recipes) {
+          expect(`${name} ${description ?? ""}`).not.toMatch(/\bforms?\b|formulär/i);
+          expect(selection).toMatchObject({ section: "Kontakta Lasse", avoidImages: true });
+        }
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("still offers the free registries without the shadcnblocks key", async () => {
       vi.stubEnv("SHADCNBLOCKS_API_KEY", "");
       try {

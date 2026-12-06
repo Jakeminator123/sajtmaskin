@@ -75,4 +75,13 @@ describe("domain guidance for everyday industries", () => {
   it("does not require an image in the publication front page", () => {
     expect(buildDomainStructureHints("publishing").join("\n")).toMatch(/when the order has images/);
   });
+
+  it("proposes photos to a trade business only when the order has images", () => {
+    // These hints reach the prompt of an order that says "inga bilder" too;
+    // nothing in `renderGuidanceBlocks` filters on removed imagery.
+    const aboutImages = buildDomainStructureHints("trades")
+      .filter((hint) => /\b(?:photos?|photography|images?|imagery|pictures?)\b/i.test(hint));
+    expect(aboutImages).toHaveLength(1);
+    expect(aboutImages[0]).toMatch(/only when the order has images/);
+  });
 });
