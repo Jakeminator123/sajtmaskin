@@ -27,7 +27,7 @@ import { mergeDossierIdCapabilities } from "@/lib/builder/dossier-id-request";
 import { MAX_PROMPT_HANDOFF_CHARS } from "@/lib/builder/prompt-limits";
 import { orchestratePromptMessage } from "@/lib/builder/prompt-orchestration";
 import { prepareGenerationCredits } from "@/lib/credits/generation-admission";
-import { acceptBuildRequest, failBuildRequest, identifyBuildRequest, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
+import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, failBuildRequest, identifyBuildRequest, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
 import * as chatRepo from "@/lib/db/chat-repository-pg";
 import { getGuidedChoicesForFirstChat } from "@/lib/db/services/guided-chat-order";
 import { getConfirmedHeroSource } from "@/lib/db/services/version-hero-orders";
@@ -1032,6 +1032,7 @@ export async function handleMessageStreamRequest(
         return await runCodegenTurn({
           onGenerationStarted: () => { generationStarted = true; },
           onConfirmedNoArtifact: () => failBuildRequest(acceptedBuildRequest),
+          onCompleted: () => completeBuildRequest(acceptedBuildRequest),
           acceptedRegistryBlock,
           confirmedHeroOrder,
           req,
@@ -1107,6 +1108,12 @@ export async function handleMessageStreamRequest(
       }
     });
       if (!response.ok && !generationStarted) await failBuildRequest(acceptedBuildRequest).catch(() => {});
+      if (acceptedBuildRequest) {
+        const work = generationComplete();
+        if (work) void work.then(() => settleBuildRequest(acceptedBuildRequest)).catch(() => {});
+        // A successful HTTP response alone is not proof of a persisted result.
+        else await settleBuildRequest(acceptedBuildRequest).catch(() => {});
+      }
       return bindUserGenerationLockToResponse(
         bindChatGenerationLockToResponse(response, acquiredGenerationLock),
         acquiredUserGenerationLock,

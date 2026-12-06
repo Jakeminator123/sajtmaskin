@@ -6,7 +6,7 @@ import {
   isBuildRequestPending,
   isDefiniteBuildRejection,
   pendingBuildRequest,
-  readReplayedBuildChat,
+  followReplayedBuildRequest,
   restorePendingBuildChoices,
 } from "./build-request";
 import { toast } from "sonner";
@@ -722,11 +722,13 @@ export function useSendMessage(
         if (response.headers.get("content-type")?.includes("application/json")) {
           const reused = await response.json();
           if (reused.reusedBuildRequest === true && reused.id === chatId) {
-            setMessages(await readReplayedBuildChat(chatId, streamController.signal));
+            options.onTurnAccepted?.();
+            await followReplayedBuildRequest(chatId, order.id, streamController.signal, setMessages, touchStreamSafetyTimer);
+            streamController.signal.throwIfAborted();
             finishBuildRequest(order.scope, order.id);
             mutateVersions();
+            onGenerationComplete?.({ chatId });
             clearPendingBuilderDraft();
-            options.onTurnAccepted?.();
             return { status: "started", via: "stream" };
           }
           throw new Error("Ogiltigt svar från byggströmmen");

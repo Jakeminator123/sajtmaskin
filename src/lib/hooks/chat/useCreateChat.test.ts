@@ -37,7 +37,7 @@ vi.mock("@/lib/utils/debug", () => ({
 }));
 
 import { useCreateChat } from "./useCreateChat";
-import { ConfirmedBuildFailure } from "./build-request";
+import { ConfirmedBuildFailure, isBuildRequestPending } from "./build-request";
 
 const fetchMock = vi.fn();
 
@@ -518,5 +518,92 @@ describe("useCreateChat auth gate", () => {
     expect(await create(result)).toBe(true);
     expect(onAuthRequired).not.toHaveBeenCalled();
     expect(String(toast.error.mock.calls[0]?.[0])).toBe("API-nyckel saknas eller är ogiltig.");
+  });
+});
+
+
+describe("following a still-running accepted initial build", () => {
+  it.each(["question", "version"])("reads the later %s before clearing the initial order", async (ending) => {
+    vi.useFakeTimers();
+    const project = crypto.randomUUID();
+    const { result, messagesBox, params } = createHarness({ appProjectId: project });
+    let generatorStarts = 0;
+    let postCount = 0;
+    let completed = false;
+    const terminal: ChatMessage = ending === "question"
+      ? { id: "later-question", role: "assistant", content: "Vilket företagsnamn ska visas?",
+          uiParts: [{ type: "tool:awaiting-input", output: { question: "Vilket företagsnamn ska visas?" } }] }
+      : { id: "later-version", role: "assistant", content: "Sidan är klar" };
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        postCount++;
+        if (postCount === 1) { generatorStarts++; return sseResponse(); }
+        return jsonResponse(200, { id: "chat_replayed", reusedBuildRequest: true });
+      }
+      if (url.endsWith("/build-request")) return jsonResponse(200, { state: completed ? "completed" : "pending" });
+      if (!completed) throw new Error("A snapshot before terminal status must not end the order");
+      return jsonResponse(200, { id: "chat_replayed", messages: [terminal] });
+    });
+    handleSseStream.mockRejectedValueOnce(new TypeError("network error"));
+    await create(result);
+    const first = fetchMock.mock.calls[0][1] as RequestInit;
+    const id = (first.headers as Record<string, string>)["x-build-request-id"];
+    let retry!: Promise<boolean>;
+    await act(async () => { retry = result.current.createNewChat("Bygg en kaffesajt"); });
+    expect(isBuildRequestPending(`${project}:new`, id)).toBe(true);
+    expect(messagesBox.current.some(m => m.id === terminal.id)).toBe(false);
+    completed = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); await retry; });
+    expect(messagesBox.current).toEqual([terminal]);
+    expect(params.setChatId).toHaveBeenCalledWith("chat_replayed");
+    expect(isBuildRequestPending(`${project}:new`, id)).toBe(false);
+    expect(generatorStarts).toBe(1);
+    expect(postCount).toBe(2);
+    expect(handleSseStream).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe.each(["create", "send"] as const)("replay lifecycle through the real messaging/persistence owner (%s)", entry => {
+  it.each(["navigation", "unmount"] as const)("stops waiting and in-flight reads at %s", async leaving => {
+    for (const boundary of ["waiting", "fetch"] as const) {
+      vi.useFakeTimers();
+      sessionStorage.clear(); localStorage.clear(); fetchMock.mockReset();
+      persistMessages("B", [{ id: "b", role: "user", content: "B ORIGINAL" }]);
+      const late = deferred<Response>();
+      let observedSignal: AbortSignal | undefined;
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (init?.method === "POST") return jsonResponse(200, { id: "A", reusedBuildRequest: true });
+        if (url.endsWith("/build-request")) {
+          observedSignal = init?.signal ?? undefined;
+          return boundary === "fetch" ? late.promise : jsonResponse(200, { state: "pending" });
+        }
+        throw new Error("No history read is allowed after navigation/unmount");
+      });
+      const hook = renderHook(useCreationNavigationHarness, { initialProps: { urlChatId: "A" } });
+      let request!: Promise<unknown>;
+      await act(async () => {
+        request = entry === "create" ? hook.result.current.createNewChat("REPLAY A") : hook.result.current.sendMessage("REPLAY A");
+      });
+      const requestId = (fetchMock.mock.calls[0][1].headers as Record<string, string>)["x-build-request-id"];
+      expect(observedSignal?.aborted).toBe(false);
+      if (leaving === "navigation") hook.rerender({ urlChatId: "B" });
+      else hook.unmount();
+      expect(observedSignal?.aborted).toBe(true);
+      await act(async () => {
+        late.resolve(jsonResponse(200, { state: "completed" }));
+        await request;
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(isBuildRequestPending(entry === "create" ? "new-chat:new" : "project:A", requestId)).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+      if (leaving === "navigation") {
+        expect(hook.result.current.chatId).toBe("B");
+        expect(hook.result.current.messages.map(message => message.content)).toEqual(["B ORIGINAL"]);
+        hook.unmount();
+      }
+      vi.useRealTimers();
+    }
   });
 });

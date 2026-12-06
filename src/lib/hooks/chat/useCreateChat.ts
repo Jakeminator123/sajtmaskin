@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { bindPendingBuildChat, buildRequestIntent, ConfirmedBuildFailure, finishBuildRequest, isDefiniteBuildRejection, pendingBuildRequest, readReplayedBuildChat, restorePendingBuildChoices } from "./build-request";
+import { bindPendingBuildChat, buildRequestIntent, ConfirmedBuildFailure, finishBuildRequest, isDefiniteBuildRejection, pendingBuildRequest, followReplayedBuildRequest, restorePendingBuildChoices } from "./build-request";
 import { toast } from "sonner";
 import {
   buildInitBuildChoicesInstructions,
@@ -725,13 +725,18 @@ export function useCreateChat(
           const data = await response.json();
           streamController.signal.throwIfAborted();
           if ((data.reusedGuidedChat === true || data.reusedBuildRequest === true) && typeof data.id === "string" && data.id) {
-            setMessages(data.reusedBuildRequest === true ? await readReplayedBuildChat(data.id, streamController.signal) : []);
+            if (data.reusedBuildRequest === true) {
+              bindPendingBuildChat(orderScope, order.id, data.id);
+              await followReplayedBuildRequest(data.id, order.id, streamController.signal, setMessages, touchStreamSafetyTimer);
+              streamController.signal.throwIfAborted();
+            } else setMessages([]);
             setChatId(data.id);
             const params = buildBuilderParams({ chatId: data.id, project: appProjectId ?? undefined, buildIntent: effectiveBuildIntent });
             router.replace(`/builder?${params.toString()}`);
             clearPendingBuilderDraft();
             finishBuildRequest(orderScope, order.id);
             mutateVersions();
+            if (data.reusedBuildRequest === true) onGenerationComplete?.({ chatId: data.id });
             return true;
           }
           const nonStreamResult = await handleNonStreamingCreate(data);

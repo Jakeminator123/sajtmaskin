@@ -38,7 +38,7 @@ vi.mock("@/lib/utils/debug", () => ({
 
 import { DEFAULT_INIT_BUILD_CHOICES, resetInitBuildChoices, setCurrentInitBuildChoices } from "@/lib/builder/init-build-choices";
 import { useSendMessage } from "./useSendMessage";
-import { ConfirmedBuildFailure } from "./build-request";
+import { ConfirmedBuildFailure, isBuildRequestPending } from "./build-request";
 import { getLatestPendingReply } from "@/components/builder/chat/tooling/pending-replies";
 import { toAIElementsFormat } from "@/lib/builder/message-adapter";
 import { resolveComposerDecision } from "@/lib/builder/composer-route";
@@ -850,6 +850,7 @@ describe("useSendMessage outcome contract", () => {
       expect(resolveComposerDecision({ ...routing, builderAwaitingReply: Boolean(getLatestPendingReply([])) })).toEqual({ route: "agent" });
 
       fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", reusedBuildRequest: true }));
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { state: "completed" }));
       fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", messages: [question,
         { id: "saved-user", role: "user", content: reply }, { id: "saved-answer", role: "assistant", content: "Klar" },
       ] }));
@@ -917,6 +918,7 @@ describe("useSendMessage outcome contract", () => {
     await send(result, "Bygg en ny sida");
     const first = fetchMock.mock.calls[0][1] as RequestInit;
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", reusedBuildRequest: true }));
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { state: "completed" }));
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", messages: [{ id: "saved-user", role: "user", content: "Bygg en ny sida" }, { id: "saved-answer", role: "assistant", content: "Klar" }] }));
     expect(await send(result, "Bygg en ny sida")).toMatchObject({ status: "started" });
     const retry = fetchMock.mock.calls[1][1] as RequestInit;
@@ -1454,4 +1456,62 @@ describe("useSendMessage outcome contract", () => {
     expect(outcome.status).toBe("failed");
     expect(outcome).toMatchObject({ message: expect.stringContaining("boom") });
   });
+});
+
+
+describe("following a still-running accepted full build", () => {
+  it.each(["question", "version"])("keeps its receipt until the later %s is read without a reload", async (ending) => {
+    vi.useFakeTimers();
+    const project = crypto.randomUUID();
+    const { result, messagesBox } = createHarness({ appProjectId: project });
+    let generatorStarts = 0;
+    let postCount = 0;
+    let completed = false;
+    const question: ChatMessage = { id: "later-question", role: "assistant", content: "Vilken e-post ska formuläret använda?",
+      uiParts: [{ type: "tool:awaiting-input", output: { question: "Vilken e-post ska formuläret använda?" } }] };
+    const terminal = ending === "question" ? question : { id: "later-version", role: "assistant" as const, content: "Sidan är klar" };
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        postCount++;
+        if (postCount === 1) { generatorStarts++; return sseResponse(); }
+        return jsonResponse(200, { id: "chat_1", reusedBuildRequest: true });
+      }
+      if (url.endsWith("/build-request")) return jsonResponse(200, { state: completed ? "completed" : "pending" });
+      if (!completed) throw new Error("A snapshot before terminal status must not end the order");
+      return jsonResponse(200, { id: "chat_1", messages: [terminal] });
+    });
+    handleSseStream.mockRejectedValueOnce(new TypeError("network error"));
+    try {
+      await send(result, "Bygg integrationen");
+      const first = fetchMock.mock.calls[0][1] as RequestInit;
+      const id = (first.headers as Record<string, string>)["x-build-request-id"];
+      let retry!: Promise<SendMessageOutcome>;
+      await act(async () => { retry = result.current.sendMessage("Bygg integrationen"); });
+      expect(isBuildRequestPending(`${project}:chat_1`, id)).toBe(true);
+      expect(messagesBox.current.some(m => m.id === terminal.id)).toBe(false);
+      completed = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); await retry; });
+      expect(messagesBox.current).toEqual([terminal]);
+      expect(isBuildRequestPending(`${project}:chat_1`, id)).toBe(false);
+      expect(generatorStarts).toBe(1);
+      expect(postCount).toBe(2); // Original + the user-requested replay; polling is GET only.
+      expect(handleSseStream).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+
+it.each([401, 403, 404, 503, "unknown"])("keeps the receipt after a rejected or uncertain observation (%s)", async status => {
+  const project = crypto.randomUUID();
+  const { result } = createHarness({ appProjectId: project });
+  fetchMock.mockResolvedValueOnce(jsonResponse(200, { id: "chat_1", reusedBuildRequest: true }))
+    .mockResolvedValueOnce(jsonResponse(typeof status === "number" ? status : 200, { state: "unknown" }));
+  expect(await send(result, "Bygg samma order")).toMatchObject({ status: "failed" });
+  const first = fetchMock.mock.calls[0][1] as RequestInit;
+  const id = (first.headers as Record<string, string>)["x-build-request-id"];
+  expect(isBuildRequestPending(`${project}:chat_1`, id)).toBe(true);
+  fetchMock.mockResolvedValueOnce(sseResponse());
+  handleSseStream.mockResolvedValueOnce({});
+  await send(result, "Bygg samma order");
+  expect((fetchMock.mock.calls[2][1] as RequestInit).headers).toEqual(first.headers);
 });

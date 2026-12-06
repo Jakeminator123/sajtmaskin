@@ -1,5 +1,6 @@
 import { ENGINE_CHATS_API_PREFIX, engineChatBaseUrl } from "@/lib/api/engine-chats-path";
 import type { ChatMessage } from "@/lib/builder/types";
+import { pollBackoffDelayMs } from "@/lib/hooks/poll-backoff";
 import { getCurrentInitBuildChoices, restoreSubmittedInitBuildChoices, storedInitBuildChoicesSchema } from "@/lib/builder/init-build-choices";
 import { normalizeDesignTheme, type DesignTheme } from "@/lib/builder/theme-presets";
 
@@ -160,11 +161,47 @@ export function pendingInitialBuild(scope: string, message: string, options: unk
 }
 
 export async function readReplayedBuildChat(chatId: string, signal: AbortSignal): Promise<ChatMessage[]> {
-  const response = await fetch(engineChatBaseUrl(chatId), { signal });
+  const response = await fetch(engineChatBaseUrl(chatId), { signal, cache: "no-store" });
   if (!response.ok) throw new Error("Den sparade beställningen kunde inte läsas. Försök återansluta igen.");
   const data = await response.json();
   signal.throwIfAborted();
   if (data.id !== chatId || !Array.isArray(data.messages)) throw new Error("Ogiltig sparad byggchatt");
   return data.messages.filter((message: ChatMessage) => typeof message.id === "string" &&
     (message.role === "user" || message.role === "assistant") && typeof message.content === "string");
+}
+
+/** Follow this receipt, never resubmit a generation while observing it. */
+export async function followReplayedBuildRequest(chatId: string, id: string, signal: AbortSignal, onSnapshot: (messages: ChatMessage[]) => void, onActivity: () => void): Promise<void> {
+  const deadline = Date.now() + 20 * 60_000;
+  let polls = 0;
+  for (;;) {
+    signal.throwIfAborted();
+    const response = await fetch(`${engineChatBaseUrl(chatId)}/build-request`, {
+      signal, cache: "no-store", headers: { "x-build-request-id": id },
+    });
+    if (!response.ok) throw new Error("Den sparade beställningen kunde inte följas. Försök återansluta igen.");
+    const { state } = await response.json();
+    signal.throwIfAborted();
+    if (state === "failed") throw new ConfirmedBuildFailure("Det tidigare byggförsöket avslutades utan en ny artefakt. Försök igen.");
+    // Read AFTER the terminal marker. A snapshot from before completion may
+    // contain the previous turn's version/question and must not end this order.
+    if (state === "completed") {
+      const messages = await readReplayedBuildChat(chatId, signal);
+      signal.throwIfAborted();
+      onSnapshot(messages);
+      return;
+    }
+    if (state !== "pending") throw new Error("Byggförsökets utfall är fortfarande okänt. Samma order behålls för återanslutning.");
+    if (Date.now() >= deadline) throw new Error("Beställningen följs fortfarande av servern. Försök återansluta igen.");
+    onActivity();
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => signal.removeEventListener("abort", aborted);
+      // Share the builder's read backoff: 4s initially, then cap at 15s + jitter.
+      const delay = pollBackoffDelayMs(4000, ++polls, { maxMs: 15_000 });
+      const timer = setTimeout(() => { cleanup(); resolve(); }, delay);
+      const aborted = () => { clearTimeout(timer); cleanup(); reject(signal.reason); };
+      signal.addEventListener("abort", aborted, { once: true });
+      if (signal.aborted) aborted();
+    });
+  }
 }

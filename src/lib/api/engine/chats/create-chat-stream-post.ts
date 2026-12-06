@@ -74,7 +74,7 @@ import { normalizeRequestAttachments, summarizeDesignReferences } from "@/lib/ge
 import { parseChatRequestMeta } from "./parse-chat-request-meta";
 import { agentBuildOrderPart, appendAgentBuildReferences } from "@/lib/openclaw/agent-build-order";
 import { getCurrentUser } from "@/lib/auth/auth";
-import { acceptBuildRequest, bindBuildRequestChat, failBuildRequest, identifyBuildRequest, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
+import { completeBuildRequest, settleBuildRequest, acceptBuildRequest, bindBuildRequestChat, failBuildRequest, identifyBuildRequest, replayBuildRequest, validBuildRequestId, type BuildRequest } from "@/lib/db/services/build-request";
 import {
   buildAuditBriefContext,
   buildAuditCodegenPrompt,
@@ -1189,6 +1189,7 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
           const engineStream = createOwnEnginePipelineAndGenerationStream({
             onGenerationStarted: () => { generationStarted = true; },
             onConfirmedNoArtifact: () => failBuildRequest(acceptedBuildRequest),
+            onCompleted: () => completeBuildRequest(acceptedBuildRequest),
             requestDeadlineEpochMs: requestStartedAt + Math.min(
               getAiModelsManifest().routeTimeouts.engineRouteMaxDurationSeconds.default,
               ENGINE_ROUTE_MAX_DURATION_SECONDS,
@@ -1287,6 +1288,12 @@ export async function handleCreateChatStreamPost(req: Request): Promise<Response
       };
       const response = await runGeneration();
       if (!response.ok && !generationStarted) await failBuildRequest(acceptedBuildRequest).catch(() => {});
+      if (acceptedBuildRequest) {
+        const work = generationComplete();
+        if (work) void work.then(() => settleBuildRequest(acceptedBuildRequest)).catch(() => {});
+        // A successful HTTP response alone is not proof of a persisted result.
+        else await settleBuildRequest(acceptedBuildRequest).catch(() => {});
+      }
       return bindUserGenerationLockToResponse(
         response, acquiredUserGenerationLock, req.signal, generationComplete(),
       );

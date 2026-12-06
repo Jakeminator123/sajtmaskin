@@ -43,6 +43,7 @@ export type OwnEnginePipelineAndGenerationInput = {
   commitCredits: () => Promise<void>;
   onGenerationStarted?: () => void;
   onConfirmedNoArtifact?: () => Promise<void>;
+  onCompleted?: () => Promise<void>;
   previousFiles?: CodeFile[];
   previousVersionId?: string | null;
   previousFilesRevision?: string | null;
@@ -100,6 +101,7 @@ export function createOwnEnginePipelineAndGenerationStream(
   });
   return createOwnEngineGenerationStream({
     onConfirmedNoArtifact: input.onConfirmedNoArtifact,
+    onCompleted: input.onCompleted,
     requestDeadlineEpochMs: input.requestDeadlineEpochMs,
     chatId: input.chatId,
     pipelineStream,

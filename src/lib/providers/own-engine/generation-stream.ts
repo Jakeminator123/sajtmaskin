@@ -161,6 +161,7 @@ export interface GenerationStreamParams {
   commitCredits: (target?: { chatId: string; versionId: string; campaignGenerationEligible?: boolean }) => Promise<void>;
   /** Durable receipt update, owned by execution rather than by delivery of SSE frames. */
   onConfirmedNoArtifact?: () => Promise<void>;
+  onCompleted?: () => Promise<void>;
   previousFiles?: CodeFile[];
   previousVersionId?: string | null;
   previousFilesRevision?: string | null;
@@ -261,6 +262,7 @@ export function createOwnEngineGenerationStream(
       let postFinalizeError: unknown = null;
       let artifactMayExist = false;
       let hadPipelineError = false;
+      let terminalMessagePersisted = false;
       // An unknown finalization error can occur after persistence. Never turn
       // that uncertainty (or a saved/recovered version) into permission to rebuild.
       const finalizeGeneration = async (input: Parameters<typeof finalizeOrHandleEmptyGeneration>[0]) => {
@@ -277,6 +279,10 @@ export function createOwnEngineGenerationStream(
         if (artifactMayExist) return false;
         await params.onConfirmedNoArtifact?.();
         return true;
+      };
+      const confirmCompletion = async () => {
+        try { await params.onCompleted?.(); }
+        catch { warnLog("engine", "Could not confirm build receipt completion", { chatId }); }
       };
       let fallbackVerificationSummary =
         "Återställd ofullständig version efter streamavbrott. Automatisk verifiering hoppades över.";
@@ -469,6 +475,8 @@ export function createOwnEngineGenerationStream(
         });
         devLogFinalizeSite();
         await commitCreditsUnlessProviderFault({ endedAsDesigned: awaitingInput });
+        if (terminalMessagePersisted && !confirmedFailure && !artifactMayExist &&
+            (awaitingInput || reason === F3_TOOL_ONLY_EXHAUSTED_REASON)) await confirmCompletion();
       };
 
       const handleCustomerFormScopeError = async (error: CustomerFormReplacementScopeError) => {
@@ -515,6 +523,7 @@ export function createOwnEngineGenerationStream(
           if (isF3Round && noCodeRounds >= 3) {
             await chatRepo
               .addMessage(chatId, "assistant", F3_CONTINUATION_EXHAUSTED_MESSAGE)
+              .then(() => { terminalMessagePersisted = true; })
               .catch(() => null);
             await finishWithoutVersion(F3_TOOL_ONLY_EXHAUSTED_REASON, {
               awaitingInput: false,
@@ -593,6 +602,7 @@ export function createOwnEngineGenerationStream(
                   toolOnlyRounds: noCodeRounds,
                 }),
               ])
+              .then(() => { terminalMessagePersisted = true; })
               .catch(() => null);
           }
           await finishWithoutVersion(
@@ -790,9 +800,10 @@ export function createOwnEngineGenerationStream(
             requestDeadlineEpochMs,
             commitCredits,
             buildSpec,
-            onDoneEmitted: () => {
+            onDoneEmitted: async () => {
               doneEmitted = true;
               didSendDone = true;
+              await confirmCompletion();
             },
             recoveredAfterStreamAbort: options?.recoveredAfterStreamAbort === true,
             repairPassIndex: targetVersionId ? 1 : 0,

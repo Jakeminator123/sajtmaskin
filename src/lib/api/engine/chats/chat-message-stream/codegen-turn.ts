@@ -65,6 +65,7 @@ export async function runCodegenTurn(params: {
   req: Request;
   onGenerationStarted?: () => void;
   onConfirmedNoArtifact?: () => Promise<void>;
+  onCompleted?: () => Promise<void>;
   chatId: string;
   promptStartedAt: number;
   attachSessionCookie: (response: Response) => Response;
@@ -224,7 +225,8 @@ export async function runCodegenTurn(params: {
       })
     : "";
   const respondWithoutGeneration = async (assistantText: string) => {
-    await chatRepo.addMessage(chatId, "assistant", assistantText).catch(() => null);
+    const persisted = await chatRepo.addMessage(chatId, "assistant", assistantText).then(() => true, () => false);
+    if (persisted) await params.onCompleted?.().catch(() => {});
     return attachSessionCookie(
       new Response(
         wrapStreamForPromptToDoneMetric(buildQaShortCircuitStream({ chatId, text: assistantText }), {
@@ -559,6 +561,7 @@ export async function runCodegenTurn(params: {
   const engineStream = createOwnEnginePipelineAndGenerationStream({
     onGenerationStarted: params.onGenerationStarted,
     onConfirmedNoArtifact: params.onConfirmedNoArtifact,
+    onCompleted: params.onCompleted,
     requestDeadlineEpochMs: promptStartedAt + Math.min(
       getAiModelsManifest().routeTimeouts.engineRouteMaxDurationSeconds.default,
       ENGINE_ROUTE_MAX_DURATION_SECONDS,

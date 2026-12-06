@@ -119,4 +119,100 @@ describe.skipIf(!url || !verdict?.ok)("durable full-build orders on PostgreSQL",
     expect(replay?.status).toBe(409);
     expect(await replay!.json()).toMatchObject({ reason: "build_request_failed" });
   }, 30_000);
+  it("observes only the matching owner/project/chat, preserving legacy and uncertain outcomes", async () => {
+    const key = randomUUID();
+    const request = order(key);
+    await service.acceptBuildRequest(request, chatId);
+    expect(await service.readBuildRequestState(userId, projectId, key, chatId)).toBe("pending");
+    expect(await service.readBuildRequestState("other-user", projectId, key, chatId)).toBe("unknown");
+    expect(await service.readBuildRequestState(userId, otherProjectId, key, chatId)).toBe("unknown");
+    expect(await service.readBuildRequestState(userId, projectId, key, "other-chat")).toBe("unknown");
+    await service.settleBuildRequest(request);
+    expect(await service.readBuildRequestState(userId, projectId, key, chatId)).toBe("unknown");
+    await service.completeBuildRequest(request);
+    expect(await service.readBuildRequestState(userId, projectId, key, chatId)).toBe("completed");
+    await service.failBuildRequest(request);
+    expect(await service.readBuildRequestState(userId, projectId, key, chatId)).toBe("failed");
+    await pool.query("update prompt_handoffs set payload = payload - 'pending' - 'settled' - 'failed' where id = $1", [request.id]);
+    // The old chat already has a version; that cannot prove this receipt ended.
+    expect(await service.readBuildRequestState(userId, projectId, key, chatId)).toBe("unknown");
+    expect((await service.replayBuildRequest(request))?.status).toBe(200);
+  });
+
+  it("follows a running full order to a persisted F3 question without reading SSE or starting a second generator", async () => {
+    const { runWithGenerationWork } = await import("../../src/lib/gen/stream/generation-work");
+    const { createOwnEngineGenerationStream } = await import("../../src/lib/providers/own-engine/generation-stream");
+    const { formatSSEEvent } = await import("../../src/lib/streaming");
+    const { followReplayedBuildRequest } = await import("../../src/lib/hooks/chat/build-request");
+    const key = randomUUID();
+    const request = order(key, `/api/engine/chats/${chatId}/stream`);
+    expect(await service.acceptBuildRequest(request, chatId)).toBeNull();
+    let generatorStarts = 0;
+    let finishOriginal!: () => void;
+    let work!: Promise<void>;
+    let stream!: ReadableStream<Uint8Array>;
+    await runWithGenerationWork(async completion => {
+      generatorStarts++;
+      stream = createOwnEngineGenerationStream({
+        requestDeadlineEpochMs: Date.now() + 60_000, chatId,
+        pipelineStream: new ReadableStream({ start(controller) {
+          finishOriginal = () => {
+            controller.enqueue(new TextEncoder().encode(formatSSEEvent("done", {})));
+            controller.close();
+          };
+        } }),
+        meta: { modelId: "gpt-5.4", modelTier: "max", buildProfileId: "default", buildProfileLabel: "Default", enginePath: "own-engine", thinking: false },
+        engineModel: "gpt-5.4", optimizedMessage: "Local fixture", engineIntent: "website",
+        buildSpec: { stage: "integrations" } as never, routePlan: null, resolvedScaffold: null, urlMap: {}, commitCredits: vi.fn(async () => {}),
+        onConfirmedNoArtifact: () => service.failBuildRequest(request),
+        onCompleted: () => service.completeBuildRequest(request),
+      });
+      work = completion()!;
+    });
+    const auth = await import("../../src/lib/auth/auth");
+    const signedIn = vi.spyOn(auth, "getCurrentUser").mockResolvedValue({ id: userId } as never);
+    const statusRoute = await import("../../src/app/api/engine/chats/[chatId]/build-request/route");
+    const chatRoute = await import("../../src/app/api/engine/chats/[chatId]/route");
+    const oldFetch = globalThis.fetch;
+    const reads: string[] = [];
+    const displayed: Array<{ content: string; uiParts?: unknown[] }> = [];
+    globalThis.fetch = vi.fn(async (input, init) => {
+      expect(init?.method).not.toBe("POST");
+      const path = String(input); reads.push(path);
+      if (path.endsWith("/build-request")) {
+        return statusRoute.GET(new Request(`http://fixture.local${path}`, { headers: { "x-build-request-id": key } }), { params: Promise.resolve({ chatId }) });
+      }
+      return chatRoute.GET(new Request(`http://fixture.local${path}`), { params: Promise.resolve({ chatId }) });
+    });
+    const controller = new AbortController();
+    let following: Promise<void> | undefined;
+    try {
+      expect((await service.acceptBuildRequest(request, chatId))?.status).toBe(200);
+      let observedPending!: () => void;
+      const pendingObserved = new Promise<void>(resolve => { observedPending = resolve; });
+      following = followReplayedBuildRequest(chatId, key, controller.signal,
+        messages => { displayed.splice(0, displayed.length, ...messages); }, observedPending);
+      await pendingObserved;
+      expect(reads).toEqual([`/api/engine/chats/${chatId}/build-request`]);
+      expect(displayed).toEqual([]);
+      finishOriginal();
+      finishOriginal = () => {};
+      await work;
+      expect(await service.readBuildRequestState(userId, projectId, key, chatId)).toBe("completed");
+      await following;
+      expect(displayed.some(message => message.uiParts?.some(part => (part as { type?: string }).type === "tool:awaiting-input"))).toBe(true);
+      expect(displayed.map(message => message.content).join(" ")).toContain("Godkänn förslag");
+      expect(generatorStarts).toBe(1);
+      expect((await pool.query("select count(*)::int as n from prompt_handoffs where id = $1", [request.id])).rows[0].n).toBe(1);
+    } finally {
+      finishOriginal();
+      await work;
+      await stream.cancel(); // The browser never read the original SSE.
+      controller.abort();
+      await following?.catch(() => {});
+      globalThis.fetch = oldFetch;
+      signedIn.mockRestore();
+    }
+  }, 30_000);
+
 });
