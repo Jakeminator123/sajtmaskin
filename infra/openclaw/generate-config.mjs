@@ -55,6 +55,14 @@ function unique(values) {
   return [...new Set(values)];
 }
 
+function parsePositiveInt(name, value) {
+  const trimmed = value.trim();
+  if (!/^[1-9]\d{0,2}$/.test(trimmed)) {
+    throw new Error(`${name} must be a whole number from 1 to 999`);
+  }
+  return Number(trimmed);
+}
+
 const targetUrl = parseHttpUrl(
   "SAJTAGENT_TARGET_SITE_URL",
   env("SAJTAGENT_TARGET_SITE_URL", "http://localhost:3000"),
@@ -170,6 +178,14 @@ const config = {
       model: strong,
       utilityModel: fast.primary,
       models: modelSettings,
+      // Parallel agent runs across sessions (H04). OpenClaw's default is
+      // max(8, CPU parallelism * 4), and this container sees the host's CPUs,
+      // so a traffic peak could run far more turns than 2 GB holds. Extra turns
+      // wait in the gateway's queue instead.
+      maxConcurrent: parsePositiveInt(
+        "OPENCLAW_MAX_CONCURRENT",
+        env("OPENCLAW_MAX_CONCURRENT", "4"),
+      ),
     },
     entries: {
       sajtagenten: agent({
@@ -214,5 +230,6 @@ chmodSync(configFile, 0o600);
 process.stdout.write(
   `[entrypoint] Config written — agents=${Object.keys(config.agents.entries).join(",")}, ` +
     `models=${strong.primary}|${balanced.primary}|${fast.primary}, ` +
-    `heartbeat=${config.agents.defaults.heartbeat.every}\n`,
+    `heartbeat=${config.agents.defaults.heartbeat.every}, ` +
+    `maxConcurrent=${config.agents.defaults.maxConcurrent}\n`,
 );
