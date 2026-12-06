@@ -453,6 +453,13 @@ export async function runFinalizeFastPath(params: {
     reason: verifierReason,
     chatId, model, resolvedTier, verifierTier, buildSpec, resolvedScaffold,
     protectedContacts,
+    // H09: only the customer's own wording confirms a contact detail, and
+    // `originalPrompt` is this turn's message. Earlier customer messages are
+    // not loaded here, so the scan runs on the first build only: in a
+    // follow-up it would report the customer's own details from an earlier turn.
+    ...(buildSpec?.generationMode === "init"
+      ? { confirmedContactSources: [originalPrompt ?? ""] }
+      : {}),
     repairPassIndex, onProgress, repairLedger, repairScopeId,
     contentForVersion: serializeProjectCandidateForVerifier(JSON.parse(preflightOutcome.filesJson) as CodeFile[]),
     // The verifier judges the whole prepared project. For an imported repo that

@@ -257,6 +257,12 @@ export type ModelInfoData = {
   deepBriefReasoning?: string | null;
   /** Fallback ritning when reasoning is missing. */
   deepBriefBlueprint?: string | null;
+  /**
+   * What the init brief assumed for a short order, in the customer's language.
+   * Rendered for every customer on the generation card (H09), not only in the
+   * admin log.
+   */
+  deepBriefAssumptions?: string[] | null;
 };
 
 export type IntegrationSseSignal = {

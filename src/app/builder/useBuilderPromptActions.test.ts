@@ -252,6 +252,25 @@ describe("useBuilderPromptActions", () => {
     expect(createNewChat).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["a text document", { type: "user_file", url: "https://blob.example/tjanster.txt", filename: "tjanster.txt", mimeType: "text/plain" }, true],
+    ["a PDF", { type: "user_file", url: "https://blob.example/meny.pdf", filename: "meny.pdf", mimeType: "application/pdf" }, true],
+    ["only a mood image", { type: "user_file", url: "https://blob.example/stamning.jpg", filename: "stamning.jpg", mimeType: "image/jpeg" }, false],
+  ] as const)("H09: tells the client Deep Brief about %s so it does not expand a short order", async (_label, attachment, attached) => {
+    const generateDynamicInstructions = vi.fn(async () => ({ projectTitle: "brief" }));
+    const createNewChat = vi.fn(async () => true);
+    const { result } = renderHook(() => useBuilderPromptActions(makeArgs({ generateDynamicInstructions, createNewChat })));
+
+    await act(async () => {
+      await result.current.requestCreateChat("Bygg sajten utifrån bifogad fil", { attachments: [{ ...attachment }] });
+    });
+
+    expect(generateDynamicInstructions).toHaveBeenCalledTimes(1);
+    const options = (generateDynamicInstructions.mock.calls[0] as unknown[])[1];
+    expect(options).toEqual(attached ? { forceDeepBrief: true, attachedDocument: true } : { forceDeepBrief: true });
+    expect(createNewChat).toHaveBeenCalledWith("Bygg sajten utifrån bifogad fil", { attachments: [attachment] }, undefined);
+  });
+
   it("still creates a chat for a non-template entry with no chat", async () => {
     const createNewChat = vi.fn(async () => true);
 
