@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prepareCredits, remainingCreditsAfterCharge } from "@/lib/credits/server";
 import { getCreditCost, type CreditAction } from "@/lib/credits/pricing";
 import { resolvePricingSettings } from "@/lib/db/services/pricing-settings";
+import { InsufficientCreditsError } from "@/lib/db/services/transactions";
 import { validateAndNormalizeUrl, getCanonicalUrlKey } from "@/lib/webscraper";
 import { withRateLimit } from "@/lib/rate-limit";
 import { resolveAuditMode } from "@/lib/audit/audit-tier";
@@ -138,13 +139,33 @@ export async function POST(request: NextRequest) {
         }
 
         try {
-          await creditCheck.commit();
+          // Fasta drag får aldrig ge minussaldo (H03). Resultatet har inte
+          // lämnats ut än, så ett kapplöpt drag nekas med 402.
+          await creditCheck.commit({ rejectIfNegative: true });
           if (creditCheck.isTest) {
             console.info(`[${requestId}] Test user - no diamonds deducted`);
           } else {
             console.info(`[${requestId}] Deducted ${auditCost} diamonds from user ${user.id}`);
           }
         } catch (txError) {
+          if (txError instanceof InsufficientCreditsError) {
+            return NextResponse.json(
+              {
+                success: false,
+                error: `Du behöver ${txError.required} credits för analysen. Du har ${txError.available} credits.`,
+                insufficientCredits: true,
+                required: txError.required,
+                current: txError.available,
+              },
+              {
+                status: 402,
+                headers: {
+                  "X-Request-ID": requestId,
+                  "X-Response-Time": `${Date.now() - requestStartTime}ms`,
+                },
+              },
+            );
+          }
           console.error(`[${requestId}] Failed to deduct diamonds:`, txError);
           return NextResponse.json(
             {

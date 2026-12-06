@@ -1,4 +1,9 @@
-/** Publika credit-frågor. Prisbelopp ägs av `credit-packages.ts`. */
+import { GENERATION_OVERDRAFT_CREDITS } from "@/lib/credits/pricing";
+
+/**
+ * Publika credit-frågor. Prisbelopp ägs av `credit-packages.ts`, gränsen för
+ * hur långt ett bygge får gå under noll av `pricing.ts` (H03).
+ */
 export const homepageCreditFaq = [
   {
     q: "Vad är en credit?",
@@ -6,14 +11,14 @@ export const homepageCreditFaq = [
   },
   {
     q: "När används credits?",
-    a: "När du skapar eller förfinar en sajt, kör frågeguiden, analyserar en befintlig sida eller publicerar. Kostnaden beror på vad du gör — den är inte densamma varje gång.",
+    a: "När du skapar eller förfinar en sajt, kör frågeguiden, analyserar en befintlig sida eller publicerar. Ett bygge dras efter vad det faktiskt kostade, så kostnaden beror på vad du gör — den är inte densamma varje gång. Prissidan visar startkrav och typisk kostnad per nivå.",
   },
   {
     q: "Finns det en gratis start?",
-    a: "Ja. Du kan börja utan kreditkort. Ett konto får en första slutförd generering utan att credits dras. Mallimport räknas inte som den gratis genereringen.",
+    a: "Ja. Du kan börja utan kreditkort. Ett konto får en första slutförd generering på nivån Låg eller Mellan utan att credits dras. Mallimport räknas inte som den gratis genereringen.",
   },
   {
     q: "Vad händer när credits tar slut?",
-    a: "Nya byggen, ändringar och publiceringar stannar tills du köper fler. Credits du redan köpt går inte ut, och det finns ingen prenumeration.",
+    a: `Ett bygge som har börjat får gå klart även om det kostar upp till ${GENERATION_OVERDRAFT_CREDITS} credits mer än saldot. Saldot blir då negativt, och nästa bygge, ändring eller publicering väntar tills du fyller på. Nedladdning av en färdig sajt fungerar alltid. Credits du redan köpt går inte ut, och det finns ingen prenumeration.`,
   },
 ] as const;

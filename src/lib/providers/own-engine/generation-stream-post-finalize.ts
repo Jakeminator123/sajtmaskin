@@ -22,6 +22,10 @@ import type { ServerRepairBudgetSnapshot } from "@/lib/db/services/server-repair
 import type { VersionVerificationOutcome } from "@/lib/gen/verify/server-verify/verify-run";
 import type { BuilderIntegrationEnvelope } from "@/lib/gen/stream/builder-stream-contract";
 import { previewUrlField } from "@/lib/api/preview-url-contract";
+import type {
+  CreditSettlementNotice,
+  GenerationChargeHooks,
+} from "@/lib/api/engine/chats/credits-handler";
 import { formatSSEEvent } from "@/lib/streaming";
 import { warnLog } from "@/lib/utils/debug";
 
@@ -120,7 +124,10 @@ export async function runOwnEngineStreamPostFinalize(params: {
   engineStartedAt: number;
   /** Original request deadline; servercore consumes it, never a fresh finalize budget. */
   requestDeadlineEpochMs: number;
-  commitCredits: (target?: { chatId: string; versionId: string; campaignGenerationEligible?: boolean }) => Promise<void>;
+  commitCredits: (
+    target?: { chatId: string; versionId: string; campaignGenerationEligible?: boolean },
+    hooks?: GenerationChargeHooks,
+  ) => Promise<void>;
   buildSpec: BuildSpec;
   /** Called immediately after the persisted-version `done` SSE is enqueued. */
   onDoneEmitted?: () => void | Promise<void>;
@@ -149,8 +156,12 @@ export async function runOwnEngineStreamPostFinalize(params: {
   // recoverable from that marker, while marker failure itself propagates and
   // prevents a misleading `done` event.
   const previewBlockedState = resolvePostFinalizePreviewBlockedState({ finalized });
+  // Saldobeskedet (H03, E3) åker med i `done` när bygget gick under noll.
+  const settlement: { notice: CreditSettlementNotice | null } = { notice: null };
   await commitCredits({ chatId, versionId: finalized.version.id,
-    campaignGenerationEligible: !recoveredAfterStreamAbort && !previewBlockedState.previewBlocked });
+    campaignGenerationEligible: !recoveredAfterStreamAbort && !previewBlockedState.previewBlocked },
+  { onSettlementNotice: (notice) => { settlement.notice = notice; } });
+  const creditNotice = settlement.notice;
 
   const requestedCapabilities = normalizeRequestedCapabilities(
     (finalized as FinalizeResult & { requestedCapabilities?: unknown }).requestedCapabilities,
@@ -272,6 +283,7 @@ export async function runOwnEngineStreamPostFinalize(params: {
         ...(finalized.crossFileStubs.length > 0
           ? { crossFileStubs: finalized.crossFileStubs }
           : {}),
+        ...(creditNotice ? { creditNotice } : {}),
         warmTscSkipped: finalized.warmTscSkipped === true,
       }),
     ),
